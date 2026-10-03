@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import io
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
-import pyarrow as pa
 
 from cli.config import get_server_url, get_token
 from cli.error_render import render_error
 from cli.server_moved import is_redirect, redirect_body
+
+if TYPE_CHECKING:
+    import pyarrow as pa
 
 
 @dataclass
@@ -173,7 +175,7 @@ def api_put_multipart(
     return r.json()
 
 
-def api_get_stream(path: str, dest: io.IOBase | str, /, **params) -> int:
+def api_get_stream(path: str, dest: io.IOBase | str, /, *, overwrite: bool = True, **params) -> int:
     """Stream a binary response (e.g. /bundle.zip) into ``dest``.
 
     ``dest`` is either a writable binary file-like or a filesystem path.
@@ -253,7 +255,11 @@ def api_get_stream(path: str, dest: io.IOBase | str, /, **params) -> int:
                     fh.write(chunk)
                     total += len(chunk)
                 os.fchmod(fh.fileno(), keep_mode)
-            os.replace(tmp_path, dest)
+            if overwrite:
+                os.replace(tmp_path, dest)
+            else:
+                os.link(tmp_path, dest)
+                os.unlink(tmp_path)
         except BaseException:
             try:
                 os.unlink(tmp_path)
@@ -267,6 +273,8 @@ def _post_arrow(path: str, payload: dict) -> tuple[pa.Table, httpx.Headers]:
     url = f"{get_server_url().rstrip('/')}{path}"
     r = httpx.post(url, json=payload, headers=_headers(), timeout=600)
     _raise_for_status(r)
+    import pyarrow as pa
+
     reader = pa.ipc.open_stream(io.BytesIO(r.content))
     return reader.read_all(), r.headers
 

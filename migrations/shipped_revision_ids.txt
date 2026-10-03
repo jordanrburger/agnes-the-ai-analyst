@@ -237,3 +237,6 @@
 0181_artifact_comment_mentions
 0182_artifact_search_links
 0183_artifact_search_reindex
+0184_chat_upload_storage
+0185_agent_wallet
+0186_x402_services

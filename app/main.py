@@ -51,7 +51,7 @@ from app.logging_config import setup_logging
 
 setup_logging("app")
 
-from app.version import APP_VERSION, MIN_COMPAT_CLI_VERSION, SERVER_CAPABILITIES
+from app.version import APP_VERSION, MIN_COMPAT_CLI_VERSION, server_capabilities
 
 from fastapi import Depends, FastAPI
 from fastapi.encoders import jsonable_encoder
@@ -727,6 +727,10 @@ from app.api.admin_graph import legacy_router as admin_graph_legacy_router
 from app.api.admin_graph import router as admin_graph_router
 from app.api.admin_jira_secrets import router as admin_jira_secrets_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
+from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
+from app.api.wallet_finance import router as wallet_finance_router
+from app.api.wallet_mandates import router as wallet_mandates_router
+from app.api.wallet_purchases import router as wallet_purchases_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_source_connections import router as source_connections_admin_router
@@ -2673,6 +2677,10 @@ def create_app() -> FastAPI:
         debug=False,
     )
 
+    from app.middleware.head_as_get import HeadAsGetMiddleware
+
+    app.add_middleware(HeadAsGetMiddleware)
+
     @app.middleware("http")
     async def _admin_elevation(request, call_next):
         # Admin elevation consent gate (app/auth/elevation.py): stamp the
@@ -2716,7 +2724,7 @@ def create_app() -> FastAPI:
         if request.url.path.startswith("/api/"):
             response.headers["X-Agnes-Latest-Version"] = APP_VERSION
             response.headers["X-Agnes-Min-Version"] = MIN_COMPAT_CLI_VERSION
-            response.headers["X-Agnes-Accepts"] = SERVER_CAPABILITIES
+            response.headers["X-Agnes-Accepts"] = server_capabilities()
         # Server-rendered HTML must not be heuristically cached by the browser.
         # The setup hero (/home, /setup, /install) bakes render-time values
         # into the markup — RBAC-filtered plugin grants, the live connector
@@ -3396,6 +3404,10 @@ def create_app() -> FastAPI:
     app.include_router(admin_mcp_router)
     app.include_router(admin_datasource_secrets_router)
     app.include_router(admin_slack_secrets_router)
+    app.include_router(admin_wallet_secrets_router)
+    app.include_router(wallet_mandates_router)
+    app.include_router(wallet_finance_router)
+    app.include_router(wallet_purchases_router)
     app.include_router(admin_support_secrets_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)

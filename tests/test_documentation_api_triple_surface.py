@@ -51,6 +51,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     # of the Library's Knowledge tab, and an agent's way to learn which
     # types exist before spending a `graph_search` call. Joins its
     # search/neighbors/claims siblings on all three surfaces.
+    "/api/v1/wallet/overview": ("admin wallet overview", "wallet_overview"),
+    "/api/v1/wallet/finance/purchases": ("admin wallet purchases", "wallet_purchases"),
+    "/api/v1/wallet/purchases": ("wallet buy", "wallet_paid_fetch"),
+    "/api/v1/wallet/status": ("wallet status", "wallet_status"),
+    "/api/v1/wallet/services": ("wallet discover", "wallet_discover"),
     "/api/graph/type-map": ("facts type-map", "graph_type_map"),
     # Entity facets for the Library's filter menu (TCRD-250 piece 4). Same
     # three surfaces as its type-map sibling above.
@@ -265,9 +270,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/mcp/sources/{source_id}/my-secret/test": ("mcp my-secret test", "my_secret_test"),
     # Keboola glossary import (2026-07-17 design). Search is the primary
     # agent-facing access pattern and carries the triple-surface contract;
-    # list/get-by-id are CLI-reachable (`agnes glossary show`) but have no
-    # MCP analogue and are _EXEMPT below.
     "/api/glossary/search": ("glossary search", "glossary_search"),
+    "/api/glossary/{glossary_id}": ("glossary show", "glossary_get"),
     # Wave-2B job queue REST surface (Task 5) — `/api/jobs` carries both list
     # (GET) and enqueue (POST); `/api/jobs/{job_id}` is the detail view.
     "/api/jobs": ("admin jobs list", "admin_jobs_list"),
@@ -672,14 +676,14 @@ _COLLECTIONS_FILES_REASON = (
     "analogue. The collection read surfaces carry the triple-surface contract."
 )
 _LIBRARY_RAW_REASON = (
-    "`…/raw` streams image/PDF bytes for the BROWSER to draw — there is no "
-    "JSON or MCP analogue of a byte stream, and an agent that wants the file's "
-    "content has `collection_file_read` / `agnes collections cat`, which read "
-    "the sibling `…/preview` endpoint. That endpoint is NOT exempt: it carries "
-    "the triple-surface contract in _COHORT above, so removing either surface "
-    "fails this test rather than passing silently. `…/preview` returns one "
-    "page (_PREVIEW_MAX_CHARS) at a time and pages via `offset` / "
-    "`next_offset`, so both readers reach the whole file through it."
+    "`…/raw` serves a file's original stored bytes: inline for the browser to draw (image/PDF), as an "
+    "attachment for everything else. The CLI has `agnes collections download`, which writes those bytes "
+    "to disk, but there is no JSON or MCP analogue of a byte stream, and an agent that wants the file's "
+    "content has `collection_file_read` / `agnes collections cat`, which read the sibling `…/preview` "
+    "endpoint. That endpoint is NOT exempt: it carries the triple-surface contract in _COHORT above, so "
+    "removing either surface fails this test rather than passing silently. `…/preview` returns one page "
+    "(_PREVIEW_MAX_CHARS) at a time and pages via `offset` / `next_offset`, so both readers reach the "
+    "whole file through it."
 )
 _ISSUE_SCREENSHOT_REASON = (
     "the issue screenshot is a raw PNG body: PUT uploads bytes the browser captured, GET streams "
@@ -1434,6 +1438,81 @@ _EXEMPT: dict[str, str] = {
         "state disk, and the human who sets it is the operator already in "
         "/admin before a demo — an `agnes admin` verb would be a third way "
         "to write one file, with no analyst workflow behind it"
+    ),
+    "/api/admin/wallet/key": (
+        "Agent Wallet operating key provisioning — CLI-reachable via "
+        "`agnes admin wallet key set|generate|delete`, deliberately never "
+        "MCP-exposed per the 'admin credential-provisioning writes' standing "
+        "exemption in CONTRIBUTING.md: an agent-invokable tool that can set "
+        "the key that signs payments is the privilege-provisioning seam that "
+        "paragraph names"
+    ),
+    "/api/admin/wallet/rpc-url": (
+        "Agent Wallet chain RPC URL provisioning — CLI-reachable via "
+        "`agnes admin wallet rpc set`, never MCP-exposed per the 'admin "
+        "credential-provisioning writes' standing exemption in "
+        "CONTRIBUTING.md (the URL usually embeds a provider key)"
+    ),
+    "/api/v1/wallet/allowances": (
+        "Spending Allowance list and set — CLI-reachable via `agnes admin "
+        "wallet allowance list|set`, never MCP-exposed: spending authority; "
+        "never MCP, per the standing 'spending-authority writes are "
+        "human-only' exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/allowances/{user_id}": (
+        "Spending Allowance write — CLI-reachable via `agnes admin wallet "
+        "allowance set`, never MCP-exposed: spending authority; never MCP, "
+        "per the standing 'spending-authority writes are human-only' "
+        "exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/mandates": (
+        "Spending Mandate create and list — CLI-reachable via `agnes wallet "
+        "mandate create|list`, never MCP-exposed: spending authority; never "
+        "MCP, per the standing 'spending-authority writes are human-only' "
+        "exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/mandates/{mandate_id}": (
+        "Spending Mandate revoke — CLI-reachable via `agnes wallet mandate "
+        "revoke`, never MCP-exposed: spending authority; never MCP, per the "
+        "standing 'spending-authority writes are human-only' exemption in "
+        "CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/merchants": (
+        "Merchant list — CLI-reachable via `agnes admin wallet merchants`, "
+        "no MCP tool: it is read next to the Merchant status writes, which "
+        "are spending authority and never MCP, per the standing "
+        "'spending-authority writes are human-only' exemption in "
+        "CONTRIBUTING.md; finance reads the Merchants only to decide one"
+    ),
+    "/api/v1/wallet/merchants/{merchant_id}": (
+        "Merchant block, promote and reset — CLI-reachable via `agnes admin "
+        "wallet merchant block|promote|unblock`, never MCP-exposed: spending "
+        "authority; never MCP, per the standing 'spending-authority writes "
+        "are human-only' exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/freeze": (
+        "Agent Wallet freeze — CLI-reachable via `agnes admin wallet "
+        "freeze`, never MCP-exposed: spending authority; never MCP, per the "
+        "standing 'spending-authority writes are human-only' exemption in "
+        "CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/unfreeze": (
+        "Agent Wallet unfreeze — CLI-reachable via `agnes admin wallet "
+        "unfreeze`, never MCP-exposed: spending authority; never MCP, per "
+        "the standing 'spending-authority writes are human-only' exemption "
+        "in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/resume-scan": (
+        "Agent Wallet reconciliation resume — CLI-reachable via `agnes admin "
+        "wallet resume-scan`, never MCP-exposed: it lifts the halt that "
+        "stops spending; never MCP, per the standing 'spending-authority "
+        "writes are human-only' exemption in CONTRIBUTING.md"
+    ),
+    "/api/admin/wallet/secrets": (
+        "presence-only status of the Agent Wallet key and RPC URL — "
+        "CLI-reachable via `agnes admin wallet secrets`, never MCP-exposed "
+        "alongside the credential-provisioning writes it reports on "
+        "(CONTRIBUTING.md standing exemption)"
     ),
     "/api/admin/service-accounts": (
         "service-account identity CRUD (issue #1534) — CLI-reachable via "
@@ -2871,11 +2950,6 @@ _EXEMPT: dict[str, str] = {
         "resolves terminology via glossary_search, not by paging the full "
         "list); no dedicated CLI list command either, mirrors the search-first "
         "access pattern of /api/knowledge/search"
-    ),
-    "/api/glossary/{glossary_id}": (
-        "get-by-id glossary read, reachable via `agnes glossary show` — no "
-        "MCP analogue (glossary_search is the agent-facing tool; an agent "
-        "resolves a term by searching, not by a known id)"
     ),
     # Data apps control-plane REST (2026-07-21 data-apps platform plan,
     # Task 7). `/api/data-apps` (list+create) and `/api/data-apps/{slug}`

@@ -15,7 +15,7 @@ Chat transcripts used to have no admin viewer at all (a deliberate privacy
 decision). Since the audit-full-coverage plan's F4 bridge, a chat session is
 materialized into the SAME jsonl shape and `SESSION_DATA_DIR` layout a
 CLI/analyst session already uses (`app/chat/session_export.py`), on session
-end (archive/delete/idle-reaper kill) and via a bounded pipeline sweep for
+end (archive/idle-reaper kill — never a permanent delete) and via a bounded pipeline sweep for
 still-active sessions — so it becomes visible at `/admin/sessions` and feeds
 the usage rollups exactly like a CLI session. Controlled by
 `sessions.include_chat` (`config/instance.yaml.example`, env override
@@ -68,8 +68,8 @@ Retention, per trail:
 | `agent_scope_snapshots` | `retention.agent_scope_snapshots_days` | 0 = forever | daily `retention-prune` |
 | `usage_events` | `retention.usage_events_days` (or `USAGE_EVENTS_RETENTION_DAYS` env, which wins when set) | 0 = forever | own job, `POST /api/admin/telemetry/prune` (`agnes admin telemetry prune`); on the DuckDB app-state backend at most 50,000 rows per run |
 | `chat_messages` | — | no policy | — (privacy decision, deliberately out of scope) |
-| CLI session JSONLs | — | no policy | — (filesystem, out of scope for DB retention) |
-| Exported chat-session JSONLs | `sessions.include_chat` (default: on) | no policy, same as CLI session JSONLs above | — (filesystem, out of scope for DB retention; viewer: `/admin/sessions`) |
+| CLI session JSONLs | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
+| Exported chat-session JSONLs (`sessions.include_chat`, default: on; viewer: `/admin/sessions`) | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
 
 `sync_state` (current per-table sync status) and the live `agents` table are
 never touched by any prune above — only the trail tables themselves
@@ -78,6 +78,62 @@ window defaults to `0` = keep forever, so a freshly-installed instance prunes
 nothing until an admin opts in. See `src/audit_retention.py` for the
 dispatcher and `config/instance.yaml.example` for the full `retention:`
 block.
+
+### What deleting a chat, purging an account and transcript retention remove
+
+One rule decides every row below: a derived record follows its source, what
+was said and who said it are deleted, and what it cost is kept without the
+person or the conversation. All three paths run the same code
+(`src/session_purge.py`), so they cannot drift apart on what "deleted" means.
+
+| Record | Permanent chat delete (`DELETE /api/chat/sessions/{id}/permanent`) | Account purge (`DELETE /api/users/{id}?hard=true`) | Transcript retention (`retention.session_transcripts_days`) |
+|---|---|---|---|
+| `chat_sessions`, `chat_messages`, participants, `chat_message_feedback` | deleted | deleted | kept (the conversation stays in its owner's history) |
+| Exported chat transcript `chat-<id>.jsonl` and its `.watermark` | deleted | deleted | deleted once the last activity is older than the window |
+| Uploaded Claude Code transcripts | — | the account's whole directory deleted | deleted once older than the window |
+| `usage_events`, `usage_session_summary`, `session_processor_state`, `session_annotations`, `session_facets` with `source='analyst'` (and their embeddings and topic assignments) | deleted for that transcript | deleted | deleted with the file |
+| `usage_turns` written live by the chat, `session_facets` with `source='chat'` | deleted | deleted | kept (their source is `chat_messages`, which stays) |
+| `agent_runs` | prompt, summary, outcome and error text blanked; the run, its status, timing and cost stay | runs the account owned are deleted, including ones other people triggered on its agents; runs it triggered on someone else's agent are blanked | kept |
+| `llm_usage` | session and people removed; tokens and `agent_id` stay, so an agent's monthly budget does not change | the same, by account | own window, `retention.llm_usage_days` |
+| `llm_calls` | session, turn and person removed; the priced row stays | the same, by account | own window, `retention.llm_calls_days` |
+
+A permanent delete does not write a fresh transcript on its way out: the
+session teardown skips the export it performs for an archive or an idle
+session, and an export already in flight removes what it wrote once it sees
+the conversation is gone. Each store is purged independently; one that fails
+is named in the `failed` list of the audit record (`chat.session.delete`,
+`user.hard_delete_chat_data`) and does not stop the others.
+
+An account's legacy collector directory (named after the email's local part)
+is purged only when no account resolves to that name. Otherwise it is listed
+under `skipped_shared_dirs` and no file in it is deleted; usage rows that
+carry the purged account's id are still removed.
+
+A session's analysis row (`session_facets`, `source='analyst'`) is keyed by
+the session id written inside the transcript, so it is deleted only when no
+other transcript recorded in the store carries the same id — a resumed
+session split over two files keeps its analysis until the last file goes, and
+a transcript that names somebody else's session id cannot remove theirs.
+Deleting a chat never selects an analysis row by what its transcript says
+inside: that path purges by the chat's own id.
+
+The retention sweep removes a transcript only after the rows derived from it
+are gone. When a store fails, the files of that batch stay for the next run
+and the sweep result carries the store's name under `failed`.
+
+A transcript's age is its last activity: the file's modification time, and
+for an exported chat the last-message time recorded beside it when that is
+older — an old conversation exported yesterday is as old as its last message.
+The recorded time counts only while the sidecar's digest matches the
+transcript, so an export interrupted between the two writes ages by its file.
+With a retention window set, a chat whose last message is older than the
+window is no longer exported, so a removed copy does not come back; the
+transcript viewer answers `chat_transcript_expired` for it. A transcript the
+server removed is not uploaded again by `agnes push`, which skips files it
+already sent at the same size, and the legacy session collector does not copy
+a source file that is already past the window. Not covered by any of the three paths:
+`user_artifacts/`, an uploaded `CLAUDE.local.md`, and corporate-memory items
+already extracted from a session.
 
 ### Self-service usage data — the `agnes-usage` package
 
@@ -105,6 +161,86 @@ source tables have no DuckDB counterpart. On a DuckDB-backed instance none of
 the four ids is registered at all: they never appear in `agnes catalog`, and
 a `SELECT` against any of them says the table is unavailable here rather
 than pointing at a package grant that could not surface it.
+
+**A turn is one assistant API message, not one transcript line.** Claude Code
+writes a single assistant message as several JSONL lines — one per content
+block (thinking, text, each tool call) — and every one of those lines repeats
+the same `message.id` and the same `message.usage`. The usage processor counts
+that usage once per `message.id` (falling back to the line's own `uuid` when a
+line carries no id), through one helper
+(`services/session_processors/usage_lib.py::iter_message_usage`) that the
+session summary, the `usage_turns` rows and the transcript viewer's header all
+read, so the three cannot disagree. The summary's `assistant_messages` and
+`primary_model` follow the same rule: a message split over three lines is one
+assistant message, and the primary model is the one that wrote the most
+messages, not the most lines. The row's `turn_uuid` is the `uuid` of the
+message's **first** line: a transcript is append-only, so that line is already
+there when a session is uploaded mid-message and the key
+`(session_file, turn_uuid)` does not move when the rest of the message arrives.
+`parent_uuid` and `occurred_at` come from the same line. (A message whose first
+line carries no `uuid` is keyed by its first line that has one.) Each time a
+session is processed, the turn rows an **earlier processor version** wrote for
+it on the `claude_code` surface, and that the current version no longer yields,
+are deleted in the same transaction that inserts the new ones. Rows written by
+the current version are never deleted: two passes over one session can overlap
+(the upload's one-shot and the scheduled sweep), and a pass that read an older
+copy of the file must not remove what a newer pass just recorded. Chat-surface
+rows (written live, under a different key) are never touched. Processor versions
+before 12 counted every line; their rows and summaries are corrected as the
+version bump reprocesses each session, without an operator step. Rows whose
+session file is no longer on disk are not reprocessed and keep their old
+values.
+
+**A message copied into a second session file is counted in one of them.**
+Forking a Claude Code session (`--fork-session`, or the desktop app's fork)
+starts the new transcript with a copy of the earlier history. The copied
+lines keep their `uuid`, `parentUuid`, `timestamp`, `message.id`, `requestId`
+and `usage`; only `sessionId` is rewritten, and nothing in either file says
+which one is the original. The API was called once for those messages, so
+they were billed once. On Postgres the usage processor therefore records
+each message under one session file per user: a turn whose `turn_uuid`
+another session file of the same user already holds in `usage_turns` is left
+out of this file's turn rows and subtracted from its summary's four token
+counters. The result:
+
+- A forked session reports the tokens of the calls it made itself. Those
+  already include the history, re-read from the prompt cache on each call.
+- A fork that was never continued has all four counters at zero. The
+  transcript header shows 0 for it. The sessions browser cannot tell that
+  zero from a file whose usage was never summed, so it shows a dash and
+  counts the session as unmeasured in `session_coverage`.
+- A user's sessions add up to what the API billed, in every aggregate and in
+  an analyst's own `SUM` over `agnes_sessions` or `agnes_turns`, and a
+  session's turn rows still sum to its summary.
+- The session file recorded first keeps the message. In the normal flow that
+  is the original, uploaded when it ended, before the fork existed. When both
+  files arrive unprocessed, whichever is processed first keeps it. After
+  that, reprocessing either file in any order keeps the split, so a figure
+  already shown does not move.
+- Where two files both already hold a turn (rows written before processor
+  version 13), the file whose `session_file` sorts first in byte order keeps
+  it, and the other drops it when the version bump reprocesses it. This is
+  the one case in which a row the current version wrote can be deleted: a row
+  for a turn recorded under another session file is removed whatever version
+  wrote it.
+- The check and the write run in one transaction under a per-user advisory
+  lock, so two uploads processed at the same moment cannot both record a
+  message.
+- The transcript viewer's header and its per-turn costs leave out the same
+  turns, so they agree with the session's summary.
+
+What this does not cover:
+
+- A plain `--resume` appends to the same file (measured on Claude Code
+  2.1.280) and was never double-counted.
+- The summary's other columns (`assistant_messages`, `started_at`,
+  `active_seconds`, the tool counts) and the `usage_events` rows still
+  describe the whole file, copied history included.
+- The frozen DuckDB app-state backend has no `usage_turns` to consult, so
+  there both files keep counting the copied history.
+- A session whose file is no longer on disk is not reprocessed. If it holds a
+  duplicate written before version 13 and sorts after the other holder, both
+  rows stay.
 
 The first five tables are filtered to the caller's own rows (admins see
 everyone). `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
@@ -475,7 +611,7 @@ Each row carries the call's **context**
 `chat`, `agent_api`, `builder`, `extraction`, `corporate_memory`,
 `knowledge`, `semantic_layer`, `anonymization`, `ocr`, `vision`,
 `auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`,
-`session_analysis`, `artifacts`),
+`session_analysis`, `artifacts`, `wallet`),
 `purpose` (a finer call-site label, e.g. `entity_builder_turn`,
 `facts_extraction`, `digest`), `session_id`/`turn_id` for a chat call,
 `user_id`/`agent_id` for identity, `job_id` when the call ran inside a

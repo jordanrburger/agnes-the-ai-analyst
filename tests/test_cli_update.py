@@ -5,13 +5,20 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 
+import pytest
 import typer
 
 import cli.commands.update as upd
+import cli.lib.override  # noqa: F401
 from cli.commands.update import update_app
 from tests._cli import CliRunner
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def _no_server_features_probe(monkeypatch):
+    monkeypatch.setattr("cli.lib.server_features.fetch_server_features", lambda: None)
 
 
 # --- _resolve_workspace ---------------------------------------------------------
@@ -468,6 +475,53 @@ def test_json_output_is_single_object_despite_step_noise(monkeypatch, tmp_path):
     entry = json.loads(result.stdout.strip())
     assert "NOISE" not in result.stdout
     assert {"marketplace", "push"} <= {s["stage"] for s in entry["steps"]}
+
+
+def test_a_failing_server_features_refresh_is_one_failed_step(monkeypatch, tmp_path):
+    workspace = tmp_path / "ws"
+    (workspace / ".claude").mkdir(parents=True)
+    (workspace / "CLAUDE.md").write_text("OLD\n", encoding="utf-8")
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(workspace))
+    monkeypatch.setattr(upd, "_config_dir", lambda: tmp_path / "cfg")
+    monkeypatch.setattr(upd, "get_server_url", lambda: "http://server")
+    monkeypatch.setattr(upd, "get_token", lambda: "tok")
+
+    def boom():
+        raise OSError("config.yaml is not writable")
+
+    monkeypatch.setattr("cli.lib.server_features.refresh_server_features", boom)
+
+    import cli.commands.self_upgrade as su
+
+    monkeypatch.setattr(su, "_resolve_info", lambda force=False: None)
+    import cli.lib.initial_workspace as iw
+
+    monkeypatch.setattr(iw, "probe_status", lambda *a, **k: None)
+    monkeypatch.setattr("cli.client.api_get", lambda *a, **k: _FakeResp("NEW\n"))
+    import cli.lib.commands as cmds
+    import cli.lib.hooks as hooks
+
+    monkeypatch.setattr(hooks, "install_claude_hooks", lambda ws: None)
+    monkeypatch.setattr(cmds, "install_claude_commands", lambda ws: None)
+    import cli.commands.refresh_marketplace as rm
+
+    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", tmp_path / "no-clone")
+    monkeypatch.setattr(rm, "refresh_marketplace", lambda *, check, bootstrap: None)
+    import cli.commands.push as push_cmd
+
+    monkeypatch.setattr(
+        push_cmd, "push", lambda **k: typer.echo(json.dumps({"sessions": 0, "local_md": False, "errors": []}))
+    )
+    import cli.lib.pull as pull
+
+    monkeypatch.setattr(pull, "run_pull", lambda *a, **k: _FakePull())
+
+    result = runner.invoke(update_app, ["--json"])
+    assert result.exit_code == 0, result.output
+    steps = json.loads(result.stdout.strip())["steps"]
+    failed = [s for s in steps if s["stage"] == "server-features"]
+    assert failed and failed[0]["status"] == "error" and "not writable" in failed[0]["detail"]
+    assert {"marketplace", "push"} <= {s["stage"] for s in steps}
 
 
 def test_update_exits_zero_when_config_dir_unwritable(monkeypatch):

@@ -1,0 +1,19 @@
+name: cost_per_click
+display_name: Cost per Click
+category: conversion
+type: ratio
+unit: EUR
+grain: total
+table: campaigns
+expression: "SUM(spend) / SUM(clicks)"
+time_column: start_date
+description: "Marketing spend divided by clicks across all campaigns."
+dimensions:
+  - channel
+synonyms:
+  - cpc
+notes:
+  - "Campaigns with zero clicks still add their spend to the numerator."
+sql: |
+  SELECT ROUND(SUM(spend) / SUM(clicks), 4) AS cost_per_click
+  FROM campaigns

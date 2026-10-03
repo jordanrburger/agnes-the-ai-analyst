@@ -463,6 +463,27 @@ class EdgeEndpointMissing(RuntimeError):
         super().__init__(f"edge endpoint missing: {src} -[{type}]-> {dst}")
 
 
+def _latest_date_attribute_conflicts_sql(subject_column: str) -> str:
+    return f"""
+        WITH dated AS (
+            SELECT c.{subject_column} AS subject_id, kv.key, kv.value, c.document_date
+            FROM claims c
+            CROSS JOIN LATERAL jsonb_each(c.attrs) AS kv(key, value)
+            WHERE c.{subject_column} = ANY(:ids) AND c.document_date IS NOT NULL
+        ),
+        latest AS (
+            SELECT subject_id, key, MAX(document_date) AS document_date
+            FROM dated
+            GROUP BY subject_id, key
+        )
+        SELECT d.subject_id, d.key, d.document_date, jsonb_agg(DISTINCT d.value) AS values
+        FROM dated d
+        JOIN latest l ON l.subject_id = d.subject_id AND l.key = d.key AND l.document_date = d.document_date
+        GROUP BY d.subject_id, d.key, d.document_date
+        HAVING COUNT(DISTINCT d.value) > 1
+    """
+
+
 def _decode_jsonb(value: Any) -> Any:
     """PG JSONB columns come back as ``str`` through a raw ``sa.text()``
     query on this driver stack (see ``src/repositories/knowledge_pg.py``);
@@ -6236,6 +6257,7 @@ class GraphPgRepository:
         review_items: List[Dict[str, Any]] = []
         corrections_active: List[Dict[str, Any]] = []
         touched_fact_ids: set = set()
+        touched_edge_ids: dict[str, tuple[str, str, str]] = {}
         touched_edge_pairs: set = set()
         # Edges skipped because `create_edge` hit `EdgeEndpointMissing` — an
         # endpoint fact resolved fine but was gone by the time the edge
@@ -6260,6 +6282,7 @@ class GraphPgRepository:
             conn: Connection,
             row_attrs: Optional[Dict[str, Any]] = None,
             alias_targets: Optional[List[Tuple[str, str]]] = None,
+            edge_key: tuple[str, str, str] | None = None,
         ) -> None:
             """``alias_targets`` — ``[(type, natural_key), ...]`` — names
             the alias(es) THIS evidence is establishing/reinforcing:
@@ -6422,6 +6445,8 @@ class GraphPgRepository:
                         claims_accepted_via_identity += 1
                     if kind == "fact":
                         touched_fact_ids.add(subject_id)
+                    elif kind == "edge" and edge_key is not None:
+                        touched_edge_ids[subject_id] = edge_key
 
         # ---- nodes: alias resolution + evidence.
         node_fact_ids: Dict[str, str] = {}
@@ -6566,6 +6591,7 @@ class GraphPgRepository:
                         # from here, or it stays permanently admin-only despite
                         # being visible and findable by existence.
                         alias_targets=[(src_res["type"], src_id), (dst_res["type"], dst_id)],
+                        edge_key=(src_id, edge_type, dst_id),
                     )
             except EdgeEndpointMissing:
                 edges_skipped_missing_endpoint += 1
@@ -6647,16 +6673,7 @@ class GraphPgRepository:
             with self._engine.connect() as conn:
                 conflict_rows = (
                     conn.execute(
-                        sa.text(
-                            """
-                            SELECT c.fact_id, kv.key, c.document_date, jsonb_agg(DISTINCT kv.value) AS values
-                            FROM claims c
-                            CROSS JOIN LATERAL jsonb_each(c.attrs) AS kv(key, value)
-                            WHERE c.fact_id = ANY(:ids) AND c.document_date IS NOT NULL
-                            GROUP BY c.fact_id, kv.key, c.document_date
-                            HAVING COUNT(DISTINCT kv.value) > 1
-                            """
-                        ),
+                        sa.text(_latest_date_attribute_conflicts_sql("fact_id")),
                         {"ids": list(touched_fact_ids)},
                     )
                     .mappings()
@@ -6666,7 +6683,32 @@ class GraphPgRepository:
                 review_items.append(
                     {
                         "type": "attribute_conflict",
-                        "subject_id": r["fact_id"],
+                        "subject_id": r["subject_id"],
+                        "key": r["key"],
+                        "document_date": r["document_date"].isoformat(),
+                        "values": _decode_jsonb(r["values"]),
+                    }
+                )
+        if touched_edge_ids:
+            with self._engine.connect() as conn:
+                edge_conflict_rows = (
+                    conn.execute(
+                        sa.text(_latest_date_attribute_conflicts_sql("edge_id")),
+                        {"ids": list(touched_edge_ids)},
+                    )
+                    .mappings()
+                    .all()
+                )
+            for r in edge_conflict_rows:
+                e_src, e_type, e_dst = touched_edge_ids[r["subject_id"]]
+                review_items.append(
+                    {
+                        "type": "attribute_conflict",
+                        "subject_id": r["subject_id"],
+                        "edge_id": r["subject_id"],
+                        "src": e_src,
+                        "edge_type": e_type,
+                        "dst": e_dst,
                         "key": r["key"],
                         "document_date": r["document_date"].isoformat(),
                         "values": _decode_jsonb(r["values"]),

@@ -107,6 +107,13 @@ are typing is also kept if you reload the page in the same browser tab, until
 the message has actually gone out; opening a link that starts the chat with a
 question puts that question in the box instead.
 
+### If you send messages very quickly
+
+Sending several messages within a few seconds trips a short burst limit.
+{{ brand }} asks you to wait, says how many seconds, and keeps the
+conversation as it was; the message you sent was not lost, send it again after
+the wait.
+
 ### If you hit your conversation limit
 
 Each instance limits how many conversations you can have running at the same
@@ -134,7 +141,10 @@ up.
 
 **Archive versus delete.** Archive puts a conversation away: it leaves the
 active list, and you can bring it back with **Restore** from the archived
-view. Delete removes it for good. When in doubt, archive.
+view. Delete removes it for good: the conversation, its messages, the
+transcript copy an administrator could open, and what was derived from it.
+Only token and cost totals stay, with nothing linking them to you or to the
+conversation. When in doubt, archive.
 
 Labels on a row tell you more about it:
 
@@ -154,7 +164,7 @@ Click **+** next to the message box to add a file:
 
 | Option | What to use it for | Limits |
 |---|---|---|
-| Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table. | 20 MB |
+| Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table; that works for CSV, Parquet and `.xlsx`, not for old `.xls` files (save those as `.xlsx` or CSV first). | 20 MB |
 | Image / Document | Screenshots, PDFs, Word, PowerPoint, text and Markdown files. | 20 MB |
 | Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to your [Library](/library), private to you unless you choose to share it. | 50 MB |
 | Previous upload | Reuse a file you already uploaded in another conversation. | — |
@@ -183,8 +193,19 @@ Good to know:
   is listed under `uploads/` in that conversation's **Files** panel. To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
+- Two conversations can each have their own file with the same name, for
+  example `data.csv`. Each conversation reads its own, and adding a file in
+  one never changes the other's. Adding a file with the same name to the
+  same conversation again replaces that conversation's file. If you pick a
+  **Previous upload** whose name a conversation already uses for a different
+  file, it is not added; upload it again under another name to keep both.
 - Some formats are not accepted — for example HEIC photos from a phone or
   Outlook `.msg` files. Save them as JPG or PDF first.
+- A document or image you attach is also saved to your [Library](/library)
+  so it outlives the conversation. Legacy Word `.doc` files and `.svg`
+  images stay with the conversation only; when that happens the upload tells
+  you, and saving as `.docx` or exporting a PNG gives you a copy that is
+  searchable too.
 - A file you attach is only for your conversation. It does not change the
   data your organization shares in the Library.
 

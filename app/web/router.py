@@ -127,6 +127,7 @@ from src.repositories import (
     users_repo,
 )
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
+from src.store_guardrails import review_marker
 from src.sync_state_key import fetch_sync_state_row_for_registry_row, sync_state_row_for_registry_row
 
 
@@ -1843,6 +1844,11 @@ async def how_it_works_page(
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/connections/{{source_id}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/connections/{source_id}", response_class=HTMLResponse)
 async def connection_detail_page(
     source_id: str,
@@ -3517,8 +3523,45 @@ async def agents_page(
         # badge lands here, so this page has to show where the problem is).
         agent_attention_by_agent=attention_by_agent(user["id"]) if get_agent_profiles_enabled() else {},
         daily_spend_limit=_daily_spend_limit(request, user.get("email") or ""),
+        wallet_spending=_wallet_spending(user["id"]),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _wallet_spending(user_id: str) -> dict[str, Any] | None:
+    from app.switches import switch_value
+
+    if not switch_value("wallet"):
+        return None
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+    from src.wallet.limits import day_bounds, month_bounds
+    from src.wallet.units import atomic_to_usd
+
+    try:
+        repo = wallet_repo()
+        allowance = repo.get_allowance(user_id)
+        now = datetime.now(UTC)
+        day_start, day_end = day_bounds(now)
+        month_start, month_end = month_bounds(now)
+        today = repo.usage_for(funding_user_id=user_id, since=day_start, until=day_end)
+        month = repo.usage_for(funding_user_id=user_id, since=month_start, until=month_end)
+    except RequiresPostgresBackend:
+        return {"allowance": None, "available": False}
+    except Exception:
+        logger.warning("agents page: wallet allowance read failed for %s", user_id, exc_info=True)
+        return {"allowance": None, "available": True}
+    if allowance is None:
+        return {"allowance": None, "available": True}
+    return {
+        "available": True,
+        "allowance": {
+            "daily_usd": atomic_to_usd(allowance["daily_atomic"]),
+            "monthly_usd": atomic_to_usd(allowance["monthly_atomic"]),
+            "frozen": bool(allowance["frozen"]),
+            "spent_today_usd": atomic_to_usd(today.settled + today.outstanding),
+            "spent_month_usd": atomic_to_usd(month.settled + month.outstanding),
+        },
+    }
 
 
 def _daily_spend_limit(request: Request, email: str) -> dict[str, Any] | None:
@@ -6768,6 +6811,8 @@ async def me_artifact_watches_page(
     every artifact they watch, and a form for a new channel. A static shell —
     js/artifact_watch.js fetches everything from
     ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``."""
+    if not _artifacts_nav_enabled():
+        return RedirectResponse(url="/", status_code=302)
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
 
@@ -8387,6 +8432,11 @@ async def documentation_api(
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/documentation",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/documentation", response_class=HTMLResponse)
 async def documentation_index(
     request: Request,
@@ -12169,6 +12219,7 @@ async def admin_store_submission_detail_page(
         delete_blocked_reason=delete_blocked_reason,
         sibling_submissions=sibling_submissions,
         guardrails_llm_ready=get_guardrails_enabled() and get_guardrails_llm_provider_ready(),
+        review_state=review_marker.review_state(sub),
     )
     return templates.TemplateResponse(request, "admin_store_submission_detail.html", ctx)
 

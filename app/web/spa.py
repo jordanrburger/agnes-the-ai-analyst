@@ -44,6 +44,7 @@ from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_instance_brand,
+    get_instance_brand_short,
     get_instance_name,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
@@ -147,35 +148,41 @@ class EntityLookup:
     must answer the same 404 the Jinja twin gives, not a 200 shell that renders
     an error client-side."""
 
-    exists: Callable[[str], bool]
+    exists: Callable[[str, dict[str, Any]], bool]
     not_found: str
 
 
-def _data_package_exists(package_id: str) -> bool:
+def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_packages_repo
 
     return data_packages_repo().get(package_id) is not None  # mirror the Jinja handler's lookup
 
 
-def _mcp_tool_exists(tool_id: str) -> bool:
+def _mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
+    from app.api.mcp_passthrough import source_detail_payload
+
+    return source_detail_payload(source_id, user) is not None
+
+
+def _mcp_tool_exists(tool_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import tool_registry_repo
 
     return tool_registry_repo().get(tool_id) is not None
 
 
-def _table_exists(table_id: str) -> bool:
+def _table_exists(table_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import table_registry_repo
 
     return table_registry_repo().get(table_id) is not None
 
 
-def _data_package_slug_exists(slug: str) -> bool:
+def _data_package_slug_exists(slug: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_packages_repo
 
     return data_packages_repo().get_by_slug(slug) is not None
 
 
-def _store_submission_exists(submission_id: str) -> bool:
+def _store_submission_exists(submission_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import store_submissions_repo
 
     return store_submissions_repo().get(submission_id) is not None
@@ -184,6 +191,7 @@ def _store_submission_exists(submission_id: str) -> bool:
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
+    "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
     "mcp_tool": EntityLookup(exists=_mcp_tool_exists, not_found="mcp_tool_not_found"),
     "table": EntityLookup(exists=_table_exists, not_found="table_not_found"),
     "data_package_by_slug": EntityLookup(exists=_data_package_slug_exists, not_found="data_package_not_found"),
@@ -550,7 +558,11 @@ def build_bootstrap(
             "can_chat": can_chat,
         },
         "csrf_token": csrf_token,
-        "instance": {"name": get_instance_name(), "brand": get_instance_brand()},
+        "instance": {
+            "name": get_instance_name(),
+            "brand": get_instance_brand(),
+            "brand_short": get_instance_brand_short(),
+        },
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in routes],
     }
@@ -632,7 +644,7 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             # existence can only be answered per-request anyway.
             value = request.path_params[param]
             lookup = ENTITIES[route.entity]
-            if not lookup.exists(value):
+            if not lookup.exists(value, user):
                 raise HTTPException(status_code=404, detail=lookup.not_found)
         return render_shell(request, user, route, routes)
 

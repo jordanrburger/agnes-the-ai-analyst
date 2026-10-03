@@ -26,6 +26,7 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.resource_types import ResourceType, list_resource_types
+from connectors.sharepoint import site_group_map
 from src.audit_helpers import log_safe
 from src.grant_scopes import (
     EVERYONE_TARGET_ID,
@@ -1068,6 +1069,10 @@ async def delete_group(
         f"group:{group_id}",
         {"name": g["name"]},
     )
+    try:
+        site_group_map.scrub_group_from_connections(group_id, actor_id=user["id"])
+    except Exception:
+        logger.exception("could not scrub deleted group %s from SharePoint site-group maps", group_id)
 
 
 # ---------------------------------------------------------------------------
@@ -2180,14 +2185,14 @@ def _count_through_relation(relation) -> int:
     own SELECT in an outer COUNT, bound with its own params, against the
     analytics connection every registered table's master view lives on.
     """
-    from src.access_policy import PolicyError
+    from src.access_policy import PolicyError, catalog_relation_sql
     from src.db import get_analytics_db_readonly
 
     conn = get_analytics_db_readonly()
     try:
         try:
             return conn.execute(
-                f"SELECT COUNT(*) FROM ({relation.relation_sql}) AS __agnes_effective_access_count__",
+                f"SELECT COUNT(*) FROM ({catalog_relation_sql(relation)}) AS __agnes_effective_access_count__",
                 relation.params,
             ).fetchone()[0]
         except Exception as exc:

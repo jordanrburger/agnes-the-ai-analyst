@@ -46,6 +46,13 @@ from src.mcp_tooling import (
 from src.models.issue_reports import ISSUE_STATUS_ACTIVE
 
 
+def _with_paid_fetch_guidance(fn):
+    from app.chat.runner import PAID_FETCH_GUIDANCE
+
+    fn.__doc__ = (fn.__doc__ or "").replace("{PAID_FETCH_GUIDANCE}", PAID_FETCH_GUIDANCE)
+    return fn
+
+
 def _path_segment(value: object) -> str:
     """Percent-encode ONE caller-controlled URL path segment.
 
@@ -546,6 +553,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "collection_update",
     "knowledge_search",
     "glossary_search",
+    "glossary_get",
     # The metric REGISTRY (`metric_definitions`) — canonical SQL and business
     # rules for a named business metric. Triple-surface with GET /api/metrics
     # + GET /api/metrics/{id} + `agnes catalog --metrics [--show <id>]`.
@@ -562,6 +570,11 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # never to invent.
     "metrics_list",
     "metric_get",
+    "wallet_overview",
+    "wallet_purchases",
+    "wallet_paid_fetch",
+    "wallet_status",
+    "wallet_discover",
     # Open semantic-layer contract (Task 12) — read-only search + get over
     # canonical Ossie semantic models. Triple-surface with
     # GET /api/semantic-models/search + GET /api/semantic-models/{slug}.yaml
@@ -1172,6 +1185,10 @@ RETIRED_TOOL_NAMES: frozenset[str] = frozenset(RETIRED_TOOL_ALIASES)
 
 ADMIN_TOOL_NAMES: frozenset[str] = frozenset(n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_"))
 
+ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
+    n for n in FOUNDATION_TOOL_NAMES if n.startswith(("artifact_", "design_system_", "admin_artifacts_"))
+)
+
 #: What `metrics_list` keeps from a registry row. `GET /api/metrics` returns
 #: the FULL record — `sql`, every `sql_variants` entry, `validation`,
 #: `expression`, `filters` — which is the wrong payload for a discovery call:
@@ -1207,8 +1224,21 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: mentions the flag — the common case.
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", False),
-    (frozenset(DATA_APP_TOOL_NAMES), "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
+    (frozenset(DATA_APP_TOOL_NAMES) | {"data_app_link"}, "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
+    (ARTIFACT_TOOL_NAMES, "artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
+    (
+        frozenset({"wallet_overview", "wallet_purchases", "wallet_paid_fetch", "wallet_status", "wallet_discover"}),
+        "wallet",
+        "enabled",
+        "",
+        False,
+    ),
+)
+
+
+_WALLET_DISCOVER_NOTE = (
+    "Listed services are not an endorsement; quote one with wallet_paid_fetch quote_only before buying."
 )
 
 
@@ -1731,6 +1761,30 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
+    async def glossary_get(term_id: str) -> dict:
+        """Read one business-term definition (glossary) by its id.
+
+        Use the `id` a `glossary_search` hit carries. Same RBAC tier as
+        `glossary_search` (any authenticated user). Mirrors
+        `GET /api/glossary/{id}` and `agnes glossary show`.
+
+        Args:
+            term_id: The glossary term id from `glossary_search`.
+        """
+        from urllib.parse import quote
+
+        if not term_id or any(segment in ("", ".", "..") for segment in term_id.split("/")):
+            raise ValueError("term_id must be a glossary term id, without empty or dot path segments")
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/glossary/{quote(term_id, safe='/')}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
     async def metrics_list(category: str = "", offset: int = 0) -> dict:
         """List the registered business metrics you can see (RBAC-filtered).
 
@@ -1858,6 +1912,188 @@ def register_foundation_tools(
             r = await c.get(f"{base_url}/api/metrics/{quoted}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True)
+    async def wallet_overview() -> dict:
+        """Read the Agent Wallet's finance overview (needs the Agent Wallet grant).
+
+        Returns `address`, `network`, `status` (`active` or `frozen`),
+        `balance_usd` (null with a `balance_error` of `not_configured` or
+        `chain_unavailable` when the chain cannot be read), `outstanding_usd`
+        (reserved plus signed, not yet settled), `settled_today_usd`,
+        `settled_month_usd`, `signed_count`, `scan_cursor_block` and
+        `scan_halted_reason`. Read-only: freezing the wallet or blocking a
+        Merchant is a human action and has no tool.
+
+        Mirrors ``GET /api/v1/wallet/overview`` and ``agnes admin wallet overview``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/v1/wallet/overview", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def wallet_purchases(
+        user_id: str = "",
+        agent_id: str = "",
+        merchant_id: str = "",
+        mandate_id: str = "",
+        state: str = "",
+        since: str = "",
+        limit: int = 100,
+    ) -> dict:
+        """List Wallet Purchases across every user, newest first (needs the Agent Wallet grant).
+
+        Each entry carries `id`, `reserved_at`, `funding_user_id`, `agent_id`,
+        `session_id`, `turn_id`, `merchant_origin`, `url`, `purpose`,
+        `amount_usd`, `state` (`reserved`, `signed`, `settled`, `released` or
+        `refused`), `refusal`, `tx_hash` and `response_status`.
+
+        Args:
+            user_id: Only purchases funded by this Funding User.
+            agent_id: Only purchases made by this agent.
+            merchant_id: Only purchases from this Merchant.
+            mandate_id: Only purchases under this Spending Mandate.
+            state: Only purchases in this state.
+            since: ISO-8601 timestamp; only purchases reserved at or after it.
+            limit: Max rows (default 100, at most 1000).
+
+        Mirrors ``GET /api/v1/wallet/finance/purchases`` and ``agnes admin wallet purchases``.
+        """
+        params = {
+            k: v
+            for k, v in {
+                "user_id": user_id,
+                "agent_id": agent_id,
+                "merchant_id": merchant_id,
+                "mandate_id": mandate_id,
+                "state": state,
+                "since": since,
+                "limit": limit,
+            }.items()
+            if v != ""
+        }
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/wallet/finance/purchases", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            rows = r.json()
+        return {"purchases": rows, "count": len(rows)}
+
+    @tool(read_only=False, destructive=True, open_world=True)
+    @_with_paid_fetch_guidance
+    async def wallet_paid_fetch(
+        url: str,
+        max_amount_usd: str,
+        purpose: str,
+        expected_deliverable: str,
+        method: str = "GET",
+        body: str = "",
+        headers: dict[str, str] | None = None,
+        idempotency_key: str = "",
+        quote_only: bool = False,
+    ) -> dict:
+        """Fetch an HTTPS URL and pay its x402 price (HTTP 402) in USDC from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. Quote first with quote_only true. A refusal code means pick another path. Retry with the same idempotency_key, never re-buy.
+
+        {PAID_FETCH_GUIDANCE}
+
+        Set max_amount_usd to the most you will pay for this one request, and
+        state purpose and expected_deliverable truthfully: they are checked
+        against the mandate's task. Refusal reasons include no mandate,
+        mandate or allowance exhausted, merchant blocked and over your max
+        amount.
+
+        Works only inside an agent run that holds a Spending Mandate; any
+        other caller is refused with `wallet_requires_agent`. `delivered`
+        false with `paid` true means the merchant took the authorization but
+        sent no content yet. A UTF-8 response body comes back as text in
+        `body` (cut at 200 KB, flagged `body_truncated_for_model`); any other
+        body stays base64 and is flagged `body_is_base64`.
+
+        Args:
+            url: HTTPS URL to fetch.
+            max_amount_usd: Most you will pay for this request, e.g. "0.25".
+            purpose: Why this purchase serves the mandate's task.
+            expected_deliverable: What the response should contain.
+            method: HTTP method, default GET.
+            body: Request body as UTF-8 text.
+            headers: Request headers.
+            idempotency_key: Key of an earlier call to retry; minted when empty.
+            quote_only: true returns the merchant's price and terms without paying.
+
+        Mirrors ``POST /api/v1/wallet/purchases`` and ``agnes wallet buy``.
+        """
+        import uuid
+
+        from app.chat import runner as chat_runner
+
+        key = idempotency_key or uuid.uuid4().hex
+        if not url:
+            return {"error": "invalid_request", "detail": "url is required", "idempotency_key": key}
+        payload: dict[str, Any] = {
+            "url": url,
+            "method": method or "GET",
+            "max_amount_usd": max_amount_usd,
+            "purpose": purpose,
+            "expected_deliverable": expected_deliverable,
+            "headers": {str(k): str(v) for k, v in (headers or {}).items()},
+            "idempotency_key": key,
+            "quote_only": bool(quote_only),
+        }
+        if body:
+            payload["body_base64"] = base64.b64encode(body.encode("utf-8")).decode()
+        status, data = await _wallet_call("POST", "/api/v1/wallet/purchases", json_body=payload)
+        return chat_runner.present_purchase(status, data, key)
+
+    @tool(read_only=True)
+    async def wallet_status() -> dict:
+        """Show this agent run's Spending Mandate: its task, remaining and outstanding USD, and recent Wallet Purchases with their states. Free; call it before buying to check what you can still spend.
+
+        Works only inside an agent run; any other caller is refused with
+        `wallet_requires_agent`.
+
+        Mirrors ``GET /api/v1/wallet/status`` and ``agnes wallet status``.
+        """
+        from app.chat import runner as chat_runner
+
+        status, data = await _wallet_call("GET", "/api/v1/wallet/status")
+        return data if status == 200 else chat_runner.wallet_error(status, data)
+
+    @tool(read_only=True)
+    async def wallet_discover(query: str, max_price_usd: str = "", limit: int = 20) -> dict:
+        """Search the public x402 discovery catalog for paid HTTP services the Agent Wallet can pay (its network, USDC, exact scheme), cheapest first. Every word of the query must appear in the service's description or URL. The catalog lists services others have paid; it is not an endorsement. Free and read-only; quote a service with wallet_paid_fetch quote_only true before buying it.
+
+        Args:
+            query: Words to look for, e.g. "weather forecast".
+            max_price_usd: Highest price per call in USD, e.g. "0.05".
+            limit: Maximum services returned (1-100, default 20).
+
+        Mirrors ``GET /api/v1/wallet/services`` and ``agnes wallet discover``.
+        """
+        from app.chat import runner as chat_runner
+
+        params: dict[str, Any] = {"query": query, "limit": max(1, min(100, int(limit)))}
+        if max_price_usd.strip():
+            params["max_price_usd"] = max_price_usd.strip()
+        status, data = await _wallet_call("GET", "/api/v1/wallet/services", params=params)
+        if status != 200:
+            return chat_runner.wallet_error(status, data)
+        return {**data, "note": _WALLET_DISCOVER_NOTE}
+
+    async def _wallet_call(
+        method: str, path: str, *, json_body: dict | None = None, params: dict | None = None
+    ) -> tuple[int | None, dict]:
+        timeout = httpx.Timeout(connect=15.0, read=180.0, write=30.0, pool=15.0)
+        try:
+            async with httpx.AsyncClient() as c:
+                r = await c.request(
+                    method, f"{base_url}{path}", headers=headers_fn(), json=json_body, params=params, timeout=timeout
+                )
+            data = r.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            return None, {"error": "wallet_request_failed", "detail": type(exc).__name__}
+        return r.status_code, data if isinstance(data, dict) else {"error": "bad_response"}
 
     @tool(read_only=True)
     async def semantic_model_search(query: str, k: int = 10) -> dict:
@@ -5529,8 +5765,10 @@ def register_foundation_tools(
         One chronological feed folding in ``audit_log`` (admin/API actions),
         ``sync_history`` (table syncs), ``llm_usage`` (per-call agent token
         accounting), and ``agent_scope_snapshots`` (agent-runtime effective
-        scope at spawn). ``chat_messages`` is never included — privacy
-        decision, no admin viewer for chat transcripts by design.
+        scope at spawn). ``chat_messages`` is never part of this feed.
+        Chat transcripts are a separate surface: while
+        ``sessions.include_chat`` is on (the default) an admin reads them at
+        ``/admin/sessions``.
 
         Args:
             since_minutes: How far back to look (default 1440 = 24h, max 43200 = 30d).

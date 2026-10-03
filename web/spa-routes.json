@@ -130,12 +130,27 @@
       "admin": true
     },
     {
+      "path": "/documentation",
+      "spa": false,
+      "title": "Documentation",
+      "chrome": "app",
+      "admin": false
+    },
+    {
       "path": "/me/memory-mining",
       "spa": false,
       "title": "Memory mining",
       "chrome": "app",
       "admin": false,
       "stylesheets": ["css/section_card.css"]
+    },
+    {
+      "path": "/connections/{source_id}",
+      "spa": false,
+      "title": "Connection",
+      "chrome": "app",
+      "admin": false,
+      "entity": "mcp_source"
     },
     {
       "path": "/admin/semantic-sources",
