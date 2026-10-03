@@ -769,7 +769,7 @@ def _codex_step3_lines() -> list[str]:
 
 def _claude_changes_lines(brand: str) -> list[str]:
     return [
-        "- Creates the workspace folder named in the person's message (default",
+        "- Sets up the workspace folder named in the person's message (default",
         f"  `~/{brand}`): `CLAUDE.md` (instructions for the agent), `AGNES_WORKSPACE.md`",
         "  (what was installed and how to remove it), `.claude/settings.json` with",
         "  SessionStart/SessionEnd sync hooks, and a first download of the data the",
@@ -834,7 +834,7 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes", agent: str | N
         "declines home and system directories, and asks before adopting a folder",
         "that already holds unrelated files — `--accept-dir` is the explicit",
         "opt-in for that case, and the decision belongs to the person. An empty",
-        "or missing folder is created as-is.",
+        "folder is used as-is; a folder that does not exist is refused.",
         "",
     ]
     if has_ca:
