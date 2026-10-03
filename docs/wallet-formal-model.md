@@ -1,0 +1,142 @@
+# Agent Wallet: formal model and concurrency test
+
+The Agent Wallet purchase protocol is checked two ways:
+
+- `formal/wallet/WalletPurchase.tla` — a TLA+ model that TLC explores
+  exhaustively for a small instance (every interleaving of three purchase
+  requests, the reconciler, the merchant, the chain and the admin writers).
+- `tests/db_pg/test_wallet_concurrency_stateful.py` — a Hypothesis
+  `RuleBasedStateMachine` that drives the real `WalletService`, the real
+  Postgres repository and the real `reconcile_once` with a fake merchant and a
+  fake chain, and checks the same invariants against the database after every
+  step.
+
+The design these check is in `docs/adr/0002`–`0005` and
+`docs/superpowers/specs/2026-10-02-agent-wallet-design.md`.
+
+## What the model covers
+
+The header of `WalletPurchase.tla` maps every action to the function it
+models. In short:
+
+- **Requests.** Three purchase requests; requests 1 and 2 retry the same
+  idempotency key, request 3 uses a second key on a second mandate. Each
+  request follows `WalletService.purchase` step by step: the unlocked reads
+  first (`get_purchase_by_key`, `get_active_wallet`, `find_active_mandate`,
+  `_existing_for_key`), then `reserve_purchase` taking the row locks one at a
+  time in the code's order (wallet → allowance → mandate → merchants), the
+  re-read and every check under the locks, the insert, signing (which may
+  fail and release), `mark_signed` (unlocked read, the same lock chain, the
+  authority and signer-address re-check, the conditional transition), and the
+  delivery loop with its retry decision. A retry with a signed but
+  undelivered authorization re-sends the stored one (`_replay`).
+- **Limits.** Mandate total, allowance daily and monthly, merchant budget
+  (the merchant is promoted), per-purchase cap and instance ceiling, all
+  computed over `reserved + signed + settled` as `_limit_checks` does. One
+  funding user and one UTC window, so daily and monthly differ only by limit.
+- **Merchant and chain.** The merchant may submit any authorization it
+  received, at any time before it expires. The chain is a set of used nonces
+  that become visible to the reconciler only once finalized; validity expiry
+  and the finalization of a block after it are separate steps.
+- **Reconciler.** Releases stale reservations at any time (the lease is
+  modelled as "may expire whenever"), scans finalized evidence under the
+  wallet row lock, settles a signed purchase whose nonce it has seen used
+  (under the wallet lock), and releases one whose expiry is covered by the
+  scan and whose nonce is unused.
+- **Admin.** Wallet freeze/unfreeze, user (allowance) freeze, mandate
+  revocation, merchant block (`update_merchant`: wallet lock, then merchant),
+  key rotation on the same network and the network switch with its
+  `purchases_in_flight` guard (`create_wallet`). Which of these run is chosen
+  per config (`AdminOps`) to keep each run to a few minutes.
+
+## Invariants
+
+| Name | Property |
+|---|---|
+| `WithinLimits` | (a) reserved + signed + settled never exceeds any limit it was checked against |
+| `OneAuthorizationPerKey` | (b) the merchant only ever receives one authorization (nonce) per idempotency key |
+| `SettledOnce`, `SettledMeansUsed` | (c) a purchase settles at most once, and only after its nonce is used on chain |
+| `NoUnaccountedSpend` | (d) every used nonce belongs to a purchase row, and no released purchase's nonce is used on chain |
+| `NoResendAfterFreeze` | (e) no re-send of a signed authorization is decided after a freeze, user freeze or switch-off |
+| `NoSwitchInFlight`, `SignedByLiveKey` | (f) no network switch while the live wallet has reserved or signed purchases; nothing is signed against a retired or rotated key |
+| `NoLockCycle` | the wait-for graph over the row locks never has a cycle (deadlock freedom of the lock order) |
+| `SignedResolves` | (g) under fairness, every signed purchase eventually becomes settled or released |
+
+Key rotation on the same network is deliberately **not** refused while
+purchases are in flight (ADR 0002: retiring a key stops new signing only; the
+retired wallet keeps being reconciled), so (f) is checked as the code and the
+ADR state it: the switch guard covers the live wallet, and `mark_signed`'s
+signer-address re-check fences a reservation made under the old key.
+
+## Configs
+
+| Config | Checks | Result (local, Apple M-series) |
+|---|---|---|
+| `WalletPurchase.cfg` | all safety invariants, freeze/unfreeze | clean, 2.3 M distinct states, ~30 s |
+| `WalletPurchase__authority.cfg` | same, with user freeze, revoke, merchant block | clean, 9.1 M states, ~2 min |
+| `WalletPurchase__rotation.cfg` | same, with freeze, key rotation, network switch | clean, 4.9 M states, ~5 min |
+| `WalletPurchase__liveness.cfg` | `SignedResolves` under fairness | clean, 109 k states |
+| `WalletPurchase__pre_fix.cfg` | `EXPECT: violation NoResendAfterFreeze` — the loop before the fix | violation, as expected |
+| `WalletPurchase__resend_toctou.cfg` | `EXPECT: violation NoResendAfterFreezeStrict` — accepted limit | violation, as expected |
+
+`NoResendAfterFreezeStrict` asks for more than the code can promise: the halt
+check is an unlocked read followed by an HTTP send, so a freeze that commits
+between the two lets that one attempt through. Holding the wallet row lock
+across a merchant round trip would stall every purchase and every freeze, and
+the chain still decides whether a delivered authorization settles.
+
+## The bug the model found
+
+`WalletPurchase__pre_fix.cfg` reproduces it in 19 steps: a purchase signs,
+its first delivery attempt times out, finance freezes the wallet, and
+`_deliver` sends the same authorization again — the loop re-checked nothing
+between attempts, although ADR 0004 promises that a freeze stops every
+re-send. `_deliver` now calls `_resend_halted` before every attempt after the
+first and returns the refusal (`wallet_frozen`, `user_frozen`,
+`wallet_disabled`) on the outcome. Pinned by
+`tests/db_pg/test_wallet_service_pg.py::test_halt_during_the_first_send_stops_the_remaining_attempts`
+and found independently by the stateful test (`race(admin='freeze',
+on_first_paid=True, script=['timeout', 'timeout'])`) when the fix is
+reverted.
+
+## What is not modelled
+
+- Time windows: one UTC day and month; a reservation straddling midnight, and
+  the clock read before the locks, are not modelled.
+- The `duplicate_intent` window, idempotency fingerprint conflicts, quote-only
+  calls, intent checks and manifest/payee checks: they refuse before or
+  outside the protocol's concurrent part.
+- Wallets sharing an address (a re-used retired key) and the per-sibling
+  journaling of chain events; scan halts, chain-id mismatch, reorgs and
+  `AuthorizationCanceled`.
+- Several funding users, several merchants and same-origin merchant rows (the
+  merchant lock is one lock).
+- Purchase-row locks: every write to `wallet_purchases` is a single
+  conditional statement taken last (or alone), so it is modelled as atomic.
+- Multi-row admin locks are taken atomically in order (`create_wallet`
+  locking the live wallet and its mandates).
+
+## Running it
+
+TLC needs Java 17+ and the pinned `tla2tools.jar` (v1.7.4, the checksum is in
+`.github/workflows/formal-models.yml`):
+
+    mkdir -p ~/.local/share/tla
+    curl -sSfL -o ~/.local/share/tla/tla2tools.jar \
+      https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+    formal/run_tlc.sh formal/wallet
+    VERBOSE=1 formal/run_tlc.sh formal/wallet/WalletPurchase__pre_fix.cfg
+
+CI runs the same script in the advisory `formal-models` workflow on pull
+requests that touch `formal/**`, `src/wallet/**` or the wallet repository and
+API files.
+
+The stateful test runs in the normal Postgres test lane; raise
+`AGNES_STATEFUL_EXAMPLES` / `AGNES_STATEFUL_STEPS` for a longer search:
+
+    AGNES_STATEFUL_EXAMPLES=200 .venv/bin/pytest \
+      tests/db_pg/test_wallet_concurrency_stateful.py --timeout 0 -q
+
+When you change `src/wallet/service.py`, `src/wallet/reconcile.py` or
+`src/repositories/wallet_pg.py`, re-read the model header and update the
+model in the same PR.
