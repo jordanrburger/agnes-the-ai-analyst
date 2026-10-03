@@ -417,3 +417,21 @@ def test_remove_without_claude_and_without_flag_still_removes(iso, monkeypatch):
     result = CliRunner().invoke(app, ["profile", "remove", "acme", "--yes"])
     assert result.exit_code == 0, result.output
     assert not iso["acme"].exists()
+
+
+@pytest.mark.parametrize("claude_available", [False, True])
+def test_remove_refuses_when_a_registered_entry_cannot_be_verified(iso, monkeypatch, claude_available):
+    import cli.commands.global_scope as gs
+    from cli.main import app
+
+    (iso["home"] / ".claude.json").write_text(
+        json.dumps({"mcpServers": {"agnes-acme": {"command": "/x/agnes", "args": ["--profile", "acme", "mcp"]}}})
+    )
+    monkeypatch.setattr(gs, "_claude_cmd", (lambda: ["claude"]) if claude_available else (lambda: None))
+    monkeypatch.setattr(gs, "_mcp_entry_state", lambda: "unknown")
+    monkeypatch.setattr(gs, "_http_mcp_info", lambda: ("absent", None))
+    monkeypatch.setattr("cli.commands.profile._revoke_profile_token", lambda name: True)
+    result = CliRunner().invoke(app, ["profile", "remove", "acme", "--yes"])
+    assert result.exit_code == 1
+    assert "agnes-acme" in result.output
+    assert iso["acme"].is_dir()

@@ -178,17 +178,32 @@ def _revoke_profile_token(name: str) -> bool:
         os.environ.update(saved)
 
 
+def _user_scope_mcp_names() -> set[str]:
+    try:
+        data = json.loads((Path.home() / ".claude.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    return set(servers) if isinstance(servers, dict) else set()
+
+
 def _remove_own_claude_entries(report: list[dict], name: str) -> list[str]:
     from cli.commands import global_scope as gs
     from cli.lib.user_scope import remove_user_session_hook
 
     left_behind: list[str] = []
+    recorded = _user_scope_mcp_names()
     base = gs._claude_cmd()
-    if base is not None:
-        for entry, state in (
-            (gs.mcp_server_name(), gs._mcp_entry_state()),
-            (gs.http_mcp_server_name(), gs._http_mcp_info()[0]),
-        ):
+    entries = (gs.mcp_server_name(), gs.http_mcp_server_name())
+    if base is None:
+        left_behind.extend(
+            f"mcp: {entry} is registered but `claude` is not on PATH" for entry in entries if entry in recorded
+        )
+    else:
+        for entry, state in zip(entries, (gs._mcp_entry_state(), gs._http_mcp_info()[0]), strict=True):
+            if state in ("unknown", "unclassified") and entry in recorded:
+                left_behind.append(f"mcp: {entry} is registered but its owner could not be verified")
+                continue
             if state != "ours":
                 continue
             result = gs._http_mcp_run(base, "remove", entry, "-s", "user")
