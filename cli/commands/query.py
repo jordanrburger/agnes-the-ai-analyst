@@ -18,7 +18,8 @@ from cli.lib.query_scope import (
     decide_scope,
     table_miss_note,
 )
-from cli.query_hints import remote_table_hint, row_scope_note
+from cli.profile import WorkspaceProfileMismatch
+from cli.query_hints import refuse_profile_mismatch, remote_table_hint, row_scope_note
 
 # Default TTL for auto-snapshots created by the --auto-snapshot fallback
 # (#616). Reused if still fresh, rebuilt once elapsed.
@@ -226,6 +227,8 @@ def _query_local(sql: str, fmt: str, limit: int):
     today's guidance messages on failure, with no server-side fallback."""
     try:
         _run_local(sql, fmt, limit)
+    except WorkspaceProfileMismatch as exc:
+        refuse_profile_mismatch(exc, 'query --remote "<SQL>"')
     except _LocalDbMissing:
         # No local data yet. Lead with `--remote` (runs server-side, no
         # download) — the right path in a constrained sandbox where a full
@@ -256,6 +259,8 @@ def _query_auto(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False):
     local failure fails exactly like `--scope local` — no fallback."""
     try:
         _run_local(sql, fmt, limit)
+    except WorkspaceProfileMismatch as exc:
+        refuse_profile_mismatch(exc, 'query --remote "<SQL>"')
     except _LocalDbMissing:
         typer.echo(NO_LOCAL_DATA_NOTE, err=True)
         _query_remote(sql, fmt, limit, auto_snapshot=auto_snapshot)

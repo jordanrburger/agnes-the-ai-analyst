@@ -5,6 +5,8 @@ from pathlib import Path
 
 import typer
 
+from cli.profile import WorkspaceProfileMismatch
+from cli.query_hints import refuse_profile_mismatch
 from src.sql_ident import quote_ident
 
 explore_app = typer.Typer(help="Explore data tables")
@@ -184,6 +186,8 @@ def _explore_local(table: str, as_json: bool):
     server-side fallback."""
     try:
         _run_explore_local(table, as_json)
+    except WorkspaceProfileMismatch as exc:
+        refuse_profile_mismatch(exc, f"explore --remote {table}")
     except _LocalDbMissing:
         typer.echo("Local DuckDB not found. Run: agnes pull", err=True)
         raise typer.Exit(1)
@@ -200,6 +204,8 @@ def _explore_auto(table: str, as_json: bool):
     resolvable locally (possibly `remote`/`server_only`)."""
     try:
         _run_explore_local(table, as_json)
+    except WorkspaceProfileMismatch as exc:
+        refuse_profile_mismatch(exc, f"explore --remote {table}")
     except _LocalDbMissing:
         typer.echo("[scope] no local data yet — running server-side", err=True)
         _explore_remote(table, as_json)
