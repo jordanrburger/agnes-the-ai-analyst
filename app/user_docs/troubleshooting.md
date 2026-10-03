@@ -116,6 +116,18 @@ it using [How it works](/how-it-works#cli).
   the server side. Tell an admin which table is affected and when you expected
   it to update.
 
+## The CLI says the server is upgrading
+
+{{ brand }} is restarting, usually for an upgrade, and is back within a minute
+or two. When the server says it is upgrading, commands that only read wait
+for it on their own, for up to two minutes. Everything else reports the
+problem straight away: a command that submits or changes something cannot
+tell whether it went through, so check before you run it again; file and
+data downloads stop and can simply be re-run; and your AI tool's {{ brand }}
+connection returns the error so the tool can retry. If the message says the
+server is "temporarily unavailable" rather than upgrading, nothing waits —
+try again in a minute, and tell an admin if it persists.
+
 ## My AI tool can't connect
 
 See the troubleshooting section of
