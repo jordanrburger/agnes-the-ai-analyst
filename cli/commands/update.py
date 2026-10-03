@@ -506,14 +506,17 @@ def _refresh_default_claude_md(workspace: Path, *, server_url: str, token: str, 
                 }
             )
             return
+    from cli.profile import active_profile, strip_workspace_claude_md_block, sync_workspace_claude_md_block
+
     claude_md = workspace / "CLAUDE.md"
     if claude_md.exists():
-        on_disk = claude_md.read_text(encoding="utf-8")
+        on_disk = strip_workspace_claude_md_block(claude_md.read_text(encoding="utf-8")).rstrip("\n")
+        content_cmp = content.rstrip("\n")
         # #1476: a pure date rollover (the shipped template's "generated
         # {{ today }}" stamp, or a date in an admin override) must not by
         # itself count as a change — mask date-shaped substrings before
         # comparing. A genuine content change still differs after masking.
-        if on_disk == content or _mask_volatile_dates(on_disk) == _mask_volatile_dates(content):
+        if on_disk == content_cmp or _mask_volatile_dates(on_disk) == _mask_volatile_dates(content_cmp):
             report.append({"stage": "workspace", "status": "ok", "detail": "CLAUDE.md already current"})
             return
     backup_name = ""
@@ -523,6 +526,7 @@ def _refresh_default_claude_md(workspace: Path, *, server_url: str, token: str, 
         backup_name = bak.name
         _prune_backups(claude_md)
     claude_md.write_text(content, encoding="utf-8")
+    sync_workspace_claude_md_block(workspace, active_profile(), server_url)
     report.append(
         {
             "stage": "workspace",
@@ -539,8 +543,12 @@ def _step_agnes_owned(workspace: Path, *, report: list[dict]) -> None:
     from cli.lib.commands import install_claude_commands
     from cli.lib.hooks import install_claude_hooks
 
+    from cli.config import resolve_server_url
+    from cli.profile import active_profile, sync_workspace_claude_md_block
+
     install_claude_hooks(workspace)
     install_claude_commands(workspace)
+    sync_workspace_claude_md_block(workspace, active_profile(), resolve_server_url())
     report.append({"stage": "agnes-owned", "status": "ok", "detail": "hooks / statusline / commands reasserted"})
 
 

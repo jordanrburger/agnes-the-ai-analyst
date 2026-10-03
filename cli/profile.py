@@ -456,3 +456,32 @@ def workspace_claude_md_block(name: str, server: str) -> str:
         "A plain `agnes …` command run here reaches that instance. To reach another instance, "
         "pass its profile explicitly: `agnes --profile <name> …`; `agnes profile list` shows them."
     )
+
+
+def strip_workspace_claude_md_block(text: str) -> str:
+    from cli.lib.user_scope import _split_on_block
+
+    try:
+        parts = _split_on_block(text, PROFILE_BLOCK_BEGIN, PROFILE_BLOCK_END)
+    except ValueError:
+        return text
+    if parts is None:
+        return text
+    before, _inside, after = parts
+    return before + after.removeprefix("\n")
+
+
+def sync_workspace_claude_md_block(workspace: Path, name: str, server: str | None) -> str:
+    from cli.lib.user_scope import remove_rails_block, upsert_rails_block
+
+    claude_md = Path(workspace) / "CLAUDE.md"
+    if name == DEFAULT_PROFILE:
+        try:
+            present = PROFILE_BLOCK_BEGIN in claude_md.read_text(encoding="utf-8")
+        except OSError:
+            present = False
+        if not present:
+            return "absent"
+        return remove_rails_block(claude_md, PROFILE_BLOCK_BEGIN, PROFILE_BLOCK_END)
+    content = workspace_claude_md_block(name, server or profile_server(name) or "server unknown")
+    return upsert_rails_block(claude_md, content, PROFILE_BLOCK_BEGIN, PROFILE_BLOCK_END)

@@ -1195,6 +1195,7 @@ def init(
     # reliability fix. Written in BOTH default and override modes; a re-init
     # in a new location updates it (single workspace per laptop).
     save_config({"workspace_root": str(workspace)})
+    _bind_workspace_to_profile(workspace, server_url)
 
     # ------------------------------------------------------------------
     # Step 3.5: probe for a per-instance Initial Workspace Template.
@@ -1308,6 +1309,10 @@ def init(
             raise typer.Exit(1)
         welcome_content = welcome_resp.json().get("content", "")
         claude_md.write_text(welcome_content, encoding="utf-8")
+
+    from cli.profile import active_profile, sync_workspace_claude_md_block
+
+    sync_workspace_claude_md_block(workspace, active_profile(), server_url)
 
     if not override_active:
         # ------------------------------------------------------------------
@@ -1621,3 +1626,18 @@ def _remove_bootstrap_token() -> None:
         bootstrap_token_path().unlink()
     except OSError:
         pass
+
+
+def _bind_workspace_to_profile(workspace: Path, server_url: str) -> None:
+    from cli.profile import WorkspaceProfileMismatch, active_profile, bind_workspace, read_marker
+
+    name = active_profile()
+    try:
+        previous = read_marker(workspace)
+    except WorkspaceProfileMismatch:
+        previous = None
+    if previous and (previous["profile"], previous["server"]) != (name, server_url):
+        typer.echo(
+            f"Rebinding workspace: profile {previous['profile']} ({previous['server']}) -> {name} ({server_url})"
+        )
+    bind_workspace(workspace, name, server_url)
