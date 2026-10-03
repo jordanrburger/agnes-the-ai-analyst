@@ -102,6 +102,7 @@ def test_sidebar_row_and_its_page_agree_on_the_name(seeded_app, monkeypatch, lab
 
     real_switch = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "wallet" else real_switch(name))
+    monkeypatch.setattr("src.repositories.wallet_repo", lambda: object())
 
     resp = seeded_app["client"].get(href, headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200, f"{href} did not render: {resp.status_code}"
