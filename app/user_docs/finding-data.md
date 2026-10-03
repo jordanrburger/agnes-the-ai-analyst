@@ -81,6 +81,7 @@ With live (`remote`) tables, the question you ask is what counts:
 
 - Give a time range and the columns you care about ("last 30 days, by country"). Don't ask for "everything".
 - Very large scans are stopped by a safety cap. If that happens, narrow the question and try again. The agent can also take a filtered snapshot and work from that.
+- Refer to a live table by its name from the catalog. A query that names a warehouse table by its own path (`dataset.table`) only runs when that path is a registered table you have access to; otherwise it is refused, and a table with an access policy is only available under its catalog name.
 
 ## Files and the knowledge graph
 

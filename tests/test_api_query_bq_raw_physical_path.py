@@ -7,24 +7,20 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _register(name: str, bucket: str, source_table: str, **extra) -> str:
-    from src.db import get_system_db
-    from src.repositories.table_registry import TableRegistryRepository
+def _register(
+    name: str, bucket: str, source_table: str, *, source_type: str = "bigquery", query_mode: str = "remote"
+) -> str:
+    from src.repositories import table_registry_repo
 
-    row_id = f"bq.{bucket}.{source_table}"
-    sys_conn = get_system_db()
-    try:
-        TableRegistryRepository(sys_conn).register(
-            id=row_id,
-            name=name,
-            source_type="bigquery",
-            bucket=bucket,
-            source_table=source_table,
-            query_mode="remote",
-            **extra,
-        )
-    finally:
-        sys_conn.close()
+    row_id = f"{source_type}.{bucket}.{source_table}"
+    table_registry_repo().register(
+        id=row_id,
+        name=name,
+        source_type=source_type,
+        bucket=bucket,
+        source_table=source_table,
+        query_mode=query_mode,
+    )
     return row_id
 
 
@@ -119,16 +115,9 @@ def test_registered_name_and_cte_still_allowed(bq_env):
 
 
 def test_policied_physical_path_denied_even_when_granted(bq_env):
-    from src.db import get_system_db
-    from src.repositories.table_registry import TableRegistryRepository
+    from src.repositories import table_registry_repo
 
-    conn = get_system_db()
-    try:
-        TableRegistryRepository(conn).set_access_policy(
-            bq_env["secret"], "SELECT * FROM payroll WHERE 1=0", None, "admin1"
-        )
-    finally:
-        conn.close()
+    table_registry_repo().set_access_policy(bq_env["secret"], "SELECT * FROM payroll WHERE 1=0", None, "admin1")
     _grant(bq_env["secret"], "raw-path-payroll")
     r = _post(bq_env, "SELECT * FROM ue, hr.payroll")
     assert r.status_code == 403, r.text
@@ -154,3 +143,16 @@ def test_other_unvetted_references_denied(bq_env, sql, reason):
     assert r.status_code == 403, r.text
     assert _reason(r) == reason, r.text
     assert not bq_env["sent"], bq_env["sent"]
+
+
+def test_cross_source_join_on_duckdb_main_schema_not_gated(bq_env):
+    orders = _register("orders", "in.c-sales", "orders", source_type="keboola", query_mode="local")
+    _grant(orders, "raw-path-orders")
+    r = _post(bq_env, "SELECT * FROM ue JOIN main.orders o ON ue.id = o.id")
+    assert _reason(r) not in {"bq_path_access_denied", "bq_path_not_registered", "bq_path_policied"}, r.text
+
+
+def test_pushed_down_main_dataset_still_gated(bq_env):
+    r = _post(bq_env, "SELECT * FROM ue, main.payroll")
+    assert r.status_code == 403, r.text
+    assert _reason(r) == "bq_path_not_registered", r.text

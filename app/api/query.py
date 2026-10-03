@@ -3078,6 +3078,7 @@ def _bq_physical_reference_block(
             [],
         )
 
+    _, pushed_down, _, _ = _bq_remote_execution_plan(sql, None)
     granted = accessible_set or set()
     reached: list[dict] = []
     all_bq_rows = list(repo.list_by_source("bigquery"))
@@ -3100,6 +3101,8 @@ def _bq_physical_reference_block(
             row = named_rows[int(sentinel.group(1))]
             if str(row.get("id")) not in granted:
                 return {"reason": "bq_path_access_denied", "path": row["name"], "registered_as": row["name"]}, []
+            continue
+        if not pushed_down and len(parts) in (2, 3) and parts[-2].lower() in _PLAIN_SCHEMAS:
             continue
         if len(parts) > 3 or any("*" in p or ":" in p or not p for p in parts):
             return _bq_not_registered(spelled), []
