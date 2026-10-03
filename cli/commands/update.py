@@ -570,10 +570,11 @@ def _reassert_enabled_plugins() -> dict[str, list[str]]:
     from cli.commands.refresh_marketplace import (
         _enable_plugins_in_workspace_settings,
         _read_marketplace_plugin_versions,
+        profile_marketplace_ready,
     )
 
     manifest = _read_marketplace_plugin_versions()
-    if not manifest:
+    if not manifest or not profile_marketplace_ready():
         return {"enabled": [], "settings_pruned": []}
     ev: dict[str, list[str]] = {"installed": [], "updated": [], "enabled": []}
     _enable_plugins_in_workspace_settings(manifest, events=ev)

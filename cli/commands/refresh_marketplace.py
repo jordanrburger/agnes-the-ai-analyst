@@ -395,6 +395,9 @@ def refresh_marketplace(
     # an after-snapshot would always match the manifest on real version-bump
     # scenarios — `events["updated"]` would stay empty and no notification
     # would fire despite the plugin having actually changed.
+    if not profile_marketplace_ready():
+        raise typer.Exit(0)
+
     installed_pre = _list_installed_agnes_plugins(target)
 
     _claude_marketplace_update()
@@ -604,40 +607,107 @@ def _register_clone_with_claude(clone_dir: Path) -> bool:
     return True
 
 
-def _claude_marketplace_is_registered() -> bool:
-    """Return True iff Claude Code already has marketplace_name() in its registry.
-
-    Parses `claude plugin marketplace list` text output. The CLI doesn't
-    expose a --json flag for that subcommand at time of writing, so we
-    match the marketplace name as a whole word in stdout. Returns False
-    when `claude` is missing or the command itself fails — callers treat
-    that as "not registered" and run the add path, which is the correct
-    fail-safe (worst case: a redundant add that itself errors out cleanly).
-    """
-    base = _claude_base_cmd()
-    if base is None:
-        return False
+def _run_marketplace_list(base: list[str], *extra: str) -> subprocess.CompletedProcess | None:
     try:
-        result = subprocess.run(
-            [*base, "plugin", "marketplace", "list"],
+        return subprocess.run(
+            [*base, "plugin", "marketplace", "list", *extra],
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             check=False,
         )
-    except FileNotFoundError:
-        return False
-    if result.returncode != 0:
-        return False
-    # Filter out `Source: …` lines before matching: the CLI prints the
-    # local clone path there (e.g. `Source: Local path (~/.agnes/marketplace)`),
-    # so a naive `\bagnes\b` over the full stdout false-positives whenever
-    # ANY registered marketplace happens to live under a path containing
-    # the marketplace name. We only care about the registry headers.
-    relevant = "\n".join(line for line in (result.stdout or "").splitlines() if not line.lstrip().startswith("Source:"))
-    pattern = re.compile(rf"\b{re.escape(marketplace_name())}\b")
-    return bool(pattern.search(relevant))
+    except OSError:
+        return None
+
+
+_LIST_HEADER_RE = re.compile(r"^\s*(?:[❯*\-]\s*)?(\S+)\s*$")
+_LIST_LOCAL_PATH_RE = re.compile(r"^\s*Source:\s*Local path \((.*)\)\s*$")
+
+
+def _parse_marketplace_list_text(text: str) -> dict[str, str | None]:
+    entries: dict[str, str | None] = {}
+    current: str | None = None
+    for line in text.splitlines():
+        if line.lstrip().startswith("Source:"):
+            match = _LIST_LOCAL_PATH_RE.match(line)
+            if current is not None and match:
+                entries[current] = match.group(1)
+            continue
+        header = _LIST_HEADER_RE.match(line)
+        if header and not line.rstrip().endswith(":"):
+            current = header.group(1)
+            entries.setdefault(current, None)
+    return entries
+
+
+def _registered_marketplaces() -> dict[str, str | None] | None:
+    base = _claude_base_cmd()
+    if base is None:
+        return None
+    result = _run_marketplace_list(base, "--json")
+    if result is not None and result.returncode == 0:
+        try:
+            payload = json.loads(result.stdout or "")
+        except ValueError:
+            payload = None
+        if isinstance(payload, list):
+            entries: dict[str, str | None] = {}
+            for entry in payload:
+                if isinstance(entry, dict) and isinstance(entry.get("name"), str):
+                    path = entry.get("path") or entry.get("installLocation")
+                    entries[entry["name"]] = path if isinstance(path, str) else None
+            return entries
+    result = _run_marketplace_list(base)
+    if result is None or result.returncode != 0:
+        return None
+    return _parse_marketplace_list_text(result.stdout or "")
+
+
+def _claude_marketplace_is_registered() -> bool:
+    """Return True iff Claude Code's registry lists exactly `marketplace_name()`.
+
+    Reads `claude plugin marketplace list --json`, falling back to the text
+    listing on a `claude` without it. False when `claude` is missing or both
+    forms fail — callers then run the add path.
+    """
+    return marketplace_name() in (_registered_marketplaces() or {})
+
+
+def _verify_profile_marketplace() -> str | None:
+    from cli.profile import is_default
+
+    if is_default() or _claude_base_cmd() is None:
+        return None
+    registered = _registered_marketplaces()
+    if registered is None:
+        return "`claude plugin marketplace list` gave no usable answer"
+    name = marketplace_name()
+    if name not in registered:
+        return "not listed"
+    path = registered[name]
+    if not path:
+        return "listed without a local path"
+    try:
+        same = Path(path).expanduser().resolve() == clone_dir().resolve()
+    except OSError:
+        same = False
+    return None if same else f"listed at {path}"
+
+
+def profile_marketplace_ready() -> bool:
+    from cli.profile import active_profile, display
+
+    reason = _verify_profile_marketplace()
+    if reason is None:
+        return True
+    typer.echo(
+        f"warn: Claude Code did not register marketplace '{marketplace_name()}' for {display(clone_dir())} "
+        f"({display(reason)}) — plugin sync skipped for profile '{active_profile()}'; data commands "
+        "(pull, push, query, MCP) are unaffected",
+        err=True,
+    )
+    return False
 
 
 def _ensure_marketplace_registered() -> bool:
@@ -1184,6 +1254,8 @@ def run_user_scope_reconcile(*, quiet: bool = False) -> dict[str, list[str]]:
     import contextlib
     import io
 
+    if not profile_marketplace_ready():
+        return {}
     events: dict[str, list[str]] = {"installed": [], "updated": [], "enabled": [], "removed": []}
     sink = contextlib.redirect_stdout(io.StringIO()) if quiet else contextlib.nullcontext()
     with sink:
