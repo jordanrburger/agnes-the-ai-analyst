@@ -30,7 +30,7 @@ def iso(tmp_path, monkeypatch):
 def _marked_workspace(root: Path, name: str, server: str = "https://agnes.acme.example.com") -> Path:
     (root / ".claude" / "agnes").mkdir(parents=True)
     (root / ".claude" / "init-complete").write_text("", encoding="utf-8")
-    profile.write_marker(root, name, server)
+    profile.bind_workspace(root, name, server)
     return root
 
 

@@ -12,6 +12,7 @@ PROFILE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 DEFAULT_PROFILE = "default"
 MARKER_RELPATH = Path(".claude") / "agnes" / "profile.json"
 MARKER_VERSION = 1
+WORKSPACES_FILE = "workspaces.json"
 NAME_RULE = "lowercase letters, digits and hyphens; 1-32 characters, starting with a letter or digit"
 PROFILE_BLOCK_BEGIN = "<!-- BEGIN agnes-profile (managed by 'agnes init'; edits inside are overwritten) -->"
 PROFILE_BLOCK_END = "<!-- END agnes-profile -->"
@@ -253,6 +254,79 @@ def write_marker(workspace: Path, name: str, server: str) -> Path:
     return path
 
 
+def _realpath(workspace: Path) -> str:
+    return os.path.realpath(str(workspace))
+
+
+def _workspaces_file(name: str) -> Path:
+    return profile_config_dir(name) / WORKSPACES_FILE
+
+
+def bound_workspaces(name: str) -> list[str]:
+    try:
+        data = json.loads(_workspaces_file(name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    entries = data.get("workspaces") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        return []
+    return [e for e in entries if isinstance(e, str)]
+
+
+def _write_workspaces(name: str, entries: list[str]) -> None:
+    path = profile_config_dir(name, create=True) / WORKSPACES_FILE
+    body = json.dumps({"version": 1, "workspaces": entries}, indent=2) + "\n"
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(body, encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def workspace_is_recorded(name: str, workspace: Path) -> bool:
+    return _realpath(workspace) in bound_workspaces(name)
+
+
+def record_workspace(name: str, workspace: Path) -> None:
+    real = _realpath(workspace)
+    for other in list_profiles():
+        if other == name:
+            continue
+        entries = bound_workspaces(other)
+        if real in entries:
+            _write_workspaces(other, [e for e in entries if e != real])
+    entries = bound_workspaces(name)
+    if real not in entries:
+        _write_workspaces(name, [*entries, real])
+
+
+def bind_workspace(workspace: Path, name: str, server: str) -> Path:
+    record_workspace(name, workspace)
+    return write_marker(workspace, name, server)
+
+
+def _untrusted_marker(workspace: Path, name: str) -> WorkspaceProfileMismatch:
+    return WorkspaceProfileMismatch(
+        kind="untrusted-marker",
+        workspace=workspace,
+        bound_profile=name,
+        user_message=(
+            f"the CLI profile marker in {workspace} names profile '{name}', but it was not created by this "
+            "machine's CLI for that profile (the workspace was never set up here, or it has moved)"
+        ),
+        hint=f"If you trust this directory, bind it: run agnes --profile {name} init in {workspace}",
+    )
+
+
+def _trusted_marker(workspace: Path) -> dict | None:
+    marker = read_marker(workspace)
+    if marker is not None and not workspace_is_recorded(marker["profile"], workspace):
+        raise _untrusted_marker(workspace, marker["profile"])
+    return marker
+
+
 def resolve(cwd: Path | None = None) -> Resolution:
     if os.environ.get("AGNES_SESSION_ID"):
         return Resolution(DEFAULT_PROFILE, "sandbox", None)
@@ -264,7 +338,7 @@ def resolve(cwd: Path | None = None) -> Resolution:
         start = None
     workspace = find_workspace_upwards(start) if start is not None else None
     if workspace is not None:
-        marker = read_marker(workspace)
+        marker = _trusted_marker(workspace)
         if marker is not None:
             return Resolution(marker["profile"], "workspace", workspace)
         return Resolution(DEFAULT_PROFILE, "workspace-unmarked", workspace)
@@ -322,7 +396,7 @@ def check_workspace_binding(workspace: Path) -> None:
     from cli.config import _same_server, resolve_server_url
 
     workspace = Path(workspace)
-    marker = read_marker(workspace)
+    marker = _trusted_marker(workspace)
     bound = marker["profile"] if marker else DEFAULT_PROFILE
     active = active_profile()
     if bound != active:
