@@ -3121,15 +3121,28 @@ Answers `501 requires_postgres_backend` on DuckDB.
 
 ### `/api/v1/wallet/purchases` and `/api/v1/wallet/status` - Wallet Purchases (agents only)
 
-Two callers reach these routes, both agents. An agent run's in-sandbox
-`paid_fetch` and `wallet_status` tools call them through the chat relay under
-that run's own session identity, and spend the session's Spending Mandate (or
-the standing one the session's user gave the agent). An agent PAT (`agnes
+Two callers reach these routes, both agents. A live agent run calls them
+under that run's own session identity and spends the session's Spending
+Mandate (or the standing one the session's user gave the agent): on the
+native runner through its in-sandbox `paid_fetch` and `wallet_status` tools
+and the chat relay, on the `kai-agent` engine through the MCP foundation tools
+`wallet_paid_fetch` and `wallet_status` served at `/api/kai/mcp`. The
+engine's MCP credential is either the agent's session identity (a
+scope-limited agent) or, for an unrestricted agent run by its owner, the
+owner's MCP token carrying the server-minted `chat_session_id` claim; the
+spender is that session's agent and the funding user its owner, and a token
+whose session belongs to someone else, or has no agent, is refused. An agent PAT (`agnes
 wallet buy`, `agnes wallet status`) may call exactly `POST /purchases`,
 `GET /status` and `GET /services` and nothing else under `/api/v1/wallet`; it spends the standing
 Spending Mandate the agent's current owner gave it, with no session, and a PAT
 of a system-owned agent gets `403 wallet_system_agent`. Any other credential (a
-person's own PAT, a browser session) gets `403 wallet_requires_agent`.
+person's own PAT, a browser session, an MCP connector token with no chat
+session) gets `403 wallet_requires_agent`. On MCP the three wallet agent
+routes are `wallet_paid_fetch`, `wallet_status` and `wallet_discover`, listed
+only while the `wallet` switch is on; `wallet_paid_fetch` mints the
+idempotency key when the caller sends none and returns it, decodes a UTF-8
+body to text capped at 200 KB, and runs without an approval card on both
+engines because the mandate is the approval.
 `POST /purchases` takes `{url, method, body_base64?, headers?, max_amount_usd,
 purpose, expected_deliverable, idempotency_key, quote_only?}`; the server fetches the HTTPS
 URL and, when the merchant answers 402 with x402 terms, pays it from the Agent
@@ -3166,7 +3179,8 @@ first and, at equal price, most recently updated first, at most `limit` (1-100,
 default 20). `catalog_synced_at` is the last complete refresh (ISO 8601 UTC, or
 `null`). Read-only: nothing is reserved, signed or paid, no outbound request is
 made, and the `wallet` switch does not gate it. Any signed-in caller may use it:
-a person, an agent run's in-sandbox `wallet_discover` tool, or an agent PAT
+a person, an agent run's `wallet_discover` tool (in-sandbox on the native
+runner, the MCP foundation tool on the `kai-agent` engine), or an agent PAT
 (`agnes wallet discover`). A listing is not an endorsement; quote before
 buying. A malformed `max_price_usd` is `422 invalid_request`; a catalog copy
 that has never been filled is `503 discovery_unavailable` (`detail: "catalog
