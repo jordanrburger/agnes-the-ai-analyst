@@ -680,8 +680,9 @@ def rails_content(*, include: str | None = None, exclude: str | None = None) -> 
         + "\n\n## Instances on this machine\n"
         + "| profile | host | MCP server | CLI |\n|---|---|---|---|\n"
         + "\n".join(rows)
-        + "\nInside a workspace bound to a profile, a plain `agnes` (CLI or `agnes` MCP server) reaches that "
-        + "workspace's instance. Say which instance an answer came from; the `[scope]` line names the profile.\n"
+        + "\nInside a workspace bound to a profile, a plain `agnes` CLI command and the `agnes` MCP server reach "
+        + "that workspace's instance; the hosted `agnes_server` MCP server always reaches the default profile's "
+        + "instance. Say which instance an answer came from; the `[scope]` line names the profile.\n"
     )
 
 

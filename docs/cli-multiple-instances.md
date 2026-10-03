@@ -175,3 +175,16 @@ alias. It keeps working; nothing breaks when you upgrade. To move to profiles:
   workspace, so they resolve the workspace's profile. A session that `cd`s out
   of the workspace before it ends runs its SessionEnd push as the profile of the
   new directory; the next session's push catches up.
+- **Start Claude Code in the workspace folder itself.** Claude Code reads a
+  project's `.claude/settings.json` only from the directory it was launched
+  in, so a session started from a subfolder of a workspace runs none of the
+  workspace's hooks (no update at session start, no push at the end). This is
+  Claude Code behaviour and predates profiles, but with several instances it
+  decides which instance a session talks to.
+- **The two default MCP servers differ inside a named profile's workspace.**
+  The user-scope `agnes` MCP server (stdio, no `--profile`) runs in the
+  session's directory and follows the workspace's profile there. The hosted
+  `agnes_server` MCP server's credential helper runs in Claude Code's
+  configuration directory, so it always uses the `default` profile. Each named
+  profile with the global layer on has its own `agnes-<profile>` and
+  `agnes_server-<profile>` entries that always reach that profile.

@@ -141,6 +141,10 @@ curl -fsSL {{ server_url }}/cli/install.sh | AGNES_PROFILE=acme bash
 `agnes profile remove acme` signs the profile out on its server and deletes its
 CLI state; the workspace folder stays on disk.
 
+Start Claude Code in the workspace folder itself, not in one of its
+subfolders: Claude Code reads the workspace's settings, and with them its
+automatic updates, only from the folder it was started in.
+
 ## Querying data well
 
 These are the same rules {{ brand }} gives Claude Code in your workspace.
