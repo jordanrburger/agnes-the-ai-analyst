@@ -70,6 +70,7 @@ def _node(script: str) -> dict:
         "const statuses = [];\n"
         "const setStatus = (text, kind) => statuses.push({ text, kind });\n"
         "let _sessionEmptyConfirmed = false;\n"
+        "const _adoptSessionMemoryChoice = () => {};\n"
         "let _agentsLoaded = Promise.resolve();\n"
         "let _agentByIdImpl = () => null;\n"
         "const _agentById = (...args) => _agentByIdImpl(...args);\n"

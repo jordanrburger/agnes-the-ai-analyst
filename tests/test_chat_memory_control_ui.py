@@ -1,0 +1,303 @@
+"""The composer's way to start a conversation without memory: the toggle,
+the chip, the hint under the composer and the thread-header label.
+
+Node-executed against the real block in app/web/static/js/chat.js.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+CHAT_JS = Path("app/web/static/js/chat.js")
+
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+
+
+def _function(js: str, signature: str) -> str:
+    start = js.index(signature)
+    return js[start : js.index("\n}\n", start) + 3]
+
+
+def _block() -> str:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    start = js.index("const _userMemoryOn =")
+    end = js.index("\n}\n", js.index("function _adoptSessionMemoryChoice")) + 3
+    return js[start:end]
+
+
+def _new_chat() -> str:
+    return _function(CHAT_JS.read_text(encoding="utf-8"), "async function newChat(")
+
+
+PRELUDE = r"""
+class El {
+  constructor(id) {
+    this.id = id; this.hidden = true; this.className = ""; this.listeners = {};
+    this.attrs = {}; this._text = ""; this.title = "";
+    const self = this;
+    this.classList = {
+      contains: (n) => self.className.split(/\s+/).includes(n),
+      toggle(n, force) {
+        const t = self.className.split(/\s+/).filter(Boolean).filter((x) => x !== n);
+        if (force) t.push(n);
+        self.className = t.join(" ");
+      },
+    };
+  }
+  get textContent() { return this._text; }
+  set textContent(v) { this._text = String(v); }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+  click() { (this.listeners.click || []).forEach((fn) => fn({})); }
+}
+const els = {};
+for (const id of ["chat-memory-toggle", "chat-memory-chip", "chat-memory-hint", "chat-thread-memory"]) els[id] = new El(id);
+const $ = (id) => els[id] || null;
+const document = { body: { dataset: { userMemory: "__FLAG__", userMemoryNotes: "3" } }, getElementById: $ };
+let _userNoteCount = 3;
+let _sessionHasTurns = false;
+let currentChatId = null;
+let _sessionsCache = [];
+let _pendingAgentId = null;
+const state = () => ({
+  toggle: !els["chat-memory-toggle"].hidden,
+  pressed: els["chat-memory-toggle"].getAttribute("aria-pressed"),
+  off: els["chat-memory-toggle"].classList.contains("is-off"),
+  title: els["chat-memory-toggle"].getAttribute("aria-label"),
+  chip: !els["chat-memory-chip"].hidden,
+  hint: els["chat-memory-hint"].hidden ? null : els["chat-memory-hint"].textContent,
+  label: !els["chat-thread-memory"].hidden,
+});
+const out = {};
+"""
+
+NEW_CHAT_SHIMS = r"""
+let apiBodies = [];
+const api = (path, init) => {
+  apiBodies.push(JSON.parse(init.body));
+  return Promise.resolve({ id: "s1", surface: "web", agent_id: null, memory_off: JSON.parse(init.body).memory_off === true });
+};
+const _flushUserNoteDismissals = () => {};
+const _releaseEmptyCurrentSession = async () => {};
+const setThreadTitle = () => {};
+const _journeyTag = () => {};
+const openSession = () => {};
+let _openGeneration = 0;
+const _agentsLoaded = Promise.resolve();
+const _agentById = () => null;
+const showCapabilities = () => {};
+const _journeyEndAfterPaint = () => {};
+const loadSidebar = async () => {};
+"""
+
+HEADER_FLAG = "__FLAG__"
+
+
+def _run(scenario: str, *, flag: str = "1", extra: str = "") -> dict:
+    script = (
+        PRELUDE.replace(HEADER_FLAG, flag)
+        + NEW_CHAT_SHIMS
+        + extra
+        + _block()
+        + "\n"
+        + _new_chat()
+        + "\n(async () => {\n"
+        + scenario
+        + "\nconsole.log(JSON.stringify(out));\n})();"
+    )
+    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+def test_feature_off_hides_everything():
+    out = _run(
+        """
+_sessionHasTurns = true; currentChatId = "s1"; _sessionsCache = [{ id: "s1", memory_off: true, agent_is_default: true }];
+_syncMemoryControl();
+out.started = state();
+_sessionHasTurns = false; currentChatId = null; _sessionsCache = [];
+_syncMemoryControl();
+out.empty = state();
+""",
+        flag="0",
+    )
+    hidden = {"toggle": False, "chip": False, "hint": None, "label": False}
+    for key in ("started", "empty"):
+        assert {k: out[key][k] for k in hidden} == hidden
+
+
+def test_new_empty_conversation_offers_the_toggle_and_counts_notes():
+    out = _run(
+        """
+_syncMemoryControl();
+out.three = state();
+_userNoteCount = 1; _syncMemoryControl();
+out.one = state();
+_userNoteCount = 0; _syncMemoryControl();
+out.zero = state();
+"""
+    )
+    assert out["three"]["toggle"] is True
+    assert out["three"]["pressed"] == "false"
+    assert out["three"]["off"] is False
+    assert out["three"]["chip"] is False
+    assert out["three"]["title"] == "Start this chat without memory"
+    assert out["three"]["hint"] == "Using your 3 saved notes."
+    assert out["one"]["hint"] == "Using your 1 saved note."
+    assert out["zero"]["hint"] is None
+    assert out["zero"]["toggle"] is True
+
+
+def test_click_turns_memory_off_and_back():
+    out = _run(
+        """
+_syncMemoryControl();
+els["chat-memory-toggle"].click();
+out.pressed = state();
+els["chat-memory-toggle"].click();
+out.back = state();
+"""
+    )
+    assert out["pressed"]["pressed"] == "true"
+    assert out["pressed"]["off"] is True
+    assert out["pressed"]["chip"] is True
+    assert out["pressed"]["title"] == "This chat won't use memory — click to use it"
+    assert out["pressed"]["hint"] == "This chat won't use your saved notes or suggest new ones."
+    assert out["back"]["pressed"] == "false"
+    assert out["back"]["chip"] is False
+    assert out["back"]["hint"] == "Using your 3 saved notes."
+
+
+def test_a_non_default_agent_hides_the_control():
+    out = _run(
+        """
+_pendingAgentId = "agent-x";
+_syncMemoryControl();
+out.picked = state();
+_pendingAgentId = null;
+currentChatId = "s1"; _sessionsCache = [{ id: "s1", agent_is_default: false }];
+_syncMemoryControl();
+out.bound = state();
+_sessionsCache = [{ id: "s1", agent_is_default: true, subject: { kind: "artifact" } }];
+_syncMemoryControl();
+out.subject = state();
+_sessionsCache = [{ id: "s1", agent_is_default: true, artifact_chat: { id: "a" } }];
+_syncMemoryControl();
+out.artifact = state();
+_sessionsCache = [{ id: "s1", agent_is_default: true }];
+_syncMemoryControl();
+out.plain = state();
+"""
+    )
+    for key in ("picked", "bound", "subject", "artifact"):
+        assert out[key]["toggle"] is False
+        assert out[key]["chip"] is False
+        assert out[key]["hint"] is None
+    assert out["plain"]["toggle"] is True
+
+
+def test_started_conversation_shows_the_header_label_only_when_memory_was_off():
+    out = _run(
+        """
+currentChatId = "s1"; _sessionHasTurns = true;
+_sessionsCache = [{ id: "s1", agent_is_default: true, memory_off: true }];
+_syncMemoryControl();
+out.off = state();
+_sessionsCache = [{ id: "s1", agent_is_default: true, memory_off: false }];
+_syncMemoryControl();
+out.on = state();
+_sessionHasTurns = false;
+_sessionsCache = [{ id: "s1", agent_is_default: true, memory_off: true }];
+_syncMemoryControl();
+out.empty = state();
+"""
+    )
+    assert out["off"]["label"] is True
+    assert out["off"]["toggle"] is False
+    assert out["off"]["chip"] is False
+    assert out["off"]["hint"] is None
+    assert out["on"]["label"] is False
+    assert out["empty"]["label"] is False
+
+
+def test_new_chat_body_carries_memory_off_only_for_a_plain_default_chat():
+    out = _run(
+        """
+_pendingMemoryOff = true;
+await newChat();
+out.plain = apiBodies.pop();
+await newChat("some-agent");
+out.agent = apiBodies.pop();
+await newChat(null, "artifact-1");
+out.artifact = apiBodies.pop();
+_pendingMemoryOff = false;
+await newChat();
+out.unpressed = apiBodies.pop();
+out.cached = _sessionsCache[0].memory_off;
+await (async () => { _pendingMemoryOff = true; await newChat(); })();
+out.cachedOff = _sessionsCache[0].memory_off;
+"""
+    )
+    assert out["plain"]["memory_off"] is True
+    assert "memory_off" not in out["agent"]
+    assert "memory_off" not in out["artifact"]
+    assert "memory_off" not in out["unpressed"]
+    assert out["cached"] is False
+    assert out["cachedOff"] is True
+
+
+def test_new_chat_body_omits_memory_off_when_the_feature_is_off():
+    out = _run(
+        """
+_pendingMemoryOff = true;
+await newChat();
+out.body = apiBodies.pop();
+""",
+        flag="0",
+    )
+    assert "memory_off" not in out["body"]
+
+
+def test_a_differing_memory_choice_replaces_the_empty_session():
+    out = _run(
+        """
+const row = (memory_off) => ({ id: "s1", agent_is_default: true, memory_off });
+_pendingMemoryOff = true;
+out.differs = _memoryOffDiffers(row(false));
+out.equal = _memoryOffDiffers(row(true));
+_pendingMemoryOff = false;
+out.restored = _memoryOffDiffers(row(true));
+out.missing = _memoryOffDiffers(row(undefined));
+out.noRow = _memoryOffDiffers(null);
+_sessionsCache = [{ id: "s1", agent_is_default: false, memory_off: false }];
+out.otherAgent = _memoryOffDiffers(_sessionsCache[0]);
+_sessionsCache = [{ id: "s1", agent_is_default: true, memory_off: false }];
+_sessionHasTurns = true;
+out.started = _memoryOffDiffers(_sessionsCache[0]);
+""",
+    )
+    assert out["differs"] is True
+    assert out["equal"] is False
+    assert out["restored"] is True
+    assert out["missing"] is False
+    assert out["noRow"] is False
+    assert out["otherAgent"] is False
+    assert out["started"] is False
+
+
+def test_a_differing_memory_choice_is_ignored_when_the_feature_is_off():
+    out = _run(
+        """
+_pendingMemoryOff = true;
+out.differs = _memoryOffDiffers({ id: "s1", agent_is_default: true, memory_off: false });
+""",
+        flag="0",
+    )
+    assert out["differs"] is False

@@ -6,6 +6,7 @@ set app.state.chat_config manually, and override get_current_user.
 
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -465,6 +466,15 @@ class TestUserMemoryBodyStamp:
         body = api_client.get("/chat").text
         assert 'data-user-memory="1"' in body
         assert 'data-user-memory-notes="3"' in body
+
+
+class TestMemoryControlMarkup:
+    def test_the_four_elements_are_drawn_hidden(self, api_client: TestClient):
+        body = api_client.get("/chat").text
+        for element_id in ("chat-memory-toggle", "chat-memory-chip", "chat-memory-hint", "chat-thread-memory"):
+            tag = re.search(r'<[^>]*id="%s"[^>]*>' % element_id, body)
+            assert tag is not None, element_id
+            assert " hidden" in tag.group(0), element_id
 
 
 class TestArtifactMenuEntry:

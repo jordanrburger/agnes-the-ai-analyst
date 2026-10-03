@@ -107,12 +107,12 @@ class El {
 globalThis.focusLog = [];
 globalThis.activeEl = null;
 const messages = new El("div");
-const hintEl = null;
+const _syncMemoryControl = () => {};
 const document = {
   body: { dataset: { userMemoryNotes: "2" } },
   get activeElement() { return globalThis.activeEl || null; },
   createElement: (t) => new El(t),
-  getElementById: (id) => (id === "chat-messages" ? messages : id === "chat-memory-hint" ? hintEl : null),
+  getElementById: (id) => (id === "chat-messages" ? messages : null),
 };
 let now = 0; let seq = 0; let timers = [];
 const setTimeout = (fn, ms) => { const id = ++seq; timers.push({ id, at: now + ms, fn }); return id; };

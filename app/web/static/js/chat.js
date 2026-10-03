@@ -532,6 +532,68 @@ function _clearPendingAgent() {
   _pendingAgentSlug = null;
   _pendingAgentId = null;
   _pendingAgentPicked = false;
+  _pendingMemoryOff = false;
+}
+
+const _userMemoryOn = !!(document.body && document.body.dataset && document.body.dataset.userMemory === "1");
+let _pendingMemoryOff = false;
+
+function _memorySessionRow() {
+  return currentChatId ? _sessionsCache.find((s) => s.id === currentChatId) || null : null;
+}
+
+function _memoryPlainChat(row) {
+  if (_pendingAgentId) return false;
+  if (!row) return true;
+  return row.agent_is_default === true && !row.subject && !row.artifact_chat;
+}
+
+function _memoryOffDiffers(row) {
+  if (!_userMemoryOn || !row || _sessionHasTurns || !_memoryPlainChat(row)) return false;
+  return !!row.memory_off !== _pendingMemoryOff;
+}
+
+function _syncMemoryControl() {
+  const toggle = $("chat-memory-toggle");
+  const chip = $("chat-memory-chip");
+  const hint = $("chat-memory-hint");
+  const label = $("chat-thread-memory");
+  const row = _memorySessionRow();
+  const inPlay = _userMemoryOn && !_sessionHasTurns && _memoryPlainChat(row);
+  if (toggle) {
+    const title = _pendingMemoryOff ? "This chat won't use memory \u2014 click to use it" : "Start this chat without memory";
+    toggle.hidden = !inPlay;
+    toggle.setAttribute("aria-pressed", _pendingMemoryOff ? "true" : "false");
+    toggle.classList.toggle("is-off", _pendingMemoryOff);
+    toggle.setAttribute("aria-label", title);
+    toggle.title = title;
+  }
+  if (chip) chip.hidden = !(inPlay && _pendingMemoryOff);
+  if (hint) {
+    let text = "";
+    if (inPlay && _pendingMemoryOff) {
+      text = "This chat won't use your saved notes or suggest new ones.";
+    } else if (inPlay && _userNoteCount > 0) {
+      text = `Using your ${_userNoteCount} saved ${_userNoteCount === 1 ? "note" : "notes"}.`;
+    }
+    hint.textContent = text;
+    hint.hidden = !text;
+  }
+  if (label) label.hidden = !(_userMemoryOn && _sessionHasTurns && !!row && row.memory_off === true);
+}
+
+const _memoryToggle = $("chat-memory-toggle");
+if (_memoryToggle) {
+  _memoryToggle.addEventListener("click", () => {
+    _pendingMemoryOff = !_pendingMemoryOff;
+    _syncMemoryControl();
+  });
+}
+
+function _adoptSessionMemoryChoice() {
+  const row = _memorySessionRow();
+  _pendingMemoryOff = !!row && row.memory_off === true;
+  _syncMemoryControl();
 }
 /** Bumped by every `openSession` call. A call whose generation is no longer
  *  the newest one has been superseded — the user clicked another conversation,
@@ -3552,7 +3614,7 @@ function _uncountUserNote(note) {
 }
 
 function _syncUserNoteHint() {
-  if (!document.getElementById("chat-memory-hint")) return;
+  _syncMemoryControl();
 }
 
 function _resetUserNoteIndex() {
@@ -4888,6 +4950,7 @@ function _syncComposerForRun(meta) {
 function _markConversationStarted() {
   _sessionHasTurns = true;
   _sessionEmptyConfirmed = false;
+  _syncMemoryControl();
   // A started conversation offers no starter chips (issue #2983).
   _syncArtifactStarterChips(null);
   _syncAgentIdentity();
@@ -4905,6 +4968,7 @@ function _markConversationStarted() {
  * no thread chrome for a transcript that does not exist yet. */
 function _markConversationNotStarted() {
   _sessionHasTurns = false;
+  _syncMemoryControl();
   _syncComposerForRun(null);
   _syncAgentIdentity();
   setThreadTitle(null);
@@ -4969,6 +5033,7 @@ function _syncAgentIdentity() {
   // here is the THREAD badge, which is a different job: it carries the binding
   // for the life of a conversation, once the hero is off screen.
   _renderAgentHero();
+  _syncMemoryControl();
   const badge = $("chat-thread-agent");
   if (!badge) return;
   const agent = _namedAgentForSession();
@@ -5165,6 +5230,7 @@ function _renderAgentSelectMenu(filter) {
       _pendingAgentId = a.is_default ? null : a.id;
       _pendingAgentPicked = true;
       _syncAgentSelect();
+      _syncMemoryControl();
       _renderAgentHero({ animate: true });
     };
     li.addEventListener("click", choose);
@@ -5988,6 +6054,7 @@ async function newChat(agentSlug, artifactId, { ask = false } = {}) {
   await _releaseEmptyCurrentSession();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
+  if (_pendingMemoryOff && _userMemoryOn && !agentSlug && !artifactId) body.memory_off = true;
   if (artifactId) {
     // Seeds a normal, full-tool session that knows which artifact it is
     // about — see `_takeArtifactIdFromUrl` and `app/chat/profile_context.py`.
@@ -6027,6 +6094,7 @@ async function newChat(agentSlug, artifactId, { ask = false } = {}) {
     status: null,
     subject: created.subject || null,
     artifact_chat: created.artifact_chat || null,
+    memory_off: created.memory_off === true,
   });
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
@@ -6070,6 +6138,7 @@ async function newChat(agentSlug, artifactId, { ask = false } = {}) {
   // The session this call created — NOT `currentChatId`, which the reader
   // may have re-pointed during the two awaits above. A caller that wants to
   // act on the new conversation (the `/chat?artifact=` prefill) pins to this.
+  _syncMemoryControl();
   return created.id;
 }
 
@@ -6310,6 +6379,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     // genuinely has nothing in it, which is the only state
     // `_releaseEmptyCurrentSession` may archive.
     _sessionEmptyConfirmed = true;
+    _adoptSessionMemoryChoice();
     // A conversation with an agent opens with that agent introducing itself —
     // the `greeting` its owner authored in the builder (agents.greeting, v110),
     // which until now was only ever shown in the builder's preview bubble.
@@ -12058,7 +12128,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // made on the landing was dropped, the message running under whatever agent
   // the eagerly-created session already had. Order is the bug; capturing here
   // is the fix.
-  const swapAgent = !!currentChatId && !_sessionHasTurns && _pendingPickChangesAgent();
+  const swapAgent = !!currentChatId && !_sessionHasTurns && (_pendingPickChangesAgent() || _memoryOffDiffers(_memorySessionRow()));
   // Captured for the same reason: whether this is a conversation that already
   // has turns decides below whether the composer is held or cleared.
   const hadTurns = _sessionHasTurns;
@@ -16252,6 +16322,7 @@ if (_recoveredDraftAttachments.length) {
   // the restore awaits it (an empty session's greeting is read from it) rather
   // than the resolved placeholder.
   initAgentSelect();
+  _syncMemoryControl();
   // #1973: a `?session=` deep link (which is also what a refresh of an open
   // conversation is) starts restoring HERE — before the sidebar fetch, before
   // the dashboard wiring — so the pre-conversation hero never shows for a
