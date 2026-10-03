@@ -3121,15 +3121,28 @@ Answers `501 requires_postgres_backend` on DuckDB.
 
 ### `/api/v1/wallet/purchases` and `/api/v1/wallet/status` - Wallet Purchases (agents only)
 
-Two callers reach these routes, both agents. An agent run's in-sandbox
-`paid_fetch` and `wallet_status` tools call them through the chat relay under
-that run's own session identity, and spend the session's Spending Mandate (or
-the standing one the session's user gave the agent). An agent PAT (`agnes
+Two callers reach these routes, both agents. A live agent run calls them
+under that run's own session identity and spends the session's Spending
+Mandate (or the standing one the session's user gave the agent): on the
+native runner through its in-sandbox `paid_fetch` and `wallet_status` tools
+and the chat relay, on the `kai-agent` engine through the MCP foundation tools
+`wallet_paid_fetch` and `wallet_status` served at `/api/kai/mcp`. The
+engine's MCP credential is either the agent's session identity (a
+scope-limited agent) or, for an unrestricted agent run by its owner, the
+owner's MCP token carrying the server-minted `chat_session_id` claim; the
+spender is that session's agent and the funding user its owner, and a token
+whose session belongs to someone else, or has no agent, is refused. An agent PAT (`agnes
 wallet buy`, `agnes wallet status`) may call exactly `POST /purchases`,
 `GET /status` and `GET /services` and nothing else under `/api/v1/wallet`; it spends the standing
 Spending Mandate the agent's current owner gave it, with no session, and a PAT
 of a system-owned agent gets `403 wallet_system_agent`. Any other credential (a
-person's own PAT, a browser session) gets `403 wallet_requires_agent`.
+person's own PAT, a browser session, an MCP connector token with no chat
+session) gets `403 wallet_requires_agent`. On MCP the three wallet agent
+routes are `wallet_paid_fetch`, `wallet_status` and `wallet_discover`, listed
+only while the `wallet` switch is on; `wallet_paid_fetch` mints the
+idempotency key when the caller sends none and returns it, decodes a UTF-8
+body to text capped at 200 KB, and runs without an approval card on both
+engines because the mandate is the approval.
 `POST /purchases` takes `{url, method, body_base64?, headers?, max_amount_usd,
 purpose, expected_deliverable, idempotency_key, quote_only?}`; the server fetches the HTTPS
 URL and, when the merchant answers 402 with x402 terms, pays it from the Agent
@@ -3166,7 +3179,8 @@ first and, at equal price, most recently updated first, at most `limit` (1-100,
 default 20). `catalog_synced_at` is the last complete refresh (ISO 8601 UTC, or
 `null`). Read-only: nothing is reserved, signed or paid, no outbound request is
 made, and the `wallet` switch does not gate it. Any signed-in caller may use it:
-a person, an agent run's in-sandbox `wallet_discover` tool, or an agent PAT
+a person, an agent run's `wallet_discover` tool (in-sandbox on the native
+runner, the MCP foundation tool on the `kai-agent` engine), or an agent PAT
 (`agnes wallet discover`). A listing is not an endorsement; quote before
 buying. A malformed `max_price_usd` is `422 invalid_request`; a catalog copy
 that has never been filled is `503 discovery_unavailable` (`detail: "catalog
@@ -3954,8 +3968,8 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/admin/artifacts/usage-telemetry/headers — the collector's auth headers for workspace usage telemetry, a write-only vault secret (`artifacts/usage_telemetry_headers`, `k1=v1,k2=v2` like `OTEL_EXPORTER_OTLP_HEADERS`). `GET` → `{has_value}` (presence only), `PUT {value}` → `204` (`400` empty, `422` a key or value that is not a safe HTTP header, `409 vault_key_not_configured`), `DELETE` → `204`. The value is never returned or audited. CLI `agnes admin artifacts telemetry-headers set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
 - /api/admin/artifacts/store-credentials — the artifact object store's S3 access key and secret key, a write-only vault secret (rows `artifacts/object_store_access_key` and `artifacts/object_store_secret_key`). `GET` → `{access_key_set, secret_key_set, source}` where `source` is the credential source the store uses now: `vault` (both rows set), `legacy_env` (the legacy `access_key_env`/`secret_key_env` indirection), `default_chain` (no key pair) or `invalid` (only one vault row set, or the vault is unreadable; the store refuses to start a client). `PUT {access_key, secret_key}` → `200` with the same status (`400` either value empty, `409 vault_key_not_configured`), `DELETE` → `204`. The vault pair wins over the environment, and the next store call uses it with no restart. Values are never returned or audited. CLI `agnes admin artifacts store-credentials set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
 - /api/admin/observability/otlp-headers — the OTLP trace collector's auth headers, a write-only vault secret (`otlp/headers`, `k1=v1,k2=v2`). The collector itself is `observability.otlp.endpoint` in `/admin/server-config`. `GET` → `{has_value}` (presence only), `PUT {value}` → `204` (`400` empty, `422` no `key=value` pair, or a key or value that is not a safe HTTP header, `409 vault_key_not_configured`), `DELETE` → `204`. Read per export batch, so a change needs no restart. The value is never returned or audited. CLI `agnes admin telemetry otlp-headers set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
-- /api/admin/observability/otlp-test — `POST`: sends one synthetic span (`agnes.otlp.connection_test`, attribute `agnes.test=true`) to `observability.otlp.endpoint` + `/v1/traces` with the `otlp/headers` vault row, once, through the same egress guard as the exporter, and answers `200 {ok, status_code, error, duration_ms, endpoint_host}` whether or not the collector took it. `error` is a status code, an egress-guard reason or an exception class, never a message that could quote a header. Nothing is sent when no collector is configured in the instance (the deprecated environment fallback is named, not tested) or the headers row is unreadable. `20/hour` per client address (`429`). Audited without the headers. CLI `agnes admin telemetry otlp-test` (exit 1 when not `ok`); no MCP tool.
-- /api/admin/observability/otlp-status — `GET` → `{source, endpoint_host, endpoint_refused, headers_set, headers_valid, content_export}`: where the collector comes from (`instance`, `environment` or `null`), its host only, whether the egress guard refuses it, whether the headers row exists and parses, and the effective `observability.content_export` policy (`mode`, `requested_mode`, `placement`, `approved_by`, `approved_at`, `basis_recorded`, `workloads`, `warnings` — the basis text itself is never returned). Read-only: the policy changes only in `instance.yaml`. CLI `agnes admin telemetry otlp-status`; no MCP tool.
+- /api/admin/observability/otlp-test — `POST`: sends one synthetic span (`agnes.otlp.connection_test`, attribute `agnes.test=true`) to `observability.otlp.endpoint` + `/v1/traces` with the `otlp/headers` vault row, once, through the same egress guard as the exporter, and answers `200 {ok, status_code, error, duration_ms, endpoint_host}` whether or not the collector took it. `error` is a status code, an egress-guard reason or an exception class, never a message that could quote a header. Nothing is sent when no collector is configured in the instance or the headers row is unreadable. `20/hour` per client address (`429`). Audited without the headers. CLI `agnes admin telemetry otlp-test` (exit 1 when not `ok`); no MCP tool.
+- /api/admin/observability/otlp-status — `GET` → `{source, endpoint_host, endpoint_refused, endpoint_pinned, headers_set, headers_valid, content_export}`: `source` is `instance` while `observability.otlp.endpoint` names a collector export may send to, else `null`; its host only, whether the endpoint is set but refused or unreadable, whether the deployment pins it with `AGNES_CONFIG_ENDPOINT_LOCKS` (which admits a private network address), whether the headers row exists and parses, and the effective `observability.content_export` policy (`mode`, `requested_mode`, `placement`, `approved_by`, `approved_at`, `basis_recorded`, `workloads`, `warnings` — the basis text itself is never returned). Read-only: the policy changes only in `instance.yaml`. CLI `agnes admin telemetry otlp-status`; no MCP tool.
 - /api/admin/artifacts/store-probe — `POST` (no body): tests the artifact object store now, write access included — lists the bucket, then puts one small object under `_probe/`, reads it back and deletes it — and answers `ArtifactStoreStatus` `{ok, backend, endpoint, bucket, credential_source, error, error_class, latency_ms, checked_at, write_checked}` (`200` whatever the store said; `error` is one of `auth`, `not_found`, `timeout`, `unreachable`, `misconfigured`, `unknown`, never the provider's text). A read-only key passes the cached health check (which never writes) and fails here with `auth`. CLI `agnes admin artifacts store-probe` (exit `1` when the store fails); no MCP tool.
 - /api/admin/artifacts/usage-telemetry/test — `POST` (no body): sends one synthetic OTLP record (`event.name=agnes.artifacts.usage_telemetry.test`) to `artifacts.usage_telemetry.endpoint` through the webhook SSRF guard and answers `{status_code, ok, error, duration_ms}` (`200` whatever the collector said). Works while `enabled` is still off. A passing test clears the recorded error and resumes paused delivery. 20 per admin per hour (`429`). CLI `agnes admin artifacts telemetry-test`.
 - /api/admin/artifacts/usage-telemetry/status — `GET` → `{enabled, endpoint_host, headers_set, backlog, oldest_pending_at, last_success_at, last_error, paused}` (the endpoint's host only, never the full URL). CLI `agnes admin artifacts telemetry-status`.
@@ -5483,7 +5497,9 @@ the engine exposes nothing.
   broker ticket — presenting a `main`/`mcp` ticket here is `401
   kai_credential_scope_mismatch`, so a sandbox that captured one turn's ticket
   cannot refresh itself). Called once per turn by the engine's server, never by
-  the sandbox. Returns `{"llm": "<ticket>"}`, plus `"mcp"` when
+  the sandbox. Returns `{"llm": "<ticket>", "otlp": "<ticket>"}` (`otlp`
+  carries broker scope `kai_otlp` and is issued whether or not a collector is
+  configured), plus `"mcp"` when
   `KAI_BROKER_MCP_ENABLED` is set, and `"git"` (broker scope `kai_git`) when
   the session's agent holds a `git` credential. Minting retires the session's previous
   *egress* tickets only — one live set per chat, while the session credential
@@ -5523,16 +5539,21 @@ the engine exposes nothing.
   rather than resolved to its stored owner. Point the engine's
   `HOST_BROKER_MCP_URL` here and set `KAI_BROKER_MCP_ENABLED`.
 - /api/broker/otlp/v1/{signal} — `POST`, authenticated by a **`kai_otlp`-scoped
-  broker ticket** — the one `/api/kai/tickets` returns under the `otlp` key,
-  and only while this instance's own OTLP export is configured
-  (`OTEL_EXPORTER_OTLP_ENDPOINT`; without it the key is absent and the route
-  answers `503 otlp_export_not_configured`). `signal` is exactly `traces`,
+  broker ticket** — the one `/api/kai/tickets` returns under the `otlp` key
+  on every turn. `signal` is exactly `traces`,
   `metrics` or `logs` (anything else is `404 otlp_signal_not_supported`). The
-  body is the sandbox SDK's OTLP protobuf batch, forwarded byte-for-byte to
-  `<endpoint>/v1/<signal>` with the operator's `OTEL_EXPORTER_OTLP_HEADERS`
-  injected server-side; the collector's 2xx response comes back as-is, an
-  error only as its status code plus `Retry-After`. Batches above 8 MiB are
-  refused with `413`. This is how the embedded engine's own spans (turn →
+  body is the sandbox SDK's OTLP protobuf batch, forwarded under the
+  content-export policy to `observability.otlp.endpoint` + `/v1/<signal>`
+  through the SSRF-safe client (a public https address, or a private network
+  address when the deployment pins the endpoint), with the `otlp/headers` vault row injected
+  server-side; the collector's 2xx response comes back as-is, an
+  error only as its status code plus `Retry-After` (`502
+  otlp_collector_refused` / `otlp_collector_unreachable` when the egress
+  guard refuses it or it cannot be reached). Without a collector (the
+  endpoint unset, unreadable or refused, or the vault row unreadable or not
+  a safe header set) the batch is accepted and dropped: `200` with the
+  signal's empty OTLP success response, nothing sent upstream. Batches above
+  8 MiB are refused with `413`. This is how the embedded engine's own spans (turn →
   step → tool) reach the same collector as the broker's completion spans —
   see `docs/observability.md`.
 - /api/kai/workspace — `GET`, authenticated by the session credential (the

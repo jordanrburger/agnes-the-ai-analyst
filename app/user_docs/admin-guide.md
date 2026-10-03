@@ -211,9 +211,10 @@ policy is read-only here: it changes only in the instance's
 `instance.yaml` (`observability.content_export`). The same checks are
 available as `agnes admin telemetry otlp-test` and `agnes admin telemetry
 otlp-status`.
-Clearing the address stops the export, unless the server was set up with
-the older `OTEL_EXPORTER_OTLP_*` variables: the export then returns to
-their collector.
+Clearing the address stops the export. The collector must be reachable at
+a public https address, unless whoever runs the server pins its address
+for the instance: a pinned collector may sit on the organization's private
+network, and the field then shows the pinned value and cannot be edited.
 
 If Artifacts are on, the **Object store credentials** card on the same page sets
 the access key pair of the Artifacts object store. It shows where the

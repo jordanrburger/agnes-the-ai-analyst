@@ -147,8 +147,11 @@ user, and an agent can never raise its own.
 
 ## For agents: quote first, then buy
 
-Inside a run, an agent has three tools: `paid_fetch`, `wallet_status` and
-`wallet_discover`.
+Inside a run, an agent has three tools. On the default `kai-agent` engine
+they are `wallet_paid_fetch`, `wallet_status` and `wallet_discover`; on the
+native runner the purchase tool is called `paid_fetch`. Both behave the same,
+and neither asks for approval: the Spending Mandate is the approval. The steps
+below say `paid_fetch` for either name.
 
 1. Check `wallet_status`: the task, what remains and what is outstanding.
    If you do not know a service yet, search with `wallet_discover` (see
