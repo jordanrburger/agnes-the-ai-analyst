@@ -224,6 +224,15 @@ resolved once when the file is mapped.
   disk and a JSONL rebuilt from the rows afterwards.
 - **A user's own sessions** (`GET /api/me/stats/sessions`) list from the store
   by owner instead of scanning the user's directory.
+- **A user's own download** (`GET /profile/sessions/{filename}` in
+  `app/web/router.py`) serves the file from the user's directory. It gets the
+  same fallback as the admin download, otherwise it answers 404 once the raw
+  copy is gone.
+- **Pipeline health check** (`app/api/health.py::_check_session_pipeline`)
+  compares the newest transcript file's modification time with the last
+  processor run. It moves to the store's `last_received_at`; left on files it
+  would stop seeing chat and telemetry sessions and report a stuck pipeline as
+  healthy.
 - **Chat export.** `app/chat/session_export.py` stops writing files; its sweep,
   watermark and on-demand freshness check are removed. `sessions.include_chat`
   keeps its meaning.
@@ -278,6 +287,24 @@ primary-model basis remains only for old sessions whose content is gone.
   counted; the file stays on disk.
 - If the store is unreachable the upload still succeeds, since the file is
   saved first.
+
+## Risks
+
+What can break, by rollout step, and what holds it.
+
+| Step | Risk | What holds it |
+|---|---|---|
+| 1 | The migration fails on a Postgres without lz4 or trips a migration guard on the partitioned table, and an instance cannot start after upgrade | first task of the plan proves both on the images in use; the migration falls back to the default compression |
+| 2 | The database grows by roughly the size of the transcript directory, and the backup with it (a dump was 36 % of the table) | backfill is capped per tick; an instance whose backup window is already tight is sized before it is switched on |
+| 2 | A file whose directory resolves to a different account than the session's owner is refused, so the session is missing from the store | the shadow step counts refusals before any reader switches |
+| 3 | The mapper drops something a processor uses, and usage, cost or analysis results shift | the equivalence test, then the shadow comparison on the instance's own sessions |
+| 3 | The ledger carry-over is wrong and the verification processor runs again over every session, paying for LLM calls and writing duplicate candidates | a test over a ledger with entries from the current release; the switch is refused when carry-over left sessions unmatched |
+| 4 | Chat sessions vanish from the session list, or their cost changes, because the list was fed by the export file | the legacy key is the same computed string, so rows stay; a cost that changes because cache tokens are now read is called out in the changelog |
+| 5 | A raw file is deleted after 30 days and the rows turn out to be incomplete; image bytes and lines the mapper drops are gone for good | step 5 ships only after steps 2 to 4 have run on real instances; the rule is the last thing to turn on |
+| 5 | Something outside the application reads the directory (an operator's script, a backup job) | called out in the changelog as a breaking change for anything that reads `user_sessions/` directly |
+
+Steps 1 and 2 change no reader. A DuckDB app-state instance is not touched by
+any step except 4.
 
 ## Testing
 
