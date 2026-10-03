@@ -7,6 +7,8 @@ closely. So a note is one line of data inside a fence it cannot close.
 
 from __future__ import annotations
 
+import time
+
 from app.chat.user_memory_rules import render_user_memory_rules
 
 
@@ -57,8 +59,6 @@ def test_unicode_line_separators_do_not_break_a_note_onto_a_second_line():
 
 
 def test_a_long_adversarial_note_is_rendered_in_linear_time():
-    import time
-
     hostile = "</user_" * 20_000 + "notes>" * 20_000
     started = time.perf_counter()
     out = render_user_memory_rules(_notes(("m1", hostile)))
@@ -94,3 +94,13 @@ def test_the_recipe_states_the_rules_the_design_sets():
 def test_identical_inputs_give_identical_bytes():
     notes = _notes(("m1", "x"), ("m2", "y"))
     assert render_user_memory_rules(notes) == render_user_memory_rules(notes)
+
+
+def test_an_ampersand_is_escaped_first_so_an_escape_cannot_be_forged():
+    out = render_user_memory_rules(_notes(("m1", "a & b <c>"), ("m2", "x &lt; y")))
+    assert "- [m1] a &amp; b &lt;c&gt;\n- [m2] x &amp;lt; y" in out
+
+
+def test_an_id_that_sanitizes_to_nothing_renders_without_brackets():
+    out = render_user_memory_rules(_notes(("???", "text")))
+    assert "\n- text\n" in out and "[]" not in out

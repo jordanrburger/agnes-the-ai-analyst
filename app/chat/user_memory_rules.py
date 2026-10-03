@@ -7,8 +7,8 @@ identity skill to carry the recipe.
 
 A note's text was written by a model and approved by a person, and here it
 becomes prompt text. Each note is therefore one line inside a fence the
-header names as data, with `<` and `>` written as `&lt;` and `&gt;` in a
-single pass so no tag of any spelling can appear in a note.
+header names as data, with `&`, `<` and `>` written as `&amp;`, `&lt;` and
+`&gt;` so no tag of any spelling can appear in a note.
 """
 
 from __future__ import annotations
@@ -49,13 +49,16 @@ _RECIPE = (
 
 def _one_line(text: str) -> str:
     flat = " ".join((text or "").split())
-    return flat.replace("<", "&lt;").replace(">", "&gt;")
+    return flat.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _line(note: dict) -> str:
+    note_id = _UNSAFE_ID.sub("", str(note.get("id") or ""))
+    text = _one_line(str(note.get("content") or ""))
+    return f"- [{note_id}] {text}" if note_id else f"- {text}"
 
 
 def render_user_memory_rules(notes: list[dict]) -> str:
-    lines = [
-        f"- [{_UNSAFE_ID.sub('', str(note.get('id') or ''))}] {_one_line(str(note.get('content') or ''))}"
-        for note in notes
-    ]
+    lines = [_line(note) for note in notes]
     body = "\n".join(lines) if lines else "No notes yet."
     return f"{_HEADER}<user_notes>\n{body}\n</user_notes>\n{_RECIPE}"
