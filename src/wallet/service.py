@@ -539,7 +539,12 @@ class WalletService:
     ) -> PurchaseOutcome:
         last = _NO_RESPONSE
         attempts = 0
+        halted: Refusal | None = None
         while attempts < MAX_SEND_ATTEMPTS and self._clock() < valid_before:
+            if attempts > 0:
+                halted = await asyncio.to_thread(self._resend_halted, repo, row)
+                if halted is not None:
+                    break
             attempts += 1
             try:
                 last = await _send(client, prepared, header)
@@ -558,6 +563,7 @@ class WalletService:
             body=last.body,
             truncated=last.truncated,
             state="signed",
+            refusal=halted,
         )
 
     @staticmethod
