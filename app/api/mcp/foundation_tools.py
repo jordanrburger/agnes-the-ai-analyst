@@ -7488,7 +7488,7 @@ def register_foundation_tools(
                              (``https://<reader host>/p/<share_id>``).
 
         Returns ``{"id", "share_id", "title", "status", "visibility",
-        "head_version", "comments_open", "comments_visible",
+        "head_version", "comments_open", "comments_visible", "form_responses",
         "reader_menu", "reader_menu_hidden", "url", "raw_url", "meta_url", "versions_url",
         "review_url", "head_summary", "head_keywords", ...}``. ``status`` is the DOCUMENT's ``"draft"`` /
         ``"final"`` / ``"trashed"`` — read it before calling
@@ -7803,6 +7803,7 @@ def register_foundation_tools(
         artifact_id: str,
         status: Literal["open", "addressed", "dismissed"] | None = None,
         kind: Literal["passage", "document"] | None = None,
+        origin: Literal["comment", "form"] | None = None,
         version: int | None = None,
     ) -> dict:
         """List an artifact's comments — both kinds — read them before writing one.
@@ -7819,6 +7820,9 @@ def register_foundation_tools(
             status:         ``"open"`` | ``"addressed"`` | ``"dismissed"``;
                              omit for every status.
             kind:           ``"passage"`` | ``"document"``; omit for both.
+            origin:         ``"comment"`` (written by a reader) | ``"form"``
+                             (an answer sent through the document's own form);
+                             omit for both.
             version:        Only threads about this version number.
 
         Returns ``{"data": [{"id", "kind", "version_number", "selector",
@@ -7835,6 +7839,8 @@ def register_foundation_tools(
             params["status"] = status
         if kind is not None:
             params["kind"] = kind
+        if origin is not None:
+            params["origin"] = origin
         if version is not None:
             params["version"] = version
         async with httpx.AsyncClient() as c:
@@ -8803,6 +8809,7 @@ def register_foundation_tools(
         instance_audience: Literal["everyone", "shared"] | None = None,
         comments_open: bool | None = None,
         comments_visible: bool | None = None,
+        form_responses: bool | None = None,
         reader_menu: bool | None = None,
         reader_menu_hidden: list[str] | None = None,
         readership_enabled: bool | None = None,
@@ -8837,6 +8844,9 @@ def register_foundation_tools(
             comments_visible:     "Comments are visible to everyone who can open
                                    it" — off: each person sees only their own,
                                    Editors see all.
+            form_responses:       The document may ask readers to send answers;
+                                   each is confirmed by the reader and stored as
+                                   a comment with ``origin="form"``.
             reader_menu:          Show the reader-host menu on the page.
             reader_menu_hidden:   Item keys to hide from the reader menu, e.g.
                                    ``["versions", "markdown"]`` — ``[]`` shows
@@ -8910,6 +8920,7 @@ def register_foundation_tools(
                 "instance_audience": instance_audience,
                 "comments_open": comments_open,
                 "comments_visible": comments_visible,
+                "form_responses": form_responses,
                 "reader_menu": reader_menu,
                 "reader_menu_hidden": reader_menu_hidden,
                 "readership_enabled": readership_enabled,

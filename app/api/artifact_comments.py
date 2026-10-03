@@ -131,6 +131,7 @@ def list_comments(
     version: int | None = None,
     status: Literal["open", "addressed", "dismissed"] | None = None,
     kind: Literal["passage", "document"] | None = None,
+    origin: Literal["comment", "form"] | None = None,
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
 ) -> dict:
@@ -140,7 +141,7 @@ def list_comments(
     user, pub, level = ctx
     try:
         out = svc.list_comments(
-            actor=_actor(user, level=level), artifact_id=pub["id"], version_number=version, status=status, kind=kind
+            actor=_actor(user, level=level), artifact_id=pub["id"], version_number=version, status=status, kind=kind, origin=origin
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
