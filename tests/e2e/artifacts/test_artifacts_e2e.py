@@ -675,6 +675,20 @@ def test_read_recorded_once_per_window(artifacts_e2e, api, page):
     assert summary["anonymous"] == 1, summary
 
 
+def test_raw_download_streams_as_an_attachment(artifacts_e2e, api):
+    _, reader_base = artifacts_e2e
+    pub = _create_artifact(
+        api,
+        title="E2E Download",
+        markdown="# Download\n\nServed through the app, not a presigned URL.",
+        visibility="public",
+    )
+    response = httpx.get(_reader_url(reader_base, pub["share_id"], "/raw?download=1"), follow_redirects=False)
+    assert response.status_code == 200, response.text
+    assert response.headers["content-disposition"].startswith("attachment; filename=")
+    assert "Served through the app" in response.text
+
+
 def test_a_reader_cannot_publish_and_the_proposal_routes_are_gone(artifacts_e2e, api):
     """Only Editors publish; the old proposal, invitation and guest routes
     answer 404/405 (external sharing is a public link)."""

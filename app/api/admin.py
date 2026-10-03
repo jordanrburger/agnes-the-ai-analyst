@@ -145,6 +145,7 @@ def _session_processor_max_per_run() -> int | None:
 import ipaddress as _ipaddress
 import socket as _socket
 from urllib.parse import urlparse as _urlparse
+from urllib.parse import urlsplit as _urlsplit
 
 
 def _validate_url_not_private(url: str, field_name: str = "url") -> None:
@@ -983,9 +984,25 @@ _ARTIFACTS_EDITABLE_USAGE_TELEMETRY_KEYS: frozenset[str] = frozenset(
 #: are plain sub-keys here, like `usage_telemetry.enabled`.
 _ARTIFACTS_EDITABLE_CHAT_KEYS: frozenset[str] = frozenset({"enabled", "selection_images"})
 
+_ARTIFACTS_EDITABLE_OBJECT_STORE_KEYS: frozenset[str] = frozenset({"endpoint_url", "region"})
+
+#: The one `artifacts.limits` leaf an admin edits at runtime: the byte cap on a
+#: reader's answer to an artifact's form. Read per call (`service()` rebuilds
+#: from `artifacts_limits()`), so a save applies to the next answer.
+_ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset({"form_response_max_bytes"})
+
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
-    {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat"}
+    {
+        "code_review",
+        "status_bars",
+        "expiry_reminders",
+        "usage_telemetry",
+        "chat",
+        "download_mode",
+        "object_store",
+        "limits",
+    }
 )
 
 
@@ -1015,7 +1032,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
-                "artifacts.chat.enabled and artifacts.chat.selection_images are editable at runtime. The rest of artifacts is set in "
+                "artifacts.chat.enabled, artifacts.chat.selection_images, artifacts.limits.form_response_max_bytes "
+                "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
         )
@@ -1129,6 +1147,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.include_identity must be a boolean")
         if telemetry.get("events") is not None and not isinstance(telemetry["events"], bool):
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.events must be a boolean")
+    if "download_mode" in patch and patch["download_mode"] not in ("redirect", "stream"):
+        raise HTTPException(status_code=422, detail='artifacts.download_mode must be "redirect" or "stream"')
     if "chat" in patch:
         chat = patch["chat"]
         # Same null-replaces-the-subtree hazard as code_review/status_bars above.
@@ -1150,6 +1170,95 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(
                 status_code=422, detail="artifacts.chat.selection_images must be an integer from 1 to 3"
             )
+    if "limits" in patch:
+        limits = patch["limits"]
+        if not isinstance(limits, dict):
+            raise HTTPException(status_code=422, detail="artifacts.limits must be an object")
+        extra = sorted(k for k in limits if k not in _ARTIFACTS_EDITABLE_LIMITS_KEYS)
+        if extra:
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.limits.{extra[0]} cannot be changed here; only artifacts.limits.form_response_max_bytes is.",
+            )
+        from src.artifacts.service import MAX_DOCUMENT_COMMENT_BYTES
+
+        cap = limits.get("form_response_max_bytes")
+        if cap is not None and (
+            isinstance(cap, bool) or not isinstance(cap, int) or not 1024 <= cap <= MAX_DOCUMENT_COMMENT_BYTES
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.limits.form_response_max_bytes must be an integer from 1024 to {MAX_DOCUMENT_COMMENT_BYTES}",
+            )
+    if "object_store" in patch:
+        _validate_artifacts_object_store(patch["object_store"])
+
+
+def _validate_artifacts_object_store(object_store: Any) -> None:
+    if not isinstance(object_store, dict):
+        raise HTTPException(status_code=422, detail="artifacts.object_store must be an object")
+    extra = sorted(k for k in object_store if k not in _ARTIFACTS_EDITABLE_OBJECT_STORE_KEYS)
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"artifacts.object_store.{extra[0]} cannot be changed here; only endpoint_url and region are. "
+                "Moving the bucket or prefix strands every stored blob, so it is a migration set in "
+                "instance.yaml; the access key and secret key are set via PUT /api/admin/artifacts/store-credentials."
+            ),
+        )
+    for key, value in object_store.items():
+        if value is not None and not isinstance(value, str):
+            raise HTTPException(status_code=422, detail=f"artifacts.object_store.{key} must be a string")
+    endpoint_url = (object_store.get("endpoint_url") or "").strip().lower()
+    if endpoint_url and not endpoint_url.startswith(("https://", "http://")):
+        raise HTTPException(
+            status_code=422,
+            detail="artifacts.object_store.endpoint_url must be an http(s):// URL (or empty for the S3 default)",
+        )
+    if endpoint_url:
+        reason = _artifacts_endpoint_refusal(endpoint_url)
+        if reason:
+            raise HTTPException(status_code=422, detail=f"artifacts.object_store.endpoint_url {reason}")
+
+
+_ARTIFACTS_METADATA_HOSTS = frozenset({"metadata.google.internal", "metadata"})
+_ARTIFACTS_LINK_LOCAL_NETWORKS = (
+    _ipaddress.ip_network("169.254.0.0/16"),
+    _ipaddress.ip_network("fe80::/10"),
+    _ipaddress.ip_network("fd00:ec2::254/128"),
+)
+
+
+def _literal_ip(host: str) -> _ipaddress.IPv4Address | _ipaddress.IPv6Address | None:
+    try:
+        address = _ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        try:
+            address = _ipaddress.IPv4Address(_socket.inet_aton(host))
+        except OSError:
+            return None
+    if isinstance(address, _ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped
+    return address
+
+
+def _artifacts_endpoint_refusal(endpoint_url: str) -> str | None:
+    try:
+        parts = _urlsplit(endpoint_url)
+        host = (parts.hostname or "").rstrip(".")
+    except ValueError:
+        return "is not a valid URL"
+    if "@" in parts.netloc:
+        return "must not carry credentials; set them via PUT /api/admin/artifacts/store-credentials"
+    if not host:
+        return "must name a host"
+    if host in _ARTIFACTS_METADATA_HOSTS:
+        return "must not point at a cloud metadata service"
+    address = _literal_ip(host)
+    if address is not None and any(address in network for network in _ARTIFACTS_LINK_LOCAL_NETWORKS):
+        return "must not point at a link-local or cloud metadata address"
+    return None
 
 
 def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user: dict) -> None:
@@ -1210,17 +1319,6 @@ def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user
 
 
 def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None:
-    """Allow ``observability.otlp.endpoint`` and nothing else.
-
-    ``observability.content_export`` is a recorded decision (mode, basis,
-    approver) and ``conversation_export`` a push sink; neither is edited from
-    this panel. The endpoint must pass ``src.observability.otel.endpoint_refusal``
-    (https, a host, no credentials, query or fragment), the only form the
-    exporter sends to; an empty value clears it (the deprecated
-    ``OTEL_EXPORTER_OTLP_*`` fallback then applies). The collector's headers
-    are a vault secret (``/api/admin/observability/otlp-headers``), never a
-    field here.
-    """
     patch = sections.get("observability")
     if patch is None:
         return
@@ -2036,7 +2134,10 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.usage_telemetry.* (workspace usage telemetry config; its auth "
         "headers are a separate vault secret) and artifacts.chat.enabled (the "
         "Ask Agnes instance switch) and artifacts.chat.selection_images (chart pictures "
-        "per selection); the artifacts switch "
+        "per selection) and artifacts.download_mode (redirect or stream) and "
+        "artifacts.object_store.endpoint_url/region (how the artifact "
+        "store is reached; its key pair is a separate vault secret) and "
+        "artifacts.limits.form_response_max_bytes (form answer size cap); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
 }
@@ -2060,6 +2161,10 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("usage_telemetry", "events"),
         ("chat", "enabled"),
         ("chat", "selection_images"),
+        ("download_mode",),
+        ("object_store", "endpoint_url"),
+        ("object_store", "region"),
+        ("limits", "form_response_max_bytes"),
     ),
     "observability": (("otlp", "endpoint"),),
 }
@@ -2225,7 +2330,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
-    "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail), expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days) and usage_telemetry.* (read per send in src/artifacts/usage_telemetry.py's _resolve_send_target()) and chat.enabled (read per call via app/instance_config.py's artifact_chat_enabled()), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
+    "artifacts": "live",
     "observability": "live",  # its one editable leaf, otlp.endpoint, is read per span and per export batch (src/observability/otel.py::configured_endpoint -> get_value), and the exporter rebuilds itself when it changed
     "jira": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
@@ -2736,8 +2841,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "The collector's base URL, e.g. https://collector.example.com; /v1/traces is "
                         "appended. https to a public address only (the vault headers are sent there). "
                         "Read per span and per batch, so a save takes effect without a "
-                        "restart. Wins over the deprecated OTEL_EXPORTER_OTLP_* variables; empty = "
-                        "those variables if the deployment sets them, else no trace export."
+                        "restart. Empty = no trace export."
                     ),
                 },
             },
@@ -2886,6 +2990,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "download_mode": {
+            "kind": "select",
+            "default": "redirect",
+            "options": ["redirect", "stream"],
+            "hint": (
+                "How ?download=1 on a raw artifact is served. redirect sends the reader to a "
+                "short-lived link on the object store; stream serves the file through Agnes, "
+                "for stores readers cannot reach. Applies to the next download, no restart."
+            ),
+        },
         "chat": {
             "kind": "object",
             "hint": (
@@ -2911,6 +3025,47 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "reader's question, 1 to 3 (a Pick sends at most one). Pictures beyond "
                         "the limit are left out and the selection says so. Read per call, so a "
                         "save applies immediately."
+                    ),
+                },
+            },
+        },
+        "object_store": {
+            "kind": "object",
+            "hint": (
+                "How the artifact store is reached. The bucket and prefix are set in "
+                "instance.yaml, because moving them strands every stored blob. The access key "
+                "and secret key are a separate vault secret (PUT/DELETE "
+                "/api/admin/artifacts/store-credentials), never a field here. An "
+                "AGNES_ARTIFACTS_OBJECT_STORE_* environment variable, where a deployment still "
+                "sets one, overrides the value saved here. Read per call; the store client "
+                "rebuilds on the next request after a save."
+            ),
+            "fields": {
+                "endpoint_url": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "The S3 endpoint, e.g. https://storage.example.com for an on-prem "
+                        "S3-compatible store. Empty uses the provider's default endpoint."
+                    ),
+                },
+                "region": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "The bucket's region. Empty when the store does not need one.",
+                },
+            },
+        },
+        "limits": {
+            "kind": "object",
+            "hint": "Size caps for artifacts.",
+            "fields": {
+                "form_response_max_bytes": {
+                    "kind": "int",
+                    "default": 32768,
+                    "hint": (
+                        "Largest answer, in bytes, a reader may send through an artifact's form "
+                        "(1024 to 204800, the document-comment size cap). Read per call, so a save applies to the next answer."
                     ),
                 },
             },

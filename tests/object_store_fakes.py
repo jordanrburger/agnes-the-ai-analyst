@@ -14,13 +14,17 @@ exercise the per-file-failure / fail-open code paths without mocking.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 
 class FakeObjectStore:
+    can_presign = True
+
     def __init__(self) -> None:
         self.objects: Dict[str, bytes] = {}
+        self.modified: dict[str, datetime] = {}
         self.metadata: Dict[str, Dict[str, str]] = {}
         self.put_file_calls: List[Tuple[str, str, str]] = []
         self.put_bytes_calls: List[Tuple[str, bytes, str]] = []
@@ -40,6 +44,7 @@ class FakeObjectStore:
             raise RuntimeError("simulated put_file failure")
         self.objects[key] = Path(local_path).read_bytes()
         self.metadata[key] = {"md5": md5}
+        self.modified[key] = datetime.now(UTC)
 
     def head_md5(self, key: str) -> Optional[str]:
         if self.fail_head_md5:
@@ -51,8 +56,12 @@ class FakeObjectStore:
         self.put_bytes_calls.append((key, data, md5))
         self.objects[key] = data
         self.metadata[key] = {"md5": md5}
+        self.modified[key] = datetime.now(UTC)
 
     def get_bytes(self, key: str) -> Optional[bytes]:
         if self.fail_get_bytes:
             raise RuntimeError("simulated get_bytes failure")
         return self.objects.get(key)
+
+    def last_modified(self, key: str) -> datetime | None:
+        return self.modified.get(key) if key in self.objects else None

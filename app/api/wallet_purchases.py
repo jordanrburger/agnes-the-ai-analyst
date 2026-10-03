@@ -160,10 +160,41 @@ def _agent_pat_spender(request: Request, agent_id: str) -> Spender:
     return Spender(agent_id=agent_id, session_id=None, funding_user_id=owner["id"])
 
 
+def _mcp_bridge_session_id(request: Request) -> str | None:
+    payload = getattr(request.state, "token_payload", None) or {}
+    if payload.get("typ") != "session" or payload.get("scope") != "mcp-oauth":
+        return None
+    session_id = payload.get("chat_session_id")
+    return session_id if isinstance(session_id, str) and session_id else None
+
+
+def _mcp_bridge_spender(session_id: str, user: dict) -> Spender:
+    from app.api.mcp_policy import AgentIdentityUnavailable, credential_agent_id
+
+    session = chat_session_repo().get_session(session_id)
+    if session is None or str(session.user_email).lower() != str(user.get("email") or "").lower():
+        raise _refuse("wallet_requires_agent")
+    try:
+        agent_id = credential_agent_id(user, chat_session_id=session_id)
+    except AgentIdentityUnavailable:
+        raise _refuse("wallet_requires_agent") from None
+    if not agent_id:
+        raise _refuse("wallet_requires_agent")
+    wallet_repo()
+    try:
+        funding_user_id = funding_user_id_for_session(session_id)
+    except UnknownSession:
+        raise _refuse("wallet_requires_agent") from None
+    return Spender(agent_id=agent_id, session_id=session_id, funding_user_id=funding_user_id)
+
+
 def require_wallet_spender(request: Request, user=Depends(get_current_user)) -> tuple[Spender, str]:
     pat_agent_id = agent_id_from_request(request)
     if pat_agent_id:
         return _agent_pat_spender(request, pat_agent_id), user["id"]
+    bridge_session_id = _mcp_bridge_session_id(request)
+    if bridge_session_id is not None and isinstance(user, dict):
+        return _mcp_bridge_spender(bridge_session_id, user), user["id"]
     try:
         session_id, caller_user_id, _email = require_delegating_session(request, user)
     except HTTPException:
@@ -251,9 +282,10 @@ async def create_purchase(
     """Make a Wallet Purchase for the calling agent: fetch the URL and, when the merchant answers
     402 with x402 terms, pay it from the Agent Wallet within the agent's Spending Mandate.
 
-    Reached by the in-sandbox `paid_fetch` tool through the chat relay, or with an agent PAT (`agnes wallet
-    buy`), which spends the standing mandate the agent's owner gave it. A refusal is a 402 whose `error`
-    names the reason. Request and response bodies travel base64-encoded.
+    Reached by the in-sandbox `paid_fetch` tool through the chat relay, by the `wallet_paid_fetch` MCP tool
+    on the kai engine, or with an agent PAT (`agnes wallet buy`), which spends the standing mandate the
+    agent's owner gave it. A refusal is a 402 whose `error` names the reason. Request and response bodies
+    travel base64-encoded.
 
     With `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,
     network, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back
@@ -324,7 +356,7 @@ async def create_purchase(
 @router.get("/status", response_model=WalletStatusView)
 async def wallet_status(resolved: tuple[Spender, str] = Depends(require_wallet_spender)):
     """The calling agent's Spending Mandate: task, remaining and outstanding USD, and recent Wallet
-    Purchases. Read by the in-sandbox `wallet_status` tool or with an agent PAT (`agnes wallet status`)."""
+    Purchases. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`)."""
     spender, _caller = resolved
     return await wallet_service().status(spender)
 
@@ -356,7 +388,7 @@ async def discover_services(
 
     The catalog lists services others have paid; a listing is not an endorsement. Quote a service before
     buying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through
-    the in-run `wallet_discover` tool, and with an agent PAT (`agnes wallet discover`)."""
+    the in-run `wallet_discover` tool (in-sandbox or MCP), and with an agent PAT (`agnes wallet discover`)."""
     if len(query.split()) > MAX_QUERY_WORDS:
         return _error(422, "invalid_request", f"query: at most {MAX_QUERY_WORDS} search words")
     max_price_atomic: int | None = None

@@ -839,7 +839,13 @@ def _emit_refusal(*, as_json: bool, workspace: Path, verdict: str, detail: str, 
     ``lines`` is the human form; its ``NEXT:`` line doubles as the JSON
     report's ``next`` field so both surfaces carry the same instruction.
     """
-    next_hint = next((line for line in lines if line.startswith("NEXT:")), lines[-1])
+    start = next((i for i, line in enumerate(lines) if line.startswith("NEXT:")), len(lines) - 1)
+    example = []
+    for line in lines[start + 1 :]:
+        if not line.startswith("  "):
+            break
+        example.append(line.strip())
+    next_hint = " ".join([lines[start], *example])
     if as_json:
         typer.echo(
             json.dumps(
@@ -1030,8 +1036,11 @@ def onboard(
             lines=[
                 f"{workspace} does not exist.",
                 "`agnes onboard` never creates a directory on your behalf.",
-                "NEXT: create the folder yourself, then re-run — for example:",
-                f"  mkdir -p {workspace} && cd {workspace} && agnes onboard",
+                (
+                    "NEXT: create the folder yourself, then run the same `agnes onboard` command again, "
+                    "with the options it had — to create it:"
+                ),
+                f"  mkdir -p {workspace}",
                 "Nothing was created or changed.",
             ],
         )

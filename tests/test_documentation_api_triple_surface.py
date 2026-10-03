@@ -53,6 +53,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     # search/neighbors/claims siblings on all three surfaces.
     "/api/v1/wallet/overview": ("admin wallet overview", "wallet_overview"),
     "/api/v1/wallet/finance/purchases": ("admin wallet purchases", "wallet_purchases"),
+    "/api/v1/wallet/purchases": ("wallet buy", "wallet_paid_fetch"),
+    "/api/v1/wallet/status": ("wallet status", "wallet_status"),
+    "/api/v1/wallet/services": ("wallet discover", "wallet_discover"),
     "/api/graph/type-map": ("facts type-map", "graph_type_map"),
     # Entity facets for the Library's filter menu (TCRD-250 piece 4). Same
     # three surfaces as its type-map sibling above.
@@ -1474,12 +1477,6 @@ _EXEMPT: dict[str, str] = {
         "standing 'spending-authority writes are human-only' exemption in "
         "CONTRIBUTING.md"
     ),
-    "/api/v1/wallet/purchases": (
-        "Wallet Purchase — CLI-reachable via `agnes wallet buy` with an agent "
-        "PAT, and by a live agent turn's in-process `paid_fetch` tool; no MCP "
-        "tool: agent-PAT MCP transport not supported yet; desktop agents use "
-        "the CLI"
-    ),
     "/api/v1/wallet/merchants": (
         "Merchant list — CLI-reachable via `agnes admin wallet merchants`, "
         "no MCP tool: it is read next to the Merchant status writes, which "
@@ -1510,18 +1507,6 @@ _EXEMPT: dict[str, str] = {
         "wallet resume-scan`, never MCP-exposed: it lifts the halt that "
         "stops spending; never MCP, per the standing 'spending-authority "
         "writes are human-only' exemption in CONTRIBUTING.md"
-    ),
-    "/api/v1/wallet/status": (
-        "Spending Mandate status for the calling agent — CLI-reachable via "
-        "`agnes wallet status` with an agent PAT, and by the in-process "
-        "`wallet_status` tool; no MCP tool: agent-PAT MCP transport not "
-        "supported yet; desktop agents use the CLI"
-    ),
-    "/api/v1/wallet/services": (
-        "x402 service discovery — CLI-reachable via `agnes wallet discover` "
-        "(a person's PAT or an agent PAT), and by the in-process "
-        "`wallet_discover` tool; no MCP tool: agent-PAT MCP transport not "
-        "supported yet; desktop agents use the CLI"
     ),
     "/api/admin/wallet/secrets": (
         "presence-only status of the Agent Wallet key and RPC URL — "
@@ -1691,6 +1676,24 @@ _EXEMPT: dict[str, str] = {
         "the collector comes from); PUT/DELETE are the 'admin "
         "credential-provisioning writes' standing exemption (same reasoning "
         "as `/api/admin/support-secrets/{name}`)"
+    ),
+    "/api/admin/artifacts/store-credentials": (
+        "the artifact object store's S3 key pair presence/set/clear (ADR 0008) — "
+        "write-only vault write; CLI-reachable via `agnes admin artifacts "
+        "store-credentials set|clear|status`, deliberately never MCP-exposed. GET "
+        "(presence and source only) is the 'operator security-posture diagnostics' "
+        "standing exemption in CONTRIBUTING.md (same reasoning as "
+        "`/api/admin/artifacts/usage-telemetry/headers`); PUT/DELETE are the 'admin "
+        "credential-provisioning writes' standing exemption"
+    ),
+    "/api/admin/artifacts/store-probe": (
+        "a live test of the artifact object store that writes, reads back and "
+        "deletes one probe object — CLI-reachable via `agnes admin artifacts "
+        "store-probe`, deliberately never MCP-exposed per the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md "
+        "(same reasoning as `/api/admin/artifacts/usage-telemetry/test`: it "
+        "validates the key pair the store-credentials writes provision, against "
+        "the live store)"
     ),
     "/api/admin/observability/otlp-headers": (
         "the OTLP trace collector's auth headers presence/set/clear (TEAG-230) — "
