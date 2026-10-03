@@ -43,6 +43,7 @@ class El {
       toggle(n, force) { (force === undefined ? !this.contains(n) : force) ? this.add(n) : this.remove(n); },
     };
   }
+  get isConnected() { for (let n = this; n; n = n.parent) if (n === messages) return true; return false; }
   set innerHTML(_v) { throw new Error("innerHTML is forbidden"); }
   get innerHTML() { return ""; }
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
@@ -1023,3 +1024,83 @@ class TestWiring:
         section = css[start : css.index("}", css.rindex(".cloud-chat-note-", start)) + 1]
         assert "#" not in section.replace("#chat", "")
         assert "var(--ds-primary-ink" in section
+
+
+def test_a_pending_dismissal_is_sent_before_a_redraw_and_not_twice():
+    out = _run(
+        _reload_scenario(
+            """
+respond = (path, init) => (init.method ? null : rowsOf([{ id: "n1", status: "pending" }]));
+const bubble = tailBubble();
+reload(bubble, [part("n1")]);
+await flush();
+press(lines()[0], "Dismiss");
+_flushUserNoteDismissals();
+_resetUserNoteIndex();
+messages.replaceChildren();
+const bubble2 = tailBubble();
+reload(bubble2, [part("n1")]);
+await flush();
+advance(8000); await flush();
+const el = lines()[0];
+out.deletes = calls.filter((c) => c.method === "DELETE").length;
+out.snap = snap(el);
+"""
+        )
+    )
+    assert out["deletes"] == 1
+    assert out["snap"]["outcome"] == "Dismissed."
+    assert out["snap"]["buttons"] == []
+
+
+def test_the_redraw_flushes_dismissals_before_resetting_the_index():
+    js = CHAT_JS.read_text(encoding="utf-8")
+    start = js.index("async function loadAndRenderHistory(")
+    body = js[start : js.index("/** Put the newest message in view.", start)]
+    assert body.index("_flushUserNoteDismissals();") < body.index("_resetUserNoteIndex();")
+
+
+@pytest.mark.parametrize(
+    "result",
+    ['{ ok: true }', '{ ok: true, id: 5, agent_id: "a1" }', '{ ok: true, id: "n1", agent_id: ["a"] }'],
+)
+def test_a_result_without_string_ids_draws_nothing(result):
+    out = _run(
+        f"""
+newArticle();
+_userNoteToolCall({{ tool: "mcp__host__remember", tool_use_id: "c1", args: NOTE }});
+_userNoteToolResult({{ tool: "c1", tool_use_id: "c1", result: JSON.stringify({result}) }});
+_renderTurnUserNotes();
+out.n = lines().length;
+"""
+    )
+    assert out["n"] == 0
+
+
+def test_a_non_string_replaces_is_dropped():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok({ replaces: 7 })); _renderTurnUserNotes();
+out.snap = snap(lines()[0]);
+"""
+    )
+    assert out["snap"]["old"] is None
+    assert out["snap"]["buttons"] == ["Save", "Edit", "Dismiss"]
+
+
+def test_a_save_resolving_after_the_line_left_the_page_moves_no_focus():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+let release;
+respond = () => new Promise((res) => { release = () => res(null); });
+globalThis.activeEl = el.querySelectorAll("button").find((b) => b.textContent === "Save");
+press(el, "Save"); await flush();
+focusLog.length = 0;
+el.remove();
+release(); await flush();
+out.focus = focusLog.length;
+"""
+    )
+    assert out["focus"] == 0

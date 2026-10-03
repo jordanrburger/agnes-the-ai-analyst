@@ -3536,20 +3536,24 @@ function _userNoteToolCall(frame) {
   return true;
 }
 
+function _isUserNoteId(value) {
+  return typeof value === "string" && _USER_NOTE_ID.test(value);
+}
+
 function _userNoteFromResult(rawResult, args) {
   const result = _asToolResultObject(rawResult);
   const proposed =
     result &&
     typeof result === "object" &&
     result.ok === true &&
-    _USER_NOTE_ID.test(String(result.id)) &&
-    _USER_NOTE_ID.test(String(result.agent_id));
+    _isUserNoteId(result.id) &&
+    _isUserNoteId(result.agent_id);
   if (!proposed) return null;
   return {
     id: result.id,
     agentId: result.agent_id,
     status: result.status,
-    replaces: _USER_NOTE_ID.test(String(result.replaces)) ? result.replaces : null,
+    replaces: _isUserNoteId(result.replaces) ? result.replaces : null,
     content: String((args && args.content) || ""),
     origin: args && args.origin,
     reason: args && args.reason,
@@ -3850,6 +3854,7 @@ function _userNoteKeepsFocus(el, held) {
 }
 
 function _focusUserNote(el) {
+  if (!el.isConnected) return;
   const target = el.querySelector(".cloud-chat-note-input") || el.querySelector("button");
   if (target) target.focus();
 }
@@ -6290,6 +6295,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // draw — see `_openGeneration`.
   const gen = _openGeneration;
   $("chat-messages").innerHTML = "";
+  _flushUserNoteDismissals();
   _resetUserNoteIndex();
   _endToolGroup();
   clearThinkingPlaceholder();
