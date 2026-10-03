@@ -240,3 +240,4 @@
 0184_chat_upload_storage
 0185_agent_wallet
 0186_x402_services
+0187_group_sync_state

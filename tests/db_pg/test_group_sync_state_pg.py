@@ -1,0 +1,200 @@
+from __future__ import annotations
+
+import threading
+from datetime import timedelta
+
+import pytest
+import sqlalchemy as sa
+
+SOURCE = "okta_sync"
+ADDED_BY = "system:okta-sync"
+
+
+@pytest.fixture
+def pg_instance(pg_engine_with_schema, tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_DB_URL", raising=False)
+    monkeypatch.setenv("DATABASE_URL", pg_engine_with_schema.url.render_as_string(hide_password=False))
+
+    from src import db_pg
+
+    db_pg.dispose()
+    db_pg.get_engine()
+    yield pg_engine_with_schema
+    db_pg.dispose()
+
+
+@pytest.fixture
+def repo(pg_instance):
+    from src.repositories import group_sync_state_repo
+
+    return group_sync_state_repo()
+
+
+def _user(user_id: str, email: str) -> str:
+    from src.repositories import users_repo
+
+    users_repo().create(id=user_id, email=email, name=user_id)
+    return user_id
+
+
+def _group(name: str, created_by: str = ADDED_BY) -> str:
+    from src.repositories import user_groups_repo
+
+    return user_groups_repo().ensure(name, description=name, created_by=created_by)["id"]
+
+
+def _memberships(user_id: str) -> set[tuple[str, str]]:
+    from src.repositories import user_group_members_repo
+
+    return {(r["name"], r["source"]) for r in user_group_members_repo().list_groups_with_meta_for_user(user_id)}
+
+
+def _age(engine, user_id: str, seconds: int) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE group_sync_state SET attempted_at = current_timestamp - make_interval(secs => :s) "
+                "WHERE user_id = :u"
+            ),
+            {"u": user_id, "s": seconds},
+        )
+
+
+def test_claim_is_granted_once_per_window(pg_instance, repo):
+    _user("u1", "u1@example.com")
+    assert repo.claim("u1", SOURCE, 900) is True
+    assert repo.claim("u1", SOURCE, 900) is False
+    _age(pg_instance, "u1", 901)
+    assert repo.claim("u1", SOURCE, 900) is True
+
+
+def test_claims_of_two_sources_do_not_block_each_other(repo):
+    _user("u1", "u1@example.com")
+    assert repo.claim("u1", SOURCE, 900) is True
+    assert repo.claim("u1", "other_sync", 900) is True
+
+
+def test_only_one_of_two_concurrent_claims_wins(repo):
+    _user("u1", "u1@example.com")
+    barrier = threading.Barrier(2)
+    results: list[bool] = []
+
+    def run():
+        barrier.wait()
+        results.append(repo.claim("u1", SOURCE, 900))
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(results) == [False, True]
+
+
+def test_snapshot_replaces_only_its_own_source(repo):
+    from src.repositories import user_group_members_repo
+
+    _user("u1", "u1@example.com")
+    okta_a, okta_b = _group("okta:a"), _group("okta:b")
+    google = _group("team@example.com", created_by="system:google-sync")
+    manual = _group("Finance", created_by="admin1")
+    members = user_group_members_repo()
+    members.add_member("u1", google, "google_sync", "system:google-sync")
+    members.add_member("u1", manual, "admin", "admin1")
+
+    assert repo.apply_snapshot("u1", SOURCE, [okta_a, okta_b], repo.db_now(), ADDED_BY) is True
+    assert repo.apply_snapshot("u1", SOURCE, [okta_b], repo.db_now(), ADDED_BY) is True
+
+    assert _memberships("u1") == {
+        ("okta:b", "okta_sync"),
+        ("team@example.com", "google_sync"),
+        ("Finance", "admin"),
+    }
+
+
+def test_older_snapshot_never_overwrites_a_newer_one(repo):
+    _user("u1", "u1@example.com")
+    okta_a, okta_b = _group("okta:a"), _group("okta:b")
+    older = repo.db_now()
+    newer = older + timedelta(seconds=5)
+    assert repo.apply_snapshot("u1", SOURCE, [okta_b], newer, ADDED_BY) is True
+    assert repo.apply_snapshot("u1", SOURCE, [okta_a], older, ADDED_BY) is False
+    assert _memberships("u1") == {("okta:b", "okta_sync")}
+
+
+def test_group_held_through_another_source_is_left_alone(repo):
+    from src.repositories import user_group_members_repo
+
+    _user("u1", "u1@example.com")
+    shared = _group("okta:a")
+    user_group_members_repo().add_member("u1", shared, "admin", "admin1")
+    repo.apply_snapshot("u1", SOURCE, [shared], repo.db_now(), ADDED_BY)
+    repo.apply_snapshot("u1", SOURCE, [], repo.db_now(), ADDED_BY)
+    assert _memberships("u1") == {("okta:a", "admin")}
+
+
+def test_record_moves_the_clock_and_keeps_the_last_success(repo):
+    _user("u1", "u1@example.com")
+    repo.record("u1", SOURCE, "applied", applied=True)
+    first = repo.get("u1", SOURCE)
+    repo.record("u1", SOURCE, "unavailable:rate_limited", applied=False)
+    second = repo.get("u1", SOURCE)
+    assert second["last_outcome"] == "unavailable:rate_limited"
+    assert second["synced_at"] == first["synced_at"]
+    assert second["attempted_at"] >= first["attempted_at"]
+
+
+def test_one_okta_user_binds_to_one_account(repo):
+    from src.repositories.group_sync_state_pg import BindingConflictError
+
+    _user("u1", "u1@example.com")
+    _user("u2", "u2@example.com")
+    repo.link("u1", SOURCE, external_id="00u1", external_tenant="acme.okta.com", login_at_link="u1@example.com")
+    with pytest.raises(BindingConflictError):
+        repo.link("u2", SOURCE, external_id="00u1", external_tenant="acme.okta.com", login_at_link="u2@example.com")
+    repo.link("u2", SOURCE, external_id="00u1", external_tenant="other.okta.com", login_at_link="u2@example.com")
+    assert repo.get("u1", SOURCE)["external_id"] == "00u1"
+
+
+def test_unlink_clears_binding_and_memberships(repo):
+    _user("u1", "u1@example.com")
+    repo.link("u1", SOURCE, external_id="00u1", external_tenant="acme.okta.com", login_at_link="u1@example.com")
+    repo.apply_snapshot("u1", SOURCE, [_group("okta:a")], repo.db_now(), ADDED_BY)
+    assert repo.unlink("u1", SOURCE) is True
+    row = repo.get("u1", SOURCE)
+    assert row["external_id"] is None and row["attempted_at"] is None
+    assert _memberships("u1") == set()
+    assert repo.unlink("u-missing", SOURCE) is False
+
+
+def test_purge_removes_memberships_and_blocks_in_flight_writes(repo):
+    _user("u1", "u1@example.com")
+    group = _group("okta:a")
+    in_flight = repo.db_now()
+    repo.apply_snapshot("u1", SOURCE, [group], in_flight, ADDED_BY)
+    assert repo.purge_source(SOURCE) == 1
+    assert _memberships("u1") == set()
+    assert repo.apply_snapshot("u1", SOURCE, [group], in_flight, ADDED_BY) is False
+
+
+def test_stats_and_binding_list(repo):
+    _user("u1", "u1@example.com")
+    _user("u2", "u2@example.com")
+    repo.link("u1", SOURCE, external_id="00u1", external_tenant="acme.okta.com", login_at_link="u1@example.com")
+    repo.link("u2", SOURCE, external_id="00u2", external_tenant="acme.okta.com", login_at_link="u2@example.com")
+    repo.record("u1", SOURCE, "applied", applied=True)
+    repo.record("u2", SOURCE, "conflict", applied=True)
+    stats = repo.stats(SOURCE)
+    assert stats["bound_users"] == 2 and stats["conflicts"] == 1 and stats["last_success_at"] is not None
+    conflicts = repo.list_bindings(SOURCE, only_conflicts=True, limit=50, offset=0)
+    assert [c["email"] for c in conflicts] == ["u2@example.com"]
+    assert len(repo.list_bindings(SOURCE, only_conflicts=False, limit=50, offset=0)) == 2
+
+
+def test_deleting_a_user_removes_its_state(pg_instance, repo):
+    _user("u1", "u1@example.com")
+    repo.record("u1", SOURCE, "applied", applied=True)
+    with pg_instance.begin() as conn:
+        conn.execute(sa.text("DELETE FROM users WHERE id = 'u1'"))
+    assert repo.get("u1", SOURCE) is None

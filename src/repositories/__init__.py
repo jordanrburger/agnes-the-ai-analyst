@@ -232,6 +232,7 @@ __all__ = [
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
     "google_group_sync_state_repo",
+    "group_sync_state_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
@@ -893,6 +894,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # on DuckDB the background resync is a no-op.
     "google_group_sync_state": {
         PG: ("src.repositories.google_group_sync_state_pg", "GoogleGroupSyncStatePgRepository"),
+    },
+    "group_sync_state": {
+        PG: ("src.repositories.group_sync_state_pg", "GroupSyncStatePgRepository"),
     },
     # App-owned tables for hosted data apps (write-back declarations,
     # migration 0120_data_app_tables) — POSTGRES-ONLY, A3 ratchet: brand-new
@@ -1582,6 +1586,10 @@ def export_watermarks_repo() -> Any:
 # (app/auth/group_resync.py) treats that as "feature off".
 def google_group_sync_state_repo() -> Any:
     return _build("google_group_sync_state")
+
+
+def group_sync_state_repo() -> Any:
+    return _build("group_sync_state")
 
 
 # App-owned tables for hosted data apps (write-back declarations) —
