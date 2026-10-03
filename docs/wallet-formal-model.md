@@ -140,3 +140,85 @@ The stateful test runs in the normal Postgres test lane; raise
 When you change `src/wallet/service.py`, `src/wallet/reconcile.py` or
 `src/repositories/wallet_pg.py`, re-read the model header and update the
 model in the same PR.
+
+## Action-to-code mapping and model notes
+
+`WalletPurchase.tla` carries no comments; this section is the map from each
+action to the code it models. Re-read it when one of those files changes.
+
+```
+Agent Wallet purchase protocol under concurrency: concurrent purchase
+requests (two of them retrying one idempotency key), the reconciler,
+the merchant and the chain, and finance/admin writers.
+
+Shape: requests 1 and 2 carry key 1 (mandate 1), request 3 carries key
+2 (mandate 2). One funding user, one merchant (promoted, with a
+budget). The nonce of an authorization is the id of the request that
+signed it; only the request that created a row ever signs it.
+Wallet w has address w; wallet 1 starts live on network 1.
+
+Code this models:
+  src/wallet/service.py WalletService.purchase
+    get_purchase_by_key, get_active_wallet, find_active_mandate
+      (all unlocked reads)                          -> Start(r)
+  src/repositories/wallet_pg.py reserve_purchase
+    _existing_for_key before locking                -> ResPre(r)
+    _lock_chain: wallets, allowances, mandates, merchants
+                                                    -> Lock(r, ...)
+    _existing_for_key, _authority_refusal, in-flight check,
+      _limit_checks, _insert_reserved               -> ResBody(r)
+  service.py _sign (signature by the vault key; chain/RPC failure
+    -> mark_released)                               -> Sign(r)
+  wallet_pg.py mark_signed
+    unlocked purchase read                          -> MsRead(r)
+    _lock_chain                                     -> Lock(r, ...)
+    _authority_refusal + signer address, _transition -> MsBody(r)
+  service.py purchase: get_purchase after a failed mark_signed
+                                                    -> MsFail(r)
+  service.py _deliver: _send + record_send          -> SendHttp(r)
+    loop condition (attempts, valid_before)         -> SendNext(r)
+    _resend_halted before a further attempt         -> SendCheck(r)
+  service.py _replay (snapshot of the row read by key) -> Replay(r)
+    _resend_halted                                  -> RpCheck(r)
+  src/wallet/reconcile.py
+    release_stale_reserved (lease expired)          -> RcStale(k)
+    _scan / ingest_scan (wallet row lock, finalized blocks only)
+                                                    -> RcScan(w)
+    _resolve_signed: mark_settled (wallet lock)     -> RcSettle(k)
+    _resolve_signed: expired_unused mark_released   -> RcExpire(k)
+  merchant submits a received authorization          -> Submit(n)
+  chain: finality, validBefore passing               -> Finalize(n),
+                                         Expire(n), FinalizePast(n)
+  app/api/wallet_finance.py freeze / unfreeze (transition_live_wallet)
+                                                    -> Freeze, Unfreeze
+  upsert_allowance(frozen)                          -> UserFreeze
+  revoke_mandate                                    -> Revoke(m)
+  update_merchant (live wallet lock, then merchant) -> Block1, Block2
+  app/api/admin_wallet_secrets.py set_wallet_key -> create_wallet
+    same network (key rotation)                     -> Rotate
+    other network, purchases_in_flight guard        -> Switch
+
+FixedResend = TRUE models the loop as it is after the fix: _deliver
+re-checks _resend_halted before every further attempt. FALSE models
+the loop before the fix.
+```
+
+Shape: requests 1 and 2 carry key 1 (mandate 1), request 3 carries key 2
+(mandate 2). The model has one funding user and one merchant (promoted, with a
+budget). The nonce of an authorization is the id of the request that signed
+it, and only the request that created a row ever signs it. Wallet `w` has
+address `w`; wallet 1 starts live on network 1.
+
+`WalletPurchase__pre_fix.cfg` pins the loop before the fix: `_deliver`
+re-sent a signed authorization without re-checking `_resend_halted`, so a
+freeze that committed during the first attempt did not stop the re-send.
+`WalletPurchase__resend_toctou.cfg` records the accepted limit: the halt check
+is an unlocked read followed by an HTTP send, so a freeze committing between
+them does not stop that one in-flight attempt. Holding the wallet row lock
+across a merchant round trip would stall every purchase and freeze; the window
+is one attempt, and only the chain decides whether a delivered authorization
+settles.
+
+The first line of a config of the form `\* EXPECT: violation <Invariant>` is
+read by `formal/run_tlc.sh`; the config passes iff TLC reports exactly that
+invariant violated. Configs hold no other comments.

@@ -203,18 +203,25 @@ class WalletConcurrency(RuleBasedStateMachine):
         halt_mark: list[int] = []
         self._barrier = threading.Barrier(len(keys)) if len(keys) > 1 else None
 
+        failures: list[BaseException] = []
+
         def buy(tag, key):
-            spender, req = self._request(key)
             try:
+                spender, req = self._request(key)
                 asyncio.run(self._service(tag).purchase(spender, req))
             except WalletRefused:
                 pass
+            except BaseException as exc:
+                failures.append(exc)
 
         def act():
-            self._admin(admin)
-            if admin in HALTING:
-                with self._send_lock:
-                    halt_mark.append(len(self._sends))
+            try:
+                self._admin(admin)
+                if admin in HALTING:
+                    with self._send_lock:
+                        halt_mark.append(len(self._sends))
+            except BaseException as exc:
+                failures.append(exc)
 
         threads = [threading.Thread(target=buy, args=(i, k)) for i, k in enumerate(keys)]
         if on_first_paid:
@@ -227,6 +234,9 @@ class WalletConcurrency(RuleBasedStateMachine):
             t.join(60)
         self._barrier = None
         self._on_first_paid = None
+        if failures:
+            raise failures[0]
+        assert not any(t.is_alive() for t in threads)
         if halted_before:
             assert len(self.merchant.paid) == paid_before
         if halt_mark:
