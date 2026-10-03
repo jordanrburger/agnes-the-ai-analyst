@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import importlib
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 import sqlalchemy as sa
@@ -234,7 +236,59 @@ def test_registry_resolves_the_repository(pg_engine_with_schema, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
     db_pg.dispose()
     importlib.reload(src.repositories)
-    from src.repositories import client_sessions_repo
-    from src.repositories.client_sessions_pg import ClientSessionsPgRepository
+    try:
+        from src.repositories import client_sessions_repo
+        from src.repositories.client_sessions_pg import ClientSessionsPgRepository
 
-    assert isinstance(client_sessions_repo(), ClientSessionsPgRepository)
+        assert isinstance(client_sessions_repo(), ClientSessionsPgRepository)
+    finally:
+        monkeypatch.undo()
+        db_pg.dispose()
+        importlib.reload(src.repositories)
+
+
+def test_a_session_straddling_a_month_rollover_does_not_deadlock(repo, monkeypatch):
+    real_upsert = repo._upsert_event
+    holder_locked = threading.Event()
+    pause = threading.local()
+
+    def slow_upsert(conn, row, source):
+        if getattr(pause, "on", False):
+            pause.on = False
+            holder_locked.set()
+            time.sleep(0.5)
+        return real_upsert(conn, row, source)
+
+    monkeypatch.setattr(repo, "_upsert_event", slow_upsert)
+
+    def holder(sid, at):
+        pause.on = True
+        repo.append([make_event("claude_code", sid, "p:2", "prompt", at)], source="telemetry", received_at=at)
+
+    def roller(sid, at):
+        holder_locked.wait(5)
+        repo.append([make_event("claude_code", sid, "p:3", "prompt", at)], source="telemetry", received_at=at)
+
+    for year in (2031, 2032, 2033):
+        holder_locked.clear()
+        sid = f"straddle-{year}"
+        before = datetime(year, 1, 31, 23, 59, tzinfo=UTC)
+        after = datetime(year, 2, 1, 0, 1, tzinfo=UTC)
+        repo.append([make_event("claude_code", sid, "p:1", "prompt", before)], source="telemetry", received_at=before)
+        with ThreadPoolExecutor(2) as pool:
+            done = [pool.submit(holder, sid, before), pool.submit(roller, sid, after)]
+            for future in done:
+                future.result()
+        row = repo.find("claude_code", sid)
+        assert row["part"] == date(year, 1, 1) and row["events"] == 3
+
+
+def test_only_the_two_partitioned_tables_get_partitions(repo, pg_engine_with_schema):
+    with pg_engine_with_schema.begin() as conn, pytest.raises(ValueError):
+        repo.ensure_partition(conn, "client_sessions", date(2026, 10, 1), date(2026, 11, 1))
+
+
+def test_a_non_utc_receive_time_files_the_session_under_its_utc_month(repo):
+    local = timezone(timedelta(hours=2))
+    repo.append(_turn()[:1], source="telemetry", received_at=datetime(2026, 11, 1, 1, 0, tzinfo=local))
+    assert repo.find("claude_code", "s1")["part"] == date(2026, 10, 1)

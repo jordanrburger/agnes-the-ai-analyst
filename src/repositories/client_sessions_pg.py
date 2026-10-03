@@ -41,6 +41,7 @@ _FILLABLE = (
     "is_error",
     "content",
 )
+_PARTITIONED = frozenset({"client_session_events", "telemetry_batches"})
 _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
 
 
@@ -74,6 +75,8 @@ class ClientSessionsPgRepository:
         self._engine = engine
 
     def ensure_partition(self, conn: Connection, table: str, lower: date, upper: date) -> None:
+        if table not in _PARTITIONED:
+            raise ValueError(f"not a partitioned table: {table!r}")
         suffix = lower.strftime("%Y_%m") if table == "client_session_events" else lower.strftime("%Y_%m_%d")
         name = f"{table}_{suffix}"
         if conn.execute(sa.text("select to_regclass(:n)"), {"n": name}).scalar() is not None:
@@ -97,7 +100,7 @@ class ClientSessionsPgRepository:
     ) -> list[AppendResult]:
         if source not in ("telemetry", "file"):
             raise ValueError(f"unknown source {source!r}")
-        now = received_at or datetime.now(UTC)
+        now = (received_at or datetime.now(UTC)).astimezone(UTC)
         groups: dict[tuple[str, str], list[SessionEvent]] = {}
         for event in events:
             groups.setdefault((event.client, event.client_session_id), []).append(event)
@@ -106,6 +109,7 @@ class ClientSessionsPgRepository:
             return results
         with self._engine.begin() as conn:
             self.ensure_partition(conn, "client_session_events", *_month(now.date()))
+        with self._engine.begin() as conn:
             for (client, client_session_id), group in sorted(groups.items()):
                 results.append(
                     self._append_session(conn, client, client_session_id, group, source, owner, now, replace_source)
@@ -146,7 +150,6 @@ class ClientSessionsPgRepository:
             .one()
         )
         sid, part = session["id"], session["part"]
-        self.ensure_partition(conn, "client_session_events", *_month(part))
         removed = 0
         if replace_source:
             removed = conn.execute(
@@ -267,14 +270,18 @@ class ClientSessionsPgRepository:
 
     def events(self, session_id: str) -> list[dict]:
         with self._engine.connect() as conn:
+            part = conn.execute(
+                sa.text("select part from client_sessions where id = :id"), {"id": session_id}
+            ).scalar()
+            if part is None:
+                return []
             rows = (
                 conn.execute(
                     sa.text(
-                        "select e.* from client_session_events e "
-                        "join client_sessions s on s.id = e.session_id and s.part = e.part "
-                        "where s.id = :id order by e.occurred_at, e.rank, e.seq, e.event_key"
+                        "select * from client_session_events where part = :part and session_id = :id "
+                        "order by occurred_at, rank, seq, event_key"
                     ),
-                    {"id": session_id},
+                    {"part": part, "id": session_id},
                 )
                 .mappings()
                 .all()
