@@ -981,6 +981,27 @@ def memory_approve(
     typer.echo(f"Memory {memory_id} approved (status={body.get('status')})")
 
 
+@memory_app.command("revert")
+def memory_revert(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Return an approved (active) memory to a pending proposal.
+
+    A note it replaced when it was approved becomes active again.
+    """
+    row = _resolve_agent(slug)
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "revert"})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id} reverted (status={body.get('status')})")
+
+
 @memory_app.command("archive")
 def memory_archive(
     slug: str = typer.Argument(..., help="Agent slug"),

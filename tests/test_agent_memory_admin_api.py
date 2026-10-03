@@ -383,6 +383,44 @@ def test_an_edited_approval_is_audited_without_the_text(owner_client, env):
     assert "secret edit" not in str(params)
 
 
+def test_patch_revert_returns_an_active_note_to_pending(owner_client, env):
+    memory_id = _create_memory(env["agent_id"], status="active")
+
+    resp = _patch(owner_client, env, memory_id, {"action": "revert"})
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "pending"
+    assert resp.json()["activated_at"] is None
+
+
+def test_patch_revert_of_a_pending_note_is_a_conflict(owner_client, env):
+    memory_id = _create_memory(env["agent_id"], status="pending")
+
+    resp = _patch(owner_client, env, memory_id, {"action": "revert"})
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["code"] == "memory_not_active"
+
+
+def test_patch_unknown_action_with_content_is_still_invalid_action(owner_client, env):
+    memory_id = _create_memory(env["agent_id"], status="pending")
+
+    resp = _patch(owner_client, env, memory_id, {"action": "bogus", "content": "x"})
+
+    assert resp.status_code == 400
+    assert resp.json()["detail"]["code"] == "invalid_action"
+
+
+def test_a_revert_is_audited(owner_client, env):
+    from src.repositories import audit_repo
+
+    memory_id = _create_memory(env["agent_id"], status="active")
+    assert _patch(owner_client, env, memory_id, {"action": "revert"}).status_code == 200
+
+    rows, _ = audit_repo().query(action="agent.memory.revert", limit=50)
+    assert any(r["resource"] == f"agent:{memory_id}" for r in rows)
+
+
 def test_validate_note_content_accepts_text_within_the_limit():
     from app.api.agent_memory import validate_note_content
     from app.chat.config import ChatConfig

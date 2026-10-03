@@ -161,6 +161,39 @@ class AgentMemoriesPgRepository:
                 {"now": now, "replaced": activated["replaces_id"], "agent_id": activated["agent_id"]},
             )
 
+    def revert(self, id: str) -> None:
+        """Return an active note to pending; the note it replaced, when it is
+        still an archived note of the same agent, goes back to active in the
+        same transaction."""
+        with self._engine.begin() as conn:
+            reverted = (
+                conn.execute(
+                    sa.text(
+                        """
+                        UPDATE agent_memories
+                        SET status = 'pending', activated_at = NULL
+                        WHERE id = :id AND status = 'active'
+                        RETURNING agent_id, replaces_id
+                        """
+                    ),
+                    {"id": id},
+                )
+                .mappings()
+                .first()
+            )
+            if reverted is None or not reverted["replaces_id"]:
+                return
+            conn.execute(
+                sa.text(
+                    """
+                    UPDATE agent_memories
+                    SET status = 'active', archived_at = NULL
+                    WHERE id = :replaced AND agent_id = :agent_id AND status = 'archived'
+                    """
+                ),
+                {"replaced": reverted["replaces_id"], "agent_id": reverted["agent_id"]},
+            )
+
     def archive(self, id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(

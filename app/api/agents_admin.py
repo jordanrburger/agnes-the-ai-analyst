@@ -1388,7 +1388,7 @@ async def create_agent_token(
 # Memory management — inspect/approve/archive/delete (agent-api V1c Task 5)
 # ---------------------------------------------------------------------------
 
-_MEMORY_ACTIONS = frozenset({"approve", "archive"})
+_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert"})
 
 
 class MemoryActionRequest(BaseModel):
@@ -1494,9 +1494,16 @@ async def update_agent_memory(
         if refusal == "memory_too_large":
             raise _err(413, refusal, "The note text is too long")
 
+    if payload.action == "revert" and target["status"] != "active":
+        raise _err(409, "memory_not_active", "Only an active note can be returned to a proposal")
+
     repo = agent_memories_repo()
     audit_params: dict[str, Any] = {"agent_id": agent_id}
-    if payload.action == "approve":
+    if payload.action == "revert":
+        repo.revert(memory_id)
+        if target.get("replaces_id"):
+            audit_params["replaces_id"] = target["replaces_id"]
+    elif payload.action == "approve":
         repo.approve(memory_id, content=payload.content)
         if payload.content is not None:
             audit_params["edited"] = True

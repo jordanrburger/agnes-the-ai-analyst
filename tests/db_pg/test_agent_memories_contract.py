@@ -116,6 +116,21 @@ def test_approve_without_content_leaves_the_text(repo):
     assert repo.get("m1")["content"] == "old"
 
 
+def test_revert_returns_an_approved_note_to_pending(repo):
+    repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="old", source_session_id="c1")
+    repo.approve("m1")
+    repo.revert("m1")
+    row = repo.get("m1")
+    assert row["status"] == "pending" and row["activated_at"] is None
+    assert repo.list_active("a1") == []
+
+
+def test_revert_is_noop_if_not_active(repo):
+    repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="old", source_session_id="c1")
+    repo.revert("m1")
+    assert repo.get("m1")["status"] == "pending"
+
+
 def test_approve_is_noop_if_not_pending(repo):
     repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id="c1", status="active")
     row_before = repo.get("m1")

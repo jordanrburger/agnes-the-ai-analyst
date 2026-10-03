@@ -101,6 +101,16 @@ class AgentMemoriesRepository:
             [datetime.now(timezone.utc), content, id],
         )
 
+    def revert(self, id: str) -> None:
+        """Return an ``active`` memory to ``pending`` and clear ``activated_at``.
+        No-op if the row isn't currently ``active``."""
+        self.conn.execute(
+            """UPDATE agent_memories
+            SET status = 'pending', activated_at = NULL
+            WHERE id = ? AND status = 'active'""",
+            [id],
+        )
+
     def archive(self, id: str) -> None:
         self.conn.execute(
             "UPDATE agent_memories SET status = 'archived', archived_at = ? WHERE id = ?",

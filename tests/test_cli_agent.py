@@ -888,6 +888,18 @@ class TestMemory:
         assert result.exit_code == 0
         assert m.call_args.kwargs["json"] == {"action": "approve", "content": "Edited text"}
 
+    def test_memory_revert_sends_patch_with_action(self):
+        reverted = dict(self._PENDING_ROW)
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
+            patch("cli.commands.agent.api_patch", return_value=_resp(200, reverted)) as m,
+        ):
+            result = runner.invoke(app, ["agent", "memory", "revert", "research", "mem_1"])
+        assert result.exit_code == 0
+        assert m.call_args.args[0] == "/api/v1/agents/ag_1/memories/mem_1"
+        assert m.call_args.kwargs["json"] == {"action": "revert"}
+        assert "mem_1" in result.output
+
     def test_memory_approve_error_renders_detail_code(self):
         with (
             patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
