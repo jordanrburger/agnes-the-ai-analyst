@@ -433,15 +433,11 @@ never to run it, so "required" was inert on the surface most users are on.
 
 Off by default (`features.chat_user_memory`, `/admin/server-config`);
 `kai-agent` only; needs a Postgres-backed instance and agent profiles.
-Leave it off until the in-chat control for a proposal ships: the engine
-asks for a generic approval before every call of a tool that is not
-read-only, `remember` included, and with `chat.approvals_enabled: false`
-it denies the call.
 
 The note store is the notebook of the user's default agent
 (`agent_memories`). With the feature available, a plain solo session of that
 agent gets `.claude/rules/agnes_memory.md` in its archive: the user's active
-notes, one per line with its id and with `<` and `>` written as entities,
+notes, one per line with its id and with `&`, `<` and `>` written as entities,
 inside a fence the header names as saved data, and the recipe for
 proposing a new one
 (`app/chat/user_memory_rules.py`). The notebook file the agent overlay
@@ -468,13 +464,29 @@ transaction, and the memories API returns `origin`, `reason` and
 `auto` the note is saved, and the note it replaces retired, without an
 approval.
 
+The engine asks the host for approval before it calls a tool that is not
+read-only. For the tool named exactly `mcp__host__remember` the provider
+(`app/chat/kai_engine_provider.py`) answers that request itself, so no generic
+approval card appears and the call is not denied when chat approvals are off;
+the server-side tool keeps every check. The gate for a proposal is the line
+under the answer (`app/web/static/js/chat.js`): Save is
+`PATCH /api/v1/agents/{id}/memories/{mid}` with `{"action": "approve"}`
+(optionally with `content`, the edited text), Undo is `{"action": "revert"}`,
+and Dismiss is a `DELETE` deferred by a few seconds so Undo can cancel it. In
+mode `auto` nothing asks; the line reads "Remembered" with a Remove
+(`{"action": "archive"}`). The composer's notebook button sets `memory_off`
+when the first message creates the session.
+
 Two ways to be without it: the user's default agent in
 `memory_write_mode: off` (nothing proposed, nothing loaded; notes are kept),
 and a conversation created with `memory_off: true` (the same, for that
 conversation only). The tool refuses at once. The notes a conversation sees
 are pinned to its start: a note activated later is loaded only by a
 conversation started after that, and a removal takes effect the next time a
-sandbox starts.
+sandbox starts. A note retired by a replacement goes the same way: approved
+mid-conversation, the replacement is too new for that conversation and the
+retired note is gone at its next sandbox start, so until a new conversation it
+sees neither.
 
 Everything else is unchanged: a configured agent, a scoped agent, a
 co-session and a profiled session keep their overlay, and with the switch
