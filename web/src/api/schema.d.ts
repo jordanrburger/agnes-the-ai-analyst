@@ -27819,6 +27819,7 @@ export interface components {
             id: string;
             /** Kind */
             kind?: string | null;
+            origin?: string | null;
             /** Mentions */
             mentions?: components["schemas"]["ArtifactCommentMention"][] | null;
             /** Mine */
@@ -28070,6 +28071,7 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            form_responses?: boolean | null;
             /** Created At */
             created_at?: string | null;
             /** Created By Agent Id */
@@ -28253,6 +28255,7 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            form_responses?: boolean | null;
             /** Created At */
             created_at?: string | null;
             /** Created By Agent Id */
@@ -28426,6 +28429,7 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            form_responses?: boolean | null;
             /** Created At */
             created_at?: string | null;
             /** Created By Agent Id */
@@ -37148,6 +37152,7 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            form_responses?: boolean | null;
             /** Expires At */
             expires_at?: string | null;
             /** Expiry Remind Editors */
@@ -62108,6 +62113,7 @@ export interface operations {
                 version?: number | null;
                 status?: ("open" | "addressed" | "dismissed") | null;
                 kind?: ("passage" | "document") | null;
+                origin?: ("comment" | "form") | null;
             };
             header?: {
                 authorization?: string | null;
