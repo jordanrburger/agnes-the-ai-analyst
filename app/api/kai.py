@@ -74,6 +74,7 @@ import threading
 import time
 import uuid
 from base64 import urlsafe_b64encode
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -1491,11 +1492,19 @@ def _agent_row(agent_id: str) -> dict[str, Any] | None:
     return agents_repo().get_by_id(agent_id)
 
 
-def _active_notes_in_budget(agent_id: str) -> list[dict[str, Any]]:
+def _as_utc(moment: datetime) -> datetime:
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+def _active_notes_in_budget(agent_id: str, as_of: datetime | None) -> list[dict[str, Any]]:
     from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
     from src.repositories import agent_memories_repo
 
-    in_budget, _shadowed = select_in_budget(agent_memories_repo().list_active(agent_id), _MEMORY_BUDGET_CHARS)
+    notes = agent_memories_repo().list_active(agent_id)
+    if as_of is not None:
+        cutoff = _as_utc(as_of)
+        notes = [note for note in notes if note.get("activated_at") is None or _as_utc(note["activated_at"]) <= cutoff]
+    in_budget, _shadowed = select_in_budget(notes, _MEMORY_BUDGET_CHARS)
     return in_budget
 
 
@@ -1538,7 +1547,7 @@ def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes
     try:
         from app.chat.user_memory_rules import render_user_memory_rules
 
-        text = render_user_memory_rules(_active_notes_in_budget(agent["id"]))
+        text = render_user_memory_rules(_active_notes_in_budget(agent["id"], getattr(session, "started_at", None)))
     except Exception:
         logger.exception("kai workspace: user memory rule file failed")
         return {}
@@ -2033,6 +2042,8 @@ def _build_workspace_archive(
         from app.chat.marketplace_payload import plugin_path_hooks
 
         root_members = _plugin_root_members(plugin_roots, overlay, paths, synthesized)
+        if _chat_user_memory_available():
+            root_members.pop(_user_memory_arcname(), None)
         budget = _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES
         if _workspace_member_bytes(paths, {**synthesized, **root_members}) > budget:
             logger.warning("kai workspace: plugin roots do not fit the archive, shipping flattened components only")

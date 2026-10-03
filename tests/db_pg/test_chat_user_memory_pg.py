@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -65,12 +66,15 @@ def _grant_chat(user_id: str) -> None:
     resource_grants_repo().create(everyone_gid, "chat", "chat", assigned_by="test")
 
 
-def test_propose_approve_replace_and_the_next_conversations_workspace(migrated, monkeypatch, tmp_path):
+@pytest.fixture
+def memory_world(migrated, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
     import app.api.kai as kai_mod
     import app.chat.user_memory as um
     from app.auth.jwt import create_access_token
     from app.chat.types import Surface
-    from src.repositories import agent_memories_repo, agents_repo, chat_session_repo, users_repo
+    from src.repositories import agents_repo, chat_session_repo, users_repo
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
@@ -95,6 +99,15 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(migrated, 
         )
         return f"Bearer {token}"
 
+    return SimpleNamespace(kai=kai_mod, um=um, owner=owner, agent=agent, conversation=conversation, bearer=bearer)
+
+
+def test_propose_approve_replace_and_the_next_conversations_workspace(memory_world):
+    from src.repositories import agent_memories_repo
+
+    kai_mod, um, agent = memory_world.kai, memory_world.um, memory_world.agent
+    conversation, bearer = memory_world.conversation, memory_world.bearer
+
     first = conversation()
     proposed = um.remember_from_chat(bearer(first), content="Report volumes in hectolitres.")
     assert proposed["ok"] is True and proposed["status"] == "pending"
@@ -102,7 +115,11 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(migrated, 
     members = kai_mod._user_memory_members(conversation(), agent)
     assert b"hectolitres" not in members[".claude/rules/agnes_memory.md"], "a pending note is not loaded"
 
+    time.sleep(0.01)
     agent_memories_repo().approve(proposed["id"])
+    assert b"hectolitres" not in kai_mod._user_memory_members(first, agent)[".claude/rules/agnes_memory.md"], (
+        "a note activated after the conversation started is not loaded into it"
+    )
     members = kai_mod._user_memory_members(conversation(), agent)
     assert f"- [{proposed['id']}] Report volumes in hectolitres.".encode() in members[".claude/rules/agnes_memory.md"]
 
@@ -133,31 +150,20 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(migrated, 
 
     agent_memories_repo().approve(replacing["id"])
     text = kai_mod._user_memory_members(conversation(), agent)[".claude/rules/agnes_memory.md"].decode()
-    assert "litres." in text and "hectolitres" not in text
+    assert f"- [{replacing['id']}] Report volumes in litres." in text and "hectolitres" not in text
 
     quiet = conversation(memory_off=True)
     assert um.remember_from_chat(bearer(quiet), content="x") == {"ok": False, "code": "memory_off_for_session"}
     assert kai_mod._user_memory_members(quiet, agent) == {}
 
-    assert kai_mod._user_memory_agent(second, owner)["id"] == agent["id"]
+    assert kai_mod._user_memory_agent(second, memory_world.owner)["id"] == agent["id"]
 
 
-def test_an_auto_mode_replacement_retires_the_replaced_note(migrated, monkeypatch, tmp_path):
-    import app.api.kai as kai_mod
-    import app.chat.user_memory as um
-    from app.auth.jwt import create_access_token
-    from app.chat.types import Surface
-    from src.repositories import agent_memories_repo, agents_repo, chat_session_repo, users_repo
+def test_an_auto_mode_replacement_retires_the_replaced_note(memory_world):
+    from src.repositories import agent_memories_repo, agents_repo
 
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
-    monkeypatch.setattr(um, "chat_user_memory_available", lambda: True)
-    monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: True)
-
-    users_repo().create(id="u1", email="analyst@example.com", name="Analyst")
-    _grant_chat("u1")
-    agent = agents_repo().get_or_create_default("u1")
-    agents_repo().update(agent["id"], memory_write_mode="auto")
+    kai_mod, um = memory_world.kai, memory_world.um
+    agents_repo().update(memory_world.agent["id"], memory_write_mode="auto")
     agent = agents_repo().get_or_create_default("u1")
 
     agent_memories_repo().create(
@@ -169,22 +175,13 @@ def test_an_auto_mode_replacement_retires_the_replaced_note(migrated, monkeypatc
         status="active",
     )
 
-    def conversation(**kw):
-        return chat_session_repo().create_session(
-            user_email="analyst@example.com", surface=Surface.WEB, agent_id=agent["id"], **kw
-        )
-
-    session = conversation()
-    token = create_access_token(
-        user_id="u1",
-        email="analyst@example.com",
-        extra_claims={"scope": "mcp-oauth", "chat_session_id": session.id},
+    result = um.remember_from_chat(
+        memory_world.bearer(memory_world.conversation()), content="Report volumes in litres.", replaces="old1"
     )
-    result = um.remember_from_chat(f"Bearer {token}", content="Report volumes in litres.", replaces="old1")
 
     assert result["ok"] is True and result["status"] == "active"
     assert agent_memories_repo().get("old1")["status"] == "archived"
-    text = kai_mod._user_memory_members(conversation(), agent)[".claude/rules/agnes_memory.md"].decode()
+    text = kai_mod._user_memory_members(memory_world.conversation(), agent)[".claude/rules/agnes_memory.md"].decode()
     assert f"- [{result['id']}] Report volumes in litres." in text and "hectolitres" not in text
 
 

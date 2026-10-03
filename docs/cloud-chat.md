@@ -471,10 +471,10 @@ approval.
 Two ways to be without it: the user's default agent in
 `memory_write_mode: off` (nothing proposed, nothing loaded; notes are kept),
 and a conversation created with `memory_off: true` (the same, for that
-conversation only). The tool refuses at once. The notes are read when a
-conversation's sandbox starts, so an approval, a removal or the user's
-setting reaches a conversation the next time its sandbox starts: a new
-conversation, or a running one after its sandbox is restarted.
+conversation only). The tool refuses at once. The notes a conversation sees
+are pinned to its start: a note activated later is loaded only by a
+conversation started after that, and a removal takes effect the next time a
+sandbox starts.
 
 Everything else is unchanged: a configured agent, a scoped agent, a
 co-session and a profiled session keep their overlay, and with the switch

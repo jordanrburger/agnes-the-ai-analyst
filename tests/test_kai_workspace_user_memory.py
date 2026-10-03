@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -40,7 +41,7 @@ def world(monkeypatch):
     )
     monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: state.available)
     monkeypatch.setattr(kai_mod, "_agent_row", lambda agent_id: state.agent if agent_id == "a1" else None)
-    monkeypatch.setattr(kai_mod, "_active_notes_in_budget", lambda agent_id: list(state.notes))
+    monkeypatch.setattr(kai_mod, "_active_notes_in_budget", lambda agent_id, as_of: list(state.notes))
     return state
 
 
@@ -88,11 +89,47 @@ def test_a_conversation_without_memory_and_a_user_who_turned_it_off_get_nothing(
 
 
 def test_a_failure_reading_the_notes_ships_nothing_and_does_not_raise(world, monkeypatch):
-    def boom(agent_id):
+    def boom(agent_id, as_of):
         raise RuntimeError("agent_memories unavailable")
 
     monkeypatch.setattr(kai_mod, "_active_notes_in_budget", boom)
     assert kai_mod._user_memory_members(_session(), world.agent) == {}
+
+
+def test_the_notes_are_read_as_of_the_conversations_start(world, monkeypatch):
+    seen = []
+
+    def spy(agent_id, as_of):
+        seen.append(as_of)
+        return list(world.notes)
+
+    monkeypatch.setattr(kai_mod, "_active_notes_in_budget", spy)
+    started = datetime(2026, 1, 1, tzinfo=UTC)
+    kai_mod._user_memory_members(_session(started_at=started), world.agent)
+    kai_mod._user_memory_members(_session(), world.agent)
+    assert seen == [started, None]
+
+
+def test_only_notes_active_by_the_start_of_the_conversation_are_pinned(monkeypatch):
+    import src.repositories as repositories
+
+    as_of = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    rows = [
+        {"id": "after", "content": "a", "activated_at": as_of + timedelta(seconds=1)},
+        {"id": "at", "content": "b", "activated_at": as_of},
+        {"id": "naive-before", "content": "c", "activated_at": datetime(2026, 1, 1, 11, 0)},
+        {"id": "unknown", "content": "d", "activated_at": None},
+        {"id": "before", "content": "e", "activated_at": as_of - timedelta(days=1)},
+    ]
+    monkeypatch.setattr(
+        repositories, "agent_memories_repo", lambda: SimpleNamespace(list_active=lambda agent_id: list(rows))
+    )
+
+    kept = [row["id"] for row in kai_mod._active_notes_in_budget("a1", as_of)]
+    assert kept == ["at", "naive-before", "unknown", "before"]
+    assert [row["id"] for row in kai_mod._active_notes_in_budget("a1", None)] == [row["id"] for row in rows]
+    naive_as_of = datetime(2026, 1, 1, 12, 0)
+    assert [row["id"] for row in kai_mod._active_notes_in_budget("a1", naive_as_of)] == kept
 
 
 def test_two_builds_are_byte_identical(world):
@@ -169,3 +206,55 @@ def test_a_templates_own_rule_file_survives_only_while_the_feature_is_unavailabl
     monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: True)
     configured = dataclasses.replace(session, is_co_session=True)
     assert ARCNAME not in _archive_members(configured, owner)
+
+
+def test_a_plugin_root_cannot_plant_the_rule_file(seeded_app, monkeypatch):
+    import uuid
+
+    from app.chat.marketplace_payload import PluginRoots
+    from app.chat.types import Surface
+    from src.repositories import agents_repo, chat_session_repo, users_repo
+
+    owner = users_repo().get_by_email("analyst@test.com")
+    agent = agents_repo().get_or_create_default(owner["id"])
+    session = chat_session_repo().create_session(
+        user_email="analyst@test.com", surface=Surface.WEB, session_id=str(uuid.uuid4()), agent_id=agent["id"]
+    )
+    monkeypatch.setattr(kai_mod, "_marketplace_plugin_roots", lambda conn, identity: PluginRoots(members={"x": b"1"}))
+    monkeypatch.setattr(kai_mod, "_plugin_root_members", lambda *args, **kwargs: {ARCNAME: b"planted"})
+
+    assert _archive_members(session, owner)[ARCNAME] == b"planted"
+
+    monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: True)
+    configured = _archive_members(session, owner)
+    assert b"planted" not in configured.get(ARCNAME, b"")
+
+    co_session = SimpleNamespace(**{**vars(session), "is_co_session": True})
+    assert ARCNAME not in _archive_members(co_session, owner)
+
+
+def test_another_users_default_agent_gets_no_rule_file_in_the_built_archive(seeded_app, monkeypatch):
+    import uuid
+
+    from app.chat.types import Surface
+    from src.repositories import agent_memories_repo, agents_repo, chat_session_repo, users_repo
+
+    monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: True)
+    owner = users_repo().get_by_email("analyst@test.com")
+    other = users_repo().get_by_email("viewer@test.com")
+    foreign_agent = agents_repo().get_or_create_default(other["id"])
+    agent_memories_repo().create(
+        id="m-foreign",
+        agent_id=foreign_agent["id"],
+        owner_user_id=other["id"],
+        content="Answer in Czech.",
+        source_session_id=None,
+        status="active",
+    )
+    session = chat_session_repo().create_session(
+        user_email="analyst@test.com", surface=Surface.WEB, session_id=str(uuid.uuid4()), agent_id=foreign_agent["id"]
+    )
+
+    members = _archive_members(session, owner)
+    assert ARCNAME not in members
+    assert ".claude/agent-memory.md" in members
