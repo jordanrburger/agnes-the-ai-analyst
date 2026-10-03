@@ -282,3 +282,11 @@ _Avoid_: Registry, directory
 **Settlement**:
 The on-chain transfer that completes a Wallet Purchase, proven by its receipt.
 _Avoid_: Confirmation
+
+## Access
+
+Who may reach what in Agnes, and where the groups that decide it come from.
+
+**Group Source**:
+A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace or Okta. It only reads; it never changes the directory.
+_Avoid_: Group sync provider, directory connector, source
