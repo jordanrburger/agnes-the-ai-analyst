@@ -249,6 +249,7 @@ the author folds into a new version), and these controls:
 | Who can open the link | *Public link* (`visibility=public`) · *Everyone signed in* (`instance` + `instance_audience=everyone`) · *Only the people and groups above* (`instance` + `instance_audience=shared`) |
 | Anyone who can open it may comment | on (`comments_open=true`, default) · off — only Commenters and Editors may |
 | Comments are visible to everyone who can open it | on (`comments_visible=true`, default) · off — each person sees only their own; Editors see all |
+| Readers may send answers from the document (`form_responses`) | off (default) · on — the document's own form can hand an answer to the reader's confirmation window; see *Form responses* |
 
 The owner (or an Admin) edits all of it; an Editor edits the toggles; anyone
 else sees the same section read-only. What a reader sees on the document
@@ -1490,6 +1491,51 @@ Commenters and Editors; visible to everyone in every case). The built-in
 loop, and the reader host's `/context` (`comments` and `roles` sections) and
 `/llms.txt` describe it to any assistant holding only the link.
 
+### Form responses
+
+A **form response** is an answer a reader sends from a form the author built
+into the document (a feedback form, a vote, a questionnaire). It is stored as
+a comment with `origin=form` (`origin` is `comment` for everything else), so
+it has the author, the version, the withdraw and the visibility rules of any
+document comment, and nothing else about comments changes. It is off by
+default: the Editor turns it on with `form_responses` (the artifact's
+sharing section, `agnes artifact settings <id> --form-responses` /
+`--no-form-responses`, MCP `artifact_settings(form_responses=...)`).
+Turning it on does not touch `comments_open` or `comments_visible`; a
+survey whose answers must stay private pairs it with `comments_visible=false`,
+so each person sees only their own and Editors see all.
+
+**The helper.** When the switch is on, the document's script gets two calls on
+`window.Agnes`: `Agnes.formResponses()` (true when it is on) and
+`Agnes.respond({title, body})`. `respond` must be called from a click
+handler after `DOMContentLoaded`: it opens the confirmation window with
+`window.open`, which a browser allows only for a user gesture. It resolves
+`{opened: true}` and rejects with `error.code` `popup_blocked`, `too_large`
+(the encoded answer would not fit in a URL), `not_enabled` or `invalid_body`
+(missing or blank `body`). The document learns nothing else: it never
+sees whether the reader pressed Save.
+
+**The confirmation window.** The answer travels in the URL *fragment* of
+`GET /p/{share_id}/respond`, which a browser never sends to a server, and
+`respond.js` (a static file, not author code) renders it as plain text in a
+page the author does not control, showing the reader who they are signed in
+as and the exact text. Nothing is stored until the reader presses Save, which
+`POST`s to `/p/{share_id}/responses` from that same page with the reader's own
+session and CSRF token. An anonymous reader of an instance-shared artifact is
+sent to sign in first; the fragment does not survive the redirect, so they press
+Save again from the document afterwards. Answers: `201` with the comment
+thread; `401 sign_in_required`; `403 view_as_read_only` (an Editor previewing
+as another reader); `403 form_responses_disabled`; `422 form_response_empty`;
+`413 form_response_too_large` (limit `artifacts.limits.form_response_max_bytes`,
+default 32768 bytes). The usual comment gates apply (commenting rights, the
+hourly comment counter, no writes on a `final` or trashed artifact).
+
+**Reading answers.** `GET /api/artifacts/{id}/comments?origin=form`
+(`agnes artifact comments <id> --origin form`, MCP
+`artifact_comments(origin="form")`). Each person may answer more than once;
+that person's *latest non-withdrawn* `form` comment is their current answer
+and earlier ones are history. The form does not prefill a previous answer.
+
 ### Mentions and comment links
 
 A **mention** names a person in a comment or reply so they hear about it.
@@ -1956,7 +2002,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 |---|---|
 | Publish and read | `artifact_create`, `artifact_update` (Editors), `artifact_get`, `artifact_list` (`view`, `q`, `status`, `tag`, `keyword`, `sort`, `has_live_data`), `artifact_set_summary` |
 | Versions | `artifact_versions` (`number=` for one), `artifact_diff`, `artifact_version_delete`, `artifact_pin_head` |
-| Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, reader menu, readership, `chat_enabled`, `chat_agent`), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
+| Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, `form_responses`, reader menu, readership, `chat_enabled`, `chat_agent`), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
 | Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`) |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
 | Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads` |
@@ -3332,6 +3378,18 @@ the double-submit `web_csrf` token. Pinned by
 `tests/test_artifacts_reader_host_cannot_csrf_main_origin.py`, which sweeps
 every mutating route the app registers.
 
+**Form responses never come from author code.** The sandbox gives the
+document no way to write: `connect-src 'none'`, `form-action 'none'` and no
+`allow-forms` stay as they are. `Agnes.respond` only opens a reader-host page
+and puts the proposed text in its URL fragment, which is never sent to a
+server, never logged and never in a `Referer`; the page is a static script
+that shows the text as plain text and writes only after the reader presses
+Save, with their own session and CSRF token. That page needs the opener
+severed (`Cross-Origin-Opener-Policy` against a sandboxed opener, see the
+popup paragraph below), so the document cannot observe the outcome. A
+document can therefore make a reader's browser *offer* a comment, never post
+one.
+
 A tab the document opens (`target="_blank"`, `window.open`) is an ordinary
 tab: `allow-popups-to-escape-sandbox` (2026-09-29). Before it the new tab
 inherited the opaque origin, so an Agnes page opened from an artifact could
@@ -3665,6 +3723,7 @@ object-store bucket, which must not be changed from a live panel. Edit
 | concurrent blob streams per process | 32 |
 | exports per artifact per client per hour | 20 |
 | diff size per side | 2 MiB |
+| one form response (`form_response_max_bytes`) | 32768 bytes |
 | change webhooks per artifact (`max_webhooks_per_artifact`) | 5 |
 
 Live-data limits (also `artifacts.limits.*`) are in

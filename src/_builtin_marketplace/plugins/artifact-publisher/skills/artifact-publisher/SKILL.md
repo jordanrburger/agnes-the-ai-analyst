@@ -112,7 +112,7 @@ Policy blocks every external host:
   Manrope, Nunito and Source Serif 4. External font stylesheets (Google
   Fonts) do not load.
 - No `fetch()` to other hosts, no storage (`localStorage`, cookies), no
-  workers, no forms that submit, no iframes.
+  workers, no forms that submit to a server (a form only calls `Agnes.respond`, see *Feedback form*), no iframes.
 - Keep it responsive and readable in dark mode (`prefers-color-scheme`).
 
 ### Title, summary, keywords
@@ -207,7 +207,8 @@ sharing. Only the owner or an admin shares.
 
 The owner and admins are Editors. Owner-only: visibility, password, link
 rotation, purge. `comments_visible=False` makes each person see only their
-own comments (Editors see all).
+own comments (Editors see all). `form_responses=True` lets the document's
+form hand an answer to the reader's confirmation window (see *Feedback form*).
 
 **Public link with a password:** make it public, then
 `artifact_password(id, password=<the user's password>)` — never invent one
@@ -273,6 +274,62 @@ Other version operations: `artifact_versions(id)` (history, `may_publish`),
 summarising a change), `artifact_version_delete(id, n)` (never the head, the
 only version, or one an open passage comment quotes). An artifact keeps at most 50 versions by default; at the
 cap a publish is refused (`retention_full`) until an old version is deleted.
+
+### Feedback form
+
+To collect answers from readers (a feedback form, a vote, a short survey),
+turn on form responses and keep other people's answers private:
+
+`artifact_settings(id, form_responses=True, comments_visible=False)`
+(CLI: `agnes artifact settings <id> --form-responses`).
+
+The document sends an answer with `Agnes.respond({title, body})`. Call it
+only from a click handler, after `DOMContentLoaded`: it opens a confirmation
+window, which a browser blocks without a user gesture. The reader sees the
+text and presses Save there; the document is never told the outcome, and it
+never writes anything itself. Check `Agnes.formResponses()` first and handle
+the rejections `popup_blocked`, `too_large`, `not_enabled` and
+`invalid_body`.
+
+```html
+<form id="fb">
+  <label>How was it? <textarea id="answer" rows="4"></textarea></label>
+  <button type="submit">Send feedback</button>
+  <p id="note" hidden></p>
+</form>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  var form = document.getElementById("fb");
+  var note = document.getElementById("note");
+  if (!window.Agnes || !Agnes.formResponses()) { form.hidden = true; return; }
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    Agnes.respond({
+      title: "Feedback",
+      body: document.getElementById("answer").value
+    }).then(function () {
+      note.textContent = "Confirm and press Save in the window that opened.";
+      note.hidden = false;
+    }, function (error) {
+      note.textContent = error.code === "popup_blocked"
+        ? "Allow pop-ups for this page and try again."
+        : "Could not send: " + error.code;
+      note.hidden = false;
+    });
+  });
+});
+</script>
+```
+
+Tell the user that a reader who is not signed in must sign in and press the
+send button again.
+
+To read and summarise the answers, list them with
+`artifact_comments(id, origin="form")` (CLI
+`agnes artifact comments <id> --origin form`). A person may answer more than
+once: for each author keep only the latest comment that is not withdrawn;
+earlier ones are history. Summarise themes and counts, quote sparingly, and
+name people only if the user asked for it.
 
 ## Lifecycle
 
