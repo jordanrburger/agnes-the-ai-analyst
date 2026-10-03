@@ -157,3 +157,11 @@ def test_corrupt_record_is_treated_as_empty(iso, monkeypatch):
     monkeypatch.chdir(ws)
     with pytest.raises(profile.WorkspaceProfileMismatch):
         profile.resolve()
+
+
+def test_sandbox_skips_the_binding_check(iso, monkeypatch):
+    ws = _workspace(iso["tmp"] / "replayed")
+    profile.write_marker(ws, "prod", "https://agnes.example.com")
+    monkeypatch.setenv("AGNES_SESSION_ID", "s")
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:9999")
+    profile.check_workspace_binding(ws)

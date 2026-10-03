@@ -275,18 +275,27 @@ def read_marker(workspace: Path) -> dict | None:
     return data
 
 
+def atomic_write_text(path: Path, text: str, mode: int = 0o644) -> None:
+    import tempfile
+
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def write_marker(workspace: Path, name: str, server: str) -> Path:
     validate_name(name)
     path = Path(workspace) / MARKER_RELPATH
     path.parent.mkdir(parents=True, exist_ok=True)
     body = json.dumps({"version": MARKER_VERSION, "profile": name, "server": server}, indent=2) + "\n"
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    try:
-        tmp.write_text(body, encoding="utf-8")
-        os.replace(tmp, path)
-    except Exception:
-        tmp.unlink(missing_ok=True)
-        raise
+    atomic_write_text(path, body)
     return path
 
 
@@ -312,13 +321,7 @@ def bound_workspaces(name: str) -> list[str]:
 def _write_workspaces(name: str, entries: list[str]) -> None:
     path = profile_config_dir(name, create=True) / WORKSPACES_FILE
     body = json.dumps({"version": 1, "workspaces": entries}, indent=2) + "\n"
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    try:
-        tmp.write_text(body, encoding="utf-8")
-        os.replace(tmp, path)
-    except Exception:
-        tmp.unlink(missing_ok=True)
-        raise
+    atomic_write_text(path, body)
 
 
 def workspace_is_recorded(name: str, workspace: Path) -> bool:
@@ -435,6 +438,8 @@ def _label(name: str, server: str | None) -> str:
 def check_workspace_binding(workspace: Path) -> None:
     from cli.config import _same_server, resolve_server_url
 
+    if os.environ.get("AGNES_SESSION_ID"):
+        return
     workspace = Path(workspace)
     marker = _trusted_marker(workspace)
     bound = marker["profile"] if marker else DEFAULT_PROFILE

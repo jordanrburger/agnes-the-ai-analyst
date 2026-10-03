@@ -560,12 +560,11 @@ def _rename_marketplace_manifest(clone: Path, name: str) -> bool:
     if data.get("name") == name:
         return True
     data["name"] = name
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    from cli.profile import atomic_write_text
+
     try:
-        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        atomic_write_text(path, json.dumps(data, indent=2) + "\n")
     except OSError:
-        tmp.unlink(missing_ok=True)
         return False
     return True
 
