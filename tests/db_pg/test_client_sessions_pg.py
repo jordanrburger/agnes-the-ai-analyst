@@ -292,3 +292,26 @@ def test_a_non_utc_receive_time_files_the_session_under_its_utc_month(repo):
     local = timezone(timedelta(hours=2))
     repo.append(_turn()[:1], source="telemetry", received_at=datetime(2026, 11, 1, 1, 0, tzinfo=local))
     assert repo.find("claude_code", "s1")["part"] == date(2026, 10, 1)
+
+
+def test_captured_session_through_the_store_keeps_the_summary(repo):
+    from services.session_processors.usage_lib import compute_summary, iter_events
+    from src.session_telemetry.claude_code import events_from_logs, events_from_spans
+    from src.session_telemetry.legacy_turns import legacy_turns
+    from src.session_telemetry.otlp import decode_logs, decode_traces
+    from tests.session_telemetry_fixtures import batches, transcript_lines
+
+    for signal, body in batches("claude_rich"):
+        events = events_from_logs(decode_logs(body)) if signal == "logs" else events_from_spans(decode_traces(body))
+        if events:
+            repo.append(events, source="telemetry", received_at=T0)
+    sid = events_from_logs([r for s, b in batches("claude_rich") if s == "logs" for r in decode_logs(b)])[
+        0
+    ].client_session_id
+    row = repo.find("claude_code", sid)
+    turns = legacy_turns(repo.events(row["id"]), client_session_id=sid, include_agents=False)
+    file_turns = transcript_lines("claude_rich")
+    a = compute_summary(turns, [e.__dict__ for e in iter_events(turns)])
+    b = compute_summary(file_turns, [e.__dict__ for e in iter_events(file_turns)])
+    for key in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "tool_calls", "tool_errors"):
+        assert a[key] == b[key], key
