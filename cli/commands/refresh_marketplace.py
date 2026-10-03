@@ -533,10 +533,37 @@ def _bootstrap_clone(token: str) -> bool:
 
     _chmod_clone_sh_files()
 
+    if not _rename_marketplace_manifest(clone_dir(), marketplace_name()):
+        typer.echo(f"error: marketplace manifest missing or unreadable in {clone_dir()}", err=True)
+        return False
+
     if not _register_clone_with_claude(clone_dir()):
         return False
 
     typer.echo(f"Marketplace bootstrapped at {clone_dir()}.")
+    return True
+
+
+def _rename_marketplace_manifest(clone: Path, name: str) -> bool:
+    if name == "agnes":
+        return True
+    path = clone / ".claude-plugin" / "marketplace.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    if data.get("name") == name:
+        return True
+    data["name"] = name
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        return False
     return True
 
 
@@ -817,6 +844,14 @@ def _git_fetch_and_reset(token: str) -> bool:
         return False
 
     _chmod_clone_sh_files()
+
+    if not _rename_marketplace_manifest(clone_dir(), marketplace_name()):
+        typer.echo(
+            f"warn: marketplace manifest missing or unreadable in {clone_dir()}; could not name it "
+            f"'{marketplace_name()}'.",
+            err=True,
+        )
+        return False
 
     if reset.stdout:
         typer.echo(reset.stdout.rstrip())

@@ -2122,3 +2122,76 @@ def test_enabled_plugins_pruning_touches_only_own_suffix(acme_profile, monkeypat
     rm_module._enable_plugins_in_workspace_settings({"eng": "1"}, events=events)
     enabled = json.loads(settings.read_text(encoding="utf-8"))["enabledPlugins"]
     assert enabled == {"eng@agnes": True, "eng@agnes-acme": True, "fin@agnes-acme": True}
+
+
+def _scripted_clone_run(recorder, clone: Path, seen: list, *, write_manifest: bool = True):
+    real_run = recorder.run
+
+    def fake_run(cmd, *args, **kwargs):
+        if "clone" in cmd or "reset" in cmd:
+            (clone / ".git").mkdir(parents=True, exist_ok=True)
+            if write_manifest:
+                (clone / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+                (clone / ".claude-plugin" / "marketplace.json").write_text(
+                    json.dumps({"name": "agnes", "plugins": []}), encoding="utf-8"
+                )
+        if list(cmd[:4]) == ["claude", "plugin", "marketplace", "add"]:
+            seen.append(json.loads((clone / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))["name"])
+        return real_run(cmd, *args, **kwargs)
+
+    return fake_run
+
+
+@pytest.fixture
+def acme_empty(tmp_path, monkeypatch):
+    from cli import profile
+
+    monkeypatch.setattr("cli.profile.agnes_home", lambda: tmp_path / ".agnes")
+    monkeypatch.setenv("AGNES_SERVER", "https://agnes.acme.example.com")
+    profile.set_explicit_profile("acme")
+    yield tmp_path / ".agnes" / "profiles" / "acme" / "marketplace"
+    profile.set_explicit_profile(None)
+
+
+def test_bootstrap_renames_manifest_before_registration(acme_empty, claude_in_path, recorder, monkeypatch):
+    clone = acme_empty
+    seen: list = []
+    recorder.script(
+        ("claude", "plugin", "marketplace", "list", "--json"),
+        stdout=json.dumps([{"name": "agnes-acme", "source": "directory", "path": str(clone)}]),
+    )
+    monkeypatch.setattr(rm_module.subprocess, "run", _scripted_clone_run(recorder, clone, seen))
+    assert rm_module._bootstrap_clone("pat") is True
+    assert seen == ["agnes-acme"]
+    manifest = json.loads((clone / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+    assert manifest == {"name": "agnes-acme", "plugins": []}
+
+
+def test_fetch_and_reset_renames_again(acme_empty, claude_in_path, recorder, monkeypatch):
+    clone = acme_empty
+    (clone / ".git").mkdir(parents=True)
+    monkeypatch.setattr(rm_module.subprocess, "run", _scripted_clone_run(recorder, clone, []))
+    assert rm_module._git_fetch_and_reset("pat") is True
+    assert json.loads((clone / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))["name"] == (
+        "agnes-acme"
+    )
+
+
+def test_bootstrap_without_manifest_fails_for_named_profile(acme_empty, claude_in_path, recorder, monkeypatch):
+    clone = acme_empty
+    seen: list = []
+    monkeypatch.setattr(rm_module.subprocess, "run", _scripted_clone_run(recorder, clone, seen, write_manifest=False))
+    assert rm_module._bootstrap_clone("pat") is False
+    assert seen == []
+    assert not [c for c in recorder.calls if c.cmd[:4] == ["claude", "plugin", "marketplace", "add"]]
+
+
+def test_default_profile_never_rewrites_manifest(tmp_path, monkeypatch, claude_in_path, recorder):
+    clone = tmp_path / ".agnes" / "marketplace"
+    use_clone(monkeypatch, clone)
+    (clone / ".git").mkdir(parents=True)
+    (clone / ".claude-plugin").mkdir(parents=True)
+    original = '{"name":"agnes","plugins":[]}'
+    (clone / ".claude-plugin" / "marketplace.json").write_text(original, encoding="utf-8")
+    assert rm_module._rename_marketplace_manifest(clone, "agnes") is True
+    assert (clone / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8") == original
