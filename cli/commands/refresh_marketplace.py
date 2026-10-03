@@ -597,6 +597,12 @@ def _register_clone_with_claude(clone_dir: Path) -> bool:
     caller exit non-zero with the actual `add` stderr, which is the signal
     the operator needs to fix their machine state.
     """
+    if not _rename_marketplace_manifest(clone_dir, marketplace_name()):
+        typer.echo(
+            f"error: marketplace manifest missing or unreadable in {clone_dir}; not registering it with Claude Code.",
+            err=True,
+        )
+        return False
     base = _claude_base_cmd()
     if base is None:
         return True
