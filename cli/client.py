@@ -127,7 +127,9 @@ _CHUNK_THRESHOLD_BYTES = int(
 # error.log` for debug, and let the top-level CLI handler render the
 # clean message + exit non-zero.
 
-_LOG_FILE = _config_dir() / "last-error.log"
+
+def _log_file() -> Path:
+    return _config_dir() / "last-error.log"
 
 
 class AgnesTransportError(Exception):
@@ -207,14 +209,20 @@ def _log_traceback(exc: BaseException, *, context: str) -> Path:
     """Append a timestamped traceback to ``~/.config/agnes/last-error.log``
     and return the path. Best-effort — never raises (a logging failure
     must not mask the original error)."""
+    from cli.profile import WorkspaceProfileMismatch, config_base
+
     try:
-        with open(_LOG_FILE, "a", encoding="utf-8") as f:
+        log_file = _log_file()
+    except (OSError, ValueError, WorkspaceProfileMismatch):
+        log_file = config_base() / "last-error.log"
+    try:
+        with open(log_file, "a", encoding="utf-8") as f:
             ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             f.write(f"\n=== {ts} {context} ===\n")
             traceback.print_exception(type(exc), exc, exc.__traceback__, file=f)
     except Exception:
         pass
-    return _LOG_FILE
+    return log_file
 
 
 def _translate_transport_error(

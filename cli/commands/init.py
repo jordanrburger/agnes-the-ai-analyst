@@ -1549,13 +1549,7 @@ def init(
     # delete it once init has consumed it. Best-effort: a removal failure
     # must never fail an otherwise-successful init. (#580, Finding 1.)
     # ------------------------------------------------------------------
-    _bootstrap_token = Path(os.path.expanduser("~/.agnes/token"))
-    try:
-        _bootstrap_token.unlink()
-    except FileNotFoundError:
-        pass
-    except OSError:
-        pass
+    _remove_bootstrap_token()
 
     # NOTE: the bootstrap session is deliberately NOT auto-marked private.
     # An earlier revision did that (#753/#771) to keep the PAT pasted by the
@@ -1618,3 +1612,12 @@ def init(
         _report_client_problems(client_problems)
         raise typer.Exit(1)
     typer.echo("Try: agnes catalog")
+
+
+def _remove_bootstrap_token() -> None:
+    from cli.profile import bootstrap_token_path
+
+    try:
+        bootstrap_token_path().unlink()
+    except OSError:
+        pass

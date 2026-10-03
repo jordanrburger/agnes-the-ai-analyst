@@ -154,7 +154,9 @@ def _step_bootstrap_token_cleanup(report: list[dict]) -> None:
     makes no HTTP request at all — as ``skipped`` for exactly this reason:
     finishing without work proves nothing about the credential.)
     """
-    bootstrap = Path.home() / ".agnes" / "token"
+    from cli.profile import bootstrap_token_path
+
+    bootstrap = bootstrap_token_path()
     try:
         exists = bootstrap.is_file()
     except OSError:

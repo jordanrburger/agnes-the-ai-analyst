@@ -231,7 +231,9 @@ def classify_workspace_dir(workspace: Path) -> tuple[str, str]:
 # --------------------------------------------------------------------------- #
 def _bootstrap_token_path() -> Path:
     """Where the web install guide writes the login token."""
-    return Path.home() / ".agnes" / "token"
+    from cli.profile import bootstrap_token_path
+
+    return bootstrap_token_path()
 
 
 def _resolve_server_url(explicit: str | None) -> str | None:

@@ -103,7 +103,9 @@ def _invalidate_update_cache() -> None:
 
 
 def _last_known_good_path() -> Path:
-    return _config_dir() / "last_known_good.json"
+    from cli.profile import install_state_dir
+
+    return install_state_dir() / "last_known_good.json"
 
 
 def _read_last_known_good_meta() -> dict:
@@ -153,7 +155,9 @@ _WHEEL_CACHE_KEEP = 2
 
 
 def _wheel_cache_dir() -> Path:
-    return _config_dir() / "wheels"
+    from cli.profile import install_state_dir
+
+    return install_state_dir() / "wheels"
 
 
 def _sha256_file(p: Path) -> str:

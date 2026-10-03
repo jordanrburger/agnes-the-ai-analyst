@@ -70,9 +70,10 @@ def _deferred_update_in_progress() -> bool:
     """True iff a Windows deferred self-update is mid-swap (a fresh sentinel)."""
     if not _IS_WINDOWS:
         return False
-    base = os.environ.get("AGNES_CONFIG_DIR") or os.path.expanduser("~/.config/agnes")
+    from cli.profile import install_state_dir
+
     try:
-        age = time.time() - os.stat(os.path.join(base, _DEFERRED_UPDATE_SENTINEL)).st_mtime
+        age = time.time() - os.stat(install_state_dir(create=False) / _DEFERRED_UPDATE_SENTINEL).st_mtime
     except OSError:
         return False
     return age < _DEFERRED_UPDATE_TTL_S
