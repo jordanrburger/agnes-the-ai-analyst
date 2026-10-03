@@ -7,6 +7,15 @@ import sys
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 
+from cli.profile import InvalidProfileName, set_explicit_profile, strip_profile_argv
+
+try:
+    sys.argv, _explicit_profile = strip_profile_argv(sys.argv)
+except InvalidProfileName as _invalid:
+    sys.stderr.write(f"error: {_invalid.user_message}\n")
+    sys.exit(2)
+set_explicit_profile(_explicit_profile)
+
 
 def _prefer_http_proxy_over_unusable_socks() -> None:
     import importlib.util
@@ -33,8 +42,19 @@ def _fast_path_allowed() -> bool:
         return False
 
 
+def _profile_ready() -> bool:
+    from cli.profile import WorkspaceProfileMismatch, active_profile, profile_exists
+
+    try:
+        return profile_exists(active_profile())
+    except (ValueError, OSError, WorkspaceProfileMismatch):
+        return False
+
+
 def _stdio_server_fast_path() -> bool:
     if sys.argv[1:] not in (["mcp"], ["mcp", "serve"]):
+        return False
+    if not _profile_ready():
         return False
     import os
 
@@ -105,6 +125,7 @@ from cli.commands.mcp import mcp_app
 from cli.commands.my_stack import my_stack_app
 from cli.commands.onboard import onboard_app
 from cli.commands.onboarded import onboarded_app
+from cli.commands.profile import profile_app
 from cli.commands.pull import pull_app
 from cli.commands.push import push_app
 from cli.commands.query import query_command
@@ -141,6 +162,34 @@ def _cli_version() -> str:
         return "unknown"
 
 
+def _profile_option_callback(value: str | None) -> str | None:
+    if value is not None:
+        try:
+            set_explicit_profile(value)
+        except InvalidProfileName as exc:
+            typer.echo(f"error: {exc.user_message}", err=True)
+            raise typer.Exit(2) from exc
+    return value
+
+
+_PROFILE_CREATING_COMMANDS = frozenset({"auth", "init", "onboard", "config", "setup"})
+
+
+def _require_profile_exists() -> None:
+    from cli.profile import ProfileNotFound, WorkspaceProfileMismatch, active_profile, list_profiles, profile_exists
+
+    try:
+        name = active_profile()
+        if profile_exists(name) or _first_command() in _PROFILE_CREATING_COMMANDS:
+            return
+        raise ProfileNotFound(name, list_profiles())
+    except (InvalidProfileName, ProfileNotFound, WorkspaceProfileMismatch) as exc:
+        typer.echo(f"error: {exc.user_message}", err=True)
+        if exc.hint:
+            typer.echo(exc.hint, err=True)
+        raise typer.Exit(2) from exc
+
+
 def _version_callback(value: bool) -> None:
     if value:
         typer.echo(f"agnes {_cli_version()}")
@@ -164,6 +213,16 @@ def _root(
         is_eager=True,
         help="Show the CLI version and exit.",
     ),
+    profile: str | None = typer.Option(
+        None,
+        "--profile",
+        help=(
+            "CLI profile to run against (default: the workspace's; outside a workspace "
+            "$AGNES_PROFILE, else 'default'). Accepted before or after the command."
+        ),
+        callback=_profile_option_callback,
+        is_eager=True,
+    ),
 ) -> None:
     """Root callback — carries the --version option and fires the auto-update check.
 
@@ -172,6 +231,7 @@ def _root(
     network never blocks a working `agnes` command. Disable with
     `AGNES_NO_UPDATE_CHECK=1`.
     """
+    _require_profile_exists()
     _maybe_warn_outdated()
     _maybe_warn_token_expiry()
 
@@ -211,8 +271,24 @@ _MAINTENANCE_COMMANDS = frozenset(
 _NO_PROBE_COMMANDS = frozenset({"statusline", "hook"})
 
 
-def _first_command() -> str | None:
+def _argv_without_profile() -> list[str]:
+    out: list[str] = []
+    skip = False
     for arg in sys.argv[1:]:
+        if skip:
+            skip = False
+            continue
+        if arg == "--profile":
+            skip = True
+            continue
+        if arg.startswith("--profile="):
+            continue
+        out.append(arg)
+    return out
+
+
+def _first_command() -> str | None:
+    for arg in _argv_without_profile():
         if not arg.startswith("-"):
             return arg
     return None
@@ -225,11 +301,8 @@ def _is_maintenance_command() -> bool:
     running `agnes update` (or the SessionStart hook that invokes it) would
     itself spawn ANOTHER `agnes update`. Inspect argv directly — parsing
     hasn't happened yet; the first non-flag token is the subcommand name."""
-    for arg in sys.argv[1:]:
-        if arg.startswith("-"):
-            continue
-        return arg in _MAINTENANCE_COMMANDS
-    return False
+    first = _first_command()
+    return first is not None and first in _MAINTENANCE_COMMANDS
 
 
 def _spawn_background_update(latest: str) -> None:
@@ -257,7 +330,9 @@ def _spawn_background_update(latest: str) -> None:
             pass
 
         env = {**os.environ, "AGNES_NO_UPDATE_CHECK": "1"}
-        argv = [sys.executable, "-m", "cli.main", "update", "--quiet"]
+        from cli.profile import active_profile
+
+        argv = [sys.executable, "-m", "cli.main", "--profile", active_profile(), "update", "--quiet"]
         popen_kwargs: dict = dict(
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -280,6 +355,25 @@ def _spawn_background_update(latest: str) -> None:
         pass  # best-effort: a spawn failure must never break the command
 
 
+def _notice_outdated_once(info) -> None:
+    if _command_is_quiet():
+        return
+    from cli.config import _config_dir
+    from cli.update_check import format_outdated_notice
+
+    marker = _config_dir() / "outdated-notice-shown"
+    try:
+        if marker.read_text(encoding="utf-8").strip() == info.latest:
+            return
+    except OSError:
+        pass
+    typer.echo(format_outdated_notice(info), err=True)
+    try:
+        marker.write_text(info.latest, encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _maybe_warn_outdated() -> None:
     """On CLI version drift, kick a detached background `agnes update` — no
     prompt, no blocking. Detection is best-effort and cached (24h) by
@@ -298,9 +392,14 @@ def _maybe_warn_outdated() -> None:
             from cli.config import get_server_url
             from cli.update_check import check
 
+            from cli.profile import is_default
+
             info = check(get_server_url())
             if info and info.is_outdated() and info.latest:
-                _spawn_background_update(info.latest)
+                if is_default():
+                    _spawn_background_update(info.latest)
+                else:
+                    _notice_outdated_once(info)
     except Exception:
         pass  # best-effort: never fail a command on the probe
     _maybe_warn_upgrade_failures()
@@ -416,6 +515,7 @@ app.add_typer(self_upgrade_app, name="self-upgrade", rich_help_panel=_PANEL_GETT
 # same implementation — idempotent, no divergence.
 app.add_typer(self_upgrade_app, name="self-update", hidden=True)
 app.add_typer(config_app, name="config", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(profile_app, name="profile", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(setup_app, name="setup", rich_help_panel=_PANEL_GETTING_STARTED)
 
 # --- Data & Queries ---
@@ -514,6 +614,7 @@ def main() -> None:
     """
     from cli.auth_errors import AuthError, emit
     from cli.client import AgnesTransportError, RedirectHardStop, _log_traceback
+    from cli.profile import ProfileNotFound, WorkspaceProfileMismatch
 
     try:
         app()
@@ -570,6 +671,11 @@ def main() -> None:
         if exc.hint:
             typer.echo(exc.hint, err=True)
         sys.exit(exc.exit_code)
+    except (WorkspaceProfileMismatch, ProfileNotFound, InvalidProfileName) as exc:
+        typer.echo(f"error: {exc.user_message}", err=True)
+        if exc.hint:
+            typer.echo(exc.hint, err=True)
+        sys.exit(2)
     except typer.Exit:
         raise
     except (KeyboardInterrupt, SystemExit):

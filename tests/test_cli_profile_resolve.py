@@ -249,3 +249,135 @@ def test_module_does_not_import_cli_config():
     code = "import sys, cli.profile; print('cli.config' in sys.modules)"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "False"
+
+
+def _run_cli(args, iso, extra_env=None):
+    import os
+    import subprocess
+    import sys
+
+    env = {k: v for k, v in os.environ.items() if k not in ("AGNES_PROFILE", "AGNES_SESSION_ID", "AGNES_SERVER")}
+    env.update({"HOME": str(iso["home"]), "AGNES_CONFIG_DIR": str(iso["cfg"]), "AGNES_NO_UPDATE_CHECK": "1"})
+    env.update(extra_env or {})
+    repo = Path(__file__).resolve().parents[1]
+    env["PYTHONPATH"] = str(repo) + os.pathsep + env.get("PYTHONPATH", "")
+    return subprocess.run(
+        [sys.executable, "-m", "cli.main", *args], cwd=iso["work"], env=env, capture_output=True, text=True, check=False
+    )
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--profile", "acme", "profile", "show", "--json"],
+        ["profile", "show", "--json", "--profile", "acme"],
+        ["profile", "--profile=acme", "show", "--json"],
+    ],
+)
+def test_subprocess_profile_flag_any_position(iso, args):
+    (iso["cfg"] / "profiles" / "acme").mkdir(parents=True)
+    r = _run_cli(args, iso)
+    assert r.returncode == 0, r.stderr
+    data = json.loads(r.stdout)
+    assert (data["profile"], data["reason"]) == ("acme", "flag")
+
+
+def test_subprocess_invalid_flag_exits_2(iso):
+    r = _run_cli(["--profile", "Bad", "profile", "show"], iso)
+    assert r.returncode == 2
+    assert r.stderr.startswith("error: ")
+
+
+def test_subprocess_missing_profile_exits_2(iso):
+    r = _run_cli(["--profile", "nope", "profile", "show"], iso)
+    assert r.returncode == 2
+    assert "profile 'nope' does not exist" in r.stderr
+    assert "default" in r.stderr
+    assert not (iso["cfg"] / "profiles" / "nope").exists()
+
+
+def test_subprocess_invalid_env_exits_2(iso):
+    r = _run_cli(["profile", "show"], iso, {"AGNES_PROFILE": "Bad"})
+    assert r.returncode == 2
+    assert "AGNES_PROFILE='Bad'" in r.stderr
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["agnes", "--profile", "acme", "update"],
+        ["agnes", "--profile=acme", "update", "--quiet"],
+    ],
+)
+def test_first_command_skips_profile(monkeypatch, argv):
+    from cli.main import _first_command, _is_maintenance_command
+
+    monkeypatch.setattr("sys.argv", argv)
+    assert _first_command() == "update"
+    assert _is_maintenance_command() is True
+
+
+def test_cli_runner_flag_path(iso):
+    from cli.main import app
+    from tests._cli import CliRunner
+
+    (iso["cfg"] / "profiles" / "acme").mkdir(parents=True)
+    result = CliRunner().invoke(app, ["--profile", "acme", "profile", "show", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["profile"] == "acme"
+
+
+def test_cli_runner_missing_profile(iso, monkeypatch):
+    from cli.main import app
+    from tests._cli import CliRunner
+
+    monkeypatch.setattr("sys.argv", ["agnes", "catalog"])
+    result = CliRunner().invoke(app, ["--profile", "nope", "catalog"])
+    assert result.exit_code == 2
+    assert "profile 'nope' does not exist" in result.output
+
+
+def test_missing_profile_allowed_for_creating_command(iso, monkeypatch):
+    from cli.main import app
+    from tests._cli import CliRunner
+
+    monkeypatch.setattr("sys.argv", ["agnes", "config", "set-server", "https://agnes.example.com"])
+    result = CliRunner().invoke(app, ["--profile", "nope", "config", "set-server", "https://agnes.example.com"])
+    assert result.exit_code == 0, result.output
+    assert (iso["cfg"] / "profiles" / "nope" / "config.yaml").is_file()
+
+
+def test_spawn_background_update_passes_profile(iso):
+    from unittest.mock import patch
+
+    from cli.main import _spawn_background_update
+
+    with patch("subprocess.Popen") as popen:
+        _spawn_background_update("9.9.9")
+    argv = popen.call_args.args[0]
+    i = argv.index("cli.main")
+    assert argv[i + 1 : i + 3] == ["--profile", "default"]
+    assert argv[-2:] == ["update", "--quiet"]
+
+
+def test_named_profile_never_spawns_but_notices_once(iso, monkeypatch, capsys):
+    from unittest.mock import patch
+
+    from cli.main import _maybe_warn_outdated
+    from cli.update_check import UpdateInfo
+
+    (iso["cfg"] / "profiles" / "acme").mkdir(parents=True)
+    monkeypatch.delenv("AGNES_NO_UPDATE_CHECK", raising=False)
+    monkeypatch.setattr("sys.argv", ["agnes", "catalog"])
+    info = UpdateInfo(installed="2.0.0", latest="2.1.0", download_url="http://x/cli/wheel/x.whl")
+    with (
+        profile.activated("acme"),
+        patch("cli.update_check.check", return_value=info),
+        patch("cli.main._spawn_background_update") as spawn,
+    ):
+        _maybe_warn_outdated()
+        _maybe_warn_outdated()
+    spawn.assert_not_called()
+    err = capsys.readouterr().err
+    assert err.count("2.1.0") == 1
+    assert (iso["cfg"] / "profiles" / "acme" / "outdated-notice-shown").read_text(encoding="utf-8") == "2.1.0"
