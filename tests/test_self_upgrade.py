@@ -1390,7 +1390,7 @@ def test_spawn_windows_deferred_update_builds_detached_popen(monkeypatch, tmp_pa
     assert argv[0] == r"C:\base\python.exe"
     assert argv[2] == str(os.getpid())
     assert argv[4] == "0.72.2"  # expected version
-    assert argv[6] == ""  # no rollback wheel (first upgrade)
+    assert argv[6] == ""
     from cli.profile import install_state_dir
 
     assert argv[7] == str(install_state_dir())

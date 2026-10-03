@@ -282,3 +282,11 @@ _Avoid_: Registry, directory
 **Settlement**:
 The on-chain transfer that completes a Wallet Purchase, proven by its receipt.
 _Avoid_: Confirmation
+
+## CLI
+
+The `agnes` command-line tool an analyst runs on their own computer.
+
+**CLI profile**:
+A named pairing of an Agnes instance and a sign-in that the `agnes` command-line tool keeps side by side with others; `default` is the one a single-instance user already has. A workspace stays bound to the profile it was set up with.
+_Avoid_: Context, connection, account, configuration, instance (as the name of the profile — an instance is the server)
