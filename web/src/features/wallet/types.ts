@@ -7,24 +7,10 @@ export type MerchantStatusBody = components['schemas']['MerchantStatusBody']
 export type Allowance = components['schemas']['AllowanceView']
 export type AllowanceBody = components['schemas']['AllowanceBody']
 
-export type Merchant = components['schemas']['MerchantView'] & {
-  spent_today_usd?: string | null
-  spent_month_usd?: string | null
-  outstanding_usd?: string | null
-}
+export type Merchant = components['schemas']['MerchantView']
 
-export interface WalletNotice {
-  id: string
-  kind: string
-  title: string
-  message: string
-  created_at: string
-  delivered_at: string | null
-}
-
-export interface WalletNoticesResponse {
-  notices: WalletNotice[]
-}
+export type WalletNotice = components['schemas']['WalletNoticeView']
+export type WalletNoticesResponse = components['schemas']['WalletNotices']
 
 export interface PurchaseFilters {
   user_id: string

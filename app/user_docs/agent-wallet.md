@@ -91,6 +91,44 @@ someone who holds the key. Keep only what you are willing to lose in the
 wallet. If a key leaks, run `agnes admin
 wallet key delete`, move any funds out, and generate a new key.
 
+## The Wallet page
+
+Finance works in the browser on [Wallet](/wallet), the "Wallet" item in the
+side rail. It is shown to admins and to members of a group that holds the
+Agent Wallet grant, and only while the `wallet` switch is on; anyone else does
+not see the item and the page answers 403. It has six tabs:
+
+- **Overview**: the balance, what is outstanding and settled, and the wallet's
+  state.
+- **Purchases**: every Wallet Purchase, with filters, and a CSV export of what
+  the filters show.
+- **Merchants**: each merchant an agent has paid, its spend today and this
+  month, and the controls to block, unblock or set ceilings.
+- **Allowances**: each person's daily and monthly ceilings and their freeze.
+- **Notices**: every wallet notice, delivered or not, newest first. This is the
+  only place notices persist: the in-app pop-up reaches only people who are
+  online at that moment, and email goes out only where the instance has SMTP
+  configured.
+- **Security**: freezing the wallet, and resuming reconciliation after a halt.
+
+## Set up a Finance group
+
+1. On [Access](/admin/access), create a group, for example "Finance", and add
+   the people to it.
+2. Grant that group the **Agent Wallet** resource.
+
+Or from the CLI: `agnes admin group create Finance`, `agnes admin group
+add-member Finance <email>`, then `agnes admin grant create Finance wallet
+agent_wallet`. Members can then use the [Wallet](/wallet) page and the
+`agnes admin wallet` commands without being admins.
+
+## A finance agent
+
+An agent run by a finance member can read `wallet_overview` and
+`wallet_purchases` over MCP, summarise the wallet every day, and propose that
+a merchant be blocked or the wallet frozen. It cannot do either: every write
+stays with a person on [Wallet](/wallet).
+
 ## Mainnet
 
 On Base mainnet the wallet holds **real money**: every purchase moves real

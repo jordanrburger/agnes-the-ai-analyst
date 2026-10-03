@@ -7,6 +7,8 @@
   not, newest first, as the lasting record of alerts that in-app delivery and
   email may have missed, and `GET /api/v1/wallet/merchants` now carries each
   Merchant's settled spend today and this month plus its outstanding amount.
+- **User guide.** The Agent Wallet page now documents the Wallet page, setting
+  up a Finance group and what a finance agent can do.
 
 ### Changed
 - **A person who tries to buy with the Agent Wallet is told how to do it.** The

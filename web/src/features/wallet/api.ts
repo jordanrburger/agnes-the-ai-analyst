@@ -9,7 +9,6 @@ import type {
   MerchantStatusBody,
   PurchaseFilters,
   WalletNotice,
-  WalletNoticesResponse,
   WalletOverview,
   WalletState,
 } from './types'
@@ -19,8 +18,6 @@ export const NOTICE_LIMIT = 200
 const PURCHASES_PATH = '/api/v1/wallet/finance/purchases'
 
 type Result<T> = Promise<{ data?: T; error?: unknown; response: Response }>
-
-type UntypedGet = <T>(path: string, init?: { params?: { query?: object } }) => Result<T>
 
 async function call<T>(p: Result<T>): Promise<T> {
   const { data, error, response } = await p
@@ -49,7 +46,6 @@ export function purchasesCsvUrl(filters: PurchaseFilters): string {
 }
 
 export function walletApi(api: ApiClient) {
-  const untypedGet = api.GET as unknown as UntypedGet
   return {
     overview: (): Promise<WalletOverview> => call(api.GET('/api/v1/wallet/overview')),
     purchases: (filters: PurchaseFilters): Promise<FinancePurchase[]> =>
@@ -72,9 +68,7 @@ export function walletApi(api: ApiClient) {
       ),
     notices: async (): Promise<WalletNotice[]> => {
       const body = await call(
-        untypedGet<WalletNoticesResponse>('/api/v1/wallet/notices', {
-          params: { query: { limit: NOTICE_LIMIT } },
-        }),
+        api.GET('/api/v1/wallet/notices', { params: { query: { limit: NOTICE_LIMIT } } }),
       )
       return [...(body.notices ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at))
     },
