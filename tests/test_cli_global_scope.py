@@ -1143,3 +1143,131 @@ def test_disabling_the_last_client_resets_the_list_to_the_default(env, monkeypat
     assert result.exit_code == 0, result.output
     assert load_config().get("global_scope") is False
     assert client_registry.enabled_clients() == ["claude-code"]
+
+
+@pytest.mark.parametrize(
+    ("args_line", "profile_name", "expected"),
+    [
+        ("--profile acme mcp", "acme", True),
+        ('["--profile","acme","mcp"]', "acme", True),
+        ("--profile=acme mcp", "acme", True),
+        ("mcp", "acme", False),
+        ("--profile other mcp", "acme", False),
+        ("mcp", "default", True),
+        ("--profile default mcp", "default", False),
+        ("--profile acme mcp serve", "acme", False),
+    ],
+)
+def test_args_are_mcp_per_profile(args_line, profile_name, expected):
+    assert gs_module._args_are_mcp(args_line, profile_name) is expected
+
+
+@pytest.fixture
+def acme_env(env, monkeypatch):
+    from cli import profile
+
+    acme_dir = env["cfg_dir"] / "profiles" / "acme"
+    acme_dir.mkdir(parents=True)
+    (acme_dir / "token.json").write_text(
+        json.dumps({"access_token": "pat2", "email": "t@example.com"}), encoding="utf-8"
+    )
+    (acme_dir / "config.yaml").write_text("server: https://agnes.acme.example.com\n", encoding="utf-8")
+    clone = env["clone"].parent / "profiles" / "acme" / "marketplace"
+    (clone / ".git").mkdir(parents=True)
+    (clone / ".claude-plugin").mkdir(parents=True)
+    (clone / ".claude-plugin" / "marketplace.json").write_text(
+        json.dumps(
+            {"name": "agnes-acme", "plugins": [{"name": "alpha", "source": "./plugins/alpha", "version": "1.0.0"}]}
+        ),
+        encoding="utf-8",
+    )
+    env["rec"].scripts.append(
+        (
+            ("claude", "plugin", "marketplace", "list", "--json"),
+            subprocess.CompletedProcess(
+                args=[], returncode=0, stdout=json.dumps([{"name": "agnes-acme", "path": str(clone)}]), stderr=""
+            ),
+        )
+    )
+    for name in ("agnes-acme", "agnes_server-acme"):
+        env["rec"].scripts.append(
+            (
+                ("claude", "mcp", "get", name),
+                subprocess.CompletedProcess(
+                    args=[],
+                    returncode=1,
+                    stdout=f'No MCP server named "{name}". Configured servers: agnes\n',
+                    stderr="",
+                ),
+            )
+        )
+    profile.set_explicit_profile("acme")
+    yield {**env, "acme_clone": clone}
+    profile.set_explicit_profile(None)
+
+
+def test_named_profile_registers_its_own_mcp_entries(acme_env, monkeypatch):
+    from cli.lib.server_features import CLAUDE_HTTP_MCP
+
+    monkeypatch.setattr("cli.lib.server_features.cached_server_features", lambda: {CLAUDE_HTTP_MCP})
+    monkeypatch.setattr("cli.lib.server_features.refresh_server_features", lambda: None)
+    result = CliRunner().invoke(gs_module.global_app, ["enable"])
+    assert result.exit_code == 0, result.output
+    rec = acme_env["rec"]
+    adds = [c for c in rec.calls if c[:3] == ["claude", "mcp", "add"]]
+    assert adds == [
+        [
+            "claude",
+            "mcp",
+            "add",
+            "--scope",
+            "user",
+            "agnes-acme",
+            "--",
+            str(acme_env["agnes_bin"]),
+            "--profile",
+            "acme",
+            "mcp",
+        ]
+    ]
+    add_json = [c for c in rec.calls if c[:3] == ["claude", "mcp", "add-json"]]
+    assert add_json and add_json[0][5] == "agnes_server-acme"
+    payload = json.loads(add_json[0][6])
+    assert payload["url"] == "https://agnes.acme.example.com/api/mcp/http"
+    assert payload["headersHelper"].endswith(" --profile acme mcp headers")
+    assert ["claude", "plugin", "install", "alpha@agnes-acme", "--scope", "user"] in rec.calls
+    cfg = json.loads(acme_env["settings"].read_text(encoding="utf-8"))
+    cmds = [h["command"] for entry in cfg["hooks"]["SessionStart"] for h in entry["hooks"]]
+    assert all("agnes --profile acme " in c for c in cmds)
+
+
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        (
+            "agnes-acme:\n  Scope: User config (available in all your projects)\n  Command: {bin}\n  Args: --profile acme mcp\n",
+            "ours",
+        ),
+        (
+            "agnes-acme:\n  Scope: User config (available in all your projects)\n  Command: {bin}\n  Args: mcp\n",
+            "foreign",
+        ),
+        (
+            "agnes-acme:\n  Scope: User config (available in all your projects)\n  Command: /usr/bin/x\n  Args: --profile acme mcp\n",
+            "foreign",
+        ),
+    ],
+)
+def test_named_mcp_entry_classification(acme_env, stdout, expected):
+    acme_env["rec"].scripts.insert(
+        0,
+        (
+            ("claude", "mcp", "get", "agnes-acme"),
+            subprocess.CompletedProcess(
+                args=[], returncode=0, stdout=stdout.format(bin=acme_env["agnes_bin"]), stderr=""
+            ),
+        ),
+    )
+    assert gs_module._mcp_entry_info()[0] == expected
+    assert gs_module.mcp_server_name() == "agnes-acme"
+    assert gs_module.http_mcp_server_name() == "agnes_server-acme"
