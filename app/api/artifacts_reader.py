@@ -95,6 +95,7 @@ from app.artifacts.reader_auth import (
     unlock_cookie_name,
     verify_data_token,
     verify_data_token_or_public_snapshot,
+    view_as_read_only_error,
     view_as_refresh_refused,
 )
 from src.artifacts import usage_telemetry
@@ -141,6 +142,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "marked.min.js": ("vendor/marked.min.js", "application/javascript; charset=utf-8"),
     "markdown-safe.js": ("js/components/markdown_safe.js", "application/javascript; charset=utf-8"),
     "review.js": ("artifacts/review.js", "application/javascript; charset=utf-8"),
+    "respond.js": ("artifacts/respond.js", "application/javascript; charset=utf-8"),
     "agnes-artifact.js": ("artifacts/agnes-artifact.js", "application/javascript; charset=utf-8"),
     "gate.js": ("artifacts/gate.js", "application/javascript; charset=utf-8"),
     "embed-gate.js": ("artifacts/embed-gate.js", "application/javascript; charset=utf-8"),
@@ -1831,16 +1833,32 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
     document and no token — not a token that would be refused, no
     token at all, so nothing on the page even suggests a channel they do not
     have.
+
+    An artifact that accepts form responses also gets the tag without any
+    token wherever no data token applies: the helper then only knows how to
+    open the confirmation window, which holds no credential for the document.
     """
     pub = ctx.artifact
+    forms = bool(pub.get("form_responses"))
+    shown = number if number is not None else pub.get("head_version")
+
+    def _bare() -> bytes | None:
+        if not forms:
+            return None
+        tag = pages.live_data_script_tag(str(pub["share_id"]), "", form_responses=True, version=shown)
+        return ("\n" + tag).encode("utf-8")
+
     if (pub.get("data_mode") or "none") == "none":
-        return None
+        return _bare()
     if ctx.actor is None or not ctx.actor.get("id"):
         from app.artifacts.reader_auth import public_snapshot_allowed
 
         if public_snapshot_allowed(pub):
-            return ("\n" + pages.live_data_script_tag(str(pub["share_id"]), "", public_snapshot=True)).encode("utf-8")
-        return None
+            tag = pages.live_data_script_tag(
+                str(pub["share_id"]), "", public_snapshot=True, form_responses=forms, version=shown
+            )
+            return ("\n" + tag).encode("utf-8")
+        return _bare()
     version = _version_for_token(ctx, number)
     # ``qh`` is the HEAD's query set, not the shown version's: the data
     # routes always serve the head's queries, and the token is refused once
@@ -1849,7 +1867,7 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
     if not ctx.binding:
         # A reader identity with nothing to bind a token to (an embed code's
         # one-response context) gets no token: an unbound one is refused.
-        return None
+        return _bare()
     token = mint_data_token(
         pub,
         user_id=str(ctx.actor["id"]),
@@ -1859,7 +1877,10 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
         binding=ctx.binding,
     )
     ttl = data_token_ttl(ctx.binding)
-    return ("\n" + pages.live_data_script_tag(str(pub["share_id"]), token, ttl_s=ttl)).encode("utf-8")
+    tag = pages.live_data_script_tag(
+        str(pub["share_id"]), token, ttl_s=ttl, form_responses=forms, version=shown
+    )
+    return ("\n" + tag).encode("utf-8")
 
 
 def _version_for_token(ctx: ReaderContext, number: int | None) -> dict | None:
@@ -2575,6 +2596,99 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
         )
     )
     set_csrf_cookie(response, request, token)
+    apply_chrome_headers(response)
+    return response
+
+
+def _respond_state(ctx: ReaderContext) -> str:
+    if ctx.actor is None:
+        return "anonymous"
+    if ctx.read_only:
+        return "read_only"
+    if not ctx.artifact.get("form_responses"):
+        return "disabled"
+    if not _may_comment_now(ctx):
+        return "closed"
+    return "ready"
+
+
+def _respond_audience(ctx: ReaderContext) -> str:
+    if ctx.artifact.get("comments_visible", True):
+        return "everyone who can open this document"
+    return "the document's authors and editors"
+
+
+def _reader_display_name(ctx: ReaderContext) -> str:
+    user = ctx.user or {}
+    return str(user.get("name") or user.get("email") or "you")
+
+
+@router.get("/p/{share_id}/respond", dependencies=[Depends(_require_host_scope)])
+def respond(ctx: ReaderContext = _READ) -> Response:
+    """The reader's confirmation window for a form response (Agnes chrome)."""
+    response = HTMLResponse(
+        pages.render_respond_page(
+            ctx.share_id,
+            str(ctx.artifact["title"]),
+            state=_respond_state(ctx),
+            reader_name=_reader_display_name(ctx),
+            audience=_respond_audience(ctx),
+            max_bytes=int(_service().limits["form_response_max_bytes"]),
+        )
+    )
+    apply_chrome_headers(response)
+    return response
+
+
+def _live_version_or_none(ctx: ReaderContext, raw: Any) -> int | None:
+    if not isinstance(raw, int) or isinstance(raw, bool):
+        return None
+    from src.repositories import artifacts_repo
+
+    row = artifacts_repo().get_version(ctx.artifact_id, raw)
+    if row is None or row.get("state") != "live":
+        return None
+    return raw
+
+
+@router.post("/p/{share_id}/responses", dependencies=[Depends(_require_host_scope)])
+async def create_form_response(request: Request, ctx: ReaderContext = _READ) -> Response:
+    """Save the answer a reader confirmed in the respond window as a comment
+    marked ``origin='form'``: ``{"body": "<markdown>", "title"?, "version"?}``."""
+    from src.artifacts.errors import ArtifactError
+
+    if ctx.actor is None:
+        raise ArtifactError("sign_in_required", 403, "sign in to this Agnes instance to send an answer")
+    if ctx.read_only:
+        raise view_as_read_only_error()
+    if not ctx.artifact.get("form_responses"):
+        raise ArtifactError("form_responses_disabled", 409, "this artifact does not accept form responses")
+    _require_comment_gate(ctx)
+    body = await _json_body(request)
+    text = body.get("body") if isinstance(body.get("body"), str) else ""
+    if not text.strip():
+        raise ArtifactError("form_response_empty", 422, "the answer is empty")
+    limit = int(_service().limits["form_response_max_bytes"])
+    if len(text.encode("utf-8")) > limit:
+        raise ArtifactError("form_response_too_large", 422, f"the answer is over the {limit} byte limit")
+
+    def _create() -> dict:
+        thread = _service().create_comment(
+            actor=ctx.service_actor,
+            artifact_id=ctx.artifact_id,
+            body=text,
+            version_number=_live_version_or_none(ctx, body.get("version")),
+            title=body.get("title") if isinstance(body.get("title"), str) else None,
+            origin="form",
+        )
+        _audit_comment(ctx, "artifact.comment.create", thread["id"], kind=thread["kind"], origin="form")
+        return thread
+
+    thread = await asyncio.to_thread(_create)
+    response = JSONResponse(
+        {"id": thread["id"], "kind": thread["kind"], "version_number": thread["version_number"], "status": "open"},
+        status_code=201,
+    )
     apply_chrome_headers(response)
     return response
 
