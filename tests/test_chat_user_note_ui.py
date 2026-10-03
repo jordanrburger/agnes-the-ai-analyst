@@ -1,12 +1,3 @@
-"""The line under the answer: a `remember` tool call draws no card, the
-result becomes one quiet "Remember for next time" line the reader can save,
-edit, dismiss and undo.
-
-Node-executed against the real block in app/web/static/js/chat.js, with a
-hand-written DOM shim that THROWS on any `innerHTML` write, so a pass proves
-model text only ever reaches the page as text.
-"""
-
 from __future__ import annotations
 
 import json
@@ -57,6 +48,7 @@ class El {
   get innerHTML() { return ""; }
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
   set textContent(v) { this._text = String(v); this.children = []; }
+  get parentElement() { return this.parent; }
   get nextSibling() {
     if (!this.parent) return null;
     const i = this.parent.children.indexOf(this);
@@ -118,6 +110,7 @@ globalThis.focusLog = [];
 globalThis.activeEl = null;
 const messages = new El("div");
 const _syncMemoryControl = () => {};
+let _userMemoryOn = true;
 const document = {
   body: { dataset: { userMemoryNotes: "2" } },
   get activeElement() { return globalThis.activeEl || null; },
@@ -133,7 +126,7 @@ const advance = (ms) => {
 };
 const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 let calls = [];
-let respond = () => null;
+let respond = (path, init = {}) => (init.method === "PATCH" ? { status: "active" } : null);
 const api = (path, init = {}) => {
   calls.push({ path, method: init.method || "GET", body: init.body ? JSON.parse(init.body) : null });
   try { return Promise.resolve(respond(path, init)); } catch (e) { return Promise.reject(e); }
@@ -792,7 +785,7 @@ out.failed = snap(lines()[2]);
     assert out["missing"]["outcome"] == "Dismissed."
     assert out["missing"]["buttons"] == []
     assert out["archived"]["outcome"] == "Removed."
-    assert out["failed"]["state"] == "gone"
+    assert out["failed"]["state"] == "unchecked"
 
 
 def test_reload_ignores_parts_without_a_result():
@@ -846,7 +839,7 @@ def test_reloaded_proposal_saves_and_counts_like_a_live_one():
     out = _run(
         _reload_scenario(
             """
-respond = (path, init) => (init.method ? null : rowsOf([{ id: "n1", status: "pending" }]));
+respond = (path, init) => (init.method === "PATCH" ? { status: "active" } : init.method ? null : rowsOf([{ id: "n1", status: "pending" }]));
 reload(tailBubble(), [part("n1")]);
 await flush();
 press(lines()[0], "Save"); await flush();
@@ -1183,3 +1176,192 @@ out.id = sink[0] && sink[0].id;
     )
     assert out["n"] == 1
     assert out["id"] == "note-p1"
+
+
+def test_a_save_answered_with_a_note_that_is_not_active_reads_gone():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+const start = _userNoteCount;
+respond = () => ({ status: "archived" });
+press(el, "Save"); await flush();
+out.archived = snap(el); out.count = _userNoteCount - start;
+newArticle(); deliver("c2", NOTE, ok({ id: "n2" })); _renderTurnUserNotes();
+const second = lines()[1];
+respond = () => ({ status: "active" });
+press(second, "Save"); await flush();
+out.active = snap(second); out.after = _userNoteCount - start;
+newArticle(); deliver("c3", NOTE, ok({ id: "n3" })); _renderTurnUserNotes();
+const edited = lines()[2];
+press(edited, "Edit");
+edited.querySelector(".cloud-chat-note-input").value = "Edited";
+respond = () => ({ status: "pending" });
+press(edited, "Save"); await flush();
+out.edited = snap(edited);
+"""
+    )
+    assert out["archived"]["state"] == "gone"
+    assert out["count"] == 0
+    assert out["active"]["state"] == "saved"
+    assert out["after"] == 1
+    assert out["edited"]["state"] == "gone"
+
+
+def test_memory_off_draws_no_line_but_still_hides_the_tool_card():
+    out = _run(
+        """
+_userMemoryOn = false;
+newArticle();
+out.card = _userNoteToolCall({ tool: "mcp__host__remember", tool_use_id: "c1", args: NOTE });
+out.result = _userNoteToolResult({ tool: "c1", tool_use_id: "c1", result: enveloped(ok()) });
+_renderTurnUserNotes();
+out.live = lines().length;
+const bubble = newArticle().querySelector(".msg-bubble");
+const sink = [];
+_collectUserNoteFromPart({ type: "tool", tool: "mcp__host__remember", state: "output-available", args: NOTE, result: enveloped(ok({ id: "n5" })) }, sink);
+_renderReloadedUserNotes(bubble, sink);
+await flush();
+out.reloaded = lines().length;
+out.requests = calls.length;
+_userMemoryOn = true;
+newArticle(); deliver("c2", NOTE, ok({ id: "n6" })); _renderTurnUserNotes();
+out.on = lines().length;
+"""
+    )
+    assert out["card"] is True
+    assert out["result"] is True
+    assert out["live"] == 0
+    assert out["reloaded"] == 0
+    assert out["requests"] == 0
+    assert out["on"] == 1
+
+
+def test_a_reloaded_line_shows_the_stored_text():
+    out = _run(
+        _reload_scenario(
+            """
+respond = (path, init = {}) => (init.method === "PATCH" ? { status: "active" } : rowsOf([{ id: "n1", status: "pending", content: "B", reason: "Because" }]));
+reload(tailBubble(), [part("n1", { args: { content: "A", origin: "observed" } })]);
+await flush();
+const el = lines()[0];
+out.snap = snap(el);
+press(el, "Save"); await flush();
+out.body = calls.filter((c) => c.method === "PATCH")[0].body;
+"""
+        )
+    )
+    assert out["snap"]["text"] == "B"
+    assert out["snap"]["reason"] == "Because"
+    assert out["body"] == {"action": "approve"}
+
+
+def test_an_index_that_cannot_be_read_says_so_truthfully():
+    out = _run(
+        _reload_scenario(
+            """
+respond = () => { throw fail(500); };
+reload(tailBubble(), [part("n1")]);
+await flush();
+out.server = snap(lines()[0]);
+respond = () => { throw fail(401); };
+reload(tailBubble(), [part("n2", {}, { agent_id: "a2" })]);
+await flush();
+out.auth = snap(lines()[1]);
+respond = () => { throw new Error("network"); };
+reload(tailBubble(), [part("n3", {}, { agent_id: "a3" })]);
+await flush();
+out.network = snap(lines()[2]);
+"""
+        )
+    )
+    for key in ("server", "auth", "network"):
+        assert out[key]["state"] == "unchecked"
+        assert out[key]["collapsed"] is True
+        assert out[key]["outcome"] == "Couldn't check this note. Reload to try again."
+        assert out[key]["buttons"] == []
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_an_index_refused_to_the_viewer_removes_the_line(status):
+    out = _run(
+        _reload_scenario(
+            f"""
+respond = () => {{ throw fail({status}); }};
+const bubble = tailBubble();
+reload(bubble, [part("n1")]);
+await flush();
+out.lines = lines().length;
+out.box = bubble.querySelectorAll(".cloud-chat-notes").length;
+"""
+        )
+    )
+    assert out["lines"] == 0
+    assert out["box"] == 0
+
+
+@pytest.mark.parametrize("button", ["Save", "Remove", "Undo"])
+def test_a_refused_write_reads_locked(button):
+    out = _run(
+        f"""
+newArticle(); deliver("c1", NOTE, ok({{ status: "{"active" if button == "Remove" else "pending"}" }})); _renderTurnUserNotes();
+const el = lines()[0];
+if ("{button}" === "Undo") {{ press(el, "Save"); await flush(); }}
+respond = () => {{ throw fail(403); }};
+press(el, "{button}"); await flush();
+out.snap = snap(el);
+"""
+    )
+    assert out["snap"]["state"] == "locked"
+    assert out["snap"]["collapsed"] is True
+    assert out["snap"]["outcome"] == "Only the note's owner can change it."
+    assert out["snap"]["buttons"] == []
+
+
+def test_a_refused_deferred_delete_reads_locked():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Dismiss");
+respond = () => { throw fail(403); };
+advance(9000); await flush();
+out.snap = snap(el);
+"""
+    )
+    assert out["snap"]["state"] == "locked"
+    assert out["snap"]["outcome"] == "Only the note's owner can change it."
+
+
+def test_focus_lands_on_the_sentence_when_the_line_loses_its_last_control():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok({ status: "active" })); _renderTurnUserNotes();
+const el = lines()[0];
+globalThis.activeEl = el.querySelectorAll("button").find((b) => b.textContent === "Remove");
+focusLog.length = 0;
+press(el, "Remove"); await flush();
+const outcome = el.querySelector(".cloud-chat-note-outcome");
+out.focused = focusLog.map((n) => n.className);
+out.tabindex = outcome.getAttribute("tabindex");
+out.active = globalThis.activeEl === outcome;
+"""
+    )
+    assert out["focused"] == ["cloud-chat-note-outcome"]
+    assert out["tabindex"] == "-1"
+    assert out["active"] is True
+
+
+def test_focus_lands_on_the_sentence_when_an_expired_undo_collapses_the_line():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Dismiss");
+globalThis.activeEl = el.querySelectorAll("button").find((b) => b.textContent === "Undo");
+focusLog.length = 0;
+advance(9000); await flush();
+out.active = globalThis.activeEl === el.querySelector(".cloud-chat-note-outcome");
+"""
+    )
+    assert out["active"] is True

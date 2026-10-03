@@ -590,11 +590,40 @@ if (_memoryToggle) {
   });
 }
 
-function _memoryOffForNewChat(agentSlug, artifactId) {
-  if (!_pendingMemoryOff || !_userMemoryOn || artifactId) return false;
+function _isDefaultAgentSlug(agentSlug) {
   if (!agentSlug) return true;
   const fallback = _agentsCache.find((a) => a.is_default);
   return !!fallback && fallback.slug === agentSlug;
+}
+
+function _memoryOffForNewChat(agentSlug, artifactId) {
+  if (!_pendingMemoryOff || !_userMemoryOn || artifactId) return false;
+  return _isDefaultAgentSlug(agentSlug);
+}
+
+async function _carryUploadsToChat(attachments, chatId, fromChatId) {
+  await Promise.all(attachments.map((item) => item.promise).filter(Boolean));
+  const wanted = attachments.filter((item) => item.status === "ready" && item.uploadName);
+  if (!wanted.length) return true;
+  try {
+    const uploads = (await api("/api/chat/uploads")) || [];
+    await Promise.all(
+      wanted.map((item) => {
+        const row = uploads.find(
+          (upload) => upload.filename === item.uploadName && (upload.visible_chat_ids || []).includes(fromChatId),
+        );
+        if (!row) throw new Error(`upload ${item.uploadName} not found`);
+        return api(`/api/chat/uploads/${encodeURIComponent(row.id)}/attach`, {
+          method: "POST",
+          body: JSON.stringify({ chat_id: chatId }),
+        });
+      }),
+    );
+    return true;
+  } catch (err) {
+    console.warn("chat: could not carry the attached files to the new session", err);
+    return false;
+  }
 }
 
 function _settleMemoryChoice() {
@@ -3521,7 +3550,7 @@ function _answerDisplayText(content) {
 const _USER_NOTE_TOOL = "remember";
 const _USER_NOTE_HOSTS = ["mcp__host__", "mcp__agnes__"];
 const _USER_NOTE_DISMISS_MS = 8000;
-const _USER_NOTE_COLLAPSED = new Set(["checking", "saved", "dismissed", "removed", "gone"]);
+const _USER_NOTE_COLLAPSED = new Set(["checking", "saved", "dismissed", "removed", "gone", "locked", "unchecked"]);
 const _userNoteCalls = new Map();
 const _userNoteIndexCache = new Map();
 const _userNotePending = new Map();
@@ -3666,7 +3695,7 @@ function _renderReloadedUserNotes(bubble, notes) {
 }
 
 function _drawUserNotes(bubble, batch, reloaded) {
-  if (!batch.length || !bubble) return;
+  if (!_userMemoryOn || !batch.length || !bubble) return;
   const root = document.getElementById("chat-messages");
   const seen = new Set();
   const fresh = batch.filter((note) => {
@@ -3714,8 +3743,20 @@ function _buildUserNote(note, reloaded) {
 function _reconcileUserNote(el, note) {
   _userNoteIndex(note.agentId).then(
     (rows) => _applyUserNoteRow(el, note, rows),
-    () => _settleUserNote(el, note, "gone"),
+    (err) => {
+      if (err && (err.status === 403 || err.status === 404)) {
+        _removeUserNoteLine(el);
+      } else {
+        _settleUserNote(el, note, "unchecked");
+      }
+    },
   );
+}
+
+function _removeUserNoteLine(el) {
+  const box = el.parentElement;
+  el.remove();
+  if (box && !box.children.length) box.remove();
 }
 
 function _settleUserNote(el, note, state) {
@@ -3729,7 +3770,11 @@ function _applyUserNoteRow(el, note, rows) {
   if (!row || _userNoteDeleted.has(note.id)) {
     note.deleteSent = true;
     _settleUserNote(el, note, "dismissed");
-  } else if (row.status === "pending") {
+    return;
+  }
+  if (typeof row.content === "string") note.content = row.content;
+  if (row.reason) note.reason = row.reason;
+  if (row.status === "pending") {
     const old = note.replaces && rows.get(note.replaces);
     if (old && typeof old.content === "string") note.oldText = old.content;
     _settleUserNote(el, note, "proposal");
@@ -3786,6 +3831,8 @@ function _userNoteOutcome(note) {
   }
   if (note.state === "dismissed") return "Dismissed.";
   if (note.state === "removed") return "Removed.";
+  if (note.state === "locked") return "Only the note's owner can change it.";
+  if (note.state === "unchecked") return "Couldn't check this note. Reload to try again.";
   return "This note is no longer waiting.";
 }
 
@@ -3819,6 +3866,7 @@ function _renderUserNote(el, note) {
   if (_USER_NOTE_COLLAPSED.has(note.state)) {
     const outcome = _userNoteLine("cloud-chat-note-outcome", _userNoteOutcome(note));
     outcome.setAttribute("role", "status");
+    outcome.setAttribute("tabindex", "-1");
     main.appendChild(outcome);
   } else {
     const editing = note.state === "editing";
@@ -3870,7 +3918,8 @@ function _userNoteKeepsFocus(el, held) {
 
 function _focusUserNote(el) {
   if (!el.isConnected) return;
-  const target = el.querySelector(".cloud-chat-note-input") || el.querySelector("button");
+  const target =
+    el.querySelector(".cloud-chat-note-input") || el.querySelector("button") || el.querySelector(".cloud-chat-note-outcome");
   if (target) target.focus();
 }
 
@@ -3885,12 +3934,15 @@ async function _userNoteWrite(el, note, body, failure, goneOnMissing) {
   const held = _userNoteHoldsFocus(el);
   note.busy = true;
   _renderUserNote(el, note);
+  let reply;
   try {
-    await api(_userNoteUrl(note), { method: "PATCH", body: JSON.stringify(body) });
+    reply = await api(_userNoteUrl(note), { method: "PATCH", body: JSON.stringify(body) });
   } catch (err) {
     note.busy = false;
     const focus = _userNoteKeepsFocus(el, held);
-    if (goneOnMissing && err && (err.status === 404 || err.status === 409)) {
+    if (err && err.status === 403) {
+      _setUserNoteState(el, note, "locked", focus);
+    } else if (goneOnMissing && err && (err.status === 404 || err.status === 409)) {
       _setUserNoteState(el, note, "gone", focus);
     } else {
       _failUserNote(el, note, failure, focus);
@@ -3899,7 +3951,7 @@ async function _userNoteWrite(el, note, body, failure, goneOnMissing) {
   }
   note.busy = false;
   _userNoteIndexCache.delete(note.agentId);
-  return { focus: _userNoteKeepsFocus(el, held) };
+  return { focus: _userNoteKeepsFocus(el, held), reply };
 }
 
 async function _userNoteSave(el, note) {
@@ -3915,6 +3967,10 @@ async function _userNoteSave(el, note) {
   }
   const done = await _userNoteWrite(el, note, body, "Couldn't save this note. Try again.", true);
   if (!done) return;
+  if (!done.reply || done.reply.status !== "active") {
+    _setUserNoteState(el, note, "gone", done.focus);
+    return;
+  }
   if (body.content !== undefined) note.content = body.content;
   _countUserNote(note);
   note.noUndo = false;
@@ -3966,9 +4022,16 @@ async function _userNoteSendDelete(el, note) {
   note.deleteSent = true;
   _userNoteDeleted.add(note.id);
   _renderUserNote(el, note);
+  if (held) _focusUserNote(el);
   try {
     await api(_userNoteUrl(note), { method: "DELETE" });
   } catch (err) {
+    if (err && err.status === 403) {
+      _userNoteDeleted.delete(note.id);
+      note.deleteSent = false;
+      _setUserNoteState(el, note, "locked", _userNoteKeepsFocus(el, held));
+      return;
+    }
     if (!(err && err.status === 404)) {
       _userNoteDeleted.delete(note.id);
       note.deleteSent = false;
@@ -6076,7 +6139,6 @@ async function newChat(agentSlug, artifactId, { ask = false } = {}) {
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
   if (_memoryOffForNewChat(agentSlug, artifactId)) body.memory_off = true;
-  _pendingMemoryOff = false;
   if (artifactId) {
     // Seeds a normal, full-tool session that knows which artifact it is
     // about — see `_takeArtifactIdFromUrl` and `app/chat/profile_context.py`.
@@ -6087,6 +6149,7 @@ async function newChat(agentSlug, artifactId, { ask = false } = {}) {
     method: "POST",
     body: JSON.stringify(body),
   });
+  _pendingMemoryOff = false;
   // Reset the thread title — a brand-new session has no real title
   // yet, so the empty-state should show the capability panel and not
   // a stale label from the previous conversation.
@@ -6117,6 +6180,7 @@ async function newChat(agentSlug, artifactId, { ask = false } = {}) {
     subject: created.subject || null,
     artifact_chat: created.artifact_chat || null,
     memory_off: created.memory_off === true,
+    agent_is_default: _isDefaultAgentSlug(agentSlug),
   });
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
@@ -12224,6 +12288,9 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _resetWsReconnect();
     await ensureWsReady(swapAgent, releaseLeaving);
     submitChatId = currentChatId;
+    if (swapAgent && pendingAttachments.length && !(await _carryUploadsToChat(pendingAttachments, submitChatId, heldChatId))) {
+      throw new Error("attached files could not follow the new session");
+    }
     afterMessageId = _lastPersistedMessageId();
     if (holdComposer && submitChatId !== heldChatId) {
       // The reader opened another conversation while this one reconnected:

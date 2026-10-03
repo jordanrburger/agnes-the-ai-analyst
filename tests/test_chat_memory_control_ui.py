@@ -1,9 +1,3 @@
-"""The composer's way to start a conversation without memory: the toggle,
-the chip, the hint under the composer and the thread-header label.
-
-Node-executed against the real block in app/web/static/js/chat.js.
-"""
-
 from __future__ import annotations
 
 import json
@@ -84,7 +78,9 @@ const out = {};
 NEW_CHAT_SHIMS = r"""
 let apiBodies = [];
 let forcedReply;
+let apiImpl = null;
 const api = (path, init) => {
+  if (apiImpl) return apiImpl(path, init);
   apiBodies.push(JSON.parse(init.body));
   const reply = forcedReply === undefined ? JSON.parse(init.body).memory_off === true : forcedReply;
   return Promise.resolve({ id: "s1", surface: "web", agent_id: null, memory_off: reply });
@@ -471,3 +467,134 @@ out.afterClick = writes;
     )
     assert out["writes"] == 1
     assert out["afterClick"] == 2
+
+
+def test_a_failed_create_keeps_the_without_memory_choice():
+    out = _run(
+        """
+apiImpl = () => Promise.reject(new Error("429"));
+_pendingMemoryOff = true;
+let failed = false;
+try { await newChat(); } catch (err) { failed = true; }
+out.failed = failed;
+out.flag = _pendingMemoryOff;
+apiImpl = null;
+await newChat();
+out.retry = apiBodies.pop();
+out.after = _pendingMemoryOff;
+"""
+    )
+    assert out["failed"] is True
+    assert out["flag"] is True
+    assert out["retry"]["memory_off"] is True
+    assert out["after"] is False
+
+
+def test_the_cache_row_of_a_new_chat_knows_the_agent_is_the_default_one():
+    out = _run(
+        """
+await newChat();
+out.none = _sessionsCache[0].agent_is_default;
+_syncMemoryControl();
+currentChatId = "s1";
+_sessionsCache[0].id = "s1";
+_syncMemoryControl();
+out.control = state();
+await newChat("agnes");
+out.defaultSlug = _sessionsCache[0].agent_is_default;
+await newChat("revenue");
+out.other = _sessionsCache[0].agent_is_default;
+"""
+    )
+    assert out["none"] is True
+    assert out["control"]["toggle"] is True
+    assert out["defaultSlug"] is True
+    assert out["other"] is False
+
+
+CARRY_SCENARIO = """
+const calls = [];
+const listing = [
+  { id: "u1", filename: "a.csv", visible_chat_ids: ["old"] },
+  { id: "u2", filename: "b.png", visible_chat_ids: ["old"] },
+  { id: "u9", filename: "a.csv", visible_chat_ids: ["other"] },
+];
+apiImpl = (path, init) => {
+  calls.push({ path, init: init || null });
+  if (path === "/api/chat/uploads") return Promise.resolve(listing);
+  if (REJECT && path.includes("/u2/")) return Promise.reject(Object.assign(new Error("409"), { status: 409 }));
+  return Promise.resolve({});
+};
+"""
+
+
+def _carry(items: str, *, reject: bool = False) -> dict:
+    return _run(
+        CARRY_SCENARIO.replace("REJECT", "true" if reject else "false")
+        + f"""
+const items = {items};
+out.result = await _carryUploadsToChat(items, "new", "old");
+out.calls = calls;
+"""
+    )
+
+
+def test_a_swap_attaches_each_taken_upload_to_the_new_chat():
+    out = _carry(
+        """[
+  { uploadName: "a.csv", status: "ready", promise: Promise.resolve() },
+  { uploadName: "b.png", status: "ready", promise: null },
+]"""
+    )
+    assert out["result"] is True
+    posts = [c for c in out["calls"] if c["path"].endswith("/attach")]
+    assert [c["path"] for c in posts] == [
+        "/api/chat/uploads/u1/attach",
+        "/api/chat/uploads/u2/attach",
+    ]
+    for post in posts:
+        assert post["init"]["method"] == "POST"
+        assert json.loads(post["init"]["body"]) == {"chat_id": "new"}
+
+
+def test_one_refused_attach_fails_the_carry():
+    out = _carry(
+        """[
+  { uploadName: "a.csv", status: "ready", promise: null },
+  { uploadName: "b.png", status: "ready", promise: null },
+]""",
+        reject=True,
+    )
+    assert out["result"] is False
+
+
+def test_nothing_to_carry_makes_no_request():
+    out = _carry("[]")
+    assert out["result"] is True
+    assert out["calls"] == []
+
+
+def test_items_that_are_not_ready_uploads_are_skipped():
+    out = _carry(
+        """[
+  { uploadName: "a.csv", status: "error", promise: null },
+  { kind: "artifact", ref: "x", status: "ready", promise: null },
+]"""
+    )
+    assert out["result"] is True
+    assert out["calls"] == []
+
+
+def test_an_upload_the_server_does_not_list_fails_the_carry():
+    out = _carry('[{ uploadName: "missing.csv", status: "ready", promise: null }]')
+    assert out["result"] is False
+
+
+def test_the_carry_sits_between_the_swap_and_the_send():
+    js = CHAT_JS.read_text(encoding="utf-8")
+    submit = _function(js, "async function submitUserMessage(")
+    swap = submit.index("await ensureWsReady(swapAgent, releaseLeaving);")
+    carry = submit.index("_carryUploadsToChat(pendingAttachments")
+    send = submit.index("ws.send(", swap)
+    assert swap < carry < send
+    assert "swapAgent" in submit[submit.rindex("\n", 0, carry) : carry]
