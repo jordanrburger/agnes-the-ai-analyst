@@ -1443,3 +1443,26 @@ def test_update_json_mode_never_prints_changelog_hint(monkeypatch, tmp_path):
     # --json must not consume the hint either — it stays pending for the
     # next human-facing surface.
     assert us.pending_changelog_hint() == ("1.2.0", "1.3.0")
+
+
+def test_step_cli_named_profile_never_installs(monkeypatch, tmp_path):
+    import cli.commands.self_upgrade as su
+    from cli import profile
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_SESSION_ID", raising=False)
+    monkeypatch.setattr(su, "_resolve_info", lambda force=False: _update_info())
+    installer = []
+    monkeypatch.setattr(su, "_do_install_with_smoke_and_rollback", lambda info, quiet=False: installer.append(info))
+    report: list[dict] = []
+    with profile.activated("acme"):
+        upd._step_cli(quiet=True, report=report)
+    assert installer == []
+    assert report == [
+        {
+            "stage": "cli",
+            "status": "skipped",
+            "detail": "2.0.0 -> 2.1.0 available; the CLI upgrades automatically only from the default profile "
+            "— run agnes self-upgrade to upgrade now",
+        }
+    ]

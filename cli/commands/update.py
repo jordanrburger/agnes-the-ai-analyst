@@ -292,6 +292,18 @@ def _step_cli(*, quiet: bool, report: list[dict]) -> None:
         # failure nor clear an accumulated one; the counter stays untouched.
         report.append({"stage": "cli", "status": "ok", "detail": "offline"})
         return
+    from cli.profile import is_default
+
+    if not is_default():
+        report.append(
+            {
+                "stage": "cli",
+                "status": "skipped",
+                "detail": f"{info.installed} -> {info.latest} available; the CLI upgrades automatically only from "
+                "the default profile — run agnes self-upgrade to upgrade now",
+            }
+        )
+        return
     # `_do_install_with_smoke_and_rollback` records the upgrade outcome itself
     # (with a reason) — we only translate the return code into a report line.
     rc = su._do_install_with_smoke_and_rollback(info, quiet=quiet)

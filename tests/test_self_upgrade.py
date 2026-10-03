@@ -3,6 +3,7 @@
 bypass for explicit upgrades, --quiet stderr behavior, version-mismatch
 smoke detection."""
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -24,6 +25,7 @@ def _isolate_config_dir(tmp_path, monkeypatch):
     upgrade_status.json failure counter added in #478) never touches the
     developer's real ~/.config/agnes and can't leak across tests."""
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "_agnes_cfg"))
+    monkeypatch.setattr("cli.commands.self_upgrade._live_installed_version", lambda: None)
     yield
 
 
@@ -1461,3 +1463,55 @@ def test_successful_install_records_version_pair_for_changelog_hint(tmp_path):
         result = runner.invoke(app, ["self-upgrade"])
         assert result.exit_code == 0
     mock_record.assert_called_once_with(success=True, from_version="0.30.0", to_version="0.40.0")
+
+
+def test_install_lock_held_elsewhere_fails_cleanly(tmp_path, monkeypatch):
+    from filelock import FileLock
+
+    from cli import upgrade_status as us
+    from cli.commands import self_upgrade as su
+    from cli.profile import install_state_dir
+
+    monkeypatch.setattr(su, "_INSTALL_LOCK_TIMEOUT_S", 0.1)
+    installer = MagicMock(return_value=su._INSTALL_OK)
+    monkeypatch.setattr(su, "_install_with_smoke_and_rollback_locked", installer)
+    holder = FileLock(str(install_state_dir() / "install.lock"))
+    holder.acquire()
+    try:
+        assert su._do_install_with_smoke_and_rollback(_outdated_info(), quiet=True) == su._INSTALL_FAIL
+    finally:
+        holder.release()
+    installer.assert_not_called()
+    assert "install.lock" in json.dumps(us.read_status())
+
+
+def test_already_upgraded_by_another_run(tmp_path, monkeypatch):
+    from cli.commands import self_upgrade as su
+
+    installer = MagicMock(return_value=su._INSTALL_OK)
+    monkeypatch.setattr(su, "_install_with_smoke_and_rollback_locked", installer)
+    monkeypatch.setattr(su, "_live_installed_version", lambda: "0.40.0")
+    assert su._do_install_with_smoke_and_rollback(_outdated_info(), quiet=True) == su._INSTALL_OK
+    installer.assert_not_called()
+
+
+def test_older_live_version_still_installs_under_the_lock(tmp_path, monkeypatch):
+    from cli.commands import self_upgrade as su
+    from cli.profile import install_state_dir
+
+    seen = []
+
+    def installer(info, *, quiet):
+        from filelock import FileLock, Timeout
+
+        try:
+            FileLock(str(install_state_dir() / "install.lock"), timeout=0).acquire()
+            seen.append("free")
+        except Timeout:
+            seen.append("held")
+        return su._INSTALL_OK
+
+    monkeypatch.setattr(su, "_install_with_smoke_and_rollback_locked", installer)
+    monkeypatch.setattr(su, "_live_installed_version", lambda: "0.30.0")
+    assert su._do_install_with_smoke_and_rollback(_outdated_info(), quiet=True) == su._INSTALL_OK
+    assert seen == ["held"]

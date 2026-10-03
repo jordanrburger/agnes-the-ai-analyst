@@ -780,7 +780,54 @@ def _resolve_info(force: bool) -> Union[UpdateInfo, _Unreachable, _Offline, _Red
     return info
 
 
+_INSTALL_LOCK_TIMEOUT_S = 300
+
+
+def _live_installed_version() -> str | None:
+    method, ctx = _classify_install_method()
+    if method not in ("uv-tool", "pipx", "venv", "user"):
+        return None
+    binary = _uv_tool_bin_path() if method == "uv-tool" else _pip_bin_path(user=bool(ctx.get("user")))
+    if binary is None:
+        return None
+    env = {**os.environ, "AGNES_NO_UPDATE_CHECK": "1", _SENTINEL_ENV: "1"}
+    try:
+        out = subprocess.run(
+            [str(binary), "--version"], capture_output=True, text=True, timeout=10, env=env, check=False
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    tokens = out.stdout.strip().split() if out.returncode == 0 else []
+    if len(tokens) != 2 or tokens[0] != "agnes":
+        return None
+    return tokens[1]
+
+
 def _do_install_with_smoke_and_rollback(info: UpdateInfo, *, quiet: bool) -> int:
+    from filelock import FileLock, Timeout
+
+    from cli.profile import install_state_dir
+    from cli.update_check import _version_lt
+
+    lock = FileLock(str(install_state_dir() / "install.lock"), timeout=_INSTALL_LOCK_TIMEOUT_S)
+    try:
+        lock.acquire()
+    except (Timeout, OSError):
+        record_outcome(success=False, reason="another agnes install holds install.lock")
+        return _INSTALL_FAIL
+    try:
+        live = _live_installed_version()
+        if live and info.latest and not _version_lt(live, info.latest):
+            record_outcome(success=True)
+            if not quiet:
+                typer.echo(f"agnes self-upgrade: already at {live} (installed by another run)", err=True)
+            return _INSTALL_OK
+        return _install_with_smoke_and_rollback_locked(info, quiet=quiet)
+    finally:
+        lock.release()
+
+
+def _install_with_smoke_and_rollback_locked(info: UpdateInfo, *, quiet: bool) -> int:
     """Install → smoke-test → roll back on failure.
 
     Returns ``_INSTALL_OK`` / ``_INSTALL_FAIL`` / ``_INSTALL_DEFERRED`` (the
