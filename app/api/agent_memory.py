@@ -170,14 +170,6 @@ def write_memory(
     reason: str | None = None,
     replaces: str | None = None,
 ) -> dict[str, Any]:
-    """Write one note into ``agent``'s notebook from ``session``.
-
-    The single write path for the REST route and the ``remember`` MCP tool.
-    The caller has already established WHICH session is writing; everything
-    after that — the mode, the caps, the attribute checks, the audit row —
-    is decided here. Raises :class:`MemoryWriteRefused`.
-    """
-
     def refuse(
         status_code: int, code: str, *, hint: str | None = None, extra: dict[str, Any] | None = None
     ) -> MemoryWriteRefused:

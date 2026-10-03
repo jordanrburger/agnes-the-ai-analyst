@@ -1,5 +1,3 @@
-"""Chat user memory: when the feature exists at all, and the tool's entry point."""
-
 from __future__ import annotations
 
 from types import SimpleNamespace

@@ -1,5 +1,3 @@
-"""User memory in the engine archive: whose notebook, when, and never as a failure."""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta

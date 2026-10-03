@@ -128,9 +128,6 @@ class AgentMemoriesPgRepository:
         return [dict(r) for r in rows]
 
     def approve(self, id: str, content: Optional[str] = None) -> None:
-        """Activate a pending note; a note that replaces another archives it
-        in the same transaction, when that one is an active note of the same
-        agent. Approving an already-active note changes nothing."""
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             activated = (

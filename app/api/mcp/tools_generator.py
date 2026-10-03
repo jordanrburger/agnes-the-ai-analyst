@@ -481,9 +481,6 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
 
 
 def _chat_session_hidden_tool_names(caller_may_remember_fn: Optional[Callable[[], bool]]) -> set[str]:
-    """Tools that exist only inside a chat conversation, hidden from every
-    other caller and while their feature is unavailable. Fail-closed: a
-    session that cannot be resolved hides them."""
     from app.api.mcp.foundation_tools import CHAT_SESSION_TOOL_NAMES
 
     try:
