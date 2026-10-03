@@ -575,6 +575,8 @@ values. Never commit `.env`.
 | `JIRA_API_TOKEN` | Legacy fallback for the `jira/api_token` vault secret (`agnes admin jira-secret set api_token`) |
 | `JIRA_REFRESH_FIELDS` | Legacy fallback for `jira.refresh_fields` |
 | `JIRA_ORG_DETAIL_FIELDS` | Legacy fallback for `jira.org_detail_fields` |
+| `JIRA_PROJECT` | Legacy fallback for `jira.project` |
+| `JIRA_PARQUET_DIR` | Legacy override of where the SLA poll and the consistency check read and write Jira parquets; unset, they use the served `${DATA_DIR}/extracts/jira/data` |
 | `JIRA_CLOUD_ID` | Legacy fallback for `jira.cloud_id` |
 | `DESKTOP_JWT_SECRET` | HS256 secret the notifications WebSocket (`/api/notifications/ws`) validates client tokens against. Unset = every connection fails auth (fail-closed). No in-repo flow mints these tokens yet — see issue #412. |
 | `CONFIG_DIR` | Override config directory path |

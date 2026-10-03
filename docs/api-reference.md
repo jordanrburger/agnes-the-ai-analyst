@@ -3061,6 +3061,14 @@ Admin-only, write-only vault for datasource secrets (`KEBOOLA_STORAGE_TOKEN`, `B
 Admin-only, write-only. Writes need a human credential (an interactive session
 or your own full-surface PAT); an agent or stack-surface credential gets 403.
 Never MCP-exposed. Answers `501 requires_postgres_backend` on DuckDB.
+`PUT /rpc-url` takes `{url, network?}`: each network (`base-sepolia`, `base`)
+keeps its own RPC URL, `network` defaults to the configured `wallet.network`,
+and an unknown network is `422 unsupported_wallet_network`. `GET /secrets`
+answers `{key, rpc_url, rpc_urls, address}`, where `rpc_url` is the configured
+network's presence and `rpc_urls` maps every network to its presence.
+`PUT /key` answers `409 purchases_in_flight` when the configured network
+differs from the live wallet's and that wallet still has reserved or signed
+purchases.
 
 - /api/admin/wallet/key
 - /api/admin/wallet/rpc-url
@@ -3089,7 +3097,8 @@ wallet; every route needs the grant and none is gated by the `wallet` switch.
 balance_error, outstanding_usd, settled_today_usd, settled_month_usd,
 signed_count, scan_cursor_block, scan_halted_reason}`: `balance_usd` is the
 on-chain USDC balance and is `null` with `balance_error` `not_configured` or
-`chain_unavailable` when the chain cannot be read; `outstanding_usd` is
+`chain_unavailable` when the chain cannot be read, or `chain_mismatch` when the
+RPC URL answers for a different chain than the wallet's network; `outstanding_usd` is
 reserved plus signed, the settled figures count a purchase in the UTC day or
 month it was reserved in. `GET /finance/purchases` lists Wallet Purchases
 newest first across every user (`user_id`, `agent_id`, `merchant_id`,
@@ -3101,7 +3110,12 @@ Merchants. `PATCH /merchants/{merchant_id}` takes `{status:
 observed|blocked|promoted, reason?, daily_usd?, monthly_usd?}` (`reason`
 required to block, both amounts to promote), and `POST /freeze` and
 `POST /unfreeze` switch the wallet between `active` and `frozen` (`409` when it
-is already there). The writes need a human credential. A key rotation while the
+is already there). `POST /resume-scan` (optional body `{wallet_id}`, default
+the live wallet) clears a halted reconciliation after someone checked the
+chain; the next run re-validates the scan cursor. It answers `409
+scan_not_halted` when the wallet is not halted and `404` when there is no such
+wallet; while a wallet is halted every new purchase is refused with
+`wallet_halted`. The writes need a human credential. A key rotation while the
 wallet is frozen creates the new wallet frozen. Reads are on MCP as
 `wallet_overview` and `wallet_purchases`; the writes are never MCP-exposed.
 Answers `501 requires_postgres_backend` on DuckDB.
@@ -3112,6 +3126,7 @@ Answers `501 requires_postgres_backend` on DuckDB.
 - /api/v1/wallet/merchants/{merchant_id}
 - /api/v1/wallet/freeze
 - /api/v1/wallet/unfreeze
+- /api/v1/wallet/resume-scan
 
 ### `/api/v1/wallet/purchases` and `/api/v1/wallet/status` - Wallet Purchases (agents only)
 
@@ -3119,8 +3134,8 @@ Two callers reach these routes, both agents. An agent run's in-sandbox
 `paid_fetch` and `wallet_status` tools call them through the chat relay under
 that run's own session identity, and spend the session's Spending Mandate (or
 the standing one the session's user gave the agent). An agent PAT (`agnes
-wallet buy`, `agnes wallet status`) may call exactly `POST /purchases` and
-`GET /status` and nothing else under `/api/v1/wallet`; it spends the standing
+wallet buy`, `agnes wallet status`) may call exactly `POST /purchases`,
+`GET /status` and `GET /services` and nothing else under `/api/v1/wallet`; it spends the standing
 Spending Mandate the agent's current owner gave it, with no session, and a PAT
 of a system-owned agent gets `403 wallet_system_agent`. Any other credential (a
 person's own PAT, a browser session) gets `403 wallet_requires_agent`.
@@ -3146,6 +3161,39 @@ purchases. Answers `501 requires_postgres_backend` on DuckDB.
 
 - /api/v1/wallet/purchases
 - /api/v1/wallet/status
+
+### `/api/v1/wallet/services` - x402 service discovery
+
+`GET /services?query=&max_price_usd=&limit=` searches the instance's copy of
+the public x402 Bazaar discovery catalog for services the Agent Wallet can pay:
+an `exact` accept on the active wallet's network (or `wallet.network` when no
+wallet exists yet) in its USDC, priced at or below `max_price_usd`, with every
+word of `query` (at most 10 words) in the description or URL
+(case-insensitive). Returns `{network, services: [{resource, description,
+method, price_usd, pay_to, network, scheme}], catalog_synced_at}`, cheapest
+first and, at equal price, most recently updated first, at most `limit` (1-100,
+default 20). `catalog_synced_at` is the last complete refresh (ISO 8601 UTC, or
+`null`). Read-only: nothing is reserved, signed or paid, no outbound request is
+made, and the `wallet` switch does not gate it. Any signed-in caller may use it:
+a person, an agent run's in-sandbox `wallet_discover` tool, or an agent PAT
+(`agnes wallet discover`). A listing is not an endorsement; quote before
+buying. A malformed `max_price_usd` is `422 invalid_request`; a catalog copy
+that has never been filled is `503 discovery_unavailable` (`detail: "catalog
+not synced yet"`). Answers `501 requires_postgres_backend` on DuckDB.
+
+The copy is filled by the `wallet-catalog-sync` worker job (light lane), which
+the scheduler runs every hour on Postgres while the `wallet` switch is on. It
+pages through `wallet.discovery_url` (default
+`https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources`) 1000
+entries at a time (at most 200 pages, 20 s and 20 MB per page, 15 minutes per
+run, HTTPS only, no redirects) and keeps one row per service, method and network
+with its cheapest `exact` USDC price (on a tie, the most recently updated
+listing). Each run writes its own copy, which readers see only once the run has
+read the whole catalog: publishing it replaces the previous copy in one step. A
+failed or partial run discards what it wrote, keeps the previous copy and
+records the error.
+
+- /api/v1/wallet/services
 
 ### `/api/admin/support-secrets` - support mirror secret management
 

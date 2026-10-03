@@ -323,6 +323,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/v1/wallet/merchants/{merchant_id}": "wallet.merchant.update",
     "POST /api/v1/wallet/freeze": "wallet.freeze",
     "POST /api/v1/wallet/unfreeze": "wallet.unfreeze",
+    "POST /api/v1/wallet/resume-scan": "wallet.scan.resume",
     # -- app.api.admin_jira_secrets --------------------------------------------
     "DELETE /api/admin/jira-secrets/{name}": "jira.secret.clear",
     "PUT /api/admin/jira-secrets/{name}": "jira.secret.set",
@@ -1246,6 +1247,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/wallet/allowances": "wallet.allowance.read",
     "GET /api/v1/wallet/mandates": "wallet.mandate.read",
     "GET /api/v1/wallet/status": "wallet.status.read",
+    "GET /api/v1/wallet/services": "wallet.discover.read",
     "GET /api/v1/wallet/overview": "wallet.overview.read",
     "GET /api/v1/wallet/finance/purchases": "wallet.purchases.read",
     "GET /api/v1/wallet/merchants": "wallet.merchant.read",
@@ -2423,6 +2425,7 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-usage-telemetry-flush": "job.run",
     "artifacts-usage-daily": "job.run",
     "wallet-reconcile": "job.run",
+    "wallet-catalog-sync": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,

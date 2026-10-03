@@ -315,6 +315,7 @@ _DEFAULT_JIRA_REFRESH_LEASE_S = 300
 # follow-up.
 _DEFAULT_JIRA_ORG_REFRESH_LEASE_S = 1800
 _DEFAULT_LIGHT_LEASE_S = 300
+_WALLET_CATALOG_SYNC_LEASE_S = 1200
 # merge_adjacent_files/expire_snapshots/cleanup_old_files/VACUUM can each
 # take a while over a large lake — same shape of issue
 # _DEFAULT_HEARTBEAT_PROTECTED_LEASE_S above exists to fix; left as-is here,
@@ -2197,6 +2198,12 @@ def _run_wallet_reconcile(payload: dict) -> dict:
     return run_wallet_reconcile(payload)
 
 
+def _run_wallet_catalog_sync(payload: dict) -> dict:
+    from app.worker.kinds_wallet_catalog_sync import run_wallet_catalog_sync
+
+    return run_wallet_catalog_sync(payload)
+
+
 def _run_artifacts_usage_telemetry_flush(payload: dict) -> dict:
     """``artifacts-usage-telemetry-flush`` — see ``src.artifacts.usage_telemetry.flush``."""
     from src.artifacts.usage_telemetry import flush
@@ -2537,6 +2544,15 @@ def register_all_kinds() -> None:
             handler=_run_wallet_reconcile,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="wallet-catalog-sync",
+            handler=_run_wallet_catalog_sync,
+            lane=LIGHT_LANE,
+            lease_seconds=_WALLET_CATALOG_SYNC_LEASE_S,
             retry_in_seconds=None,
         )
     )

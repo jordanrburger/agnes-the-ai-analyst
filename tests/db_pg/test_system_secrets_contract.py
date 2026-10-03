@@ -109,3 +109,34 @@ def test_malformed_key_fails_closed_both_backends(_env, monkeypatch):
     monkeypatch.setenv("AGNES_VAULT_KEY", "not-a-valid-fernet-key")
     assert repo.get("SLACK_SIGNING_SECRET") is None  # swallowed → fail closed
     assert repo.has("SLACK_SIGNING_SECRET") is True  # presence unaffected
+
+
+def test_upsert_on_a_caller_connection_both_backends(_env):
+    from src.repositories import system_secrets_repo
+
+    repo = system_secrets_repo()
+    if _env == "duckdb":
+        from src.db import get_system_db
+
+        repo.upsert("wallet/operating_key", "joined", conn=get_system_db())
+    else:
+        from src.db_pg import get_engine
+
+        with get_engine().begin() as conn:
+            repo.upsert("wallet/operating_key", "joined", conn=conn)
+    assert repo.get("wallet/operating_key") == "joined"
+
+
+def test_upsert_on_a_rolled_back_connection_writes_nothing(_env):
+    if _env != "pg":
+        pytest.skip("transaction-scoped write is a Postgres seam")
+    from src.db_pg import get_engine
+    from src.repositories import system_secrets_repo
+
+    repo = system_secrets_repo()
+    repo.upsert("wallet/operating_key", "old")
+    with get_engine().connect() as conn:
+        trans = conn.begin()
+        repo.upsert("wallet/operating_key", "new", conn=conn)
+        trans.rollback()
+    assert repo.get("wallet/operating_key") == "old"

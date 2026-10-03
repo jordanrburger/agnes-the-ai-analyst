@@ -239,4 +239,5 @@
 0183_artifact_search_reindex
 0184_chat_upload_storage
 0185_agent_wallet
-0186_ingest_runs_corpus_gin
+0186_x402_services
+0187_ingest_runs_corpus_gin

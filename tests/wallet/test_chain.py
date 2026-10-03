@@ -165,24 +165,38 @@ def test_transport_error_raises_chain_unavailable():
 
 
 class FakeVault:
-    def __init__(self, value):
-        self.value = value
+    def __init__(self, rows):
+        self.rows = rows
 
     def get(self, key):
-        assert key == "wallet/rpc_url"
-        return self.value
+        return self.rows.get(key)
 
 
 def test_chain_client_missing_rpc_url_is_not_configured(monkeypatch):
-    monkeypatch.setattr(chain_mod, "system_secrets_repo", lambda: FakeVault(None))
+    monkeypatch.setattr(chain_mod, "system_secrets_repo", lambda: FakeVault({}))
     with pytest.raises(WalletRefused) as exc:
-        chain_mod.chain_client()
+        chain_mod.chain_client("base-sepolia")
     assert exc.value.code == Refusal.wallet_not_configured
 
 
-def test_chain_client_reads_vault(monkeypatch):
-    monkeypatch.setattr(chain_mod, "system_secrets_repo", lambda: FakeVault("https://rpc.example"))
-    assert chain_mod.chain_client()._rpc_url == "https://rpc.example"
+def test_chain_client_reads_the_row_of_its_network(monkeypatch):
+    rows = {
+        "wallet/rpc_url/base": "https://mainnet.example",
+        "wallet/rpc_url/base-sepolia": "https://sepolia.example",
+    }
+    monkeypatch.setattr(chain_mod, "system_secrets_repo", lambda: FakeVault(rows))
+    assert chain_mod.chain_client("base")._rpc_url == "https://mainnet.example"
+    assert chain_mod.chain_client("base-sepolia")._rpc_url == "https://sepolia.example"
+
+
+def test_legacy_rpc_row_serves_only_base_sepolia(monkeypatch):
+    monkeypatch.setattr(
+        chain_mod, "system_secrets_repo", lambda: FakeVault({"wallet/rpc_url": "https://legacy.example"})
+    )
+    assert chain_mod.chain_client("base-sepolia")._rpc_url == "https://legacy.example"
+    with pytest.raises(WalletRefused) as exc:
+        chain_mod.chain_client("base")
+    assert exc.value.code == Refusal.wallet_not_configured
 
 
 def test_http_error_does_not_leak_rpc_url():

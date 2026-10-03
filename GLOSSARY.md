@@ -271,6 +271,14 @@ _Avoid_: Payment (alone), transaction (the on-chain record)
 An x402 service an agent paid, identified by origin, payee address and network.
 _Avoid_: Provider, vendor, seller
 
+**Service Discovery**:
+Searching the x402 Catalog for paid services the Agent Wallet can pay; a listing is not an endorsement.
+_Avoid_: Marketplace, store
+
+**x402 Catalog**:
+Agnes's hourly copy of the public x402 Bazaar listing that Service Discovery searches.
+_Avoid_: Registry, directory
+
 **Settlement**:
 The on-chain transfer that completes a Wallet Purchase, proven by its receipt.
 _Avoid_: Confirmation
