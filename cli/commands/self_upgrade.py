@@ -832,7 +832,7 @@ def _live_installed_version() -> str | None:
     return tokens[1]
 
 
-def _do_install_with_smoke_and_rollback(info: UpdateInfo, *, quiet: bool) -> int:
+def _do_install_with_smoke_and_rollback(info: UpdateInfo, *, quiet: bool, force: bool = False) -> int:
     from filelock import FileLock, Timeout
 
     from cli.profile import install_state_dir
@@ -848,7 +848,7 @@ def _do_install_with_smoke_and_rollback(info: UpdateInfo, *, quiet: bool) -> int
         if _deferred_update_pending():
             record_outcome(success=False, reason="a deferred agnes update is still finishing")
             return _INSTALL_FAIL
-        live = _live_installed_version()
+        live = None if force else _live_installed_version()
         if live and info.latest and not _version_lt(live, info.latest):
             record_outcome(success=True)
             if not quiet:
@@ -1156,7 +1156,7 @@ def self_upgrade(
             _try_refresh_hooks(quiet=quiet)
             raise typer.Exit(0)
 
-        rc = _do_install_with_smoke_and_rollback(info, quiet=quiet)
+        rc = _do_install_with_smoke_and_rollback(info, quiet=quiet, force=force)
         # NOTE: `_do_install_with_smoke_and_rollback` records the outcome itself
         # (with a specific failure reason) at each terminal branch, so we do NOT
         # re-record here — a reason-less record would clobber the detailed one.

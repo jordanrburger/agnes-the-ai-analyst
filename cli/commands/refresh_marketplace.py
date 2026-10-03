@@ -386,6 +386,19 @@ def refresh_marketplace(
 
     events: dict[str, list[str]] = {"installed": [], "updated": [], "enabled": [], "removed": []}
 
+    if target == "user":
+        from cli.commands.global_scope import _user_scope_plugin_owner
+        from cli.profile import active_profile
+
+        owner = _user_scope_plugin_owner()
+        if owner is not None and owner != active_profile():
+            typer.echo(
+                f"warn: user-scope plugins already come from profile '{owner}' — only one profile can own them; "
+                f"run agnes --profile {owner} global disable first.",
+                err=True,
+            )
+            raise typer.Exit(0)
+
     if not _git_fetch_and_reset(token):
         raise typer.Exit(1)
 

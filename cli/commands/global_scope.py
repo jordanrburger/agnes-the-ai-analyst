@@ -558,6 +558,15 @@ def run_convergence(
         if cid == "claude-code":
             _converge_claude_code(want_hook=want_hook, force=force, report=report)
             continue
+        if _profile() != "default":
+            report.append(
+                {
+                    "stage": f"{cid}/global",
+                    "status": "skipped",
+                    "detail": f"the {cid} global layer is shared by all profiles and follows only the default profile",
+                }
+            )
+            continue
         try:
             rep = client_registry.get(cid).converge_global(
                 want_hook=want_hook, cli_access=cli_access, mcp_required=mcp_required, force=force

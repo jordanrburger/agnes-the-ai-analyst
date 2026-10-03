@@ -444,3 +444,103 @@ def test_remove_refuses_when_a_registered_entry_cannot_be_verified(iso, monkeypa
     assert result.exit_code == 1
     assert "agnes-acme" in result.output
     assert iso["acme"].is_dir()
+
+
+def test_forced_self_upgrade_reinstalls_the_current_version(iso, monkeypatch):
+    from cli.commands import self_upgrade as su
+    from cli.update_check import UpdateInfo
+
+    calls = []
+    monkeypatch.setattr(su, "_install_with_smoke_and_rollback_locked", lambda info, quiet: calls.append(1) or 0)
+    monkeypatch.setattr(su, "_live_installed_version", lambda: "2.0.0")
+    info = UpdateInfo(installed="2.0.0", latest="2.0.0", download_url="http://x/w.whl")
+    assert su._do_install_with_smoke_and_rollback(info, quiet=True, force=True) == su._INSTALL_OK
+    assert calls == [1]
+    assert su._do_install_with_smoke_and_rollback(info, quiet=True) == su._INSTALL_OK
+    assert calls == [1]
+
+
+def test_init_pins_the_profile_it_started_with(iso, monkeypatch):
+    from cli.main import _root_pins_profile
+
+    monkeypatch.setenv("AGNES_PROFILE", "acme")
+    monkeypatch.setattr("sys.argv", ["agnes", "init"])
+    restore = _root_pins_profile()
+    try:
+        ws = iso["tmp"] / "fresh"
+        (ws / ".claude").mkdir(parents=True)
+        (ws / ".claude" / "init-complete").write_text("", encoding="utf-8")
+        monkeypatch.chdir(ws)
+        assert profile.active_profile() == "acme"
+    finally:
+        restore()
+    assert profile.explicit_profile() is None
+
+
+def test_named_profile_does_not_converge_the_shared_codex_layer(iso, monkeypatch):
+    import cli.commands.global_scope as gs
+
+    called = []
+    monkeypatch.setattr("cli.clients.get", lambda cid: called.append(cid))
+    report: list[dict] = []
+    with profile.activated("acme"):
+        gs.run_convergence(want_hook=True, force=False, report=report, clients=["codex"])
+    assert called == []
+    assert any(r["stage"] == "codex/global" and r["status"] == "skipped" for r in report)
+
+
+def test_direct_user_refresh_respects_the_plugin_owner(iso, monkeypatch):
+    import cli.commands.refresh_marketplace as rm
+
+    clone = iso["home"] / ".agnes" / "profiles" / "acme" / "marketplace"
+    (clone / ".git").mkdir(parents=True)
+    (iso["acme"] / "token.json").write_text(json.dumps({"access_token": "t", "email": "a@x", "server": ACME}))
+    monkeypatch.setattr("cli.commands.global_scope._user_scope_plugin_owner", lambda: "default")
+    monkeypatch.setattr(rm, "_git_fetch_and_reset", lambda token: pytest.fail("must not sync"))
+    with profile.activated("acme"):
+        result = CliRunner().invoke(rm.refresh_marketplace_app, ["--target", "user"])
+    assert result.exit_code == 0, result.output
+    assert "already come from profile 'default'" in result.output
+
+
+def test_remove_stops_on_malformed_user_settings(iso, monkeypatch):
+    from cli.main import app
+
+    monkeypatch.setattr("cli.lib.user_scope.remove_user_session_hook", lambda name=None: "skipped_malformed")
+    monkeypatch.setattr("cli.commands.profile._revoke_profile_token", lambda name: pytest.fail("must not revoke"))
+    result = CliRunner().invoke(app, ["profile", "remove", "acme", "--yes"])
+    assert result.exit_code == 1
+    assert iso["acme"].is_dir()
+
+
+def test_failed_survivor_reconvergence_keeps_the_profile(iso, monkeypatch):
+    from types import SimpleNamespace
+
+    from cli.main import app
+
+    for path, server in ((iso["cfg"], DEFAULT), (iso["acme"], ACME)):
+        (path / "config.yaml").write_text(
+            f"server: {server}\nglobal_scope: true\nclients:\n- codex\n", encoding="utf-8"
+        )
+
+    class _Codex:
+        def converge_global(self, **kwargs):
+            return SimpleNamespace(rows=[SimpleNamespace(capability="mcp", state="error", detail="boom")], errors=[])
+
+    monkeypatch.setattr("cli.clients.get", lambda cid: _Codex())
+    monkeypatch.setattr("cli.commands.profile._revoke_profile_token", lambda name: pytest.fail("must not revoke"))
+    result = CliRunner().invoke(app, ["profile", "remove", "acme", "--yes"])
+    assert result.exit_code == 1
+    assert iso["acme"].is_dir()
+
+
+def test_update_bootstrap_reports_withheld_plugin_sync(iso, monkeypatch):
+    from cli.commands import update
+
+    monkeypatch.setattr("cli.commands.refresh_marketplace.refresh_marketplace", lambda **k: None)
+    monkeypatch.setattr("cli.commands.refresh_marketplace._verify_profile_marketplace", lambda: "not listed")
+    report: list[dict] = []
+    with profile.activated("acme"):
+        update._step_marketplace(report=report, quiet=True)
+    assert report[-1]["status"] == "skipped"
+    assert "not listed" in report[-1]["detail"]

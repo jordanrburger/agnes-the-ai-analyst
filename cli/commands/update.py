@@ -625,8 +625,21 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
         except typer.Exit as exc:
             return int(getattr(exc, "exit_code", 0) or 0)
 
+    from cli.commands.refresh_marketplace import _verify_profile_marketplace
+
     if not (clone_dir() / ".git").is_dir():
         rc = _invoke(check=False, bootstrap=True)
+        unverified = _verify_profile_marketplace() if rc == 0 else None
+        if unverified is not None:
+            report.append(
+                {
+                    "stage": "marketplace",
+                    "status": "skipped",
+                    "detail": f"clone bootstrapped; plugin sync skipped: Claude Code did not register this profile's "
+                    f"marketplace ({unverified})",
+                }
+            )
+            return
         report.append(
             {
                 "stage": "marketplace",
@@ -635,8 +648,6 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
             }
         )
         return
-
-    from cli.commands.refresh_marketplace import _verify_profile_marketplace
 
     unverified = _verify_profile_marketplace()
     if unverified is not None:

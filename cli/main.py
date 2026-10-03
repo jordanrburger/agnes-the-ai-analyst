@@ -200,6 +200,18 @@ def _require_profile_exists() -> None:
         raise typer.Exit(2) from exc
 
 
+_PROFILE_PINNING_COMMANDS = frozenset({"init", "onboard"})
+
+
+def _root_pins_profile():
+    from cli.profile import active_profile, explicit_profile
+
+    if explicit_profile() is not None or _first_command() not in _PROFILE_PINNING_COMMANDS:
+        return lambda: None
+    set_explicit_profile(active_profile())
+    return lambda: set_explicit_profile(None)
+
+
 def _version_callback(value: bool) -> None:
     if value:
         typer.echo(f"agnes {_cli_version()}")
@@ -215,6 +227,7 @@ app = typer.Typer(
 
 @app.callback()
 def _root(
+    ctx: typer.Context,
     version: bool = typer.Option(
         None,
         "--version",
@@ -242,6 +255,7 @@ def _root(
     `AGNES_NO_UPDATE_CHECK=1`.
     """
     _require_profile_exists()
+    ctx.call_on_close(_root_pins_profile())
     _maybe_warn_outdated()
     _maybe_warn_token_expiry()
 

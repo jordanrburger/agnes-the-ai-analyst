@@ -211,8 +211,11 @@ def _remove_own_claude_entries(report: list[dict], name: str) -> list[str]:
                 report.append({"stage": "mcp", "status": "removed", "detail": f"user-scope entry {entry}"})
             else:
                 left_behind.append(f"mcp: {entry} could not be removed")
-    if remove_user_session_hook(name) == "removed":
+    hook = remove_user_session_hook(name)
+    if hook == "removed":
         report.append({"stage": "hook", "status": "removed", "detail": "user-level SessionStart"})
+    elif hook == "skipped_malformed":
+        left_behind.append("hook: user settings.json is unreadable, so this profile's hooks could not be checked")
     return left_behind
 
 
@@ -241,7 +244,8 @@ def _reconverge_shared_client(client_id: str, survivor: str, report: list[dict])
         }
     )
     report.extend(_row_to_dict(client_id, row) for row in result.rows)
-    return [f"{client_id}: {error}" for error in result.errors]
+    failed = [f"{client_id}: {row.capability} {row.detail}" for row in result.rows if row.state == "error"]
+    return [*failed, *(f"{client_id}: {error}" for error in result.errors)]
 
 
 def _profiles_sharing(client_id: str, name: str) -> list[str]:
@@ -276,7 +280,8 @@ def _remove_global_layer(report: list[dict], name: str) -> list[str]:
                     "detail": f"shared with profile {', '.join(sharing)}; left in place",
                 }
             )
-            left_behind.extend(_reconverge_shared_client(client_id, sharing[0], report))
+            if "default" in sharing:
+                left_behind.extend(_reconverge_shared_client(client_id, "default", report))
             continue
         try:
             result = client_registry.get(client_id).remove_global()
