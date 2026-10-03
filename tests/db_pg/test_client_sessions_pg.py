@@ -461,3 +461,50 @@ def test_captured_session_through_the_store_keeps_the_summary(repo):
         "tool_errors",
     ):
         assert a[key] == b[key], key
+
+
+@pytest.mark.parametrize("file_first", [False, True])
+def test_telemetry_and_file_of_one_session_keep_the_files_summary(repo, file_first):
+    from services.session_processors.usage_lib import compute_summary, iter_events
+    from src.session_telemetry.claude_code import events_from_logs, events_from_spans
+    from src.session_telemetry.legacy_turns import legacy_turns
+    from src.session_telemetry.otlp import decode_logs, decode_traces
+    from src.session_telemetry.transcript import events_from_transcript
+    from tests.session_telemetry_fixtures import batches, transcript_lines
+
+    lines = transcript_lines("claude_rich")
+    client, sid, file_events = events_from_transcript(lines)
+
+    def write_file():
+        repo.append(file_events, source="file", received_at=T0)
+
+    def write_telemetry():
+        for signal, body in batches("claude_rich"):
+            decoded = (
+                events_from_logs(decode_logs(body)) if signal == "logs" else events_from_spans(decode_traces(body))
+            )
+            if decoded:
+                repo.append(decoded, source="telemetry", received_at=T0)
+
+    for write in (write_file, write_telemetry) if file_first else (write_telemetry, write_file):
+        write()
+    row = repo.find(client, sid)
+    turns = legacy_turns(repo.events(row["id"]), client_session_id=sid, include_agents=False)
+    stored = compute_summary(turns, [e.__dict__ for e in iter_events(turns)])
+    expected = compute_summary(lines, [e.__dict__ for e in iter_events(lines)])
+    fields = (
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_creation_tokens",
+        "tool_calls",
+        "tool_errors",
+        "skill_invocations",
+        "subagent_dispatches",
+        "slash_commands",
+        "distinct_tools",
+        "primary_model",
+    )
+    assert {k: stored[k] for k in fields} == {k: expected[k] for k in fields}
+    assert expected["input_tokens"] + expected["output_tokens"] > 0 and expected["tool_calls"] > 0
+    assert row["has_file"] and row["has_telemetry"]
