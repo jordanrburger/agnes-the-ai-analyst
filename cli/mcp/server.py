@@ -113,8 +113,7 @@ def _post_query(sql: str, *, limit: int) -> dict:
 
 def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> dict:
     from src.duckdb_conn import _open_duckdb
-    from src.remote_engines import strip_one_trailing_semicolon
-    from src.sql_masking import terminate_subquery_body
+    from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
 
     db_path = workspace / "user" / "duckdb" / "analytics.duckdb"
     if not db_path.exists():

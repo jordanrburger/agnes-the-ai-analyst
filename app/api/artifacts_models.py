@@ -130,6 +130,7 @@ class ArtifactOut(ArtifactReaderUrls):
     next_version: int | None = None
     comments_open: bool | None = None
     comments_visible: bool | None = None
+    form_responses: bool | None = None
     reader_menu: bool | None = None
     reader_menu_hidden: list[str] | None = None
     design_system_ref: str | None = None
@@ -547,6 +548,7 @@ class ArtifactCommentThread(_Out):
     status_at: Stamp | None = None
     created_at: Stamp | None = None
     kind: str | None = None
+    origin: str | None = None
     replies: list[ArtifactCommentReply] | None = None
     mentions: list[ArtifactCommentMention] | None = None
     mine: bool | None = None
