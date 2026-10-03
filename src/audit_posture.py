@@ -2623,7 +2623,6 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "list_my_issues": "exempt:ui_support",
     "get_issue": "issue.read",
     "issue_comment": "issue.comment",
-    "remember": "agent.memory.write",
     "issue_queue_list": "issue.queue_read",
     "issue_reply": "issue.comment",
     "issue_resolve": "issue.resolved",
@@ -2717,6 +2716,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_watch_list": "exempt:self",
     "artifact_watch_remove": "artifact.watch.delete",
     "issue_unlink_external": "issue.external_unlinked",
+    "remember": "agent.memory.write",
 }
 
 # Slack (`/agnes`, `/agnes-new`, `/agnes-status`) and Telegram (`/start`,

@@ -751,7 +751,6 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "list_my_issues",
     "get_issue",
     "issue_comment",
-    "remember",
     "issue_queue_list",
     "issue_reply",
     "issue_resolve",
@@ -984,6 +983,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_watch_add",
     "artifact_watch_list",
     "artifact_watch_remove",
+    "remember",
 )
 
 
