@@ -565,6 +565,8 @@ def _spawn_windows_deferred_update(info: UpdateInfo, prior_meta: dict, *, quiet:
         shutil.copyfile(src, helper)
     except OSError:
         return False
+    from cli.profile import install_state_dir
+
     rollback = _cached_wheel_for(prior_meta)  # None on first-ever upgrade
     argv = [
         py,
@@ -574,6 +576,7 @@ def _spawn_windows_deferred_update(info: UpdateInfo, prior_meta: dict, *, quiet:
         info.latest,
         str(_config_dir()),
         str(rollback) if rollback else "",
+        str(install_state_dir()),
     ]
     creationflags = 0
     if sys.platform == "win32":

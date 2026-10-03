@@ -1390,7 +1390,10 @@ def test_spawn_windows_deferred_update_builds_detached_popen(monkeypatch, tmp_pa
     assert argv[0] == r"C:\base\python.exe"
     assert argv[2] == str(os.getpid())
     assert argv[4] == "0.72.2"  # expected version
-    assert argv[-1] == ""  # no rollback wheel (first upgrade)
+    assert argv[6] == ""  # no rollback wheel (first upgrade)
+    from cli.profile import install_state_dir
+
+    assert argv[7] == str(install_state_dir())
     assert captured["kw"]["creationflags"] & 0x00000008  # DETACHED_PROCESS
     # Staged under the real PEP 427 wheel filename (NOT a bare "<version>.whl",
     # which `uv tool install` rejects with "Must have a version" — that was the bug).
