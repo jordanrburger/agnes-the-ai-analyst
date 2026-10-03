@@ -1165,11 +1165,15 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 status_code=422,
                 detail=f"artifacts.limits.{extra[0]} cannot be changed here; only artifacts.limits.form_response_max_bytes is.",
             )
+        from src.artifacts.service import MAX_DOCUMENT_COMMENT_BYTES
+
         cap = limits.get("form_response_max_bytes")
-        if cap is not None and (isinstance(cap, bool) or not isinstance(cap, int) or not 1024 <= cap <= 1048576):
+        if cap is not None and (
+            isinstance(cap, bool) or not isinstance(cap, int) or not 1024 <= cap <= MAX_DOCUMENT_COMMENT_BYTES
+        ):
             raise HTTPException(
                 status_code=422,
-                detail="artifacts.limits.form_response_max_bytes must be an integer from 1024 to 1048576",
+                detail=f"artifacts.limits.form_response_max_bytes must be an integer from 1024 to {MAX_DOCUMENT_COMMENT_BYTES}",
             )
 
 
@@ -2945,7 +2949,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 32768,
                     "hint": (
                         "Largest answer, in bytes, a reader may send through an artifact's form "
-                        "(1024 to 1048576). Read per call, so a save applies to the next answer."
+                        "(1024 to 204800, the document-comment size cap). Read per call, so a save applies to the next answer."
                     ),
                 },
             },

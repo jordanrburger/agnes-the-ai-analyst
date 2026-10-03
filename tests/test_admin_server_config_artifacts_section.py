@@ -445,6 +445,7 @@ def test_a_saved_form_response_cap_is_used_by_the_next_call_without_a_restart(se
     [
         {"limits": {"max_html_bytes": 1}},
         {"limits": {"form_response_max_bytes": 10}},
+        {"limits": {"form_response_max_bytes": 204801}},
         {"limits": {"form_response_max_bytes": "4096"}},
         {"limits": {"form_response_max_bytes": True}},
         {"limits": None},
