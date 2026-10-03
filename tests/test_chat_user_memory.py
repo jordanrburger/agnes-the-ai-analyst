@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 import app.chat.user_memory as um
@@ -20,7 +22,12 @@ def test_available_needs_the_switch_postgres_and_agent_profiles(monkeypatch, swi
     from app import instance_config, switches
     from src import repositories
 
-    monkeypatch.setattr(switches, "switch_value", lambda name: switch if name == "chat_user_memory" else None)
+    def switch_value(name):
+        if name != "chat_user_memory":
+            raise KeyError(name)
+        return switch
+
+    monkeypatch.setattr(switches, "switch_value", switch_value)
     monkeypatch.setattr(repositories, "use_pg", lambda: postgres)
     monkeypatch.setattr(instance_config, "get_agent_profiles_enabled", lambda: profiles)
 
@@ -37,9 +44,6 @@ def test_a_switch_that_cannot_be_read_means_unavailable(monkeypatch):
     assert um.chat_user_memory_available() is False
 
 
-from types import SimpleNamespace
-
-
 @pytest.fixture
 def chat(monkeypatch):
     state = SimpleNamespace(
@@ -54,6 +58,7 @@ def chat(monkeypatch):
             "memory_write_mode": "propose",
         },
         written=[],
+        audited=[],
         may_chat=True,
     )
 
@@ -67,6 +72,7 @@ def chat(monkeypatch):
     monkeypatch.setattr(um, "_agent", lambda agent_id: state.agent if agent_id == "a1" else None)
     monkeypatch.setattr(um, "_may_chat", lambda user_id: state.may_chat)
     monkeypatch.setattr(um, "_write", write)
+    monkeypatch.setattr(um, "_audit_refusal", lambda code, claims: state.audited.append((code, claims)))
     return state
 
 
@@ -76,6 +82,7 @@ def test_remember_writes_into_the_calling_sessions_notebook(chat):
     written = chat.written[0]
     assert (written["user_id"], written["session_id"], written["agent"]["id"]) == ("u1", "s1", "a1")
     assert (written["origin"], written["reason"], written["replaces"]) == ("stated", None, None)
+    assert chat.audited == []
 
 
 def test_remember_passes_an_observed_note_and_its_replacement_through(chat):
@@ -107,7 +114,21 @@ def test_remember_refuses_and_writes_nothing(chat, mutate, code):
     mutate(chat)
     assert um.remember_from_chat("Bearer t", content="x") == {"ok": False, "code": code}
     assert chat.written == []
+    assert [audited_code for audited_code, _claims in chat.audited] == [code]
     assert um.caller_may_remember("Bearer t") is False
+    assert len(chat.audited) == 1
+
+
+def test_a_tool_refusal_audits_the_user_and_session_of_the_token(monkeypatch):
+    seen = []
+    monkeypatch.setattr(um, "log_safe", lambda **kw: seen.append(kw))
+    um._audit_refusal("not_your_notebook", {"sub": "u1", "chat_session_id": "s1"})
+    um._audit_refusal("not_a_chat_session", {})
+
+    assert seen[0]["user_id"] == "u1" and seen[0]["action"] == "agent.memory.write"
+    assert seen[0]["result"] == "denied:not_your_notebook"
+    assert seen[0]["params"] == {"agent_id": None, "session_id": "s1", "surface": "mcp"}
+    assert seen[1]["user_id"] == "" and seen[1]["params"]["session_id"] == ""
 
 
 def test_caller_may_remember_in_the_default_state(chat):

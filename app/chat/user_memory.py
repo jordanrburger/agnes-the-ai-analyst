@@ -11,6 +11,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from src.audit_helpers import log_safe
+
 logger = logging.getLogger(__name__)
 
 
@@ -99,34 +101,44 @@ def memory_on_for(session: Any, agent: dict[str, Any]) -> bool:
     return not getattr(session, "memory_off", False) and (agent.get("memory_write_mode") or "propose") != "off"
 
 
-def _resolve_caller(authorization: str) -> tuple[dict[str, Any] | None, str | None]:
-    """({"user_id", "session_id", "session", "agent"}, None) when this token may
-    propose a note right now, otherwise (None, refusal code)."""
+def _audit_refusal(code: str, claims: dict[str, Any]) -> None:
+    log_safe(
+        user_id=str(claims.get("sub") or ""),
+        action="agent.memory.write",
+        params={"agent_id": None, "session_id": str(claims.get("chat_session_id") or ""), "surface": "mcp"},
+        result=f"denied:{code}",
+        client_kind="agent",
+    )
+
+
+def _resolve_caller(authorization: str) -> tuple[dict[str, Any] | None, str | None, dict[str, Any]]:
+    """({"user_id", "session_id", "session", "agent"}, None, claims) when this
+    token may propose a note right now, otherwise (None, refusal code, claims)."""
     if not chat_user_memory_available():
-        return None, "memory_unavailable"
+        return None, "memory_unavailable", {}
     claims = _token_claims(authorization)
     session_id, subject = claims.get("chat_session_id"), claims.get("sub")
     if not session_id or not subject or claims.get("typ") not in (None, "session"):
-        return None, "not_a_chat_session"
+        return None, "not_a_chat_session", claims
     session = _session(str(session_id))
     if session is None or getattr(session, "is_co_session", False):
-        return None, "not_a_chat_session"
+        return None, "not_a_chat_session", claims
     agent_id = getattr(session, "agent_id", None)
     agent = _agent(agent_id) if agent_id else None
     if not session_agent_in_scope(session, agent, subject):
-        return None, "not_your_notebook"
+        return None, "not_your_notebook", claims
     if not _may_chat(str(subject)):
-        return None, "chat_not_granted"
+        return None, "chat_not_granted", claims
     if getattr(session, "memory_off", False):
-        return None, "memory_off_for_session"
-    return {"user_id": str(subject), "session_id": str(session_id), "session": session, "agent": agent}, None
+        return None, "memory_off_for_session", claims
+    return {"user_id": str(subject), "session_id": str(session_id), "session": session, "agent": agent}, None, claims
 
 
 def caller_may_remember(authorization: str) -> bool:
     """Whether `remember` should be listed to this caller: the call would get
     past every check before the write, and memory is on for the conversation."""
     try:
-        caller, _code = _resolve_caller(authorization)
+        caller, _code, _claims = _resolve_caller(authorization)
         return caller is not None and memory_on_for(caller["session"], caller["agent"])
     except Exception:
         logger.exception("chat user memory: could not decide whether to list the tool; hiding it")
@@ -151,8 +163,9 @@ def remember_from_chat(
     """
     from app.api.agent_memory import MemoryWriteRefused
 
-    caller, code = _resolve_caller(authorization)
+    caller, code, claims = _resolve_caller(authorization)
     if caller is None:
+        _audit_refusal(str(code), claims)
         return {"ok": False, "code": code}
     agent = caller["agent"]
     try:
