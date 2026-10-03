@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.artifacts import pages
 from app.artifacts.reader_auth import VIEWER_COOKIE
-from src.artifacts.secrets import mint_viewer_cookie
+from src.artifacts.secrets import hash_secret, mint_viewer_cookie
 from tests.artifacts import reader_fixtures as _fx
 
 COOKIE = "__Host-" + VIEWER_COOKIE
@@ -241,3 +241,19 @@ def test_respond_script_is_served_and_uses_only_the_shared_sanitizer():
     assert "marked.parse" not in source
     assert source.count("innerHTML") == 1
     assert "eval(" not in source and "document.write" not in source
+
+
+def test_respond_page_on_password_protected_artifact_challenges_a_locked_reader(reader, reader_state):
+    reader_state["artifact"].update(owner_user_id="owner-1", visibility="public", password_hash=hash_secret("partner-2027"), password_epoch=1)
+    response = _signed_in(reader).get(f"/p/{SHARE}/respond", headers={"Accept": "text/html"})
+    assert response.status_code == 401
+    assert f'action="/p/{SHARE}/unlock"' in response.text
+    assert 'id="rs-send"' not in response.text
+    assert _calls(reader_state) == []
+
+
+def test_post_responses_on_password_protected_artifact_challenges_a_locked_reader(reader, reader_state):
+    reader_state["artifact"].update(owner_user_id="owner-1", visibility="public", password_hash=hash_secret("partner-2027"), password_epoch=1)
+    response = _signed_in(reader).post(f"/p/{SHARE}/responses", json={"body": "Yes"}, headers=ORIGIN)
+    assert response.status_code == 401
+    assert _calls(reader_state) == []

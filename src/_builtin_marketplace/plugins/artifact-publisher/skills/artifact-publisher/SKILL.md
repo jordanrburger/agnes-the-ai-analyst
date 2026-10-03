@@ -291,6 +291,11 @@ never writes anything itself. Check `Agnes.formResponses()` first and handle
 the rejections `popup_blocked`, `too_large`, `not_enabled` and
 `invalid_body`.
 
+With form responses on, `window.Agnes` exists even in a document without live
+data: never test `window.Agnes` to detect live data, call `Agnes.data()` and
+treat a `no_data` rejection as none (or rely on your own knowledge), and use
+`Agnes.formResponses()` to know whether the form can send.
+
 ```html
 <form id="fb">
   <label>How was it? <textarea id="answer" rows="4"></textarea></label>

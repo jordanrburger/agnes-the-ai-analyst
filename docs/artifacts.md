@@ -1515,6 +1515,12 @@ handler after `DOMContentLoaded`: it opens the confirmation window with
 (missing or blank `body`). The document learns nothing else: it never
 sees whether the reader pressed Save.
 
+With the switch on, `window.Agnes` exists even in a document without live
+data, so a document must never test `window.Agnes` to detect live data: it
+calls `Agnes.data()` and treats a `no_data` rejection as "no live data" (or
+relies on its own knowledge), and it uses `Agnes.formResponses()` to know
+whether the form can send.
+
 **The confirmation window.** The answer travels in the URL *fragment* of
 `GET /p/{share_id}/respond`, which a browser never sends to a server, and
 `respond.js` (a static file, not author code) renders it as plain text in a
