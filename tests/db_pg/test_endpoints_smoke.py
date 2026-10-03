@@ -4687,6 +4687,7 @@ KNOWN_UNTESTED = {
     "GET /api/chat/sessions/{chat_id}/files/download",
     "GET /api/chat/sessions/{chat_id}/files/preview",
     "GET /api/chat/sessions/{chat_id}/files/raw",
+    "GET /api/chat/sessions/{chat_id}/files/thumb",
     "POST /api/chat/sessions/{chat_id}/files/save-artefact",
     # Chat deck preview (2026-09-25 design) — the same owner-scoped read over
     # the caller's own session dir, one call further: `.../files/deck` renders

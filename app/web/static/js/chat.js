@@ -15634,6 +15634,169 @@ if (_recoveredDraftAttachments.length) {
     markPreviewingChip();
   });
 
+  const GALLERY_IMAGE_EXT = /\.(png|jpe?g|webp|gif)$/i;
+  const GALLERY_MAX_TILES = 12;
+  const GALLERY_MAX_LOADS = 4;
+
+  function isGalleryImage(f) {
+    return isDeliverable(f) && GALLERY_IMAGE_EXT.test(f.name || f.path || "");
+  }
+
+  function galleryThumbUrl(chatId, path) {
+    return (
+      "/api/chat/sessions/" + encodeURIComponent(chatId) +
+      "/files/thumb?path=" + encodeURIComponent(path)
+    );
+  }
+
+  function createLoadQueue(limit) {
+    let active = 0;
+    const waiting = [];
+    function pump() {
+      while (active < limit && waiting.length) {
+        active += 1;
+        const start = waiting.shift();
+        let released = false;
+        start(() => {
+          if (released) return;
+          released = true;
+          active -= 1;
+          pump();
+        });
+      }
+    }
+    return {
+      enqueue(start) {
+        waiting.push(start);
+        pump();
+      },
+    };
+  }
+
+  const _galleryQueue = createLoadQueue(GALLERY_MAX_LOADS);
+  const _galleryOverflow = new WeakMap();
+  const _galleryObserver =
+    typeof IntersectionObserver === "function"
+      ? new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            _galleryObserver.unobserve(entry.target);
+            if (entry.target._loadThumb) entry.target._loadThumb();
+          }
+        }, { rootMargin: "200px" })
+      : null;
+
+  function buildGalleryTile(chatId, f) {
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = "cloud-chat-gallery-tile is-loading";
+    tile.dataset.path = f.path;
+    tile.setAttribute("aria-label", f.name);
+
+    const img = document.createElement("img");
+    img.className = "cloud-chat-gallery-img";
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.alt = f.name;
+
+    const note = document.createElement("span");
+    note.className = "cloud-chat-gallery-note";
+
+    let state = "loading";
+
+    function setState(next, text) {
+      state = next;
+      tile.classList.remove("is-loading", "is-failed", "is-animated");
+      if (next !== "ok") tile.classList.add("is-" + next);
+      note.textContent = text || "";
+    }
+
+    function probeFailure() {
+      return fetch(galleryThumbUrl(chatId, f.path), { credentials: "same-origin" })
+        .then((r) => (r.ok ? null : r.json().catch(() => ({})).then((b) => ({ status: r.status, detail: b.detail }))))
+        .catch(() => ({ status: 0 }));
+    }
+
+    function load() {
+      setState("loading", "");
+      _galleryQueue.enqueue((done) => {
+        img.onload = () => {
+          setState("ok", "");
+          done();
+        };
+        img.onerror = () => {
+          img.removeAttribute("src");
+          probeFailure().then((failure) => {
+            if (failure && failure.status === 415 && failure.detail === "animated") {
+              setState("animated", "Animated \u2014 open");
+            } else {
+              setState("failed", "Preview unavailable \u2014 retry");
+            }
+          });
+          done();
+        };
+        img.src = galleryThumbUrl(chatId, f.path);
+      });
+    }
+
+    tile.addEventListener("click", () => {
+      if (state === "failed") load();
+      else if (state !== "loading") openPreview(chatId, f);
+    });
+
+    tile._loadThumb = load;
+    tile.appendChild(img);
+    tile.appendChild(note);
+    if (_galleryObserver) _galleryObserver.observe(tile);
+    else load();
+    return tile;
+  }
+
+  function placeGalleryTile(gallery, tile) {
+    const more = gallery.querySelector(":scope > .cloud-chat-gallery-more");
+    if (more) gallery.insertBefore(tile, more);
+    else gallery.appendChild(tile);
+  }
+
+  function refreshGalleryMore(gallery, chatId) {
+    const existing = gallery.querySelector(":scope > .cloud-chat-gallery-more");
+    if (existing) existing.remove();
+    const rest = _galleryOverflow.get(gallery) || [];
+    if (!rest.length) return;
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "cloud-chat-gallery-more";
+    more.textContent = "+" + rest.length + " more";
+    more.addEventListener("click", () => {
+      const pending = _galleryOverflow.get(gallery) || [];
+      _galleryOverflow.set(gallery, []);
+      more.remove();
+      for (const f of pending) placeGalleryTile(gallery, buildGalleryTile(chatId, f));
+    });
+    gallery.appendChild(more);
+  }
+
+  function attachGallery(bubble, chipsRow, chatId, files) {
+    const images = files.filter(isGalleryImage);
+    if (!images.length) return;
+    let gallery = bubble.querySelector(":scope > .cloud-chat-gallery");
+    if (!gallery) {
+      gallery = document.createElement("div");
+      gallery.className = "cloud-chat-gallery";
+      bubble.insertBefore(gallery, chipsRow);
+      _galleryOverflow.set(gallery, []);
+    }
+    const overflow = _galleryOverflow.get(gallery);
+    for (const f of images) {
+      if (gallery.querySelector(`[data-path="${CSS.escape(f.path)}"]`)) continue;
+      if (overflow.some((o) => o.path === f.path)) continue;
+      const shown = gallery.querySelectorAll(":scope > .cloud-chat-gallery-tile").length;
+      if (shown < GALLERY_MAX_TILES && !overflow.length) placeGalleryTile(gallery, buildGalleryTile(chatId, f));
+      else overflow.push(f);
+    }
+    refreshGalleryMore(gallery, chatId);
+  }
+
   function attachFileChips(bubble, chatId, files) {
     if (!bubble || !files.length) return;
 
@@ -15652,6 +15815,7 @@ if (_recoveredDraftAttachments.length) {
       if (row.querySelector(`[data-path="${CSS.escape(f.path)}"]`)) continue;
       row.appendChild(buildFileChip(chatId, f));
     }
+    attachGallery(bubble, row, chatId, files);
     markPreviewingChip();
   }
 

@@ -4544,6 +4544,11 @@ field ever being non-empty.
 - /api/chat/sessions/{chat_id}/files/preview
 - /api/chat/sessions/{chat_id}/files/publish
 - /api/chat/sessions/{chat_id}/files/raw
+- /api/chat/sessions/{chat_id}/files/thumb — `GET`. A downscaled WebP still
+  (at most 480 px a side) of one PNG/JPEG/WebP/GIF session file, for the chat
+  image gallery. `415` for another extension or an animated source (`detail`
+  `animated`), `413` over the byte or pixel ceiling, `422` when the image
+  cannot be decoded, `503` when the thumbnail queue is full.
 - /api/chat/sessions/{chat_id}/files/save-artefact
 - /api/chat/sessions/{chat_id}/messages — `GET`. Passing `limit` or
   `cursor` opts into the paged envelope `{messages, next_cursor}`, whose
