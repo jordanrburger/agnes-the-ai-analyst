@@ -2332,7 +2332,8 @@ def test_default_profile_makes_no_read_back(with_clone, with_token, claude_in_pa
     monkeypatch.chdir(workspace)
     result = runner.invoke(refresh_marketplace_app, [])
     assert result.exit_code == 0, result.output
-    assert not [c for c in recorder.calls if c.cmd[:4] == ["claude", "plugin", "marketplace", "list"]]
+    assert not [c for c in recorder.calls if c.cmd[:4] == ["claude", "plugin", "marketplace", "add"]]
+    assert [c for c in recorder.calls if c.cmd[:3] == ["claude", "plugin", "list"]]
 
 
 def test_user_scope_reconcile_guarded_for_named_profile(acme_profile, claude_in_path, recorder):

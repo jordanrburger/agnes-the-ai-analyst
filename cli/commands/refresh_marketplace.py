@@ -694,11 +694,30 @@ def _claude_marketplace_is_registered() -> bool:
     return marketplace_name() in (_registered_marketplaces() or {})
 
 
+def _default_marketplace_hijacked() -> str | None:
+    from cli.profile import agnes_home
+
+    registered = _registered_marketplaces() or {}
+    path = registered.get(marketplace_name())
+    if not path:
+        return None
+    try:
+        resolved = Path(path).expanduser().resolve()
+        profiles_root = (agnes_home() / "profiles").resolve()
+    except OSError:
+        return None
+    if resolved.is_relative_to(profiles_root):
+        return f"listed at {path}, another profile's clone"
+    return None
+
+
 def _verify_profile_marketplace() -> str | None:
     from cli.profile import is_default
 
-    if is_default() or _claude_base_cmd() is None:
+    if _claude_base_cmd() is None:
         return None
+    if is_default():
+        return _default_marketplace_hijacked()
     registered = _registered_marketplaces()
     if registered is None:
         return "`claude plugin marketplace list` gave no usable answer"
@@ -746,10 +765,10 @@ def _ensure_marketplace_registered() -> bool:
     """
     if _claude_base_cmd() is None:
         return True
-    if _claude_marketplace_is_registered():
+    if _claude_marketplace_is_registered() and _verify_profile_marketplace() is None:
         return True
     typer.echo(
-        f"Claude Code does not have `{marketplace_name()}` registered; "
+        f"Claude Code does not have `{marketplace_name()}` registered for this clone; "
         f"running `claude plugin marketplace add {clone_dir()}`..."
     )
     return _register_clone_with_claude(clone_dir())
