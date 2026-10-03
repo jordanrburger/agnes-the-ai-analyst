@@ -116,6 +116,14 @@ it using [How it works](/how-it-works#cli).
   the server side. Tell an admin which table is affected and when you expected
   it to update.
 
+## The CLI says the server is upgrading
+
+{{ brand }} is restarting, usually for an upgrade, and is back within a minute
+or two. Commands that only read wait for it on their own. A command that
+submits or changes something stops instead and cannot tell whether it went
+through, so check before you run it again. Your AI tool's {{ brand }}
+connection does not wait: it reports the error, and the tool can retry.
+
 ## My AI tool can't connect
 
 See the troubleshooting section of

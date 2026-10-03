@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import io
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from cli import maintenance
 from cli.config import get_server_url, get_token
 from cli.error_render import render_error
 from cli.server_moved import is_redirect, redirect_body
@@ -33,6 +35,14 @@ class V2ClientError(Exception):
         return render_error(self.status_code, self.body)
 
 
+class V2MaintenanceError(V2ClientError):
+    def __init__(self, method: str | None, resp: httpx.Response):
+        super().__init__(status_code=resp.status_code, body=None, message=maintenance.friendly_message(method, resp))
+
+    def __str__(self) -> str:
+        return self.message
+
+
 def _headers() -> dict:
     token = get_token()
     return {"Authorization": f"Bearer {token}"} if token else {}
@@ -45,6 +55,13 @@ def _parse_error_body(r: httpx.Response) -> Any:
         except Exception:
             return r.text
     return r.text
+
+
+def _send(method: str, send: Callable[[float | None], httpx.Response]) -> httpx.Response:
+    r = maintenance.send_with_maintenance_wait(method, send)
+    if maintenance.is_maintenance_response(r):
+        raise V2MaintenanceError(method, r)
+    return r
 
 
 def _raise_for_status(r: httpx.Response) -> None:
@@ -86,14 +103,24 @@ def api_get_json(path: str, *, headers: dict | None = None, timeout: float = 30,
     second HTTP client just to get a different timeout.
     """
     url = f"{get_server_url().rstrip('/')}{path}"
-    r = httpx.get(url, headers={**_headers(), **(headers or {})}, params=params or None, timeout=timeout)
+    r = _send(
+        "GET",
+        lambda cap: httpx.get(
+            url,
+            headers={**_headers(), **(headers or {})},
+            params=params or None,
+            timeout=timeout if cap is None else min(timeout, cap),
+        ),
+    )
     _raise_for_status(r)
     return r.json()
 
 
 def api_post_json(path: str, payload: dict, *, headers: dict | None = None) -> dict:
     url = f"{get_server_url().rstrip('/')}{path}"
-    r = httpx.post(url, json=payload, headers={**_headers(), **(headers or {})}, timeout=120)
+    r = _send(
+        "POST", lambda _cap: httpx.post(url, json=payload, headers={**_headers(), **(headers or {})}, timeout=120)
+    )
     _raise_for_status(r)
     return r.json()
 
@@ -106,7 +133,7 @@ def api_delete(path: str, /, **params) -> dict:
     with this function's first argument.
     """
     url = f"{get_server_url().rstrip('/')}{path}"
-    r = httpx.delete(url, headers=_headers(), params=params or None, timeout=30)
+    r = _send("DELETE", lambda _cap: httpx.delete(url, headers=_headers(), params=params or None, timeout=30))
     _raise_for_status(r)
     if not r.content:
         return {}
@@ -117,7 +144,7 @@ def api_delete(path: str, /, **params) -> dict:
 
 def api_put_json(path: str, payload: dict) -> dict:
     url = f"{get_server_url().rstrip('/')}{path}"
-    r = httpx.put(url, json=payload, headers=_headers(), timeout=30)
+    r = _send("PUT", lambda _cap: httpx.put(url, json=payload, headers=_headers(), timeout=30))
     _raise_for_status(r)
     if not r.content:
         return {}
@@ -126,7 +153,7 @@ def api_put_json(path: str, payload: dict) -> dict:
 
 def api_patch_json(path: str, payload: dict) -> dict:
     url = f"{get_server_url().rstrip('/')}{path}"
-    r = httpx.patch(url, json=payload, headers=_headers(), timeout=30)
+    r = _send("PATCH", lambda _cap: httpx.patch(url, json=payload, headers=_headers(), timeout=30))
     _raise_for_status(r)
     if not r.content:
         return {}
@@ -146,12 +173,9 @@ def api_post_multipart(
     `data` is the form fields. Returns parsed JSON.
     """
     url = f"{get_server_url().rstrip('/')}{path}"
-    r = httpx.post(
-        url,
-        files=files or None,
-        data=data or None,
-        headers=_headers(),
-        timeout=600,
+    r = _send(
+        "POST",
+        lambda _cap: httpx.post(url, files=files or None, data=data or None, headers=_headers(), timeout=600),
     )
     _raise_for_status(r)
     return r.json()
@@ -164,12 +188,9 @@ def api_put_multipart(
     data: dict | None = None,
 ) -> dict:
     url = f"{get_server_url().rstrip('/')}{path}"
-    r = httpx.put(
-        url,
-        files=files or None,
-        data=data or None,
-        headers=_headers(),
-        timeout=600,
+    r = _send(
+        "PUT",
+        lambda _cap: httpx.put(url, files=files or None, data=data or None, headers=_headers(), timeout=600),
     )
     _raise_for_status(r)
     return r.json()
@@ -212,7 +233,10 @@ def api_get_stream(path: str, dest: io.IOBase | str, /, *, overwrite: bool = Tru
             # `V2ClientError` that reports an expired credential as an
             # unexplained download failure.
             body = b"".join(r.iter_bytes())
-            _raise_for_status(httpx.Response(r.status_code, content=body, headers=r.headers))
+            buffered = httpx.Response(r.status_code, content=body, headers=r.headers)
+            if maintenance.is_maintenance_response(buffered):
+                raise V2MaintenanceError("GET", buffered)
+            _raise_for_status(buffered)
         if not isinstance(dest, str):
             total = 0
             for chunk in r.iter_bytes():
@@ -271,7 +295,7 @@ def api_get_stream(path: str, dest: io.IOBase | str, /, *, overwrite: bool = Tru
 
 def _post_arrow(path: str, payload: dict) -> tuple[pa.Table, httpx.Headers]:
     url = f"{get_server_url().rstrip('/')}{path}"
-    r = httpx.post(url, json=payload, headers=_headers(), timeout=600)
+    r = _send("POST", lambda _cap: httpx.post(url, json=payload, headers=_headers(), timeout=600))
     _raise_for_status(r)
     import pyarrow as pa
 
