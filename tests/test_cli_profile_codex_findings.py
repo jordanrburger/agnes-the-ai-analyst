@@ -307,3 +307,33 @@ def test_remove_tears_down_only_the_profiles_enabled_clients(iso, monkeypatch):
     assert result.exit_code == 0, result.output
     assert removed == ["codex"]
     assert not iso["acme"].exists()
+
+
+def test_remove_keeps_codex_entries_another_profile_uses(iso, monkeypatch):
+    from types import SimpleNamespace
+
+    from cli.main import app
+
+    (iso["cfg"] / "config.yaml").write_text(
+        f"server: {DEFAULT}\nglobal_scope: true\nclients:\n- codex\n", encoding="utf-8"
+    )
+    (iso["acme"] / "config.yaml").write_text(
+        f"server: {ACME}\nglobal_scope: true\nclients:\n- codex\n", encoding="utf-8"
+    )
+    removed: list[str] = []
+
+    class _Codex:
+        def remove_global(self):
+            removed.append("codex")
+            return SimpleNamespace(rows=[], errors=[])
+
+    monkeypatch.setattr("cli.clients.get", lambda cid: _Codex())
+    monkeypatch.setattr("cli.commands.profile._revoke_profile_token", lambda name: True)
+    monkeypatch.setattr("cli.commands.profile._unregister_marketplace", lambda name: False)
+    result = CliRunner().invoke(app, ["profile", "remove", "acme", "--yes", "--json"])
+    assert result.exit_code == 0, result.output
+    assert removed == []
+    rows = json.loads(result.stdout)["global_layer"]
+    assert rows == [
+        {"stage": "codex/global", "status": "skipped", "detail": "shared with profile default; left in place"}
+    ]

@@ -178,7 +178,21 @@ def _revoke_profile_token(name: str) -> bool:
         os.environ.update(saved)
 
 
-def _remove_global_layer(report: list[dict]) -> list[str]:
+def _profiles_sharing(client_id: str, name: str) -> list[str]:
+    from cli import clients as client_registry
+    from cli.profile import activated
+
+    sharing = []
+    for other in list_profiles():
+        if other == name or not profile_config(other).get("global_scope"):
+            continue
+        with activated(other):
+            if client_id in client_registry.enabled_clients():
+                sharing.append(other)
+    return sharing
+
+
+def _remove_global_layer(report: list[dict], name: str) -> list[str]:
     from cli import clients as client_registry
     from cli.commands.global_scope import _remove_claude_code, _row_to_dict
 
@@ -186,6 +200,16 @@ def _remove_global_layer(report: list[dict]) -> list[str]:
     for client_id in client_registry.enabled_clients():
         if client_id == "claude-code":
             left_behind.extend(_remove_claude_code(report))
+            continue
+        sharing = _profiles_sharing(client_id, name)
+        if sharing:
+            report.append(
+                {
+                    "stage": f"{client_id}/global",
+                    "status": "skipped",
+                    "detail": f"shared with profile {', '.join(sharing)}; left in place",
+                }
+            )
             continue
         try:
             result = client_registry.get(client_id).remove_global()
@@ -267,7 +291,7 @@ def remove_command(
     global_layer: list[dict] = []
     with activated(name):
         if config.get("global_scope"):
-            left_behind = _remove_global_layer(global_layer)
+            left_behind = _remove_global_layer(global_layer, name)
             if left_behind:
                 typer.echo(
                     f"error: profile '{name}' kept — its global entries could not all be removed: "
