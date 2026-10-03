@@ -1,0 +1,489 @@
+"""The line under the answer: a `remember` tool call draws no card, the
+result becomes one quiet "Remember for next time" line the reader can save,
+edit, dismiss and undo.
+
+Node-executed against the real block in app/web/static/js/chat.js, with a
+hand-written DOM shim that THROWS on any `innerHTML` write, so a pass proves
+model text only ever reaches the page as text.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+CHAT_JS = Path("app/web/static/js/chat.js")
+CHAT_CSS = Path("app/web/static/css/chat.css")
+
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+
+
+def _block() -> str:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    start = js.index('const _USER_NOTE_TOOL = "remember";')
+    return js[start : js.index("\n// ---------- Copy transcript", start)]
+
+
+PRELUDE = r"""
+class El {
+  constructor(tag) {
+    this.tag = tag; this.children = []; this.parent = null; this.className = "";
+    this.dataset = {}; this.attrs = {}; this.listeners = {}; this._text = "";
+    this.hidden = false; this.disabled = false; this.value = ""; this.type = "";
+    const self = this;
+    this.classList = {
+      _t: () => self.className.split(/\s+/).filter(Boolean),
+      add(n) { const t = this._t(); if (!t.includes(n)) t.push(n); self.className = t.join(" "); },
+      remove(n) { self.className = this._t().filter((x) => x !== n).join(" "); },
+      contains(n) { return this._t().includes(n); },
+      toggle(n, force) { (force === undefined ? !this.contains(n) : force) ? this.add(n) : this.remove(n); },
+    };
+  }
+  set innerHTML(_v) { throw new Error("innerHTML is forbidden"); }
+  get innerHTML() { return ""; }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
+  set textContent(v) { this._text = String(v); this.children = []; }
+  get nextSibling() {
+    if (!this.parent) return null;
+    const i = this.parent.children.indexOf(this);
+    return this.parent.children[i + 1] || null;
+  }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  appendChild(n) { if (n.parent) n.remove(); n.parent = this; this.children.push(n); return n; }
+  insertBefore(n, ref) {
+    if (!ref) return this.appendChild(n);
+    if (n.parent) n.remove();
+    n.parent = this;
+    this.children.splice(this.children.indexOf(ref), 0, n);
+    return n;
+  }
+  replaceChildren(...nodes) {
+    this.children.forEach((c) => { c.parent = null; });
+    this.children = [];
+    nodes.forEach((n) => this.appendChild(n));
+  }
+  remove() {
+    if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this);
+    this.parent = null;
+  }
+  addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+  click() { if (this.disabled) return; (this.listeners.click || []).forEach((fn) => fn({})); }
+  focus() { globalThis.activeEl = this; }
+  matches(sel) {
+    let m;
+    if ((m = /^\.([\w-]+)$/.exec(sel))) return this.classList.contains(m[1]);
+    if ((m = /^\[data-([\w-]+)="(.*)"\]$/.exec(sel))) {
+      const key = m[1].replace(/-(\w)/g, (_, c) => c.toUpperCase());
+      return this.dataset[key] === m[2].replace(/\\(.)/g, "$1");
+    }
+    return this.tag === sel;
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  querySelectorAll(sel) {
+    const direct = sel.startsWith(":scope > ");
+    const s = direct ? sel.slice(9) : sel;
+    const out = [];
+    const walk = (node, depth) => {
+      for (const c of node.children) {
+        if (c.matches(s)) out.push(c);
+        if (!direct) walk(c, depth + 1);
+      }
+    };
+    walk(this, 0);
+    return out;
+  }
+}
+const messages = new El("div");
+const hintEl = null;
+const document = {
+  body: { dataset: { userMemoryNotes: "2" } },
+  createElement: (t) => new El(t),
+  getElementById: (id) => (id === "chat-messages" ? messages : id === "chat-memory-hint" ? hintEl : null),
+};
+let now = 0; let seq = 0; let timers = [];
+const setTimeout = (fn, ms) => { const id = ++seq; timers.push({ id, at: now + ms, fn }); return id; };
+const clearTimeout = (id) => { timers = timers.filter((t) => t.id !== id); };
+const advance = (ms) => {
+  now += ms;
+  for (const t of timers.filter((x) => x.at <= now)) { clearTimeout(t.id); t.fn(); }
+};
+const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+let calls = [];
+let respond = () => null;
+const api = (path, init = {}) => {
+  calls.push({ path, method: init.method || "GET", body: init.body ? JSON.parse(init.body) : null });
+  try { return Promise.resolve(respond(path, init)); } catch (e) { return Promise.reject(e); }
+};
+let beacons = [];
+const fetch = (url, init) => { beacons.push({ url, init }); return Promise.resolve({}); };
+const iconEl = (name, cls) => { const e = new El("svg"); e.className = cls; e.iconName = name; return e; };
+const _attrValue = (v) => String(v).replace(/["\\]/g, "\\$&");
+const _plainToolName = (tool) => { const m = /^mcp__.+?__(.+)$/.exec(tool || ""); return m ? m[1] : tool || ""; };
+const _asToolResultObject = (r) => { try { return typeof r === "string" ? JSON.parse(r) : r; } catch (_e) { return r; } };
+let placed = [];
+const _placeInTail = (bubble, node, selector) => { placed.push(selector); bubble.appendChild(node); };
+let cleared = 0; let sealed = 0;
+const clearThinkingPlaceholder = () => { cleared++; };
+const _sealStreamingSegment = () => { sealed++; };
+let lastAssistantArticle = null;
+const newArticle = () => {
+  const article = new El("article");
+  const bubble = new El("div"); bubble.className = "msg-bubble";
+  article.appendChild(bubble); messages.appendChild(article);
+  lastAssistantArticle = article;
+  return article;
+};
+"""
+
+BLOCK_TAIL = r"""
+const lines = () => messages.querySelectorAll(".cloud-chat-note");
+const q = (el, cls) => { const n = el.querySelector("." + cls); return n ? n.textContent : null; };
+const snap = (el) => {
+  const input = el.querySelector(".cloud-chat-note-input");
+  const err = el.querySelector(".cloud-chat-note-error");
+  return {
+    state: el.dataset.state,
+    collapsed: el.classList.contains("is-collapsed"),
+    heading: q(el, "cloud-chat-note-hd"),
+    text: input ? input.value : q(el, "cloud-chat-note-text"),
+    old: q(el, "cloud-chat-note-old"),
+    reason: q(el, "cloud-chat-note-reason"),
+    outcome: q(el, "cloud-chat-note-outcome"),
+    buttons: el.querySelectorAll("button").map((b) => b.textContent),
+    error: err && !err.hidden ? err.textContent : "",
+    tags: [...new Set(el.querySelectorAll("*").map((n) => n.tag))].sort(),
+  };
+};
+const press = (el, label) => {
+  const b = el.querySelectorAll("button").find((x) => x.textContent === label);
+  if (!b) throw new Error("no button " + label);
+  b.click();
+};
+const NOTE = { content: "Prefers short answers", origin: "stated" };
+const deliver = (id, args, result) => {
+  _userNoteToolCall({ tool: "mcp__host__remember", tool_use_id: id, args });
+  return _userNoteToolResult({ tool: id, tool_use_id: id, result: JSON.stringify(result) });
+};
+const ok = (extra = {}) => ({ ok: true, id: "n1", agent_id: "a1", status: "pending", ...extra });
+const fail = (status) => { const e = new Error("x"); e.status = status; return e; };
+const out = {};
+"""
+
+
+def _run(scenario: str) -> dict:
+    script = PRELUDE + _block() + BLOCK_TAIL + "\n(async () => {\n" + scenario + "\nconsole.log(JSON.stringify(out));\n})();"
+    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+def test_pending_result_draws_a_proposal():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+out.snap = snap(lines()[0]); out.n = lines().length;
+out.placed = placed; out.cleared = cleared; out.sealed = sealed;
+"""
+    )
+    assert out["n"] == 1
+    assert out["snap"]["state"] == "proposal"
+    assert out["snap"]["heading"] == "Remember for next time"
+    assert out["snap"]["text"] == "Prefers short answers"
+    assert out["snap"]["buttons"] == ["Save", "Edit", "Dismiss"]
+    assert out["snap"]["old"] is None and out["snap"]["reason"] is None
+    assert out["placed"] == [".cloud-chat-notes"]
+    assert out["cleared"] == 1 and out["sealed"] == 1
+
+
+def test_replacing_result_shows_the_old_text_once_the_index_resolves():
+    out = _run(
+        """
+respond = () => ({ data: [{ id: "old1", content: "Old text" }] });
+newArticle(); deliver("c1", NOTE, ok({ replaces: "old1" })); _renderTurnUserNotes();
+const el = lines()[0];
+out.before = snap(el);
+await flush();
+out.after = snap(el);
+out.calls = calls;
+"""
+    )
+    assert out["before"]["heading"] == "Update what I remember"
+    assert out["before"]["buttons"] == ["Replace", "Edit", "Dismiss"]
+    assert out["before"]["old"] is None
+    assert out["after"]["old"] == "Old text"
+    assert out["calls"][0]["path"] == "/api/v1/agents/a1/memories"
+
+
+def test_observed_proposal_shows_its_reason():
+    out = _run(
+        """
+newArticle();
+deliver("c1", { content: "Works in EMEA", origin: "observed", reason: "Mentioned it twice" }, ok());
+_renderTurnUserNotes();
+out.snap = snap(lines()[0]);
+"""
+    )
+    assert out["snap"]["reason"] == "Mentioned it twice"
+
+
+def test_model_text_is_never_parsed():
+    payload = "<img src=x onerror=alert(1)> **b**"
+    out = _run(
+        f"""
+newArticle();
+deliver("c1", {{ content: {json.dumps(payload)}, origin: "observed", reason: {json.dumps(payload)} }}, ok());
+_renderTurnUserNotes();
+out.snap = snap(lines()[0]);
+"""
+    )
+    assert out["snap"]["text"] == payload
+    assert out["snap"]["reason"] == payload
+    assert set(out["snap"]["tags"]) <= {"svg", "div", "p", "button"}
+
+
+def test_save_then_undo():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Save"); await flush();
+out.saved = snap(el);
+press(el, "Undo"); await flush();
+out.undone = snap(el);
+out.calls = calls;
+"""
+    )
+    assert out["saved"]["state"] == "saved"
+    assert out["saved"]["collapsed"] is True
+    assert out["saved"]["outcome"] == "Saved. Applies from your next conversation."
+    assert out["saved"]["buttons"] == ["Undo"]
+    assert out["undone"]["state"] == "proposal"
+    assert [(c["method"], c["body"]) for c in out["calls"]] == [
+        ("PATCH", {"action": "approve"}),
+        ("PATCH", {"action": "revert"}),
+    ]
+    assert out["calls"][0]["path"] == "/api/v1/agents/a1/memories/n1"
+
+
+def test_save_failures():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+respond = () => { throw fail(500); };
+press(el, "Save"); await flush();
+out.failed = snap(el);
+press(el, "Edit");
+out.cleared = snap(el).error;
+press(el, "Cancel");
+respond = () => { throw fail(404); };
+press(el, "Save"); await flush();
+out.gone = snap(el);
+"""
+    )
+    assert out["failed"]["state"] == "proposal"
+    assert out["failed"]["error"] == "Couldn't save this note. Try again."
+    assert out["cleared"] == ""
+    assert out["gone"]["state"] == "gone"
+    assert out["gone"]["outcome"] == "This note is no longer waiting."
+    assert out["gone"]["buttons"] == []
+
+
+def test_edit_flow():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Edit");
+out.editing = snap(el);
+out.focused = globalThis.activeEl && globalThis.activeEl.className;
+el.querySelector(".cloud-chat-note-input").value = "   ";
+press(el, "Save"); await flush();
+out.blank = snap(el); out.blankCalls = calls.length;
+el.querySelector(".cloud-chat-note-input").value = "New text";
+press(el, "Save"); await flush();
+out.saved = snap(el);
+out.body = calls[0].body;
+press(el, "Undo"); await flush();
+out.undone = snap(el);
+"""
+    )
+    assert out["editing"]["state"] == "editing"
+    assert out["editing"]["text"] == "Prefers short answers"
+    assert out["editing"]["buttons"] == ["Save", "Cancel"]
+    assert out["focused"] == "cloud-chat-note-input"
+    assert out["blank"]["error"] == "A note can't be empty."
+    assert out["blankCalls"] == 0
+    assert out["body"] == {"action": "approve", "content": "New text"}
+    assert out["saved"]["state"] == "saved"
+    assert out["undone"]["state"] == "proposal"
+    assert out["undone"]["text"] == "New text"
+
+
+def test_dismiss_defers_the_delete():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Dismiss");
+out.dismissed = snap(el); out.early = calls.length;
+advance(7999); await flush(); out.almost = calls.length;
+advance(1); await flush();
+out.sent = snap(el); out.calls = calls;
+newArticle(); deliver("c2", NOTE, ok({ id: "n2" })); _renderTurnUserNotes();
+const el2 = lines()[1];
+calls = [];
+press(el2, "Dismiss"); press(el2, "Undo"); advance(60000); await flush();
+out.undone = snap(el2); out.undoneCalls = calls.length;
+"""
+    )
+    assert out["dismissed"]["state"] == "dismissed"
+    assert out["dismissed"]["outcome"] == "Dismissed."
+    assert out["dismissed"]["buttons"] == ["Undo"]
+    assert out["early"] == 0 and out["almost"] == 0
+    assert [c["method"] for c in out["calls"]] == ["DELETE"]
+    assert out["sent"]["buttons"] == []
+    assert out["undone"]["state"] == "proposal"
+    assert out["undoneCalls"] == 0
+
+
+def test_submit_flushes_a_pending_delete():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+press(lines()[0], "Dismiss");
+_flushUserNoteDismissals(); await flush();
+out.calls = calls;
+advance(60000); await flush();
+out.after = calls.length;
+"""
+    )
+    assert [c["method"] for c in out["calls"]] == ["DELETE"]
+    assert out["after"] == 1
+
+
+def test_failed_delete_returns_to_proposal():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+respond = () => { throw fail(500); };
+press(el, "Dismiss"); advance(8000); await flush();
+out.snap = snap(el);
+"""
+    )
+    assert out["snap"]["state"] == "proposal"
+    assert out["snap"]["error"] == "Couldn't dismiss this note. Try again."
+
+
+def test_remembered_note_can_be_removed():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok({ status: "active" })); _renderTurnUserNotes();
+const el = lines()[0];
+out.shown = snap(el);
+press(el, "Remove"); await flush();
+out.removed = snap(el); out.calls = calls;
+"""
+    )
+    assert out["shown"]["state"] == "remembered"
+    assert out["shown"]["heading"] == "Remembered"
+    assert out["shown"]["buttons"] == ["Remove"]
+    assert out["removed"]["state"] == "removed"
+    assert out["removed"]["outcome"] == "Removed."
+    assert out["calls"][0]["body"] == {"action": "archive"}
+
+
+def test_the_same_note_twice_draws_one_line():
+    out = _run(
+        """
+newArticle();
+deliver("c1", NOTE, ok()); deliver("c2", NOTE, ok()); _renderTurnUserNotes();
+newArticle();
+deliver("c3", NOTE, ok()); _renderTurnUserNotes();
+out.n = lines().length;
+"""
+    )
+    assert out["n"] == 1
+
+
+def test_refusal_draws_nothing_and_unknown_results_are_left_alone():
+    out = _run(
+        """
+newArticle();
+out.refused = deliver("c1", NOTE, { ok: false, error: "disabled" });
+_renderTurnUserNotes();
+out.n = lines().length;
+out.unknown = _userNoteToolResult({ tool: "zz", tool_use_id: "zz", result: "{}" });
+out.other = _userNoteToolCall({ tool: "mcp__other__remember", tool_use_id: "q" });
+"""
+    )
+    assert out["refused"] is True
+    assert out["n"] == 0
+    assert out["unknown"] is False
+    assert out["other"] is False
+
+
+def test_tool_name_recognition():
+    out = _run(
+        """
+out.r = ["remember", "mcp__host__remember", "mcp__agnes__remember",
+         "mcp__other__remember", "rememberx", "source.remember"].map(_isUserNoteTool);
+"""
+    )
+    assert out["r"] == [True, True, True, False, False, False]
+
+
+def test_count_follows_saves_and_undos():
+    out = _run(
+        """
+out.start = _userNoteCount;
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Save"); await flush(); out.saved = _userNoteCount;
+press(el, "Undo"); await flush(); out.undone = _userNoteCount;
+deliver("c2", NOTE, ok({ id: "n2", replaces: "old1" })); _renderTurnUserNotes();
+press(lines()[1], "Replace"); await flush(); out.replaced = _userNoteCount;
+"""
+    )
+    assert (out["start"], out["saved"], out["undone"], out["replaced"]) == (2, 3, 2, 2)
+
+
+class TestWiring:
+    def test_frames_route_through_the_block(self):
+        js = CHAT_JS.read_text(encoding="utf-8")
+        assert "if (_userNoteToolCall(frame)) break;" in js
+        assert "if (_userNoteToolResult(frame)) break;" in js
+        assert "finalizeAssistantMessage(frame);\n      _renderTurnUserNotes();" in js
+        assert js.count("_resetTurnUserNotes();") >= 2
+
+    def test_tail_order_places_notes_between_actions_and_suggestions(self):
+        js = CHAT_JS.read_text(encoding="utf-8")
+        order = js[js.index("const _BUBBLE_TAIL_ORDER") : js.index("function _placeInTail")]
+        assert order.index('".msg-actions"') < order.index('".cloud-chat-notes"') < order.index(
+            '".cloud-chat-next-actions"'
+        )
+
+    def test_conversation_changes_flush_pending_dismissals(self):
+        js = CHAT_JS.read_text(encoding="utf-8")
+        for header in ("async function submitUserMessage(", "async function newChat(", "async function openSession("):
+            start = js.index(header)
+            assert "_flushUserNoteDismissals();" in js[start : start + 2500]
+
+    def test_block_has_no_inner_html_and_no_comments(self):
+        block = _block()
+        assert "innerHTML" not in block
+        assert "//" not in block
+        assert "/*" not in block
+
+    def test_styles_use_design_tokens_only(self):
+        css = CHAT_CSS.read_text(encoding="utf-8")
+        start = css.index(".cloud-chat-notes {")
+        section = css[start : css.index("}", css.rindex(".cloud-chat-note-", start)) + 1]
+        assert "#" not in section.replace("#chat", "")
+        assert "var(--ds-primary-ink" in section

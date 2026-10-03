@@ -2751,6 +2751,86 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
    its own colour and would otherwise stay full-strength inside a greyed
    button. */
 .cloud-chat-next-action[disabled] .rdb-action-title { color: inherit; }
+.cloud-chat-notes {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--ds-border-light, var(--ds-border));
+}
+.cloud-chat-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-note + .cloud-chat-note { margin-top: var(--space-2); }
+.cloud-chat-note.is-busy { opacity: 0.6; }
+.cloud-chat-note-icon { flex: none; margin-top: 2px; }
+.cloud-chat-note-main { min-width: 0; flex: 1; }
+.cloud-chat-note-main p { margin: 0; }
+.cloud-chat-note-hd { font-weight: 500; color: var(--ds-text-secondary); }
+.cloud-chat-note-text { color: var(--ds-text-primary); overflow-wrap: anywhere; }
+.cloud-chat-note-old {
+  color: var(--ds-text-muted);
+  text-decoration: line-through;
+  overflow-wrap: anywhere;
+}
+.cloud-chat-note-reason { color: var(--ds-text-secondary); font-style: italic; }
+.cloud-chat-note-outcome { display: inline; }
+.cloud-chat-note.is-collapsed .cloud-chat-note-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.cloud-chat-note-input {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  color: var(--ds-text-primary);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-btn);
+  padding: var(--space-2);
+  resize: vertical;
+}
+.cloud-chat-note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-1);
+}
+.cloud-chat-note.is-collapsed .cloud-chat-note-actions { margin-top: 0; }
+.cloud-chat-note-save {
+  font: inherit;
+  cursor: pointer;
+  border: 0;
+  background: var(--ds-primary);
+  color: var(--ds-primary-ink);
+  border-radius: var(--ds-radius-btn);
+  padding: 2px var(--space-3);
+}
+.cloud-chat-note-link {
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--ds-text-secondary);
+  text-decoration: underline;
+}
+.cloud-chat-note-link:hover { color: var(--ds-text-primary); }
+.cloud-chat-note-save:focus-visible,
+.cloud-chat-note-link:focus-visible,
+.cloud-chat-note-input:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+.cloud-chat-note-save:disabled,
+.cloud-chat-note-link:disabled { cursor: progress; }
+.cloud-chat-note-error { color: var(--ds-accent-danger-ink); margin-top: var(--space-1); }
+.cloud-chat-note-error[hidden] { display: none; }
 /* Provenance badge on a follow-up served from corporate memory (spec
    2026-09-16 §2.5) — "Finance memory" or plain "memory" — the only visible
    difference from a model chip. Sits UNDER the title: `.rdb-action-txt` is a
