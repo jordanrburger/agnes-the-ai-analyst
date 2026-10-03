@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+import importlib
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+import sqlalchemy as sa
+
+from src.session_telemetry.events import make_event
+
+T0 = datetime(2026, 10, 3, 8, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def repo(pg_engine_with_schema):
+    from src.repositories.client_sessions_pg import ClientSessionsPgRepository
+
+    return ClientSessionsPgRepository(pg_engine_with_schema)
+
+
+def _turn(sid="s1", client="claude_code"):
+    return [
+        make_event(client, sid, "p:1", "prompt", T0, content="hi"),
+        make_event(
+            client,
+            sid,
+            "u:req1",
+            "usage",
+            T0 + timedelta(seconds=1),
+            model="m",
+            input_tokens=1,
+            output_tokens=2,
+            cache_read_tokens=3,
+            cache_write_tokens=4,
+            ref="req1",
+        ),
+        make_event(
+            client,
+            sid,
+            "t:a",
+            "tool_call",
+            T0 + timedelta(seconds=2),
+            tool_name="Bash",
+            ref="a",
+            content='{"command": "ls"}',
+        ),
+        make_event(
+            client, sid, "r:a", "tool_result", T0 + timedelta(seconds=3), ref="a", content="out", is_error=False
+        ),
+        make_event(client, sid, "m:x", "response", T0 + timedelta(seconds=4), ref="req2", content="done"),
+    ]
+
+
+def _state(repo, sid="s1"):
+    row = repo.find("claude_code", sid)
+    return row["revision"], row["events"], [(e["event_key"], e["content"]) for e in repo.events(row["id"])]
+
+
+def _only_event(repo, sid="s1"):
+    [event] = repo.events(repo.find("claude_code", sid)["id"])
+    return event
+
+
+def test_append_creates_session_and_reads_back_in_order(repo):
+    [result] = repo.append(_turn(), source="telemetry", received_at=T0)
+    assert result.created and result.inserted == 5
+    assert [e["event_key"] for e in repo.events(result.session_id)] == ["p:1", "u:req1", "t:a", "r:a", "m:x"]
+    row = repo.get(result.session_id)
+    assert row["part"] == date(2026, 10, 1) and row["has_telemetry"] and not row["has_file"]
+
+
+def test_second_delivery_changes_nothing(repo):
+    repo.append(_turn(), source="telemetry", received_at=T0)
+    before = _state(repo)
+    [result] = repo.append(_turn(), source="telemetry", received_at=T0)
+    assert result.inserted == 0 and _state(repo) == before
+
+
+def test_reverse_order_and_parallel_delivery_give_the_same_rows(repo, pg_engine_with_schema):
+    repo.append(list(reversed(_turn("s2"))), source="telemetry", received_at=T0)
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda e: repo.append([e], source="telemetry", received_at=T0), _turn("s3") * 2))
+
+    def keys(sid):
+        return [e["event_key"] for e in repo.events(repo.find("claude_code", sid)["id"])]
+
+    assert keys("s2") == keys("s3") == ["p:1", "u:req1", "t:a", "r:a", "m:x"]
+    assert repo.find("claude_code", "s3")["events"] == 5
+
+
+def test_file_row_replaces_telemetry_row_but_not_the_other_way(repo):
+    repo.append(
+        [make_event("claude_code", "s1", "m:x", "response", T0, content="trunc")], source="telemetry", received_at=T0
+    )
+    [r1] = repo.append(
+        [make_event("claude_code", "s1", "m:x", "response", T0, content="full text")], source="file", received_at=T0
+    )
+    assert r1.replaced == 1
+    [r2] = repo.append(
+        [make_event("claude_code", "s1", "m:x", "response", T0, content="trunc")], source="telemetry", received_at=T0
+    )
+    assert r2.replaced == 0 and r2.inserted == 0
+    row = repo.find("claude_code", "s1")
+    assert [e["content"] for e in repo.events(row["id"])] == ["full text"]
+    assert row["has_file"] and row["has_telemetry"]
+
+
+def test_same_key_from_log_and_span_fills_empty_columns(repo):
+    repo.append(
+        [make_event("claude_code", "s1", "t:a", "tool_call", T0, ref="a", content='{"command": "ls"}')],
+        source="telemetry",
+        received_at=T0,
+    )
+    repo.append(
+        [
+            make_event(
+                "claude_code", "s1", "t:a", "tool_call", T0, ref="a", tool_name="Bash", content='{"command": "ls -la"}'
+            )
+        ],
+        source="telemetry",
+        received_at=T0,
+    )
+    event = _only_event(repo)
+    assert event["tool_name"] == "Bash" and event["content"] == '{"command": "ls"}'
+
+
+def _span_call():
+    return make_event("claude_code", "s1", "t:a", "tool_call", T0, ref="a", tool_name="Bash", attrs={"command": "ls"})
+
+
+def _log_call():
+    return make_event(
+        "claude_code", "s1", "t:a", "tool_call", T0, ref="a", tool_name="Bash", content='{"command":"ls"}'
+    )
+
+
+@pytest.mark.parametrize("order", [("span", "log"), ("log", "span")])
+def test_span_and_log_of_one_call_merge_into_one_row_in_either_order(repo, order):
+    shapes = {"span": _span_call, "log": _log_call}
+    for name in order:
+        repo.append([shapes[name]()], source="telemetry", received_at=T0)
+    event = _only_event(repo)
+    assert event["content"] == '{"command":"ls"}'
+    assert event["attrs"] == {"command": "ls"}
+
+
+def test_result_keeps_its_error_verdict_and_gains_content(repo):
+    repo.append(
+        [make_event("claude_code", "s1", "r:a", "tool_result", T0, ref="a", is_error=False)],
+        source="telemetry",
+        received_at=T0,
+    )
+    repo.append(
+        [make_event("claude_code", "s1", "r:a", "tool_result", T0, ref="a", content="out")],
+        source="telemetry",
+        received_at=T0,
+    )
+    event = _only_event(repo)
+    assert event["is_error"] is False and event["content"] == "out"
+
+
+def test_result_and_answer_are_anchored_to_their_call(repo):
+    late_result = make_event(
+        "claude_code", "s1", "r:a", "tool_result", T0 + timedelta(seconds=30), ref="a", content="out"
+    )
+    early_next = make_event(
+        "claude_code",
+        "s1",
+        "u:req2",
+        "usage",
+        T0 + timedelta(seconds=10),
+        ref="req2",
+        input_tokens=1,
+        output_tokens=1,
+        cache_read_tokens=0,
+        cache_write_tokens=0,
+    )
+    call = make_event("claude_code", "s1", "t:a", "tool_call", T0 + timedelta(seconds=5), ref="a", tool_name="Bash")
+    repo.append([late_result, early_next], source="telemetry", received_at=T0)
+    repo.append([call], source="telemetry", received_at=T0)
+    keys = [e["event_key"] for e in repo.events(repo.find("claude_code", "s1")["id"])]
+    assert keys == ["t:a", "r:a", "u:req2"]
+
+
+def test_events_of_a_session_started_last_month_stay_in_its_partition(repo, pg_engine_with_schema):
+    repo.append(_turn()[:1], source="telemetry", received_at=datetime(2026, 9, 30, 23, 59, tzinfo=UTC))
+    repo.append(_turn()[1:], source="telemetry", received_at=datetime(2026, 10, 1, 0, 1, tzinfo=UTC))
+    row = repo.find("claude_code", "s1")
+    assert row["part"] == date(2026, 9, 1) and row["events"] == 5
+    with pg_engine_with_schema.connect() as conn:
+        tables = {r[0] for r in conn.execute(sa.text("select tableoid::regclass::text from client_session_events"))}
+    assert tables == {"client_session_events_2026_09"}
+
+
+def test_an_existing_partition_is_found_without_taking_a_lock(repo, pg_engine_with_schema):
+    repo.append(_turn()[:1], source="telemetry", received_at=T0)
+    with pg_engine_with_schema.begin() as conn:
+        repo.ensure_partition(conn, "client_session_events", date(2026, 10, 1), date(2026, 11, 1))
+        held = conn.execute(
+            sa.text(
+                "select count(*) from pg_locks where pid = pg_backend_pid() "
+                "and (locktype = 'advisory' or (locktype = 'relation' and relation = 'client_session_events'::regclass "
+                "and mode <> 'AccessShareLock'))"
+            )
+        ).scalar_one()
+    assert held == 0
+
+
+def test_replace_source_drops_the_old_rows_of_that_source(repo):
+    repo.append(_turn(client="codex"), source="telemetry", received_at=T0)
+    repo.append(
+        [make_event("codex", "s1", "p:f", "prompt", T0, content="from file")],
+        source="file",
+        received_at=T0,
+        replace_source="telemetry",
+    )
+    row = repo.find("codex", "s1")
+    assert [e["event_key"] for e in repo.events(row["id"])] == ["p:f"] and row["events"] == 1
+
+
+def test_owner_is_set_once(repo):
+    from src.repositories.client_sessions_pg import Owner
+
+    repo.append(_turn()[:1], source="telemetry", owner=Owner("u1", "token"), received_at=T0)
+    repo.append(_turn()[1:], source="telemetry", owner=Owner("u2", "token"), received_at=T0)
+    assert repo.find("claude_code", "s1")["owner_user_id"] == "u1"
+
+
+def test_registry_resolves_the_repository(pg_engine_with_schema, monkeypatch):
+    import src.repositories
+    from src import db_pg
+
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    db_pg.dispose()
+    importlib.reload(src.repositories)
+    from src.repositories import client_sessions_repo
+    from src.repositories.client_sessions_pg import ClientSessionsPgRepository
+
+    assert isinstance(client_sessions_repo(), ClientSessionsPgRepository)

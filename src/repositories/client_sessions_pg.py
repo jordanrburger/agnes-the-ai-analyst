@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.engine import Connection, Engine
+
+from src.session_telemetry.events import SessionEvent
+
+_EVENT_COLUMNS = (
+    "occurred_at",
+    "rank",
+    "seq",
+    "kind",
+    "model",
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "agent",
+    "tool_name",
+    "ref",
+    "is_error",
+    "attrs",
+    "content",
+)
+_FILLABLE = (
+    "model",
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "agent",
+    "tool_name",
+    "ref",
+    "is_error",
+    "content",
+)
+_ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
+
+
+@dataclass(frozen=True)
+class Owner:
+    user_id: str | None
+    source: str | None
+    identity_id: str | None = None
+
+
+@dataclass(frozen=True)
+class AppendResult:
+    session_id: str
+    inserted: int
+    replaced: int
+    created: bool
+
+
+def _month(day: date) -> tuple[date, date]:
+    lower = day.replace(day=1)
+    upper = date(lower.year + (lower.month == 12), lower.month % 12 + 1, 1)
+    return lower, upper
+
+
+def _with_attrs(statement: sa.TextClause) -> sa.TextClause:
+    return statement.bindparams(sa.bindparam("attrs", type_=JSONB))
+
+
+class ClientSessionsPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def ensure_partition(self, conn: Connection, table: str, lower: date, upper: date) -> None:
+        suffix = lower.strftime("%Y_%m") if table == "client_session_events" else lower.strftime("%Y_%m_%d")
+        name = f"{table}_{suffix}"
+        if conn.execute(sa.text("select to_regclass(:n)"), {"n": name}).scalar() is not None:
+            return
+        conn.execute(sa.text("select pg_advisory_xact_lock(hashtext(:n))"), {"n": name})
+        conn.execute(
+            sa.text(
+                f'create table if not exists "{name}" partition of "{table}" '
+                f"for values from ('{lower.isoformat()}') to ('{upper.isoformat()}')"
+            )
+        )
+
+    def append(
+        self,
+        events: Sequence[SessionEvent],
+        *,
+        source: str,
+        owner: Owner | None = None,
+        received_at: datetime | None = None,
+        replace_source: str | None = None,
+    ) -> list[AppendResult]:
+        if source not in ("telemetry", "file"):
+            raise ValueError(f"unknown source {source!r}")
+        now = received_at or datetime.now(UTC)
+        groups: dict[tuple[str, str], list[SessionEvent]] = {}
+        for event in events:
+            groups.setdefault((event.client, event.client_session_id), []).append(event)
+        results: list[AppendResult] = []
+        if not groups:
+            return results
+        with self._engine.begin() as conn:
+            self.ensure_partition(conn, "client_session_events", *_month(now.date()))
+            for (client, client_session_id), group in sorted(groups.items()):
+                results.append(
+                    self._append_session(conn, client, client_session_id, group, source, owner, now, replace_source)
+                )
+        return results
+
+    def _append_session(
+        self,
+        conn: Connection,
+        client: str,
+        client_session_id: str,
+        events: list[SessionEvent],
+        source: str,
+        owner: Owner | None,
+        now: datetime,
+        replace_source: str | None,
+    ) -> AppendResult:
+        lower, _ = _month(now.date())
+        owner_params = {
+            "u": owner.user_id if owner else None,
+            "os": owner.source if owner else None,
+            "i": owner.identity_id if owner else None,
+        }
+        created_row = conn.execute(
+            sa.text(
+                "insert into client_sessions (id, client, client_session_id, part, owner_user_id, owner_source, "
+                "identity_id, first_received_at, last_received_at) values (:id, :c, :s, :p, :u, :os, :i, :now, :now) "
+                "on conflict (client, client_session_id) do nothing returning id"
+            ),
+            {"id": str(uuid.uuid4()), "c": client, "s": client_session_id, "p": lower, "now": now, **owner_params},
+        ).first()
+        session = (
+            conn.execute(
+                sa.text("select id, part from client_sessions where client = :c and client_session_id = :s for update"),
+                {"c": client, "s": client_session_id},
+            )
+            .mappings()
+            .one()
+        )
+        sid, part = session["id"], session["part"]
+        self.ensure_partition(conn, "client_session_events", *_month(part))
+        removed = 0
+        if replace_source:
+            removed = conn.execute(
+                sa.text("delete from client_session_events where part = :p and session_id = :sid and source = :src"),
+                {"p": part, "sid": sid, "src": replace_source},
+            ).rowcount
+        inserted = replaced = filled = 0
+        for event in events:
+            row: dict[str, Any] = {
+                "part": part,
+                "session_id": sid,
+                "event_key": event.event_key,
+                "source": source,
+                "received_at": now,
+            }
+            row.update({c: getattr(event, c) for c in _EVENT_COLUMNS})
+            row["attrs"] = dict(event.attrs)
+            outcome = self._upsert_event(conn, row, source)
+            inserted += outcome == "inserted"
+            replaced += outcome == "replaced"
+            filled += outcome == "filled"
+        refs = sorted({e.ref for e in events if e.ref})
+        if refs:
+            self._anchor(conn, part, sid, refs)
+        changed = inserted + replaced + filled + removed
+        conn.execute(
+            sa.text(
+                "update client_sessions set last_received_at = greatest(last_received_at, :now), "
+                "revision = revision + :bump, "
+                "events = (select count(*) from client_session_events where part = :p and session_id = :sid), "
+                "first_event_at = (select min(occurred_at) from client_session_events "
+                "where part = :p and session_id = :sid), "
+                "last_event_at = (select max(occurred_at) from client_session_events "
+                "where part = :p and session_id = :sid), "
+                "has_telemetry = has_telemetry or :tel, has_file = has_file or :file, "
+                "owner_user_id = coalesce(owner_user_id, :u), owner_source = coalesce(owner_source, :os), "
+                "identity_id = coalesce(identity_id, :i) where id = :sid"
+            ),
+            {
+                "now": now,
+                "bump": 1 if changed else 0,
+                "p": part,
+                "sid": sid,
+                "tel": source == "telemetry",
+                "file": source == "file",
+                **owner_params,
+            },
+        )
+        return AppendResult(session_id=sid, inserted=inserted, replaced=replaced, created=created_row is not None)
+
+    def _upsert_event(self, conn: Connection, row: dict[str, Any], source: str) -> str:
+        columns = ", ".join(row)
+        values = ", ".join(f":{c}" for c in row)
+        statement = _with_attrs(
+            sa.text(
+                f"insert into client_session_events ({columns}) values ({values}) "
+                "on conflict (part, session_id, event_key) do nothing returning 1"
+            )
+        )
+        if conn.execute(statement, row).first() is not None:
+            return "inserted"
+        existing = conn.execute(
+            sa.text(f"select source from client_session_events where {_ROW_KEY} for update"),
+            row,
+        ).scalar_one()
+        if source == "file" and existing == "telemetry":
+            assignments = ", ".join(f"{c} = :{c}" for c in (*_EVENT_COLUMNS, "source", "received_at"))
+            conn.execute(
+                _with_attrs(sa.text(f"update client_session_events set {assignments} where {_ROW_KEY}")),
+                row,
+            )
+            return "replaced"
+        fills = ", ".join(f"{c} = coalesce({c}, :{c})" for c in _FILLABLE)
+        differs = " or ".join(f"coalesce({c}, :{c}) is distinct from {c}" for c in _FILLABLE)
+        filled = conn.execute(
+            _with_attrs(
+                sa.text(
+                    f"update client_session_events set {fills}, attrs = :attrs || attrs "
+                    f"where {_ROW_KEY} and ({differs} or (:attrs || attrs) is distinct from attrs) returning 1"
+                )
+            ),
+            row,
+        ).first()
+        return "filled" if filled is not None else "kept"
+
+    def _anchor(self, conn: Connection, part: date, sid: str, refs: list[str]) -> None:
+        conn.execute(
+            sa.text(
+                "update client_session_events c set occurred_at = p.occurred_at "
+                "from client_session_events p where c.part = :p and p.part = :p and c.session_id = :sid "
+                "and p.session_id = :sid and c.ref = p.ref and c.ref = any(:refs) and c.source = 'telemetry' "
+                "and c.occurred_at <> p.occurred_at and ((c.kind = 'response' and p.kind = 'usage') "
+                "or (c.kind = 'tool_result' and p.kind = 'tool_call'))"
+            ),
+            {"p": part, "sid": sid, "refs": refs},
+        )
+
+    def get(self, session_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(sa.text("select * from client_sessions where id = :id"), {"id": session_id})
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def find(self, client: str, client_session_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text("select * from client_sessions where client = :c and client_session_id = :s"),
+                    {"c": client, "s": client_session_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def events(self, session_id: str) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "select e.* from client_session_events e "
+                        "join client_sessions s on s.id = e.session_id and s.part = e.part "
+                        "where s.id = :id order by e.occurred_at, e.rank, e.seq, e.event_key"
+                    ),
+                    {"id": session_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]

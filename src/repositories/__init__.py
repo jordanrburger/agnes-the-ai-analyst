@@ -248,6 +248,7 @@ __all__ = [
     "artifact_decisions_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
+    "client_sessions_repo",
     # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
     "knowledge_follow_ups_repo",
     # Human annotations on a session (0138_session_annotations) — Postgres-only
@@ -943,6 +944,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # raises RequiresPostgresBackend, which app/main.py turns into a 501.
     "session_facets": {
         PG: ("src.repositories.session_facets_pg", "SessionFacetsPgRepository"),
+    },
+    "client_sessions": {
+        PG: ("src.repositories.client_sessions_pg", "ClientSessionsPgRepository"),
     },
     # Human annotations on a session (0138_session_annotations) —
     # POSTGRES-ONLY under the A3 ratchet, same shape as session_facets above.
@@ -1649,6 +1653,10 @@ def artifact_decisions_repo() -> Any:
 # RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
 def session_facets_repo() -> Any:
     return _build("session_facets")
+
+
+def client_sessions_repo() -> Any:
+    return _build("client_sessions")
 
 
 # Human annotations on a session (0138_session_annotations) — POSTGRES-ONLY.
