@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
@@ -43,6 +43,9 @@ _FILLABLE = (
 )
 _PARTITIONED = frozenset({"client_session_events", "telemetry_batches"})
 _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
+VERIFIED_SOURCES = frozenset({"token", "upload"})
+CLAIMED_SOURCES = frozenset({"management", "client"})
+ASSIGNED_SOURCES = frozenset({"admin"})
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,17 @@ class AppendResult:
     inserted: int
     replaced: int
     created: bool
+    changed: bool
+    revision: int
+
+
+class SessionOwnerConflict(Exception):
+    def __init__(self, client: str, client_session_id: str, current_user_id: str | None, new_user_id: str | None):
+        super().__init__(f"session {client}/{client_session_id} is owned by {current_user_id!r}, not {new_user_id!r}")
+        self.client = client
+        self.client_session_id = client_session_id
+        self.current_user_id = current_user_id
+        self.new_user_id = new_user_id
 
 
 def _month(day: date) -> tuple[date, date]:
@@ -66,8 +80,34 @@ def _month(day: date) -> tuple[date, date]:
     return lower, upper
 
 
+def _utc(received_at: datetime | None) -> datetime:
+    return (received_at or datetime.now(UTC)).astimezone(UTC)
+
+
+def _resolve_owner(client: str, client_session_id: str, current: Owner, new: Owner | None) -> Owner:
+    if new is None or (new.user_id is None and new.source is None):
+        return current
+    if current.user_id is None and current.source is None:
+        return new
+    current_verified = current.source in VERIFIED_SOURCES
+    new_verified = new.source in VERIFIED_SOURCES
+    if not current_verified and new_verified:
+        return new
+    if current_verified and new_verified and new.user_id != current.user_id:
+        raise SessionOwnerConflict(client, client_session_id, current.user_id, new.user_id)
+    return current
+
+
 def _with_attrs(statement: sa.TextClause) -> sa.TextClause:
     return statement.bindparams(sa.bindparam("attrs", type_=JSONB))
+
+
+def _validate(events: Sequence[SessionEvent], source: str) -> None:
+    if source not in ("telemetry", "file"):
+        raise ValueError(f"unknown source {source!r}")
+    for event in events:
+        if not event.client_session_id:
+            raise ValueError(f"event {event.event_key!r} has no client session id")
 
 
 class ClientSessionsPgRepository:
@@ -89,6 +129,18 @@ class ClientSessionsPgRepository:
             )
         )
 
+    def ensure_month(self, received_at: datetime) -> date:
+        lower, upper = _month(_utc(received_at).date())
+        with self._engine.begin() as conn:
+            self.ensure_partition(conn, "client_session_events", lower, upper)
+        return lower
+
+    def ensure_day(self, received_at: datetime) -> date:
+        day = _utc(received_at).date()
+        with self._engine.begin() as conn:
+            self.ensure_partition(conn, "telemetry_batches", day, day + timedelta(days=1))
+        return day
+
     def append(
         self,
         events: Sequence[SessionEvent],
@@ -98,23 +150,35 @@ class ClientSessionsPgRepository:
         received_at: datetime | None = None,
         replace_source: str | None = None,
     ) -> list[AppendResult]:
-        if source not in ("telemetry", "file"):
-            raise ValueError(f"unknown source {source!r}")
-        now = (received_at or datetime.now(UTC)).astimezone(UTC)
+        now = _utc(received_at)
+        _validate(events, source)
+        if not events:
+            return []
+        self.ensure_month(now)
+        with self._engine.begin() as conn:
+            return self.append_in(
+                conn, events, source=source, owner=owner, received_at=now, replace_source=replace_source
+            )
+
+    def append_in(
+        self,
+        conn: Connection,
+        events: Sequence[SessionEvent],
+        *,
+        source: str,
+        owner: Owner | None = None,
+        received_at: datetime,
+        replace_source: str | None = None,
+    ) -> list[AppendResult]:
+        _validate(events, source)
+        now = _utc(received_at)
         groups: dict[tuple[str, str], list[SessionEvent]] = {}
         for event in events:
             groups.setdefault((event.client, event.client_session_id), []).append(event)
-        results: list[AppendResult] = []
-        if not groups:
-            return results
-        with self._engine.begin() as conn:
-            self.ensure_partition(conn, "client_session_events", *_month(now.date()))
-        with self._engine.begin() as conn:
-            for (client, client_session_id), group in sorted(groups.items()):
-                results.append(
-                    self._append_session(conn, client, client_session_id, group, source, owner, now, replace_source)
-                )
-        return results
+        return [
+            self._append_session(conn, client, client_session_id, group, source, owner, now, replace_source)
+            for (client, client_session_id), group in sorted(groups.items())
+        ]
 
     def _append_session(
         self,
@@ -128,28 +192,37 @@ class ClientSessionsPgRepository:
         replace_source: str | None,
     ) -> AppendResult:
         lower, _ = _month(now.date())
-        owner_params = {
-            "u": owner.user_id if owner else None,
-            "os": owner.source if owner else None,
-            "i": owner.identity_id if owner else None,
-        }
         created_row = conn.execute(
             sa.text(
                 "insert into client_sessions (id, client, client_session_id, part, owner_user_id, owner_source, "
                 "identity_id, first_received_at, last_received_at) values (:id, :c, :s, :p, :u, :os, :i, :now, :now) "
                 "on conflict (client, client_session_id) do nothing returning id"
             ),
-            {"id": str(uuid.uuid4()), "c": client, "s": client_session_id, "p": lower, "now": now, **owner_params},
+            {
+                "id": str(uuid.uuid4()),
+                "c": client,
+                "s": client_session_id,
+                "p": lower,
+                "now": now,
+                "u": owner.user_id if owner else None,
+                "os": owner.source if owner else None,
+                "i": owner.identity_id if owner else None,
+            },
         ).first()
         session = (
             conn.execute(
-                sa.text("select id, part from client_sessions where client = :c and client_session_id = :s for update"),
+                sa.text(
+                    "select id, part, owner_user_id, owner_source, identity_id from client_sessions "
+                    "where client = :c and client_session_id = :s for update"
+                ),
                 {"c": client, "s": client_session_id},
             )
             .mappings()
             .one()
         )
         sid, part = session["id"], session["part"]
+        current = Owner(session["owner_user_id"], session["owner_source"], session["identity_id"])
+        resolved = _resolve_owner(client, client_session_id, current, owner)
         removed = 0
         if replace_source:
             removed = conn.execute(
@@ -174,8 +247,8 @@ class ClientSessionsPgRepository:
         refs = sorted({e.ref for e in events if e.ref})
         if refs:
             self._anchor(conn, part, sid, refs)
-        changed = inserted + replaced + filled + removed
-        conn.execute(
+        changed = bool(inserted + replaced + filled + removed)
+        revision = conn.execute(
             sa.text(
                 "update client_sessions set last_received_at = greatest(last_received_at, :now), "
                 "revision = revision + :bump, "
@@ -185,8 +258,7 @@ class ClientSessionsPgRepository:
                 "last_event_at = (select max(occurred_at) from client_session_events "
                 "where part = :p and session_id = :sid), "
                 "has_telemetry = has_telemetry or :tel, has_file = has_file or :file, "
-                "owner_user_id = coalesce(owner_user_id, :u), owner_source = coalesce(owner_source, :os), "
-                "identity_id = coalesce(identity_id, :i) where id = :sid"
+                "owner_user_id = :u, owner_source = :os, identity_id = :i where id = :sid returning revision"
             ),
             {
                 "now": now,
@@ -195,10 +267,19 @@ class ClientSessionsPgRepository:
                 "sid": sid,
                 "tel": source == "telemetry",
                 "file": source == "file",
-                **owner_params,
+                "u": resolved.user_id,
+                "os": resolved.source,
+                "i": resolved.identity_id,
             },
+        ).scalar_one()
+        return AppendResult(
+            session_id=sid,
+            inserted=inserted,
+            replaced=replaced,
+            created=created_row is not None,
+            changed=changed,
+            revision=revision,
         )
-        return AppendResult(session_id=sid, inserted=inserted, replaced=replaced, created=created_row is not None)
 
     def _upsert_event(self, conn: Connection, row: dict[str, Any], source: str) -> str:
         columns = ", ".join(row)
@@ -215,6 +296,8 @@ class ClientSessionsPgRepository:
             sa.text(f"select source from client_session_events where {_ROW_KEY} for update"),
             row,
         ).scalar_one()
+        if source == "telemetry" and existing == "file":
+            return "kept"
         if source == "file" and existing == "telemetry":
             assignments = ", ".join(f"{c} = :{c}" for c in (*_EVENT_COLUMNS, "source", "received_at"))
             conn.execute(
@@ -270,9 +353,7 @@ class ClientSessionsPgRepository:
 
     def events(self, session_id: str) -> list[dict]:
         with self._engine.connect() as conn:
-            part = conn.execute(
-                sa.text("select part from client_sessions where id = :id"), {"id": session_id}
-            ).scalar()
+            part = conn.execute(sa.text("select part from client_sessions where id = :id"), {"id": session_id}).scalar()
             if part is None:
                 return []
             rows = (

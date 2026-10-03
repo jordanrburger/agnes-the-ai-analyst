@@ -66,7 +66,7 @@ def _only_event(repo, sid="s1"):
 
 def test_append_creates_session_and_reads_back_in_order(repo):
     [result] = repo.append(_turn(), source="telemetry", received_at=T0)
-    assert result.created and result.inserted == 5
+    assert result.created and result.inserted == 5 and result.changed and result.revision == 1
     assert [e["event_key"] for e in repo.events(result.session_id)] == ["p:1", "u:req1", "t:a", "r:a", "m:x"]
     row = repo.get(result.session_id)
     assert row["part"] == date(2026, 10, 1) and row["has_telemetry"] and not row["has_file"]
@@ -76,7 +76,7 @@ def test_second_delivery_changes_nothing(repo):
     repo.append(_turn(), source="telemetry", received_at=T0)
     before = _state(repo)
     [result] = repo.append(_turn(), source="telemetry", received_at=T0)
-    assert result.inserted == 0 and _state(repo) == before
+    assert result.inserted == 0 and not result.changed and result.revision == 1 and _state(repo) == before
 
 
 def test_reverse_order_and_parallel_delivery_give_the_same_rows(repo, pg_engine_with_schema):
@@ -221,12 +221,151 @@ def test_replace_source_drops_the_old_rows_of_that_source(repo):
     assert [e["event_key"] for e in repo.events(row["id"])] == ["p:f"] and row["events"] == 1
 
 
-def test_owner_is_set_once(repo):
+def _owner_after(repo, *owners, sid="s1"):
+    for i, owner in enumerate(owners):
+        repo.append(
+            [make_event("claude_code", sid, f"p:{i}", "prompt", T0)], source="telemetry", owner=owner, received_at=T0
+        )
+    row = repo.find("claude_code", sid)
+    return row["owner_user_id"], row["owner_source"], row["identity_id"]
+
+
+def test_a_session_without_an_owner_takes_the_first_one(repo):
     from src.repositories.client_sessions_pg import Owner
 
+    assert _owner_after(repo, None, Owner("u1", "client", "id1")) == ("u1", "client", "id1")
+
+
+@pytest.mark.parametrize("weak", ["management", "client", "admin"])
+@pytest.mark.parametrize("strong", ["token", "upload"])
+def test_a_verified_owner_replaces_a_claimed_or_assigned_one_whole(repo, weak, strong):
+    from src.repositories.client_sessions_pg import Owner
+
+    assert _owner_after(repo, Owner("u1", weak, "id1"), Owner("u2", strong)) == ("u2", strong, None)
+
+
+def test_a_verified_owner_is_kept_for_the_same_user(repo):
+    from src.repositories.client_sessions_pg import Owner
+
+    assert _owner_after(repo, Owner("u1", "token", "id1"), Owner("u1", "upload", "id2")) == ("u1", "token", "id1")
+
+
+@pytest.mark.parametrize("weak", ["management", "client", "admin"])
+def test_a_verified_owner_is_never_replaced_by_a_claim(repo, weak):
+    from src.repositories.client_sessions_pg import Owner
+
+    assert _owner_after(repo, Owner("u1", "token"), Owner("u2", weak, "id2")) == ("u1", "token", None)
+
+
+def test_a_claimed_owner_is_not_replaced_by_another_claim(repo):
+    from src.repositories.client_sessions_pg import Owner
+
+    assert _owner_after(repo, Owner("u1", "client", "id1"), Owner("u2", "admin", "id2")) == ("u1", "client", "id1")
+
+
+def test_another_verified_user_cannot_append_into_the_session(repo):
+    from src.repositories.client_sessions_pg import Owner, SessionOwnerConflict
+
     repo.append(_turn()[:1], source="telemetry", owner=Owner("u1", "token"), received_at=T0)
-    repo.append(_turn()[1:], source="telemetry", owner=Owner("u2", "token"), received_at=T0)
-    assert repo.find("claude_code", "s1")["owner_user_id"] == "u1"
+    before = _state(repo)
+    with pytest.raises(SessionOwnerConflict) as raised:
+        repo.append(_turn()[1:], source="telemetry", owner=Owner("u2", "upload"), received_at=T0)
+    assert (raised.value.client, raised.value.client_session_id) == ("claude_code", "s1")
+    assert (raised.value.current_user_id, raised.value.new_user_id) == ("u1", "u2")
+    assert _state(repo) == before and repo.find("claude_code", "s1")["owner_user_id"] == "u1"
+
+
+def test_an_event_without_a_session_id_is_rejected(repo):
+    with pytest.raises(ValueError):
+        repo.append([make_event("claude_code", "", "p:1", "prompt", T0)], source="telemetry", received_at=T0)
+
+
+def test_a_fill_only_write_reports_a_change(repo):
+    repo.append(
+        [make_event("claude_code", "s1", "r:a", "tool_result", T0, ref="a", is_error=False)],
+        source="telemetry",
+        received_at=T0,
+    )
+    [result] = repo.append(
+        [make_event("claude_code", "s1", "r:a", "tool_result", T0, ref="a", content="out")],
+        source="telemetry",
+        received_at=T0,
+    )
+    assert result.inserted == 0 and result.replaced == 0
+    assert result.changed and result.revision == 2
+
+
+@pytest.mark.parametrize("order", [("file", "telemetry"), ("telemetry", "file")])
+def test_telemetry_never_changes_a_file_row(repo, order):
+    shapes = {
+        "file": make_event(
+            "claude_code", "s1", "t:a", "tool_call", T0, ref="a", tool_name="Bash", content='{"command": "ls"}'
+        ),
+        "telemetry": make_event(
+            "claude_code",
+            "s1",
+            "t:a",
+            "tool_call",
+            T0 + timedelta(seconds=1),
+            ref="a",
+            tool_name="Shell",
+            agent="helper",
+            attrs={"command": "ls -la"},
+            is_error=True,
+        ),
+    }
+    results = [repo.append([shapes[src]], source=src, received_at=T0)[0] for src in order]
+    event = _only_event(repo)
+    event.pop("session_id")
+    assert event == {
+        "part": date(2026, 10, 1),
+        "event_key": "t:a",
+        "occurred_at": T0,
+        "rank": 3,
+        "seq": 0,
+        "kind": "tool_call",
+        "model": None,
+        "input_tokens": None,
+        "output_tokens": None,
+        "cache_read_tokens": None,
+        "cache_write_tokens": None,
+        "agent": None,
+        "tool_name": "Bash",
+        "ref": "a",
+        "is_error": None,
+        "attrs": {},
+        "content": '{"command": "ls"}',
+        "source": "file",
+        "received_at": T0,
+    }
+    if order[0] == "file":
+        assert not results[1].changed and results[1].revision == results[0].revision
+
+
+def test_a_caller_transaction_holds_batch_sessions_and_events_together(repo, pg_engine_with_schema):
+    assert repo.ensure_day(T0) == date(2026, 10, 3)
+    assert repo.ensure_month(T0) == date(2026, 10, 1)
+    with pytest.raises(RuntimeError), pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("set local synchronous_commit = off"))
+        conn.execute(
+            sa.text(
+                "insert into telemetry_batches (received_on, received_at, signal, body) values (:d, :at, 'logs', :b)"
+            ),
+            {"d": date(2026, 10, 3), "at": T0, "b": b"raw"},
+        )
+        [result] = repo.append_in(conn, _turn(), source="telemetry", received_at=T0)
+        assert result.inserted == 5
+        assert conn.execute(sa.text("show synchronous_commit")).scalar_one() == "off"
+        raise RuntimeError("roll back")
+    with pg_engine_with_schema.connect() as conn:
+        counts = [
+            conn.execute(sa.text(f"select count(*) from {t}")).scalar_one()
+            for t in ("telemetry_batches", "client_sessions", "client_session_events")
+        ]
+    assert counts == [0, 0, 0]
+    with pg_engine_with_schema.begin() as conn:
+        repo.append_in(conn, _turn(), source="telemetry", received_at=T0)
+    assert repo.find("claude_code", "s1")["events"] == 5
 
 
 def test_registry_resolves_the_repository(pg_engine_with_schema, monkeypatch):
@@ -313,5 +452,12 @@ def test_captured_session_through_the_store_keeps_the_summary(repo):
     file_turns = transcript_lines("claude_rich")
     a = compute_summary(turns, [e.__dict__ for e in iter_events(turns)])
     b = compute_summary(file_turns, [e.__dict__ for e in iter_events(file_turns)])
-    for key in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "tool_calls", "tool_errors"):
+    for key in (
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_creation_tokens",
+        "tool_calls",
+        "tool_errors",
+    ):
         assert a[key] == b[key], key
