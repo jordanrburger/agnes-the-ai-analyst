@@ -30,6 +30,7 @@ REASON_CHANGED = "test file differs between the baseline and candidate test comm
 REASON_SKIPPED = "skipped on the baseline"
 REASON_ABSENT = "not run on the baseline"
 REASON_SHARED = "shared test code differs between the baseline and candidate test commits"
+NO_BASELINE_VERDICT = "Without a baseline the night is AMBER, and the last green digest stays where it was."
 
 TESTS_PREFIX = "tests/remote/"
 TEST_MODULE_PREFIX = "test_"
@@ -158,9 +159,10 @@ def classify(
     summary = summ.summarize(cases, known)
     verdict.passed, verdict.total = summary.passed, summary.total
     verdict.skipped = sum(summary.skipped.values())
-    outcomes = summ.baseline_outcomes(baseline.cases) if baseline is not None and baseline.cases is not None else {}
+    compared = baseline is not None and baseline.cases is not None
+    outcomes = summ.baseline_outcomes(baseline.cases) if compared else {}
     for case in summary.new_failures:
-        if baseline is None or baseline.cases is None:
+        if not compared:
             verdict.failures.append(Failure(case.node_id, case.message, CLASS_NOT_COMPARED, REASON_NO_BASELINE))
         elif test_file(case.node_id) in baseline.changed:
             verdict.failures.append(Failure(case.node_id, case.message, CLASS_NOT_COMPARED, REASON_CHANGED))
@@ -184,7 +186,7 @@ def classify(
     verdict.known_passing = [(case.node_id, entry.finding) for case, entry in summary.known_passing]
     if verdict.of(CLASS_REGRESSION):
         verdict.colour = RED
-    elif verdict.unfinished or verdict.failures:
+    elif verdict.unfinished or verdict.failures or not compared:
         verdict.colour = AMBER
     return verdict
 
@@ -216,9 +218,12 @@ def _failure_line(failure: Failure, limit: int) -> str:
 
 def _baseline_line(baseline: Baseline | None) -> str:
     if baseline is None:
-        return "Baseline: no successful rc-baseline run tonight; no failure is compared with it."
+        return f"Baseline: no successful rc-baseline run tonight; no failure is compared with it. {NO_BASELINE_VERDICT}"
     if baseline.cases is None:
-        return f"Baseline: the run {baseline.run_url} left no junit report; no failure is compared with it."
+        return (
+            f"Baseline: the run {baseline.run_url} left no junit report; no failure is compared with it. "
+            f"{NO_BASELINE_VERDICT}"
+        )
     return (
         f"Baseline: {summ.clean(baseline.build_tag or 'unknown build')}, test commit "
         f"`{summ.clean(baseline.test_commit[:12] or 'unknown')}` ({summ.clean(baseline.run_url)}); "
@@ -313,7 +318,9 @@ def render_slack(
         ),
     ]
     if baseline is None or baseline.cases is None:
-        sections.append(_slack_text("No baseline result tonight: no failure was compared with the baseline."))
+        sections.append(
+            _slack_text(f"No baseline result tonight: no failure was compared with the baseline. {NO_BASELINE_VERDICT}")
+        )
     if verdict.unfinished:
         sections.append("*Did not finish*\n" + "\n".join(f"• {_slack_text(step)}" for step in verdict.unfinished))
     for cls in (CLASS_REGRESSION, CLASS_IN_PRODUCTION, CLASS_NOT_COMPARED):

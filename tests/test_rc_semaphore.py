@@ -196,6 +196,46 @@ def test_a_baseline_without_junit_compares_nothing(tmp_path):
     )
 
 
+PASSING_JUNIT = _junit([_case("test_smoke", "test_version"), _case("test_smoke", "test_health")])
+
+
+def test_a_passing_suite_without_a_baseline_is_amber_and_keeps_last_green(tmp_path):
+    previous = {"night": "2026-10-01", "tag": "stable-2026.10.1"}
+    verdict, _ = _verdict(tmp_path, baseline=False, junit=PASSING_JUNIT)
+    assert verdict.failures == []
+    assert verdict.unfinished == []
+    assert verdict.colour == sem.AMBER
+    assert sem.next_last_green(verdict.colour, CANDIDATE, previous) is previous
+    summary = sem.render_summary(verdict, CANDIDATE, None, previous, max_items=5, max_message_chars=80)
+    assert summary.startswith("## RC nightly 2026-10-02: AMBER\n")
+    assert sem.NO_BASELINE_VERDICT in summary
+    slack_blob = json.dumps(sem.render_slack(verdict, CANDIDATE, None, max_items=5))
+    assert sem.NO_BASELINE_VERDICT in slack_blob
+
+
+def test_a_passing_suite_with_a_baseline_without_junit_is_amber(tmp_path):
+    tests = _tests_dir(tmp_path, junit=PASSING_JUNIT)
+    directory, changed = _baseline_dir(tmp_path, junit=None)
+    base = sem.load_baseline(directory, "https://x/7", changed)
+    verdict = sem.evaluate(CANDIDATE, tests_result="success", tests_dir=tests, baseline=base)
+    assert verdict.failures == []
+    assert verdict.colour == sem.AMBER
+    assert sem.NO_BASELINE_VERDICT in sem.render_summary(
+        verdict, CANDIDATE, base, None, max_items=5, max_message_chars=80
+    )
+
+
+def test_a_passing_suite_with_a_baseline_is_green(tmp_path):
+    verdict, _ = _verdict(tmp_path, junit=PASSING_JUNIT)
+    assert verdict.colour == sem.GREEN
+
+
+def test_a_regression_stays_red_whatever_the_baseline_says_elsewhere(tmp_path):
+    junit = _junit([_case("test_smoke", "test_version", FAIL)])
+    verdict, _ = _verdict(tmp_path, junit=junit)
+    assert verdict.colour == sem.RED
+
+
 def test_only_known_failures_is_green(tmp_path):
     junit = _junit([_case("test_smoke", "test_version"), _case("test_auth_guards", "test_known", FAIL)])
     verdict, _ = _verdict(tmp_path, junit=junit)
