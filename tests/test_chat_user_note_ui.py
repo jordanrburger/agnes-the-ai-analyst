@@ -454,7 +454,180 @@ press(lines()[1], "Replace"); await flush(); out.replaced = _userNoteCount;
     assert (out["start"], out["saved"], out["undone"], out["replaced"]) == (2, 3, 2, 2)
 
 
+def _reload_scenario(body: str) -> str:
+    return (
+        """
+const part = (id, over = {}, res = {}) => ({
+  type: "tool", tool: "mcp__host__remember", state: "output-available",
+  args: NOTE, result: JSON.stringify(ok({ id, ...res })), ...over,
+});
+const tailBubble = () => newArticle().querySelector(".msg-bubble");
+const reload = (bubble, parts) => {
+  const sink = [];
+  for (const p of parts) _collectUserNoteFromPart(p, sink);
+  _renderReloadedUserNotes(bubble, sink);
+  return sink;
+};
+const rowsOf = (list) => ({ data: list });
+"""
+        + body
+    )
+
+
+def test_reload_pending_note_becomes_a_proposal():
+    out = _run(
+        _reload_scenario(
+            """
+respond = () => rowsOf([{ id: "n1", status: "pending", content: "x" }]);
+reload(tailBubble(), [part("n1")]);
+const el = lines()[0];
+out.checking = snap(el);
+await flush();
+out.snap = snap(el);
+"""
+        )
+    )
+    assert out["checking"]["state"] == "checking"
+    assert out["checking"]["collapsed"] is True
+    assert out["checking"]["outcome"] == "Checking this note\u2026"
+    assert out["checking"]["buttons"] == []
+    assert out["snap"]["state"] == "proposal"
+    assert out["snap"]["buttons"] == ["Save", "Edit", "Dismiss"]
+
+
+def test_reload_active_note_reads_saved_without_undo():
+    out = _run(
+        _reload_scenario(
+            """
+respond = () => rowsOf([{ id: "n1", status: "active" }, { id: "n2", status: "active" }]);
+reload(tailBubble(), [part("n1"), part("n2", {}, { replaces: "old1" })]);
+await flush();
+out.a = snap(lines()[0]); out.b = snap(lines()[1]); out.count = _userNoteCount;
+"""
+        )
+    )
+    assert out["a"]["outcome"] == "Saved."
+    assert out["a"]["buttons"] == []
+    assert out["b"]["outcome"] == "Updated."
+    assert out["count"] == 2
+
+
+def test_reload_auto_written_note_is_remembered():
+    out = _run(
+        _reload_scenario(
+            """
+respond = () => rowsOf([{ id: "n1", status: "active" }]);
+reload(tailBubble(), [part("n1", {}, { status: "active" })]);
+await flush();
+out.snap = snap(lines()[0]); out.count = _userNoteCount;
+press(lines()[0], "Remove"); await flush();
+out.removed = snap(lines()[0]); out.after = _userNoteCount;
+"""
+        )
+    )
+    assert out["snap"]["state"] == "remembered"
+    assert out["snap"]["buttons"] == ["Remove"]
+    assert out["count"] == 2
+    assert out["removed"]["state"] == "removed"
+    assert out["after"] == 1
+
+
+def test_reload_missing_archived_and_failed_fetch():
+    out = _run(
+        _reload_scenario(
+            """
+respond = () => rowsOf([{ id: "n2", status: "archived" }]);
+reload(tailBubble(), [part("n1"), part("n2")]);
+await flush();
+out.missing = snap(lines()[0]); out.archived = snap(lines()[1]);
+respond = () => { throw fail(500); };
+reload(tailBubble(), [part("n3", {}, { agent_id: "a2" })]);
+await flush();
+out.failed = snap(lines()[2]);
+"""
+        )
+    )
+    assert out["missing"]["outcome"] == "Dismissed."
+    assert out["missing"]["buttons"] == []
+    assert out["archived"]["outcome"] == "Removed."
+    assert out["failed"]["state"] == "gone"
+
+
+def test_reload_ignores_parts_without_a_result():
+    out = _run(
+        _reload_scenario(
+            """
+const sink = [];
+_collectUserNoteFromPart(part("n1", { state: "input-available", result: undefined }), sink);
+_collectUserNoteFromPart(part("n2", { result: JSON.stringify({ ok: false }) }), sink);
+_renderReloadedUserNotes(tailBubble(), sink);
+out.n = lines().length; out.calls = calls.length;
+_renderReloadedUserNotes(null, [{ id: "n9", agentId: "a1", content: "x" }]);
+out.degenerate = lines().length;
+"""
+        )
+    )
+    assert out["n"] == 0 and out["calls"] == 0 and out["degenerate"] == 0
+
+
+def test_reload_is_idempotent_and_deduplicates_against_live():
+    out = _run(
+        _reload_scenario(
+            """
+respond = () => rowsOf([{ id: "n1", status: "pending" }]);
+const bubble = tailBubble();
+reload(bubble, [part("n1")]);
+reload(bubble, [part("n1")]);
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+out.n = lines().length;
+"""
+        )
+    )
+    assert out["n"] == 1
+
+
+def test_reload_makes_one_fetch_per_agent():
+    out = _run(
+        _reload_scenario(
+            """
+respond = () => rowsOf([{ id: "n1", status: "pending" }, { id: "n2", status: "pending" }]);
+reload(tailBubble(), [part("n1"), part("n2")]);
+await flush();
+out.gets = calls.filter((c) => c.method === "GET").length;
+"""
+        )
+    )
+    assert out["gets"] == 1
+
+
+def test_reloaded_proposal_saves_and_counts_like_a_live_one():
+    out = _run(
+        _reload_scenario(
+            """
+respond = (path, init) => (init.method ? null : rowsOf([{ id: "n1", status: "pending" }]));
+reload(tailBubble(), [part("n1")]);
+await flush();
+press(lines()[0], "Save"); await flush();
+out.saved = snap(lines()[0]); out.count = _userNoteCount;
+"""
+        )
+    )
+    assert out["saved"]["outcome"] == "Saved. Applies from your next conversation."
+    assert out["saved"]["buttons"] == ["Undo"]
+    assert out["count"] == 3
+
+
 class TestWiring:
+    def test_render_message_skips_the_card_for_a_user_note(self):
+        js = CHAT_JS.read_text(encoding="utf-8")
+        start = js.index("function renderMessage(m) {")
+        body = js[start : js.index("// ---------- Result table enhancement", start)]
+        assert "const reloadedNotes = [];" in body
+        assert "_collectUserNoteFromPart(part, reloadedNotes);" in body
+        assert "if (_isUserNoteTool(tc.tool)) continue;" in body
+        assert "_renderReloadedUserNotes(tailBubble, reloadedNotes);" in body
+        assert body.index("_collectUserNoteFromPart") < body.index("_buildToolCard({\n            tool: part.tool")
+
     def test_frames_route_through_the_block(self):
         js = CHAT_JS.read_text(encoding="utf-8")
         assert "if (_userNoteToolCall(frame)) break;" in js

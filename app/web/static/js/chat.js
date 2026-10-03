@@ -3444,7 +3444,7 @@ function _answerDisplayText(content) {
 const _USER_NOTE_TOOL = "remember";
 const _USER_NOTE_HOSTS = ["mcp__host__", "mcp__agnes__"];
 const _USER_NOTE_DISMISS_MS = 8000;
-const _USER_NOTE_COLLAPSED = new Set(["saved", "dismissed", "removed", "gone"]);
+const _USER_NOTE_COLLAPSED = new Set(["checking", "saved", "dismissed", "removed", "gone"]);
 const _userNoteCalls = new Map();
 const _userNoteIndexCache = new Map();
 const _userNotePending = new Map();
@@ -3470,26 +3470,36 @@ function _userNoteToolCall(frame) {
   return true;
 }
 
+function _userNoteFromResult(rawResult, args) {
+  const result = _asToolResultObject(rawResult);
+  const proposed =
+    result && typeof result === "object" && result.ok === true && typeof result.id === "string" && typeof result.agent_id === "string";
+  if (!proposed) return null;
+  return {
+    id: result.id,
+    agentId: result.agent_id,
+    status: result.status,
+    replaces: typeof result.replaces === "string" ? result.replaces : null,
+    content: String((args && args.content) || ""),
+    origin: args && args.origin,
+    reason: args && args.reason,
+  };
+}
+
 function _userNoteToolResult(frame) {
   const callId = frame.tool_use_id;
   if (!callId || !_userNoteCalls.has(callId)) return false;
   const args = _userNoteCalls.get(callId);
   _userNoteCalls.delete(callId);
-  const result = _asToolResultObject(frame.result);
-  const proposed =
-    result && typeof result === "object" && result.ok === true && typeof result.id === "string" && typeof result.agent_id === "string";
-  if (proposed) {
-    _turnUserNotes.push({
-      id: result.id,
-      agentId: result.agent_id,
-      status: result.status,
-      replaces: typeof result.replaces === "string" ? result.replaces : null,
-      content: String(args.content || ""),
-      origin: args.origin,
-      reason: args.reason,
-    });
-  }
+  const note = _userNoteFromResult(frame.result, args);
+  if (note) _turnUserNotes.push(note);
   return true;
+}
+
+function _collectUserNoteFromPart(part, sink) {
+  if (part.state !== "output-available") return;
+  const note = _userNoteFromResult(part.result, part.args);
+  if (note) sink.push(note);
 }
 
 function _resetTurnUserNotes() {
@@ -3528,7 +3538,14 @@ function _renderTurnUserNotes() {
   const batch = _turnUserNotes;
   _turnUserNotes = [];
   const article = lastAssistantArticle;
-  const bubble = article && article.querySelector(".msg-bubble");
+  _drawUserNotes(article && article.querySelector(".msg-bubble"), batch, false);
+}
+
+function _renderReloadedUserNotes(bubble, notes) {
+  _drawUserNotes(bubble, notes, true);
+}
+
+function _drawUserNotes(bubble, batch, reloaded) {
   if (!batch.length || !bubble) return;
   const root = document.getElementById("chat-messages");
   const seen = new Set();
@@ -3544,15 +3561,15 @@ function _renderTurnUserNotes() {
     box.className = "cloud-chat-notes";
     _placeInTail(bubble, box, ".cloud-chat-notes");
   }
-  for (const note of fresh) box.appendChild(_buildUserNote(note));
+  for (const note of fresh) box.appendChild(_buildUserNote(note, reloaded));
 }
 
-function _buildUserNote(note) {
+function _buildUserNote(note, reloaded) {
   const el = document.createElement("div");
   el.className = "cloud-chat-note";
   el.dataset.noteId = note.id;
   el.dataset.agentId = note.agentId;
-  note.state = note.status === "active" ? "remembered" : "proposal";
+  note.state = reloaded ? "checking" : note.status === "active" ? "remembered" : "proposal";
   note.error = "";
   note.oldText = "";
   note.busy = false;
@@ -3560,7 +3577,9 @@ function _buildUserNote(note) {
   _userNoteOf.set(el, note);
   if (note.state === "remembered" && !note.replaces) _changeUserNoteCount(1);
   _renderUserNote(el, note);
-  if (note.replaces) {
+  if (reloaded) {
+    _reconcileUserNote(el, note);
+  } else if (note.replaces) {
     _userNoteIndex(note.agentId).then(
       (rows) => {
         const row = rows.get(note.replaces);
@@ -3570,6 +3589,38 @@ function _buildUserNote(note) {
     );
   }
   return el;
+}
+
+function _reconcileUserNote(el, note) {
+  _userNoteIndex(note.agentId).then(
+    (rows) => _applyUserNoteRow(el, note, rows),
+    () => _settleUserNote(el, note, "gone"),
+  );
+}
+
+function _settleUserNote(el, note, state) {
+  if (note.state !== "checking") return;
+  note.state = state;
+  _renderUserNote(el, note);
+}
+
+function _applyUserNoteRow(el, note, rows) {
+  const row = rows.get(note.id);
+  if (!row) {
+    note.deleteSent = true;
+    _settleUserNote(el, note, "dismissed");
+  } else if (row.status === "pending") {
+    const old = note.replaces && rows.get(note.replaces);
+    if (old && typeof old.content === "string") note.oldText = old.content;
+    _settleUserNote(el, note, "proposal");
+  } else if (row.status === "active") {
+    note.noUndo = note.status !== "active";
+    _settleUserNote(el, note, note.status === "active" ? "remembered" : "saved");
+  } else if (row.status === "archived") {
+    _settleUserNote(el, note, "removed");
+  } else {
+    _settleUserNote(el, note, "gone");
+  }
 }
 
 function _showUserNoteOld(el, note, text) {
@@ -3608,6 +3659,8 @@ function _userNoteLink(el, note, label, handler) {
 }
 
 function _userNoteOutcome(note) {
+  if (note.state === "checking") return "Checking this note\u2026";
+  if (note.state === "saved" && note.noUndo) return note.replaces ? "Updated." : "Saved.";
   if (note.state === "saved") {
     return note.replaces ? "Updated. Applies from your next conversation." : "Saved. Applies from your next conversation.";
   }
@@ -3627,7 +3680,7 @@ function _userNoteControls(el, note) {
   } else if (note.state === "editing") {
     actions.appendChild(_userNoteButton(el, note, saveLabel, "cloud-chat-note-save", _userNoteSave));
     actions.appendChild(_userNoteLink(el, note, "Cancel", _userNoteCancel));
-  } else if (note.state === "saved") {
+  } else if (note.state === "saved" && !note.noUndo) {
     actions.appendChild(_userNoteLink(el, note, "Undo", _userNoteUndo));
   } else if (note.state === "dismissed" && !note.deleteSent) {
     actions.appendChild(_userNoteLink(el, note, "Undo", _userNoteUndoDismiss));
@@ -3731,6 +3784,7 @@ async function _userNoteSave(el, note) {
   if (!(await _userNoteWrite(el, note, body, "Couldn't save this note. Try again."))) return;
   if (body.content !== undefined) note.content = body.content;
   if (!note.replaces) _changeUserNoteCount(1);
+  note.noUndo = false;
   _setUserNoteState(el, note, "saved");
 }
 
@@ -7579,6 +7633,7 @@ function renderMessage(m) {
   //: after, so the collapse cap can measure a node that is already in the
   //: document.
   const nodes = [];
+  const reloadedNotes = [];
   let primary = null;
   let tailArticle = null;
 
@@ -7671,6 +7726,7 @@ function renderMessage(m) {
       // markers manager.py stores in place of a real call. Rendering those
       // unconditionally produced `tool: undefined` and an empty fence.
       if (!formatToolCall(tc)) continue;
+      if (_isUserNoteTool(tc.tool)) continue;
       nodes.push(_buildToolCard({ tool: tc.tool, args: tc.args || {}, status: "replayed" }));
     }
   } else {
@@ -7678,6 +7734,10 @@ function renderMessage(m) {
       if (!part) continue;
       if (part.type === "text") {
         pushTextBubble(part.text);
+        continue;
+      }
+      if (part.type === "tool" && _isUserNoteTool(part.tool)) {
+        _collectUserNoteFromPart(part, reloadedNotes);
         continue;
       }
       if (part.type === "tool" && part.tool) {
@@ -7775,6 +7835,7 @@ function renderMessage(m) {
   const idCarrier = primary || nodes[0] || null;
   if (m.id && idCarrier && idCarrier.dataset) idCarrier.dataset.messageId = String(m.id);
   for (const node of _groupConsecutiveToolCards(nodes)) $("chat-messages").appendChild(node);
+  _renderReloadedUserNotes(tailBubble, reloadedNotes);
   if (m.role === "assistant") _markLatestAssistant(tailArticle);
   // Measured after insertion, and against the tail article only: the cards
   // and earlier segments are siblings, not part of the answer's height —
