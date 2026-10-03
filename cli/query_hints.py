@@ -22,6 +22,7 @@ from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 
 __all__ = [
     "chat_session_not_found_hint",
+    "collection_file_not_found_hint",
     "collection_name_conflict_hint",
     "column_not_found_hint",
     "graph_not_found_hint",
@@ -61,7 +62,8 @@ def remote_table_hint(table: str, *, surface: str = "cli") -> str:
         return (
             f"`{table}` might be a `query_mode='remote'` or `server_only` table — "
             "neither has a local view. Use the `query` tool instead: it runs "
-            "server-side and routes local/remote tables automatically."
+            "server-side and routes local/remote tables automatically — or call "
+            "`snapshot_create` (filtered `select`/`where`) to keep a local copy."
         )
     return (
         f"Note: `{table}` might be a `query_mode='remote'` or "
@@ -96,7 +98,7 @@ def policied_table_snapshot_hint(table: str, *, surface: str = "cli", policied: 
     if surface == "mcp":
         return (
             f"`{table}` is now server_only -- it will not auto-sync via pull. "
-            f"Use the snapshot tool to fetch {filtered_copy}."
+            f"Call `snapshot_create` to fetch {filtered_copy}."
         )
     return (
         f"`{table}` is now server_only -- agnes pull will not download its raw "
@@ -137,6 +139,10 @@ def library_not_found_hint() -> str:
     something this caller cannot reach — so the hint can never be used to
     probe for an id's existence."""
     return "Not found. List what you can reach: agnes library list"
+
+
+def collection_file_not_found_hint(collection_id: str) -> str:
+    return f"Not found, or not readable by you. List the files you can reach: agnes collections show {collection_id}"
 
 
 def collection_name_conflict_hint(name: str, slug: str) -> str:

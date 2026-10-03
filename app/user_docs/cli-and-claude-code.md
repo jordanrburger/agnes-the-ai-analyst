@@ -64,6 +64,17 @@ somewhere else.
 Afterwards, restart Claude Code in the workspace folder. Your plugins, hooks
 and tools only load in a new session.
 
+You can also sign in with a personal access token instead of the browser.
+Create one on [your profile](/me/profile): the page shows the token once,
+together with the command to run:
+
+```bash
+agnes auth import-token --server {{ server_url }}
+```
+
+The command asks for the token and does not show it as you paste it, so it
+never lands in your shell history.
+
 ## Everyday commands
 
 | Command | What it does |
@@ -202,6 +213,23 @@ kept.
   your next request; run `agnes auth refresh-groups` first if you can't wait.
 - **Want {{ brand }} in all your projects, not just this one?**
   `agnes global enable` makes your skills and data tools available in every
-  folder on this computer.
+  folder on this computer. The data tools let your assistant do what the
+  commands above do without a terminal: query, pull, and work with snapshots
+  (estimate, create, list, drop) and see how much disk they use.
+- **Using Codex as well, or instead?** `agnes global enable --client codex`
+  sets Codex up the same way: your plugins, the data tools and the
+  {{ brand }} instructions in every folder. Restart Codex afterwards and run
+  `/hooks` once to review the two session hooks it installs. Two options are
+  remembered: `--cli-access` lets `agnes` commands run from inside Codex in
+  any folder (`--no-cli-access` takes that permission back), and
+  `--mcp-required` makes Codex refuse to start a session without the data
+  tools. `agnes global status` shows what is installed for each tool, and
+  `agnes global disable --client codex` removes all of it.
+  Codex sessions that ran in a workspace set up for Codex are uploaded by
+  `agnes push` like Claude Code's; see
+  [Privacy and your data](/documentation/privacy-and-your-data) for what that
+  covers and how to keep a session off the record.
+  The whole Codex setup is on
+  [Using {{ brand }} from Codex](/documentation/using-agnes-from-codex).
 
 More fixes are in [Troubleshooting and getting help](/documentation/troubleshooting).

@@ -239,8 +239,11 @@ def test_list_excludes_the_workspace_template(client: TestClient, session_dir: P
 
 def _visible_uploads(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
     import app.api.chat_session_files as mod
+    from app.chat.workdir import user_uploads_dir
 
-    monkeypatch.setattr(mod, "visible_upload_names", lambda email, chat_id: frozenset(names))
+    monkeypatch.setattr(
+        mod, "visible_upload_paths", lambda email, chat_id: {name: user_uploads_dir(email) / name for name in names}
+    )
 
 
 def _pooled_uploads(session_dir: Path, **files: bytes) -> Path:
@@ -1085,7 +1088,12 @@ def test_an_id_that_is_not_a_safe_path_segment_is_a_404(data_dir: Path):
 
 @pytest.mark.parametrize(
     "route",
-    ["files", "files/download?path=outputs/report.txt", "files/preview?path=outputs/report.txt", "files/raw?path=a.txt"],
+    [
+        "files",
+        "files/download?path=outputs/report.txt",
+        "files/preview?path=outputs/report.txt",
+        "files/raw?path=a.txt",
+    ],
 )
 def test_an_unsafe_id_never_reaches_the_engine(data_dir: Path, monkeypatch, route: str):
     import httpx

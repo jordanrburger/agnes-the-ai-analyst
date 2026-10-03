@@ -436,6 +436,7 @@ def test_bootstrap_json_escapes_script_close() -> None:
 def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
     monkeypatch.setattr(spa, "get_instance_brand", lambda: "Agnes")
+    monkeypatch.setattr(spa, "get_instance_brand_short", lambda: "Agnes")
     data = spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
     assert data == {
         "user": {
@@ -446,7 +447,7 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
             "can_chat": False,
         },
         "csrf_token": "tok",
-        "instance": {"name": "Acme Analyst", "brand": "Agnes"},
+        "instance": {"name": "Acme Analyst", "brand": "Agnes", "brand_short": "Agnes"},
         "route": "/me",
         "routes": [
             {"path": "/admin/widgets", "spa": True},

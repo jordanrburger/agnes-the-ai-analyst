@@ -765,6 +765,20 @@ that job fails, the `rollback-on-smoke-fail` job calls the reusable
 to the previous known-good build, marks the failed image as `:deprecated-*`,
 and opens a tracking issue labeled `bug`.
 
+The workflow's concurrency group is one per ref, but `cancel-in-progress`
+is off on `main` (#2735). A run on `main` that has started always completes:
+by the time the next merge lands, `build-and-push` has usually already
+published `:stable`/`:rapid`, and cancelling the run at that point killed
+`smoke-test` and left `rollback-on-smoke-fail` skipped, so an image reached
+every rapid-channel instance without the only automatic gate finishing.
+Main pushes now queue instead: GitHub runs one at a time, keeps at most one
+pending run, and a newer push replaces a pending one that has not started
+(that commit publishes nothing of its own and is carried by the newer build).
+The queue is also what keeps the floating tags monotonic: two overlapping main
+builds could otherwise finish out of order and the older one would re-point
+`:stable`/`:rapid` back to itself. Feature branches keep cancelling
+superseded runs, which is the force-push dedup the group was written for.
+
 ### `rollback.yml` — reusable + manual rollback
 
 Two entry points:
@@ -803,8 +817,7 @@ Notes:
   a mid-step interruption leaves production healthy with at-worst missing
   audit metadata.
 - Concurrency: `cancel-in-progress: false` (overrides the caller workflow's
-  cancellation policy) so a subsequent push to `main` won't kill a
-  rollback mid-flight.
+  cancellation policy) so a rollback is never killed mid-flight.
 
 ### `promote-daily.yml` — the daily delivery channel
 

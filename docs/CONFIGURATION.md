@@ -347,6 +347,7 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | `chat_message_feedback` retention (days, `0` = keep forever) | `retention.chat_feedback_days` | `0` | `get_chat_feedback_retention_days()` |
 | `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/telemetry/prune` job, not the sweep (on the DuckDB app-state backend at most 50,000 rows per run) | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
 | `web_journey_samples` retention (days, `0` = keep forever) — the one trail here defaulting ON, since its rows carry no content and no user id (#2951) | `retention.web_journeys_days` | `90` | `get_web_journey_retention_days()` |
+| Session transcript retention (days since last activity, `0` = keep forever) — uploaded Claude Code sessions and exported chat transcripts, each removed with the rows derived from it; see `docs/observability.md` | `retention.session_transcripts_days` | `0` | `get_session_transcripts_retention_days()` |
 
 ### Conversation corpus export (push sink)
 
@@ -451,7 +452,7 @@ The main configuration file lives at `config/instance.yaml`. See
 
 ```yaml
 instance:
-  name: "AI Harness"        # UI title, email subjects (get_instance_name)
+  name: "Acme Analytics"     # UI title, email subjects (get_instance_name)
   subtitle: "Acme Corp"          # Header subtitle (get_instance_subtitle)
   copyright: "Acme Corp"         # Footer credit, "Deployed by …" (get_instance_copyright)
   brand: "Acme Analyst"          # Product brand string (get_instance_brand)
@@ -587,6 +588,8 @@ values. Never commit `.env`.
 | `JIRA_API_TOKEN` | Legacy fallback for the `jira/api_token` vault secret (`agnes admin jira-secret set api_token`) |
 | `JIRA_REFRESH_FIELDS` | Legacy fallback for `jira.refresh_fields` |
 | `JIRA_ORG_DETAIL_FIELDS` | Legacy fallback for `jira.org_detail_fields` |
+| `JIRA_PROJECT` | Legacy fallback for `jira.project` |
+| `JIRA_PARQUET_DIR` | Legacy override of where the SLA poll and the consistency check read and write Jira parquets; unset, they use the served `${DATA_DIR}/extracts/jira/data` |
 | `JIRA_CLOUD_ID` | Legacy fallback for `jira.cloud_id` |
 | `DESKTOP_JWT_SECRET` | HS256 secret the notifications WebSocket (`/api/notifications/ws`) validates client tokens against. Unset = every connection fails auth (fail-closed). No in-repo flow mints these tokens yet — see issue #412. |
 | `CONFIG_DIR` | Override config directory path |

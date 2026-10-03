@@ -422,7 +422,7 @@ SWITCHES: tuple[Switch, ...] = (
         env_var="AGNES_SESSION_ANALYSIS_ENABLED",
         kind="bool",
         default=False,
-        effect="restart",
+        effect="live",
         category="product",
         editable=True,
         description=(
@@ -436,7 +436,7 @@ SWITCHES: tuple[Switch, ...] = (
         env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
         kind="bool",
         default=False,
-        effect="restart",
+        effect="live",
         category="product",
         editable=True,
         description=(
@@ -930,6 +930,38 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="wallet",
+        config_keys=("wallet", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent Wallet: agents pay x402 services from the instance's operating wallet "
+            "within a Spending Mandate a user gives them. Gates only NEW spending "
+            "authority (creating mandates and purchases): reconciliation, finance views, "
+            "freezes and key provisioning keep working when it is off. Postgres-only "
+            "(A3 ratchet). Experimental - off by default."
+        ),
+    ),
+    Switch(
+        name="wallet_intent_check",
+        config_keys=("wallet", "intent_check_enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Before an Agent Wallet purchase is signed, a model compares the purchase "
+            "with the Spending Mandate's task and refuses a mismatch. On by default; "
+            "turn off only where the extra model call is unwanted."
+        ),
+    ),
+    Switch(
         name="graph",
         config_keys=("graph", "enabled"),
         env_var="AGNES_GRAPH_ENABLED",
@@ -1049,13 +1081,13 @@ SWITCHES: tuple[Switch, ...] = (
         env_var="AGNES_ACL_SYNC_INTERVAL_HOURS",
         kind="int",
         default=4,
-        effect="restart",
+        effect="live",
         category="product",
         editable=True,
         description=(
             "Hours between SharePoint ACL sync runs (scope + zone root permission "
             "re-reads). The source-side revocation window is at most this long. "
-            "Read by the scheduler sidecar at startup."
+            "The scheduler re-reads it every minute, so a change applies within about a minute."
         ),
     ),
     Switch(
@@ -1095,6 +1127,36 @@ SWITCHES: tuple[Switch, ...] = (
             "cadence. Daily by default so a newly broken-inheritance subtree is "
             "detected within ~a day (MUST NOT posture); raise it if the Graph probe "
             "budget on a very large tenant becomes a problem."
+        ),
+    ),
+    Switch(
+        name="claude_http_mcp",
+        config_keys=("features", "claude_http_mcp"),
+        env_var="AGNES_CLAUDE_HTTP_MCP",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Register the hosted HTTP MCP server (`agnes_server`) in Claude Code next to the "
+            "local stdio server when the CLI converges the user-scope layer. Off: Claude Code "
+            "keeps the local stdio server only, as before. Codex is unaffected by this switch."
+        ),
+    ),
+    Switch(
+        name="mcp_fast_start_windows",
+        config_keys=("features", "mcp_fast_start_windows"),
+        env_var="AGNES_MCP_FAST_START_WINDOWS",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Let `agnes mcp` on Windows start the stdio MCP server before the rest of the CLI "
+            "loads (the fast path macOS and Linux always use). Off until verified on Windows: "
+            "the fast path skips the console UTF-8 setup the full CLI performs."
         ),
     ),
 )

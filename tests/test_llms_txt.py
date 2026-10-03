@@ -95,3 +95,37 @@ class TestRenderLlmsTxt:
 
         doc = render_llms_txt(server_url="http://x", instance_brand=None, override_content="{% if %}")
         assert "agnes onboard" in doc
+
+
+class TestLlmsTxtCodexVariant:
+    def test_codex_variant_installs_codex_and_never_names_claude(self, seeded_app):
+        r = seeded_app["client"].get("/llms.txt", params={"agent": "codex"})
+        assert r.status_code == 200
+        body = r.text
+        assert "--client codex" in body
+        assert "Restart Codex" in body
+        assert "/hooks" in body
+        assert "claude" not in body.lower()
+        assert not _JWT_LOOKING.search(body)
+
+    def test_default_and_unknown_agent_are_the_claude_document(self, seeded_app):
+        client = seeded_app["client"]
+        default = client.get("/llms.txt").text
+        assert client.get("/llms.txt", params={"agent": "claude-code"}).text == default
+        assert client.get("/llms.txt", params={"agent": "nonsense"}).text == default
+        assert "--client codex" not in default
+        assert "Claude Code" in default
+
+    def test_both_variants_tell_the_agent_to_create_the_folder_first(self, seeded_app):
+        client = seeded_app["client"]
+        for params in ({}, {"agent": "codex"}):
+            body = client.get("/llms.txt", params=params).text
+            assert "mkdir -p <FOLDER>" in body
+            assert body.index("mkdir -p <FOLDER>") < body.index("agnes onboard --server-url")
+
+    def test_override_is_kept_and_gets_a_codex_note(self):
+        from app.web.setup_instructions import render_llms_txt
+
+        doc = render_llms_txt(server_url="http://x", instance_brand=None, override_content="MARKER", agent="codex")
+        assert "MARKER" in doc
+        assert "## For Codex" in doc and "/hooks" in doc

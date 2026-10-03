@@ -2766,9 +2766,9 @@ def get_audit_retention_days() -> int:
     ``blocked_bundle_ttl_days``'s "0 = retain indefinitely" convention).
     ``sync_history``, ``llm_usage`` and ``agent_scope_snapshots`` now have
     their own opt-in ``retention.*_days`` knobs (Track E3 Slice 1, default
-    0 = off — see the ``get_*_retention_days`` functions below); chat
-    transcripts and CLI session JSONLs still have no retention policy — see
-    docs/observability.md.
+    0 = off — see the ``get_*_retention_days`` functions below), and so do
+    the transcript files of the session store
+    (``retention.session_transcripts_days``) — see docs/observability.md.
     """
     val = get_value("audit", "retention_days", default=365)
     try:
@@ -2815,6 +2815,14 @@ def get_chat_feedback_retention_days() -> int:
     free-text comment, so an operator who wants a clock on them has one.
     """
     val = get_value("retention", "chat_feedback_days", default=0)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 0
+
+
+def get_session_transcripts_retention_days() -> int:
+    val = get_value("retention", "session_transcripts_days", default=0)
     try:
         return max(0, int(val))
     except (TypeError, ValueError):

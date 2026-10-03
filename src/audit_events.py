@@ -473,6 +473,54 @@ CATALOG: dict[str, AuditEvent] = {
     "slack.secret.read": AuditEvent(
         "slack.secret.read", "read", "The server-wide Slack bot secrets' presence/source status was read."
     ),
+    "wallet.key.set": AuditEvent("wallet.key.set", "mutation", "The Agent Wallet operating key was set or rotated."),
+    "wallet.key.delete": AuditEvent(
+        "wallet.key.delete", "mutation", "The Agent Wallet operating key was deleted and its wallet retired."
+    ),
+    "wallet.rpc.set": AuditEvent("wallet.rpc.set", "mutation", "The Agent Wallet chain RPC URL was set."),
+    "wallet.secrets.read": AuditEvent(
+        "wallet.secrets.read", "read", "The Agent Wallet key and RPC URL presence status was read."
+    ),
+    "wallet.allowance.set": AuditEvent(
+        "wallet.allowance.set", "mutation", "A user's Agent Wallet Spending Allowance was set or changed."
+    ),
+    "wallet.allowance.read": AuditEvent(
+        "wallet.allowance.read", "read", "The Agent Wallet Spending Allowances were listed."
+    ),
+    "wallet.mandate.create": AuditEvent(
+        "wallet.mandate.create", "mutation", "A Spending Mandate was created for an agent."
+    ),
+    "wallet.mandate.read": AuditEvent("wallet.mandate.read", "read", "Spending Mandates were listed."),
+    "wallet.mandate.revoke": AuditEvent("wallet.mandate.revoke", "mutation", "A Spending Mandate was revoked."),
+    "wallet.overview.read": AuditEvent(
+        "wallet.overview.read", "read", "The Agent Wallet overview (balance, outstanding and settled spend) was read."
+    ),
+    "wallet.purchases.read": AuditEvent(
+        "wallet.purchases.read", "read", "The Wallet Purchases list or CSV export was read."
+    ),
+    "wallet.merchant.read": AuditEvent("wallet.merchant.read", "read", "The Agent Wallet Merchants were listed."),
+    "wallet.merchant.update": AuditEvent(
+        "wallet.merchant.update", "mutation", "A Merchant was blocked, promoted or reset."
+    ),
+    "wallet.freeze": AuditEvent("wallet.freeze", "mutation", "The Agent Wallet was frozen."),
+    "wallet.unfreeze": AuditEvent("wallet.unfreeze", "mutation", "The Agent Wallet was unfrozen."),
+    "wallet.scan.resume": AuditEvent(
+        "wallet.scan.resume", "mutation", "Halted Agent Wallet reconciliation was resumed after a chain check."
+    ),
+    "wallet.purchase": AuditEvent(
+        "wallet.purchase", "mutation", "An agent made or was refused a Wallet Purchase under a Spending Mandate."
+    ),
+    "wallet.quote": AuditEvent(
+        "wallet.quote", "read", "An agent asked a Merchant for its x402 price without paying (a quote)."
+    ),
+    "wallet.status.read": AuditEvent(
+        "wallet.status.read", "read", "An agent read its Spending Mandate balance and recent Wallet Purchases."
+    ),
+    "wallet.discover.read": AuditEvent(
+        "wallet.discover.read",
+        "read",
+        "Someone searched the x402 discovery catalog for services the Agent Wallet can pay.",
+    ),
     "jira.secret.set": AuditEvent("jira.secret.set", "mutation", "A Jira connector secret was set/rotated in the vault."),
     "jira.secret.clear": AuditEvent(
         "jira.secret.clear", "mutation", "A Jira connector secret was cleared from the vault."
@@ -923,6 +971,11 @@ CATALOG: dict[str, AuditEvent] = {
         "sharepoint_connection.acl_site_group_map_set",
         "mutation",
         "An admin set a SharePoint connection's site-group -> Agnes-group ACL mirroring map.",
+    ),
+    "sharepoint_connection.acl_site_group_map_scrubbed": AuditEvent(
+        "sharepoint_connection.acl_site_group_map_scrubbed",
+        "mutation",
+        "A deleted Agnes group's id was removed from a SharePoint connection's site-group ACL mirroring map.",
     ),
     "sharepoint_connection.clone": AuditEvent(
         "sharepoint_connection.clone",

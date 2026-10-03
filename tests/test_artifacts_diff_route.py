@@ -44,6 +44,7 @@ class _Svc:
 def client_at(monkeypatch):
     from app.api import artifacts
 
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     pub = {"id": "p1", "owner_user_id": "owner", "visibility": "instance", "instance_audience": "shared"}
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: type("R", (), {"get": lambda self, _id: pub})())
     app = FastAPI()

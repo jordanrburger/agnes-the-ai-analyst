@@ -1087,7 +1087,7 @@ async def kai_mcp(
 #: than how to work inside one. They are meaningless in another engine's
 #: sandbox — it has its own image — so they are not shipped. Everything else in
 #: the template is workspace content and goes as-is.
-_WORKSPACE_EXCLUDED_TOPLEVEL = frozenset({"docker-sandbox"})
+_WORKSPACE_EXCLUDED_TOPLEVEL = frozenset({"docker-sandbox", "uploads"})
 
 #: Directory names dropped at ANY depth, and the suffix that goes with them.
 #: ``__pycache__`` is not workspace content: it is bytecode the SERVER's
@@ -1519,23 +1519,23 @@ def _uploads_dir_for(session: Any) -> Path | None:
     return user_uploads_dir(user_email)
 
 
-def _visible_upload_names_for(session: Any) -> frozenset[str]:
+def _visible_upload_names_for(session: Any) -> dict[str, Path]:
     """This session's chat-scoped subset of ``_uploads_dir_for`` (TEAG-212).
 
     Same co-session / missing-email short-circuit as :func:`_uploads_dir_for`
-    (an empty set either way, so the archive carries no uploads for a session
+    (an empty mapping either way, so the archive carries no uploads for a session
     that has none by design) — the chat id is what narrows the shared
     directory down to what THIS chat may see.
     """
     if session is None or getattr(session, "is_co_session", False):
-        return frozenset()
+        return {}
     user_email = getattr(session, "user_email", None)
     chat_id = getattr(session, "id", None)
     if not user_email or not chat_id:
-        return frozenset()
-    from app.chat.sandbox_uploads import visible_upload_names
+        return {}
+    from app.chat.sandbox_uploads import visible_upload_paths
 
-    return visible_upload_names(user_email, chat_id)
+    return visible_upload_paths(user_email, chat_id)
 
 
 #: Project-scope settings file inside the shipped tree — where a plugin's hooks

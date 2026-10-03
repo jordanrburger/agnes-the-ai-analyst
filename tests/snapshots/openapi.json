@@ -909,6 +909,16 @@
             "title": "Input",
             "type": "string"
           },
+          "mandate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MandateSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "metadata": {
             "anyOf": [
               {
@@ -1412,6 +1422,68 @@
           "usage"
         ],
         "title": "AgentRunOut",
+        "type": "object"
+      },
+      "AllowanceBody": {
+        "properties": {
+          "daily_usd": {
+            "title": "Daily Usd",
+            "type": "string"
+          },
+          "frozen": {
+            "default": false,
+            "title": "Frozen",
+            "type": "boolean"
+          },
+          "monthly_usd": {
+            "title": "Monthly Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "daily_usd",
+          "monthly_usd"
+        ],
+        "title": "AllowanceBody",
+        "type": "object"
+      },
+      "AllowanceView": {
+        "properties": {
+          "daily_usd": {
+            "title": "Daily Usd",
+            "type": "string"
+          },
+          "frozen": {
+            "title": "Frozen",
+            "type": "boolean"
+          },
+          "monthly_usd": {
+            "title": "Monthly Usd",
+            "type": "string"
+          },
+          "set_by": {
+            "title": "Set By",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "daily_usd",
+          "monthly_usd",
+          "frozen",
+          "set_by",
+          "updated_at"
+        ],
+        "title": "AllowanceView",
         "type": "object"
       },
       "AnalystInitialWorkspaceResponse": {
@@ -7852,10 +7924,43 @@
       },
       "Body_import_metrics_api_admin_metrics_import_post": {
         "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
           "file": {
-            "contentMediaType": "application/octet-stream",
+            "items": {
+              "contentMediaType": "application/octet-stream",
+              "type": "string"
+            },
             "title": "File",
+            "type": "array"
+          },
+          "mode": {
+            "default": "upload",
+            "enum": [
+              "upload",
+              "directory"
+            ],
+            "title": "Mode",
             "type": "string"
+          },
+          "prune": {
+            "default": false,
+            "title": "Prune",
+            "type": "boolean"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
           }
         },
         "required": [
@@ -8658,6 +8763,20 @@
         "title": "BundleSubmit",
         "type": "object"
       },
+      "CancelResponse": {
+        "description": "``POST /cancel/{job_id}``.",
+        "properties": {
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "cancelled"
+        ],
+        "title": "CancelResponse",
+        "type": "object"
+      },
       "CatalogParentPackage": {
         "properties": {
           "name": {
@@ -9141,6 +9260,17 @@
           "kind": {
             "title": "Kind",
             "type": "string"
+          },
+          "registration_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registration Error"
           },
           "size_bytes": {
             "title": "Size Bytes",
@@ -10141,6 +10271,20 @@
       },
       "CreateAgentRequest": {
         "properties": {
+          "connections": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connections"
+          },
           "description": {
             "anyOf": [
               {
@@ -13633,6 +13777,246 @@
         "title": "DatasourceSecretBody",
         "type": "object"
       },
+      "DbJobStatus": {
+        "description": "``GET /job/{job_id}`` \u2014 the migration job file on disk, URL fields\nredacted. Optional fields reflect the job's lifecycle stage: a pending\njob carries ``queued_at`` + the ``*_pinned_ip`` fields, a running/\nterminal job (written by the migrator, schema_version 1) carries\n``started_at``/``summary``/``error``/``table_progress`` instead.\n``summary`` and ``error`` are genuinely open-ended (the migrator's own\nper-run diagnostics), so they stay ``dict[str, Any]``.",
+        "properties": {
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "current_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Step"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "progress_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress Pct"
+          },
+          "queued_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queued At"
+          },
+          "schema_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Version"
+          },
+          "source_backend": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Backend"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "source_url_pinned_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url Pinned Ip"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "table_progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TableProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target_backend": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Backend"
+          },
+          "target_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Url"
+          },
+          "target_url_pinned_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Url Pinned Ip"
+          }
+        },
+        "required": [
+          "job_id",
+          "status"
+        ],
+        "title": "DbJobStatus",
+        "type": "object"
+      },
+      "DbStateResponse": {
+        "description": "``GET /state`` \u2014 current backend, allowed transitions, any active\nmigration job, and host applier liveness.",
+        "properties": {
+          "allowed_transitions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Transitions",
+            "type": "array"
+          },
+          "applier_last_tick_age_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applier Last Tick Age S"
+          },
+          "backend": {
+            "title": "Backend",
+            "type": "string"
+          },
+          "current_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Job Id"
+          },
+          "url_redacted": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url Redacted"
+          }
+        },
+        "required": [
+          "backend",
+          "allowed_transitions"
+        ],
+        "title": "DbStateResponse",
+        "type": "object"
+      },
       "DecisionCreate": {
         "properties": {
           "decided_at": {
@@ -15051,6 +15435,82 @@
         "title": "DisablePluginRequest",
         "type": "object"
       },
+      "DiscoveredService": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "network": {
+            "title": "Network",
+            "type": "string"
+          },
+          "pay_to": {
+            "title": "Pay To",
+            "type": "string"
+          },
+          "price_usd": {
+            "title": "Price Usd",
+            "type": "string"
+          },
+          "resource": {
+            "title": "Resource",
+            "type": "string"
+          },
+          "scheme": {
+            "title": "Scheme",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource",
+          "description",
+          "method",
+          "price_usd",
+          "pay_to",
+          "network",
+          "scheme"
+        ],
+        "title": "DiscoveredService",
+        "type": "object"
+      },
+      "DiscoveryView": {
+        "properties": {
+          "catalog_synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Synced At"
+          },
+          "network": {
+            "title": "Network",
+            "type": "string"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoveredService"
+            },
+            "title": "Services",
+            "type": "array"
+          }
+        },
+        "required": [
+          "network",
+          "services",
+          "catalog_synced_at"
+        ],
+        "title": "DiscoveryView",
+        "type": "object"
+      },
       "DismissResponse": {
         "properties": {
           "dismissed": {
@@ -16263,6 +16723,151 @@
           "size"
         ],
         "title": "FileEntry",
+        "type": "object"
+      },
+      "FinancePurchaseView": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "funding_user_id": {
+            "title": "Funding User Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mandate_id": {
+            "title": "Mandate Id",
+            "type": "string"
+          },
+          "merchant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merchant Id"
+          },
+          "merchant_origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merchant Origin"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
+          "reserved_at": {
+            "format": "date-time",
+            "title": "Reserved At",
+            "type": "string"
+          },
+          "response_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Status"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          },
+          "tx_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tx Hash"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reserved_at",
+          "funding_user_id",
+          "agent_id",
+          "session_id",
+          "turn_id",
+          "mandate_id",
+          "merchant_id",
+          "merchant_origin",
+          "url",
+          "purpose",
+          "amount_usd",
+          "state",
+          "refusal",
+          "tx_hash",
+          "response_status"
+        ],
+        "title": "FinancePurchaseView",
         "type": "object"
       },
       "FollowUpIn": {
@@ -19790,6 +20395,188 @@
         "title": "MagicLinkVerify",
         "type": "object"
       },
+      "MandateCreateBody": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "per_purchase_cap_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Purchase Cap Usd"
+          },
+          "period": {
+            "default": "none",
+            "enum": [
+              "none",
+              "monthly"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "task": {
+            "maxLength": 2000,
+            "title": "Task",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount_usd",
+          "task",
+          "agent_id",
+          "expires_at"
+        ],
+        "title": "MandateCreateBody",
+        "type": "object"
+      },
+      "MandateSpec": {
+        "properties": {
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "per_purchase_cap_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Purchase Cap Usd"
+          },
+          "task": {
+            "maxLength": 2000,
+            "title": "Task",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount_usd",
+          "task"
+        ],
+        "title": "MandateSpec",
+        "type": "object"
+      },
+      "MandateView": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "funding_user_id": {
+            "title": "Funding User Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "per_purchase_cap_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Purchase Cap Usd"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "revoked_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked By"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "task": {
+            "title": "Task",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "funding_user_id",
+          "agent_id",
+          "session_id",
+          "task",
+          "amount_usd",
+          "period",
+          "per_purchase_cap_usd",
+          "expires_at",
+          "status",
+          "revoked_by",
+          "created_at"
+        ],
+        "title": "MandateView",
+        "type": "object"
+      },
       "MarketplaceItem": {
         "properties": {
           "added": {
@@ -20959,6 +21746,175 @@
         "title": "MemoryStatsResponse",
         "type": "object"
       },
+      "MerchantStatusBody": {
+        "properties": {
+          "daily_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Usd"
+          },
+          "monthly_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Usd"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "observed",
+              "blocked",
+              "promoted"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "MerchantStatusBody",
+        "type": "object"
+      },
+      "MerchantView": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "daily_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Usd"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "first_seen_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen Agent Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "monthly_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Usd"
+          },
+          "network": {
+            "title": "Network",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "pay_to": {
+            "title": "Pay To",
+            "type": "string"
+          },
+          "published_max_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Max Usd"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "origin",
+          "pay_to",
+          "network",
+          "display_name",
+          "status",
+          "status_reason",
+          "daily_usd",
+          "monthly_usd",
+          "published_max_usd",
+          "first_seen_agent_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "MerchantView",
+        "type": "object"
+      },
       "MetricCreate": {
         "properties": {
           "category": {
@@ -21045,11 +22001,6 @@
               }
             ],
             "title": "Notes"
-          },
-          "source": {
-            "default": "manual",
-            "title": "Source",
-            "type": "string"
           },
           "sql": {
             "title": "Sql",
@@ -21205,6 +22156,25 @@
           "target"
         ],
         "title": "MigrateRequest",
+        "type": "object"
+      },
+      "MigrateResponse": {
+        "description": "``POST /migrate`` \u2014 the queued job's id, immediately after write.",
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "status"
+        ],
+        "title": "MigrateResponse",
         "type": "object"
       },
       "MiningRunResult": {
@@ -24011,6 +24981,237 @@
         "title": "PullConfirmTypeReport",
         "type": "object"
       },
+      "PurchaseBody": {
+        "properties": {
+          "body_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Base64"
+          },
+          "expected_deliverable": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Expected Deliverable",
+            "type": "string"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Headers",
+            "type": "object"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "max_amount_usd": {
+            "title": "Max Amount Usd",
+            "type": "string"
+          },
+          "method": {
+            "default": "GET",
+            "title": "Method",
+            "type": "string"
+          },
+          "purpose": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Purpose",
+            "type": "string"
+          },
+          "quote_only": {
+            "default": false,
+            "title": "Quote Only",
+            "type": "boolean"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "max_amount_usd",
+          "purpose",
+          "expected_deliverable",
+          "idempotency_key"
+        ],
+        "title": "PurchaseBody",
+        "type": "object"
+      },
+      "PurchaseOutcomeView": {
+        "properties": {
+          "amount_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Usd"
+          },
+          "body_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Base64"
+          },
+          "delivered": {
+            "title": "Delivered",
+            "type": "boolean"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Headers",
+            "type": "object"
+          },
+          "merchant": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merchant"
+          },
+          "paid": {
+            "title": "Paid",
+            "type": "boolean"
+          },
+          "purchase_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Id"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
+          "response_available": {
+            "title": "Response Available",
+            "type": "boolean"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "paid",
+          "purchase_id",
+          "amount_usd",
+          "merchant",
+          "status",
+          "headers",
+          "body_base64",
+          "truncated",
+          "state",
+          "response_available",
+          "delivered"
+        ],
+        "title": "PurchaseOutcomeView",
+        "type": "object"
+      },
+      "PurchaseQuoteView": {
+        "properties": {
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "asset": {
+            "title": "Asset",
+            "type": "string"
+          },
+          "merchant": {
+            "additionalProperties": true,
+            "title": "Merchant",
+            "type": "object"
+          },
+          "network": {
+            "title": "Network",
+            "type": "string"
+          },
+          "pay_to": {
+            "title": "Pay To",
+            "type": "string"
+          },
+          "quoted": {
+            "title": "Quoted",
+            "type": "boolean"
+          },
+          "resource": {
+            "title": "Resource",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quoted",
+          "amount_usd",
+          "merchant",
+          "pay_to",
+          "network",
+          "asset",
+          "resource"
+        ],
+        "title": "PurchaseQuoteView",
+        "type": "object"
+      },
       "QueryRequest": {
         "properties": {
           "limit": {
@@ -25128,6 +26329,23 @@
           "pending"
         ],
         "title": "RestartSignal",
+        "type": "object"
+      },
+      "ResumeScanBody": {
+        "properties": {
+          "wallet_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wallet Id"
+          }
+        },
+        "title": "ResumeScanBody",
         "type": "object"
       },
       "RotateSecretRequest": {
@@ -29537,6 +30755,21 @@
             "title": "Override Email",
             "type": "string"
           },
+          "review_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "held",
+                  "in_flight"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review State"
+          },
           "sibling_submissions": {
             "items": {
               "$ref": "#/components/schemas/StoreSubmissionSiblingItem"
@@ -30401,6 +31634,29 @@
           "reason"
         ],
         "title": "TablePolicyDiagnosis",
+        "type": "object"
+      },
+      "TableProgress": {
+        "properties": {
+          "current_table": {
+            "title": "Current Table",
+            "type": "string"
+          },
+          "tables_done": {
+            "title": "Tables Done",
+            "type": "integer"
+          },
+          "tables_total": {
+            "title": "Tables Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "current_table",
+          "tables_done",
+          "tables_total"
+        ],
+        "title": "TableProgress",
         "type": "object"
       },
       "TableQueryRequest": {
@@ -31910,6 +33166,20 @@
       },
       "UpdateAgentRequest": {
         "properties": {
+          "connections": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connections"
+          },
           "connections_mode": {
             "anyOf": [
               {
@@ -34016,6 +35286,342 @@
         "title": "VoteRequest",
         "type": "object"
       },
+      "WalletError": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "WalletError",
+        "type": "object"
+      },
+      "WalletKeyBody": {
+        "properties": {
+          "private_key": {
+            "title": "Private Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "private_key"
+        ],
+        "title": "WalletKeyBody",
+        "type": "object"
+      },
+      "WalletKeyResponse": {
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "network": {
+            "title": "Network",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "network"
+        ],
+        "title": "WalletKeyResponse",
+        "type": "object"
+      },
+      "WalletOverview": {
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "balance_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance Error"
+          },
+          "balance_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance Usd"
+          },
+          "network": {
+            "title": "Network",
+            "type": "string"
+          },
+          "outstanding_usd": {
+            "title": "Outstanding Usd",
+            "type": "string"
+          },
+          "scan_cursor_block": {
+            "title": "Scan Cursor Block",
+            "type": "integer"
+          },
+          "scan_halted_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Halted Reason"
+          },
+          "settled_month_usd": {
+            "title": "Settled Month Usd",
+            "type": "string"
+          },
+          "settled_today_usd": {
+            "title": "Settled Today Usd",
+            "type": "string"
+          },
+          "signed_count": {
+            "title": "Signed Count",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "network",
+          "status",
+          "balance_usd",
+          "balance_error",
+          "outstanding_usd",
+          "settled_today_usd",
+          "settled_month_usd",
+          "signed_count",
+          "scan_cursor_block",
+          "scan_halted_reason"
+        ],
+        "title": "WalletOverview",
+        "type": "object"
+      },
+      "WalletPurchaseSummary": {
+        "properties": {
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "merchant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merchant Id"
+          },
+          "purchase_id": {
+            "title": "Purchase Id",
+            "type": "string"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
+          "reserved_at": {
+            "title": "Reserved At",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purchase_id",
+          "state",
+          "amount_usd",
+          "url",
+          "merchant_id",
+          "reserved_at",
+          "refusal"
+        ],
+        "title": "WalletPurchaseSummary",
+        "type": "object"
+      },
+      "WalletRpcBody": {
+        "properties": {
+          "network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "WalletRpcBody",
+        "type": "object"
+      },
+      "WalletSecretsStatus": {
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "key": {
+            "title": "Key",
+            "type": "boolean"
+          },
+          "rpc_url": {
+            "title": "Rpc Url",
+            "type": "boolean"
+          },
+          "rpc_urls": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Rpc Urls",
+            "type": "object"
+          }
+        },
+        "required": [
+          "key",
+          "rpc_url",
+          "rpc_urls",
+          "address"
+        ],
+        "title": "WalletSecretsStatus",
+        "type": "object"
+      },
+      "WalletState": {
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "network": {
+            "title": "Network",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "address",
+          "network",
+          "status"
+        ],
+        "title": "WalletState",
+        "type": "object"
+      },
+      "WalletStatusView": {
+        "properties": {
+          "mandate_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mandate Id"
+          },
+          "outstanding_usd": {
+            "title": "Outstanding Usd",
+            "type": "string"
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/WalletPurchaseSummary"
+            },
+            "title": "Recent",
+            "type": "array"
+          },
+          "remaining_usd": {
+            "title": "Remaining Usd",
+            "type": "string"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          }
+        },
+        "required": [
+          "mandate_id",
+          "task",
+          "remaining_usd",
+          "outstanding_usd",
+          "recent"
+        ],
+        "title": "WalletStatusView",
+        "type": "object"
+      },
       "WatchChannel": {
         "description": "A watch channel without its signing key; ``secret`` only on create.",
         "properties": {
@@ -35386,7 +36992,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.4.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -43829,9 +45435,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Cancel Job Api Admin Db Cancel  Job Id  Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/CancelResponse"
                 }
               }
             },
@@ -43896,9 +45500,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Job Api Admin Db Job  Job Id  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/DbJobStatus"
                 }
               }
             },
@@ -43964,9 +45566,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Start Migration Api Admin Db Migrate Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/MigrateResponse"
                 }
               }
             },
@@ -44022,9 +45622,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Db State Api Admin Db State Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/DbStateResponse"
                 }
               }
             },
@@ -49416,7 +51014,7 @@
     },
     "/api/admin/metrics/import": {
       "post": {
-        "description": "Import metrics from uploaded YAML file.",
+        "description": "Import metrics from uploaded YAML files (admin only).\n\nSend one or more `file` parts. A part's filename may carry a directory\n(`revenue/mrr.yml`); a metric with no `category` of its own takes that\ndirectory name, exactly as `agnes admin metrics import` does.\n\n`mode=upload` (default) stamps `web_upload`, a writer `prune` never touches.\n`mode=directory` is a directory sync: it stamps `yaml_import` like the CLI\nand only parts shaped `<dir>/<file>.yml` are read. `prune` and `source_ref`\nbelong to that mode and are refused without it. `prune` treats the parts\nsent as the WHOLE export directory: every `yaml_import` metric of the same\n`source_ref` that the upload does not name is deleted, so send the complete\ndirectory and run `dry_run` first. A file that cannot be read as metrics\nrefuses the prune. `dry_run` reports what would change and writes nothing.\nFiles the import did not read are returned under `skipped`; files that held\nno readable metric, or an entry without a `name`, under `unreadable`.",
         "operationId": "import_metrics_api_admin_metrics_import_post",
         "parameters": [
           {
@@ -52802,7 +54400,7 @@
     },
     "/api/admin/registry/{table_id}": {
       "delete": {
-        "description": "Unregister a table from the system.\n\nFor BQ rows, schedules a background rebuild so the dropped row's\nmaster view is removed from analytics.duckdb (rather than hanging\naround until the next scheduled sync).\n\nFor materialized rows, also removes the canonical parquet at\n`${DATA_DIR}/extracts/<source_type>/data/<id>.parquet` and clears\nthe matching `sync_state` row. Without these two cleanups, the\nmanifest endpoint kept advertising the dropped table to `agnes pull`\n(sync_state-driven) and the orchestrator's next rebuild could\nresurrect a master view from the leftover parquet (E2E sub-agent\nfinding 2026-05-01). That parquet drop used to be limited to an\nallowlist of `source_type in (\"bigquery\", \"keboola\")`; it is not any\nmore (#2587) \u2014 a materialized Snowflake or Databricks row left its\nparquet behind on every unregistration, for no reason the allowlist\never expressed.\n\nThe source's extract directory is NOT touched, even when this was its\nlast registered row. `src.remote_attach_gate` makes a leftover\n`_remote_attach` inert \u2014 nothing replays it without a registry row\nbehind it \u2014 and each connector's `rebuild_from_registry` disarms the\nfile itself. Deleting the directory from here was tried and pulled\nback out: it races a concurrent registration of another table under\nthe same source, and a wrong delete costs an operator their parquets\nwhile a wrong keep costs nothing but disk.\n\nThe table's `data_package_tables` memberships and `resource_grants`\nrows go with it \u2014 cleared inside `TableRegistryRepository.unregister`\non both backends, since a DELETE that leaves them behind means\nsomething different on DuckDB (a foreign-key violation surfacing as a\nraw 500) than on Postgres (an orphan junction row). See that repo\nmethod's docstring.\n\nHow many of each went with it is recorded in the audit row\n(`package_memberships_removed` / `grants_revoked`, both always present\neven at zero \u2014 same shape as the plugin-disable precedent in\n`app/api/marketplaces.py`). Revoking grants is an access-control\nchange, and without the counts the audit log cannot answer \"who lost\naccess to what\" for the event that caused it.",
+        "description": "Unregister a table from the system.\n\nA row ingested from a collection file (`source_type='collection'`) is\nrefused with 409 `collection_owned_table`: the file owns the table, so it\nis removed by deleting the file from its collection.\n\nFor BQ rows, schedules a background rebuild so the dropped row's\nmaster view is removed from analytics.duckdb (rather than hanging\naround until the next scheduled sync).\n\nFor materialized rows, also removes the canonical parquet at\n`${DATA_DIR}/extracts/<source_type>/data/<id>.parquet` and clears\nthe matching `sync_state` row. Without these two cleanups, the\nmanifest endpoint kept advertising the dropped table to `agnes pull`\n(sync_state-driven) and the orchestrator's next rebuild could\nresurrect a master view from the leftover parquet (E2E sub-agent\nfinding 2026-05-01). That parquet drop used to be limited to an\nallowlist of `source_type in (\"bigquery\", \"keboola\")`; it is not any\nmore (#2587) \u2014 a materialized Snowflake or Databricks row left its\nparquet behind on every unregistration, for no reason the allowlist\never expressed.\n\nThe source's extract directory is NOT touched, even when this was its\nlast registered row. `src.remote_attach_gate` makes a leftover\n`_remote_attach` inert \u2014 nothing replays it without a registry row\nbehind it \u2014 and each connector's `rebuild_from_registry` disarms the\nfile itself. Deleting the directory from here was tried and pulled\nback out: it races a concurrent registration of another table under\nthe same source, and a wrong delete costs an operator their parquets\nwhile a wrong keep costs nothing but disk.\n\nThe table's `data_package_tables` memberships and `resource_grants`\nrows go with it \u2014 cleared inside `TableRegistryRepository.unregister`\non both backends, since a DELETE that leaves them behind means\nsomething different on DuckDB (a foreign-key violation surfacing as a\nraw 500) than on Postgres (an orphan junction row). See that repo\nmethod's docstring.\n\nHow many of each went with it is recorded in the audit row\n(`package_memberships_removed` / `grants_revoked`, both always present\neven at zero \u2014 same shape as the plugin-disable precedent in\n`app/api/marketplaces.py`). Revoking grants is an access-control\nchange, and without the counts the audit log cannot answer \"who lost\naccess to what\" for the event that caused it.",
         "operationId": "unregister_table_api_admin_registry__table_id__delete",
         "parameters": [
           {
@@ -54138,7 +55736,7 @@
     },
     "/api/admin/run-retention-prune": {
       "post": {
-        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``, and\n``web_journeys``.\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``. It defaults to 0 (keep forever) \u2014 nothing is pruned\nuntil an admin explicitly sets a window \u2014 except ``web_journeys``, which\ndefaults to 90 days: its rows hold only timings, never content or a\nuser id, so a bounded default is the safer one. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/telemetry/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
+        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,\n``web_journeys``, and ``session_transcripts`` (the transcript files of\nthe session store, each removed together with the rows derived from it).\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``. It defaults to 0 (keep forever) \u2014 nothing is pruned\nuntil an admin explicitly sets a window \u2014 except ``web_journeys``, which\ndefaults to 90 days: its rows hold only timings, never content or a\nuser id, so a bounded default is the safer one. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/telemetry/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
         "operationId": "run_retention_prune_api_admin_run_retention_prune_post",
         "parameters": [
           {
@@ -64560,7 +66158,7 @@
     },
     "/api/admin/store/submissions/{submission_id}/retry": {
       "post": {
-        "description": "Re-queue the LLM review for a submission.\n\nEligible statuses:\n  * ``review_error`` \u2014 LLM call failed, admin retrying after the\n    underlying issue (rate limit, timeout, transient outage) clears.\n  * ``blocked_llm`` \u2014 admin disagrees with the prior verdict; rerun\n    from a clean slate (review rules may have shifted since).\n  * ``pending_llm`` \u2014 submission was held when the LLM provider had\n    no credentials in env (fail-CLOSED matrix: intent True + not\n    ready). Admin sets the key and re-fires from here.\n  * ``unpublished`` \u2014 the entity was created Private, so it was never\n    put into review (see ``UNPUBLISHED_SUBMISSION_STATUS``). This is\n    the path an admin takes to review one BEFORE publishing it: the\n    bundle is still on disk, resolved below exactly as for any other\n    retried status.\n\nOnly valid when the original submission's plugin tree is still on\ndisk \u2014 for inline-blocked rows the bundle was deleted at POST time.",
+        "description": "Re-queue the LLM review for a submission.\n\nEligible statuses:\n  * ``review_error`` \u2014 LLM call failed, admin retrying after the\n    underlying issue (rate limit, timeout, transient outage) clears.\n  * ``blocked_llm`` \u2014 admin disagrees with the prior verdict; rerun\n    from a clean slate (review rules may have shifted since).\n  * ``pending_llm`` \u2014 submission was held when the LLM provider had\n    no credentials in env (fail-CLOSED matrix: intent True + not\n    ready). Admin sets the key and re-fires from here. A row whose\n    review is already running (``review_state=\"in_flight\"`` on the\n    detail payload) is refused with 409 ``review_in_flight`` rather\n    than reviewed a second time.\n  * ``unpublished`` \u2014 the entity was created Private, so it was never\n    put into review (see ``UNPUBLISHED_SUBMISSION_STATUS``). This is\n    the path an admin takes to review one BEFORE publishing it: the\n    bundle is still on disk, resolved below exactly as for any other\n    retried status.\n\nOnly valid when the original submission's plugin tree is still on\ndisk \u2014 for inline-blocked rows the bundle was deleted at POST time.",
         "operationId": "admin_retry_store_submission_api_admin_store_submissions__submission_id__retry_post",
         "parameters": [
           {
@@ -67262,6 +68860,234 @@
         "summary": "Validate Gws Credentials",
         "tags": [
           "admin-datasource-secrets"
+        ]
+      }
+    },
+    "/api/admin/wallet/key": {
+      "delete": {
+        "description": "Retire the active Agent Wallet and delete the operating key from the vault.",
+        "operationId": "delete_wallet_key_api_admin_wallet_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Wallet Key",
+        "tags": [
+          "admin-wallet-secrets"
+        ]
+      },
+      "put": {
+        "description": "Store the Agent Wallet operating key (write-only) and activate the wallet it controls.",
+        "operationId": "set_wallet_key_api_admin_wallet_key_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WalletKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletKeyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Wallet Key",
+        "tags": [
+          "admin-wallet-secrets"
+        ]
+      }
+    },
+    "/api/admin/wallet/rpc-url": {
+      "put": {
+        "description": "Store the chain RPC URL of one network (write-only; it usually embeds a provider API key).\n\n`network` defaults to the configured `wallet.network`. Each network keeps its own URL, so a wallet is always\nreconciled on its own network's RPC.",
+        "operationId": "set_wallet_rpc_url_api_admin_wallet_rpc_url_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WalletRpcBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Wallet Rpc Url",
+        "tags": [
+          "admin-wallet-secrets"
+        ]
+      }
+    },
+    "/api/admin/wallet/secrets": {
+      "get": {
+        "description": "Presence of the operating key and of each network's RPC URL, plus the active wallet address. Never a value.\n\n`rpc_url` is the configured network's; `rpc_urls` has one entry per supported network.",
+        "operationId": "wallet_secrets_status_api_admin_wallet_secrets_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletSecretsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Secrets Status",
+        "tags": [
+          "admin-wallet-secrets"
         ]
       }
     },
@@ -74982,7 +76808,7 @@
         ]
       },
       "post": {
-        "description": "Upload a file into your chat workspace.\n\nThe file lands under ``uploads/`` in your per-user workspace so it is\navailable in your next chat sandbox session (synced on spawn) \u2014 but ONLY\nin ``chat_id``'s sandbox (TEAG-212). The directory itself is still one\nflat per-user tree; ``chat_id`` records which conversation owns this\nupload, and delivery to any OTHER chat is filtered out unless the user\nexplicitly attaches it there (``POST /api/chat/uploads/{id}/attach``).\n\nArgs (multipart/form-data):\n    file: The file to upload.\n    kind: One of ``data``, ``image``, ``document``.\n    chat_id: The chat this upload is attached to. Required \u2014 an upload\n        with no owning chat is not deliverable anywhere.\n    register_as_table: When ``true`` (data files only), register the file\n        as a workspace-local queryable table so ``agnes query`` can reach\n        it in-session.  Does NOT mutate the server admin table_registry.\n    table_name: Optional name for the registered table.  Defaults to the\n        filename stem (sanitized).\n\nReturns:\n    workspace_path: Workspace-relative path of the uploaded file.\n    filename: Sanitized filename on disk.\n    size_bytes: Number of bytes written.\n    kind: Echoed kind.\n    table_name: Name of the registered table (null when not registered).\n    hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.\n    delivery_warning: Set when the file is too large to reach an\n        already-running engine-backed sandbox mid-conversation; null\n        otherwise (TEAG-95).",
+        "description": "Upload a file into your chat workspace.\n\nThe file lands under ``uploads/`` in your per-user workspace so it is\navailable in your next chat sandbox session (synced on spawn) \u2014 but ONLY\nin ``chat_id``'s sandbox (TEAG-212). ``chat_id`` records which\nconversation owns this upload, and delivery to any OTHER chat is filtered\nout unless the user explicitly attaches it there\n(``POST /api/chat/uploads/{id}/attach``). A file of the same name already\nuploaded into this chat is replaced; a same-named file in another chat is\nleft alone.\n\nArgs (multipart/form-data):\n    file: The file to upload.\n    kind: One of ``data``, ``image``, ``document``.\n    chat_id: The chat this upload is attached to. Required \u2014 an upload\n        with no owning chat is not deliverable anywhere.\n    register_as_table: When ``true`` (data files only), register the file\n        as a workspace-local queryable table so ``agnes query`` can reach\n        it in-session.  Does NOT mutate the server admin table_registry.\n    table_name: Optional name for the registered table.  Defaults to the\n        filename stem (sanitized).\n\nReturns:\n    workspace_path: Path of the file inside the chat's sandbox\n        (``uploads/<filename>``).\n    filename: Sanitized filename, also the name inside the sandbox.\n    size_bytes: Number of bytes written.\n    kind: Echoed kind.\n    table_name: Name of the registered table (null when not registered).\n    hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.\n    artefact_slug: Slug of the Library copy saved for a document or image\n        (null when none was saved).\n    delivery_warning: Set when the file is too large to reach an\n        already-running engine-backed sandbox mid-conversation (TEAG-95),\n        when it could not be scoped to this chat, or when a document or\n        image was accepted for the chat but is a type the Library cannot\n        store, so no Library copy was saved; null otherwise.",
         "operationId": "chat_upload_api_chat_uploads_post",
         "parameters": [
           {
@@ -75048,7 +76874,7 @@
     },
     "/api/chat/uploads/{upload_id}/attach": {
       "post": {
-        "description": "Make an existing upload of the caller's ALSO visible in ``body.chat_id``.\n\nNo file is copied \u2014 this only widens the ``visible_chat_ids`` set on the\nexisting row. RBAC is two independent checks, both must pass:\n  - the upload must be owned by the caller (enforced by the repository);\n  - ``chat_id`` must be one of the caller's OWN chats (enforced here).\nEither mismatch is a 404, not a 403 \u2014 see ``_require_own_chat_or_404``.",
+        "description": "Make an existing upload of the caller's ALSO visible in ``body.chat_id``.\n\nNo file is copied \u2014 this only widens the ``visible_chat_ids`` set on the\nexisting row. RBAC is two independent checks, both must pass:\n  - the upload must be owned by the caller (enforced by the repository);\n  - ``chat_id`` must be one of the caller's OWN chats (enforced here).\nEither mismatch is a 404, not a 403 \u2014 see ``_require_own_chat_or_404``.\nA chat that already has a different file of the same name answers 409.",
         "operationId": "attach_chat_upload_api_chat_uploads__upload_id__attach_post",
         "parameters": [
           {
@@ -75982,7 +77808,7 @@
         ]
       },
       "post": {
-        "description": "Upload one or more files into a collection.\n\nEach file passes through the extension allowlist:\n\n* **tier1** (txt, pdf, docx, \u2026) \u2192 content-addressed write +\n  ``processing_status='pending'``.\n* **tier2** (png, jpg, tiff, \u2026) \u2192 same write + ``'pending'``\n  (vision/OCR ingestion deferred to Slice 5).\n* **bundle** (zip) \u2192 same write + ``'pending'``; the background task\n  unpacks it and ingests every supported member as its own child row\n  (``parent_file_id`` \u2192 the archive row).\n* **unsupported** (.dwg, .exe, \u2026) \u2192 stored raw +\n  ``processing_status='rejected'`` with ``processing_detail`` describing\n  the reason. The *whole response* returns **422** when any file is\n  rejected (all results are still returned so the caller sees which\n  files succeeded and which were rejected).\n\n**Upsert:** an optional ``paths`` form field (repeated, paired positionally\nwith ``files``) gives each file a caller-supplied logical identity. When a\nfile with the same ``(collection_id, path)`` already exists, its row is\nupdated IN PLACE (id preserved) \u2014 chunks/derived tables purged and\n``processing_status`` reset only when the content actually changed;\nunchanged content against an ``indexed`` row just refreshes filename/path\n(a rename/move) and skips re-chunking entirely. Unchanged content against\na row whose ingest never completed (``rejected``, ``needs_review``, or\n``pending``) is treated as a **retry**: the row resets to ``pending`` and\ningestion is re-scheduled, so re-uploading the same bytes after fixing\nthe cause works without a separate ``\u2026/reingest`` call. Files without a\n``path`` keep the legacy plain-insert behavior. The update runs only\nafter the replacement blob is safely stored, so a failed re-upload never\ndestroys the existing file. When ``paths`` is supplied it MUST have\nexactly one entry per file (positional pairing), else the request is\nrejected with **400** \u2014 a short/misaligned list would silently assign\npaths to the wrong files; two files sharing a non-blank ``path`` in one\nbatch are likewise rejected (**400** ``duplicate_path_in_batch``). The\n``(corpus_id, path)`` invariant is also enforced by a unique index.\n\n**Source-anchored upsert (crawler sync):** ``source_stable_ids`` (+\noptional ``source_doc_ids``, ``source_sha256s``, ``document_dates``,\neach paired positionally with ``files`` exactly like ``paths``) lets a\ndoc-sync client supply the producer's own delta key (e.g.\n``graph:<driveItem-id>``). A match on ``(collection_id, source_stable_id)``\nis tried FIRST, before the ``path`` match \u2014 and, like a path match, ANY\nmatch preserves the row's id, including a manual (no-``source_stable_ids``)\npath re-upload of a file a crawler previously anchored, so a hand upload\ncan no longer cascade a document's derived data away. Two files sharing a\nnon-blank ``source_stable_id`` in one batch are rejected with **400**\n``duplicate_source_stable_id_in_batch`` \u2014 the second would otherwise\noverwrite the first's row in place and silently drop its bytes \u2014 and a\nread-only pre-flight resolves every file's target row before anything is\nstored to catch the two collisions that cross the two key spaces: two\nfiles landing on the SAME existing row through different anchors (**400**\n``duplicate_target_row_in_batch``) and a stable-id match whose ``path`` is\nalready held by another row, which would otherwise violate the\n``(corpus_id, path)`` unique index and 500 mid-batch (**409**\n``path_owned_by_another_file``). The mapping table\nis Postgres-only: supplying ``source_stable_ids`` on a DuckDB-backed\ninstance answers **501** before any file is touched; omitting the field\nkeeps this endpoint byte-identical to the plain ``paths`` behavior above.\n``document_dates`` is accepted and pairing-validated for forward\ncompatibility with the doc-sync wire format but is not yet persisted\nhere \u2014 it belongs to a claim, written by the (future) fact-ingest API.\n\nReturns a list of ``{file_id, filename, path, processing_status, \u2026,\nclaims_purged}`` for every uploaded file (in upload order).\n``claims_purged`` (spec \u00a78 coupled bug) is the count of fact-graph claims\ndropped for THIS file because its content changed in place (\u00a76) \u2014 0 for\na brand-new file, an unchanged-content resync/rename, or when the\n``facts`` feature flag is off. A producer that ingested claims for this\nfile should treat a non-zero count as \"re-ingest is needed\", not\n\"already shipped\" \u2014 the purge and the producer's own idempotence\notherwise disagree silently (live-verified: a rename recomputing a\nprovenance header purged claims that were never re-sent).",
+        "description": "Upload one or more files into a collection.\n\nEach file passes through the extension allowlist:\n\n* **tier1** (txt, pdf, docx, \u2026) \u2192 content-addressed write +\n  ``processing_status='pending'``.\n* **tier2** (png, jpg, gif, webp) \u2192 same write + ``'pending'``\n  (vision/OCR ingestion deferred to Slice 5).\n* **bundle** (zip) \u2192 same write + ``'pending'``; the background task\n  unpacks it and ingests every supported member as its own child row\n  (``parent_file_id`` \u2192 the archive row).\n* **unsupported** (.dwg, .exe, \u2026) \u2192 stored raw +\n  ``processing_status='rejected'`` with ``processing_detail`` describing\n  the reason. The *whole response* returns **422** when any file is\n  rejected (all results are still returned so the caller sees which\n  files succeeded and which were rejected).\n\n**Upsert:** an optional ``paths`` form field (repeated, paired positionally\nwith ``files``) gives each file a caller-supplied logical identity. When a\nfile with the same ``(collection_id, path)`` already exists, its row is\nupdated IN PLACE (id preserved) \u2014 chunks/derived tables purged and\n``processing_status`` reset only when the content actually changed;\nunchanged content against an ``indexed`` row just refreshes filename/path\n(a rename/move) and skips re-chunking entirely. Unchanged content against\na row whose ingest never completed (``rejected``, ``needs_review``, or\n``pending``) is treated as a **retry**: the row resets to ``pending`` and\ningestion is re-scheduled, so re-uploading the same bytes after fixing\nthe cause works without a separate ``\u2026/reingest`` call. Files without a\n``path`` keep the legacy plain-insert behavior. The update runs only\nafter the replacement blob is safely stored, so a failed re-upload never\ndestroys the existing file. When ``paths`` is supplied it MUST have\nexactly one entry per file (positional pairing), else the request is\nrejected with **400** \u2014 a short/misaligned list would silently assign\npaths to the wrong files; two files sharing a non-blank ``path`` in one\nbatch are likewise rejected (**400** ``duplicate_path_in_batch``). The\n``(corpus_id, path)`` invariant is also enforced by a unique index.\n\n**Source-anchored upsert (crawler sync):** ``source_stable_ids`` (+\noptional ``source_doc_ids``, ``source_sha256s``, ``document_dates``,\neach paired positionally with ``files`` exactly like ``paths``) lets a\ndoc-sync client supply the producer's own delta key (e.g.\n``graph:<driveItem-id>``). A match on ``(collection_id, source_stable_id)``\nis tried FIRST, before the ``path`` match \u2014 and, like a path match, ANY\nmatch preserves the row's id, including a manual (no-``source_stable_ids``)\npath re-upload of a file a crawler previously anchored, so a hand upload\ncan no longer cascade a document's derived data away. Two files sharing a\nnon-blank ``source_stable_id`` in one batch are rejected with **400**\n``duplicate_source_stable_id_in_batch`` \u2014 the second would otherwise\noverwrite the first's row in place and silently drop its bytes \u2014 and a\nread-only pre-flight resolves every file's target row before anything is\nstored to catch the two collisions that cross the two key spaces: two\nfiles landing on the SAME existing row through different anchors (**400**\n``duplicate_target_row_in_batch``) and a stable-id match whose ``path`` is\nalready held by another row, which would otherwise violate the\n``(corpus_id, path)`` unique index and 500 mid-batch (**409**\n``path_owned_by_another_file``). The mapping table\nis Postgres-only: supplying ``source_stable_ids`` on a DuckDB-backed\ninstance answers **501** before any file is touched; omitting the field\nkeeps this endpoint byte-identical to the plain ``paths`` behavior above.\n``document_dates`` is accepted and pairing-validated for forward\ncompatibility with the doc-sync wire format but is not yet persisted\nhere \u2014 it belongs to a claim, written by the (future) fact-ingest API.\n\nReturns a list of ``{file_id, filename, path, processing_status, \u2026,\nclaims_purged}`` for every uploaded file (in upload order).\n``claims_purged`` (spec \u00a78 coupled bug) is the count of fact-graph claims\ndropped for THIS file because its content changed in place (\u00a76) \u2014 0 for\na brand-new file, an unchanged-content resync/rename, or when the\n``facts`` feature flag is off. A producer that ingested claims for this\nfile should treat a non-zero count as \"re-ingest is needed\", not\n\"already shipped\" \u2014 the purge and the producer's own idempotence\notherwise disagree silently (live-verified: a rename recomputing a\nprovenance header purged claims that were never re-sent).",
         "operationId": "upload_files_api_collections__collection_id__files_post",
         "parameters": [
           {
@@ -76380,7 +78206,7 @@
     },
     "/api/collections/{collection_id}/files/{file_id}/raw": {
       "get": {
-        "description": "Stream a browser-renderable file inline (images + PDF only).\n\nServes ONLY the closed ``_PREVIEW_INLINE_MEDIA`` set, with the media type\ntaken from that map rather than from anything the uploader controls, plus\n``nosniff`` so a mislabelled body can't be re-interpreted as HTML. Any\nother extension is 415 with a pointer at the text preview \u2014 this endpoint\nis a viewer, not a download route.",
+        "description": "Serve a file's original stored bytes.\n\nImages and PDF are returned inline so the preview modal can draw them;\nevery other format, and any file requested with ``download=true``, is\nreturned as an attachment. Both carry ``nosniff``, and the media type\ncomes from the extension with active content (HTML, SVG, XML) pinned to\n``application/octet-stream``, never from anything the uploader controls.\nSame access check as the preview: an unreadable file, or a tiered\ncollection's text for a caller below its top class, is a 404.",
         "operationId": "raw_file_api_collections__collection_id__files__file_id__raw_get",
         "parameters": [
           {
@@ -76399,6 +78225,16 @@
             "schema": {
               "title": "File Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "download",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Download",
+              "type": "boolean"
             }
           },
           {
@@ -81560,7 +83396,7 @@
     },
     "/api/knowledge/artifacts/{corpus_id}/download": {
       "get": {
-        "description": "Stream a per-collection knowledge.duckdb artifact (K3, #798).\n\nConsumed by ``agnes pull``; the PAT is the only credential. RBAC =\ncollection grants via ``require_resource_access``. ETag mirrors\n``/api/data/{table_id}/download``.",
+        "description": "Stream a per-collection knowledge.duckdb artifact (K3, #798).\n\nConsumed by ``agnes pull``; the PAT is the only credential. RBAC =\ncollection grants or ownership via ``require_collection_access``. ETag mirrors\n``/api/data/{table_id}/download``.",
         "operationId": "download_knowledge_artifact_api_knowledge_artifacts__corpus_id__download_get",
         "parameters": [
           {
@@ -99743,6 +101579,1209 @@
         "summary": "Fire Trigger",
         "tags": [
           "agent-triggers"
+        ]
+      }
+    },
+    "/api/v1/wallet/allowances": {
+      "get": {
+        "description": "Every user's Spending Allowance.",
+        "operationId": "list_allowances_api_v1_wallet_allowances_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AllowanceView"
+                  },
+                  "title": "Response List Allowances Api V1 Wallet Allowances Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Allowances",
+        "tags": [
+          "wallet-mandates"
+        ]
+      }
+    },
+    "/api/v1/wallet/allowances/{user_id}": {
+      "put": {
+        "description": "Set a user's Spending Allowance: daily and monthly USD ceilings and the freeze flag.",
+        "operationId": "set_allowance_api_v1_wallet_allowances__user_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AllowanceBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllowanceView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Allowance",
+        "tags": [
+          "wallet-mandates"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/purchases": {
+      "get": {
+        "description": "Wallet Purchases across every user, newest first, as JSON or CSV.",
+        "operationId": "list_wallet_purchases_api_v1_wallet_finance_purchases_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "merchant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Merchant Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mandate_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mandate Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FinancePurchaseView"
+                  },
+                  "title": "Response List Wallet Purchases Api V1 Wallet Finance Purchases Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Wallet Purchases",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/freeze": {
+      "post": {
+        "description": "Freeze the Agent Wallet: every new Wallet Purchase is refused until it is unfrozen.",
+        "operationId": "freeze_wallet_api_v1_wallet_freeze_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Freeze Wallet",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/mandates": {
+      "get": {
+        "description": "The caller's Spending Mandates, newest first.",
+        "operationId": "list_mandates_api_v1_wallet_mandates_get",
+        "parameters": [
+          {
+            "description": "Every user's mandates; needs the Agent Wallet grant",
+            "in": "query",
+            "name": "all",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Every user's mandates; needs the Agent Wallet grant",
+              "title": "All",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MandateView"
+                  },
+                  "title": "Response List Mandates Api V1 Wallet Mandates Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Mandates",
+        "tags": [
+          "wallet-mandates"
+        ]
+      },
+      "post": {
+        "description": "Create a Spending Mandate: the caller authorizes one agent to spend up to an amount on a task.",
+        "operationId": "create_mandate_api_v1_wallet_mandates_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MandateCreateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MandateView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Mandate",
+        "tags": [
+          "wallet-mandates"
+        ]
+      }
+    },
+    "/api/v1/wallet/mandates/{mandate_id}": {
+      "delete": {
+        "description": "Revoke a Spending Mandate. The Funding User or an Agent Wallet manager may.",
+        "operationId": "revoke_mandate_api_v1_wallet_mandates__mandate_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mandate_id",
+            "required": true,
+            "schema": {
+              "title": "Mandate Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Mandate",
+        "tags": [
+          "wallet-mandates"
+        ]
+      }
+    },
+    "/api/v1/wallet/merchants": {
+      "get": {
+        "description": "Every Merchant an agent has paid or tried to pay, with its status.",
+        "operationId": "list_merchants_api_v1_wallet_merchants_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MerchantView"
+                  },
+                  "title": "Response List Merchants Api V1 Wallet Merchants Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Merchants",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/merchants/{merchant_id}": {
+      "patch": {
+        "description": "Block, promote (with its own daily and monthly USD ceilings) or reset a Merchant.",
+        "operationId": "set_merchant_status_api_v1_wallet_merchants__merchant_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "merchant_id",
+            "required": true,
+            "schema": {
+              "title": "Merchant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MerchantStatusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MerchantView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Merchant Status",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/overview": {
+      "get": {
+        "description": "The Agent Wallet's address, status, on-chain balance, outstanding and settled spend.",
+        "operationId": "wallet_overview_api_v1_wallet_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Overview",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/purchases": {
+      "post": {
+        "description": "Make a Wallet Purchase for the calling agent: fetch the URL and, when the merchant answers\n402 with x402 terms, pay it from the Agent Wallet within the agent's Spending Mandate.\n\nReached by the in-sandbox `paid_fetch` tool through the chat relay, by the `wallet_paid_fetch` MCP tool\non the kai engine, or with an agent PAT (`agnes wallet buy`), which spends the standing mandate the\nagent's owner gave it. A refusal is a 402 whose `error` names the reason. Request and response bodies\ntravel base64-encoded.\n\nWith `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,\nnetwork, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back\nunpaid as usual.",
+        "operationId": "create_purchase_api_v1_wallet_purchases_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurchaseBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PurchaseOutcomeView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PurchaseQuoteView"
+                    }
+                  ],
+                  "title": "Response Create Purchase Api V1 Wallet Purchases Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The purchase was refused; `error` names the reason."
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The request is malformed."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The merchant could not be reached."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The chain or the signer is unavailable, or the purchase failed."
+          }
+        },
+        "summary": "Create Purchase",
+        "tags": [
+          "wallet-purchases"
+        ]
+      }
+    },
+    "/api/v1/wallet/resume-scan": {
+      "post": {
+        "description": "Resume halted reconciliation of a wallet (default: the live one) after someone checked the chain.\n\nThe next reconciliation run re-validates the scan cursor against the chain and halts again if it still disagrees.\nNew Wallet Purchases are refused (`wallet_halted`) while a wallet is halted.",
+        "operationId": "resume_wallet_scan_api_v1_wallet_resume_scan_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ResumeScanBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Wallet Scan",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/services": {
+      "get": {
+        "description": "Find x402 services the Agent Wallet can pay: a search of this instance's copy of the public x402 Bazaar\ndiscovery catalog (synced hourly while the `wallet` switch is on), filtered to the wallet's network, USDC\nand the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed.\n\nThe catalog lists services others have paid; a listing is not an endorsement. Quote a service before\nbuying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through\nthe in-run `wallet_discover` tool (in-sandbox or MCP), and with an agent PAT (`agnes wallet discover`).",
+        "operationId": "discover_services_api_v1_wallet_services_get",
+        "parameters": [
+          {
+            "description": "Words that must all appear in the description or URL",
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Words that must all appear in the description or URL",
+              "maxLength": 200,
+              "title": "Query",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Highest price per call in USD, e.g. 0.05",
+            "in": "query",
+            "name": "max_price_usd",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Highest price per call in USD, e.g. 0.05",
+              "title": "Max Price Usd"
+            }
+          },
+          {
+            "description": "Maximum services returned",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "Maximum services returned",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "A parameter is malformed."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The discovery catalog has not been synced yet."
+          }
+        },
+        "summary": "Discover Services",
+        "tags": [
+          "wallet-purchases"
+        ]
+      }
+    },
+    "/api/v1/wallet/status": {
+      "get": {
+        "description": "The calling agent's Spending Mandate: task, remaining and outstanding USD, and recent Wallet\nPurchases. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`).",
+        "operationId": "wallet_status_api_v1_wallet_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletStatusView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Status",
+        "tags": [
+          "wallet-purchases"
+        ]
+      }
+    },
+    "/api/v1/wallet/unfreeze": {
+      "post": {
+        "description": "Unfreeze the Agent Wallet so Wallet Purchases are accepted again.",
+        "operationId": "unfreeze_wallet_api_v1_wallet_unfreeze_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unfreeze Wallet",
+        "tags": [
+          "wallet-finance"
         ]
       }
     },

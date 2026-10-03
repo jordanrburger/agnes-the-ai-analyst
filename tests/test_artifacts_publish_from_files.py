@@ -86,7 +86,20 @@ def test_collection_non_document_file_is_415(seeded_app, fake_service):
     assert fake_service.calls == []
 
 
-def test_collection_publish_fails_clean_on_duckdb(seeded_app):
+def test_collection_publish_answers_artifacts_disabled_while_the_switch_is_off(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+    cid, fid = _collection_with_file(seeded_app, "page.html", b"<p>hi</p>", "text/html")
+
+    r = seeded_app["client"].post(
+        f"/api/collections/{cid}/files/{fid}/publish", json={}, headers=_auth(seeded_app["admin_token"])
+    )
+
+    assert r.status_code == 404, r.text
+    assert r.json()["detail"] == {"error": "artifacts_disabled"}
+
+
+def test_collection_publish_fails_clean_on_duckdb(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     cid, fid = _collection_with_file(seeded_app, "page.html", b"<p>hi</p>", "text/html")
 
     r = seeded_app["client"].post(

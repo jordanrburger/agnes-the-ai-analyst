@@ -130,6 +130,13 @@
       "admin": true
     },
     {
+      "path": "/documentation",
+      "spa": false,
+      "title": "Documentation",
+      "chrome": "app",
+      "admin": false
+    },
+    {
       "path": "/me/memory-mining",
       "spa": false,
       "title": "Memory mining",
