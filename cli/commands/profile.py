@@ -143,3 +143,123 @@ def show_command(
     typer.echo(f"Server:    {display(server or '-')}")
     typer.echo(f"Config:    {display(config_dir)}")
     typer.echo(f"Workspace: {display(workspace_root or '-')}")
+
+
+def _deletable(directory: Path, root: Path) -> bool:
+    if directory.is_symlink():
+        return False
+    try:
+        resolved = directory.resolve()
+        root_resolved = root.resolve()
+    except OSError:
+        return False
+    return resolved != root_resolved and resolved.is_relative_to(root_resolved)
+
+
+def _unregister_marketplace(name: str) -> bool:
+    import subprocess
+
+    from cli.commands.refresh_marketplace import _claude_base_cmd, _registered_marketplaces
+
+    marketplace = f"agnes-{name}"
+    base = _claude_base_cmd()
+    if base is None or marketplace not in (_registered_marketplaces() or {}):
+        return False
+    try:
+        result = subprocess.run(
+            [*base, "plugin", "marketplace", "remove", marketplace],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
+@profile_app.command("remove")
+def remove_command(
+    name: str = typer.Argument(..., help="Name of the CLI profile to remove."),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask for confirmation."),
+    as_json: bool = typer.Option(False, "--json", help="Emit JSON."),
+) -> None:
+    """Remove a CLI profile: revoke its sign-in, take down its global entries, delete its CLI state.
+
+    The workspace on disk is left alone; re-bind it with `agnes --profile <name> init`.
+    """
+    import os
+    import shutil
+
+    from cli.profile import activated, agnes_home, config_base, profile_agnes_dir, profile_config
+
+    if name == "default":
+        typer.echo("error: 'default' cannot be removed — use agnes auth logout", err=True)
+        raise typer.Exit(2)
+    if os.environ.get("AGNES_SESSION_ID"):
+        typer.echo("error: CLI profiles cannot be removed from inside a chat sandbox session", err=True)
+        raise typer.Exit(2)
+    _require_existing(name)
+    config = profile_config(name)
+    server = config.get("server") or "-"
+    workspace_root = config.get("workspace_root") or None
+    if not yes:
+        typer.confirm(
+            f"Remove profile '{name}' ({display(server)})? Its sign-in is revoked and its CLI state deleted; "
+            f"the workspace at {display(workspace_root or '-')} stays on disk.",
+            abort=True,
+        )
+    config_dir = profile_config_dir(name)
+    agnes_dir = profile_agnes_dir(name)
+    targets = [(config_dir, config_base() / "profiles"), (agnes_dir, agnes_home() / "profiles")]
+    for directory, root in targets:
+        if directory.exists() and not _deletable(directory, root):
+            typer.echo(
+                f"error: refusing to delete {display(directory)} — it is not a directory under {display(root)}",
+                err=True,
+            )
+            raise typer.Exit(2)
+
+    global_layer: list[dict] = []
+    with activated(name):
+        from cli.commands.auth import _revoke_server_token
+        from cli.config import get_token
+
+        revoked = _revoke_server_token(get_token())
+        if config.get("global_scope"):
+            from cli.commands.global_scope import _remove_claude_code
+
+            _remove_claude_code(global_layer)
+        unregistered = _unregister_marketplace(name)
+
+    for directory, _root in targets:
+        if directory.exists():
+            shutil.rmtree(directory)
+
+    if as_json:
+        typer.echo(
+            json.dumps(
+                {
+                    "removed": name,
+                    "server_token_revoked": revoked,
+                    "global_layer": global_layer,
+                    "marketplace_unregistered": unregistered,
+                    "workspace_root": workspace_root,
+                },
+                indent=2,
+            )
+        )
+        return
+    typer.echo(f"Removed CLI profile '{name}'.")
+    typer.echo("Server-side token revoked." if revoked else "Server-side token not revoked (offline, or already gone).")
+    for row in global_layer:
+        typer.echo(f"  {row['stage']:<12} {row['status']:<10} {display(row['detail'])}")
+    if unregistered:
+        typer.echo(f"Unregistered marketplace 'agnes-{name}' from Claude Code.")
+    if workspace_root:
+        typer.echo(
+            f"Workspace {display(workspace_root)} is now bound to a removed profile — re-run "
+            f"agnes --profile <x> init there to use it again."
+        )
