@@ -9,6 +9,7 @@ import pytest
 import typer
 
 import cli.commands.update as upd
+import cli.lib.override  # noqa: F401
 from cli.commands.update import update_app
 from tests._cli import CliRunner
 

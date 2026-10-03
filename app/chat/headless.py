@@ -31,11 +31,15 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
 
 from app.chat.types import Surface
+from src.wallet.mandates import MandateSpec
 
 logger = logging.getLogger(__name__)
+
+_MANDATE_GRACE_S = 3600
 
 
 def _unattended_fields(live: Any) -> dict[str, Any]:
@@ -200,6 +204,34 @@ async def _wait_for_sink(
     return timed_out
 
 
+async def _bind_mandate(
+    manager,
+    chat_id: str,
+    agent_id: str | None,
+    mandate: MandateSpec,
+    mandate_id: str | None,
+    timeout_s: int,
+) -> None:
+    from src.wallet.mandates import MandateRefused, bind_mandate_to_session
+
+    try:
+        if agent_id is None:
+            raise MandateRefused("agent_required", 422, "a Spending Mandate needs an agent run")
+        bind_mandate_to_session(
+            mandate,
+            agent_id,
+            chat_id,
+            expires_at=datetime.now(UTC) + timedelta(seconds=timeout_s + _MANDATE_GRACE_S),
+            mandate_id=mandate_id,
+        )
+    except Exception:
+        try:
+            await manager.kill(chat_id, reason="mandate_refused")
+        except Exception:
+            logger.exception("headless: kill after a refused mandate failed for %s", chat_id)
+        raise
+
+
 async def run_one_shot(
     manager,
     *,
@@ -209,6 +241,8 @@ async def run_one_shot(
     timeout_s: int,
     owner_user_id: Optional[str] = None,
     profile: Optional[str] = None,
+    mandate: MandateSpec | None = None,
+    mandate_id: str | None = None,
 ) -> dict[str, Any]:
     """Create a FRESH session, send ``prompt``, and wait up to
     ``timeout_s`` seconds for the turn to complete.
@@ -248,6 +282,8 @@ async def run_one_shot(
         profile=profile,
     )
     chat_id = session.id
+    if mandate is not None:
+        await _bind_mandate(manager, chat_id, agent_id, mandate, mandate_id, timeout_s)
     sink = HeadlessSink()
     await manager.attach(chat_id, sink, is_primary=True)
     await manager.send_user_message(chat_id, prompt, sender_email=user_email)

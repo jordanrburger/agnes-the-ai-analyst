@@ -3047,6 +3047,145 @@ Admin-only, write-only vault for datasource secrets (`KEBOOLA_STORAGE_TOKEN`, `B
 - /api/admin/slack-secrets
 - /api/admin/slack-secrets/{name}
 
+### `/api/admin/wallet` - Agent Wallet key and RPC provisioning
+
+Admin-only, write-only. Writes need a human credential (an interactive session
+or your own full-surface PAT); an agent or stack-surface credential gets 403.
+Never MCP-exposed. Answers `501 requires_postgres_backend` on DuckDB.
+`PUT /rpc-url` takes `{url, network?}`: each network (`base-sepolia`, `base`)
+keeps its own RPC URL, `network` defaults to the configured `wallet.network`,
+and an unknown network is `422 unsupported_wallet_network`. `GET /secrets`
+answers `{key, rpc_url, rpc_urls, address}`, where `rpc_url` is the configured
+network's presence and `rpc_urls` maps every network to its presence.
+`PUT /key` answers `409 purchases_in_flight` when the configured network
+differs from the live wallet's and that wallet still has reserved or signed
+purchases.
+
+- /api/admin/wallet/key
+- /api/admin/wallet/rpc-url
+- /api/admin/wallet/secrets
+
+### `/api/v1/wallet/allowances` and `/api/v1/wallet/mandates` - Spending Allowances and Mandates
+
+Finance (an admin or an Agent Wallet grant holder) sets each user's Spending
+Allowance; a user then gives one agent a Spending Mandate drawn from it.
+Amounts are decimal USD strings (at most 6 decimals). Writes need a human
+credential (an interactive session or your own full-surface PAT); an agent or
+stack-surface credential gets 403. Creating a mandate is off (404) while the
+`wallet` switch is off; listing and revoking keep working. Never MCP-exposed.
+Answers `501 requires_postgres_backend` on DuckDB.
+
+- /api/v1/wallet/allowances
+- /api/v1/wallet/allowances/{user_id}
+- /api/v1/wallet/mandates
+- /api/v1/wallet/mandates/{mandate_id}
+
+### `/api/v1/wallet/overview`, `/finance/purchases`, `/merchants`, `/freeze` - Agent Wallet finance
+
+Finance (an admin or an Agent Wallet grant holder) watches and controls the
+wallet; every route needs the grant and none is gated by the `wallet` switch.
+`GET /overview` returns `{address, network, status, balance_usd,
+balance_error, outstanding_usd, settled_today_usd, settled_month_usd,
+signed_count, scan_cursor_block, scan_halted_reason}`: `balance_usd` is the
+on-chain USDC balance and is `null` with `balance_error` `not_configured` or
+`chain_unavailable` when the chain cannot be read, or `chain_mismatch` when the
+RPC URL answers for a different chain than the wallet's network; `outstanding_usd` is
+reserved plus signed, the settled figures count a purchase in the UTC day or
+month it was reserved in. `GET /finance/purchases` lists Wallet Purchases
+newest first across every user (`user_id`, `agent_id`, `merchant_id`,
+`mandate_id`, `state`, `since`, `limit` 1..1000 default 100); `format=csv`
+returns `text/csv` with `reserved_at, funding user, agent, session, turn,
+merchant, url, purpose, amount_usd, state, tx_hash, response_status`, cells
+that start with `=`, `+`, `-` or `@` prefixed with `'`. `GET /merchants` lists
+Merchants. `PATCH /merchants/{merchant_id}` takes `{status:
+observed|blocked|promoted, reason?, daily_usd?, monthly_usd?}` (`reason`
+required to block, both amounts to promote), and `POST /freeze` and
+`POST /unfreeze` switch the wallet between `active` and `frozen` (`409` when it
+is already there). `POST /resume-scan` (optional body `{wallet_id}`, default
+the live wallet) clears a halted reconciliation after someone checked the
+chain; the next run re-validates the scan cursor. It answers `409
+scan_not_halted` when the wallet is not halted and `404` when there is no such
+wallet; while a wallet is halted every new purchase is refused with
+`wallet_halted`. The writes need a human credential. A key rotation while the
+wallet is frozen creates the new wallet frozen. Reads are on MCP as
+`wallet_overview` and `wallet_purchases`; the writes are never MCP-exposed.
+Answers `501 requires_postgres_backend` on DuckDB.
+
+- /api/v1/wallet/overview
+- /api/v1/wallet/finance/purchases
+- /api/v1/wallet/merchants
+- /api/v1/wallet/merchants/{merchant_id}
+- /api/v1/wallet/freeze
+- /api/v1/wallet/unfreeze
+- /api/v1/wallet/resume-scan
+
+### `/api/v1/wallet/purchases` and `/api/v1/wallet/status` - Wallet Purchases (agents only)
+
+Two callers reach these routes, both agents. An agent run's in-sandbox
+`paid_fetch` and `wallet_status` tools call them through the chat relay under
+that run's own session identity, and spend the session's Spending Mandate (or
+the standing one the session's user gave the agent). An agent PAT (`agnes
+wallet buy`, `agnes wallet status`) may call exactly `POST /purchases`,
+`GET /status` and `GET /services` and nothing else under `/api/v1/wallet`; it spends the standing
+Spending Mandate the agent's current owner gave it, with no session, and a PAT
+of a system-owned agent gets `403 wallet_system_agent`. Any other credential (a
+person's own PAT, a browser session) gets `403 wallet_requires_agent`.
+`POST /purchases` takes `{url, method, body_base64?, headers?, max_amount_usd,
+purpose, expected_deliverable, idempotency_key, quote_only?}`; the server fetches the HTTPS
+URL and, when the merchant answers 402 with x402 terms, pays it from the Agent
+Wallet within the agent's Spending Mandate, then returns `{paid, delivered,
+state, purchase_id, amount_usd, merchant, status, headers, body_base64,
+truncated, response_available}`. With `quote_only: true` it stops after
+checking the terms against the wallet, the mandate, `max_amount_usd` and the
+merchant, and returns `{quoted: true, amount_usd, merchant, pay_to, network,
+asset, resource}` with nothing reserved, signed or paid (audited as
+`wallet.quote`, not `wallet.purchase`); a resource that is not behind a paywall
+comes back unpaid as usual. Repeating an `idempotency_key` with the same
+request returns the stored result instead of paying again. Every refusal is
+`402 {error, detail}` with `error` naming the reason (`wallet_disabled`,
+`no_active_mandate`, `mandate_exhausted`, `over_max_amount`, ...); malformed
+input is `422 invalid_request`, an unreachable merchant `502
+merchant_unreachable`, an unreachable chain `503 chain_unavailable`, and any
+other failure `503 purchase_failed` with no detail. `GET
+/status` returns the mandate's task, remaining and outstanding USD and recent
+purchases. Answers `501 requires_postgres_backend` on DuckDB.
+
+- /api/v1/wallet/purchases
+- /api/v1/wallet/status
+
+### `/api/v1/wallet/services` - x402 service discovery
+
+`GET /services?query=&max_price_usd=&limit=` searches the instance's copy of
+the public x402 Bazaar discovery catalog for services the Agent Wallet can pay:
+an `exact` accept on the active wallet's network (or `wallet.network` when no
+wallet exists yet) in its USDC, priced at or below `max_price_usd`, with every
+word of `query` (at most 10 words) in the description or URL
+(case-insensitive). Returns `{network, services: [{resource, description,
+method, price_usd, pay_to, network, scheme}], catalog_synced_at}`, cheapest
+first and, at equal price, most recently updated first, at most `limit` (1-100,
+default 20). `catalog_synced_at` is the last complete refresh (ISO 8601 UTC, or
+`null`). Read-only: nothing is reserved, signed or paid, no outbound request is
+made, and the `wallet` switch does not gate it. Any signed-in caller may use it:
+a person, an agent run's in-sandbox `wallet_discover` tool, or an agent PAT
+(`agnes wallet discover`). A listing is not an endorsement; quote before
+buying. A malformed `max_price_usd` is `422 invalid_request`; a catalog copy
+that has never been filled is `503 discovery_unavailable` (`detail: "catalog
+not synced yet"`). Answers `501 requires_postgres_backend` on DuckDB.
+
+The copy is filled by the `wallet-catalog-sync` worker job (light lane), which
+the scheduler runs every hour on Postgres while the `wallet` switch is on. It
+pages through `wallet.discovery_url` (default
+`https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources`) 1000
+entries at a time (at most 200 pages, 20 s and 20 MB per page, 15 minutes per
+run, HTTPS only, no redirects) and keeps one row per service, method and network
+with its cheapest `exact` USDC price (on a tie, the most recently updated
+listing). Each run writes its own copy, which readers see only once the run has
+read the whole catalog: publishing it replaces the previous copy in one step. A
+failed or partial run discards what it wrote, keeps the previous copy and
+records the error.
+
+- /api/v1/wallet/services
+
 ### `/api/admin/support-secrets` - support mirror secret management
 
 Admin-only, write-only vault for the support mirror's two shared secrets,
@@ -6224,7 +6363,7 @@ CLI: `agnes agent credential list <slug> [--json]`, `agnes agent credential set 
 
 ### `/api/v1/agents/{slug}/responses` and `/api/v1/jobs/{job_id}` — Agent-as-API runtime (one-shot)
 
-`POST /api/v1/agents/{slug}/responses` — one-shot request/response over an owner's agent. `{input: str (required), background?: bool, timeout_s?: int = 120 (clamped 1..600), metadata?: dict, response_format?: {"type": "json_schema", "schema": {...}}}` → `200 {answer, session_id, response_id, usage, agent_config_hash, request_id}` when the turn completes within `timeout_s`, or `202 {job_id, run_id?}` when `background: true` was requested OR the sync wait outran `timeout_s` (the run itself is never killed — only the wait is bounded; a timed-out sync call degrades to a background job that resumes waiting on the SAME session instead of re-sending the prompt). A turn that ended on an engine error with nothing answered (the engine refused it, the runner crashed, a budget cap such as `run_budget_exhausted`) is `502 {code, message, session_id, usage}` — `code` is the error's kind — and its run is recorded `failed`, the same as the background path; it is never a `200` with an empty `answer`. With `response_format: {"type": "json_schema", "schema": {...}}` the schema is appended to the prompt as an instruction, and the collected answer is parsed as JSON (a ```json fence around it is tolerated) and validated against the schema: a valid answer is a `200` that also carries `parsed`, and anything else — not JSON, not matching, or a schema that cannot be evaluated — is `422 {code: "schema_validation_failed", message, session_id, usage, raw_answer}`. The turn has already spent its tokens, so the answer and usage come back with the failure, the `422` is replayed under an `Idempotency-Key` like any other terminal response, and a background job fails with the same error (`GET /api/v1/jobs/{job_id}` → `error`). If the evaluator ITSELF fails (it cannot start, it crashes, or too many evaluations are already waiting) that is no verdict on your schema: the answer is `503 {code: "evaluator_unavailable", message, session_id, usage, raw_answer}` with a `Retry-After`, the run is recorded `failed` with its usage, the `503` is replayed under an `Idempotency-Key` for three seconds only (not for the day a real response is, and shorter than the `Retry-After`, so a client that waits as told reaches a working evaluator), and a background job fails under the same `code`, its `error` carrying the same body. Inside the request the model turn is never re-run for it: what is retried, up to three times, is the check. A retry by the client is a new request and runs the turn again, which is why the paid `raw_answer` comes back with the `503`. The schema is the caller's, so it is never evaluated in the API process: it runs in a separate process that is held to 5 seconds of CPU time (a bound that does not move with the host's load; the wall clock, 30 seconds, is only a backstop for a starved process) and caps its own memory, and a schema that has not finished within that, or that outgrows the memory allowance — a catastrophic `pattern` against a near-match answer, a `$ref` chain that fans out — is the same `422` with a `message` that names what ran out, instead of a stalled server. A `$ref` that points outside the schema (a URL or a `file:` path) is never fetched or read and is reported the same way (`response_format schema could not be evaluated`); references inside the schema (`#/$defs/…`, `$anchor`, `$id`) resolve as usual. `run_id` is present whenever the `agent_runs` row could be opened (Postgres app-state only, A3 ratchet — absent on a DuckDB-backed instance) and gives a non-admin caller a handle on the run itself: `GET /api/v1/agents/{slug}/runs/{run_id}` (below) is owner-or-runnable-grantee scoped, unlike the admin-only generic `GET /api/jobs/{job_id}` (issue #2493). It reports the run's status, usage, cost and attention state — the ANSWER comes from the owner-scoped `GET /api/v1/jobs/{job_id}` / `agent_job_get` below, which is the only surface that returns the full result. Callable with either an interactive session token or an agent PAT scoped to this exact agent (403 `agent_pat_wrong_agent` otherwise); requires the same `ResourceType.CHAT` grant the web chat UI does. Supports an `Idempotency-Key` header (scoped to the caller+agent): a replay with an identical request body returns the original response verbatim; a replay with a different body under the same key is `409 idempotency_key_reuse`.
+`POST /api/v1/agents/{slug}/responses` — one-shot request/response over an owner's agent. `{input: str (required), background?: bool, timeout_s?: int = 120 (clamped 1..600), metadata?: dict, response_format?: {"type": "json_schema", "schema": {...}}, mandate?: {amount_usd: str, task: str, per_purchase_cap_usd?: str}}` → `200 {answer, session_id, response_id, usage, agent_config_hash, request_id}` when the turn completes within `timeout_s`, or `202 {job_id, run_id?}` when `background: true` was requested OR the sync wait outran `timeout_s` (the run itself is never killed — only the wait is bounded; a timed-out sync call degrades to a background job that resumes waiting on the SAME session instead of re-sending the prompt). A turn that ended on an engine error with nothing answered (the engine refused it, the runner crashed, a budget cap such as `run_budget_exhausted`) is `502 {code, message, session_id, usage}` — `code` is the error's kind — and its run is recorded `failed`, the same as the background path; it is never a `200` with an empty `answer`. With `response_format: {"type": "json_schema", "schema": {...}}` the schema is appended to the prompt as an instruction, and the collected answer is parsed as JSON (a ```json fence around it is tolerated) and validated against the schema: a valid answer is a `200` that also carries `parsed`, and anything else — not JSON, not matching, or a schema that cannot be evaluated — is `422 {code: "schema_validation_failed", message, session_id, usage, raw_answer}`. The turn has already spent its tokens, so the answer and usage come back with the failure, the `422` is replayed under an `Idempotency-Key` like any other terminal response, and a background job fails with the same error (`GET /api/v1/jobs/{job_id}` → `error`). If the evaluator ITSELF fails (it cannot start, it crashes, or too many evaluations are already waiting) that is no verdict on your schema: the answer is `503 {code: "evaluator_unavailable", message, session_id, usage, raw_answer}` with a `Retry-After`, the run is recorded `failed` with its usage, the `503` is replayed under an `Idempotency-Key` for three seconds only (not for the day a real response is, and shorter than the `Retry-After`, so a client that waits as told reaches a working evaluator), and a background job fails under the same `code`, its `error` carrying the same body. Inside the request the model turn is never re-run for it: what is retried, up to three times, is the check. A retry by the client is a new request and runs the turn again, which is why the paid `raw_answer` comes back with the `503`. The schema is the caller's, so it is never evaluated in the API process: it runs in a separate process that is held to 5 seconds of CPU time (a bound that does not move with the host's load; the wall clock, 30 seconds, is only a backstop for a starved process) and caps its own memory, and a schema that has not finished within that, or that outgrows the memory allowance — a catastrophic `pattern` against a near-match answer, a `$ref` chain that fans out — is the same `422` with a `message` that names what ran out, instead of a stalled server. A `$ref` that points outside the schema (a URL or a `file:` path) is never fetched or read and is reported the same way (`response_format schema could not be evaluated`); references inside the schema (`#/$defs/…`, `$anchor`, `$id`) resolve as usual. `run_id` is present whenever the `agent_runs` row could be opened (Postgres app-state only, A3 ratchet — absent on a DuckDB-backed instance) and gives a non-admin caller a handle on the run itself: `GET /api/v1/agents/{slug}/runs/{run_id}` (below) is owner-or-runnable-grantee scoped, unlike the admin-only generic `GET /api/jobs/{job_id}` (issue #2493). It reports the run's status, usage, cost and attention state — the ANSWER comes from the owner-scoped `GET /api/v1/jobs/{job_id}` / `agent_job_get` below, which is the only surface that returns the full result. Callable with either an interactive session token or an agent PAT scoped to this exact agent (403 `agent_pat_wrong_agent` otherwise); requires the same `ResourceType.CHAT` grant the web chat UI does. Supports an `Idempotency-Key` header (scoped to the caller+agent): a replay with an identical request body returns the original response verbatim; a replay with a different body under the same key is `409 idempotency_key_reuse`. **`mandate`** (experimental Agent Wallet, Postgres only) gives this one run a Spending Mandate funded by the caller: it is bound to the run's session after the session exists and before the prompt is sent, and expires one hour after the run's timeout. A request carrying it needs the `wallet` switch on (`404 {kind: "wallet_disabled"}` otherwise) and a human credential, an interactive session or the caller's own full-surface PAT (`403` for an agent PAT, a stack-surface PAT or a sandbox identity); requests without it accept the same credentials as before. The amounts, the caller's Spending Allowance (present, not frozen), the right to run the agent and an active wallet are checked before anything runs, as `{code, message}` errors (`422 invalid_amount`, `403 allowance_missing`, `403 allowance_frozen`, `409 wallet_not_provisioned`); a refusal when the mandate is bound sends no prompt and is the same error on the synchronous path, or a failed job with `error: {code, message}` in the background. A background job that is picked up again after a worker crash does not create a second mandate.
 
 `GET /api/v1/jobs/{job_id}` — owner-scoped read of a background/degraded job (`404` unless the caller owns it). Maps internal job status to `queued|in_progress|completed|failed` — a job whose turn ended on an engine error with no answer is `failed`, its `error` a structured `{code, message, session_id, usage}` (`code` is the engine error's kind) and its webhook `job.failed`; a `completed` job's `result` carries the same `{answer, session_id, usage}` shape the synchronous 200 response does — this is the endpoint that returns the ANSWER after a degrade. Mirrors the `agent_job_get` MCP tool — a single, non-blocking status/result read (the non-admin counterpart to `admin_job_get`, which reads the separate admin-only worker queue instead). CLI (`agnes agent ask`) polls it directly. The `202`'s `run_id` is a handle on the run ROW, not a second answer path: `GET /api/v1/agents/{slug}/runs/{run_id}` (below) reports the run's status, usage, cost and attention state and keeps the answer only as a capped `summary` — `outcome` stays null for an `agent_response` run that carried no `response_format`, since `close_agent_run_for_job` writes the summary and the usage rather than the full result; a run that did carry one (the request's, or its schedule's) and completes with an answer (`succeeded`, or `needs_attention` when an unattended turn auto-denied a tool call) keeps the schema-validated answer there.
 

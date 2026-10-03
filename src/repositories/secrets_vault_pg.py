@@ -20,7 +20,7 @@ import logging
 from typing import Optional
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from app.secrets_vault import decrypt_optional, encrypt_secret
 
@@ -101,6 +101,20 @@ class SharedSecretsPgRepository:
         return row[0].isoformat() if row and row[0] is not None else None
 
 
+def _upsert_system_secret(conn: Connection, name: str, token: str) -> None:
+    conn.execute(
+        sa.text(
+            """INSERT INTO system_secrets
+                   (name, secret_value_enc, updated_at)
+               VALUES (:name, :token, CURRENT_TIMESTAMP)
+               ON CONFLICT (name) DO UPDATE SET
+                   secret_value_enc = EXCLUDED.secret_value_enc,
+                   updated_at       = EXCLUDED.updated_at"""
+        ),
+        {"name": name, "token": token},
+    )
+
+
 class SystemSecretsPgRepository:
     """Server-wide system secrets keyed by ``name`` (PG).
 
@@ -110,20 +124,13 @@ class SystemSecretsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
-    def upsert(self, name: str, value: str) -> None:
+    def upsert(self, name: str, value: str, conn: Connection | None = None) -> None:
         token = encrypt_secret(value)
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """INSERT INTO system_secrets
-                           (name, secret_value_enc, updated_at)
-                       VALUES (:name, :token, CURRENT_TIMESTAMP)
-                       ON CONFLICT (name) DO UPDATE SET
-                           secret_value_enc = EXCLUDED.secret_value_enc,
-                           updated_at       = EXCLUDED.updated_at"""
-                ),
-                {"name": name, "token": token},
-            )
+        if conn is not None:
+            _upsert_system_secret(conn, name, token)
+            return
+        with self._engine.begin() as own:
+            _upsert_system_secret(own, name, token)
 
     def get(self, name: str) -> Optional[str]:
         with self._engine.connect() as conn:

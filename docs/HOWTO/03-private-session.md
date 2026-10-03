@@ -16,6 +16,8 @@ This writes a marker file next to the session JSONL. When `agnes push` runs (eit
 
 The CLI statusline shows 🔒 when the current session is marked private.
 
+In a Codex session the same command works when Codex runs it (it reads the session id Codex exports). From a terminal, pass the id: `agnes mark-private --session <id>`.
+
 ## What "private" means
 
 - The JSONL for **this session** is not sent to the server.

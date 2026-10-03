@@ -112,6 +112,7 @@ Working on the Agnes codebase.
 - [`frontend-spa.md`](frontend-spa.md) — React SPA pages: the shell, `web/spa-routes.json`, the `/_legacy` twin, adding or flipping a page.
 - [`marketplace.md`](marketplace.md) — Claude Code marketplace ingestion + re-serving internals
 - [`global-distribution.md`](global-distribution.md) — Agnes skills + data in every repository (user-scope layer, remote MCP, fleet managed settings)
+- [`clients.md`](clients.md) — local coding clients (Claude Code, Codex): capability table, what each adapter writes, hooks review, CLI access, sessions, adding a client
 - [`superpowers/specs/2026-08-15-agnes-desktop-agent-cockpit-prd.md`](superpowers/specs/2026-08-15-agnes-desktop-agent-cockpit-prd.md) — PRD: developer-first desktop cockpit, agent-as-code, inspectable runs, and managed local sandbox
 - [`superpowers/plans/2026-08-15-macos-desktop-mvp-v2.md`](superpowers/plans/2026-08-15-macos-desktop-mvp-v2.md) — implementation plan: CLI-backed Agent Runs cockpit, structured AG-UI inspection, and request-scoped process lifecycle
 - [`superpowers/specs/2026-09-03-datadog-host-monitoring-design.md`](superpowers/specs/2026-09-03-datadog-host-monitoring-design.md) — design: opt-in Datadog host monitoring for a customer-instance VM (host, disks, containers, Postgres side-cars, TLS, watchdog bridge)

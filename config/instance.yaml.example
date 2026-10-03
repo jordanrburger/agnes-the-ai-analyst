@@ -545,8 +545,7 @@ auth:
 # key below defaults to 0 = keep forever = the daily retention-prune
 # scheduler job is a no-op for that trail — nothing is deleted unless you
 # set a window explicitly. See docs/observability.md for the full trail
-# inventory (chat transcripts and CLI session JSONLs still have no
-# retention policy — deliberately out of scope).
+# inventory and for what deleting a chat or purging an account removes.
 # retention:
 #   sync_history_days: 0              # sync_history rows, by synced_at. Never
 #                                      # touches sync_state (current per-table
@@ -555,6 +554,13 @@ auth:
 #   llm_calls_days: 0                 # llm_calls rows (the LLM observability ledger), by created_at.
 #   agent_scope_snapshots_days: 0     # agent_scope_snapshots rows, by created_at.
 #                                      # Never touches the live agents table.
+#   session_transcripts_days: 0       # Transcript files in the session store
+#                                      # (uploaded Claude Code sessions and the
+#                                      # exported copies of chat conversations),
+#                                      # by last activity. Each file goes together
+#                                      # with the usage, review and analysis rows
+#                                      # derived from it; the chat conversation
+#                                      # itself stays in its owner's history.
 #   usage_events_days: 0              # usage_events rows, by occurred_at. The
 #                                      # USAGE_EVENTS_RETENTION_DAYS env var wins
 #                                      # over this key when both are set
@@ -2731,3 +2737,23 @@ studio:
 # agents:
 #   inbound_triggers:
 #     enabled: false
+
+# ---------------------------------------------------------------------------
+# Agents pay x402 services from one company wallet within a Spending Mandate a
+# user gives them. The operating key and the chain RPC URL are never set here:
+# an admin stores them in the vault (`agnes admin wallet key|rpc`). Every key
+# below is editable in /admin/server-config and read on every call.
+#
+# wallet:
+#   enabled: false
+#   network: base-sepolia
+#   intent_check_enabled: true
+#   authorization_validity_seconds: 120
+#   reserved_lease_seconds: 60
+#   duplicate_window_seconds: 600
+#   max_purchase_usd: "5"
+#   request_timeout_seconds: 30
+#   low_balance_usd: "10"
+#   unresolved_alert_minutes: 15
+#   intent_check_timeout_seconds: 15
+#   discovery_url: https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources

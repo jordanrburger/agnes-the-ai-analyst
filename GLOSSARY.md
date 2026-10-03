@@ -260,3 +260,41 @@ _Avoid_: Memory (for one item), fact, preference, Decision
 **User Memory**:
 The Memory Notebook of a person's default agent, as their own conversations with it use it: the active notes are read when a conversation starts, and the agent may propose new ones. It exists only on an instance that turned it on; a person can turn it off for themselves, and can start a single conversation without it.
 _Avoid_: Personalization, profile, chat history, long-term memory
+
+## Agent Wallet
+
+**Agent Wallet**:
+The instance's operating wallet agents pay from.
+_Avoid_: Account, purse, treasury (the company's own wallet outside Agnes)
+
+**Spending Allowance**:
+A user's daily and monthly limit on what agents may spend on their behalf.
+_Avoid_: Quota, budget (alone)
+
+**Spending Mandate**:
+The amount, task, expiry and optional per-purchase cap a user gives an agent or one run; the whole authorization to spend.
+_Avoid_: Grant, approval, budget (alone)
+
+**Funding User**:
+The human whose session a Wallet Purchase runs in; their Spending Mandate and Spending Allowance pay.
+_Avoid_: Payer (that is the wallet address on chain)
+
+**Wallet Purchase**:
+One paid request, from reservation to settlement.
+_Avoid_: Payment (alone), transaction (the on-chain record)
+
+**Merchant**:
+An x402 service an agent paid, identified by origin, payee address and network.
+_Avoid_: Provider, vendor, seller
+
+**Service Discovery**:
+Searching the x402 Catalog for paid services the Agent Wallet can pay; a listing is not an endorsement.
+_Avoid_: Marketplace, store
+
+**x402 Catalog**:
+Agnes's hourly copy of the public x402 Bazaar listing that Service Discovery searches.
+_Avoid_: Registry, directory
+
+**Settlement**:
+The on-chain transfer that completes a Wallet Purchase, proven by its receipt.
+_Avoid_: Confirmation
