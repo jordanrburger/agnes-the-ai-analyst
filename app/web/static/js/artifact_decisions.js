@@ -165,10 +165,14 @@
   }
 
   async function loadThreads() {
-    var res = await api("GET", base + "/comments");
-    if (!res.ok) return [];
-    var body = await res.json();
-    return body.data || [];
+    try {
+      var res = await api("GET", base + "/comments");
+      if (!res.ok) return [];
+      var body = await res.json();
+      return body.data || [];
+    } catch (_) {
+      return [];
+    }
   }
 
   function commentLabel(thread) {
@@ -181,10 +185,10 @@
     fields.sources.replaceChildren();
     fields.sourcesField.hidden = true;
     shownSources = [];
-    var res = await api("GET", base + "/comments");
-    if (!res.ok) return;
-    var body = await res.json();
-    var threads = (body.data || []).slice(0, 50);
+    var all = await loadThreads();
+    var threads = all.filter(function (thread, index) {
+      return index < 50 || selected.indexOf(thread.id) !== -1;
+    });
     if (!threads.length) return;
     threads.forEach(function (thread) {
       var row = el("div", "pd-decision-form__sourcerow");
@@ -354,7 +358,7 @@
       sources.appendChild(el("summary", "pd-decision__srcmeta", "Based on " + count + (count === 1 ? " comment" : " comments")));
       draft.source_thread_ids.forEach(function (id) {
         var thread = threadsById[id];
-        sources.appendChild(thread ? renderThreadDetail(thread) : el("div", "pd-decision__srcmeta", "Source comment unavailable"));
+        sources.appendChild(thread ? renderThreadDetail(thread) : el("div", "pd-decision__srcmeta", "Source details unavailable"));
       });
       item.appendChild(sources);
     }
