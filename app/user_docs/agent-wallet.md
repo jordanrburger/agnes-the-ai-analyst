@@ -119,7 +119,7 @@ not see the item and the page answers 403. It has six tabs:
 
 Or from the CLI: `agnes admin group create Finance`, `agnes admin group
 add-member Finance <email>`, then `agnes admin grant create Finance wallet
-agent_wallet`. Members can then use the [Wallet](/wallet) page and the
+default`. Members can then use the [Wallet](/wallet) page and the
 `agnes admin wallet` commands without being admins.
 
 ## A finance agent
