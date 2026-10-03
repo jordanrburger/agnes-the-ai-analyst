@@ -66,3 +66,49 @@ def test_proxy_session_without_request_ids_keeps_every_call():
 def test_every_event_belongs_to_the_session():
     sids = {e.client_session_id for e in _events("claude_rich")}
     assert len(sids) == 1 and sids == {_client("claude_rich")["session_id"]}
+
+
+def _decoded(name):
+    logs = [r for s, b in batches(name) if s == "logs" for r in decode_logs(b)]
+    spans = [x for s, b in batches(name) if s == "traces" for x in decode_traces(b)]
+    return logs, spans
+
+
+def test_only_the_denied_call_is_an_error_result():
+    events = _events("claude_rich")
+    verdicts = {}
+    for e in events:
+        if e.kind == "tool_result" and e.is_error is not None:
+            verdicts.setdefault(e.ref, set()).add(e.is_error)
+    assert len(verdicts) == 5
+    assert sum(1 for v in verdicts.values() if v == {True}) == 1
+    assert sum(1 for v in verdicts.values() if v == {False}) == 4
+
+
+def test_span_without_its_execution_span_has_no_verdict():
+    _, spans = _decoded("claude_rich")
+    tools = [s for s in spans if s.name == "claude_code.tool"]
+    kept = [s for s in spans if s.name == "claude_code.tool"]
+    results = [e for e in events_from_spans(kept) if e.kind == "tool_result"]
+    assert len(tools) == 5
+    assert results and all(e.is_error is None for e in results)
+
+
+def test_call_content_comes_from_the_log_only():
+    events = _events("claude_rich")
+    calls = [e for e in events if e.kind == "tool_call"]
+    from_span = [e for e in calls if e.content is None]
+    assert from_span
+    assert any(e.attrs.get("command") for e in from_span)
+    assert any(e.content for e in calls)
+
+
+def test_prompt_without_an_id_gets_a_hash_key():
+    logs, _ = _decoded("claude_slash")
+    stripped = []
+    for r in logs:
+        attrs = {k: v for k, v in r.attrs.items() if k != "prompt.id"}
+        stripped.append(type(r)(service=r.service, resource=r.resource, attrs=attrs, time_ns=r.time_ns))
+    prompts = [e for e in events_from_logs(stripped) if e.kind == "prompt"]
+    assert len(prompts) == 1
+    assert prompts[0].event_key.startswith("p:h:")

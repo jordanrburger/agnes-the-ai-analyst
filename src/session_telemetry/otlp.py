@@ -36,6 +36,8 @@ class Span:
     start_ns: int
     end_ns: int
     events: tuple[SpanEvent, ...]
+    span_id: str = ""
+    parent_span_id: str = ""
 
 
 def _value(any_value: Any) -> Any:
@@ -100,6 +102,8 @@ def decode_traces(body: bytes) -> list[Span]:
                         attrs=_attrs(span.attributes),
                         start_ns=span.start_time_unix_nano,
                         end_ns=span.end_time_unix_nano,
+                        span_id=span.span_id.hex(),
+                        parent_span_id=span.parent_span_id.hex(),
                         events=tuple(
                             SpanEvent(name=e.name, attrs=_attrs(e.attributes), time_ns=e.time_unix_nano)
                             for e in span.events
