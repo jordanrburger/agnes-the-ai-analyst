@@ -13,34 +13,33 @@ from packaging.utils import canonicalize_name
 REPO = Path(__file__).resolve().parent.parent
 
 
-def _declared(requirements: list[str]) -> set[str]:
-    return {canonicalize_name(Requirement(r).name) for r in requirements}
-
-
-def _closure(roots: set[str]) -> set[str]:
-    seen: set[str] = set()
-    stack = list(roots)
+def _closure(requirements: list[str]) -> set[str]:
+    seen: set[tuple[str, str]] = set()
+    stack = [(canonicalize_name(r.name), extra) for r in map(Requirement, requirements) for extra in ("", *r.extras)]
     while stack:
-        name = stack.pop()
-        if name in seen:
+        name, extra = stack.pop()
+        if (name, extra) in seen:
             continue
-        seen.add(name)
+        seen.add((name, extra))
         try:
             required = metadata.requires(name) or []
         except metadata.PackageNotFoundError:
             continue
         for line in required:
             req = Requirement(line)
-            if req.marker is not None and not req.marker.evaluate({"extra": ""}):
+            if req.marker is not None and not req.marker.evaluate({"extra": extra}):
                 continue
-            stack.append(canonicalize_name(req.name))
-    return seen
+            stack.extend((canonicalize_name(req.name), e) for e in ("", *req.extras))
+    return {name for name, _ in seen}
+
+
+def server_only_distributions() -> set[str]:
+    project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    return _closure(project["optional-dependencies"]["server"]) - _closure(project["dependencies"])
 
 
 def server_only_modules() -> list[str]:
-    project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    base = _closure(_declared(project["dependencies"]))
-    server_only = _declared(project["optional-dependencies"]["server"]) - base
+    server_only = server_only_distributions()
     modules = [
         module
         for module, dists in metadata.packages_distributions().items()
@@ -88,6 +87,7 @@ print("RESULT " + json.dumps(out))
 def test_the_block_list_holds_what_a_cli_only_install_lacks():
     blocked = server_only_modules()
     assert {"sqlglot", "fastapi", "sqlalchemy"} <= set(blocked)
+    assert {"mako", "grpc"} <= set(blocked)
     assert not {"duckdb", "httpx", "mcp", "typer", "pyarrow", "yaml"} & set(blocked)
 
 
