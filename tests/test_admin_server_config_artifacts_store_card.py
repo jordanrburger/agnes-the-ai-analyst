@@ -66,3 +66,20 @@ def test_the_card_has_a_write_test_outside_the_key_form_actions(seeded_app):
     assert '"/api/admin/artifacts/store-probe", { method: "POST"' in body
     actions = body.index('id="store-cred-actions"')
     assert body.index('id="store-probe-write-btn"') > body.index("</div>", actions)
+
+
+def test_the_endpoint_is_shown_only_for_the_s3_backend(seeded_app):
+    body = _page(seeded_app)
+    start = body.index("function storeProbeLocation(store)")
+    location = body[start : body.index("\n}\n", start)]
+    assert 'if (backend === "s3") location += " · endpoint: ' in location
+    assert 'if (backend !== "local") location += " · bucket: ' in location
+    assert body.count('"S3 default"') == 1
+
+
+def test_the_card_explains_that_gcs_and_local_need_no_keys(seeded_app):
+    body = _page(seeded_app)
+    start = body.index('id="artifacts-store-credentials-section"')
+    help_text = body[start : body.index("</header>", start)]
+    assert "signs in as the server's own Google identity" in help_text
+    assert "neither needs" in help_text
