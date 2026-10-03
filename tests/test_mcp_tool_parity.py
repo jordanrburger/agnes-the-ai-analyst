@@ -528,6 +528,7 @@ _TITLE_VERBS = {
     "report",
     # An agent run's generated output files (TEAG-234) — `agent_job_file_download`.
     "download",
+    "buy",
 }
 
 

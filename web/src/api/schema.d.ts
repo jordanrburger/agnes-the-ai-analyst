@@ -23441,9 +23441,10 @@ export interface paths {
          * @description Make a Wallet Purchase for the calling agent: fetch the URL and, when the merchant answers
          *     402 with x402 terms, pay it from the Agent Wallet within the agent's Spending Mandate.
          *
-         *     Reached by the in-sandbox `paid_fetch` tool through the chat relay, or with an agent PAT (`agnes wallet
-         *     buy`), which spends the standing mandate the agent's owner gave it. A refusal is a 402 whose `error`
-         *     names the reason. Request and response bodies travel base64-encoded.
+         *     Reached by the in-sandbox `paid_fetch` tool through the chat relay, by the `wallet_paid_fetch` MCP tool
+         *     on the kai engine, or with an agent PAT (`agnes wallet buy`), which spends the standing mandate the
+         *     agent's owner gave it. A refusal is a 402 whose `error` names the reason. Request and response bodies
+         *     travel base64-encoded.
          *
          *     With `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,
          *     network, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back
@@ -23494,7 +23495,7 @@ export interface paths {
          *
          *     The catalog lists services others have paid; a listing is not an endorsement. Quote a service before
          *     buying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through
-         *     the in-run `wallet_discover` tool, and with an agent PAT (`agnes wallet discover`).
+         *     the in-run `wallet_discover` tool (in-sandbox or MCP), and with an agent PAT (`agnes wallet discover`).
          */
         get: operations["discover_services_api_v1_wallet_services_get"];
         put?: never;
@@ -23515,7 +23516,7 @@ export interface paths {
         /**
          * Wallet Status
          * @description The calling agent's Spending Mandate: task, remaining and outstanding USD, and recent Wallet
-         *     Purchases. Read by the in-sandbox `wallet_status` tool or with an agent PAT (`agnes wallet status`).
+         *     Purchases. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`).
          */
         get: operations["wallet_status_api_v1_wallet_status_get"];
         put?: never;

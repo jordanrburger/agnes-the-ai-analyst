@@ -565,6 +565,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "metric_get",
     "wallet_overview",
     "wallet_purchases",
+    "wallet_paid_fetch",
+    "wallet_status",
+    "wallet_discover",
     # Open semantic-layer contract (Task 12) — read-only search + get over
     # canonical Ossie semantic models. Triple-surface with
     # GET /api/semantic-models/search + GET /api/semantic-models/{slug}.yaml
@@ -1217,7 +1220,18 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
     (frozenset(DATA_APP_TOOL_NAMES) | {"data_app_link"}, "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
     (ARTIFACT_TOOL_NAMES, "artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
-    (frozenset({"wallet_overview", "wallet_purchases"}), "wallet", "enabled", "", False),
+    (
+        frozenset({"wallet_overview", "wallet_purchases", "wallet_paid_fetch", "wallet_status", "wallet_discover"}),
+        "wallet",
+        "enabled",
+        "",
+        False,
+    ),
+)
+
+
+_WALLET_DISCOVER_NOTE = (
+    "Listed services are not an endorsement; quote one with wallet_paid_fetch quote_only before buying."
 )
 
 
@@ -1959,6 +1973,118 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             rows = r.json()
         return {"purchases": rows, "count": len(rows)}
+
+    @tool(read_only=False, destructive=True, open_world=True)
+    async def wallet_paid_fetch(
+        url: str,
+        max_amount_usd: str,
+        purpose: str,
+        expected_deliverable: str,
+        method: str = "GET",
+        body: str = "",
+        headers: dict[str, str] | None = None,
+        idempotency_key: str = "",
+        quote_only: bool = False,
+    ) -> dict:
+        """Fetch an HTTPS URL and pay its x402 price (HTTP 402) in USDC from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. Quote first with quote_only true (price and terms, nothing paid); any call without quote_only can pay. A refusal's `error` names the reason: pick another path, do not retry it unchanged. To retry a purchase, call again with the same idempotency_key.
+
+        Set max_amount_usd to the most you will pay for this one request, and
+        state purpose and expected_deliverable truthfully: they are checked
+        against the mandate's task. Refusal reasons include no mandate,
+        mandate or allowance exhausted, merchant blocked and over your max
+        amount. Every result carries an idempotency_key; a retry or re-read
+        uses the same key and the same request, never a new purchase.
+
+        Works only inside an agent run that holds a Spending Mandate; any
+        other caller is refused with `wallet_requires_agent`. `delivered`
+        false with `paid` true means the merchant took the authorization but
+        sent no content yet. A UTF-8 response body comes back as text in
+        `body` (cut at 200 KB, flagged `body_truncated_for_model`); any other
+        body stays base64 and is flagged `body_is_base64`.
+
+        Args:
+            url: HTTPS URL to fetch.
+            max_amount_usd: Most you will pay for this request, e.g. "0.25".
+            purpose: Why this purchase serves the mandate's task.
+            expected_deliverable: What the response should contain.
+            method: HTTP method, default GET.
+            body: Request body as UTF-8 text.
+            headers: Request headers.
+            idempotency_key: Key of an earlier call to retry; minted when empty.
+            quote_only: true returns the merchant's price and terms without paying.
+
+        Mirrors ``POST /api/v1/wallet/purchases`` and ``agnes wallet buy``.
+        """
+        import uuid
+
+        from app.chat import runner as chat_runner
+
+        key = idempotency_key or uuid.uuid4().hex
+        if not url:
+            return {"error": "invalid_request", "detail": "url is required", "idempotency_key": key}
+        payload: dict[str, Any] = {
+            "url": url,
+            "method": method or "GET",
+            "max_amount_usd": max_amount_usd,
+            "purpose": purpose,
+            "expected_deliverable": expected_deliverable,
+            "headers": {str(k): str(v) for k, v in (headers or {}).items()},
+            "idempotency_key": key,
+            "quote_only": bool(quote_only),
+        }
+        if body:
+            payload["body_base64"] = base64.b64encode(body.encode("utf-8")).decode()
+        status, data = await _wallet_call("POST", "/api/v1/wallet/purchases", json_body=payload)
+        return chat_runner._present_purchase(status, data, key)
+
+    @tool(read_only=True)
+    async def wallet_status() -> dict:
+        """Show this agent run's Spending Mandate: its task, remaining and outstanding USD, and recent Wallet Purchases with their states. Free; call it before buying to check what you can still spend.
+
+        Works only inside an agent run; any other caller is refused with
+        `wallet_requires_agent`.
+
+        Mirrors ``GET /api/v1/wallet/status`` and ``agnes wallet status``.
+        """
+        from app.chat import runner as chat_runner
+
+        status, data = await _wallet_call("GET", "/api/v1/wallet/status")
+        return data if status == 200 else chat_runner._wallet_error(status, data)
+
+    @tool(read_only=True)
+    async def wallet_discover(query: str, max_price_usd: str = "", limit: int = 20) -> dict:
+        """Search the public x402 discovery catalog for paid HTTP services the Agent Wallet can pay (its network, USDC, exact scheme), cheapest first. Every word of the query must appear in the service's description or URL. The catalog lists services others have paid; it is not an endorsement. Free and read-only; quote a service with wallet_paid_fetch quote_only true before buying it.
+
+        Args:
+            query: Words to look for, e.g. "weather forecast".
+            max_price_usd: Highest price per call in USD, e.g. "0.05".
+            limit: Maximum services returned (1-100, default 20).
+
+        Mirrors ``GET /api/v1/wallet/services`` and ``agnes wallet discover``.
+        """
+        from app.chat import runner as chat_runner
+
+        params: dict[str, Any] = {"query": query, "limit": limit}
+        if max_price_usd.strip():
+            params["max_price_usd"] = max_price_usd.strip()
+        status, data = await _wallet_call("GET", "/api/v1/wallet/services", params=params)
+        if status != 200:
+            return chat_runner._wallet_error(status, data)
+        return {**data, "note": _WALLET_DISCOVER_NOTE}
+
+    async def _wallet_call(
+        method: str, path: str, *, json_body: dict | None = None, params: dict | None = None
+    ) -> tuple[int | None, dict]:
+        timeout = httpx.Timeout(connect=15.0, read=180.0, write=30.0, pool=15.0)
+        try:
+            async with httpx.AsyncClient() as c:
+                r = await c.request(
+                    method, f"{base_url}{path}", headers=headers_fn(), json=json_body, params=params, timeout=timeout
+                )
+            data = r.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            return None, {"error": "wallet_request_failed", "detail": type(exc).__name__}
+        return r.status_code, data if isinstance(data, dict) else {"error": "bad_response"}
 
     @tool(read_only=True)
     async def semantic_model_search(query: str, k: int = 10) -> dict:
