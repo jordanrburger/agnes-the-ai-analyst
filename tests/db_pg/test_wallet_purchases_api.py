@@ -559,6 +559,21 @@ def test_mcp_token_on_a_session_without_agent_is_403(env):
     assert r.json()["detail"]["code"] == "wallet_requires_agent"
 
 
+def test_mcp_token_on_a_co_session_is_refused(env):
+    import sqlalchemy as sa
+
+    from src.repositories import chat_session_repo
+
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    headers = _kai_mcp_headers(session_id)
+    with chat_session_repo()._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = :id"), {"id": session_id})
+    r = env["client"].post("/api/v1/wallet/purchases", headers=headers, json=_body())
+    assert r.status_code == 401
+    assert _purchase_rows(env) == []
+
+
 def test_human_pat_is_403(env):
     import hashlib
 

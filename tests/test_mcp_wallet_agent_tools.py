@@ -147,3 +147,60 @@ def test_native_runner_exposes_one_ungated_purchase_tool():
     assert purchase_tools == ["mcp__agnes-wallet__paid_fetch"]
     assert runner._tool_runs_ungated("mcp__agnes-wallet__paid_fetch")
     assert not runner._tool_runs_ungated("mcp__agnes__wallet_paid_fetch")
+
+
+GUIDANCE_SENTENCES = (
+    "a resource that is not behind a paywall comes back unpaid either way.",
+    "If the merchant documents a free preview of the answer, use that before buying.",
+)
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_both_runtimes_carry_the_same_purchase_guidance():
+    mcp_description = _flat(_tool_map()["wallet_paid_fetch"].description)
+    native_description = _flat(runner._PAID_FETCH_DESCRIPTION)
+    for sentence in GUIDANCE_SENTENCES:
+        assert sentence.lower() in mcp_description.lower()
+        assert sentence.lower() in native_description.lower()
+
+
+@pytest.mark.parametrize(
+    "tool,status,kwargs,patched,expected",
+    [
+        (
+            "wallet_paid_fetch",
+            200,
+            dict(url="https://m.example/x", max_amount_usd="0.1", purpose="p", expected_deliverable="d"),
+            "present_purchase",
+            {"presented": True},
+        ),
+        ("wallet_status", 403, {}, "wallet_error", {"errored": True}),
+        ("wallet_discover", 403, dict(query="w"), "wallet_error", {"errored": True}),
+    ],
+)
+def test_mcp_tools_present_through_the_runners_public_helpers(monkeypatch, tool, status, kwargs, patched, expected):
+    monkeypatch.setattr(runner, patched, lambda *a, **k: expected)
+    out = _call(tool, monkeypatch, lambda request: httpx.Response(status, json={}), **kwargs)
+    assert out == expected
+
+
+@pytest.mark.parametrize("given,sent", [(500, "100"), (0, "1"), (-3, "1"), (7, "7")])
+def test_discover_clamps_limit_to_the_catalog_range(monkeypatch, given, sent):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"services": []})
+
+    _call("wallet_discover", monkeypatch, handler, query="w", limit=given)
+    assert seen[0].url.params["limit"] == sent
+
+
+def test_validation_error_list_detail_maps_to_invalid_request():
+    detail = [{"loc": ["query", "limit"], "msg": "bad", "type": "x"}]
+    out = runner.wallet_error(422, {"detail": detail})
+    assert out["error"] == "invalid_request"
+    assert out["http_status"] == 422

@@ -2170,9 +2170,11 @@ async def _wallet_request(method: str, path: str, payload: dict | None = None) -
     return resp.status_code, data if isinstance(data, dict) else {"error": "bad_response"}
 
 
-def _wallet_error(status: int | None, data: dict) -> dict:
+def wallet_error(status: int | None, data: dict) -> dict:
     detail = data.get("detail")
     error = data.get("error")
+    if not error and isinstance(detail, list):
+        error = "invalid_request"
     if not error and isinstance(detail, dict):
         error = detail.get("code")
         detail = detail.get("message")
@@ -2206,9 +2208,9 @@ def _wallet_body_for_model(raw: str | None) -> dict:
     return {"body": text, **flagged}
 
 
-def _present_purchase(status: int | None, data: dict, idempotency_key: str) -> dict:
+def present_purchase(status: int | None, data: dict, idempotency_key: str) -> dict:
     if status != 200:
-        return {**_wallet_error(status, data), "idempotency_key": idempotency_key}
+        return {**wallet_error(status, data), "idempotency_key": idempotency_key}
     if data.get("quoted"):
         return {
             "quoted": True,
@@ -2261,12 +2263,12 @@ async def _paid_fetch(args: dict) -> dict:
 
         payload["body_base64"] = base64.b64encode(str(body).encode("utf-8")).decode()
     status, data = await _wallet_request("POST", "/api/v1/wallet/purchases", payload)
-    return _present_purchase(status, data, idempotency_key)
+    return present_purchase(status, data, idempotency_key)
 
 
 async def _wallet_status() -> dict:
     status, data = await _wallet_request("GET", "/api/v1/wallet/status")
-    return data if status == 200 else _wallet_error(status, data)
+    return data if status == 200 else wallet_error(status, data)
 
 
 async def _wallet_discover(args: dict) -> dict:
@@ -2278,7 +2280,7 @@ async def _wallet_discover(args: dict) -> dict:
         params["max_price_usd"] = max_price
     status, data = await _wallet_request("GET", f"/api/v1/wallet/services?{urlencode(params)}")
     if status != 200:
-        return _wallet_error(status, data)
+        return wallet_error(status, data)
     return {**data, "note": _WALLET_DISCOVER_NOTE}
 
 

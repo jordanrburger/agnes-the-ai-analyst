@@ -1986,7 +1986,7 @@ def register_foundation_tools(
         idempotency_key: str = "",
         quote_only: bool = False,
     ) -> dict:
-        """Fetch an HTTPS URL and pay its x402 price (HTTP 402) in USDC from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. Quote first with quote_only true (price and terms, nothing paid); any call without quote_only can pay. A refusal's `error` names the reason: pick another path, do not retry it unchanged. To retry a purchase, call again with the same idempotency_key.
+        """Fetch an HTTPS URL and pay its x402 price (HTTP 402) in USDC from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. Quote first with quote_only true (price and terms, nothing paid); a resource that is not behind a paywall comes back unpaid either way. If the merchant documents a free preview of the answer, use that before buying. Any call without quote_only can pay. A refusal's `error` names the reason: pick another path, do not retry it unchanged. To retry a purchase, call again with the same idempotency_key.
 
         Set max_amount_usd to the most you will pay for this one request, and
         state purpose and expected_deliverable truthfully: they are checked
@@ -2035,7 +2035,7 @@ def register_foundation_tools(
         if body:
             payload["body_base64"] = base64.b64encode(body.encode("utf-8")).decode()
         status, data = await _wallet_call("POST", "/api/v1/wallet/purchases", json_body=payload)
-        return chat_runner._present_purchase(status, data, key)
+        return chat_runner.present_purchase(status, data, key)
 
     @tool(read_only=True)
     async def wallet_status() -> dict:
@@ -2049,7 +2049,7 @@ def register_foundation_tools(
         from app.chat import runner as chat_runner
 
         status, data = await _wallet_call("GET", "/api/v1/wallet/status")
-        return data if status == 200 else chat_runner._wallet_error(status, data)
+        return data if status == 200 else chat_runner.wallet_error(status, data)
 
     @tool(read_only=True)
     async def wallet_discover(query: str, max_price_usd: str = "", limit: int = 20) -> dict:
@@ -2064,12 +2064,12 @@ def register_foundation_tools(
         """
         from app.chat import runner as chat_runner
 
-        params: dict[str, Any] = {"query": query, "limit": limit}
+        params: dict[str, Any] = {"query": query, "limit": max(1, min(100, int(limit)))}
         if max_price_usd.strip():
             params["max_price_usd"] = max_price_usd.strip()
         status, data = await _wallet_call("GET", "/api/v1/wallet/services", params=params)
         if status != 200:
-            return chat_runner._wallet_error(status, data)
+            return chat_runner.wallet_error(status, data)
         return {**data, "note": _WALLET_DISCOVER_NOTE}
 
     async def _wallet_call(
