@@ -155,6 +155,25 @@ def test_a_spent_deadline_keeps_the_previously_stored_set(memory_on):
     assert repo.calls == []
 
 
+def test_a_personal_audience_signal_is_dropped_but_its_sibling_is_kept(memory_on):
+    facets_reply = dict(
+        FACETS_REPLY,
+        knowledge_signals=[
+            {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2]},
+            {"kind": "user_taught", "subject": "personal preference", "turn_ids": [2]},
+        ],
+    )
+    personal_reply = dict(SIGNAL_REPLY, audience_hint="personal")
+    extractor = Sequenced(facets_reply, SIGNAL_REPLY, personal_reply)
+    facets = _facets(extractor)
+    repo = FakeRepo()
+    stored = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
+    assert stored == 1
+    assert len(repo.calls) == 1
+    kinds = [row["signal_kind"] for row in repo.calls[0]["rows"]]
+    assert kinds == ["user_corrected"]
+
+
 def test_a_duckdb_backend_is_a_quiet_no_op(memory_on):
     extractor = Sequenced(dict(FACETS_REPLY, knowledge_signals=[]))
     facets = _facets(extractor)

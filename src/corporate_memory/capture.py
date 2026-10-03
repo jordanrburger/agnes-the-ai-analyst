@@ -51,8 +51,17 @@ def _drafts(
             )
             failed += 1
             continue
-        if draft is not None:
-            drafts.append(draft)
+        if draft is None:
+            continue
+        if draft.audience_hint == "personal":
+            logger.debug(
+                "memory-signals: dropped personal-audience signal for %s/%s#%d",
+                record.source,
+                record.thread_id,
+                ordinal,
+            )
+            continue
+        drafts.append(draft)
     return drafts, skipped, failed
 
 

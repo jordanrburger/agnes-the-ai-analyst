@@ -338,7 +338,10 @@ entry of an excerptable kind gets one further LLM call
 (`src/corporate_memory/signal_pass.py`) that re-reads just the cited turns and
 produces a verbatim `evidence_quote` — checked against the excerpt text, never
 accepted on the model's word alone — plus a short `statement` and an
-`audience_hint`. The results are stored in `memory_signals`, admin-only via
+`audience_hint`. A signal whose `audience_hint` is `personal` is discarded
+rather than stored — it is a statement about one person, and this release has
+no hand-off to a personal-memory notebook for it yet. The remaining results
+are stored in `memory_signals`, admin-only via
 `GET /api/memory/signals` or `agnes admin memory signals list`. A run that
 skips or fails any excerptable lesson (a spent deadline, a provider error)
 makes no changes to the stored set for that conversation rather than
