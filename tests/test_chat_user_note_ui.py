@@ -1365,3 +1365,97 @@ out.active = globalThis.activeEl === el.querySelector(".cloud-chat-note-outcome"
 """
     )
     assert out["active"] is True
+
+
+FLAG_SENTENCE = "This note reads like an instruction to the assistant. Check it before saving."
+FLAG_SHORT = "This note reads like an instruction to the assistant."
+FLAG_EXCERPT = "type /exit with recaps disabled"
+FLAG_ROW = (
+    '{ kind: "directive", reason: "reads as an order", excerpt: "'
+    + FLAG_EXCERPT
+    + '", line: 1 }'
+)
+
+
+def test_a_flagged_proposal_shows_the_warning_sentence():
+    out = _run(
+        f"""
+newArticle(); deliver("c1", NOTE, ok({{ flags: [{FLAG_ROW}] }})); _renderTurnUserNotes();
+const el = lines()[0];
+out.flag = q(el, "cloud-chat-note-flag");
+out.all = el.textContent;
+press(el, "Edit");
+out.editingFlag = q(el, "cloud-chat-note-flag");
+"""
+    )
+    assert out["flag"] == FLAG_SENTENCE
+    assert out["editingFlag"] == FLAG_SENTENCE
+    assert FLAG_EXCERPT not in out["all"]
+
+
+def test_empty_or_missing_flags_show_no_warning_and_do_not_throw():
+    out = _run(
+        """
+newArticle();
+deliver("c1", NOTE, ok({ flags: [] }));
+deliver("c2", NOTE, ok({ id: "n2" }));
+deliver("c3", NOTE, ok({ id: "n3", flags: "directive" }));
+_renderTurnUserNotes();
+out.n = lines().length;
+out.flags = lines().map((el) => q(el, "cloud-chat-note-flag"));
+"""
+    )
+    assert out["n"] == 3
+    assert out["flags"] == [None, None, None]
+
+
+def test_a_reloaded_row_with_flags_shows_the_warning():
+    out = _run(
+        _reload_scenario(
+            f"""
+respond = () => rowsOf([{{ id: "n1", status: "pending", content: "x", flags: [{FLAG_ROW}] }}]);
+reload(tailBubble(), [part("n1")]);
+await flush();
+const el = lines()[0];
+out.state = el.dataset.state;
+out.flag = q(el, "cloud-chat-note-flag");
+out.all = el.textContent;
+"""
+        )
+    )
+    assert out["state"] == "proposal"
+    assert out["flag"] == FLAG_SENTENCE
+    assert FLAG_EXCERPT not in out["all"]
+
+
+def test_a_remembered_note_with_flags_shows_the_short_sentence():
+    out = _run(
+        f"""
+newArticle(); deliver("c1", NOTE, ok({{ status: "active", flags: [{FLAG_ROW}] }})); _renderTurnUserNotes();
+const el = lines()[0];
+out.state = el.dataset.state;
+out.flag = q(el, "cloud-chat-note-flag");
+out.all = el.textContent;
+"""
+    )
+    assert out["state"] == "remembered"
+    assert out["flag"] == FLAG_SHORT
+    assert FLAG_EXCERPT not in out["all"]
+
+
+def test_an_edited_save_takes_flags_from_the_response():
+    out = _run(
+        f"""
+newArticle(); deliver("c1", NOTE, ok({{ flags: [{FLAG_ROW}] }})); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Edit");
+el.querySelector(".cloud-chat-note-input").value = "New text";
+respond = () => ({{ status: "active", flags: [] }});
+press(el, "Save"); await flush();
+press(el, "Undo"); await flush();
+out.flag = q(el, "cloud-chat-note-flag");
+out.state = el.dataset.state;
+"""
+    )
+    assert out["state"] == "proposal"
+    assert out["flag"] is None

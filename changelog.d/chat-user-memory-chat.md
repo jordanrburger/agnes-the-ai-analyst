@@ -11,6 +11,8 @@
   `{"action": "revert"}` to take an active note back to pending.
   `agnes agent memory approve --content` and `agnes agent memory revert`
   are the CLI forms.
+- The note line flags a note that reads like an instruction to the assistant,
+  and asks you to check it before saving.
 - A user guide page, "What the chat remembers about you".
 
 ### Changed

@@ -3597,6 +3597,7 @@ function _userNoteFromResult(rawResult, args) {
     status: result.status,
     replaces: _isUserNoteId(result.replaces) ? result.replaces : null,
     content: String((args && args.content) || ""),
+    flags: Array.isArray(result.flags) ? result.flags : [],
     origin: args && args.origin,
     reason: args && args.reason,
   };
@@ -3772,6 +3773,7 @@ function _applyUserNoteRow(el, note, rows) {
   }
   if (typeof row.content === "string") note.content = row.content;
   if (row.reason) note.reason = row.reason;
+  if (Array.isArray(row.flags)) note.flags = row.flags;
   if (row.status === "pending") {
     const old = note.replaces && rows.get(note.replaces);
     if (old && typeof old.content === "string") note.oldText = old.content;
@@ -3889,6 +3891,13 @@ function _renderUserNote(el, note) {
     if (note.origin === "observed" && note.reason) {
       main.appendChild(_userNoteLine("cloud-chat-note-reason", String(note.reason)));
     }
+    if (Array.isArray(note.flags) && note.flags.length) {
+      const warning =
+        note.state === "remembered"
+          ? "This note reads like an instruction to the assistant."
+          : "This note reads like an instruction to the assistant. Check it before saving.";
+      main.appendChild(_userNoteLine("cloud-chat-note-flag", warning));
+    }
   }
   main.appendChild(_userNoteControls(el, note));
   const error = _userNoteLine("cloud-chat-note-error", note.error);
@@ -3969,7 +3978,10 @@ async function _userNoteSave(el, note) {
     _setUserNoteState(el, note, "gone", done.focus);
     return;
   }
-  if (body.content !== undefined) note.content = body.content;
+  if (body.content !== undefined) {
+    note.content = body.content;
+    note.flags = Array.isArray(done.reply.flags) ? done.reply.flags : [];
+  }
   _countUserNote(note);
   note.noUndo = false;
   _setUserNoteState(el, note, "saved", done.focus);

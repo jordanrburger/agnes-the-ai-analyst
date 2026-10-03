@@ -2834,6 +2834,7 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
 .cloud-chat-note-link:disabled { cursor: progress; }
 .cloud-chat-note-error { color: var(--ds-accent-danger-ink); margin-top: var(--space-1); }
 .cloud-chat-note-error[hidden] { display: none; }
+.cloud-chat-note-flag { color: var(--ds-accent-danger-ink); font-size: var(--text-xs); margin-top: var(--space-1); }
 /* Provenance badge on a follow-up served from corporate memory (spec
    2026-09-16 §2.5) — "Finance memory" or plain "memory" — the only visible
    difference from a model chip. Sits UNDER the title: `.rdb-action-txt` is a
