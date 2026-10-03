@@ -73,9 +73,9 @@ signer-address re-check fences a reservation made under the old key.
 | Config | Checks | Result (local, Apple M-series) |
 |---|---|---|
 | `WalletPurchase.cfg` | all safety invariants, freeze/unfreeze | clean, 2.3 M distinct states, ~30 s |
-| `WalletPurchase__authority.cfg` | same, with user freeze, revoke, merchant block | clean, 9.1 M states, ~2 min |
-| `WalletPurchase__rotation.cfg` | same, with freeze, key rotation, network switch | clean, 4.9 M states, ~5 min |
-| `WalletPurchase__liveness.cfg` | `SignedResolves` under fairness | clean, 109 k states |
+| `WalletPurchase__authority.cfg` | same, with user freeze, revoke, merchant block | clean, 9.1 M states, ~1.5 min |
+| `WalletPurchase__rotation.cfg` | same, with one key rotation or network switch | clean, 1.7 M states, ~40 s |
+| `WalletPurchase__liveness.cfg` | `SignedResolves` under fairness, no admin writers | clean, 109 k states, ~45 s |
 | `WalletPurchase__pre_fix.cfg` | `EXPECT: violation NoResendAfterFreeze` — the loop before the fix | violation, as expected |
 | `WalletPurchase__resend_toctou.cfg` | `EXPECT: violation NoResendAfterFreezeStrict` — accepted limit | violation, as expected |
 
