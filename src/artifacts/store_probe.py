@@ -219,11 +219,11 @@ def probe_store(
         )
 
 
-def _cache_key() -> tuple | None:
+def _cache_key() -> tuple:
     try:
         snapshot, _ = resolve_store()
     except ArtifactsStoreUnavailable:
-        return None
+        return ("unresolved", _configured_backend())
     return (snapshot.backend, snapshot.settings, snapshot.credentials)
 
 
