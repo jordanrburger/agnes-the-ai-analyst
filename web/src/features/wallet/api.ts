@@ -16,6 +16,8 @@ import type {
 export const PURCHASE_LIMIT = 500
 export const CSV_LIMIT = 1000
 export const NOTICE_LIMIT = 200
+
+export type NoticeCursor = { before: string; id: string }
 const PURCHASES_PATH = '/api/v1/wallet/finance/purchases'
 
 type Result<T> = Promise<{ data?: T; error?: unknown; response: Response }>
@@ -75,8 +77,12 @@ export function walletApi(api: ApiClient) {
           body,
         }),
       ),
-    notices: async (kind: string): Promise<WalletNotice[]> => {
-      const query = kind ? { limit: NOTICE_LIMIT, kind } : { limit: NOTICE_LIMIT }
+    notices: async (kind: string, cursor?: NoticeCursor): Promise<WalletNotice[]> => {
+      const query = {
+        limit: NOTICE_LIMIT,
+        ...(kind ? { kind } : {}),
+        ...(cursor ? { before: cursor.before, before_id: cursor.id } : {}),
+      }
       const body = await call(api.GET('/api/v1/wallet/notices', { params: { query } }))
       return body.notices
     },

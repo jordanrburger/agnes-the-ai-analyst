@@ -23500,7 +23500,9 @@ export interface paths {
          * @description Every Agent Wallet notice, delivered or not, newest first.
          *
          *     This list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and
-         *     email goes out only where the instance has mail configured. `kind` narrows it to one notice kind.
+         *     email goes out only where the instance has mail configured. `kind` narrows it to one notice kind. `before` (with
+         *     `before_id` to break a tie) is an exclusive keyset cursor: pass the `created_at` and `id` of the last notice of
+         *     the previous page to get the next, older one.
          */
         get: operations["list_wallet_notices_api_v1_wallet_notices_get"];
         put?: never;
@@ -84539,6 +84541,8 @@ export interface operations {
             query?: {
                 limit?: number;
                 kind?: string | null;
+                before?: string | null;
+                before_id?: string | null;
             };
             header?: {
                 authorization?: string | null;

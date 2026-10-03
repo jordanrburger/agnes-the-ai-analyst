@@ -311,14 +311,18 @@ def list_merchants(_actor: dict = Depends(_wallet_manager)):
 def list_wallet_notices(
     limit: int = Query(50, ge=1, le=500),
     kind: str | None = None,
+    before: datetime | None = None,
+    before_id: str | None = None,
     _actor: dict = Depends(_wallet_manager),
 ):
     """Every Agent Wallet notice, delivered or not, newest first.
 
     This list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and
-    email goes out only where the instance has mail configured. `kind` narrows it to one notice kind.
+    email goes out only where the instance has mail configured. `kind` narrows it to one notice kind. `before` (with
+    `before_id` to break a tie) is an exclusive keyset cursor: pass the `created_at` and `id` of the last notice of
+    the previous page to get the next, older one.
     """
-    rows = wallet_repo().list_notices(limit=limit, kind=kind)
+    rows = wallet_repo().list_notices(limit=limit, kind=kind, before=before, before_id=before_id)
     notices = []
     for row in rows:
         title, message = render_notice(row["kind"], row["payload"])

@@ -570,6 +570,26 @@ def test_notices_filter_by_kind_and_limit(env):
     assert c.get(f"{API}/notices", headers=h, params={"limit": 0}).status_code == 422
 
 
+def test_notices_page_back_with_an_exclusive_keyset_cursor(env):
+    now = datetime.now(UTC).replace(microsecond=0)
+    for i in range(3):
+        _notice(env, f"p{i}", "wallet.topup", {"amount_atomic": USD}, created_at=now - timedelta(minutes=i))
+    _notice(env, "same", "wallet.topup", {"amount_atomic": USD}, created_at=now - timedelta(minutes=2))
+    c, h = env["client"], env["fin"]
+    everything = c.get(f"{API}/notices", headers=h).json()["notices"]
+    assert len(everything) == 4
+    seen, params = [], {"limit": 1}
+    for _ in range(5):
+        page = c.get(f"{API}/notices", headers=h, params=params).json()["notices"]
+        if not page:
+            break
+        seen.append(page[0]["id"])
+        params = {"limit": 1, "before": page[0]["created_at"], "before_id": page[0]["id"]}
+    assert seen == [n["id"] for n in everything]
+    older = c.get(f"{API}/notices", headers=h, params={"before": everything[0]["created_at"]}).json()["notices"]
+    assert [n["id"] for n in older] == [n["id"] for n in everything[1:]]
+
+
 def test_notices_need_the_grant_and_are_audited(env):
     from src.repositories import audit_repo
 
@@ -643,3 +663,15 @@ def test_admin_nav_links_the_wallet_page_only_when_reachable(env, monkeypatch):
     assert 'href="/wallet"' in env["client"].get("/admin/server-config", headers=env["admin"]).text
     _drop_wallets(env)
     assert 'href="/wallet"' not in env["client"].get("/admin/server-config", headers=env["admin"]).text
+
+
+def test_wallet_page_and_rail_hidden_on_the_duckdb_backend_even_with_the_switch_on(
+    tmp_path, monkeypatch, pg_engine
+):
+    from tests.db_pg._parity_sweep_util import build_seeded_client
+
+    client, admin_token = build_seeded_client("duckdb", tmp_path, monkeypatch, pg_engine)
+    _wallet_switch(monkeypatch, True)
+    headers = {"Authorization": f"Bearer {admin_token}"}
+    assert client.get("/wallet", headers=headers, follow_redirects=False).status_code == 403
+    assert 'id="nav-wallet"' not in client.get("/library", headers=headers).text

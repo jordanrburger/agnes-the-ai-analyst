@@ -254,10 +254,16 @@ def merchants(as_json: bool = typer.Option(False, "--json", help="Machine-readab
 def notices(
     kind: str | None = typer.Option(None, "--kind", help="Only this notice kind, e.g. wallet.low_balance"),
     limit: int = typer.Option(50, "--limit", min=1, max=500, help="Maximum notices"),
+    before: str | None = typer.Option(None, "--before", help="Only notices created before this timestamp"),
+    before_id: str | None = typer.Option(None, "--before-id", help="With --before: break a tie on the notice id"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """List Agent Wallet notices, delivered or not, newest first."""
     params: dict = {"kind": kind} if kind else {}
+    if before:
+        params["before"] = before
+    if before_id:
+        params["before_id"] = before_id
     params["limit"] = limit
     resp = api_get(f"{_FINANCE}/notices", params=params)
     if resp.status_code != 200:

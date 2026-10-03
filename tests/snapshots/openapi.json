@@ -102913,7 +102913,7 @@
     },
     "/api/v1/wallet/notices": {
       "get": {
-        "description": "Every Agent Wallet notice, delivered or not, newest first.\n\nThis list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and\nemail goes out only where the instance has mail configured. `kind` narrows it to one notice kind.",
+        "description": "Every Agent Wallet notice, delivered or not, newest first.\n\nThis list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and\nemail goes out only where the instance has mail configured. `kind` narrows it to one notice kind. `before` (with\n`before_id` to break a tie) is an exclusive keyset cursor: pass the `created_at` and `id` of the last notice of\nthe previous page to get the next, older one.",
         "operationId": "list_wallet_notices_api_v1_wallet_notices_get",
         "parameters": [
           {
@@ -102942,6 +102942,39 @@
                 }
               ],
               "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Id"
             }
           },
           {

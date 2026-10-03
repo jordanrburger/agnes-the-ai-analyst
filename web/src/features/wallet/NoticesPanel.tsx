@@ -1,8 +1,8 @@
-import { Select, type SelectItem } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
+import { Button, Select, type SelectItem } from '@keboola/design'
+import { useInfiniteQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { IndexSection } from '../../patterns'
-import { WALLET_KEYS, type WalletApi } from './api'
+import { NOTICE_LIMIT, WALLET_KEYS, type NoticeCursor, type WalletApi } from './api'
 import { NOTICE_COLUMNS } from './columns'
 import { errorText } from './format'
 
@@ -24,39 +24,62 @@ const KIND_ITEMS: SelectItem[] = [
 
 export function NoticesPanel({ client }: { client: WalletApi }) {
   const [kind, setKind] = useState('')
-  const notices = useQuery({
+  const notices = useInfiniteQuery({
     queryKey: WALLET_KEYS.notices(kind),
-    queryFn: () => client.notices(kind),
+    queryFn: ({ pageParam }) => client.notices(kind, pageParam),
+    initialPageParam: undefined as NoticeCursor | undefined,
+    getNextPageParam: (last) => {
+      const oldest = last[last.length - 1]
+      return last.length === NOTICE_LIMIT && oldest
+        ? { before: oldest.created_at, id: oldest.id }
+        : undefined
+    },
   })
+  const rows = notices.data?.pages.flat()
   return (
-    <IndexSection
-      title="Notices"
-      actions={
-        <Select
-          id="wallet-notice-kind"
-          aria-label="Notice kind"
-          sizing="small"
-          items={KIND_ITEMS}
-          value={kind || ANY_KIND}
-          onValueChange={(value) => setKind(value === ANY_KIND ? '' : value)}
-        />
-      }
-      query={{
-        data: notices.data,
-        isPending: notices.isPending,
-        isError: notices.isError,
-        error: notices.error,
-      }}
-      count={{ noun: 'notice' }}
-      body={{
-        columns: NOTICE_COLUMNS,
-        rowKey: (n) => n.id,
-        messages: {
-          loading: 'Loading notices…',
-          empty: kind ? 'No notices of the selected kind.' : 'No wallet notices yet.',
-          failed: notices.error ? 'Failed to load notices: ' + errorText(notices.error) : undefined,
-        },
-      }}
-    />
+    <>
+      <IndexSection
+        title="Notices"
+        actions={
+          <Select
+            id="wallet-notice-kind"
+            aria-label="Notice kind"
+            sizing="small"
+            items={KIND_ITEMS}
+            value={kind || ANY_KIND}
+            onValueChange={(value) => setKind(value === ANY_KIND ? '' : value)}
+          />
+        }
+        query={{
+          data: rows,
+          isPending: notices.isPending,
+          isError: notices.isError,
+          error: notices.error,
+        }}
+        count={{ noun: 'notice' }}
+        body={{
+          columns: NOTICE_COLUMNS,
+          rowKey: (n) => n.id,
+          messages: {
+            loading: 'Loading notices…',
+            empty: kind ? 'No notices of the selected kind.' : 'No wallet notices yet.',
+            failed: notices.error
+              ? 'Failed to load notices: ' + errorText(notices.error)
+              : undefined,
+          },
+        }}
+      />
+      {notices.hasNextPage && (
+        <Button
+          type="button"
+          variant="outline"
+          size="small"
+          disabled={notices.isFetchingNextPage}
+          onClick={() => void notices.fetchNextPage()}
+        >
+          {notices.isFetchingNextPage ? 'Loading…' : 'Load older'}
+        </Button>
+      )}
+    </>
   )
 }

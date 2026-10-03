@@ -8,7 +8,7 @@
   demoting a merchant asks for a confirmation; allowances are set and listed by
   email. Behind it, `GET /api/v1/wallet/notices`
   (`agnes admin wallet notices`) lists every Agent Wallet notice, delivered or
-  not, newest first, as the lasting record of alerts that in-app delivery and
+  not, newest first and page by page (`before`, `before_id`; `--before`, `--before-id`; "Load older" on the page), as the lasting record of alerts that in-app delivery and
   email may have missed, and `GET /api/v1/wallet/merchants` now carries each
   Merchant's settled spend today and this month plus its outstanding amount.
   `GET /api/v1/wallet/finance/purchases` takes `until` (`agnes admin wallet

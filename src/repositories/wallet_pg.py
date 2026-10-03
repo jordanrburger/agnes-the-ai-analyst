@@ -1279,12 +1279,25 @@ class WalletPgRepository:
             ).all()
         return [dict(r._mapping) for r in rows]
 
-    def list_notices(self, limit: int = 50, kind: str | None = None) -> list[dict[str, Any]]:
-        where = "WHERE kind = :kind " if kind else ""
+    def list_notices(
+        self,
+        limit: int = 50,
+        kind: str | None = None,
+        before: datetime | None = None,
+        before_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses = []
+        if kind:
+            clauses.append("kind = :kind")
+        if before is not None and before_id:
+            clauses.append("(created_at, id) < (:before, :before_id)")
+        elif before is not None:
+            clauses.append("created_at < :before")
+        where = f"WHERE {' AND '.join(clauses)} " if clauses else ""
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(f"SELECT * FROM wallet_notices {where}ORDER BY created_at DESC, id DESC LIMIT :n"),
-                {"n": limit, "kind": kind},
+                {"n": limit, "kind": kind, "before": before, "before_id": before_id},
             ).all()
         return [dict(r._mapping) for r in rows]
 

@@ -275,6 +275,16 @@ def test_notices_lists_rows_with_filters():
     assert "not delivered" in result.output
 
 
+def test_notices_passes_the_keyset_cursor():
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, {"notices": []})) as get:
+        runner.invoke(app, ["admin", "wallet", "notices", "--before", "2026-10-03T10:00:00+00:00", "--before-id", "n1"])
+    assert get.call_args.kwargs["params"] == {
+        "before": "2026-10-03T10:00:00+00:00",
+        "before_id": "n1",
+        "limit": 50,
+    }
+
+
 def test_notices_empty_and_json():
     with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, {"notices": []})):
         assert "No notices." in runner.invoke(app, ["admin", "wallet", "notices"]).output

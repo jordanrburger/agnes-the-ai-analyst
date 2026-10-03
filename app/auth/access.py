@@ -748,12 +748,13 @@ def wallet_page_visible(user: dict | None) -> bool:
         return False
     if not has_resource_access(user, ResourceType.WALLET, WALLET_GRANT_ID):
         return False
-    if switch_value("wallet"):
-        return True
     try:
-        return wallet_repo().any_wallet_exists()
+        repo = wallet_repo()
     except RequiresPostgresBackend:
         return False
+    if switch_value("wallet"):
+        return True
+    return repo.any_wallet_exists()
 
 
 def wallet_intent_check_enabled() -> bool:

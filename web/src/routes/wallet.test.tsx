@@ -499,6 +499,43 @@ describe('WalletPage notices', () => {
   })
 })
 
+describe('WalletPage notices paging', () => {
+  const page = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `n${from + i}`,
+      kind: 'wallet.topup',
+      title: `Notice ${from + i}`,
+      message: 'm',
+      created_at: new Date(Date.UTC(2026, 9, 2, 8, 0, 0) - i * 1000).toISOString(),
+      delivered_at: null,
+    }))
+
+  it('loads the next older page from the cursor and keeps the kind', async () => {
+    mount({
+      'GET /api/v1/wallet/notices': (r) => {
+        const params = new URL(r.url).searchParams
+        return json({ notices: params.get('before') ? page(1000, 2) : page(0, 200) })
+      },
+    })
+    await openTab('Notices')
+    await screen.findByText('Notice 0')
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+    await screen.findByText('Notice 1000')
+    expect(screen.getByText('Notice 0')).toBeTruthy()
+    const cursor = requests.map((r) => new URL(r.url).searchParams).find((p) => p.get('before'))
+    expect(cursor?.get('before')).toBe('2026-10-02T07:56:41.000Z')
+    expect(cursor?.get('before_id')).toBe('n199')
+    expect(screen.queryByRole('button', { name: 'Load older' })).toBeNull()
+  })
+
+  it('offers no older page when the first one is not full', async () => {
+    mount()
+    await openTab('Notices')
+    await screen.findByText('Newer notice')
+    expect(screen.queryByRole('button', { name: 'Load older' })).toBeNull()
+  })
+})
+
 describe('WalletPage security', () => {
   it('freezes the wallet after a confirmation', async () => {
     mount({

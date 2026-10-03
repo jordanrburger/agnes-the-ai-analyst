@@ -3102,7 +3102,7 @@ merchant, url, purpose, amount_usd, state, tx_hash, response_status`, cells
 that start with `=`, `+`, `-` or `@` prefixed with `'`. `GET /merchants` lists
 Merchants, each with `spent_today_usd` and `spent_month_usd` (settled, same UTC
 windows as the overview) and `outstanding_usd` (reserved plus signed). `GET
-/notices` (`limit` 1..500 default 50, optional `kind`) returns `{notices: [{id,
+/notices` (`limit` 1..500 default 50, optional `kind`, optional exclusive keyset cursor `before` plus `before_id`: the `created_at` and `id` of the last notice of the previous page) returns `{notices: [{id,
 kind, title, message, created_at, delivered_at}]}`, every notice delivered or
 not, newest first; it is the lasting record of the alerts, since in-app delivery
 reaches only people online at the time and email needs a mail server. `PATCH /merchants/{merchant_id}` takes `{status:
