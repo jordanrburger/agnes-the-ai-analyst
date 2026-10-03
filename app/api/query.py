@@ -2934,8 +2934,10 @@ def _bq_guardrail_inputs(
     try:
         bq = get_bq_access()
         data_project = (bq.projects.data or "").strip()
+        billing_project = (bq.projects.billing or "").strip() or data_project
     except Exception:
         data_project = ""
+        billing_project = ""
 
     if data_project:
         for m in _BACKTICK_FULL_PATH.finditer(sql):
@@ -3011,7 +3013,140 @@ def _bq_guardrail_inputs(
                     seen_paths.add(key)
                     dry_run.append((bucket, source_table, 0))
 
+    if dry_run and not is_admin:
+        blocked, reached = _bq_physical_reference_block(
+            sql,
+            repo,
+            accessible_set,
+            data_project=data_project,
+            billing_project=billing_project,
+        )
+        if blocked is not None:
+            return [], [], blocked
+        for row in reached:
+            bucket = row.get("bucket")
+            source_table = row.get("source_table")
+            if bucket and source_table and (bucket.lower(), source_table.lower()) not in seen_paths:
+                seen_paths.add((bucket.lower(), source_table.lower()))
+                dry_run.append((bucket, source_table, 0))
+
     return dry_run, name_lookups, None
+
+
+_BQ_REGISTERED_SENTINEL = re.compile(r"__agnes_registered_(\d+)")
+_BQ_PATH_SENTINEL = "`__agnes_registered_path`"
+
+
+def _bq_physical_reference_block(
+    sql: str,
+    repo,
+    accessible_set: set | None,
+    *,
+    data_project: str,
+    billing_project: str,
+) -> tuple[dict | None, list[dict]]:
+    import sqlglot
+    from sqlglot import exp
+
+    remote_rows = [
+        r
+        for r in repo.list_by_source("bigquery")
+        if (r.get("query_mode") or "") == "remote" and r.get("bucket") and r.get("source_table") and r.get("name")
+    ]
+    by_name: dict[str, dict] = {}
+    for r in remote_rows:
+        by_name[str(r["name"]).lower()] = r
+    named_rows = list(by_name.values())
+    sentinels = {str(r["name"]).lower(): f"`__agnes_registered_{i}`" for i, r in enumerate(named_rows)}
+    vetted = rewrite_bare_names(sql, sentinels, dialect="bigquery") if sentinels else sql
+    vetted = BQ_PATH.sub(_BQ_PATH_SENTINEL, vetted)
+
+    try:
+        statements = [s for s in sqlglot.parse(vetted, read="bigquery") if s is not None]
+    except Exception:
+        statements = []
+    if len(statements) != 1:
+        return (
+            {
+                "reason": "bq_statement_unverifiable",
+                "hint": (
+                    "Agnes could not read which BigQuery tables this statement names, so it does not send it to "
+                    "BigQuery. Rewrite it as a single standard-SQL SELECT over registered tables from "
+                    "`agnes catalog`."
+                ),
+            },
+            [],
+        )
+
+    granted = accessible_set or set()
+    reached: list[dict] = []
+    all_bq_rows = list(repo.list_by_source("bigquery"))
+    for table in statements[0].find_all(exp.Table):
+        spelled = table.sql(dialect="bigquery")
+        if isinstance(table.this, exp.Func):
+            return (
+                {
+                    "reason": "bq_path_not_registered",
+                    "path": spelled,
+                    "hint": "Table functions are not available through Agnes; query a registered table instead.",
+                },
+                [],
+            )
+        parts = [str(p.name) for p in table.parts]
+        if len(parts) == 1:
+            sentinel = _BQ_REGISTERED_SENTINEL.fullmatch(parts[0])
+            if sentinel is None:
+                continue
+            row = named_rows[int(sentinel.group(1))]
+            if str(row.get("id")) not in granted:
+                return {"reason": "bq_path_access_denied", "path": row["name"], "registered_as": row["name"]}, []
+            continue
+        if len(parts) > 3 or any("*" in p or ":" in p or not p for p in parts):
+            return _bq_not_registered(spelled), []
+        project, dataset, name = parts if len(parts) == 3 else [billing_project, *parts]
+        matches = [r for r in all_bq_rows if _bq_row_reached(r, project, dataset, name, data_project)]
+        if not matches:
+            return _bq_not_registered(spelled), []
+        if not any(str(r.get("id")) in granted for r in matches):
+            return {"reason": "bq_path_access_denied", "path": spelled, "registered_as": matches[0]["name"]}, []
+        policied = next((r for r in matches if r.get("access_policy_sql")), None) or (
+            _policied_row_over_physical_source(repo, source_type="bigquery", bucket=dataset, source_table=name)
+        )
+        if policied is not None:
+            return (
+                {
+                    "reason": "bq_path_policied",
+                    "path": spelled,
+                    "registered_as": policied["name"],
+                    "hint": (
+                        "This BigQuery table carries an access policy, which is enforced under its registered "
+                        f"name. Query {policied['name']!r} instead of the direct path."
+                    ),
+                },
+                [],
+            )
+        reached.extend(matches)
+    return None, reached
+
+
+def _bq_not_registered(spelled: str) -> dict:
+    return {
+        "reason": "bq_path_not_registered",
+        "path": spelled,
+        "hint": (
+            "Direct BigQuery paths must point to a registered table you have access to. "
+            "Use the registered name from `agnes catalog`."
+        ),
+    }
+
+
+def _bq_row_reached(row: dict, project: str, dataset: str, table: str, data_project: str) -> bool:
+    row_dataset, row_table, row_project = _bq_row_target(row)
+    return (
+        (row_project or data_project).lower() == project.lower()
+        and (row_dataset or "").lower() == dataset.lower()
+        and (row_table or "").lower() == table.lower()
+    )
 
 
 # ---------------------------------------------------------------------------
