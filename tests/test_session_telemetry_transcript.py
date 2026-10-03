@@ -13,7 +13,7 @@ def test_claude_transcript_keys_meet_the_telemetry_keys():
     client, _, events = events_from_transcript(transcript_lines("claude_rich"))
     from_file = {e.event_key for e in events}
     assert client == "claude_code"
-    for prefix in ("p:", "u:", "t:", "r:"):
+    for prefix in ("p:", "u:", "t:", "r:", "m:"):
         assert {k for k in telemetry if k.startswith(prefix)} <= {k for k in from_file if k.startswith(prefix)}, prefix
 
 
@@ -64,3 +64,43 @@ def test_prompt_without_id_gets_a_stable_hash_key():
     _, _, first = events_from_transcript([line])
     _, _, second = events_from_transcript([line])
     assert first[0].event_key.startswith("p:") and first[0].event_key == second[0].event_key
+
+
+def test_one_response_row_per_message_keyed_by_its_last_line():
+    def line(uuid, block):
+        return {
+            "type": "assistant",
+            "uuid": uuid,
+            "sessionId": "s",
+            "requestId": "req",
+            "timestamp": "2026-01-01T00:00:00Z",
+            "message": {"id": "msg", "model": "m", "content": [block]},
+        }
+
+    lines = [
+        line("a", {"type": "thinking", "thinking": "hm"}),
+        line("b", {"type": "text", "text": "one"}),
+        line("c", {"type": "text", "text": "two"}),
+        line("d", {"type": "tool_use", "id": "x", "name": "Bash", "input": {}}),
+    ]
+    _, _, events = events_from_transcript(lines)
+    keys = {e.event_key: e for e in events}
+    assert set(keys) == {"m:d", "m:d:t0", "t:x"}
+    assert keys["m:d"].content == "one\ntwo"
+    assert keys["m:d"].ref == "req"
+
+
+def test_tool_result_is_cut_to_a_megabyte_of_bytes():
+    big = "\u00e9" * (1024 * 1024)
+    lines = [
+        {
+            "type": "user",
+            "uuid": "a",
+            "sessionId": "s",
+            "timestamp": "2026-01-01T00:00:00Z",
+            "message": {"content": [{"type": "tool_result", "tool_use_id": "x", "content": big}]},
+        }
+    ]
+    _, _, events = events_from_transcript(lines)
+    assert len(events[0].content.encode()) <= 1024 * 1024
+    assert len(events[0].content.encode()) > 1024 * 1024 - 4

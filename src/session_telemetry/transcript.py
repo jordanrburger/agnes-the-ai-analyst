@@ -9,7 +9,6 @@ from typing import Any
 from services.session_pipeline.codex_rollout import convert, is_codex_rollout
 from src.session_telemetry.events import SessionEvent, make_event, parse_time, usage_key
 
-_SKIP = frozenset({"system", "summary", "file-history-snapshot", "queue-operation", "progress"})
 _COMMAND = re.compile(r"<command-name>/([A-Za-z][\w:-]*)</command-name>")
 _MAX_RESULT = 1024 * 1024
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -30,16 +29,20 @@ def _text(content: Any) -> str | None:
 
 def _result_text(content: Any) -> str:
     text = content if isinstance(content, str) else (_text(content) or json.dumps(content))
-    return text[:_MAX_RESULT]
+    return text.encode()[:_MAX_RESULT].decode(errors="ignore")
 
 
 def _int(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
-def _hash_key(prefix: str, seq: int, at: datetime, sid: str) -> str:
+def _digest(seq: int, at: datetime, sid: str) -> str:
     material = "|".join([str(seq), at.isoformat(), sid])
-    return f"{prefix}:h:" + hashlib.sha256(material.encode()).hexdigest()[:32]
+    return hashlib.sha256(material.encode()).hexdigest()[:32]
+
+
+def _hash_key(prefix: str, seq: int, at: datetime, sid: str) -> str:
+    return f"{prefix}:h:{_digest(seq, at, sid)}"
 
 
 def events_from_transcript(lines: list[dict]) -> tuple[str, str, list[SessionEvent]]:
@@ -49,6 +52,13 @@ def events_from_transcript(lines: list[dict]) -> tuple[str, str, list[SessionEve
     sid = next((str(line["sessionId"]) for line in lines if line.get("sessionId")), "")
     events: dict[str, SessionEvent] = {}
     usage_messages: set[str] = set()
+    last_uuid: dict[str, str] = {}
+    for line in lines:
+        message = line.get("message")
+        if line.get("type") == "assistant" and isinstance(message, dict) and message.get("id") and line.get("uuid"):
+            last_uuid[message["id"]] = line["uuid"]
+    answers: dict[str, dict[str, Any]] = {}
+    thinking_index: dict[str, int] = {}
 
     def add(key: str, kind: str, at: datetime, seq: int, **fields: Any) -> None:
         if key not in events:
@@ -56,7 +66,7 @@ def events_from_transcript(lines: list[dict]) -> tuple[str, str, list[SessionEve
 
     for seq, line in enumerate(lines):
         kind = line.get("type")
-        if kind in _SKIP or kind not in ("user", "assistant"):
+        if kind not in ("user", "assistant"):
             continue
         at = parse_time(line.get("timestamp")) or _EPOCH
         message = line.get("message") if isinstance(line.get("message"), dict) else {}
@@ -114,12 +124,21 @@ def events_from_transcript(lines: list[dict]) -> tuple[str, str, list[SessionEve
                 ref=line.get("requestId"),
                 attrs={"message_id": message_id} if message_id else {},
             )
-        base = uuid or _hash_key("m", seq, at, sid).removeprefix("m:")
+        base = last_uuid.get(message_id) if message_id else None
+        base = base or uuid or f"h:{_digest(seq, at, sid)}"
+        if message_id:
+            answer = answers.setdefault(
+                message_id,
+                {"base": base, "seq": seq, "at": at, "model": model, "ref": line.get("requestId"), "texts": []},
+            )
         for i, block in enumerate(content if isinstance(content, list) else []):
             if not isinstance(block, dict):
                 continue
             suffix = f":{i}" if i else ""
-            if block.get("type") == "text":
+            if block.get("type") == "text" and message_id:
+                if isinstance(block.get("text"), str):
+                    answer["texts"].append(block["text"])
+            elif block.get("type") == "text":
                 add(
                     f"m:{base}{suffix}",
                     "response",
@@ -130,7 +149,10 @@ def events_from_transcript(lines: list[dict]) -> tuple[str, str, list[SessionEve
                     ref=line.get("requestId"),
                 )
             elif block.get("type") == "thinking":
-                add(f"m:{base}:t{i}", "thinking", at, seq, content=block.get("thinking"), model=model)
+                n = thinking_index.get(message_id, 0) if message_id else i
+                if message_id:
+                    thinking_index[message_id] = n + 1
+                add(f"m:{base}:t{n}", "thinking", at, seq, content=block.get("thinking"), model=model)
             elif block.get("type") == "tool_use" and block.get("id"):
                 add(
                     f"t:{block['id']}",
@@ -141,4 +163,14 @@ def events_from_transcript(lines: list[dict]) -> tuple[str, str, list[SessionEve
                     ref=block["id"],
                     content=json.dumps(block.get("input")),
                 )
+    for answer in answers.values():
+        add(
+            f"m:{answer['base']}",
+            "response",
+            answer["at"],
+            answer["seq"],
+            content="\n".join(answer["texts"]),
+            model=answer["model"],
+            ref=answer["ref"],
+        )
     return client, sid, list(events.values())
