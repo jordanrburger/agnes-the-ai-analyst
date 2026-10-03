@@ -642,7 +642,7 @@ def _run_marketplace_list(base: list[str], *extra: str) -> subprocess.CompletedP
 
 
 _LIST_HEADER_RE = re.compile(r"^\s*(?:[❯*\-]\s*)?(\S+)\s*$")
-_LIST_LOCAL_PATH_RE = re.compile(r"^\s*Source:\s*Local path \((.*)\)\s*$")
+_LIST_LOCAL_PATH_RE = re.compile(r"^\s*Source:\s*(?:Local path|Folder) \((.*)\)\s*$")
 
 
 def _parse_marketplace_list_text(text: str) -> dict[str, str | None]:
