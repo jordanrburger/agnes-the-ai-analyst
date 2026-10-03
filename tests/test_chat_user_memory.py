@@ -301,3 +301,36 @@ def test_default_agent_lookup_reads_without_creating(monkeypatch):
 
     monkeypatch.setattr(repos, "agents_repo", lambda: Repo())
     assert um._default_agent_of("u1")["id"] == "d"
+
+
+@pytest.fixture
+def active_notes(monkeypatch):
+    import src.repositories as repos
+
+    state = SimpleNamespace(rows=[], asked=[])
+
+    class Repo:
+        def list_active(self, agent_id):
+            state.asked.append(agent_id)
+            return state.rows
+
+    monkeypatch.setattr(repos, "agent_memories_repo", lambda: Repo())
+    return state
+
+
+def test_the_note_count_is_what_fits_the_budget(active_notes):
+    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS
+
+    size = _MEMORY_BUDGET_CHARS // 2 - 10
+    active_notes.rows = [{"id": f"m{i}", "content": "x" * size} for i in range(3)]
+    assert um._notes_a_new_conversation_would_load("a1") == 2
+
+
+def test_every_note_counts_when_all_fit(active_notes):
+    active_notes.rows = [{"id": f"m{i}", "content": "short"} for i in range(3)]
+    assert um._notes_a_new_conversation_would_load("a1") == 3
+
+
+def test_the_count_asks_for_the_right_agents_notes(active_notes):
+    um._notes_a_new_conversation_would_load("agent-42")
+    assert active_notes.asked == ["agent-42"]
