@@ -15,6 +15,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -682,31 +683,31 @@ def rails_content(*, include: str | None = None, exclude: str | None = None) -> 
     )
 
 
-_user_plugins_lock_depth = 0
+_user_plugins_lock_state = threading.local()
 
 
 @contextmanager
 def user_plugins_lock():
-    global _user_plugins_lock_depth
     from cli.lib.push_lock import acquire_path_or_skip
     from cli.profile import install_state_dir
 
-    if _user_plugins_lock_depth:
-        _user_plugins_lock_depth += 1
+    depth = getattr(_user_plugins_lock_state, "depth", 0)
+    if depth:
+        _user_plugins_lock_state.depth = depth + 1
         try:
             yield True
         finally:
-            _user_plugins_lock_depth -= 1
+            _user_plugins_lock_state.depth = depth
         return
     with acquire_path_or_skip(install_state_dir() / "global-plugins.lock") as lock:
         if lock is None:
             yield False
             return
-        _user_plugins_lock_depth += 1
+        _user_plugins_lock_state.depth = 1
         try:
             yield True
         finally:
-            _user_plugins_lock_depth -= 1
+            _user_plugins_lock_state.depth = 0
 
 
 def _converge_plugins_stage(report: list[dict]) -> None:

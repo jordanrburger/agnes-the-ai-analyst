@@ -410,12 +410,6 @@ def refresh_marketplace(
         if not _git_fetch_and_reset(token):
             raise typer.Exit(1)
 
-        # Snapshot installed versions BEFORE `claude plugin marketplace update`.
-        # On local-path marketplaces Claude silently auto-applies version bumps
-        # (re-reads the manifest off disk and updates the installed cache), so
-        # an after-snapshot would always match the manifest on real version-bump
-        # scenarios — `events["updated"]` would stay empty and no notification
-        # would fire despite the plugin having actually changed.
         if not profile_marketplace_ready():
             raise typer.Exit(0)
 

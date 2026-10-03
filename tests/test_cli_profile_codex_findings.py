@@ -608,3 +608,38 @@ def test_plugin_lock_is_reentrant_within_one_process(iso):
 
     with gs.user_plugins_lock() as outer, gs.user_plugins_lock() as inner:
         assert outer is True and inner is True
+
+
+def test_plugin_lock_does_not_let_another_thread_through(iso):
+    import threading
+
+    import cli.commands.global_scope as gs
+
+    seen: list[bool] = []
+    held = threading.Event()
+    release = threading.Event()
+
+    def holder():
+        with gs.user_plugins_lock() as ok:
+            seen.append(ok)
+            held.set()
+            release.wait(5)
+
+    first = threading.Thread(target=holder)
+    first.start()
+    assert held.wait(5)
+    second_result: list[bool] = []
+
+    def contender():
+        with gs.user_plugins_lock() as ok:
+            second_result.append(ok)
+
+    second = threading.Thread(target=contender)
+    second.start()
+    second.join(5)
+    release.set()
+    first.join(5)
+    assert seen == [True]
+    assert second_result == [False]
+    with gs.user_plugins_lock() as ok:
+        assert ok is True
