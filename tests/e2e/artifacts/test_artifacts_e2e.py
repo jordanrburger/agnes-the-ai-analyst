@@ -792,3 +792,27 @@ def test_compare_side_by_side_renders_instance_only_without_reader_cookie(artifa
     assert "?c=" in src
     replay = page.context.request.get(src, headers={"Accept": "text/html"})
     assert replay.status == 401
+
+
+def test_detail_title_bar_pins_as_soon_as_the_title_scrolls_away(artifacts_e2e, api, page):
+    main_base, _ = artifacts_e2e
+    pub = _create_artifact(api, title="E2E Sticky Title", markdown="# Sticky", visibility="instance")
+
+    page.set_viewport_size({"width": 1280, "height": 720})
+    page.goto(f"{main_base}/artifacts/{pub['id']}")
+    assert not page.evaluate("document.getElementById('pd-stickybar').classList.contains('is-visible')")
+
+    page.evaluate(
+        "window.scrollBy(0, document.querySelector('.detail-hero__title-row').getBoundingClientRect().bottom + 2)"
+    )
+    page.wait_for_function("document.getElementById('pd-stickybar').classList.contains('is-visible')")
+    state = page.evaluate(
+        """() => ({
+            barTop: document.querySelector('.pd-stickybar__inner').getBoundingClientRect().top,
+            sectionsTop: document.querySelector('.pd-sections-bar').getBoundingClientRect().top,
+            inert: document.getElementById('pd-stickybar').inert,
+        })"""
+    )
+    assert -8 <= state["barTop"] <= 1, state
+    assert state["sectionsTop"] > 0, state
+    assert state["inert"] is False, state
