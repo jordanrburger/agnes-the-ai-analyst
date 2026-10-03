@@ -514,79 +514,103 @@ out.other = _sessionsCache[0].agent_is_default;
 
 CARRY_SCENARIO = """
 const calls = [];
+let rejectU2 = REJECT;
 const listing = [
-  { id: "u1", filename: "a.csv", visible_chat_ids: ["old"] },
-  { id: "u2", filename: "b.png", visible_chat_ids: ["old"] },
+  { id: "u1", filename: "a.csv", visible_chat_ids: ["A"] },
+  { id: "u2", filename: "b.png", visible_chat_ids: ["A"] },
   { id: "u9", filename: "a.csv", visible_chat_ids: ["other"] },
 ];
 apiImpl = (path, init) => {
   calls.push({ path, init: init || null });
   if (path === "/api/chat/uploads") return Promise.resolve(listing);
-  if (REJECT && path.includes("/u2/")) return Promise.reject(Object.assign(new Error("409"), { status: 409 }));
+  if (rejectU2 && path.includes("/u2/")) return Promise.reject(Object.assign(new Error("409"), { status: 409 }));
   return Promise.resolve({});
 };
+const item = (name, chat, over = {}) => ({ uploadName: name, uploadChatId: chat, status: "ready", promise: null, ...over });
 """
 
 
-def _carry(items: str, *, reject: bool = False) -> dict:
-    return _run(
-        CARRY_SCENARIO.replace("REJECT", "true" if reject else "false")
-        + f"""
-const items = {items};
-out.result = await _carryUploadsToChat(items, "new", "old");
-out.calls = calls;
-"""
-    )
+def _carry(setup: str, *, reject: bool = False) -> dict:
+    return _run(CARRY_SCENARIO.replace("REJECT", "true" if reject else "false") + setup + "\nout.calls = calls;\n")
 
 
-def test_a_swap_attaches_each_taken_upload_to_the_new_chat():
+def _paths(calls):
+    return [c["path"] for c in calls]
+
+
+def test_an_upload_from_another_chat_is_attached_once_and_then_belongs_to_the_target():
     out = _carry(
-        """[
-  { uploadName: "a.csv", status: "ready", promise: Promise.resolve() },
-  { uploadName: "b.png", status: "ready", promise: null },
-]"""
+        """
+const items = [item("a.csv", "A", { promise: Promise.resolve() }), item("b.png", "A")];
+out.first = await _carryUploadsToChat(items, "B");
+const firstCalls = calls.length;
+out.again = await _carryUploadsToChat(items, "B");
+out.extra = calls.length - firstCalls;
+out.owners = items.map((i) => i.uploadChatId);
+"""
     )
-    assert out["result"] is True
-    posts = [c for c in out["calls"] if c["path"].endswith("/attach")]
-    assert [c["path"] for c in posts] == [
+    assert out["first"] is True
+    assert _paths(out["calls"]) == [
+        "/api/chat/uploads",
         "/api/chat/uploads/u1/attach",
         "/api/chat/uploads/u2/attach",
     ]
-    for post in posts:
-        assert post["init"]["method"] == "POST"
-        assert json.loads(post["init"]["body"]) == {"chat_id": "new"}
+    for call in out["calls"][1:]:
+        assert call["init"]["method"] == "POST"
+        assert json.loads(call["init"]["body"]) == {"chat_id": "B"}
+    assert out["again"] is True
+    assert out["extra"] == 0
+    assert out["owners"] == ["B", "B"]
 
 
-def test_one_refused_attach_fails_the_carry():
-    out = _carry(
-        """[
-  { uploadName: "a.csv", status: "ready", promise: null },
-  { uploadName: "b.png", status: "ready", promise: null },
-]""",
-        reject=True,
-    )
-    assert out["result"] is False
-
-
-def test_nothing_to_carry_makes_no_request():
-    out = _carry("[]")
+def test_an_upload_already_in_the_target_chat_makes_no_request():
+    out = _carry('out.result = await _carryUploadsToChat([item("a.csv", "B")], "B");')
     assert out["result"] is True
     assert out["calls"] == []
 
 
-def test_items_that_are_not_ready_uploads_are_skipped():
+def test_a_failed_attach_fails_the_carry_and_the_retry_tries_again():
     out = _carry(
-        """[
-  { uploadName: "a.csv", status: "error", promise: null },
-  { kind: "artifact", ref: "x", status: "ready", promise: null },
-]"""
+        """
+const items = [item("a.csv", "A"), item("b.png", "A")];
+out.result = await _carryUploadsToChat(items, "B");
+out.owners = items.map((i) => i.uploadChatId);
+const before = calls.length;
+rejectU2 = false;
+out.retry = await _carryUploadsToChat(items, "B");
+out.retried = calls.slice(before).map((c) => c.path);
+out.after = items.map((i) => i.uploadChatId);
+""",
+        reject=True,
     )
+    assert out["result"] is False
+    assert out["owners"] == ["B", "A"]
+    assert out["retry"] is True
+    assert out["retried"] == ["/api/chat/uploads", "/api/chat/uploads/u2/attach"]
+    assert out["after"] == ["B", "B"]
+
+
+def test_only_the_items_that_differ_are_attached():
+    out = _carry(
+        """
+out.result = await _carryUploadsToChat(
+  [item("a.csv", "A"), item("c.txt", "B"), item("d.txt", undefined), item("e.txt", "A", { status: "error" })],
+  "B",
+);
+"""
+    )
+    assert out["result"] is True
+    assert _paths(out["calls"]) == ["/api/chat/uploads", "/api/chat/uploads/u1/attach"]
+
+
+def test_nothing_to_carry_makes_no_request():
+    out = _carry("out.result = await _carryUploadsToChat([], 'B');")
     assert out["result"] is True
     assert out["calls"] == []
 
 
 def test_an_upload_the_server_does_not_list_fails_the_carry():
-    out = _carry('[{ uploadName: "missing.csv", status: "ready", promise: null }]')
+    out = _carry('out.result = await _carryUploadsToChat([item("missing.csv", "A")], "B");')
     assert out["result"] is False
 
 
@@ -594,7 +618,9 @@ def test_the_carry_sits_between_the_swap_and_the_send():
     js = CHAT_JS.read_text(encoding="utf-8")
     submit = _function(js, "async function submitUserMessage(")
     swap = submit.index("await ensureWsReady(swapAgent, releaseLeaving);")
-    carry = submit.index("_carryUploadsToChat(pendingAttachments")
+    carry = submit.index("_carryUploadsToChat(pendingAttachments, submitChatId)")
     send = submit.index("ws.send(", swap)
     assert swap < carry < send
-    assert "swapAgent" in submit[submit.rindex("\n", 0, carry) : carry]
+    line = submit[submit.rindex("\n", 0, carry) : carry]
+    assert "swapAgent" not in line
+    assert "pendingAttachments.length" in line

@@ -601,27 +601,30 @@ function _memoryOffForNewChat(agentSlug, artifactId) {
   return _isDefaultAgentSlug(agentSlug);
 }
 
-async function _carryUploadsToChat(attachments, chatId, fromChatId) {
+async function _carryUploadsToChat(attachments, chatId) {
   await Promise.all(attachments.map((item) => item.promise).filter(Boolean));
-  const wanted = attachments.filter((item) => item.status === "ready" && item.uploadName);
+  const wanted = attachments.filter(
+    (item) => item.status === "ready" && item.uploadName && item.uploadChatId && item.uploadChatId !== chatId,
+  );
   if (!wanted.length) return true;
   try {
     const uploads = (await api("/api/chat/uploads")) || [];
     await Promise.all(
-      wanted.map((item) => {
+      wanted.map(async (item) => {
         const row = uploads.find(
-          (upload) => upload.filename === item.uploadName && (upload.visible_chat_ids || []).includes(fromChatId),
+          (upload) => upload.filename === item.uploadName && (upload.visible_chat_ids || []).includes(item.uploadChatId),
         );
         if (!row) throw new Error(`upload ${item.uploadName} not found`);
-        return api(`/api/chat/uploads/${encodeURIComponent(row.id)}/attach`, {
+        await api(`/api/chat/uploads/${encodeURIComponent(row.id)}/attach`, {
           method: "POST",
           body: JSON.stringify({ chat_id: chatId }),
         });
+        item.uploadChatId = chatId;
       }),
     );
     return true;
   } catch (err) {
-    console.warn("chat: could not carry the attached files to the new session", err);
+    console.warn("chat: could not carry the attached files to the session", err);
     return false;
   }
 }
@@ -12288,8 +12291,8 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _resetWsReconnect();
     await ensureWsReady(swapAgent, releaseLeaving);
     submitChatId = currentChatId;
-    if (swapAgent && pendingAttachments.length && !(await _carryUploadsToChat(pendingAttachments, submitChatId, heldChatId))) {
-      throw new Error("attached files could not follow the new session");
+    if (pendingAttachments.length && !(await _carryUploadsToChat(pendingAttachments, submitChatId))) {
+      throw new Error("attached files could not follow the session");
     }
     afterMessageId = _lastPersistedMessageId();
     if (holdComposer && submitChatId !== heldChatId) {
@@ -13825,6 +13828,7 @@ const ChatAttachments = (() => {
       if (res.ok) {
         const data = await res.json();
         item.status = "ready";
+        item.uploadChatId = chatId;
         item.path = data.workspace_path || `uploads/${item.uploadName}`;
         // Set only when the server decided this file cannot reach an
         // already-running engine-backed sandbox mid-conversation (TEAG-95) —
@@ -15258,6 +15262,7 @@ if (_recoveredDraftAttachments.length) {
         {
           id: `att-existing-${data.id}`,
           uploadName: data.filename,
+          uploadChatId: chatId,
           path: `uploads/${data.filename}`,
           kind: ChatAttachments._pure.kindFor(data.filename, ""),
           status: "ready",
