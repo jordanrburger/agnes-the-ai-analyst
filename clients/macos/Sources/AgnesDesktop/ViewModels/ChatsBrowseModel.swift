@@ -88,8 +88,10 @@ public final class ChatsBrowseModel: ObservableObject {
   /// row). `nil` `agentID` matches the web's own default ("Default agent"
   /// for a session with no agent); an id the roster does not recognise
   /// renders as the raw id rather than guessing.
-  public static func agentLabel(for row: ConversationRow, agents: [AgentRow]) -> String {
-    guard let agentID = row.agentID else { return Vocabulary.chatsDefaultAgent }
+  public static func agentLabel(
+    for row: ConversationRow, agents: [AgentRow], brand: String = Vocabulary.brandDefaultName
+  ) -> String {
+    guard let agentID = row.agentID else { return Vocabulary.chatsDefaultAgent(brandShort: brand) }
     return agents.first { $0.id == agentID }?.name ?? agentID
   }
 

@@ -5866,7 +5866,7 @@ feature flags (`can_chat`, `can_agent_profiles`, `can_news`, `password_auth`,
 `data_apps` — the SAME predicates the web chrome evaluates, `can_chat`
 through the rail's own `_compute_can_chat` (chat enabled AND an explicit
 `chat` grant), so a client never lights up a surface the web hides and the
-route refuses), `brand.name`, `instance.id` / `instance.web_url` (the configured
+route refuses), `brand.name` / `brand.short` (the mid-sentence form, `get_instance_brand_short`), `instance.id` / `instance.web_url` (the configured
 `PUBLIC_URL` / `server.public_url` when set — the only value that is right for
 a proxy whose public name differs from what one request reports; when neither
 is set it falls back to this request's own proxy-aware origin
