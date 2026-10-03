@@ -6450,6 +6450,23 @@ def _chat_return(request: Request) -> dict[str, str] | None:
     return {"href": f"/chat?session={quote(raw)}", "label": "Back to the conversation"}
 
 
+def _wallet_nav_enabled(user: dict | None) -> bool:
+    if not isinstance(user, dict) or not user.get("id"):
+        return False
+    try:
+        from app.auth.access import can_access
+        from app.resource_types import ResourceType
+        from app.switches import switch_value
+        from src.wallet.notices import WALLET_GRANT_ID
+
+        if not switch_value("wallet"):
+            return False
+        return bool(can_access(user["id"], ResourceType.WALLET.value, WALLET_GRANT_ID))
+    except Exception:
+        logger.warning("wallet nav visibility could not be resolved", exc_info=True)
+        return False
+
+
 def _chrome_ctx(request: Request, user: dict | None) -> dict:
     """Single owner of every chrome-level template-context key (#996).
 
@@ -6550,6 +6567,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # each `/artifacts*` page route's own redirect-to-`/` when the
         # switch is off.
         "can_artifacts": _artifacts_nav_enabled(),
+        "can_wallet": _wallet_nav_enabled(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
         # DuckDB-backed instance shows no button rather than one that 501s.

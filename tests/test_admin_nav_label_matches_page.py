@@ -98,6 +98,10 @@ def test_sidebar_row_and_its_page_agree_on_the_name(seeded_app, monkeypatch, lab
     # tests/test_issue_dialog_template.py does for the same gate; harmless for
     # every other row.
     monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+    from app import switches
+
+    real_switch = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "wallet" else real_switch(name))
 
     resp = seeded_app["client"].get(href, headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200, f"{href} did not render: {resp.status_code}"

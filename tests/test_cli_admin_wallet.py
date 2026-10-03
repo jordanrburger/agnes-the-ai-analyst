@@ -232,6 +232,31 @@ def test_merchants_lists_rows():
     assert "m1" in result.output and "blocked" in result.output
 
 
+def test_notices_lists_rows_with_filters():
+    row = {
+        "id": "n1",
+        "kind": "wallet.topup",
+        "title": "Agent Wallet topped up",
+        "message": "5 USD arrived in the Agent Wallet.",
+        "created_at": "2026-10-03T10:00:00+00:00",
+        "delivered_at": None,
+    }
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, {"notices": [row]})) as get:
+        result = runner.invoke(app, ["admin", "wallet", "notices", "--kind", "wallet.topup", "--limit", "5"])
+    assert result.exit_code == 0, result.output
+    assert get.call_args.args[0] == f"{_FIN}/notices"
+    assert get.call_args.kwargs["params"] == {"kind": "wallet.topup", "limit": 5}
+    assert "Agent Wallet topped up" in result.output and "5 USD arrived" in result.output
+    assert "not delivered" in result.output
+
+
+def test_notices_empty_and_json():
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, {"notices": []})):
+        assert "No notices." in runner.invoke(app, ["admin", "wallet", "notices"]).output
+        result = runner.invoke(app, ["admin", "wallet", "notices", "--json"])
+    assert json.loads(result.output) == {"notices": []}
+
+
 def test_merchant_block_promote_unblock_send_patch():
     merchant = {"id": "m1", "origin": "https://m.example", "status": "x", "daily_usd": None, "monthly_usd": None}
     with patch("cli.commands.admin_wallet.api_patch", return_value=_resp(200, merchant)) as patch_call:

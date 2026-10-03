@@ -8,7 +8,7 @@ from pathlib import Path
 
 import typer
 
-from cli.client import AgnesTransportError, api_delete, api_get, api_post, error_detail
+from cli.client import AgnesTransportError, api_delete, api_get, api_post, error_detail, error_detail_object
 
 wallet_app = typer.Typer(help="Agent Wallet: spending mandates for your agents (experimental)", no_args_is_help=True)
 mandate_app = typer.Typer(help="Spending Mandates you give an agent", no_args_is_help=True)
@@ -168,6 +168,17 @@ def _refusal(resp) -> tuple[str, str | None] | None:
     return str(body["error"]), body.get("detail")
 
 
+_AGENT_ONLY_HINT = (
+    "Only an agent can buy with the Agent Wallet. Run this with an agent token (create one in the agent's Spending"
+    " section on /agents) or ask the agent in chat."
+)
+
+
+def _refusal_code(resp) -> str | None:
+    detail = error_detail_object(resp)
+    return detail.get("code") if isinstance(detail, dict) else None
+
+
 def _print_quote(quote: dict, as_json: bool) -> None:
     if as_json:
         typer.echo(json.dumps(quote, indent=2))
@@ -223,6 +234,8 @@ def wallet_buy(
         raise typer.Exit(2)
     if resp.status_code != 200:
         typer.echo(f"Error ({resp.status_code}): {error_detail(resp)} (idempotency key {key})", err=True)
+        if _refusal_code(resp) == "wallet_requires_agent":
+            typer.echo(_AGENT_ONLY_HINT, err=True)
         raise typer.Exit(1)
     outcome = resp.json()
     if outcome.get("quoted"):

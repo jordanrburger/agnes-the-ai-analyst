@@ -3080,7 +3080,7 @@ Answers `501 requires_postgres_backend` on DuckDB.
 - /api/v1/wallet/mandates
 - /api/v1/wallet/mandates/{mandate_id}
 
-### `/api/v1/wallet/overview`, `/finance/purchases`, `/merchants`, `/freeze` - Agent Wallet finance
+### `/api/v1/wallet/overview`, `/finance/purchases`, `/merchants`, `/notices`, `/freeze` - Agent Wallet finance
 
 Finance (an admin or an Agent Wallet grant holder) watches and controls the
 wallet; every route needs the grant and none is gated by the `wallet` switch.
@@ -3097,7 +3097,12 @@ newest first across every user (`user_id`, `agent_id`, `merchant_id`,
 returns `text/csv` with `reserved_at, funding user, agent, session, turn,
 merchant, url, purpose, amount_usd, state, tx_hash, response_status`, cells
 that start with `=`, `+`, `-` or `@` prefixed with `'`. `GET /merchants` lists
-Merchants. `PATCH /merchants/{merchant_id}` takes `{status:
+Merchants, each with `spent_today_usd` and `spent_month_usd` (settled, same UTC
+windows as the overview) and `outstanding_usd` (reserved plus signed). `GET
+/notices` (`limit` 1..500 default 50, optional `kind`) returns `{notices: [{id,
+kind, title, message, created_at, delivered_at}]}`, every notice delivered or
+not, newest first; it is the lasting record of the alerts, since in-app delivery
+reaches only people online at the time and email needs a mail server. `PATCH /merchants/{merchant_id}` takes `{status:
 observed|blocked|promoted, reason?, daily_usd?, monthly_usd?}` (`reason`
 required to block, both amounts to promote), and `POST /freeze` and
 `POST /unfreeze` switch the wallet between `active` and `frozen` (`409` when it
@@ -3115,6 +3120,7 @@ Answers `501 requires_postgres_backend` on DuckDB.
 - /api/v1/wallet/finance/purchases
 - /api/v1/wallet/merchants
 - /api/v1/wallet/merchants/{merchant_id}
+- /api/v1/wallet/notices
 - /api/v1/wallet/freeze
 - /api/v1/wallet/unfreeze
 - /api/v1/wallet/resume-scan
@@ -3137,7 +3143,9 @@ wallet buy`, `agnes wallet status`) may call exactly `POST /purchases`,
 Spending Mandate the agent's current owner gave it, with no session, and a PAT
 of a system-owned agent gets `403 wallet_system_agent`. Any other credential (a
 person's own PAT, a browser session, an MCP connector token with no chat
-session) gets `403 wallet_requires_agent`. On MCP the three wallet agent
+session) gets `403 wallet_requires_agent`, whose `detail.message` tells a
+person to use an agent token (created in the agent's Spending section on
+`/agents`) or to ask the agent in chat. On MCP the three wallet agent
 routes are `wallet_paid_fetch`, `wallet_status` and `wallet_discover`, listed
 only while the `wallet` switch is on; `wallet_paid_fetch` mints the
 idempotency key when the caller sends none and returns it, decodes a UTF-8

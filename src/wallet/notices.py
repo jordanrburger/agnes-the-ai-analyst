@@ -98,6 +98,10 @@ def _with_agent_name(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     return {**payload, "agent_name": agent["name"]} if agent and agent.get("name") else payload
 
 
+def render_notice(kind: str, payload: dict[str, Any] | None) -> tuple[str, str]:
+    return render(kind, _with_agent_name(kind, payload or {}))
+
+
 def _grant_holders() -> dict[str, dict[str, Any]]:
     from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
@@ -140,7 +144,7 @@ def _send(repo: Any, notice: dict[str, Any], holders: dict[str, dict[str, Any]])
     from app.notifications import publish_notification
     from src.artifacts.share_notify import send_user_email
 
-    title, message = render(notice["kind"], _with_agent_name(notice["kind"], notice["payload"] or {}))
+    title, message = render_notice(notice["kind"], notice["payload"])
     complete = True
     delivered = set(notice.get("delivered_to") or [])
     emailed = set(notice.get("emailed_to") or [])

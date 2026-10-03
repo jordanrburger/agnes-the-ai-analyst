@@ -183,6 +183,16 @@
       "title": "Data apps",
       "chrome": "app",
       "admin": false
+    },
+    {
+      "path": "/wallet",
+      "spa": true,
+      "title": "Wallet",
+      "chrome": "app",
+      "guard": "wallet",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
     }
   ]
 }

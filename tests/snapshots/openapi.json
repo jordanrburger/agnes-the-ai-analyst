@@ -22018,6 +22018,10 @@
             "title": "Origin",
             "type": "string"
           },
+          "outstanding_usd": {
+            "title": "Outstanding Usd",
+            "type": "string"
+          },
           "pay_to": {
             "title": "Pay To",
             "type": "string"
@@ -22032,6 +22036,14 @@
               }
             ],
             "title": "Published Max Usd"
+          },
+          "spent_month_usd": {
+            "title": "Spent Month Usd",
+            "type": "string"
+          },
+          "spent_today_usd": {
+            "title": "Spent Today Usd",
+            "type": "string"
           },
           "status": {
             "title": "Status",
@@ -22065,6 +22077,9 @@
           "daily_usd",
           "monthly_usd",
           "published_max_usd",
+          "spent_today_usd",
+          "spent_month_usd",
+          "outstanding_usd",
           "first_seen_agent_id",
           "created_at",
           "updated_at"
@@ -35554,6 +35569,69 @@
           "network"
         ],
         "title": "WalletKeyResponse",
+        "type": "object"
+      },
+      "WalletNoticeView": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "message",
+          "created_at",
+          "delivered_at"
+        ],
+        "title": "WalletNoticeView",
+        "type": "object"
+      },
+      "WalletNotices": {
+        "properties": {
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/WalletNoticeView"
+            },
+            "title": "Notices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "notices"
+        ],
+        "title": "WalletNotices",
         "type": "object"
       },
       "WalletOverview": {
@@ -102654,7 +102732,7 @@
     },
     "/api/v1/wallet/merchants": {
       "get": {
-        "description": "Every Merchant an agent has paid or tried to pay, with its status.",
+        "description": "Every Merchant an agent has paid or tried to pay, with its status and spend.\n\n`spent_today_usd` and `spent_month_usd` are settled Wallet Purchases in the current UTC day and month;\n`outstanding_usd` is reserved or signed and not yet settled.",
         "operationId": "list_merchants_api_v1_wallet_merchants_get",
         "parameters": [
           {
@@ -102782,6 +102860,90 @@
           }
         },
         "summary": "Set Merchant Status",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/notices": {
+      "get": {
+        "description": "Every Agent Wallet notice, delivered or not, newest first.\n\nThis list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and\nemail goes out only where the instance has mail configured. `kind` narrows it to one notice kind.",
+        "operationId": "list_wallet_notices_api_v1_wallet_notices_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletNotices"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Wallet Notices",
         "tags": [
           "wallet-finance"
         ]
