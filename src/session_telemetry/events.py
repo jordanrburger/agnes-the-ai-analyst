@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 KINDS: tuple[str, ...] = ("prompt", "response", "thinking", "tool_call", "tool_result", "usage", "error", "note")
+_MAX_COUNT = 2**63 - 1
 RANK: dict[str, int] = {
     "prompt": 0,
     "usage": 1,
@@ -69,11 +71,50 @@ def usage_key(
 def parse_time(value: str | None, fallback_ns: int | None = None) -> datetime | None:
     if isinstance(value, str) and value:
         try:
-            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(value)
         except ValueError:
             parsed = None
         if parsed is not None:
             return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
-    if fallback_ns:
-        return datetime.fromtimestamp(fallback_ns / 1e9, UTC)
+    if isinstance(fallback_ns, int) and fallback_ns:
+        try:
+            return datetime.fromtimestamp(fallback_ns / 1e9, UTC)
+        except (OverflowError, OSError, ValueError):
+            return None
     return None
+
+
+def as_id(value: Any) -> str | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        return value or None
+    if isinstance(value, int):
+        return str(value)
+    return None
+
+
+def as_text(value: Any) -> str | None:
+    if value is None or isinstance(value, str):
+        return value
+    try:
+        return json.dumps(value)
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def as_count(value: Any) -> int:
+    if isinstance(value, bool):
+        return 0
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return min(max(number, 0), _MAX_COUNT)
+
+
+def before(at: datetime, milliseconds: Any) -> datetime:
+    try:
+        return at - timedelta(milliseconds=as_count(milliseconds))
+    except OverflowError:
+        return at

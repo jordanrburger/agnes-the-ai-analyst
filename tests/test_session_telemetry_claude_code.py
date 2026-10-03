@@ -112,3 +112,60 @@ def test_prompt_without_an_id_gets_a_hash_key():
     prompts = [e for e in events_from_logs(stripped) if e.kind == "prompt"]
     assert len(prompts) == 1
     assert prompts[0].event_key.startswith("p:h:")
+
+
+def _log(**attrs):
+    from src.session_telemetry.otlp import LogRecord
+
+    base = {"session.id": "s1", "event.timestamp": "2026-10-03T08:00:00Z"}
+    return LogRecord(service="claude-code", resource={}, attrs={**base, **attrs}, time_ns=0)
+
+
+def test_odd_attribute_values_never_sink_the_batch():
+    records = [
+        _log(**{"event.name": "api_request", "duration_ms": 10**30, "request_id": "huge", "input_tokens": -5}),
+        _log(**{"event.name": "api_request", "event.timestamp": "0001-01-01T00:00:00Z", "duration_ms": 5}),
+        _log(**{"event.name": "user_prompt", "session.id": 42, "prompt": {"text": "hi"}, "prompt.id": 7}),
+        _log(**{"event.name": "user_prompt", "session.id": {"x": 1}, "prompt": "lost"}),
+        _log(**{"event.name": "assistant_response", "request_id": ["a", "b"], "response": ["x"]}),
+        _log(**{"event.name": "tool_result", "tool_use_id": {"bad": 1}, "tool_name": "Bash"}),
+        _log(**{"event.name": "api_error", "error": {"code": 500}, "event.sequence": 2**70}),
+        _log(**{"event.name": "user_prompt", "prompt.id": "ok", "prompt": "valid"}),
+    ]
+    events = events_from_logs(records)
+    by_key = {e.event_key: e for e in events}
+    assert by_key["p:ok"].content == "valid" and by_key["p:ok"].client_session_id == "s1"
+    assert by_key["u:huge"].input_tokens == 0
+    assert by_key["p:7"].client_session_id == "42" and by_key["p:7"].content == '{"text": "hi"}'
+    assert all(e.client_session_id for e in events)
+    assert all(e.content is None or isinstance(e.content, str) for e in events)
+    assert all(e.ref is None or isinstance(e.ref, str) for e in events)
+    assert not any(e.content == "lost" for e in events)
+    assert not any(e.kind == "tool_call" for e in events)
+
+
+def test_odd_span_values_never_sink_the_batch():
+    from src.session_telemetry.otlp import Span
+
+    def span(tool_id, start, end, **attrs):
+        return Span(
+            service="claude-code",
+            resource={},
+            name="claude_code.tool",
+            attrs={"session.id": "s1", "tool_use_id": tool_id, **attrs},
+            start_ns=start,
+            end_ns=end,
+            events=(),
+        )
+
+    events = events_from_spans(
+        [
+            span("far", 10**30, 10**30),
+            span(["list"], 1, 2),
+            span(9, 1_000_000_000, 2_000_000_000, full_command={"argv": ["ls"]}, tool_name=3),
+            span("ok", 1_000_000_000, 2_000_000_000, full_command="ls"),
+        ]
+    )
+    assert {e.event_key for e in events} == {"t:9", "r:9", "t:ok", "r:ok"}
+    by_key = {e.event_key: e for e in events}
+    assert by_key["t:9"].attrs == {"command": '{"argv": ["ls"]}'} and by_key["t:9"].tool_name == "3"

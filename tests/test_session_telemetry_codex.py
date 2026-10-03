@@ -31,3 +31,30 @@ def test_session_id_is_the_conversation_id():
     out = (fixture_dir("codex_basic") / "client.out").read_text()
     sid = re.search(r"session id: ([0-9a-f-]+)", out).group(1)
     assert {e.client_session_id for e in _events()} == {sid}
+
+
+def test_odd_attribute_values_never_sink_the_batch():
+    from src.session_telemetry.otlp import LogRecord
+
+    def log(**attrs):
+        base = {"conversation.id": "c1", "event.timestamp": "2026-10-03T08:00:00Z"}
+        return LogRecord(service="codex_exec", resource={}, attrs={**base, **attrs}, time_ns=0)
+
+    completed = {"event.name": "codex.sse_event", "event.kind": "response.completed", "ttft_ms": 1}
+    events = events_from_logs(
+        [
+            log(**{"event.name": "codex.tool_result", "call_id": "big", "duration_ms": 10**30, "output": {"a": 1}}),
+            log(**{"event.name": "codex.tool_result", "call_id": ["x"], "output": "lost"}),
+            log(**completed, input_token_count=5, cached_token_count=9, output_token_count=-3),
+            log(**{"event.name": "codex.agent_response", "conversation.id": 77, "item.id": 5, "response": [1]}),
+            log(**{"event.name": "codex.user_prompt", "conversation.id": None, "prompt": "lost"}),
+            log(**{"event.name": "codex.user_prompt", "prompt": "valid"}),
+        ]
+    )
+    by_key = {e.event_key: e for e in events}
+    assert by_key["r:big"].content == '{"a": 1}' and by_key["t:big"].occurred_at == by_key["r:big"].occurred_at
+    [usage] = [e for e in events if e.kind == "usage"]
+    assert (usage.input_tokens, usage.output_tokens, usage.cache_read_tokens) == (0, 0, 9)
+    assert by_key["m:5"].client_session_id == "77" and by_key["m:5"].content == "[1]"
+    assert [e.content for e in events if e.kind == "prompt"] == ["valid"]
+    assert all(e.client_session_id for e in events)

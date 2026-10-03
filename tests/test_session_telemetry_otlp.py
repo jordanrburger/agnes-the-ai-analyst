@@ -1,6 +1,6 @@
 import pytest
-from src.session_telemetry.otlp import UndecodableBatch, decode_logs, decode_traces
 
+from src.session_telemetry.otlp import UndecodableBatch, decode_logs, decode_traces
 from tests.session_telemetry_fixtures import batches
 
 

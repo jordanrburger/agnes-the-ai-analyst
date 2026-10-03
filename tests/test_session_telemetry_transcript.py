@@ -104,3 +104,52 @@ def test_tool_result_is_cut_to_a_megabyte_of_bytes():
     _, _, events = events_from_transcript(lines)
     assert len(events[0].content.encode()) <= 1024 * 1024
     assert len(events[0].content.encode()) > 1024 * 1024 - 4
+
+
+def test_odd_lines_never_sink_the_file():
+    lines = [
+        "not a record",
+        ["also", "not"],
+        {
+            "type": "user",
+            "sessionId": "s1",
+            "uuid": "u1",
+            "timestamp": "2026-10-03T08:00:00Z",
+            "message": {"content": "hi"},
+        },
+        {
+            "type": "assistant",
+            "sessionId": "s1",
+            "uuid": 5,
+            "requestId": ["r"],
+            "timestamp": "0001-01-01T00:00:00Z",
+            "message": {"id": ["m"], "model": {"m": 1}, "content": [{"type": "text", "text": "odd"}]},
+        },
+        {
+            "type": "assistant",
+            "sessionId": "s1",
+            "uuid": "a1",
+            "requestId": "req1",
+            "message": {
+                "id": "msg1",
+                "model": "m",
+                "usage": {"input_tokens": 3, "output_tokens": 4},
+                "content": [
+                    {"type": "text", "text": "fine"},
+                    {"type": "tool_use", "id": 8, "name": "Bash", "input": {}},
+                ],
+            },
+        },
+        {"type": "user", "sessionId": "s1", "message": {"content": [{"type": "tool_result", "tool_use_id": {"x": 1}}]}},
+    ]
+    client, sid, events = events_from_transcript(lines)
+    by_key = {e.event_key: e for e in events}
+    assert (client, sid) == ("claude_code", "s1")
+    assert by_key["p:u1"].content == "hi" and by_key["m:a1"].content == "fine" and by_key["u:req1"].input_tokens == 3
+    assert by_key["m:5"].content == "odd" and by_key["m:5"].model is None and by_key["m:5"].ref is None
+    assert "t:8" in by_key and not any(e.kind == "tool_result" for e in events)
+
+
+def test_a_file_without_a_session_id_yields_no_events():
+    lines = [{"type": "user", "uuid": "u1", "message": {"content": "hi"}}]
+    assert events_from_transcript(lines) == ("claude_code", "", [])

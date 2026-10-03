@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 import pytest
+
 from src.session_telemetry.events import RANK, make_event, parse_time, usage_key
 
 T0 = datetime(2026, 10, 3, 8, 0, tzinfo=UTC)
