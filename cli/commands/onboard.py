@@ -1036,8 +1036,11 @@ def onboard(
             lines=[
                 f"{workspace} does not exist.",
                 "`agnes onboard` never creates a directory on your behalf.",
-                "NEXT: create the folder yourself, then re-run — for example:",
-                f"  mkdir -p {workspace} && cd {workspace} && agnes onboard",
+                (
+                    "NEXT: create the folder yourself, then run the same `agnes onboard` command again, "
+                    "with the options it had — to create it:"
+                ),
+                f"  mkdir -p {workspace}",
                 "Nothing was created or changed.",
             ],
         )

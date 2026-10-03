@@ -360,7 +360,20 @@ def test_json_refusal_of_a_missing_dir_carries_the_command_to_run(tmp_path, monk
     result = runner.invoke(onboard_app, ["--workspace", str(target), "--json"])
     assert result.exit_code == onb.EXIT_MISSING_DIR
     payload = json.loads(result.stdout)
-    assert payload["next"].startswith("NEXT:") and f"mkdir -p {target}" in payload["next"]
+    assert payload["next"].startswith("NEXT:") and payload["next"].endswith(f"mkdir -p {target}")
+    assert "the same `agnes onboard` command again" in payload["next"]
+
+
+def test_a_missing_dir_refusal_does_not_offer_a_retry_that_drops_the_server(tmp_path, monkeypatch, stubbed):
+    monkeypatch.chdir(tmp_path)
+    target = tmp_path / "never-created"
+    result = runner.invoke(
+        onboard_app, ["--server-url", "https://agnes.example.com", "--workspace", str(target), "--setup-code", "ABC"]
+    )
+    assert result.exit_code == onb.EXIT_MISSING_DIR
+    assert "&& agnes onboard" not in result.output
+    assert "ABC" not in result.output
+    assert f"mkdir -p {target}" in result.output
 
 
 def test_json_init_failure_report(tmp_path, monkeypatch, stubbed):

@@ -769,7 +769,7 @@ def _codex_step3_lines() -> list[str]:
 
 def _claude_changes_lines(brand: str) -> list[str]:
     return [
-        "- Creates the workspace folder named in the person's message (default",
+        "- Sets up the workspace folder named in the person's message (default",
         f"  `~/{brand}`): `CLAUDE.md` (instructions for the agent), `AGNES_WORKSPACE.md`",
         "  (what was installed and how to remove it), `.claude/settings.json` with",
         "  SessionStart/SessionEnd sync hooks, and a first download of the data the",

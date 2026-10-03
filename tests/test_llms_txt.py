@@ -102,6 +102,7 @@ def test_the_document_does_not_promise_to_create_a_missing_folder(seeded_app):
     for params in ({}, {"agent": "codex"}):
         body = client.get("/llms.txt", params=params).text
         assert "missing folder is created" not in body
+        assert "Creates the workspace folder" not in body
         assert "a folder that does not exist is refused" in body
 
 
