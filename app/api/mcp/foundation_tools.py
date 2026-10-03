@@ -46,6 +46,13 @@ from src.mcp_tooling import (
 from src.models.issue_reports import ISSUE_STATUS_ACTIVE
 
 
+def _with_paid_fetch_guidance(fn):
+    from app.chat.runner import PAID_FETCH_GUIDANCE
+
+    fn.__doc__ = (fn.__doc__ or "").replace("{PAID_FETCH_GUIDANCE}", PAID_FETCH_GUIDANCE)
+    return fn
+
+
 def _path_segment(value: object) -> str:
     """Percent-encode ONE caller-controlled URL path segment.
 
@@ -1975,6 +1982,7 @@ def register_foundation_tools(
         return {"purchases": rows, "count": len(rows)}
 
     @tool(read_only=False, destructive=True, open_world=True)
+    @_with_paid_fetch_guidance
     async def wallet_paid_fetch(
         url: str,
         max_amount_usd: str,
@@ -1986,14 +1994,13 @@ def register_foundation_tools(
         idempotency_key: str = "",
         quote_only: bool = False,
     ) -> dict:
-        """Fetch an HTTPS URL and pay its x402 price (HTTP 402) in USDC from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. Quote first with quote_only true (price and terms, nothing paid); a resource that is not behind a paywall comes back unpaid either way. If the merchant documents a free preview of the answer, use that before buying. Any call without quote_only can pay. A refusal's `error` names the reason: pick another path, do not retry it unchanged. To retry a purchase, call again with the same idempotency_key.
+        """Fetch an HTTPS URL and pay its x402 price (HTTP 402) in USDC from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. {PAID_FETCH_GUIDANCE}
 
         Set max_amount_usd to the most you will pay for this one request, and
         state purpose and expected_deliverable truthfully: they are checked
         against the mandate's task. Refusal reasons include no mandate,
         mandate or allowance exhausted, merchant blocked and over your max
-        amount. Every result carries an idempotency_key; a retry or re-read
-        uses the same key and the same request, never a new purchase.
+        amount.
 
         Works only inside an agent run that holds a Spending Mandate; any
         other caller is refused with `wallet_requires_agent`. `delivered`

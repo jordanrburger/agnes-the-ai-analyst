@@ -162,6 +162,9 @@ def _flat(text: str) -> str:
 def test_both_runtimes_carry_the_same_purchase_guidance():
     mcp_description = _flat(_tool_map()["wallet_paid_fetch"].description)
     native_description = _flat(runner._PAID_FETCH_DESCRIPTION)
+    guidance = _flat(runner.PAID_FETCH_GUIDANCE)
+    assert guidance in mcp_description
+    assert guidance in native_description
     for sentence in GUIDANCE_SENTENCES:
         assert sentence.lower() in mcp_description.lower()
         assert sentence.lower() in native_description.lower()
@@ -204,3 +207,30 @@ def test_validation_error_list_detail_maps_to_invalid_request():
     out = runner.wallet_error(422, {"detail": detail})
     assert out["error"] == "invalid_request"
     assert out["http_status"] == 422
+
+
+def test_mcp_paid_fetch_surfaces_a_replay_refusal_and_the_quote_key(monkeypatch):
+    kwargs = dict(
+        url="https://merchant.test/data",
+        max_amount_usd="0.5",
+        purpose="buy",
+        expected_deliverable="json",
+        idempotency_key="k-m",
+    )
+    replay = _call(
+        "wallet_paid_fetch",
+        monkeypatch,
+        lambda request: httpx.Response(
+            200, json={"paid": True, "delivered": True, "status": 200, "refusal": "wallet_frozen"}
+        ),
+        **kwargs,
+    )
+    assert replay["refusal"] == "wallet_frozen" and "not re-sent: wallet_frozen" in replay["note"]
+    quote = _call(
+        "wallet_paid_fetch",
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"quoted": True, "amount_usd": "0.25"}),
+        quote_only=True,
+        **kwargs,
+    )
+    assert quote["idempotency_key"] == "k-m"
