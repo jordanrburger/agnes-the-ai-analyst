@@ -249,6 +249,7 @@ class WalletConcurrency(RuleBasedStateMachine):
 
     @rule(data=st.data())
     def merchant_settles(self, data):
+        pick = data.draw(st.integers(min_value=0, max_value=1023))
         candidates = sorted({p.nonce.lower() for p in self.merchant.paid if p.valid and p.nonce} - self.used_nonces)
         live = [
             n
@@ -260,7 +261,7 @@ class WalletConcurrency(RuleBasedStateMachine):
         ]
         if not live:
             return
-        nonce = data.draw(st.sampled_from(live))
+        nonce = live[pick % len(live)]
         self.block += 1
         tx = "0x" + secrets.token_hex(32)
         self.chain.add_block(self.block, timestamp=self.chain_time)
