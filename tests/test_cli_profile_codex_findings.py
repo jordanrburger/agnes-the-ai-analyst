@@ -322,10 +322,17 @@ def test_remove_keeps_codex_entries_another_profile_uses(iso, monkeypatch):
         f"server: {ACME}\nglobal_scope: true\nclients:\n- codex\n", encoding="utf-8"
     )
     removed: list[str] = []
+    converged: list[str | None] = []
 
     class _Codex:
         def remove_global(self):
             removed.append("codex")
+            return SimpleNamespace(rows=[], errors=[])
+
+        def converge_global(self, **kwargs):
+            from cli.config import resolve_server_url
+
+            converged.append(resolve_server_url())
             return SimpleNamespace(rows=[], errors=[])
 
     monkeypatch.setattr("cli.clients.get", lambda cid: _Codex())
@@ -334,9 +341,11 @@ def test_remove_keeps_codex_entries_another_profile_uses(iso, monkeypatch):
     result = CliRunner().invoke(app, ["profile", "remove", "acme", "--yes", "--json"])
     assert result.exit_code == 0, result.output
     assert removed == []
+    assert converged == [DEFAULT]
     rows = json.loads(result.stdout)["global_layer"]
     assert rows == [
-        {"stage": "codex/global", "status": "skipped", "detail": "shared with profile default; left in place"}
+        {"stage": "codex/global", "status": "skipped", "detail": "shared with profile default; left in place"},
+        {"stage": "codex/global", "status": "reconverged", "detail": "shared entries now follow profile 'default'"},
     ]
 
 

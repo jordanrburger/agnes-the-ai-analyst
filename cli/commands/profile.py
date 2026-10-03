@@ -216,6 +216,34 @@ def _remove_own_claude_entries(report: list[dict], name: str) -> list[str]:
     return left_behind
 
 
+def _reconverge_shared_client(client_id: str, survivor: str, report: list[dict]) -> list[str]:
+    from cli import clients as client_registry
+    from cli.commands.global_scope import _row_to_dict
+    from cli.profile import activated
+
+    config = profile_config(survivor)
+    try:
+        with activated(survivor):
+            result = client_registry.get(client_id).converge_global(
+                want_hook=bool(config.get("global_hook", True)),
+                cli_access=bool(config.get("codex_cli_access", False)),
+                mcp_required=bool(config.get("codex_mcp_required", False)),
+                force=False,
+            )
+    except Exception as exc:  # noqa: BLE001
+        report.append({"stage": f"{client_id}/global", "status": "error", "detail": str(exc)})
+        return [f"{client_id}: could not re-point the shared entries at profile '{survivor}': {exc}"]
+    report.append(
+        {
+            "stage": f"{client_id}/global",
+            "status": "reconverged",
+            "detail": f"shared entries now follow profile '{survivor}'",
+        }
+    )
+    report.extend(_row_to_dict(client_id, row) for row in result.rows)
+    return [f"{client_id}: {error}" for error in result.errors]
+
+
 def _profiles_sharing(client_id: str, name: str) -> list[str]:
     from cli import clients as client_registry
     from cli.profile import activated
@@ -248,6 +276,7 @@ def _remove_global_layer(report: list[dict], name: str) -> list[str]:
                     "detail": f"shared with profile {', '.join(sharing)}; left in place",
                 }
             )
+            left_behind.extend(_reconverge_shared_client(client_id, sharing[0], report))
             continue
         try:
             result = client_registry.get(client_id).remove_global()
