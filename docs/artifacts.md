@@ -294,7 +294,7 @@ artifacts:
   durable volume at `root`. A deployment that spans several hosts uses `s3`.
 - **Downloads always stream.** A local disk cannot presign a URL, so
   `?download=1` is served by Agnes whatever `download_mode` says
-  ([ADR 0003](adr/0003-artifacts-raw-download-mode.md)).
+  ([ADR 0007](adr/0007-artifacts-raw-download-mode.md)).
 - **Back it up with Postgres.** The files and the metadata rows belong
   together; stop the job runners or keep clear of the daily 05:45
   `artifacts-gc` tick, dump the database, then copy the volume (sequence and
@@ -311,7 +311,7 @@ artifacts:
 `/admin/server-config`: changing either moves every stored artifact, so it
 is a migration (copy the objects, then change `instance.yaml`). An unknown
 `backend` refuses to boot. See
-[ADR 0002](adr/0002-artifacts-object-store-backends.md).
+[ADR 0006](adr/0006-artifacts-object-store-backends.md).
 
 ### GCS backend (keyless)
 
@@ -3899,7 +3899,7 @@ live in `/admin/server-config` and read on every request:
 
 An unrecognised value reads as `redirect`. The read is recorded once, only
 after the object was fetched, in both modes. See
-[ADR 0003](adr/0003-artifacts-raw-download-mode.md).
+[ADR 0007](adr/0007-artifacts-raw-download-mode.md).
 
 There are **no byte quotas** — deliberately: storage growth is made visible
 instead of capped. `GET /api/admin/artifacts/usage` (and `agnes admin

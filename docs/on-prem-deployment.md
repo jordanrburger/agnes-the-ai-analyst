@@ -1186,7 +1186,7 @@ Point the reader host at the same machine as the main host. Then:
   name from the loaded certificate, with no automatic certificate for it, was
   verified with `caddy:2-alpine` and a test CA, for a certificate listing both
   names and for a wildcard one
-  ([ADR 0005](adr/0005-artifacts-reader-host-tls.md)). A name that cannot get
+  ([ADR 0009](adr/0009-artifacts-reader-host-tls.md)). A name that cannot get
   a public certificate (one under `.internal`, for example) gets one from
   Caddy's own CA instead of a public ACME attempt; either way the reader sees
   a certificate error until the covering certificate is loaded.

@@ -13,8 +13,8 @@ requests, so using them needs Google's own client.
 
 We add a third backend, `artifacts.object_store.backend: gcs`, built on the
 official `google-cloud-storage` library and authenticated through ADC. It
-sits behind the same `ObjectStore` interface as `s3` and `local` (ADR 0002).
-It cannot presign, so downloads stream through Agnes (ADR 0003), and the VM
+sits behind the same `ObjectStore` interface as `s3` and `local` (ADR 0006).
+It cannot presign, so downloads stream through Agnes (ADR 0007), and the VM
 needs no new IAM role. The library is a declared dependency, imported only
 when the backend is selected.
 
@@ -26,7 +26,7 @@ configuration. Nothing outside the backend module branches on the cloud.
 
 ## Considered Options
 
-- **Keep the HMAC key, stored in the vault** (ADR 0004). This is the
+- **Keep the HMAC key, stored in the vault** (ADR 0008). This is the
   interim state, but it keeps a long-lived secret that has to be rotated and
   can leak.
 - **IAM-signed download URLs (`signBlob`).** This keeps the download redirect

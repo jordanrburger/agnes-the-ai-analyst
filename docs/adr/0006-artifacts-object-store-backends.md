@@ -42,7 +42,7 @@ Two decisions follow for deployments outside Google Cloud:
 - **Bundle SeaweedFS as a default compose profile.** It would mean one less
   manual step, but it reverses a recorded decision, and every instance would
   ship and patch a storage server it may not want.
-- **A native GCS client.** Approved separately as a third backend (ADR 0006).
+- **A native GCS client.** Approved separately as a third backend (ADR 0010).
 
 ## Consequences
 
@@ -51,5 +51,5 @@ Two decisions follow for deployments outside Google Cloud:
   age still means "keep", and GC reports how many objects it skipped.
 - Every backend runs the same contract test suite.
 - A backend that cannot presign (local disk) always streams downloads
-  (ADR 0003).
+  (ADR 0007).
 - The runbook documents both choices and how to back each one up.

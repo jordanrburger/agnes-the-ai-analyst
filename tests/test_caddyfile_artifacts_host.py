@@ -15,7 +15,7 @@ placeholder with an inert, non-public default, defaulted again by Compose's
 2. No explicit `tls` directive — automatic HTTPS picks the issuer per name
    (public ACME for a real host, internal for the inert default). In PKI mode
    the primary block's loaded certificate covers the reader host when the
-   rotator's CSR carries it as a SAN (docs/adr/0005).
+   rotator's CSR carries it as a SAN (docs/adr/0009).
 3. No framing / CSP / sniffing headers set by the proxy. The app sets the
    reader host's whole header posture itself (`app/artifacts/headers.py`), and
    Caddy's `header` SETS values — a copied `X-Frame-Options "DENY"` would break

@@ -1678,7 +1678,7 @@ _EXEMPT: dict[str, str] = {
         "as `/api/admin/support-secrets/{name}`)"
     ),
     "/api/admin/artifacts/store-credentials": (
-        "the artifact object store's S3 key pair presence/set/clear (ADR 0004) — "
+        "the artifact object store's S3 key pair presence/set/clear (ADR 0008) — "
         "write-only vault write; CLI-reachable via `agnes admin artifacts "
         "store-credentials set|clear|status`, deliberately never MCP-exposed. GET "
         "(presence and source only) is the 'operator security-posture diagnostics' "
