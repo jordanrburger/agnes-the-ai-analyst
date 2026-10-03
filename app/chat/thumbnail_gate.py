@@ -61,4 +61,4 @@ class ThumbnailGate:
         except BaseException:
             self._sem.release()
             raise
-        return await future
+        return await asyncio.shield(future)

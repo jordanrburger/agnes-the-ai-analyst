@@ -98,3 +98,37 @@ def test_permit_is_held_until_the_thread_finishes_even_if_caller_is_cancelled() 
 
 def test_permit_is_released_when_the_job_raises() -> None:
     asyncio.run(_test_permit_is_released_when_the_job_raises())
+
+
+async def _test_permit_is_released_when_caller_is_cancelled_before_the_job_starts() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    loop = asyncio.get_running_loop()
+    executor = ThreadPoolExecutor(max_workers=1)
+    loop.set_default_executor(executor)
+    blocker = threading.Event()
+    loop.run_in_executor(None, blocker.wait, 5)
+
+    gate = ThumbnailGate(workers=1, waiters=1, timeout=0.1)
+    await gate.acquire()
+    task = asyncio.create_task(gate.run_held(lambda: "done"))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    blocker.set()
+    for _ in range(100):
+        try:
+            await gate.acquire()
+            break
+        except GateSaturated:
+            await asyncio.sleep(0.02)
+    else:
+        pytest.fail("permit leaked after cancelling a queued job")
+    gate.release()
+    executor.shutdown(wait=True)
+
+
+def test_permit_is_released_when_caller_is_cancelled_before_the_job_starts() -> None:
+    asyncio.run(_test_permit_is_released_when_caller_is_cancelled_before_the_job_starts())

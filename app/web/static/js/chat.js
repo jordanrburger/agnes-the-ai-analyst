@@ -15695,7 +15695,6 @@ if (_recoveredDraftAttachments.length) {
 
     const img = document.createElement("img");
     img.className = "cloud-chat-gallery-img";
-    img.loading = "lazy";
     img.decoding = "async";
     img.alt = f.name;
 
@@ -15720,6 +15719,11 @@ if (_recoveredDraftAttachments.length) {
     function load() {
       setState("loading", "");
       _galleryQueue.enqueue((done) => {
+        if (!tile.isConnected) {
+          setState("failed", "Preview unavailable \u2014 retry");
+          done();
+          return;
+        }
         img.onload = () => {
           setState("ok", "");
           done();
