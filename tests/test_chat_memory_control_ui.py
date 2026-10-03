@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -573,7 +574,7 @@ def test_a_failed_attach_fails_the_carry_and_the_retry_tries_again():
     out = _carry(
         """
 const items = [item("a.csv", "A"), item("b.png", "A")];
-out.result = await _carryUploadsToChat(items, "B");
+try { await _carryUploadsToChat(items, "B"); out.result = "returned"; } catch (err) { out.result = err.status; }
 out.owners = items.map((i) => i.uploadChatId);
 const before = calls.length;
 rejectU2 = false;
@@ -583,7 +584,7 @@ out.after = items.map((i) => i.uploadChatId);
 """,
         reject=True,
     )
-    assert out["result"] is False
+    assert out["result"] == 409
     assert out["owners"] == ["B", "A"]
     assert out["retry"] is True
     assert out["retried"] == ["/api/chat/uploads", "/api/chat/uploads/u2/attach"]
@@ -610,17 +611,78 @@ def test_nothing_to_carry_makes_no_request():
 
 
 def test_an_upload_the_server_does_not_list_fails_the_carry():
-    out = _carry('out.result = await _carryUploadsToChat([item("missing.csv", "A")], "B");')
-    assert out["result"] is False
+    out = _carry(
+        """
+try { await _carryUploadsToChat([item("missing.csv", "A")], "B"); out.result = "returned"; }
+catch (err) { out.result = err.message; }
+"""
+    )
+    assert "not found" in out["result"]
 
 
-def test_the_carry_sits_between_the_swap_and_the_send():
+def test_a_refused_attach_reaches_the_caller_with_its_status_and_leaves_the_item():
+    out = _carry(
+        """
+for (const status of [401, 409]) {
+  apiImpl = (path) => path === "/api/chat/uploads"
+    ? Promise.resolve(listing)
+    : Promise.reject(Object.assign(new Error("x"), { status, code: "c" + status }));
+  const items = [item("a.csv", "A")];
+  try { await _carryUploadsToChat(items, "B"); out["r" + status] = "returned"; }
+  catch (err) { out["r" + status] = { status: err.status, code: err.code, owner: items[0].uploadChatId }; }
+}
+"""
+    )
+    assert out["r401"] == {"status": 401, "code": "c401", "owner": "A"}
+    assert out["r409"] == {"status": 409, "code": "c409", "owner": "A"}
+
+
+def _add_uploaded_source() -> str:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    start = js.index("  function addUploaded(")
+    return js[start : js.index("\n  }\n", start) + 5]
+
+
+def test_an_item_added_through_add_uploaded_knows_its_chat_and_is_carried():
+    script = (
+        "const MAX_ITEMS = 8; let _items = []; let _seq = 0; const _render = () => {};"
+        " const showToast = () => {};\n"
+        + _add_uploaded_source()
+        + """
+addUploaded({ uploadName: "a.csv", path: "uploads/a.csv", kind: "data", uploadChatId: "A" });
+console.log(JSON.stringify(_items[0]));
+"""
+    )
+    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout)["uploadChatId"] == "A"
+    out = _carry(
+        """
+const made = { uploadName: "a.csv", uploadChatId: "A", status: "ready", promise: null };
+out.result = await _carryUploadsToChat([made], "B");
+out.owner = made.uploadChatId;
+"""
+    )
+    assert out["result"] is True
+    assert out["owner"] == "B"
+    assert _paths(out["calls"]) == ["/api/chat/uploads", "/api/chat/uploads/u1/attach"]
+
+
+def test_every_upload_dialog_hands_its_chat_to_add_uploaded():
+    js = CHAT_JS.read_text(encoding="utf-8")
+    calls = [m.start() for m in re.finditer(r"ChatAttachments\.addUploaded\(\{", js)]
+    assert len(calls) == 3
+    for start in calls:
+        assert "uploadChatId" in js[start : js.index("});", start)]
+
+
+def test_the_carry_sits_after_the_held_composer_return_and_before_the_send():
     js = CHAT_JS.read_text(encoding="utf-8")
     submit = _function(js, "async function submitUserMessage(")
     swap = submit.index("await ensureWsReady(swapAgent, releaseLeaving);")
-    carry = submit.index("_carryUploadsToChat(pendingAttachments, submitChatId)")
+    held = submit.index("if (holdComposer && submitChatId !== heldChatId)")
+    early_return = submit.index("return;", held)
+    carry = submit.index("await _carryUploadsToChat(pendingAttachments, submitChatId)")
     send = submit.index("ws.send(", swap)
-    assert swap < carry < send
-    line = submit[submit.rindex("\n", 0, carry) : carry]
-    assert "swapAgent" not in line
-    assert "pendingAttachments.length" in line
+    assert swap < held < early_return < carry < send
+    assert "swapAgent" not in submit[submit.rindex("\n", 0, carry) : carry]

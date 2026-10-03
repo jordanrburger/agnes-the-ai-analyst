@@ -607,26 +607,21 @@ async function _carryUploadsToChat(attachments, chatId) {
     (item) => item.status === "ready" && item.uploadName && item.uploadChatId && item.uploadChatId !== chatId,
   );
   if (!wanted.length) return true;
-  try {
-    const uploads = (await api("/api/chat/uploads")) || [];
-    await Promise.all(
-      wanted.map(async (item) => {
-        const row = uploads.find(
-          (upload) => upload.filename === item.uploadName && (upload.visible_chat_ids || []).includes(item.uploadChatId),
-        );
-        if (!row) throw new Error(`upload ${item.uploadName} not found`);
-        await api(`/api/chat/uploads/${encodeURIComponent(row.id)}/attach`, {
-          method: "POST",
-          body: JSON.stringify({ chat_id: chatId }),
-        });
-        item.uploadChatId = chatId;
-      }),
-    );
-    return true;
-  } catch (err) {
-    console.warn("chat: could not carry the attached files to the session", err);
-    return false;
-  }
+  const uploads = (await api("/api/chat/uploads")) || [];
+  await Promise.all(
+    wanted.map(async (item) => {
+      const row = uploads.find(
+        (upload) => upload.filename === item.uploadName && (upload.visible_chat_ids || []).includes(item.uploadChatId),
+      );
+      if (!row) throw new Error(`upload ${item.uploadName} not found`);
+      await api(`/api/chat/uploads/${encodeURIComponent(row.id)}/attach`, {
+        method: "POST",
+        body: JSON.stringify({ chat_id: chatId }),
+      });
+      item.uploadChatId = chatId;
+    }),
+  );
+  return true;
 }
 
 function _settleMemoryChoice() {
@@ -12291,9 +12286,6 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _resetWsReconnect();
     await ensureWsReady(swapAgent, releaseLeaving);
     submitChatId = currentChatId;
-    if (pendingAttachments.length && !(await _carryUploadsToChat(pendingAttachments, submitChatId))) {
-      throw new Error("attached files could not follow the session");
-    }
     afterMessageId = _lastPersistedMessageId();
     if (holdComposer && submitChatId !== heldChatId) {
       // The reader opened another conversation while this one reconnected:
@@ -12307,6 +12299,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
       _restoreSelection();
       return;
     }
+    if (pendingAttachments.length) await _carryUploadsToChat(pendingAttachments, submitChatId);
     if (holdComposer) _releaseComposer(ta, text);
     // The socket is up but the message has not left the tab: the runner may
     // still be booting. The draft keeps it until the send, or a not-sent row,
@@ -12813,7 +12806,7 @@ function _restoreRefusedSubmit(id) {
     ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n\n" + text : text;
     autosizeComposer();
   }
-  for (const f of files) ChatAttachments.addUploaded({ uploadName: f.uploadName, path: f.path, kind: f.kind });
+  for (const f of files) ChatAttachments.addUploaded({ uploadName: f.uploadName, path: f.path, kind: f.kind, uploadChatId: p.chatId });
   if (picker && arts.length) picker.restore(arts);
   if (p.selection) _restoreDockSelection(p.selection);
   return true;
@@ -13910,7 +13903,7 @@ const ChatAttachments = (() => {
    *  Returns false (with the same toast ``add()`` shows) when the strip is
    *  already full — the file is on the server either way, only the chip is
    *  refused. */
-  function addUploaded({ uploadName, path, kind, deliveryWarning = null }) {
+  function addUploaded({ uploadName, path, kind, deliveryWarning = null, uploadChatId = null }) {
     if (_items.length >= MAX_ITEMS) {
       showToast(`Up to ${MAX_ITEMS} attachments per message.`, "warn");
       return false;
@@ -13920,6 +13913,7 @@ const ChatAttachments = (() => {
       id: `att-${_seq}`,
       file: null,
       uploadName,
+      uploadChatId,
       kind,
       status: "ready",
       path,
@@ -14756,6 +14750,7 @@ if (_recoveredDraftAttachments.length) {
             path: data.workspace_path || `uploads/${uploadName}`,
             kind: "data",
             deliveryWarning: data.delivery_warning || null,
+            uploadChatId: chatId,
           });
         } else {
           let msg = "Upload failed.";
@@ -15083,6 +15078,7 @@ if (_recoveredDraftAttachments.length) {
             path: data.workspace_path || `uploads/${uploadName}`,
             kind,
             deliveryWarning: data.delivery_warning || null,
+            uploadChatId: chatId,
           });
         } else {
           let msg = "Upload failed.";
