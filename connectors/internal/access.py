@@ -30,9 +30,8 @@ from bisect import bisect_left
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.remote_engines import strip_one_trailing_semicolon
 from src.sql_ident import quote_ident
-from src.sql_masking import terminate_subquery_body
+from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
 
 logger = logging.getLogger(__name__)
 
