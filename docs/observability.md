@@ -1071,9 +1071,10 @@ names the collector, and both halves live in the instance:
   endpoint may resolve to an RFC 1918 or IPv6 unique-local address
   (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`), and may be
   plain `http` — then to such an address only, never to a public one.
-  Loopback, link-local (the cloud metadata address), multicast, reserved and
-  IPv4-mapped forms of them stay refused, and the connection is still pinned
-  to the validated address with no redirects. An https collector with a
+  Loopback, link-local (the cloud metadata address), multicast, reserved,
+  the AWS instance-service range `fd00:ec2::/32` (its IPv6 metadata address
+  among them) and IPv4-mapped forms of them stay refused, and the connection
+  is still pinned to the validated address with no redirects. An https collector with a
   certificate from a private CA is not supported: the client verifies
   against the image's system CA bundle.
 - **Headers:** the vault row `otlp/headers` (`k1=v1,k2=v2`, values

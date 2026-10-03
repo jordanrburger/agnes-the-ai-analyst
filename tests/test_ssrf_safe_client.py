@@ -19,6 +19,8 @@ ALWAYS_REFUSED = [
     "::ffff:10.0.0.5",
     "::ffff:127.0.0.1",
     "::ffff:169.254.169.254",
+    "fd00:ec2::254",
+    "fd00:ec2::253",
 ]
 
 
@@ -95,3 +97,38 @@ def test_both_transports_and_builders_carry_the_mode(monkeypatch):
             return client._transport._resolve(url)[0]
 
     assert asyncio.run(_async_client_resolves())
+
+
+@pytest.mark.parametrize(
+    ("url", "address", "host_header", "sni"),
+    [
+        ("http://[fd00::5]:4318/v1/traces", "fd00::5", "[fd00::5]:4318", "fd00::5"),
+        ("http://collector.internal:4318/v1/traces", "10.0.0.5", "collector.internal:4318", "collector.internal"),
+        ("https://collector.example/v1/traces", "8.8.8.8", "collector.example", "collector.example"),
+    ],
+)
+def test_the_pinned_connection_keeps_the_original_authority_as_host(monkeypatch, url, address, host_header, sni):
+    import httpx
+
+    _resolving_to(monkeypatch, address)
+    seen = []
+
+    def _sync_parent(self, request):
+        seen.append(request)
+        return httpx.Response(200, request=request)
+
+    async def _async_parent(self, request):
+        seen.append(request)
+        return httpx.Response(200, request=request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", _sync_parent)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", _async_parent)
+    guard.SSRFGuardTransport(private_networks="allow").handle_request(httpx.Request("POST", url))
+    asyncio.run(
+        guard.SSRFGuardAsyncTransport(private_networks="allow").handle_async_request(httpx.Request("POST", url))
+    )
+    for request in seen:
+        assert request.url.host == address
+        assert request.headers["Host"] == host_header
+        assert request.extensions["sni_hostname"] == sni
+    assert len(seen) == 2

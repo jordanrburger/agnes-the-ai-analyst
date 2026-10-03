@@ -47,6 +47,7 @@ PRIVATE_NETWORKS = (
     ipaddress.ip_network("192.168.0.0/16"),
     ipaddress.ip_network("fc00::/7"),
 )
+INSTANCE_SERVICE_NETWORKS = (ipaddress.ip_network("fd00:ec2::/32"),)
 _PRIVATE_NETWORK_MODES = frozenset({"refuse", "allow", "require"})
 
 
@@ -95,6 +96,8 @@ def resolve_safe(
             addr = ipaddress.ip_address(ip_str)
         except ValueError:
             return False, f"unparseable_address: {ip_str}", ""
+        if any(addr in net for net in INSTANCE_SERVICE_NETWORKS):
+            return False, f"address_in_blocked_range: {ip_str}", ""
         in_private_network = private_networks != "refuse" and any(addr in net for net in PRIVATE_NETWORKS)
         if private_networks == "require" and not in_private_network:
             return False, f"address_not_private: {ip_str}", ""
@@ -166,6 +169,7 @@ class SSRFGuardTransport(httpx.HTTPTransport):
         if not ok:
             raise SSRFRejected(reason)
         original_host = request.url.host
+        original_authority = request.url.netloc.decode("ascii")
         # Rewrite the URL host to the validated IP. httpcore opens the
         # connection to whatever ``request.url.host`` says, so this is what
         # actually pins the connection.
@@ -173,7 +177,7 @@ class SSRFGuardTransport(httpx.HTTPTransport):
         # Preserve the original hostname for vhost routing + TLS SNI / cert
         # verification. ``sni_hostname`` is a documented httpx extension
         # honored by the TLS layer in 0.24+.
-        request.headers["Host"] = original_host
+        request.headers["Host"] = original_authority
         request.extensions = {
             **request.extensions,
             "sni_hostname": original_host,
@@ -206,8 +210,9 @@ class SSRFGuardAsyncTransport(httpx.AsyncHTTPTransport):
         if not ok:
             raise SSRFRejected(reason)
         original_host = request.url.host
+        original_authority = request.url.netloc.decode("ascii")
         request.url = request.url.copy_with(host=ip)
-        request.headers["Host"] = original_host
+        request.headers["Host"] = original_authority
         request.extensions = {
             **request.extensions,
             "sni_hostname": original_host,

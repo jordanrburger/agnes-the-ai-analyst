@@ -6,8 +6,10 @@
   with `agnes admin telemetry otlp-headers set`; content export follows
   `observability.content_export` alone. A deployment that still sets the variables
   exports nothing until the endpoint is set in the instance; the variables can then be
-  dropped. A collector on a private address can no longer be used, since the instance
-  path reaches public https addresses only. The `customer-instance` Terraform module
+  dropped. An endpoint set in the instance reaches public https addresses only; a
+  collector on a private network needs the deployment to pin the endpoint with
+  `AGNES_CONFIG_ENDPOINT_LOCKS` (see the private-collector entry under Added). The
+  `customer-instance` Terraform module
   drops `otlp_endpoint`, `otlp_headers_secret` and `otlp_capture_content` from both VM
   object types, with the Secret Manager grant for the headers secret and the `.env`
   lines they wrote; a root that still passes them keeps planning, and the fields are
