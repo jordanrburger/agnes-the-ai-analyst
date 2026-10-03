@@ -153,9 +153,11 @@ Things to know when you use several instances:
   command there only if you trust that folder.
 - **Data tools inside another instance's workspace.** If you turned on
   `agnes global enable`, the data tools named `agnes` follow the workspace you
-  are in, while `agnes_server` always reaches your `default` instance. Each
-  extra instance with `agnes global enable` has its own `agnes-<name>` and
-  `agnes_server-<name>` tools that always reach that instance.
+  are in. Where an instance also offers its hosted data tools, they appear as
+  `agnes_server` and always reach your `default` instance. Each extra instance
+  with `agnes global enable` has its own `agnes-<name>` tools, plus
+  `agnes_server-<name>` where that instance offers them, and those always
+  reach that instance.
 - **Codex** gets plugins for every instance, but its {{ brand }} setup in
   every folder (`agnes global enable --client codex`) works for the `default`
   instance only.
