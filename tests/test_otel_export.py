@@ -279,6 +279,7 @@ _LOCKS_VAR = "AGNES_CONFIG_ENDPOINT_LOCKS"
     [
         ("http://collector.internal:4318", {"https_only": False, "private_networks": "require"}),
         ("https://collector.internal", {"https_only": True, "private_networks": "allow"}),
+        ("http://[fd00::5]:4318", {"https_only": False, "private_networks": "require"}),
     ],
 )
 def test_an_endpoint_the_deployment_pins_may_be_on_a_private_network(runtime_otel, monkeypatch, endpoint, guard):

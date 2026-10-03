@@ -116,15 +116,6 @@ _MAX_ATTEMPTS = 6
 
 
 class GuardedOtlpSpanExporter(SpanExporter):
-    """OTLP/HTTP protobuf to a collector an admin set, through the SSRF-safe
-    client: the connection pinned to the
-    address it validated, no redirects. A transient failure (a transport
-    error, 408, 429 or 5xx) is retried with exponential backoff until the
-    export timeout runs out, like the SDK's own exporter; a refusal by the
-    egress guard never is. A failure is logged by exception class or status
-    code, never by message, so a header value the client refuses is never
-    quoted."""
-
     def __init__(
         self,
         url: str,

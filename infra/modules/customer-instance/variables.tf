@@ -853,8 +853,8 @@ variable "config_endpoint_locks" {
   # the value is held to that alphabet here, at the one place a human types
   # it, rather than escaped somewhere downstream.
   validation {
-    condition     = can(regex("^[A-Za-z0-9._:/=,@%~+-]*$", var.config_endpoint_locks))
-    error_message = "config_endpoint_locks may contain only letters, digits and . _ : / = , @ % ~ + - — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
+    condition     = can(regex("^[A-Za-z0-9._:/=,@%~+\\[\\]-]*$", var.config_endpoint_locks))
+    error_message = "config_endpoint_locks may contain only letters, digits and . _ : / = , @ % ~ + - [ ] (the brackets of an IPv6 address) — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
   }
 }
 

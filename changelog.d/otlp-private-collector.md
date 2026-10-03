@@ -7,4 +7,6 @@
   **Send test**. An endpoint an admin sets in `/admin/server-config` stays public
   https only; loopback, link-local (the cloud metadata address) and the other special
   ranges are refused in every case. `GET /api/admin/observability/otlp-status` and
-  `agnes admin telemetry otlp-status` report `endpoint_pinned`.
+  `agnes admin telemetry otlp-status` report `endpoint_pinned`. The `customer-instance`
+  module's `config_endpoint_locks` now accepts the brackets of an IPv6 address, so a
+  collector can be pinned by its IPv6 address too.
