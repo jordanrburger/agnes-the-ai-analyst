@@ -58,7 +58,7 @@ from app.chat.artifact_chat import is_artifact_bound
 from app.chat.config import ChatConfig
 from app.chat.turn_context import read_turn, started_no_later_than
 from src.audit_helpers import log_safe
-from src.repositories import agent_memories_repo
+from src.repositories import RequiresPostgresBackend, agent_memories_repo, use_pg
 
 logger = logging.getLogger(__name__)
 
@@ -163,14 +163,16 @@ def write_memory(
     is decided here. Raises :class:`MemoryWriteRefused`.
     """
 
-    def refuse(status_code: int, code: str, *, hint: str | None = None, extra: dict[str, Any] | None = None):
+    def refuse(
+        status_code: int, code: str, *, hint: str | None = None, extra: dict[str, Any] | None = None
+    ) -> MemoryWriteRefused:
         _audit(
             action="agent.memory.write",
             result=f"denied:{code}",
             user_id=user_id,
             agent_id=agent["id"] if agent is not None else None,
             session_id=session_id,
-            extra=extra,
+            extra={"content_length": len(content or ""), **(extra or {})},
         )
         return MemoryWriteRefused(status_code, code, hint)
 
@@ -193,7 +195,7 @@ def write_memory(
     if not text:
         raise refuse(400, "empty_content")
     if len(content) > cfg.agent_memory_max_chars:
-        raise refuse(413, "memory_too_large", extra={"content_length": len(content)})
+        raise refuse(413, "memory_too_large")
     if origin is not None and origin not in MEMORY_ORIGINS:
         raise refuse(400, "invalid_origin")
     note_reason = (reason or "").strip() or None
@@ -202,8 +204,10 @@ def write_memory(
     if origin == "observed" and note_reason is None:
         raise refuse(400, "reason_required")
 
-    repo = agent_memories_repo()
     replaced = (replaces or "").strip() or None
+    if replaced is not None and not use_pg():
+        raise RequiresPostgresBackend("memory replacement")
+    repo = agent_memories_repo()
     if replaced is not None:
         target = repo.get(replaced)
         if target is None or target["agent_id"] != agent["id"] or target["status"] != "active":
@@ -216,7 +220,6 @@ def write_memory(
         raise refuse(429, "memory_pending_full")
 
     status = "active" if mode == "auto" else "pending"
-    approve_after_create = status == "active" and replaced is not None
     memory_id = str(uuid4())
     write_started_at = datetime.now(UTC)
     turn = read_turn(session_id)
@@ -227,15 +230,13 @@ def write_memory(
         owner_user_id=agent["owner_user_id"],
         content=content,
         source_session_id=session_id,
-        status="pending" if approve_after_create else status,
+        status=status,
         source_turn_id=turn.turn_id if attribute_turn else None,
         source_message_id=turn.message_id if attribute_turn else None,
         origin=origin,
         reason=note_reason,
         replaces_id=replaced,
     )
-    if approve_after_create:
-        repo.approve(memory_id)
     _audit(
         action="agent.memory.write",
         result=f"success:{status}",

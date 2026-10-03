@@ -619,6 +619,13 @@ def test_a_companion_session_never_writes_a_notebook(env, monkeypatch, profile, 
     assert agent_memories_repo().list_for_agent(env["auto_agent"]) == []
 
 
+@pytest.fixture
+def replacement_allowed(monkeypatch):
+    import app.api.agent_memory as am
+
+    monkeypatch.setattr(am, "use_pg", lambda: True)
+
+
 def _notebook(mode: str = "propose"):
     from app.chat.types import Surface
     from src.repositories import agents_repo, chat_session_repo
@@ -662,7 +669,7 @@ def test_write_memory_creates_a_pending_note_and_reports_no_replacement(env):
         ({"content": "   "}, 400, "empty_content"),
     ],
 )
-def test_write_memory_refuses_bad_attributes(env, kwargs, status, code):
+def test_write_memory_refuses_bad_attributes(env, replacement_allowed, kwargs, status, code):
     from app.api.agent_memory import MemoryWriteRefused
 
     agent, session = _notebook()
@@ -671,7 +678,7 @@ def test_write_memory_refuses_bad_attributes(env, kwargs, status, code):
     assert (exc.value.status_code, exc.value.code) == (status, code)
 
 
-def test_write_memory_refuses_to_replace_a_note_of_another_notebook_or_a_pending_one(env):
+def test_write_memory_refuses_to_replace_a_note_of_another_notebook_or_a_pending_one(env, replacement_allowed):
     from app.api.agent_memory import MemoryWriteRefused
     from src.repositories import agent_memories_repo
 
@@ -687,7 +694,7 @@ def test_write_memory_refuses_to_replace_a_note_of_another_notebook_or_a_pending
         assert exc.value.code == "replaced_memory_not_found"
 
 
-def test_write_memory_accepts_a_replacement_of_its_own_active_note(env):
+def test_write_memory_accepts_a_replacement_of_its_own_active_note(env, replacement_allowed):
     from src.repositories import agent_memories_repo
 
     agent, session = _notebook()
@@ -717,27 +724,90 @@ def test_write_memory_keeps_the_existing_refusals(env):
     assert (exc.value.status_code, exc.value.code) == (413, "memory_too_large")
 
 
-def test_write_memory_in_auto_mode_approves_a_replacing_note_through_the_repository(env, monkeypatch):
+def test_write_memory_in_auto_mode_creates_a_replacing_note_active_with_its_replacement(
+    env, replacement_allowed, monkeypatch
+):
     from src.repositories import agent_memories_repo
 
     agent, session = _notebook("auto")
     agent_memories_repo().create(
         id="mine", agent_id=agent["id"], owner_user_id="owner1", content="hl", source_session_id=None, status="active"
     )
-    approved = []
+    created = []
     repo_cls = type(agent_memories_repo())
-    real_approve = repo_cls.approve
+    real_create = repo_cls.create
 
-    def spy(self, memory_id):
-        approved.append(memory_id)
-        return real_approve(self, memory_id)
+    def spy(self, **kwargs):
+        created.append(kwargs)
+        return real_create(self, **kwargs)
 
-    monkeypatch.setattr(repo_cls, "approve", spy)
+    monkeypatch.setattr(repo_cls, "create", spy)
 
     replacing = _write(agent, session, content="Report volumes in litres.", replaces="mine")
     plain = _write(agent, session, content="Answer in Czech.")
 
     assert replacing["status"] == "active" and plain["status"] == "active"
-    assert approved == [replacing["id"]], "only a replacing note goes through approve()"
+    assert [(c["status"], c["replaces_id"]) for c in created] == [("active", "mine"), ("active", None)]
     assert agent_memories_repo().get(replacing["id"])["status"] == "active"
     assert agent_memories_repo().get(plain["id"])["status"] == "active"
+
+
+class _RecordingRepo:
+    def __init__(self):
+        self.calls = []
+
+    def __getattr__(self, name):
+        def record(*args, **kwargs):
+            self.calls.append(name)
+            return {"agent_id": "a1", "status": "active"} if name == "get" else 0
+
+        return record
+
+
+def _stub_notebook(monkeypatch, *, postgres):
+    import app.api.agent_memory as am
+
+    repo = _RecordingRepo()
+    monkeypatch.setattr(am, "agent_memories_repo", lambda: repo)
+    monkeypatch.setattr(am, "use_pg", lambda: postgres)
+    return repo
+
+
+def _stub_write(**kw):
+    from types import SimpleNamespace
+
+    from app.api.agent_memory import write_memory
+    from app.chat.config import ChatConfig
+
+    agent = {"id": "a1", "owner_user_id": "u1", "memory_write_mode": "propose"}
+    session = SimpleNamespace(id="s1", artifact_id=None)
+    return write_memory(user_id="u1", agent=agent, session=session, session_id="s1", cfg=ChatConfig(), **kw)
+
+
+def test_a_replacement_on_the_duckdb_backend_fails_clean_before_touching_the_repository(monkeypatch):
+    from src.repositories import RequiresPostgresBackend
+
+    repo = _stub_notebook(monkeypatch, postgres=False)
+    with pytest.raises(RequiresPostgresBackend):
+        _stub_write(content="x", replaces="old")
+    assert repo.calls == []
+
+
+def test_a_replacement_on_postgres_reaches_the_repository(monkeypatch):
+    repo = _stub_notebook(monkeypatch, postgres=True)
+    out = _stub_write(content="x", replaces="old")
+    assert out["replaces"] == "old"
+    assert "create" in repo.calls
+
+
+def test_a_refusal_audits_the_content_length(env):
+    from app.api.agent_memory import MemoryWriteRefused
+    from src.repositories import audit_repo
+
+    off_agent, off_session = _notebook("off")
+    with pytest.raises(MemoryWriteRefused):
+        _write(off_agent, off_session, content="four")
+
+    rows, _ = audit_repo().query(action="agent.memory.write", limit=50)
+    matches = [row for row in rows if row["result"] == "denied:memory_writes_disabled"]
+    assert _audit_params(matches[-1])["content_length"] == 4

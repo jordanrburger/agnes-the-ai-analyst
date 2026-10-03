@@ -186,3 +186,55 @@ def test_an_auto_mode_replacement_retires_the_replaced_note(migrated, monkeypatc
     assert agent_memories_repo().get("old1")["status"] == "archived"
     text = kai_mod._user_memory_members(conversation(), agent)[".claude/rules/agnes_memory.md"].decode()
     assert f"- [{result['id']}] Report volumes in litres." in text and "hectolitres" not in text
+
+
+def _agent_and_note(note_id: str = "old1"):
+    from src.repositories import agent_memories_repo, agents_repo, users_repo
+
+    users_repo().create(id="u9", email="nine@example.com", name="Nine")
+    agent = agents_repo().get_or_create_default("u9")
+    agent_memories_repo().create(
+        id=note_id,
+        agent_id=agent["id"],
+        owner_user_id="u9",
+        content="Report volumes in hectolitres.",
+        source_session_id=None,
+        status="active",
+    )
+    return agent
+
+
+def test_an_active_note_created_with_a_replacement_retires_it_in_one_write(migrated):
+    from src.repositories import agent_memories_repo
+
+    agent = _agent_and_note()
+    agent_memories_repo().create(
+        id="new1",
+        agent_id=agent["id"],
+        owner_user_id="u9",
+        content="Report volumes in litres.",
+        source_session_id=None,
+        status="active",
+        replaces_id="old1",
+    )
+
+    assert agent_memories_repo().get("old1")["status"] == "archived"
+    assert agent_memories_repo().get("new1")["status"] == "active"
+    assert [row["id"] for row in agent_memories_repo().list_active(agent["id"])] == ["new1"]
+
+
+def test_a_pending_note_with_a_replacement_retires_nothing(migrated):
+    from src.repositories import agent_memories_repo
+
+    agent = _agent_and_note()
+    agent_memories_repo().create(
+        id="new1",
+        agent_id=agent["id"],
+        owner_user_id="u9",
+        content="Report volumes in litres.",
+        source_session_id=None,
+        status="pending",
+        replaces_id="old1",
+    )
+
+    assert agent_memories_repo().get("old1")["status"] == "active"

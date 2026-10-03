@@ -64,6 +64,17 @@ class AgentMemoriesPgRepository:
                     "replaces_id": replaces_id,
                 },
             )
+            if status == "active" and replaces_id:
+                conn.execute(
+                    sa.text(
+                        """
+                        UPDATE agent_memories
+                        SET status = 'archived', archived_at = :now
+                        WHERE id = :replaced AND agent_id = :agent_id AND status = 'active'
+                        """
+                    ),
+                    {"now": now, "replaced": replaces_id, "agent_id": agent_id},
+                )
 
     def get(self, id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
