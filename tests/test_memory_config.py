@@ -16,7 +16,7 @@ def _patch_config(monkeypatch, block):
     import app.instance_config as ic
 
     def _get_value(*path, default=None):
-        node = {"memory": block}
+        node = {"corporate_memory_v2": block}
         for key in path:
             if not isinstance(node, dict) or key not in node:
                 return default
@@ -50,7 +50,7 @@ def test_the_switch_is_live_and_has_no_environment_variable():
     from app.switches import get_switch
 
     switch = get_switch("corporate_memory_v2")
-    assert switch.config_keys == ("memory", "enabled")
+    assert switch.config_keys == ("corporate_memory_v2", "enabled")
     assert switch.env_var == ""
     assert switch.effect == "live"
     assert switch.default is False

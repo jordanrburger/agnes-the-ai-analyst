@@ -448,7 +448,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="corporate_memory_v2",
-        config_keys=("memory", "enabled"),
+        config_keys=("corporate_memory_v2", "enabled"),
         env_var="",
         kind="bool",
         default=False,

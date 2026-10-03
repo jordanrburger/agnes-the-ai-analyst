@@ -5944,7 +5944,7 @@ Postgres-only: supplying `follow_ups` on a DuckDB-backed instance is the typed
 `follow_ups` on every item (`[]` on DuckDB).
 
 `GET /api/memory/signals` lists the memory signals session analysis records
-when `memory.enabled` is on — admin only. Query params: `limit` (1-200,
+when `corporate_memory_v2.enabled` is on — admin only. Query params: `limit` (1-200,
 default 50) and `kind` (one of `user_taught`, `user_corrected`,
 `agent_discovered`, `knowledge_missing`; an unknown value is a `422`).
 Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed

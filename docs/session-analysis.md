@@ -319,7 +319,7 @@ attributable in the `llm_calls` ledger.
 Nothing else leaves the instance: the stored facets are structured and
 PII-free by construction (the prompt asks for categories and summaries, not
 quotes), and the aggregate is served from the local `session_facets` table.
-The one exception is memory: with `memory.enabled` on, a `knowledge_signals`
+The one exception is memory: with `corporate_memory_v2.enabled` on, a `knowledge_signals`
 lesson's evidence is a verbatim quote, stored in `memory_signals` rather than
 `session_facets` (see [Memory signals](#memory-signals) below) and surfaced
 only to admins. If sending transcripts to your LLM provider is not
@@ -332,7 +332,7 @@ Every facet extraction also asks the model for `knowledge_signals`: the
 moments in the conversation where knowledge about the user's organisation was
 taught, corrected, discovered, or found missing. Transcript lines carry a
 `[tN]` turn marker (`src/session_analysis/prompt.py::render_transcript`) so a
-signal can cite which turn it came from. With `memory.enabled` on
+signal can cite which turn it came from. With `corporate_memory_v2.enabled` on
 (`instance.yaml`, off by default, Postgres-only), each `knowledge_signals`
 entry of an excerptable kind gets one further LLM call
 (`src/corporate_memory/signal_pass.py`) that re-reads just the cited turns and

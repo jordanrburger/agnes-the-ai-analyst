@@ -436,7 +436,7 @@ full reference.
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
-| Memory config block (`None` = off) | `memory.enabled` | `false` | `get_memory_config()` |
+| Memory config block (`None` = off) | `corporate_memory_v2.enabled` | `false` | `get_memory_config()` |
 
 Off by default. Setting `enabled: true` has session analysis record what
 users teach, correct or find missing as memory signals, listed at
@@ -448,8 +448,8 @@ restart.
 To capture signals from existing history, turn this on **before** the
 one-time re-extraction `session_analysis`'s `PROMPT_VERSION` bump starts for
 this release — it covers both corpora, chat and analyst. A conversation
-re-extracted while `memory.enabled` is off produces signals only the next
-time it changes.
+re-extracted while `corporate_memory_v2.enabled` is off produces signals only
+the next time it changes.
 
 ---
 

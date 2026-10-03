@@ -538,7 +538,7 @@ auth:
 # Transcripts are sent in full to the LLM provider configured under `ai:`,
 # regardless of observability.content_export — see docs/session-analysis.md.
 
-# memory:
+# corporate_memory_v2:
 #   enabled: false
 
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
