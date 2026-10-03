@@ -42,7 +42,7 @@ The spec lists six open decisions. This plan takes the proposal for each, with o
 - **UI:** American English copy, no emoji, `--ds-*` tokens only, no raw hex.
 - **Local test runs:** `source .venv/bin/activate` first; run the named test files and `--lane impacted`; never the whole suite. CI runs the full suite on the pull request.
 - **Git:** work in the worktree created for this plan, stage explicit paths (never `git add -A`), commit after each task.
-- **Migration number:** `0184` is the next free revision at the time of writing. At integration time take the then-next number, rename the file and its test, and append the id to `migrations/shipped_revision_ids.txt`.
+- **Migration number:** `0187` is the next free revision at the time of writing. At integration time take the then-next number, rename the file and its test, and append the id to `migrations/shipped_revision_ids.txt`.
 
 ## Review Focus
 
@@ -62,7 +62,7 @@ New files:
 | --- | --- |
 | `src/models/group_sync_state.py` | SQLAlchemy model of the per-(user, source) clock and binding |
 | `src/repositories/group_sync_state_pg.py` | Claim, clock, ordered snapshot write, binding, purge, stats |
-| `migrations/versions/0184_group_sync_state.py` | Creates the table |
+| `migrations/versions/0187_group_sync_state.py` | Creates the table |
 | `app/auth/group_sources/__init__.py` | Package marker |
 | `app/auth/group_sources/types.py` | `ExternalGroup`, `Groups`, `Unavailable`, `UserGone` |
 | `app/auth/group_sources/apply.py` | Generic write path for a fetched result |
@@ -287,8 +287,8 @@ git commit -m "test: pin Google group refresh behavior before generalizing the e
 ### Task 2: Sync-state table, model and repository
 
 **Files:**
-- Create: `src/models/group_sync_state.py`, `src/repositories/group_sync_state_pg.py`, `migrations/versions/0184_group_sync_state.py`
-- Create: `tests/db_pg/test_group_sync_state_pg.py`, `tests/db_pg/test_alembic_0184_group_sync_state.py`
+- Create: `src/models/group_sync_state.py`, `src/repositories/group_sync_state_pg.py`, `migrations/versions/0187_group_sync_state.py`
+- Create: `tests/db_pg/test_group_sync_state_pg.py`, `tests/db_pg/test_alembic_0187_group_sync_state.py`
 - Modify: `src/models/__init__.py`, `src/repositories/__init__.py`, `scripts/migrate_duckdb_to_pg/__init__.py`, `migrations/shipped_revision_ids.txt`
 
 **Interfaces:**
@@ -566,7 +566,7 @@ Register it in `src/models/__init__.py` exactly the way `GoogleGroupSyncState` i
 
 - [ ] **Step 4: Write the migration**
 
-`migrations/versions/0184_group_sync_state.py`:
+`migrations/versions/0187_group_sync_state.py`:
 
 ```python
 """Per-(user, source) group sync clock and directory binding.
@@ -581,8 +581,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0184_group_sync_state"
-down_revision: str | None = "0183_artifact_search_reindex"
+revision: str = "0187_group_sync_state"
+down_revision: str | None = "0186_x402_services"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -616,7 +616,7 @@ def downgrade() -> None:
     op.drop_table("group_sync_state")
 ```
 
-The module docstring is allowed: Alembic prints it in `alembic history`. Append `0184_group_sync_state` as the last line of `migrations/shipped_revision_ids.txt`.
+The module docstring is allowed: Alembic prints it in `alembic history`. Append `0187_group_sync_state` as the last line of `migrations/shipped_revision_ids.txt`.
 
 - [ ] **Step 5: Write the repository**
 
@@ -864,7 +864,7 @@ plus `"group_sync_state_repo"` in `__all__`. In `scripts/migrate_duckdb_to_pg/__
 
 - [ ] **Step 7: Write the migration test**
 
-`tests/db_pg/test_alembic_0184_group_sync_state.py`:
+`tests/db_pg/test_alembic_0187_group_sync_state.py`:
 
 ```python
 from __future__ import annotations
@@ -875,8 +875,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0183_artifact_search_reindex"
-_THIS = "0184_group_sync_state"
+_PREV = "0186_x402_services"
+_THIS = "0187_group_sync_state"
 _TABLE = "group_sync_state"
 
 
@@ -914,7 +914,7 @@ def test_upgrade_creates_the_table_and_downgrade_removes_it(pg_engine):
 - [ ] **Step 8: Run the tests and the guards this task touches**
 
 ```bash
-.venv/bin/pytest tests/db_pg/test_group_sync_state_pg.py tests/db_pg/test_alembic_0184_group_sync_state.py \
+.venv/bin/pytest tests/db_pg/test_group_sync_state_pg.py tests/db_pg/test_alembic_0187_group_sync_state.py \
   tests/test_repository_registry.py tests/test_repository_registry_pg_first_ratchet.py \
   tests/db_pg/test_repo_module_pg_first_ratchet.py tests/test_alembic_revision_ratchet.py \
   tests/db_pg/test_alembic_roundtrip.py tests/db_pg/test_schema_parity.py tests/db_pg/test_data_migration.py \
@@ -927,9 +927,9 @@ Expected: all pass. `test_no_model_migration_drift` proves the model and the mig
 
 ```bash
 git add src/models/group_sync_state.py src/models/__init__.py src/repositories/group_sync_state_pg.py \
-  src/repositories/__init__.py migrations/versions/0184_group_sync_state.py migrations/shipped_revision_ids.txt \
+  src/repositories/__init__.py migrations/versions/0187_group_sync_state.py migrations/shipped_revision_ids.txt \
   scripts/migrate_duckdb_to_pg/__init__.py tests/db_pg/test_group_sync_state_pg.py \
-  tests/db_pg/test_alembic_0184_group_sync_state.py
+  tests/db_pg/test_alembic_0187_group_sync_state.py
 git commit -m "feat: per-source group sync state table and repository"
 ```
 
