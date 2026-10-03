@@ -105,6 +105,11 @@ default turn, which names the others.
 | `deliverable`      | a turn that registers `outputs/report.docx` + `outputs/deck.pptx` in the stub's sandbox file store — for the **Files** overlay |
 | `longanswer`       | thirty headed sections, comfortably over `COLLAPSE_THRESHOLD_PX` — the #2497 shape: does the "Show more" toggle actually reach the end of a clipped answer |
 | `manysteps`        | twenty-two consecutive tool calls before the answer — the other #2497 shape: does a long run fold into one collapsed group instead of burying the answer under a wall of expanded cards |
+| `remember`         | the chat agent proposes a note with `mcp__host__remember` ("Report volumes in hectolitres.", stated) and the provider answers the engine's approval request itself, so no card appears — for the line under the answer |
+| `remember-observed`| the same call with `origin: observed` and a reason line |
+| `remember-replace` | the same call carrying `replaces`, so the line offers to update an existing note |
+
+The three `remember` scenarios cannot write a note, so the ids in the tool result come from your message: add `note=<id>`, `agent=<id>` and (for `remember-replace`) `replaces=<id>` anywhere in it, for example `remember-replace note=n1 agent=a1 replaces=n0`; absent tokens fall back to `stub-note`, `stub-agent` and `stub-old-note`.
 
 Knobs: `KAI_STUB_STEP_DELAY` (seconds between SSE records, default `0.35` so
 the interleaving is visible to a human), `KAI_STUB_APPROVAL_TIMEOUT`,
