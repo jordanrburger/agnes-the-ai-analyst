@@ -3556,7 +3556,7 @@ function _isUserNoteId(value) {
 }
 
 function _userNoteFromResult(rawResult, args) {
-  const result = _asToolResultObject(rawResult);
+  const result = _unwrapPreviewToolResult(rawResult);
   const proposed =
     result &&
     typeof result === "object" &&

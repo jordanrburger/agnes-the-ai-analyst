@@ -28,6 +28,15 @@ def _block() -> str:
     return js[start : js.index("\n// ---------- Copy transcript", start)]
 
 
+def _function_source(name: str) -> str:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    start = js.index(f"function {name}(")
+    return js[start : js.index("\n}\n", start) + 3] + "\n"
+
+
+RESULT_HELPERS = "".join(_function_source(n) for n in ("_unwrapMcpEnvelope", "_unwrapPreviewToolResult"))
+
+
 PRELUDE = r"""
 class El {
   constructor(tag) {
@@ -134,7 +143,6 @@ const fetch = (url, init) => { beacons.push({ url, init }); return Promise.resol
 const iconEl = (name, cls) => { const e = new El("svg"); e.className = cls; e.iconName = name; return e; };
 const _attrValue = (v) => String(v).replace(/["\\]/g, "\\$&");
 const _plainToolName = (tool) => { const m = /^mcp__.+?__(.+)$/.exec(tool || ""); return m ? m[1] : tool || ""; };
-const _asToolResultObject = (r) => { try { return typeof r === "string" ? JSON.parse(r) : r; } catch (_e) { return r; } };
 let placed = [];
 const _placeInTail = (bubble, node, selector) => { placed.push(selector); bubble.appendChild(node); };
 let cleared = 0; let sealed = 0;
@@ -175,9 +183,10 @@ const press = (el, label) => {
   b.click();
 };
 const NOTE = { content: "Prefers short answers", origin: "stated" };
+const enveloped = (payload) => JSON.stringify({ content: [{ type: "text", text: JSON.stringify(payload, null, 1) }] });
 const deliver = (id, args, result) => {
   _userNoteToolCall({ tool: "mcp__host__remember", tool_use_id: id, args });
-  return _userNoteToolResult({ tool: id, tool_use_id: id, result: JSON.stringify(result) });
+  return _userNoteToolResult({ tool: id, tool_use_id: id, result: enveloped(result) });
 };
 const ok = (extra = {}) => ({ ok: true, id: "n1", agent_id: "a1", status: "pending", ...extra });
 const fail = (status) => { const e = new Error("x"); e.status = status; return e; };
@@ -186,7 +195,7 @@ const out = {};
 
 
 def _run(scenario: str) -> dict:
-    script = PRELUDE + _block() + BLOCK_TAIL + "\n(async () => {\n" + scenario + "\nconsole.log(JSON.stringify(out));\n})();"
+    script = PRELUDE + RESULT_HELPERS + _block() + BLOCK_TAIL + "\n(async () => {\n" + scenario + "\nconsole.log(JSON.stringify(out));\n})();"
     proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout.strip().splitlines()[-1])
@@ -352,7 +361,7 @@ _renderTurnUserNotes();
 out.ids = lines().map((l) => l.dataset.noteId);
 out.headings = lines().map((l) => snap(l).heading);
 const sink = [];
-_collectUserNoteFromPart({ state: "output-available", args: NOTE, result: JSON.stringify(ok({ id: ".." })) }, sink);
+_collectUserNoteFromPart({ state: "output-available", args: NOTE, result: enveloped(ok({ id: ".." })) }, sink);
 out.sink = sink.length;
 """
     )
@@ -652,7 +661,7 @@ newArticle();
 out.refused = deliver("c1", NOTE, { ok: false, error: "disabled" });
 _renderTurnUserNotes();
 out.n = lines().length;
-out.unknown = _userNoteToolResult({ tool: "zz", tool_use_id: "zz", result: "{}" });
+out.unknown = _userNoteToolResult({ tool: "zz", tool_use_id: "zz", result: enveloped({}) });
 out.other = _userNoteToolCall({ tool: "mcp__other__remember", tool_use_id: "q" });
 """
     )
@@ -692,7 +701,7 @@ def _reload_scenario(body: str) -> str:
         """
 const part = (id, over = {}, res = {}) => ({
   type: "tool", tool: "mcp__host__remember", state: "output-available",
-  args: NOTE, result: JSON.stringify(ok({ id, ...res })), ...over,
+  args: NOTE, result: enveloped(ok({ id, ...res })), ...over,
 });
 const tailBubble = () => newArticle().querySelector(".msg-bubble");
 const reload = (bubble, parts) => {
@@ -792,7 +801,7 @@ def test_reload_ignores_parts_without_a_result():
             """
 const sink = [];
 _collectUserNoteFromPart(part("n1", { state: "input-available", result: undefined }), sink);
-_collectUserNoteFromPart(part("n2", { result: JSON.stringify({ ok: false }) }), sink);
+_collectUserNoteFromPart(part("n2", { result: enveloped({ ok: false }) }), sink);
 _renderReloadedUserNotes(tailBubble(), sink);
 out.n = lines().length; out.calls = calls.length;
 _renderReloadedUserNotes(null, [{ id: "n9", agentId: "a1", content: "x" }]);
@@ -855,7 +864,7 @@ out.saved = snap(lines()[0]); out.count = _userNoteCount;
     [
         ({"state": "input-available", "result": None}, 0),
         ({"state": "output-error"}, 0),
-        ({"result": '{"ok": false}'}, 0),
+        ({"result": json.dumps({"content": [{"type": "text", "text": '{"ok": false}'}]})}, 0),
         ({}, 1),
     ],
 )
@@ -1069,7 +1078,7 @@ def test_a_result_without_string_ids_draws_nothing(result):
         f"""
 newArticle();
 _userNoteToolCall({{ tool: "mcp__host__remember", tool_use_id: "c1", args: NOTE }});
-_userNoteToolResult({{ tool: "c1", tool_use_id: "c1", result: JSON.stringify({result}) }});
+_userNoteToolResult({{ tool: "c1", tool_use_id: "c1", result: enveloped({result}) }});
 _renderTurnUserNotes();
 out.n = lines().length;
 """
@@ -1104,3 +1113,73 @@ out.focus = focusLog.length;
 """
     )
     assert out["focus"] == 0
+
+
+ENGINE_PAYLOAD = {
+    "ok": True,
+    "id": "note-p1",
+    "status": "pending",
+    "replaces": None,
+    "agent_id": "d63cb69e-2b53-4b07-ae50-2e49ff80e68c",
+}
+
+
+def _engine_envelope(payload: dict) -> dict:
+    return {"content": [{"type": "text", "text": json.dumps(payload, indent=1)}]}
+
+
+def _lines_for(result: object) -> dict:
+    return _run(
+        f"""
+newArticle();
+_userNoteToolCall({{ tool: "mcp__host__remember", tool_use_id: "c1", args: NOTE }});
+_userNoteToolResult({{ tool: "c1", tool_use_id: "c1", result: {json.dumps(result)} }});
+_renderTurnUserNotes();
+out.n = lines().length;
+out.text = out.n ? snap(lines()[0]) : null;
+"""
+    )
+
+
+def test_the_engines_enveloped_string_result_draws_the_line():
+    out = _lines_for(json.dumps(_engine_envelope(ENGINE_PAYLOAD)))
+    assert out["n"] == 1
+    assert out["text"]["state"] == "proposal"
+    assert out["text"]["text"] == "Prefers short answers"
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        _engine_envelope(ENGINE_PAYLOAD),
+        json.dumps(ENGINE_PAYLOAD),
+        ENGINE_PAYLOAD,
+    ],
+    ids=["envelope-object", "bare-json-string", "plain-object"],
+)
+def test_other_result_shapes_draw_the_line(result):
+    assert _lines_for(result)["n"] == 1
+
+
+def test_an_enveloped_refusal_draws_nothing():
+    refusal = {"ok": False, "code": "memory_off_for_session"}
+    assert _lines_for(json.dumps(_engine_envelope(refusal)))["n"] == 0
+
+
+def test_a_non_json_error_string_draws_nothing_and_does_not_throw():
+    assert _lines_for("tool failed")["n"] == 0
+
+
+def test_reload_collects_a_note_from_the_enveloped_string_result():
+    out = _run(
+        _reload_scenario(
+            f"""
+const sink = [];
+_collectUserNoteFromPart({{ state: "output-available", args: NOTE, result: {json.dumps(json.dumps(_engine_envelope(ENGINE_PAYLOAD)))} }}, sink);
+out.n = sink.length;
+out.id = sink[0] && sink[0].id;
+"""
+        )
+    )
+    assert out["n"] == 1
+    assert out["id"] == "note-p1"
