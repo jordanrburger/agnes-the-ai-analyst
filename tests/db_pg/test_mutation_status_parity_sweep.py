@@ -152,6 +152,18 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "ontology_drafts_repo() is PG-only (A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/ontology_drafts_pg.py"
     ),
+    "POST /api/admin/group-sources/okta/disable": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
+    "POST /api/admin/group-sources/okta/enable": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
+    "POST /api/admin/group-sources/okta/key": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
+    "POST /api/admin/group-sources/okta/test": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
     # External SSO login config (design 2026-08-28). The two DELETEs and the
     # test-config POST are parameter-free and reach sso_config_repo() (the
     # last-login-door guard's availability probe swallows

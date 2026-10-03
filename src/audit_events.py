@@ -2307,6 +2307,24 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read the OTLP trace export status (collector host, header presence, content-export policy).",
     ),
+    "group_source.read": AuditEvent("group_source.read", "read", "An admin read a group source's settings and health."),
+    "group_source.config_update": AuditEvent(
+        "group_source.config_update", "mutation", "A group source's settings were changed."
+    ),
+    "group_source.key_rotate": AuditEvent(
+        "group_source.key_rotate", "mutation", "A group source's signing key was generated or rotated."
+    ),
+    "group_source.test": AuditEvent("group_source.test", "read", "An admin tested a group source's connection."),
+    "group_source.enable": AuditEvent("group_source.enable", "mutation", "A group source was turned on."),
+    "group_source.disable": AuditEvent(
+        "group_source.disable", "mutation", "A group source was turned off and its memberships removed."
+    ),
+    "group_source.bindings_read": AuditEvent(
+        "group_source.bindings_read", "read", "An admin listed accounts bound to a group source."
+    ),
+    "group_source.binding_unlink": AuditEvent(
+        "group_source.binding_unlink", "mutation", "An account's binding to a group source was removed."
+    ),
 }
 
 

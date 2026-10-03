@@ -1547,6 +1547,59 @@ _EXEMPT: dict[str, str] = {
         "enumerates the instance's auth posture (the 'operator "
         "security-posture diagnostics' standing exemption)"
     ),
+    "/api/admin/group-sources/okta": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta status`, deliberately never MCP-exposed: "
+        "it enumerates the instance's auth posture (the 'operator "
+        "security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/config": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta set`, deliberately never MCP-exposed: "
+        "it reconfigures which directory this instance trusts to assign group "
+        "memberships and the credential it authenticates with (the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/key": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta new-key`, deliberately never MCP-exposed: "
+        "it reconfigures which directory this instance trusts to assign group "
+        "memberships and the credential it authenticates with (the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/test": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta test`, deliberately never MCP-exposed: "
+        "it enumerates the instance's auth posture (the 'operator "
+        "security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/enable": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta enable`, deliberately never MCP-exposed: "
+        "it reconfigures which directory this instance trusts to assign group "
+        "memberships and the credential it authenticates with (the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/disable": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta disable`, deliberately never MCP-exposed: "
+        "it reconfigures which directory this instance trusts to assign group "
+        "memberships and the credential it authenticates with (the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/bindings": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta bindings`, deliberately never MCP-exposed: "
+        "it enumerates the instance's auth posture (the 'operator "
+        "security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/bindings/{user_id}": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta unlink`, deliberately never MCP-exposed: "
+        "it reconfigures which directory this instance trusts to assign group "
+        "memberships and the credential it authenticates with (the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
     "/api/admin/sso/client-secret": (
         "external SSO client secret (write-only vault write) — CLI-reachable "
         "via `agnes admin sso set-secret|clear-secret`, deliberately never "

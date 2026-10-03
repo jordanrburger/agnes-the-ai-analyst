@@ -346,6 +346,12 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/sso/test-config": "sso.test_config",
     "PUT /api/admin/sso/client-secret": "sso.client_secret_set",
     "PUT /api/admin/sso/config": "sso.config_update",
+    "DELETE /api/admin/group-sources/okta/bindings/{user_id}": "group_source.binding_unlink",
+    "POST /api/admin/group-sources/okta/disable": "group_source.disable",
+    "POST /api/admin/group-sources/okta/enable": "group_source.enable",
+    "POST /api/admin/group-sources/okta/key": "group_source.key_rotate",
+    "POST /api/admin/group-sources/okta/test": "group_source.test",
+    "PUT /api/admin/group-sources/okta/config": "group_source.config_update",
     # -- app.api.admin_usage ---------------------------------------------------
     "POST /api/admin/telemetry/ask": "usage.ask",
     "POST /api/admin/telemetry/prune": "usage.prune",
@@ -1264,6 +1270,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_sso --
     "GET /api/admin/sso/config": "sso.config_read",
     "GET /api/admin/sso/identities": "sso.identities_list",
+    "GET /api/admin/group-sources/okta": "group_source.read",
+    "GET /api/admin/group-sources/okta/bindings": "group_source.bindings_read",
     # -- app.api.admin_upgrade_freeze --
     "GET /api/admin/upgrade-freeze": "exempt:ui_support",
     # -- app.api.admin_usage --
