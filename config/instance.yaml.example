@@ -401,9 +401,8 @@ auth:
 # the embedded engine's telemetry relay) only under a recorded decision. Sizes
 # and token counts are always exported; text never is unless `mode` is set AND
 # the consent fields below are filled in — a mode without a basis is treated as
-# `off` and logged at startup. `AGNES_OTEL_CAPTURE_CONTENT` is deprecated and
-# no longer enables content on its own. The effective policy is written to the
-# audit trail once per start (`observability.content_export`).
+# `off` and logged at startup. The effective policy is written to the audit
+# trail once per start (`observability.content_export`).
 # observability:
 #   otlp:
 #     endpoint: ""          # OTLP/HTTP trace collector base URL (/v1/traces is
@@ -411,8 +410,7 @@ auth:
 #                           # /admin/server-config, read per span and per batch,
 #                           # so no restart. Its auth headers are the vault row
 #                           # `otlp/headers` (`agnes admin telemetry otlp-headers
-#                           # set`), never a key here. Wins over the deprecated
-#                           # OTEL_EXPORTER_OTLP_* env fallback.
+#                           # set`), never a key here.
 #   content_export:
 #     mode: off             # off | pseudonymized | full
 #                           # pseudonymized = every exported text goes through
@@ -2642,6 +2640,7 @@ studio:
 #     max_html_bytes: 31457280
 #     max_versions_per_day: 200
 #     max_comments_per_hour: 100
+#     form_response_max_bytes: 32768
 #     max_live_versions: 50
 #     max_concurrent_streams: 32
 #     max_exports_per_hour: 20

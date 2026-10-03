@@ -245,25 +245,7 @@ locals {
       local.dispatcher_secrets,
       local.kai_agent_secrets,
       local.per_instance_oauth_secrets,
-      local.otlp_secrets,
       local.datadog_secrets,
-    ),
-  )
-
-  # Opt-in OTLP export: the per-VM headers secret, granted only for the VMs
-  # that name one. Secrets already granted through the runtime maps,
-  # runtime_secrets, the dispatcher, the engine or the OAuth clients are
-  # subtracted — two identical (project, secret, role, member) bindings make
-  # the second apply fail with "already exists", the documented trap.
-  otlp_secrets = setsubtract(
-    toset(compact([for inst in local.all_instances : inst.otlp_headers_secret])),
-    setunion(
-      toset(keys(var.runtime_secret_env)),
-      toset(keys(var.runtime_secret_env_multiline)),
-      toset(var.runtime_secrets),
-      local.dispatcher_secrets,
-      local.kai_agent_secrets,
-      local.per_instance_oauth_secrets,
     ),
   )
 
@@ -682,16 +664,6 @@ resource "google_secret_manager_secret_iam_member" "vm_kai_agent" {
   member    = "serviceAccount:${google_service_account.vm.email}"
 }
 
-# Per-VM OTLP headers secret (opt-in trace export) — read-only, only for the
-# VMs that set otlp_headers_secret, minus anything already granted above.
-resource "google_secret_manager_secret_iam_member" "vm_otlp" {
-  for_each  = local.otlp_secrets
-  project   = var.gcp_project_id
-  secret_id = each.value
-  role      = "roles/secretmanager.secretAccessor"
-  member    = "serviceAccount:${google_service_account.vm.email}"
-}
-
 # Per-VM OAuth client secrets, expanded from var.oauth_secret_name_template.
 # Granted to the same shared VM SA (all VMs in this module call use one SA, so
 # every per-VM OAuth secret is technically readable from every VM — isolation
@@ -1054,12 +1026,7 @@ resource "google_compute_instance" "vm" {
     # rewrites .env from scratch on every boot, so a hand-set value would
     # silently drop back to 0 at the next one.
     kai_sandbox_warm_pool = each.value.kai_sandbox_warm_pool
-    # Opt-in OTLP export (per-VM) + the deployment label. Only the SECRET
-    # NAME reaches the template; the startup script fetches the value.
-    otlp_endpoint        = each.value.otlp_endpoint
-    otlp_headers_secret  = each.value.otlp_headers_secret
-    otlp_capture_content = each.value.otlp_capture_content ? "1" : "0"
-    deployment_env       = each.value.deployment_env != "" ? each.value.deployment_env : each.value.name
+    deployment_env        = each.value.deployment_env != "" ? each.value.deployment_env : each.value.name
     # Per-VM override first, module-wide pin otherwise (see the instance
     # object's kai_agent_image field).
     kai_agent_image             = each.value.kai_agent_image != "" ? each.value.kai_agent_image : var.kai_agent_image
@@ -1220,12 +1187,7 @@ resource "google_compute_instance" "vm" {
     google_secret_manager_secret_iam_member.vm_runtime,
     google_secret_manager_secret_iam_member.vm_runtime_env,
     google_secret_manager_secret_iam_member.vm_runtime_env_per_vm,
-    # Both can OWN the grant for a secret a per-VM plain map also names:
-    # per_vm_runtime_secret_env_keys subtracts them to avoid a duplicate
-    # binding, so without these the VM waits for an empty collection and the
-    # plain fetch loop can 403 into an empty value.
     google_secret_manager_secret_iam_member.vm_runtime_env_multiline,
-    google_secret_manager_secret_iam_member.vm_otlp,
     google_secret_manager_secret_iam_member.vm_oauth,
     google_secret_manager_secret_iam_member.vm_dispatcher,
     google_secret_manager_secret_iam_member.vm_kai_agent,

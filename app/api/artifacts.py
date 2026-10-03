@@ -241,6 +241,7 @@ class SettingsUpdate(BaseModel):
     instance_audience: Literal["everyone", "shared"] | None = None
     comments_open: bool | None = None
     comments_visible: bool | None = None
+    form_responses: bool | None = None
     readership_enabled: bool | None = None
     # Not a ``Literal`` (unlike ``status``/``instance_audience``): an invalid
     # value must reach the service so it comes back as the cataloged

@@ -994,6 +994,7 @@
       const options = $("pd-access-add-options");
       const commentsOpenBox = $("pd-access-comments-open");
       const commentsVisibleBox = $("pd-access-comments-visible");
+      const formResponsesBox = $("pd-access-form-responses");
       const saveBtn = $("pd-access-save");
       const errEl = $("pd-access-err");
       const dirtyEl = $("pd-access-dirty");
@@ -1010,6 +1011,7 @@
         reach: panel.dataset.reach,
         commentsOpen: commentsOpenBox ? commentsOpenBox.checked : null,
         commentsVisible: commentsVisibleBox ? commentsVisibleBox.checked : null,
+        formResponses: formResponsesBox ? formResponsesBox.checked : null,
       };
       const LEVELS = ["read", "contribute", "manage"];
       // The same words the server-rendered rows use (artifact_detail.html
@@ -1164,7 +1166,7 @@
           markDirty();
         });
       });
-      [commentsOpenBox, commentsVisibleBox].forEach(function (box) { if (box) box.addEventListener("change", markDirty); });
+      [commentsOpenBox, commentsVisibleBox, formResponsesBox].forEach(function (box) { if (box) box.addEventListener("change", markDirty); });
 
       // The refusal a reader of this page can act on, in words — the codes
       // the sharing/settings APIs answer with (`audience_exceeded` is a 409
@@ -1371,6 +1373,7 @@
           const rules = {};
           if (commentsOpenBox && commentsOpenBox.checked !== initial.commentsOpen) rules.comments_open = commentsOpenBox.checked;
           if (commentsVisibleBox && commentsVisibleBox.checked !== initial.commentsVisible) rules.comments_visible = commentsVisibleBox.checked;
+          if (formResponsesBox && formResponsesBox.checked !== initial.formResponses) rules.form_responses = formResponsesBox.checked;
           if (Object.keys(rules).length) {
             const res = await patchJSON(base, rules);
             if (!res.ok) { fail("the comment settings", await refusal(res, "Request failed")); return; }

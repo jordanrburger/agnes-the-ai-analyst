@@ -2100,20 +2100,23 @@ _WALLET_UNDELIVERED_NOTE = (
     "Payment authorization sent; the merchant did not deliver. The reconciler will settle or release it; "
     "retry with the same idempotency_key to fetch the stored result."
 )
+PAID_FETCH_GUIDANCE = (
+    "Quote first: call with quote_only true to get the merchant's price, payee and network without paying "
+    "anything; a resource that is not behind a paywall comes back unpaid either way. If the merchant "
+    "documents a free preview of the answer, use that before buying. Any call without quote_only can pay, "
+    "whatever the URL looks like. A refusal returns `error` naming the reason (no mandate, mandate or "
+    "allowance exhausted, merchant blocked, over your max amount, ...) so you can pick another path; do not "
+    "retry a refusal unchanged. Every result carries an idempotency_key: to retry or re-read a purchase, "
+    "call again with the same key and the same request, never as a new purchase."
+)
 _PAID_FETCH_DESCRIPTION = (
     "Fetch an HTTPS URL and, if the merchant asks for an x402 payment (HTTP 402), pay it in USDC from the "
     "company Agent Wallet. Spending is allowed only within the Spending Mandate your user gave this run; "
-    "there is no approval prompt, the mandate is the approval. Quote first: call with quote_only true to get "
-    "the merchant's price, payee and network without paying anything; a resource that is not behind a "
-    "paywall comes back unpaid either way. If the merchant documents a free preview of the answer, use that "
-    "before buying. Then buy with quote_only false (the default). Any call without quote_only can pay, "
-    "whatever the URL looks like. Set max_amount_usd to the most you will pay for this one request, and "
-    "state the purpose and the expected deliverable truthfully: they are checked against the mandate's task. "
-    "A refusal returns `error` naming the reason (no mandate, mandate or allowance exhausted, merchant "
-    "blocked, over your max amount, ...) so you can pick another path; do not retry a refusal unchanged. "
-    "Every result carries an idempotency_key: to retry or re-read a purchase, call again with the same key "
-    "and the same request, never as a new purchase. `delivered` false with `paid` true means the merchant "
-    "took the authorization but sent no content yet."
+    "there is no approval prompt, the mandate is the approval. "
+    + PAID_FETCH_GUIDANCE
+    + " Set max_amount_usd to the most you will pay for this one request, and state the purpose and the "
+    "expected deliverable truthfully: they are checked against the mandate's task. `delivered` false with "
+    "`paid` true means the merchant took the authorization but sent no content yet."
 )
 _WALLET_STATUS_DESCRIPTION = (
     "Show this run's Spending Mandate: its task, remaining and outstanding USD, and recent Wallet Purchases "
@@ -2170,9 +2173,11 @@ async def _wallet_request(method: str, path: str, payload: dict | None = None) -
     return resp.status_code, data if isinstance(data, dict) else {"error": "bad_response"}
 
 
-def _wallet_error(status: int | None, data: dict) -> dict:
+def wallet_error(status: int | None, data: dict) -> dict:
     detail = data.get("detail")
     error = data.get("error")
+    if not error and isinstance(detail, list):
+        error = "invalid_request"
     if not error and isinstance(detail, dict):
         error = detail.get("code")
         detail = detail.get("message")
@@ -2206,9 +2211,9 @@ def _wallet_body_for_model(raw: str | None) -> dict:
     return {"body": text, **flagged}
 
 
-def _present_purchase(status: int | None, data: dict, idempotency_key: str) -> dict:
+def present_purchase(status: int | None, data: dict, idempotency_key: str) -> dict:
     if status != 200:
-        return {**_wallet_error(status, data), "idempotency_key": idempotency_key}
+        return {**wallet_error(status, data), "idempotency_key": idempotency_key}
     if data.get("quoted"):
         return {
             "quoted": True,
@@ -2219,6 +2224,7 @@ def _present_purchase(status: int | None, data: dict, idempotency_key: str) -> d
             "network": data.get("network"),
             "asset": data.get("asset"),
             "resource": data.get("resource"),
+            "idempotency_key": idempotency_key,
         }
     delivered = bool(data.get("delivered"))
     out = {
@@ -2234,7 +2240,11 @@ def _present_purchase(status: int | None, data: dict, idempotency_key: str) -> d
         "idempotency_key": idempotency_key,
         **_wallet_body_for_model(data.get("body_base64")),
     }
-    if out["paid"] and not delivered:
+    refusal = data.get("refusal")
+    if refusal:
+        out["refusal"] = refusal
+        out["note"] = f"not re-sent: {refusal}"
+    elif out["paid"] and not delivered:
         out["note"] = _WALLET_UNDELIVERED_NOTE
     return out
 
@@ -2261,12 +2271,12 @@ async def _paid_fetch(args: dict) -> dict:
 
         payload["body_base64"] = base64.b64encode(str(body).encode("utf-8")).decode()
     status, data = await _wallet_request("POST", "/api/v1/wallet/purchases", payload)
-    return _present_purchase(status, data, idempotency_key)
+    return present_purchase(status, data, idempotency_key)
 
 
 async def _wallet_status() -> dict:
     status, data = await _wallet_request("GET", "/api/v1/wallet/status")
-    return data if status == 200 else _wallet_error(status, data)
+    return data if status == 200 else wallet_error(status, data)
 
 
 async def _wallet_discover(args: dict) -> dict:
@@ -2278,7 +2288,7 @@ async def _wallet_discover(args: dict) -> dict:
         params["max_price_usd"] = max_price
     status, data = await _wallet_request("GET", f"/api/v1/wallet/services?{urlencode(params)}")
     if status != 200:
-        return _wallet_error(status, data)
+        return wallet_error(status, data)
     return {**data, "note": _WALLET_DISCOVER_NOTE}
 
 
