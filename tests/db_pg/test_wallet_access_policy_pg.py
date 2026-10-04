@@ -314,3 +314,31 @@ def test_finance_narrow_lock_unlock_and_revoke(env):
     assert finance_revoke(access["id"], "fin", "abuse") is True
     assert finance_revoke(access["id"], "fin", "abuse") is False
     assert _denied(_reload(access), manager) == "access_revoked"
+
+
+def test_everyone_does_not_reach_non_persons(env):
+    import sqlalchemy as sa
+
+    from src.repositories import agents_repo, user_group_members_repo, users_repo
+    from src.wallet.access_policy import usable_accesses
+
+    users_repo().create_service_account("usvc", "usvc@test.com", "Svc")
+    users_repo().create(id="usys", email="usys@test.com", name="Sys")
+    with users_repo()._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE users SET kind = 'system' WHERE id = 'usys'"))
+    agents_repo().create(id="ag_svc", owner_user_id="usvc", name="Svc agent", slug="svc-agent")
+    access = _access(everyone=True)
+    callers = (
+        _caller("usvc", human=True),
+        _caller("usvc"),
+        _caller("usvc", "ag_svc"),
+        _caller("usys", human=True),
+        _caller("ub", "ag_x", funding="usvc"),
+    )
+    for caller in callers:
+        assert _denied(access, caller) == "access_not_shared_with_you"
+        assert usable_accesses(caller) == []
+    assert _basis(access, _caller("ub", human=True)).kind == "everyone"
+    grouped = _access(groups=[env["g1"]])
+    user_group_members_repo().add_member("usvc", env["g1"], source="admin")
+    assert _basis(grouped, _caller("usvc", "ag_svc")).kind == "group"

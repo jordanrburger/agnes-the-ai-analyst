@@ -10,7 +10,7 @@ from app.api.agent_delegation import require_delegating_session
 from app.api.mcp_policy import CallerAuthority, agent_call_authority
 from app.auth.dependencies import get_current_user
 from app.auth.pat_resolver import agent_id_from_request
-from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal
+from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal, DataAppViewerPrincipal
 from src.repositories import chat_session_repo, wallet_repo
 from src.wallet.funding import UnknownSession, funding_user_id_for_session
 from src.wallet.refusals import Refusal
@@ -184,7 +184,17 @@ def _carries_chat_session(request: Request, user: Any) -> bool:
     )
 
 
+def _data_app_credential(request: Request, user: Any) -> bool:
+    if isinstance(user, DataAppViewerPrincipal):
+        return True
+    payload = getattr(getattr(request, "state", None), "token_payload", None) or {}
+    scope = payload.get("scope")
+    return isinstance(scope, str) and scope.startswith("data-app")
+
+
 def resolve(request: Request, user: Any) -> WalletCaller:
+    if _data_app_credential(request, user):
+        raise CallerNotResolved("wallet_requires_agent")
     pat_agent_id = agent_id_from_request(request)
     if pat_agent_id:
         return _agent_pat(request, user, pat_agent_id)

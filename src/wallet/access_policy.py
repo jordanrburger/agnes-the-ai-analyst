@@ -49,6 +49,13 @@ def _user_active(user_id: str) -> bool:
     return bool(user) and bool(user.get("active", True))
 
 
+def _is_person(user_id: str) -> bool:
+    from src.repositories import users_repo
+    from src.service_accounts import is_person
+
+    return is_person(users_repo().get_by_id(user_id))
+
+
 def is_manager(access: dict, caller: WalletCaller) -> bool:
     if caller.agent_id is not None:
         return caller.agent_id == access["buying_agent_id"] and caller.funding_user_id == access["funding_user_id"]
@@ -135,7 +142,7 @@ def _check_state(access: dict, now: datetime) -> None:
 
 
 def _share_basis(access: dict, caller: WalletCaller) -> AuthorizationBasis:
-    if access["share_everyone"]:
+    if access["share_everyone"] and _is_person(str(caller.funding_user_id)):
         return AuthorizationBasis("everyone", frozenset())
     access_groups = frozenset(access.get("group_ids") or ())
     if access_groups:

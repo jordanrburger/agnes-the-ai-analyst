@@ -31,8 +31,11 @@ def env(tmp_path, monkeypatch, pg_engine):
     resource_grants_repo().create(everyone, "chat", "chat", assigned_by="test")
     agents_repo().create(id="ag_x", owner_user_id="uc", name="X", slug="x", connections_mode="selected")
     resource_grants_repo().create(everyone, "agent", "ag_x", assigned_by="test")
+    agents_repo().create(id="ag_y", owner_user_id="ua", name="Y", slug="y", tables_mode="selected")
+    resource_grants_repo().create(everyone, "agent", "ag_y", assigned_by="test")
 
     from app.api.wallet_caller import resolve_wallet_caller
+    from app.api.wallet_purchases import require_wallet_spender
 
     app = FastAPI()
 
@@ -48,6 +51,16 @@ def env(tmp_path, monkeypatch, pg_engine):
             "credential_kind": caller.credential_kind,
             "authority_agent": caller.authority.agent_id,
             "authority_user": caller.authority.user_id,
+        }
+
+    @app.get("/api/v1/wallet/services")
+    def spender_probe(resolved=Depends(require_wallet_spender)):
+        spender, user_id = resolved
+        return {
+            "agent_id": spender.agent_id,
+            "session_id": spender.session_id,
+            "funding_user_id": spender.funding_user_id,
+            "user_id": user_id,
         }
 
     return TestClient(app)
@@ -195,12 +208,81 @@ def test_agent_principal_user_id_is_original_caller(env):
 
 
 def test_wallet_spender_unchanged(env):
+    def spender(token):
+        return env.get("/api/v1/wallet/services", headers={"Authorization": f"Bearer {token}"})
+
+    assert spender(_pat("uc", "ag_x")).json() == {
+        "agent_id": "ag_x",
+        "session_id": None,
+        "funding_user_id": "uc",
+        "user_id": "uc",
+    }
+    session_id = _session("ub")
+    assert spender(_identity_token(session_id)).json() == {
+        "agent_id": "ag_x",
+        "session_id": session_id,
+        "funding_user_id": "ub",
+        "user_id": "ub",
+    }
+    for token in (create_access_token(user_id="ua", email="ua@test.com"), _pat("ua")):
+        r = spender(token)
+        assert r.status_code == 403
+        assert r.json()["detail"]["code"] == "wallet_requires_agent"
+
+
+def test_delegated_child_session_resolves_to_delegate_for_original_caller(env):
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    parent = chat_session_repo().create_session(user_email="ub@test.com", surface=Surface.API, agent_id="ag_x")
+    child = chat_session_repo().create_session(
+        user_email="ub@test.com",
+        surface=Surface.API,
+        agent_id="ag_y",
+        delegation_depth=parent.delegation_depth + 1,
+    )
+    body = _get(env, _identity_token(child.id)).json()
+    assert (body["user_id"], body["funding_user_id"], body["agent_id"], body["session_id"]) == (
+        "ub",
+        "ub",
+        "ag_y",
+        child.id,
+    )
+    assert body["credential_kind"] == "agent_session" and body["human"] is False
+
+
+def test_session_funding_user_must_be_the_caller(env, monkeypatch):
+    own = _session("uc")
+    relay = create_access_token(
+        user_id="uc", email="uc@test.com", extra_claims={"scope": "chat", "chat_session_id": own}
+    )
+    assert _get(env, relay).status_code == 200
+    monkeypatch.setattr("app.api.wallet_caller.funding_user_id_for_session", lambda session_id: "ua")
+    r = _get(env, relay)
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "caller_unresolved"
+
+
+def test_data_app_credentials_are_not_wallet_callers(env):
     from starlette.requests import Request
 
-    from app.api.wallet_purchases import require_wallet_spender
+    from app.api.wallet_caller import CallerNotResolved, resolve
+    from app.auth.session_principal import DataAppViewerPrincipal
 
+    owner = {"id": "ua", "email": "ua@test.com"}
+    for scope in ("data-app:report", "data-app-viewer:report"):
+        request = Request({"type": "http", "method": "GET", "path": "/", "headers": []})
+        request.state.token_payload = {"typ": "pat", "scope": scope}
+        with pytest.raises(CallerNotResolved):
+            resolve(request, owner)
+    viewer = DataAppViewerPrincipal(
+        slug="report",
+        app_id="app1",
+        owner_user_id="ua",
+        owner_email="ua@test.com",
+        viewer_user_id="ub",
+        viewer_email="ub@test.com",
+        intersection={},
+    )
     request = Request({"type": "http", "method": "GET", "path": "/", "headers": []})
-    with pytest.raises(Exception) as exc:
-        require_wallet_spender(request, {"id": "ua", "email": "ua@test.com"})
-    assert exc.value.status_code == 403
-    assert exc.value.detail["code"] == "wallet_requires_agent"
+    with pytest.raises(CallerNotResolved):
+        resolve(request, viewer)
