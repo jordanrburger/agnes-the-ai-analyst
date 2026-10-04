@@ -458,7 +458,16 @@ def test_pg_an_approval_that_waited_for_the_lock_is_stamped_after_the_wait(repo)
         )
         worker = threading.Thread(target=repo.approve, args=("new",))
         worker.start()
-        time.sleep(0.5)
+        deadline = time.monotonic() + 10
+        waiting = 0
+        while waiting == 0 and time.monotonic() < deadline:
+            with repo._engine.connect() as probe:
+                waiting = probe.execute(
+                    sa.text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+                ).scalar()
+            if waiting == 0:
+                time.sleep(0.05)
+        assert waiting == 1, "approve never queued on the agent's memory lock"
         released_at = datetime.now(UTC)
     worker.join(timeout=10)
     assert repo.get("new")["activated_at"] >= released_at
