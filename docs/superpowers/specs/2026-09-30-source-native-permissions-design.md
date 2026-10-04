@@ -3,6 +3,7 @@
 Status: draft for review · 2026-09-30
 Decisions: [`docs/superpowers/maps/source-permissions/map.md`](../maps/source-permissions/map.md) (21 resolved tickets — this spec links them, it does not restate their reasoning)
 Formal core: [`formal/source_permissions/`](../../../formal/source_permissions/README.md) (Lean: 16 theorems; TLA+: 6 configs)
+Implementation: phase 1 (BigQuery) in PR #3150, which also carries the formal core and the BigQuery sandbox matrix; the mode rework of `../plans/2026-10-02-source-permissions-per-connection-and-table-mode.md` supersedes this spec on how the enforcement mode is chosen
 Origin: TEAG-114 (a customer needs HR/audit users gated by BigQuery table- and row-level security)
 
 ## 1. Goal

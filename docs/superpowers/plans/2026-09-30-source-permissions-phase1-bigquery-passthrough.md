@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Status:** executed in PR #3150. The plan is kept as written; where it differs from the merged code (migration ids, the read-only token path, the mode switch amended by the 2026-10-02 plan), the code and `docs/source-permissions.md` are authoritative.
+
 **Goal:** When the BigQuery connection is switched to `passthrough`, every BigQuery row a person receives through Agnes is read with that person's own Google credential, so BigQuery's own IAM, row access policies, policy tags and masking decide what they get — and nothing falls back to the service identity.
 
 **Architecture:** A new package `src/source_access/` is the gateway for BigQuery reads in passthrough mode: it resolves the human behind the request, fetches (and refreshes) their delegated Google credential from a new Postgres-only store, builds a per-request `BqAccess` whose client carries that credential and whose DuckDB path is disabled, and turns every failure into a structured refusal. The existing read paths (`run_catalog_query`, `run_remote_select_to_arrow`, v2 sample/scan/estimate, per-table MCP, hybrid query, admin previews) branch into it; the shared analytics connection stops attaching BigQuery in passthrough mode so any path we missed fails closed.
