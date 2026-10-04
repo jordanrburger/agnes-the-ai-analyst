@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 
 import httpx
@@ -16,6 +17,8 @@ class _GeneratedStream(httpx.AsyncByteStream):
             yield owner.prefix
         sent = 0
         while sent < owner.total_bytes:
+            if owner.delay_s:
+                await asyncio.sleep(owner.delay_s)
             chunk = b"x" * min(owner.chunk_bytes, owner.total_bytes - sent)
             sent += len(chunk)
             owner.pulled += len(chunk)
@@ -33,7 +36,9 @@ class StreamingTransport(httpx.AsyncBaseTransport):
         chunk_bytes: int = 64 * 1024,
         content_type: str = "application/json",
         prefix: bytes = b"",
+        delay_s: float = 0.0,
     ) -> None:
+        self.delay_s = delay_s
         self.total_bytes = total_bytes
         self.chunk_bytes = chunk_bytes
         self.content_type = content_type

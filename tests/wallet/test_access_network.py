@@ -7,12 +7,12 @@ import json
 import logging
 import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import quote, quote_plus
 
 import httpx
 import pytest
-from pydantic import ValidationError
 
 from app.logging_config import _JSONFormatter, _RequestIdFilter
 from connectors.mcp import client as mcp_client
@@ -21,8 +21,10 @@ from src.wallet.access_network import (
     PinnedConnection,
     PinnedOriginTransport,
     ResponseTooLarge,
+    UpstreamFailure,
     credential_scope,
     install_log_containment,
+    is_public_address,
     pinned_get,
     pinned_http_client_factory,
     scrub,
@@ -33,6 +35,10 @@ from tests.wallet.streaming_transport import StreamingTransport
 
 TOKEN = "wsa-test-token-Q9xZ7mN2pL4vR8tK3wY6"
 REMOVED = "[credential removed]"
+
+
+def _run(coro, timeout: float = 5):
+    return asyncio.run(asyncio.wait_for(coro, timeout))
 
 
 def _conn(token: str = TOKEN, max_receive_bytes: int = 4 * 1024 * 1024) -> PinnedConnection:
@@ -71,14 +77,14 @@ def test_pinned_transport_refuses_cross_origin_and_redirect():
                 await client.get("http://mcp.apify.com/", headers={"Authorization": f"Bearer {TOKEN}"})
             assert plain.value.reason == "origin"
 
-    asyncio.run(run())
+    _run(run())
     assert fake.other_origin_requests == []
 
     async def call():
         await mcp_client.list_tools_async({}, pinned=_conn(), inner=_asgi(fake))
 
     with pytest.raises(DestinationRefused) as redirected:
-        asyncio.run(call())
+        _run(call())
     assert redirected.value.reason == "redirect"
     assert fake.other_origin_requests == []
 
@@ -89,7 +95,7 @@ def test_pinned_factory_client_never_follows_redirects():
     client = factory(headers={"Authorization": f"Bearer {TOKEN}"})
     assert client.follow_redirects is False
     assert client.headers["accept-encoding"] == "identity"
-    asyncio.run(client.aclose())
+    _run(client.aclose())
 
 
 def test_dns_rebinding_to_private_address_refused(monkeypatch):
@@ -108,14 +114,16 @@ def test_dns_rebinding_to_private_address_refused(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", resolver)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", fake_network)
 
-    status, _ = asyncio.run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=1024))
+    status, _ = _run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=1024))
     assert status == 200
     assert len(sent) == 1
     assert sent[0].url.host == "93.184.216.34"
+    assert sent[0].headers["host"] == "agi.apify.com"
+    assert sent[0].extensions["sni_hostname"] == "agi.apify.com"
 
     current["fn"] = next(answers)
     with pytest.raises(DestinationRefused) as refused:
-        asyncio.run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=1024))
+        _run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=1024))
     assert refused.value.reason == "address"
     assert len(sent) == 1
 
@@ -124,7 +132,7 @@ def test_dns_rebinding_to_private_address_refused(monkeypatch):
 
     monkeypatch.setattr(socket, "getaddrinfo", mixed)
     with pytest.raises(DestinationRefused):
-        asyncio.run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=1024))
+        _run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=1024))
     assert len(sent) == 1
 
 
@@ -150,32 +158,32 @@ def test_allowed_hosts_setting_does_not_relax_pinned_policy(monkeypatch):
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", fake_network)
     with pytest.raises(DestinationRefused) as refused:
-        asyncio.run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=1024))
+        _run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=1024))
     assert refused.value.reason == "address"
 
     async def call():
         await mcp_client.list_tools_async({"transport": "http", "url": "https://other.example/"}, pinned=_conn())
 
     with pytest.raises(DestinationRefused):
-        asyncio.run(call())
+        _run(call())
     assert sent == []
 
 
 def test_compressed_response_refused():
     fake = FakeApify(token=TOKEN, content_encoding={BALANCE_PATH: "gzip"})
     with pytest.raises(DestinationRefused) as refused:
-        asyncio.run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=1024 * 1024, inner=_asgi(fake)))
+        _run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=1024 * 1024, inner=_asgi(fake)))
     assert refused.value.reason == "encoding"
     assert fake.requests[0]["headers"]["accept-encoding"] == "identity"
 
     mcp_fake = FakeApify(token=TOKEN, content_encoding={"/": "gzip"})
     with pytest.raises(DestinationRefused):
-        asyncio.run(mcp_client.list_tools_async({}, pinned=_conn(), inner=_asgi(mcp_fake)))
+        _run(mcp_client.list_tools_async({}, pinned=_conn(), inner=_asgi(mcp_fake)))
 
 
 def test_pinned_get_reads_balance_within_limits():
     fake = FakeApify(token=TOKEN)
-    status, body = asyncio.run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=4096, inner=_asgi(fake)))
+    status, body = _run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=4096, inner=_asgi(fake)))
     assert status == 200
     assert json.loads(body)["remainingBalanceUsd"] == 1
     assert fake.requests[0]["headers"]["authorization"] == f"Bearer {TOKEN}"
@@ -188,7 +196,7 @@ def test_oversized_json_and_sse_stream_cut_at_receive_limit():
 
     json_stream = StreamingTransport(total_bytes=total, chunk_bytes=chunk, prefix=b'{"pad":"')
     with pytest.raises(ResponseTooLarge):
-        asyncio.run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=limit, inner=json_stream))
+        _run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=limit, inner=json_stream))
     assert json_stream.pulled <= limit + chunk
 
     prefix = b'event: message\ndata: {"jsonrpc":"2.0","id":0,"result":{"pad":"'
@@ -196,12 +204,12 @@ def test_oversized_json_and_sse_stream_cut_at_receive_limit():
         total_bytes=total, chunk_bytes=chunk, content_type="text/event-stream", prefix=prefix
     )
     with pytest.raises(ResponseTooLarge):
-        asyncio.run(mcp_client.list_tools_async({}, pinned=_conn(max_receive_bytes=limit), inner=sse_stream))
+        _run(mcp_client.list_tools_async({}, pinned=_conn(max_receive_bytes=limit), inner=sse_stream))
     assert sse_stream.pulled <= limit + chunk + len(prefix)
 
     mcp_json = StreamingTransport(total_bytes=total, chunk_bytes=chunk, prefix=b'{"jsonrpc":"2.0","id":0,"result":"')
     with pytest.raises(ResponseTooLarge):
-        asyncio.run(mcp_client.list_tools_async({}, pinned=_conn(max_receive_bytes=limit), inner=mcp_json))
+        _run(mcp_client.list_tools_async({}, pinned=_conn(max_receive_bytes=limit), inner=mcp_json))
     assert mcp_json.pulled <= limit + chunk
 
 
@@ -242,12 +250,12 @@ def test_scrub_removes_raw_urlencoded_json_escaped_base64_forms_and_dict_keys():
 def test_sdk_logs_are_scrubbed_inside_credential_scope(caplog):
     caplog.set_level(logging.DEBUG)
     session_fake = FakeApify(token=TOKEN, session_id=f"sess-{TOKEN}")
-    tools = asyncio.run(mcp_client.list_tools_async({}, pinned=_conn(), inner=_asgi(session_fake)))
+    tools = _run(mcp_client.list_tools_async({}, pinned=_conn(), inner=_asgi(session_fake)))
     assert tools
 
     malformed = FakeApify(token=TOKEN, init_result={"protocolVersion": 7, "leak": TOKEN})
-    with pytest.raises(ValidationError):
-        asyncio.run(mcp_client.list_tools_async({}, pinned=_conn(), inner=_asgi(malformed)))
+    with pytest.raises(UpstreamFailure):
+        _run(mcp_client.list_tools_async({}, pinned=_conn(), inner=_asgi(malformed)))
 
     sse_error = FakeApify(token=TOKEN, raw_sse={"tools/list": sse_event(f"not-json {TOKEN}")})
 
@@ -255,7 +263,7 @@ def test_sdk_logs_are_scrubbed_inside_credential_scope(caplog):
         await asyncio.wait_for(mcp_client.list_tools_async({}, pinned=_conn(), inner=_asgi(sse_error)), timeout=1)
 
     with pytest.raises(TimeoutError):
-        asyncio.run(broken())
+        _run(broken())
 
     with credential_scope([TOKEN]):
         logging.getLogger("mcp.client.streamable_http").debug("SSE message: %s", {"token": TOKEN})
@@ -304,12 +312,12 @@ def test_purchase_containment_before_token_known(caplog):
 
     try:
         with credential_scope():
-            asyncio.run(fetch())
+            _run(fetch())
         assert TOKEN not in caplog.text
         assert TOKEN not in _all_record_text(caplog.records)
 
         caplog.clear()
-        asyncio.run(fetch())
+        _run(fetch())
         assert TOKEN in caplog.text
     finally:
         server.shutdown()
@@ -374,7 +382,7 @@ def test_credential_scope_is_task_local(caplog):
     async def both():
         await asyncio.gather(inside(), outside())
 
-    asyncio.run(both())
+    _run(both())
     messages = {r.name: r.getMessage() for r in caplog.records}
     assert TOKEN not in messages["app.inside"]
     assert TOKEN in messages["app.outside"]
@@ -390,7 +398,7 @@ def test_before_call_abort_sends_no_tools_call():
         raise Revoked("revoked")
 
     with pytest.raises(Revoked):
-        asyncio.run(
+        _run(
             mcp_client.call_tool_async(
                 {}, "search-actors", {"keywords": "maps"}, pinned=_conn(), inner=_asgi(fake), before_call=revoke
             )
@@ -403,7 +411,7 @@ def test_before_call_abort_sends_no_tools_call():
     async def allow():
         calls.append("checked")
 
-    result = asyncio.run(
+    result = _run(
         mcp_client.call_tool_async(
             {},
             "get-dataset-items",
@@ -435,7 +443,7 @@ def test_pinned_session_sends_only_given_bearer(monkeypatch):
         "auth_method": "bearer",
         "auth_secret_env": "SHOULD_NOT_BE_READ",
     }
-    tools = asyncio.run(
+    tools = _run(
         mcp_client.list_tools_async(
             source, caller_user_id="u1", caller_agent_id="a1", pinned=_conn(), inner=_asgi(fake)
         )
@@ -448,3 +456,130 @@ def test_pinned_session_sends_only_given_bearer(monkeypatch):
         assert request["headers"]["accept-encoding"] == "identity"
     assert fake.requests[0]["query"] == "tools=search-actors,fetch-actor-details,call-actor,get-dataset-items"
     assert fake.other_origin_requests == []
+
+
+NON_PUBLIC_ADDRESSES = [
+    "127.0.0.1",
+    "::1",
+    "0.0.0.0",
+    "::",
+    "10.0.0.5",
+    "172.16.0.1",
+    "192.168.1.1",
+    "169.254.169.254",
+    "fe80::1",
+    "fc00::1",
+    "fd00:ec2::254",
+    "fec0::1",
+    "::ffff:10.0.0.5",
+    "::ffff:127.0.0.1",
+    "::ffff:169.254.169.254",
+    "::ffff:100.64.0.1",
+    "::10.0.0.5",
+    "224.0.0.1",
+    "ff02::1",
+    "ff0e::1",
+    "100.64.0.1",
+    "100.100.100.200",
+    "198.18.0.1",
+    "192.0.0.1",
+    "2002:a00:5::1",
+    "2001:0:4136:e378:8000:63bf:f5ff:fffa",
+    "64:ff9b::a00:5",
+]
+
+
+def _answer(ip: str):
+    family = socket.AF_INET6 if ":" in ip else socket.AF_INET
+
+    def fake(host, *args, **kwargs):
+        return [(family, socket.SOCK_STREAM, 6, "", (ip, 443))]
+
+    return fake
+
+
+@pytest.mark.parametrize("ip", NON_PUBLIC_ADDRESSES)
+def test_every_non_public_address_class_refused(monkeypatch, ip):
+    assert is_public_address(ip) is False
+    sent: list[httpx.Request] = []
+
+    async def fake_network(self, request):
+        sent.append(request)
+        return httpx.Response(200, content=b"{}")
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", fake_network)
+    monkeypatch.setattr(socket, "getaddrinfo", _answer(ip))
+    with pytest.raises(DestinationRefused) as refused:
+        _run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=1024))
+    assert refused.value.reason == "address"
+
+    with pytest.raises(DestinationRefused):
+        _run(mcp_client.list_tools_async({}, pinned=_conn()))
+    assert sent == []
+
+
+@pytest.mark.parametrize("ip", ["93.184.216.34", "2606:4700:4700::1111", "::ffff:8.8.8.8", "64:ff9b::808:808"])
+def test_public_addresses_allowed(ip):
+    assert is_public_address(ip) is True
+
+
+def test_upstream_failure_carries_no_upstream_text():
+    tail = TOKEN[-12:]
+    malformed = FakeApify(token=TOKEN, init_result={"protocolVersion": 7, "leak": TOKEN})
+    with pytest.raises(UpstreamFailure) as first:
+        _run(mcp_client.list_tools_async({}, pinned=_conn(), inner=_asgi(malformed)))
+    assert tail not in str(first.value) and tail not in repr(first.value)
+    assert first.value.__cause__ is None and first.value.__context__ is None
+
+    error_reply = sse_event({"jsonrpc": "2.0", "id": 1, "error": {"code": -32000, "message": f"bad {TOKEN}"}})
+    rpc_error = FakeApify(token=TOKEN, raw_sse={"tools/list": error_reply})
+    with pytest.raises(UpstreamFailure) as second:
+        _run(mcp_client.list_tools_async({}, pinned=_conn(), inner=_asgi(rpc_error)))
+    assert second.value.kind == "McpError"
+    assert tail not in str(second.value) and tail not in repr(second.value)
+    assert second.value.__context__ is None
+
+
+def test_pinned_get_has_an_overall_deadline():
+    drip = StreamingTransport(total_bytes=10 * 1024 * 1024, chunk_bytes=16, delay_s=0.2)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        _run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=1024 * 1024, inner=drip, deadline_s=0.5))
+    assert time.monotonic() - started < 2
+
+
+def test_pinned_deadlines_read_from_config_per_call(monkeypatch):
+    from src.wallet import access_adapters
+
+    asked: list[str] = []
+
+    def setting(key):
+        asked.append(key)
+        return 1
+
+    monkeypatch.setattr(access_adapters, "access_setting", setting)
+    slow = FakeApify(token=TOKEN, delay_s=3)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        _run(mcp_client.list_tools_async({}, pinned=_conn(), inner=_asgi(slow)))
+    assert time.monotonic() - started < 2.5
+    assert "access_call_timeout_seconds" in asked
+
+    drip = StreamingTransport(total_bytes=10 * 1024 * 1024, chunk_bytes=16, delay_s=0.2)
+    with pytest.raises(TimeoutError):
+        _run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=1024 * 1024, inner=drip))
+    assert "access_provision_timeout_seconds" in asked
+
+
+def test_nested_scope_sees_secret_added_to_outer_later(caplog):
+    caplog.set_level(logging.INFO)
+    with credential_scope() as outer, credential_scope():
+        outer.add(TOKEN)
+        logging.getLogger("app.nested").warning("inner %s", TOKEN)
+    assert TOKEN not in caplog.text
+
+
+def test_last_resort_handler_contained():
+    install_log_containment()
+    assert logging.lastResort is not None
+    assert "_ContainmentFilter" in [type(f).__name__ for f in logging.lastResort.filters]
