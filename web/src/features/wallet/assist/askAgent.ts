@@ -111,6 +111,7 @@ export function explainNoticePrompt(notice: NoticeInput): string | null {
   if (id === undefined || !oneOf(NOTICE_KIND_IDS, notice.kind)) return null
   const lines = [
     `Explain Wallet Notice ${ref(id)} of kind ${notice.kind}: what happened, why it matters and what a person should check.`,
+    `Read it with the wallet_notice tool (notice_id ${ref(id)}).`,
   ]
   if (notice.related) {
     const relatedId = validId(notice.related.id)

@@ -99,6 +99,11 @@ describe('explainNoticePrompt', () => {
     expect(prompt).toContain('cannot change any wallet control')
   })
 
+  it('tells the agent to read the notice with wallet_notice', () => {
+    const prompt = explainNoticePrompt({ id: 'n2', kind: 'wallet.scan_halted' })
+    expect(prompt).toContain('Read it with the wallet_notice tool (notice_id `n2`).')
+  })
+
   it('malicious notice kind or related id drops the link', () => {
     expect(explainNoticePrompt({ id: 'n1', kind: INJECTION })).toBeNull()
     expect(explainNoticePrompt({ id: INJECTION, kind: 'wallet.topup' })).toBeNull()
