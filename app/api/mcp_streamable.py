@@ -658,7 +658,7 @@ def _make_streamable_app() -> ASGIApp:
 
     # ── tools ─────────────────────────────────────────────────────────────
     # Shared with the SSE server (mcp_http.py) — see foundation_tools.py.
-    register_foundation_tools(mcp, base_url=_BASE, headers_fn=_headers)
+    register_foundation_tools(mcp, base_url=_BASE, headers_fn=_headers, transport="mcp_streamable")
 
     _register_dynamic_tools(mcp)
 

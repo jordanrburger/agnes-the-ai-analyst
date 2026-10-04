@@ -370,3 +370,107 @@ def test_paid_fetch_surfaces_a_replay_refusal_and_the_quote_key(monkeypatch):
     assert replay["refusal"] == "wallet_frozen" and "not re-sent: wallet_frozen" in replay["note"]
     quote = asyncio.run(runner._paid_fetch(_args(idempotency_key="k-q", quote_only=True)))
     assert quote["quoted"] is True and quote["idempotency_key"] == "k-q"
+
+
+ACCESS_NATIVE = (
+    "wallet_buy_access",
+    "wallet_access_list",
+    "wallet_access_share",
+    "wallet_access_usage",
+)
+
+
+def test_runner_registers_access_tools():
+    from src.wallet.access_adapters import ADAPTERS
+
+    pinned = [tool for adapter in ADAPTERS.values() for tool in adapter.tools]
+    mirrored = [(tool.exposed_name, tool.description, tool.input_schema, tool.mutating) for tool in pinned]
+    assert list(runner._ACCESS_ADAPTER_TOOLS) == mirrored
+    specs = {name: (description, schema) for name, description, schema, _ in runner._access_tool_specs()}
+    assert set(specs) == set(ACCESS_NATIVE) | {tool.exposed_name for tool in pinned}
+    for tool in pinned:
+        description, schema = specs[tool.exposed_name]
+        assert description == tool.description
+        assert set(schema["properties"]) == set(tool.input_schema["properties"]) | {"access_id"}
+    server = runner._wallet_mcp_server()
+    if server is not None:
+        assert server["name"] == "agnes-wallet"
+
+
+def test_native_access_classification():
+    prefix = "mcp__agnes-wallet__"
+    for name in ("wallet_access_list", "wallet_access_usage", "apify_search_actors", "apify_get_dataset_items"):
+        assert runner._mcp_tool_is_read_only(prefix + name)
+    for name in ("wallet_buy_access", "wallet_access_share", "apify_call_actor"):
+        assert not runner._mcp_tool_is_read_only(prefix + name)
+        assert runner._mandate_authorized_tool(prefix + name)
+        assert runner._tool_runs_ungated(prefix + name)
+    assert not runner._mcp_tool_is_read_only("mcp__other__apify_search_actors")
+    assert not runner._mandate_authorized_tool("mcp__agnes__apify_call_actor")
+
+
+def test_native_adapter_tool_posts_to_the_executor_route(monkeypatch):
+    seen: list[httpx.Request] = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(
+            200, json={"ok": True, "access_id": "a1", "usage_id": "u1", "result": {"text": "t"}, "truncated": False}
+        )
+
+    _transport(monkeypatch, handler)
+    out = asyncio.run(runner._access_tool("apify_call_actor", {"actor": "a/b", "input": {}, "access_id": "a1"}))
+    request = seen[0]
+    assert request.method == "POST"
+    assert request.url.path == "/agnes-api/api/v1/wallet/access/tools/apify_call_actor/call"
+    assert request.headers["x-agnes-transport"] == "native"
+    assert json.loads(request.content) == {"arguments": {"actor": "a/b", "input": {}}, "access_id": "a1"}
+    assert out["ok"] is True and out["usage_id"] == "u1"
+
+
+def test_native_access_management_tools_reach_their_routes(monkeypatch):
+    seen: list[httpx.Request] = []
+    replies = [
+        httpx.Response(201, json={"access_id": "a1"}),
+        httpx.Response(200, json={"accesses": []}),
+        httpx.Response(403, json={"error": "not_access_manager"}),
+        httpx.Response(200, json={"rows": []}),
+        httpx.Response(404, json={"error": "no_purchased_access", "usage_id": None, "truncated": False}),
+    ]
+
+    def handler(request):
+        seen.append(request)
+        return replies.pop(0)
+
+    _transport(monkeypatch, handler)
+    bought = asyncio.run(runner._buy_access({"adapter": "apify", "amount_usd": "1", "purpose": "p"}))
+    assert bought["created"] is True and len(bought["idempotency_key"]) >= 32
+    assert json.loads(seen[0].content)["sharing"] == []
+    asyncio.run(runner._access_list({"adapter": "apify"}))
+    assert seen[1].url.params["adapter"] == "apify"
+    shared = asyncio.run(runner._access_share({"access_id": "a/1", "sharing": ["everyone"]}))
+    assert shared["error"] == "not_access_manager"
+    assert seen[2].method == "PUT" and seen[2].url.raw_path.decode().endswith("/access/a%2F1/sharing")
+    asyncio.run(runner._access_usage({"access_id": "a1", "group_by": "tool"}))
+    assert seen[3].url.params["group_by"] == "tool"
+    missing = asyncio.run(runner._access_tool("apify_search_actors", {"keywords": "x"}))
+    assert missing == {"error": "no_purchased_access", "http_status": 404, "truncated": False}
+
+
+def test_native_access_tools_never_raise(monkeypatch):
+    async def boom(*args, **kwargs):
+        raise RuntimeError("unexpected")
+
+    out = asyncio.run(runner._guarded_wallet_tool("apify_call_actor", boom()))
+    assert json.loads(out["content"][0]["text"]) == {"status": "error", "error": "wallet_tool_failed"}
+
+
+def test_existing_wallet_classifications_unchanged():
+    prefix = "mcp__agnes-wallet__"
+    for name in ("paid_fetch", "wallet_status", "wallet_discover"):
+        assert runner._mandate_authorized_tool(prefix + name)
+    assert not runner._mcp_tool_is_read_only(prefix + "paid_fetch")
+    assert not runner._mcp_tool_is_read_only(prefix + "wallet_status")
+    assert not runner._mandate_authorized_tool("mcp__agnes__wallet_paid_fetch")
+    assert not runner._mandate_authorized_tool(prefix + "other")
+    assert not runner._mcp_tool_is_read_only(prefix + "other")
