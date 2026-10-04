@@ -152,3 +152,42 @@ def test_tags_fail_clean_on_duckdb(state_backend, seeded_app_both):
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     r = c.get("/api/artifacts/tags", headers=me)
     assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
+
+
+def test_facets_instance_view_is_admin_only(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c = seeded_app_both["client"]
+    admin = _auth(seeded_app_both["admin_token"])
+    refused = c.get("/api/artifacts/facets", params={"view": "instance"}, headers=_auth(_other_user(state_backend)))
+    assert refused.status_code == 403 and refused.json()["detail"]["error"] == "admin_required"
+    assert c.get("/api/artifacts/facets", params={"view": "instance"}, headers=admin).status_code == 200
+
+
+def test_facets_empty_instance(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    r = c.get("/api/artifacts/facets", headers=me)
+    assert r.status_code == 200, r.text
+    assert r.json() == {
+        "status": {"draft": 0, "final": 0, "trashed": 0},
+        "topics": [],
+        "owners": [],
+        "agents": [],
+        "made_by_my_agents": 0,
+        "my_labels": [],
+        "total": 0,
+    }
+
+
+def test_facets_and_rows_agree_end_to_end(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    _create(c, me, "Plan", keywords=["Security", "Sandbox", "csp"])
+    _create(c, me, "Other", keywords=["security"])
+    facets = c.get("/api/artifacts/facets", headers=me).json()
+    assert facets["total"] == 2 and facets["topics"][0] == {"topic": "security", "count": 2}
+    listed = c.get("/api/artifacts", params={"keyword": "Security"}, headers=me).json()
+    assert listed["total"] == 2
+    row = next(r for r in listed["data"] if r["title"] == "Plan")
+    assert row["head_topics"] == ["security", "sandbox"]
+    assert row["access_label"] == "only_owner" and row["created_by_agent_name"] is None

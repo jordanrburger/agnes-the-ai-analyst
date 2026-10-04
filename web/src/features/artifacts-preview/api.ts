@@ -1,0 +1,79 @@
+import type { ApiClient } from '../../api/client'
+import { unwrap } from '../../api/errors'
+import type {
+  ArtifactDetailData,
+  ArtifactListPage,
+  ArtifactWatchData,
+  FacetQuery,
+  Facets,
+  ListQuery,
+  PreviewFeedback,
+  PreviewState,
+} from './types'
+
+export const PREVIEW_KEY = 'artifacts-list'
+export const BANNER_DISMISSAL_KEY = 'agnes.preview_banner.artifacts-list.v1'
+export const FINAL_SECTION_LIMIT = 5
+export const DRAFT_PAGE_LIMIT = 25
+export const MAX_COMMENT = 2000
+
+export const KEYS = {
+  all: ['artifacts-preview'] as const,
+  list: (query: ListQuery) => ['artifacts-preview', 'list', query] as const,
+  facets: (query: FacetQuery) => ['artifacts-preview', 'facets', query] as const,
+  detail: (id: string) => ['artifacts-preview', 'detail', id] as const,
+  state: ['artifacts-preview', 'state'] as const,
+}
+
+function artifactPath(id: string, watchId?: string): never {
+  return { path: watchId ? { artifact_id: id, watch_id: watchId } : { artifact_id: id } } as never
+}
+
+export function artifactsPreviewApi(api: ApiClient) {
+  return {
+    list: (query: ListQuery): Promise<ArtifactListPage> =>
+      unwrap(api.GET('/api/artifacts', { params: { query } })),
+    facets: (query: FacetQuery): Promise<Facets> =>
+      unwrap(api.GET('/api/artifacts/facets', { params: { query } })),
+    detail: (id: string): Promise<ArtifactDetailData> =>
+      unwrap(api.GET('/api/artifacts/{artifact_id}', { params: artifactPath(id) })),
+    setTags: (id: string, body: { add?: string[]; remove?: string[] }) =>
+      unwrap(
+        api.PUT('/api/artifacts/{artifact_id}/tags', {
+          params: artifactPath(id),
+          body,
+        }),
+      ),
+    watch: (id: string): Promise<ArtifactWatchData> =>
+      unwrap(
+        api.POST('/api/artifacts/{artifact_id}/watches', {
+          params: artifactPath(id),
+          body: {},
+        }),
+      ),
+    unwatch: async (id: string): Promise<void> => {
+      const mine = await unwrap(
+        api.GET('/api/artifacts/{artifact_id}/watches', { params: artifactPath(id) }),
+      )
+      for (const watch of mine.data) {
+        await unwrap(
+          api.DELETE('/api/artifacts/{artifact_id}/watches/{watch_id}', {
+            params: artifactPath(id, watch.id),
+          }),
+        )
+      }
+    },
+    previewState: (): Promise<PreviewState> =>
+      unwrap(api.GET('/api/ui-previews/{key}', { params: { path: { key: PREVIEW_KEY } } })),
+    sendFeedback: (body: { vote: -1 | 1; comment?: string | null }) =>
+      unwrap(
+        api.PUT('/api/ui-previews/{key}/feedback', {
+          params: { path: { key: PREVIEW_KEY } },
+          body,
+        }),
+      ),
+  }
+}
+
+export type PreviewApi = ReturnType<typeof artifactsPreviewApi>
+export type { PreviewFeedback }

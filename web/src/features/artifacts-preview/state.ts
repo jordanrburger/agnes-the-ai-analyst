@@ -1,0 +1,88 @@
+import type { Collection, FacetQuery, ListQuery, PreviewSearch, StatusFilter } from './types'
+
+const COLLECTIONS: readonly Collection[] = ['all', 'mine', 'shared', 'watching', 'agents', 'trash']
+const STATUSES: readonly StatusFilter[] = ['all', 'final', 'draft']
+
+function text(raw: unknown): string | undefined {
+  return typeof raw === 'string' && raw.trim() !== '' ? raw : undefined
+}
+
+export function validateSearch(raw: Record<string, unknown>): PreviewSearch {
+  const out: PreviewSearch = {}
+  const view = COLLECTIONS.find((c) => c === raw.view)
+  if (view && view !== 'all') out.view = view
+  const status = STATUSES.find((s) => s === raw.status)
+  if (status && status !== 'all') out.status = status
+  for (const key of ['q', 'topic', 'owner', 'agent', 'label', 'sel'] as const) {
+    const value = text(raw[key])
+    if (value !== undefined) out[key] = value
+  }
+  return out
+}
+
+export function collectionOf(search: PreviewSearch): Collection {
+  return search.view ?? 'all'
+}
+
+export function statusOf(search: PreviewSearch): StatusFilter {
+  return search.status ?? 'all'
+}
+
+type Scope = Pick<ListQuery, 'view' | 'watching' | 'made_by_agents' | 'include_trashed'>
+
+export function collectionScope(collection: Collection): Scope {
+  switch (collection) {
+    case 'mine':
+      return { view: 'mine', include_trashed: false }
+    case 'shared':
+      return { view: 'shared', include_trashed: false }
+    case 'watching':
+      return { view: 'all', watching: true, include_trashed: false }
+    case 'agents':
+      return { view: 'mine', made_by_agents: true, include_trashed: false }
+    case 'trash':
+      return { view: 'all', include_trashed: true }
+    default:
+      return { view: 'all', include_trashed: false }
+  }
+}
+
+export function refinements(search: PreviewSearch): Partial<FacetQuery> {
+  const out: Partial<FacetQuery> = {}
+  if (search.q) out.q = search.q
+  if (search.topic) out.keyword = search.topic
+  if (search.owner) out.owner = search.owner
+  if (search.agent) out.agent = search.agent
+  if (search.label) out.tag = search.label
+  return out
+}
+
+export function filterQuery(search: PreviewSearch): FacetQuery {
+  return { ...collectionScope(collectionOf(search)), ...refinements(search) }
+}
+
+export function listQuery(
+  search: PreviewSearch,
+  status: 'final' | 'draft' | 'trashed',
+  limit: number,
+  offset: number,
+): ListQuery {
+  return {
+    ...filterQuery(search),
+    status,
+    limit,
+    offset,
+    sort: search.q ? 'relevance' : 'updated',
+  }
+}
+
+export function currentPageLink(search: PreviewSearch): string {
+  const params = new URLSearchParams()
+  if (search.q) params.set('q', search.q)
+  const collection = collectionOf(search)
+  if (collection === 'mine' || collection === 'shared') params.set('view', collection)
+  const status = statusOf(search)
+  if (status === 'final' || status === 'draft') params.set('status', status)
+  const qs = params.toString()
+  return qs ? `/artifacts?${qs}` : '/artifacts'
+}

@@ -375,6 +375,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # artifact ...` / `agnes design-system ...`, Task 9) and the MCP tools
     # themselves (Task 10) shipped in the same plan.
     "/api/artifacts": ("artifact list", "artifact_list"),
+    "/api/artifacts/facets": ("artifact facets", "artifact_facets"),
     "/api/artifacts/{artifact_id}": ("artifact show", "artifact_get"),
     "/api/artifacts/{artifact_id}/versions": ("artifact update", "artifact_update"),
     # Wave 3: edit one version's summary + keywords after publishing.
@@ -1153,6 +1154,11 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/ui-previews/{key}": "person-only UI experiment feedback",
+    "/api/ui-previews/{key}/feedback": "person-only UI experiment feedback",
+    "/api/admin/ui-previews/{key}/feedback": (
+        "person-only UI experiment feedback; admins read it with `agnes admin ui-preview feedback`, no MCP tool"
+    ),
     "/api/admin/design-systems/examples": (
         "read-only preview for the admin design-systems page; CLI and MCP callers run import-examples, "
         "which is idempotent and reports already-installed slugs under skipped"

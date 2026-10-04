@@ -143,6 +143,7 @@ class _FakeRepo:
     def __init__(self, rows: list[dict]):
         self.rows = {r["id"]: r for r in rows}
         self.list_calls: list[dict] = []
+        self.facet_calls: list[dict] = []
 
     def get(self, artifact_id: str):
         return self.rows.get(artifact_id)
@@ -153,6 +154,18 @@ class _FakeRepo:
     def list_view(self, user_id, **kw):
         self.list_calls.append({"user_id": user_id, **kw})
         return [], 0
+
+    def list_view_facets(self, user_id, **kw):
+        self.facet_calls.append({"user_id": user_id, **kw})
+        return {
+            "status": {"draft": 0, "final": 0, "trashed": 0},
+            "topics": [],
+            "owners": [],
+            "agents": [],
+            "made_by_my_agents": 0,
+            "my_labels": None if kw.get("principal_ids") is not None else [],
+            "total": 0,
+        }
 
 
 class _FakeService:
@@ -266,7 +279,7 @@ def test_a_principal_cannot_filter_by_the_humans_private_tags(api, make):
     # Round-3 review #1: a personal tag is the human's private state; a
     # restricted principal cannot use it as a filter (count/probe oracle).
     r = api.as_(make()).get("/api/artifacts", params={"tag": "secret-x"})
-    assert r.status_code == 400 and r.json()["detail"]["error"] == "tag_filter_person_only"
+    assert r.status_code == 400 and r.json()["detail"]["error"] == "person_only_filter"
     assert api.repo.list_calls == []
 
 
@@ -374,3 +387,26 @@ def test_design_system_catalogue_stays_readable(api):
     client = api.as_(_agent())
     assert client.get("/api/design-systems").status_code == 200
     assert client.get("/api/design-systems/alice-ds").status_code == 200
+
+
+@pytest.mark.parametrize("make", [_agent, _co_session, _viewer], ids=["agent", "co-session", "viewer"])
+@pytest.mark.parametrize("path", ["/api/artifacts", "/api/artifacts/facets"])
+@pytest.mark.parametrize("params", [{"tag": "x"}, {"watching": "true"}, {"made_by_agents": "true"}])
+def test_a_principal_cannot_use_person_only_filters(api, make, path, params):
+    r = api.as_(make()).get(path, params=params)
+    assert r.status_code == 400 and r.json()["detail"]["error"] == "person_only_filter"
+    assert api.repo.list_calls == [] and api.repo.facet_calls == []
+
+
+@pytest.mark.parametrize("make", [_agent, _co_session], ids=["agent", "co-session"])
+def test_facets_for_a_principal_are_narrowed_and_carry_no_labels(api, make):
+    r = api.as_(make({"artifact": frozenset({"art-x"})})).get("/api/artifacts/facets")
+    assert r.status_code == 200, r.text
+    assert r.json()["my_labels"] is None
+    (call,) = api.repo.facet_calls
+    assert call["principal_ids"] == ["art-x"]
+
+
+def test_an_agent_may_filter_by_agent(api):
+    r = api.as_(_agent()).get("/api/artifacts", params={"agent": "agent-9"})
+    assert r.status_code == 200 and api.repo.list_calls[0]["agent"] == "agent-9"

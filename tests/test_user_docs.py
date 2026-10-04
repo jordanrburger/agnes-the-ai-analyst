@@ -14,6 +14,7 @@ Two halves:
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -38,6 +39,17 @@ _POSITIONAL_RE = re.compile(
 _PUBLIC_PAGES: dict[str, str] = {
     "/privacy": "app/web/router.py::privacy_page — deliberately unauthenticated privacy statement",
 }
+
+
+def _spa_only_pages() -> set[str]:
+    """Signed-in React pages with no Jinja twin: `_user_facing_page_routes`
+    reads `app/web/router.py`, which has no handler for them."""
+    manifest = json.loads(Path("web/spa-routes.json").read_text(encoding="utf-8"))
+    return {
+        r["path"]
+        for r in manifest["routes"]
+        if r.get("spa") and r.get("legacy") is False and not r.get("admin", True) and "{" not in r["path"]
+    }
 
 
 def _auth(token: str) -> dict:
@@ -66,7 +78,7 @@ def test_the_docs_directory_ships_in_the_image():
 
 @pytest.mark.parametrize("page", documentation.all_pages(), ids=lambda p: p.slug)
 def test_in_app_links_point_at_live_pages(page):
-    live = _user_facing_page_routes() | _admin_nav_paths() | set(ALLOWED_EXTRA_PATHS) | set(_PUBLIC_PAGES)
+    live = _user_facing_page_routes() | _spa_only_pages() | _admin_nav_paths() | set(ALLOWED_EXTRA_PATHS) | set(_PUBLIC_PAGES)
     slugs = {p.slug: p for p in documentation.all_pages()}
     for target in _LINK_RE.findall(page.prose()):
         path, _, anchor = target.partition("#")
@@ -225,7 +237,7 @@ def test_links_to_a_switched_off_product_page_become_text(docs_dir, monkeypatch)
 
 
 def test_gated_paths_are_live_routes_with_known_gates():
-    live = _user_facing_page_routes()
+    live = _user_facing_page_routes() | _spa_only_pages()
     for key, gate in documentation.GATED_PATHS.items():
         assert gate in documentation.FEATURE_GATES, f"{key}: unknown gate {gate!r}"
         assert key.split("#", 1)[0] in live, f"{key} is not a live signed-in page"

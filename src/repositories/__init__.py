@@ -261,6 +261,7 @@ __all__ = [
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
     "wallet_repo",
+    "ui_preview_feedback_repo",
     # Session-analysis clustering (0146_session_topics) — Postgres-only
     "session_facet_embeddings_repo",
     "session_topics_repo",
@@ -974,6 +975,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "wallet": {
         PG: ("src.repositories.wallet_pg", "WalletPgRepository"),
     },
+    "ui_preview_feedback": {
+        PG: ("src.repositories.ui_preview_feedback_pg", "UiPreviewFeedbackPgRepository"),
+    },
     # Session-analysis clustering (0146_session_topics) — POSTGRES-ONLY under
     # the A3 ratchet, same as session_facets above. No DuckDB siblings.
     "session_facet_embeddings": {
@@ -1685,6 +1689,10 @@ def agent_credentials_repo() -> Any:
 
 def wallet_repo() -> Any:
     return _build("wallet")
+
+
+def ui_preview_feedback_repo() -> Any:
+    return _build("ui_preview_feedback")
 
 
 # Session-analysis clustering (0146_session_topics) — POSTGRES-ONLY, same as

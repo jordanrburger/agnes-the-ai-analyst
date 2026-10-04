@@ -2117,6 +2117,17 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.read": AuditEvent(
         "artifact.read", "read", "An artifact's metadata or content was read through the main API."
     ),
+    "ui_preview.feedback_submitted": AuditEvent(
+        "ui_preview.feedback_submitted",
+        "mutation",
+        "A user voted on an opt-in UI preview (thumbs up or down, optional comment); the row records the "
+        "preview key and the vote, never the comment.",
+    ),
+    "ui_preview.feedback_read": AuditEvent(
+        "ui_preview.feedback_read",
+        "read",
+        "An admin read the visits, votes and comments collected for an opt-in UI preview.",
+    ),
     "artifact.usage": AuditEvent("artifact.usage", "read", "An admin read artifacts storage/usage statistics."),
     # Wave 2 Task 5 (spec §3): readership and change webhooks.
     "artifact.reads.read": AuditEvent(

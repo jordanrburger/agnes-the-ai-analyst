@@ -50,6 +50,7 @@ from app.api.artifacts_models import (
     ArtifactDetail,
     ArtifactDiffJson,
     ArtifactEmbedCodesResponse,
+    ArtifactFacetsResponse,
     ArtifactLinksResponse,
     ArtifactListResponse,
     ArtifactOut,
@@ -76,6 +77,7 @@ from app.instance_config import artifacts_config
 from src.artifacts.errors import ArtifactError
 from src.artifacts.links import enqueue_index, snippet_html
 from src.artifacts.service import RefChange, public_webhook
+from src.artifacts.topics import row_topics
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend
 
@@ -340,12 +342,57 @@ def _normalized_tag_or_400(tag: str) -> str:
 
 def _normalized_keyword_or_400(keyword: str) -> str | None:
     from src.artifacts.summaries import normalize_keywords
+    from src.artifacts.topics import normalize_topic
 
     try:
         normalized = normalize_keywords([keyword]) or []
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return normalized[0] if normalized else None
+    return normalize_topic(normalized[0]) if normalized else None
+
+
+def _list_filters(
+    user: Any,
+    *,
+    view: str,
+    tag: str | None,
+    keyword: str | None,
+    watching: bool,
+    made_by_agents: bool,
+) -> dict:
+    """Parse and gate the filters ``GET /api/artifacts`` and ``/facets`` share.
+
+    Returns the keyword arguments both repository queries take, so a list
+    and its facets can never be built from differently-validated input."""
+    is_admin = pub_access._is_admin(user)
+    scope = pub_access.restricted_principal_scope(user)
+    if view == "instance" and not is_admin:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "admin_required", "message": "the instance-wide view is for admins"},
+        )
+    if scope is not None and (tag or watching or made_by_agents):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "person_only_filter",
+                "message": "labels, watching and made-by-my-agents are the person's own state, "
+                "not available to an agent or shared-session credential",
+            },
+        )
+    uid = human_id(user)
+    out: dict = {
+        "group_ids": pub_access._group_ids(uid),
+        "view": view,
+        "is_admin": is_admin,
+        "tag": _normalized_tag_or_400(tag) if tag else None,
+        "keyword": _normalized_keyword_or_400(keyword) if keyword else None,
+        "watching": watching,
+        "made_by_agents": made_by_agents,
+    }
+    if scope is not None:
+        out["principal_ids"], out["principal_agent_id"] = scope
+    return out
 
 
 #: Artifact fields only a manager (owner / Editor / admin) sees: who an expiry
@@ -397,6 +444,9 @@ def list_artifacts(
     tag: str | None = Query(default=None, max_length=200),
     keyword: str | None = Query(default=None, max_length=200),
     owner: str | None = Query(default=None, max_length=200),
+    agent: str | None = Query(default=None, max_length=200),
+    made_by_agents: bool = False,
+    watching: bool = False,
     has_live_data: bool | None = None,
     include_trashed: bool = True,
     sort: ListSort | None = None,
@@ -422,41 +472,24 @@ def list_artifacts(
     Each row adds ``owner_name``, ``owner_email``, ``via_group_ids``,
     ``open_comments``, ``opens_total``/``opens_unique``
     (``null`` unless readership is on and the caller may see it),
-    ``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``.
+    ``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,
+    ``head_topics`` (up to two normalized topics), ``access_label`` and
+    ``created_by_agent_name``. ``keyword`` matches the normalized topic;
+    ``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the
+    caller's own artifacts made by an agent, ``watching`` the ones the
+    caller watches. A restricted principal gets ``400 person_only_filter``
+    for ``tag``, ``watching`` and ``made_by_agents``.
     """
     uid = human_id(user)
-    is_admin = pub_access._is_admin(user)
     scope = pub_access.restricted_principal_scope(user)
-    narrowed = {} if scope is None else {"principal_ids": scope[0], "principal_agent_id": scope[1]}
     searching = bool(q and q.strip())
     sort = sort or ("relevance" if searching else "updated")
     if searching and svc.repo.has_stale_index():
         enqueue_index()
-    if view == "instance" and not is_admin:
-        raise HTTPException(
-            status_code=403,
-            detail={"error": "admin_required", "message": "the instance-wide view is for admins"},
-        )
-    if tag and scope is not None:
-        # Personal tags are the person's private state; a restricted
-        # principal never sees them (``my_tags`` is redacted), so it cannot
-        # filter by them either — a count would reveal the label. The
-        # repository also keeps them out of ``q`` for a principal.
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "error": "tag_filter_person_only",
-                "message": "filtering by personal tags is available to the person only",
-            },
-        )
+    filters = _list_filters(user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents)
     rows, total = svc.repo.list_view(
         uid,
-        group_ids=pub_access._group_ids(uid),
-        view=view,
-        is_admin=is_admin,
         q=q,
-        tag=_normalized_tag_or_400(tag) if tag else None,
-        keyword=_normalized_keyword_or_400(keyword) if keyword else None,
         status=status,
         include_trashed=include_trashed,
         has_live_data=has_live_data,
@@ -464,9 +497,11 @@ def list_artifacts(
         limit=limit,
         offset=offset,
         owner=owner,
-        **narrowed,
+        agent=agent,
+        **filters,
     )
     for row in rows:
+        row["head_topics"] = row_topics(row.get("head_keywords"))
         row["search_snippet"] = snippet_html(row.get("search_snippet"))
         # ``caller_edits`` is the PERSON's Editor-or-better on the row (the
         # repository's ``_EDITS``); a restricted principal is narrowed again
@@ -484,6 +519,45 @@ def list_artifacts(
         "offset": offset,
         "view": view,
     }
+
+
+@router.get("/facets", response_model=ArtifactFacetsResponse, response_model_exclude_unset=True)
+def list_facets(
+    view: ListView = "all",
+    status: Literal["draft", "final", "trashed"] | None = None,
+    q: str | None = Query(default=None, max_length=200),
+    tag: str | None = Query(default=None, max_length=200),
+    keyword: str | None = Query(default=None, max_length=200),
+    owner: str | None = Query(default=None, max_length=200),
+    agent: str | None = Query(default=None, max_length=200),
+    made_by_agents: bool = False,
+    watching: bool = False,
+    has_live_data: bool | None = None,
+    include_trashed: bool = True,
+    user: Any = Depends(get_current_user),
+    svc: Any = Depends(_service),
+) -> dict:
+    """Counts for the list's sidebar, over exactly the rows ``GET /api/artifacts`` would page.
+
+    Takes the same filters as the list. Every count (topics, owners, agents,
+    ``made_by_my_agents``, ``my_labels``, ``total``) honours all of them; the
+    ``status`` counts ignore ``status`` and ``include_trashed`` so every state
+    shows at once. Topics are the head version's keywords, normalized, top 20,
+    counted per distinct artifact. ``my_labels`` is the caller's private labels
+    and is ``null`` for an agent or shared-session credential.
+    """
+    uid = human_id(user)
+    filters = _list_filters(user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents)
+    return svc.repo.list_view_facets(
+        uid,
+        q=q,
+        status=status,
+        include_trashed=include_trashed,
+        has_live_data=has_live_data,
+        owner=owner,
+        agent=agent,
+        **filters,
+    )
 
 
 @router.get("/tags", response_model=ArtifactTagsResponse, response_model_exclude_unset=True)

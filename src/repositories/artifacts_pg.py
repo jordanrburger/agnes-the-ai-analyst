@@ -34,6 +34,7 @@ from sqlalchemy.engine import Connection, Engine
 from src.artifacts.grants import GrantDiff
 from src.artifacts.ids import prefixed
 from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
+from src.artifacts.topics import normalize_topic
 
 _PUB_COLS = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
@@ -216,6 +217,20 @@ def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
 #: searches. ``head_version`` is NULL on an artifact with no live version, and
 #: the LEFT JOIN then yields NULLs rather than dropping the row.
 _HEAD_VERSION_JOIN = "LEFT JOIN artifact_versions hv ON hv.artifact_id = p.id AND hv.number = p.head_version"
+
+_SEARCH_JOIN = "LEFT JOIN artifact_search_index si ON si.artifact_id = p.id AND si.version_number = p.head_version"
+
+_ACCESS_LABEL = """CASE
+  WHEN p.visibility = 'public' THEN 'public'
+  WHEN p.visibility = 'instance' AND p.instance_audience = 'everyone' THEN 'everyone'
+  WHEN NOT EXISTS (SELECT 1 FROM resource_grants lg WHERE lg.resource_type = 'artifact' AND lg.resource_id = p.id)
+   AND NOT EXISTS (SELECT 1 FROM artifact_grants lag WHERE lag.artifact_id = p.id)
+   AND NOT EXISTS (SELECT 1 FROM artifact_user_grants lug WHERE lug.artifact_id = p.id)
+  THEN 'only_owner'
+  ELSE 'selected'
+END"""
+
+_TOPIC_SQL = "lower(btrim(regexp_replace(kw.k, '\\s+', ' ', 'g')))"
 
 
 def _keywords(value: Any) -> list[str]:
@@ -402,6 +417,8 @@ class ArtifactsPgRepository:
         principal_ids: Collection[str] | None = None,
         principal_agent_id: str | None = None,
         owner: str | None = None,
+        agent: str | None = None,
+        made_by_agents: bool = False,
     ) -> tuple[list[dict[str, Any]], int]:
         """One page of the artifacts list, fully decorated, in ONE query.
 
@@ -463,6 +480,7 @@ class ArtifactsPgRepository:
             group_ids=group_ids,
             view=view,
             is_admin=is_admin,
+            q=q,
             tag=tag,
             keyword=keyword,
             status=status,
@@ -471,37 +489,19 @@ class ArtifactsPgRepository:
             watching=watching,
             principal_ids=principal_ids,
             principal_agent_id=principal_agent_id,
+            owner=owner,
+            agent=agent,
+            made_by_agents=made_by_agents,
         )
         params["limit"] = max(1, min(int(limit), 1000))
         params["offset"] = max(0, int(offset))
-        if owner:
-            where += " AND p.owner_user_id = :owner"
-            params["owner"] = owner
         search_join = ""
         rank_col = ""
         searching = bool(q and q.strip())
         if sort == "relevance" and not searching:
             sort = "updated"
-        if q and q.strip():
-            tag_match = (
-                "OR EXISTS (SELECT 1 FROM artifact_user_tags ut "
-                "WHERE ut.user_id = :uid AND ut.artifact_id = p.id AND ut.tag ILIKE :q ESCAPE '\\') "
-                if personal
-                else ""
-            )
-            where += (
-                " AND (p.title ILIKE :q ESCAPE '\\' OR u.name ILIKE :q ESCAPE '\\' "
-                f"OR u.email ILIKE :q ESCAPE '\\' {tag_match}"
-                "OR hv.summary ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
-                "jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) AS kw(k) "
-                "WHERE kw.k ILIKE :q ESCAPE '\\') "
-                "OR si.tsv @@ websearch_to_tsquery('simple', :qraw))"
-            )
-            params["q"] = f"%{_escape_like(q.strip())}%"
-            params["qraw"] = q.strip()
-            search_join = (
-                "LEFT JOIN artifact_search_index si ON si.artifact_id = p.id AND si.version_number = p.head_version"
-            )
+        if searching:
+            search_join = _SEARCH_JOIN
             rank_col = (
                 "COALESCE(ts_rank(si.tsv, websearch_to_tsquery('simple', :qraw)), 0) "
                 "+ CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN 1 ELSE 0 END AS search_rank,"
@@ -550,6 +550,8 @@ class ArtifactsPgRepository:
                    hv.summary AS head_summary,
                    hv.keywords AS head_keywords,
                    hv.summary_source AS head_summary_source,
+                   ag.name AS created_by_agent_name,
+                   {_ACCESS_LABEL} AS access_label,
                    {_I_WATCH} AS i_watch,
                    (SELECT COUNT(*) FROM artifact_webhooks wh WHERE wh.artifact_id = p.id AND wh.active) AS webhook_count,
                    {rank_col}
@@ -557,6 +559,7 @@ class ArtifactsPgRepository:
               FROM artifacts p
               LEFT JOIN users u ON u.id = p.owner_user_id
               {_HEAD_VERSION_JOIN}
+              LEFT JOIN agents ag ON ag.id = p.created_by_agent_id
               {search_join}
               LEFT JOIN LATERAL (
                 SELECT COUNT(*) AS opens_total,
@@ -606,6 +609,134 @@ class ArtifactsPgRepository:
                     ).scalar_one()
                 )
         return out, total
+
+    def list_view_facets(
+        self,
+        user_id: str,
+        *,
+        group_ids: list[str],
+        view: str = "all",
+        is_admin: bool = False,
+        q: str | None = None,
+        owner: str | None = None,
+        tag: str | None = None,
+        keyword: str | None = None,
+        status: str | None = None,
+        include_trashed: bool = True,
+        has_live_data: bool | None = None,
+        watching: bool = False,
+        agent: str | None = None,
+        made_by_agents: bool = False,
+        principal_ids: Collection[str] | None = None,
+        principal_agent_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Counts for the list's sidebar, over exactly the rows :meth:`list_view` would page.
+
+        Every count is taken under the SAME filters as :meth:`list_view`
+        (one shared builder), so a value's count equals the total paging
+        returns with that value added as a filter. The one exception is the
+        ``status`` facet, which ignores ``status`` (and ``include_trashed``)
+        so the segmented control can show every state at once.
+        ``my_labels`` counts the caller's private tags over the filtered,
+        visible ids only and is ``None`` for a restricted principal.
+        """
+        common: dict[str, Any] = {
+            "group_ids": group_ids,
+            "view": view,
+            "is_admin": is_admin,
+            "q": q,
+            "owner": owner,
+            "tag": tag,
+            "keyword": keyword,
+            "has_live_data": has_live_data,
+            "watching": watching,
+            "agent": agent,
+            "made_by_agents": made_by_agents,
+            "principal_ids": principal_ids,
+            "principal_agent_id": principal_agent_id,
+        }
+        where, params, personal = self._list_view_where(
+            user_id, status=status, include_trashed=include_trashed, **common
+        )
+        status_where, status_params, _ = self._list_view_where(user_id, status=None, include_trashed=True, **common)
+        joins = f"""
+              FROM artifacts p
+              LEFT JOIN users u ON u.id = p.owner_user_id
+              {_HEAD_VERSION_JOIN}
+              {_SEARCH_JOIN if q and q.strip() else ""}
+        """
+        with self._engine.connect() as conn:
+            status_rows = conn.execute(
+                sa.text(f"SELECT p.status AS k, COUNT(*) AS n {joins} WHERE {status_where} GROUP BY p.status"),
+                status_params,
+            ).all()
+            total = int(conn.execute(sa.text(f"SELECT COUNT(*) {joins} WHERE {where}"), params).scalar_one())
+            keyword_rows = conn.execute(
+                sa.text(
+                    f"SELECT p.id AS pid, kw.k AS k {joins} "
+                    "CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) AS kw(k) "
+                    f"WHERE {where}"
+                ),
+                params,
+            ).all()
+            owner_rows = conn.execute(
+                sa.text(
+                    "SELECT p.owner_user_id AS user_id, COALESCE(u.name, u.email, p.owner_user_id) AS name, "
+                    f"COUNT(*) AS n {joins} WHERE {where} "
+                    "GROUP BY p.owner_user_id, u.name, u.email "
+                    "ORDER BY COUNT(*) DESC, lower(COALESCE(u.name, u.email, p.owner_user_id)), p.owner_user_id"
+                ),
+                params,
+            ).all()
+            agent_rows = conn.execute(
+                sa.text(
+                    "SELECT p.created_by_agent_id AS agent_id, COALESCE(fa.name, p.created_by_agent_id) AS name, "
+                    f"COUNT(*) AS n {joins} "
+                    "LEFT JOIN agents fa ON fa.id = p.created_by_agent_id "
+                    f"WHERE {where} AND p.created_by_agent_id IS NOT NULL "
+                    "GROUP BY p.created_by_agent_id, fa.name "
+                    "ORDER BY COUNT(*) DESC, lower(COALESCE(fa.name, p.created_by_agent_id)), p.created_by_agent_id"
+                ),
+                params,
+            ).all()
+            made = int(
+                conn.execute(
+                    sa.text(
+                        f"SELECT COUNT(*) {joins} WHERE {where} "
+                        "AND p.owner_user_id = :uid AND p.created_by_agent_id IS NOT NULL"
+                    ),
+                    params,
+                ).scalar_one()
+            )
+            labels: list[dict[str, Any]] | None = None
+            if personal:
+                label_rows = conn.execute(
+                    sa.text(
+                        "SELECT ut.tag AS tag, COUNT(DISTINCT ut.artifact_id) AS n FROM artifact_user_tags ut "
+                        f"WHERE ut.user_id = :uid AND ut.artifact_id IN (SELECT p.id {joins} WHERE {where}) "
+                        "GROUP BY ut.tag ORDER BY COUNT(DISTINCT ut.artifact_id) DESC, ut.tag"
+                    ),
+                    params,
+                ).all()
+                labels = [{"tag": r.tag, "count": int(r.n)} for r in label_rows]
+        by_status = {r.k: int(r.n) for r in status_rows}
+        seen: dict[str, set[str]] = {}
+        for r in keyword_rows:
+            topic = normalize_topic(r.k)
+            if topic:
+                seen.setdefault(topic, set()).add(r.pid)
+        topics = sorted(
+            ({"topic": t, "count": len(ids)} for t, ids in seen.items()), key=lambda x: (-x["count"], x["topic"])
+        )
+        return {
+            "status": {s: by_status.get(s, 0) for s in ("draft", "final", "trashed")},
+            "topics": topics[:20],
+            "owners": [{"user_id": r.user_id, "name": r.name, "count": int(r.n)} for r in owner_rows],
+            "agents": [{"agent_id": r.agent_id, "name": r.name, "count": int(r.n)} for r in agent_rows],
+            "made_by_my_agents": made,
+            "my_labels": labels,
+            "total": total,
+        }
 
     def list_view_owners(
         self,
@@ -686,13 +817,20 @@ class ArtifactsPgRepository:
         watching: bool,
         principal_ids: Collection[str] | None,
         principal_agent_id: str | None,
+        q: str | None = None,
+        owner: str | None = None,
+        agent: str | None = None,
+        made_by_agents: bool = False,
     ) -> tuple[str, dict[str, Any], bool]:
         """The list's visibility predicate plus its structured filters.
 
         Shared by :meth:`list_view` and :meth:`list_view_owners` so the
         owner typeahead can never offer an owner the list itself would not
         show. The SQL expects ``p`` (artifacts), ``u`` (users) and ``hv``
-        (``_HEAD_VERSION_JOIN``). Returns ``(where, params, personal)`` —
+        (``_HEAD_VERSION_JOIN``), plus ``si`` (``_SEARCH_JOIN``) when ``q``
+        is given. It is the ONE place every list and facet filter is built,
+        so a facet count can never disagree with the rows paging returns.
+        ``keyword`` matches the normalized topic. Returns ``(where, params, personal)`` —
         ``personal`` is false for a restricted principal, whose person's
         private tags take no part in anything.
         """
@@ -759,8 +897,40 @@ class ArtifactsPgRepository:
         if watching:
             where += f" AND {_I_WATCH}"
         if keyword:
-            where += " AND COALESCE(hv.keywords, '[]'::jsonb) @> CAST(:keyword AS jsonb)"
-            params["keyword"] = json.dumps([keyword])
+            topic = normalize_topic(keyword)
+            if topic is None:
+                where += " AND FALSE"
+            else:
+                where += (
+                    " AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) "
+                    f"AS kw(k) WHERE {_TOPIC_SQL} = :keyword)"
+                )
+                params["keyword"] = topic
+        if owner:
+            where += " AND p.owner_user_id = :owner"
+            params["owner"] = owner
+        if agent:
+            where += " AND p.created_by_agent_id = :agent"
+            params["agent"] = agent
+        if made_by_agents:
+            where += " AND p.owner_user_id = :uid AND p.created_by_agent_id IS NOT NULL"
+        if q and q.strip():
+            tag_match = (
+                "OR EXISTS (SELECT 1 FROM artifact_user_tags ut "
+                "WHERE ut.user_id = :uid AND ut.artifact_id = p.id AND ut.tag ILIKE :q ESCAPE '\\') "
+                if personal
+                else ""
+            )
+            where += (
+                " AND (p.title ILIKE :q ESCAPE '\\' OR u.name ILIKE :q ESCAPE '\\' "
+                f"OR u.email ILIKE :q ESCAPE '\\' {tag_match}"
+                "OR hv.summary ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
+                "jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) AS kw(k) "
+                "WHERE kw.k ILIKE :q ESCAPE '\\') "
+                "OR si.tsv @@ websearch_to_tsquery('simple', :qraw))"
+            )
+            params["q"] = f"%{_escape_like(q.strip())}%"
+            params["qraw"] = q.strip()
         return where, params, personal
 
     def list_all(self, *, status: str | None = None, limit: int = 200, q: str | None = None) -> list[dict[str, Any]]:

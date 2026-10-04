@@ -926,6 +926,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_update",
     "artifact_get",
     "artifact_list",
+    "artifact_facets",
     "artifact_tag",
     "artifact_set_summary",
     "artifact_suggest_summary",
@@ -7532,6 +7533,9 @@ def register_foundation_tools(
         owner: str | None = None,
         sort: Literal["updated", "created", "opens", "title", "relevance"] | None = None,
         has_live_data: bool | None = None,
+        agent: str | None = None,
+        made_by_agents: bool = False,
+        watching: bool = False,
     ) -> dict:
         """List artifacts you can read — yours, and those shared with you.
 
@@ -7563,11 +7567,16 @@ def register_foundation_tools(
             has_live_data: ``True`` for only artifacts that carry live-data
                     queries (the list page's "Live data" filter), ``False``
                     for only those without. Omit for both.
+            agent:  Only artifacts created by exactly this agent id.
+            made_by_agents: ``True`` for only your own artifacts that one of
+                    your agents created.
+            watching: ``True`` for only artifacts you watch.
 
         Returns ``{"data": [{"id", "title", "status", "visibility",
         "head_version", "url", "owner_name", "via_group_ids", "my_tags",
         "head_summary", "head_keywords",
         "opens_total", "opens_unique", "open_comments",
+        "head_topics", "access_label", "created_by_agent_name",
         ...}, ...], "total", "limit", "offset", "view"}``. ``opens_*`` is
         ``null`` unless readership is on and you may see it (owner, manage,
         admin). Mirrors ``GET /api/artifacts`` and ``agnes artifact list``.
@@ -7591,8 +7600,62 @@ def register_foundation_tools(
             params["sort"] = sort
         if has_live_data is not None:
             params["has_live_data"] = has_live_data
+        if agent:
+            params["agent"] = agent
+        if made_by_agents:
+            params["made_by_agents"] = True
+        if watching:
+            params["watching"] = True
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/artifacts", params=params, headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="Browse Artifact Facets")
+    async def artifact_facets(
+        view: Literal["mine", "shared", "all", "instance"] = "all",
+        status: Literal["draft", "final", "trashed"] | None = None,
+        q: str | None = None,
+        tag: str | None = None,
+        keyword: str | None = None,
+        owner: str | None = None,
+        agent: str | None = None,
+        made_by_agents: bool = False,
+        watching: bool = False,
+        has_live_data: bool | None = None,
+        include_trashed: bool = True,
+    ) -> dict:
+        """Counts for browsing artifacts: topics, people, agents, your labels and statuses.
+
+        Takes the same filters as ``artifact_list`` and counts exactly the
+        rows that list would return (the ``status`` counts ignore the
+        ``status`` filter so every state shows at once).
+
+        Returns ``{"status": {"draft", "final", "trashed"}, "topics":
+        [{"topic", "count"}], "owners": [{"user_id", "name", "count"}],
+        "agents": [{"agent_id", "name", "count"}], "made_by_my_agents",
+        "my_labels": [{"tag", "count"}] | null, "total"}``. Topics are the
+        current versions' keywords, top 20. Mirrors
+        ``GET /api/artifacts/facets`` and ``agnes artifact facets``.
+        """
+        params: dict[str, Any] = {}
+        if view != "all":
+            params["view"] = view
+        if status is not None:
+            params["status"] = status
+        for key, value in (("q", q), ("tag", tag), ("keyword", keyword), ("owner", owner), ("agent", agent)):
+            if value:
+                params[key] = value
+        if made_by_agents:
+            params["made_by_agents"] = True
+        if watching:
+            params["watching"] = True
+        if has_live_data is not None:
+            params["has_live_data"] = has_live_data
+        if not include_trashed:
+            params["include_trashed"] = False
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/artifacts/facets", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 

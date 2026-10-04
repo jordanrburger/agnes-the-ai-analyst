@@ -1,0 +1,341 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient } from '../api/client'
+import type { Bootstrap } from '../bootstrap'
+import { accessCopy } from '../features/artifacts-preview/format'
+import { createAppRouter } from '../router'
+
+type Handler = (req: Request) => Response | Promise<Response>
+const handlers = new Map<string, Handler>()
+const requests: Request[] = []
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+beforeEach(() => {
+  handlers.clear()
+  requests.length = 0
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init)
+    requests.push(req.clone())
+    const handler = handlers.get(`${req.method} ${new URL(req.url).pathname}`)
+    if (!handler) return json({ detail: `unhandled ${req.method} ${req.url}` }, 500)
+    return handler(req)
+  })
+})
+afterEach(() => vi.unstubAllGlobals())
+
+function artifact(id: string, title: string, status: 'final' | 'draft', extra = {}) {
+  return {
+    id,
+    title,
+    status,
+    head_summary: `${title} summary`,
+    head_topics: [],
+    head_keywords: [],
+    owner_user_id: 'u-other',
+    owner_name: 'Grace Hopper',
+    access_label: 'selected',
+    open_comments: 0,
+    my_tags: [],
+    updated_at: '2026-10-03T10:00:00Z',
+    url: `https://artifacts.example.com/p/${id}`,
+    ...extra,
+  }
+}
+
+const FACETS = {
+  status: { draft: 2, final: 1, trashed: 0 },
+  topics: [
+    { topic: 'security', count: 2 },
+    { topic: 'pricing', count: 1 },
+  ],
+  owners: [{ user_id: 'u-other', name: 'Grace Hopper', count: 3 }],
+  agents: [{ agent_id: 'ag-1', name: 'Research agent', count: 1 }],
+  made_by_my_agents: 0,
+  my_labels: [],
+  total: 3,
+}
+
+const FINAL_ROWS = [artifact('f1', 'Quarterly review', 'final')]
+const DRAFT_ROWS = [
+  artifact('d1', 'Rough notes', 'draft'),
+  artifact('d2', 'Pricing sketch', 'draft'),
+]
+
+function listHandler(finals = FINAL_ROWS, drafts = DRAFT_ROWS): Handler {
+  return (req) => {
+    const status = new URL(req.url).searchParams.get('status')
+    const data = status === 'final' ? finals : status === 'draft' ? drafts : []
+    return json({ data, total: data.length, limit: 25, offset: 0, view: 'all' })
+  }
+}
+
+function mount(
+  overrides: Record<string, Handler> = {},
+  url = '/artifacts-preview',
+  facets: Record<string, unknown> = FACETS,
+) {
+  handlers.set('GET /api/artifacts', listHandler())
+  handlers.set('GET /api/artifacts/facets', () => json(facets))
+  handlers.set('GET /api/ui-previews/artifacts-list', () =>
+    json({ key: 'artifacts-list', enabled: true, my_feedback: null }),
+  )
+  for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  const api = createApiClient('csrf-test', 'http://localhost')
+  const bootstrap: Bootstrap = {
+    user: { id: 'u-me', email: 'ada@example.com', name: 'Ada', is_admin: false },
+    csrf_token: 'csrf-test',
+    instance: { name: 'Acme Analyst', brand: 'Agnes' },
+    route: '/artifacts-preview',
+    routes: [{ path: '/artifacts-preview', spa: true }],
+  }
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [url] }))
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+}
+
+function listRequests(status: string) {
+  return requests.filter((r) => {
+    const url = new URL(r.url)
+    return (
+      r.method === 'GET' &&
+      url.pathname === '/api/artifacts' &&
+      url.searchParams.get('status') === status
+    )
+  })
+}
+
+describe('ArtifactsPreviewPage', () => {
+  it('final section loads separately and renders before drafts', async () => {
+    mount()
+    const finalTitle = await screen.findByText('Quarterly review')
+    const draftTitle = await screen.findByText('Rough notes')
+    expect(
+      finalTitle.compareDocumentPosition(draftTitle) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(listRequests('final')[0]?.url).toContain('limit=5')
+    expect(listRequests('draft')[0]?.url).toContain('limit=25')
+    expect(new URL(listRequests('final')[0]!.url).searchParams.get('include_trashed')).toBe('false')
+    expect(screen.getByRole('heading', { name: 'Final' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Drafts' })).toBeInTheDocument()
+  })
+
+  it('records the visit once on load', async () => {
+    mount()
+    await screen.findByText('Quarterly review')
+    expect(
+      requests.filter((r) => new URL(r.url).pathname === '/api/ui-previews/artifacts-list'),
+    ).toHaveLength(1)
+  })
+
+  it('row shows at most two topic chips', async () => {
+    mount({
+      'GET /api/artifacts': listHandler([
+        artifact('f1', 'Quarterly review', 'final', {
+          head_topics: ['security', 'sandbox', 'csp'],
+        }),
+      ]),
+    })
+    const row = (await screen.findByText('Quarterly review')).closest('li')!
+    expect(
+      within(row).getByRole('button', { name: 'Filter by topic security' }),
+    ).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'Filter by topic sandbox' })).toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: 'Filter by topic csp' })).toBeNull()
+  })
+
+  it.each([
+    ['only_owner', false, 'Only owner'],
+    ['only_owner', true, 'Only me'],
+    ['selected', false, 'Selected people'],
+    ['everyone', false, 'Everyone'],
+    ['public', false, 'Public link'],
+  ] as const)('access label copy %s mine=%s', (label, mine, copy) => {
+    expect(accessCopy(label, mine)).toBe(copy)
+  })
+
+  it('shows the public link in a row', async () => {
+    mount({
+      'GET /api/artifacts': listHandler([
+        artifact('f1', 'Quarterly review', 'final', { access_label: 'public' }),
+      ]),
+    })
+    const row = (await screen.findByText('Quarterly review')).closest('li')!
+    expect(within(row).getAllByText('Public link').length).toBeGreaterThan(0)
+  })
+
+  it('topic suggestion adds a token and sets keyword', async () => {
+    mount()
+    await screen.findByText('Quarterly review')
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search artifacts' }), {
+      target: { value: 'sec' },
+    })
+    fireEvent.click(await screen.findByRole('option', { name: '#security' }))
+    expect(
+      await screen.findByRole('button', { name: 'Remove topic filter #security' }),
+    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(requests.some((r) => new URL(r.url).searchParams.get('keyword') === 'security')).toBe(
+        true,
+      ),
+    )
+  })
+
+  it('made by my agents hidden at zero', async () => {
+    mount()
+    await screen.findByText('Quarterly review')
+    expect(screen.queryByRole('button', { name: /Made by my agents/ })).toBeNull()
+  })
+
+  it('made by my agents shown when there are some', async () => {
+    mount({}, '/artifacts-preview', { ...FACETS, made_by_my_agents: 3 })
+    expect(await screen.findByRole('button', { name: /Made by my agents/ })).toBeInTheDocument()
+  })
+
+  it('hides My labels without any and lists them otherwise', async () => {
+    mount({}, '/artifacts-preview', { ...FACETS, my_labels: [{ tag: 'to-read', count: 2 }] })
+    expect(await screen.findByRole('button', { name: /to-read/ })).toBeInTheDocument()
+    expect(screen.getByText('My labels')).toBeInTheDocument()
+  })
+
+  it('inspector fetches artifact outside loaded page', async () => {
+    handlers.set('GET /api/artifacts/zz9', () =>
+      json({
+        id: 'zz9',
+        title: 'Far away report',
+        head_summary: 'Not on the first page',
+        head_version: 4,
+        head_keywords: ['pricing'],
+        owner_user_id: 'u-other',
+        visibility: 'public',
+        updated_at: '2026-10-01T10:00:00Z',
+        url: 'https://artifacts.example.com/p/zz9',
+      }),
+    )
+    mount({}, '/artifacts-preview?sel=zz9')
+    expect(await screen.findByText('Far away report')).toBeInTheDocument()
+    expect(screen.getByText('Not on the first page')).toBeInTheDocument()
+    expect(screen.getByText('v4')).toBeInTheDocument()
+    expect(screen.getByText('Public link')).toBeInTheDocument()
+  })
+
+  it('inspector uses the loaded row and edits labels', async () => {
+    let body: unknown = null
+    handlers.set('PUT /api/artifacts/f1/tags', async (req) => {
+      body = await req.json()
+      return json({ artifact_id: 'f1', tags: ['to-read'] })
+    })
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Quarterly review' }))
+    const input = await screen.findByRole('textbox', { name: 'New label' })
+    fireEvent.change(input, { target: { value: 'to-read' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add label' }))
+    await waitFor(() => expect(body).toEqual({ add: ['to-read'] }))
+    expect(requests.some((r) => new URL(r.url).pathname === '/api/artifacts/f1')).toBe(false)
+  })
+
+  it('feedback popover sends vote and comment', async () => {
+    let body: unknown = null
+    handlers.set('PUT /api/ui-previews/artifacts-list/feedback', async (req) => {
+      body = await req.json()
+      return json({ preview_key: 'artifacts-list', user_id: 'u-me', visit_days: 1, vote: 1 })
+    })
+    mount()
+    await screen.findByText('Quarterly review')
+    fireEvent.click(screen.getByRole('button', { name: 'Feedback' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Thumbs up' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), {
+      target: { value: 'Much better' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(body).toEqual({ vote: 1, comment: 'Much better' }))
+    expect(await screen.findByText('Thanks, saved.')).toBeInTheDocument()
+  })
+
+  it('prefills feedback from the saved vote', async () => {
+    mount({
+      'GET /api/ui-previews/artifacts-list': () =>
+        json({
+          key: 'artifacts-list',
+          enabled: true,
+          my_feedback: { vote: -1, comment: 'Too busy' },
+        }),
+    })
+    await screen.findByText('Quarterly review')
+    fireEvent.click(screen.getByRole('button', { name: 'Feedback' }))
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Comment' })).toHaveValue('Too busy'),
+    )
+    expect(screen.getByRole('button', { name: 'Thumbs down' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+  })
+
+  it('empty final shows view drafts', async () => {
+    mount({ 'GET /api/artifacts': listHandler([], DRAFT_ROWS) })
+    expect(await screen.findByText('No final documents yet.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'View drafts' }))
+    await waitFor(() => expect(screen.queryByText('No final documents yet.')).toBeNull())
+    expect(await screen.findByText('Rough notes')).toBeInTheDocument()
+  })
+
+  it('shows the empty-instance state with a way to publish', async () => {
+    mount({ 'GET /api/artifacts': listHandler([], []) }, '/artifacts-preview?status=draft', {
+      ...FACETS,
+      status: { draft: 0, final: 0, trashed: 0 },
+      topics: [],
+      total: 0,
+    })
+    expect(await screen.findByText('No artifacts yet. Publish your first one.')).toBeInTheDocument()
+    const links = screen.getAllByRole('link', { name: 'New artifact' })
+    expect(links).toHaveLength(2)
+    for (const link of links) expect(link).toHaveAttribute('href', '/artifacts?new=1')
+  })
+
+  it('shows nothing-found for a search with a clear action', async () => {
+    mount({ 'GET /api/artifacts': listHandler([], []) }, '/artifacts-preview?q=zzz&status=draft')
+    expect(await screen.findByText('Nothing matched “zzz” in All I can see.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Clear filters' })).toBeInTheDocument()
+  })
+
+  it('back link carries the current filters', async () => {
+    mount({}, '/artifacts-preview?q=roadmap&view=mine&status=final')
+    const link = await screen.findByRole('link', { name: 'Back to the current page' })
+    expect(link).toHaveAttribute('href', '/artifacts?q=roadmap&view=mine&status=final')
+  })
+
+  it('trash lists trashed artifacts only', async () => {
+    mount({}, '/artifacts-preview?view=trash')
+    await waitFor(() => expect(listRequests('trashed').length).toBeGreaterThan(0))
+    expect(listRequests('final')).toHaveLength(0)
+    expect(listRequests('draft')).toHaveLength(0)
+    expect(screen.queryByRole('radio', { name: /Final/ })).toBeNull()
+  })
+
+  it('renders a search snippet with highlighted words and no raw markup', async () => {
+    mount({
+      'GET /api/artifacts': listHandler([
+        artifact('f1', 'Quarterly review', 'final', {
+          search_snippet: 'a &lt;b&gt; <mark>pricing</mark> model',
+        }),
+      ]),
+    })
+    const mark = await screen.findByText('pricing')
+    expect(mark.tagName).toBe('MARK')
+    expect(screen.getByText(/a <b>/)).toBeInTheDocument()
+  })
+})

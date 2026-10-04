@@ -6516,3 +6516,28 @@ class TestSessionAnalysisSmoke:
         body = r.json()
         assert body["status"] == "skipped"
         assert body["reason"] is not None
+
+
+class TestUiPreviewsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/ui-previews/{key}",
+        "PUT /api/ui-previews/{key}/feedback",
+        "GET /api/admin/ui-previews/{key}/feedback",
+    }
+
+    def test_routes_answer_per_backend(self, seeded_app_both):
+        s = seeded_app_both
+        c = s["client"]
+        calls = (
+            c.get("/api/ui-previews/artifacts-list", headers=_analyst_headers(s)),
+            c.put("/api/ui-previews/artifacts-list/feedback", json={"vote": 1}, headers=_analyst_headers(s)),
+        )
+        summary = c.get("/api/admin/ui-previews/artifacts-list/feedback", headers=_admin_headers(s))
+        if s["backend"] != "pg":
+            for r in (*calls, summary):
+                _assert_issue_501(r)
+            return
+        for r in calls:
+            assert r.status_code == 404 and r.json()["detail"]["error"] == "preview_disabled", r.text
+        assert summary.status_code == 200, summary.text
+        assert summary.json()["visitors"] == 0

@@ -177,6 +177,7 @@ from src.models.wallet import (
     WalletPurchase,
 )
 from src.models.web_journeys import WebJourneySample
+from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
     "Merchant",
@@ -311,6 +312,7 @@ __all__ = [
     "SessionFacetEmbedding",
     "SessionProcessorState",
     "SessionSavedView",
+    "UiPreviewFeedback",
     "SessionTopic",
     "SessionTopicAssignment",
     "SessionTopicRun",
