@@ -2088,6 +2088,8 @@ The PR body states what the PR does, that nothing calls the new code yet, the me
 
 ## Part 2 — Endpoint, tokens, ownership (PR 2)
 
+Expanded into its own plan: `docs/superpowers/plans/2026-10-04-session-telemetry-ingest-part2.md`. The list below is the original outline.
+
 Expanded into steps once Part 1 has merged. Part 1 changed the writer interface: the route calls `ensure_month(received_at)` and `ensure_day(received_at)` (each its own short transaction), then, in ONE transaction, `SET LOCAL synchronous_commit = off`, inserts the raw body into `telemetry_batches`, and calls `append_in(conn, events, source="telemetry", owner=..., received_at=...)`. `append_in` applies the owner rule under the session lock and raises `SessionOwnerConflict` for a second verified owner; `AppendResult.changed` decides which sessions get a projection job. First commit of Part 2: clamp token counts in `transcript.py` with `as_count`, and reject `replace_source="file"` on a telemetry write. Tasks:
 
 1. **`telemetry` token scope.** `app/api/tokens.py::mint_pat` accepts `expires_in_days=None` only when `scope == "telemetry"`; `app/auth/pat_resolver.py::resolve_token_to_user` refuses a `telemetry` scope unless a new `allow_telemetry_scope=True` is passed, the same pattern as `allow_data_app_git_scope`. Tests: every route outside the OTLP routes refuses it (pinned route set, as `tests/test_data_app_service_scope.py` does); minting a non-expiring token with any other scope still returns `400`.
