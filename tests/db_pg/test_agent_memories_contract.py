@@ -295,3 +295,36 @@ def test_pg_approving_twice_does_not_archive_again(repo):
     first = repo.get("old")["archived_at"]
     repo.approve("new")
     assert repo.get("old")["archived_at"] == first
+
+
+def test_pg_the_last_approved_of_two_competing_replacements_is_the_one_left_active(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="first", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+    repo.create(id="second", agent_id="a1", owner_user_id="u1", content="kg", source_session_id="c2", replaces_id="old")
+
+    repo.approve("first")
+    repo.approve("second")
+
+    assert repo.get("old")["status"] == "archived"
+    assert repo.get("first")["status"] == "archived"
+    assert repo.get("second")["status"] == "active"
+    assert [m["id"] for m in repo.list_for_agent("a1", status="active")] == ["second"]
+
+
+def test_pg_a_late_replacement_retires_the_whole_chain_that_replaced_its_target(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="mid", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+    repo.create(id="top", agent_id="a1", owner_user_id="u1", content="ml", source_session_id="c2", replaces_id="mid")
+    repo.create(id="late", agent_id="a1", owner_user_id="u1", content="kg", source_session_id="c3", replaces_id="old")
+    repo.create(id="other", agent_id="a1", owner_user_id="u1", content="x", source_session_id="c4", status="active")
+
+    repo.approve("mid")
+    repo.approve("top")
+    repo.approve("late")
+
+    active = sorted(m["id"] for m in repo.list_for_agent("a1", status="active"))
+    assert active == ["late", "other"]

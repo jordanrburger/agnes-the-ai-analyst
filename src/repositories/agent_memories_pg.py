@@ -7,8 +7,8 @@ by ``tests/db_pg/test_agent_memories_contract.py``.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -26,15 +26,15 @@ class AgentMemoriesPgRepository:
         agent_id: str,
         owner_user_id: str,
         content: str,
-        source_session_id: Optional[str],
+        source_session_id: str | None,
         status: str = "pending",
-        source_turn_id: Optional[str] = None,
-        source_message_id: Optional[str] = None,
-        origin: Optional[str] = None,
-        reason: Optional[str] = None,
-        replaces_id: Optional[str] = None,
+        source_turn_id: str | None = None,
+        source_message_id: str | None = None,
+        origin: str | None = None,
+        reason: str | None = None,
+        replaces_id: str | None = None,
     ) -> None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         activated_at = now if status == "active" else None
         with self._engine.begin() as conn:
             conn.execute(
@@ -76,12 +76,12 @@ class AgentMemoriesPgRepository:
                     {"now": now, "replaced": replaces_id, "agent_id": agent_id},
                 )
 
-    def get(self, id: str) -> Optional[Dict[str, Any]]:
+    def get(self, id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(sa.text("SELECT * FROM agent_memories WHERE id = :id"), {"id": id}).mappings().first()
         return dict(row) if row else None
 
-    def list_active(self, agent_id: str) -> List[Dict[str, Any]]:
+    def list_active(self, agent_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -99,7 +99,7 @@ class AgentMemoriesPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def list_for_agent(self, agent_id: str, status: Optional[str] = None) -> List[Dict[str, Any]]:
+    def list_for_agent(self, agent_id: str, status: str | None = None) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             if status is not None:
                 rows = (
@@ -128,7 +128,7 @@ class AgentMemoriesPgRepository:
         return [dict(r) for r in rows]
 
     def approve(self, id: str) -> None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         with self._engine.begin() as conn:
             activated = (
                 conn.execute(
@@ -150,19 +150,27 @@ class AgentMemoriesPgRepository:
             conn.execute(
                 sa.text(
                     """
+                    WITH RECURSIVE lineage(id) AS (
+                        SELECT CAST(:replaced AS TEXT)
+                        UNION
+                        SELECT m.id FROM agent_memories m
+                        JOIN lineage l ON m.replaces_id = l.id
+                        WHERE m.agent_id = :agent_id
+                    )
                     UPDATE agent_memories
                     SET status = 'archived', archived_at = :now
-                    WHERE id = :replaced AND agent_id = :agent_id AND status = 'active'
+                    WHERE agent_id = :agent_id AND status = 'active' AND id <> :id
+                      AND id IN (SELECT id FROM lineage)
                     """
                 ),
-                {"now": now, "replaced": activated["replaces_id"], "agent_id": activated["agent_id"]},
+                {"now": now, "replaced": activated["replaces_id"], "agent_id": activated["agent_id"], "id": id},
             )
 
     def archive(self, id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("UPDATE agent_memories SET status = 'archived', archived_at = :archived_at WHERE id = :id"),
-                {"archived_at": datetime.now(timezone.utc), "id": id},
+                {"archived_at": datetime.now(UTC), "id": id},
             )
 
     def delete(self, id: str) -> None:
@@ -190,7 +198,7 @@ class AgentMemoriesPgRepository:
             ).first()
         return int(row[0]) if row else 0
 
-    def list_for_sessions(self, session_ids: List[str]) -> Dict[str, List[Dict[str, Any]]]:
+    def list_for_sessions(self, session_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
         """Every memory write attributed to ``session_ids`` (``source_session_id``),
         grouped by session and ordered oldest-first -- the conversation-corpus
         export's bulk read (design 2026-09-08 §3.12), one query for a whole
@@ -211,7 +219,7 @@ class AgentMemoriesPgRepository:
                 .mappings()
                 .all()
             )
-        out: Dict[str, List[Dict[str, Any]]] = {}
+        out: dict[str, list[dict[str, Any]]] = {}
         for r in rows:
             out.setdefault(r["source_session_id"], []).append(dict(r))
         return out
