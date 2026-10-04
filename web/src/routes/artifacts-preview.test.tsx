@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../api/client'
 import type { Bootstrap } from '../bootstrap'
 import { accessCopy } from '../features/artifacts-preview/format'
+import { modelFromRow } from '../features/artifacts-preview/Inspector'
 import { createAppRouter } from '../router'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -385,5 +386,42 @@ describe('ArtifactsPreviewPage', () => {
     const mark = await screen.findByText('pricing')
     expect(mark.tagName).toBe('MARK')
     expect(screen.getByText(/a <b>/)).toBeInTheDocument()
+  })
+
+  function facetRequests() {
+    return requests.filter(
+      (r) => r.method === 'GET' && new URL(r.url).pathname === '/api/artifacts/facets',
+    )
+  }
+
+  it('the All collection fetches facets once', async () => {
+    mount()
+    await screen.findByText('Quarterly review')
+    await waitFor(() => expect(facetRequests().length).toBeGreaterThan(0))
+    expect(facetRequests()).toHaveLength(1)
+  })
+
+  it('a narrower collection fetches its own scope plus the everything scope only', async () => {
+    mount({}, '/artifacts-preview?view=mine')
+    await waitFor(() => expect(facetRequests().length).toBeGreaterThan(0))
+    await screen.findByText('Quarterly review')
+    expect(facetRequests()).toHaveLength(2)
+  })
+
+  it('the trash facet requests only trashed artifacts', async () => {
+    mount({}, '/artifacts-preview?view=trash')
+    await waitFor(() => expect(facetRequests().length).toBeGreaterThan(0))
+    for (const r of facetRequests()) {
+      const params = new URL(r.url).searchParams
+      if (params.get('include_trashed') === 'true') expect(params.get('status')).toBe('trashed')
+    }
+  })
+
+  it('inspector topics come only from head_topics', () => {
+    const row = artifact('f1', 'Quarterly review', 'final', {
+      head_topics: undefined,
+      head_keywords: ['Raw Keyword'],
+    })
+    expect(modelFromRow(row, null).topics).toEqual([])
   })
 })

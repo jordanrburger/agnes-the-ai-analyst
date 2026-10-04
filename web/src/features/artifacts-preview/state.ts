@@ -29,7 +29,7 @@ export function statusOf(search: PreviewSearch): StatusFilter {
   return search.status ?? 'all'
 }
 
-type Scope = Pick<ListQuery, 'view' | 'watching' | 'made_by_agents' | 'include_trashed'>
+type Scope = Pick<ListQuery, 'view' | 'watching' | 'made_by_agents' | 'include_trashed' | 'status'>
 
 export function collectionScope(collection: Collection): Scope {
   switch (collection) {
@@ -42,7 +42,7 @@ export function collectionScope(collection: Collection): Scope {
     case 'agents':
       return { view: 'mine', made_by_agents: true, include_trashed: false }
     case 'trash':
-      return { view: 'all', include_trashed: true }
+      return { view: 'all', include_trashed: true, status: 'trashed' }
     default:
       return { view: 'all', include_trashed: false }
   }

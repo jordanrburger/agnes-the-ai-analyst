@@ -36,7 +36,7 @@ export function modelFromRow(row: ArtifactRowData, userId: string | null): Model
     version: row.head_version ?? null,
     opens: row.opens_total ?? null,
     openComments: row.open_comments ?? null,
-    topics: row.head_topics?.length ? row.head_topics : (row.head_keywords ?? []),
+    topics: row.head_topics ?? [],
     url: row.url ?? null,
     updatedAt: row.updated_at ?? null,
     mine: userId !== null && row.owner_user_id === userId,
