@@ -221,12 +221,12 @@ class SystemSecretsPgRepository:
                     existed.add(name)
         return existed
 
-    def delete(self, name: str) -> None:
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("DELETE FROM system_secrets WHERE name = :name"),
-                {"name": name},
-            )
+    def delete(self, name: str, conn: Connection | None = None) -> None:
+        if conn is not None:
+            conn.execute(sa.text("DELETE FROM system_secrets WHERE name = :name"), {"name": name})
+            return
+        with self._engine.begin() as own:
+            own.execute(sa.text("DELETE FROM system_secrets WHERE name = :name"), {"name": name})
 
     def has(self, name: str) -> bool:
         with self._engine.connect() as conn:
