@@ -1,288 +1,248 @@
-import { Button, FormGroup, Label } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
-import {
-  ConfirmAction,
-  IndexSection,
-  RowActions,
-  SidePanel,
-  type RowAction,
-} from '../../../patterns'
+import { useCallback, useState } from 'react'
+import { IndexSection, SidePanel } from '../../../patterns'
+import { exposureApi, exposureKeys } from '../api/exposure'
 import {
   merchantsKeys,
   type Merchant,
+  type MerchantControlResult,
   type MerchantStatusBody,
   type MerchantsApi,
 } from '../api/merchants'
 import { errorText } from '../format'
-import type { Toast } from '../shell/toast'
-import { matchesMerchant, merchantColumns } from './columns'
+import { ControlResultDialog } from '../shell/ControlResultDialog'
+import { MUTED } from '../shell/StatusBadge'
+import { useInvalidateWallet } from '../shell/WalletHeaderActions'
+import { useWalletApi } from '../shell/useWalletOverview'
+import { ContainmentDialog, MERCHANT_STATUS_TEXT } from '../ui'
+import { MERCHANT_COLUMNS } from './columns'
+import { LimitsForm } from './LimitsForm'
+import { MerchantMenu, type MerchantAction } from './MerchantMenu'
+import { ResetDialog } from './ResetDialog'
+import { MERCHANT_STATUSES, isFiltered, type MerchantSearch } from './search'
+import { STATUS_EXPLANATION, matchesMerchant, merchantControlState, merchantName } from './status'
 
-type Mode = 'block' | 'promote'
-
-type Reset = 'unblock' | 'demote'
-
-interface Resetting {
+interface Acting {
   merchant: Merchant
-  action: Reset
+  action: MerchantAction
 }
 
-const RESET_TEXT: Record<Reset, { label: string; effect: string }> = {
-  unblock: {
-    label: 'Unblock',
-    effect: 'Agents can pay this merchant again, within the usual wallet limits.',
-  },
-  demote: {
-    label: 'Demote',
-    effect: 'The merchant loses its own ceilings and falls back to the usual wallet limits.',
-  },
+interface Shown {
+  title: string
+  result: MerchantControlResult
 }
 
-interface Editing {
-  merchant: Merchant
-  mode: Mode
+const DONE: Record<MerchantAction, string> = {
+  limits: 'Merchant limits set',
+  block: 'Merchant blocked',
+  unblock: 'Merchant unblocked',
+  standard: 'Merchant back to standard limits',
 }
 
-const DONE: Record<MerchantStatusBody['status'], string> = {
-  blocked: 'Merchant blocked',
-  promoted: 'Merchant promoted',
-  observed: 'Merchant reset to observed',
+function bodyFor(action: MerchantAction, reason: string): MerchantStatusBody {
+  if (action === 'block') return { status: 'blocked', reason }
+  return reason ? { status: 'observed', reason } : { status: 'observed' }
 }
 
-function rowActions(
-  m: Merchant,
-  open: (mode: Mode) => void,
-  reset: (action: Reset) => void,
-  busy: boolean,
-): RowAction[] {
-  const name = m.display_name || m.origin
-  const block: RowAction = {
-    label: 'Block',
-    tone: 'danger',
-    title: `Block ${name}`,
-    onClick: () => open('block'),
-  }
-  const promote: RowAction = {
-    label: m.status === 'promoted' ? 'Edit ceilings' : 'Promote',
-    title: `Promote ${name}`,
-    onClick: () => open('promote'),
-  }
-  if (m.status === 'blocked')
-    return [
-      {
-        label: 'Unblock',
-        title: `Unblock ${name}`,
-        disabled: busy,
-        onClick: () => reset('unblock'),
-      },
-    ]
-  if (m.status === 'promoted')
-    return [
-      promote,
-      { label: 'Demote', title: `Demote ${name}`, disabled: busy, onClick: () => reset('demote') },
-      block,
-    ]
-  return [promote, block]
-}
-
-function MerchantForm({
-  editing,
-  busy,
-  error,
-  onSubmit,
-}: {
-  editing: Editing
-  busy: boolean
-  error: string | null
-  onSubmit: (body: MerchantStatusBody) => void
-}) {
-  const { merchant, mode } = editing
-  const [reason, setReason] = useState('')
-  const [daily, setDaily] = useState(merchant.daily_usd ?? '')
-  const [monthly, setMonthly] = useState(merchant.monthly_usd ?? '')
-  const ready =
-    mode === 'block' ? reason.trim() !== '' : daily.trim() !== '' && monthly.trim() !== ''
-
-  const submit = () => {
-    if (mode === 'block') onSubmit({ status: 'blocked', reason: reason.trim() })
-    else onSubmit({ status: 'promoted', daily_usd: daily.trim(), monthly_usd: monthly.trim() })
-  }
-
+function StatusLegend() {
   return (
-    <div className="tw:flex tw:flex-col tw:gap-4">
-      {mode === 'block' ? (
-        <>
-          <p>Agents can no longer pay this merchant until it is unblocked.</p>
-          <FormGroup>
-            <Label htmlFor="wallet-merchant-reason">
-              Reason <Label.Required />
-            </Label>
-            <FormGroup.Textarea
-              id="wallet-merchant-reason"
-              value={reason}
-              maxLength={500}
-              onValueChange={setReason}
-            />
-          </FormGroup>
-        </>
-      ) : (
-        <>
-          <p>A promoted merchant gets its own daily and monthly spending ceilings in USD.</p>
-          <FormGroup>
-            <Label htmlFor="wallet-merchant-daily">
-              Daily ceiling (USD) <Label.Required />
-            </Label>
-            <FormGroup.TextInput
-              id="wallet-merchant-daily"
-              inputMode="decimal"
-              autoComplete="off"
-              value={daily}
-              onValueChange={setDaily}
-            />
-          </FormGroup>
-          <FormGroup>
-            <Label htmlFor="wallet-merchant-monthly">
-              Monthly ceiling (USD) <Label.Required />
-            </Label>
-            <FormGroup.TextInput
-              id="wallet-merchant-monthly"
-              inputMode="decimal"
-              autoComplete="off"
-              value={monthly}
-              onValueChange={setMonthly}
-            />
-          </FormGroup>
-        </>
-      )}
-      {error && (
-        <p role="alert" className="tw:text-destructive">
-          {error}
-        </p>
-      )}
-      <Button
-        type="button"
-        variant={mode === 'block' ? 'danger' : 'primary'}
-        disabled={!ready || busy}
-        onClick={submit}
-      >
-        {mode === 'block' ? 'Block merchant' : 'Promote merchant'}
-      </Button>
-    </div>
+    <section aria-label="What the merchant limits mean" className="tw:flex tw:flex-col tw:gap-1">
+      <dl className="tw:m-0 tw:grid tw:gap-x-4 tw:gap-y-1 tw:text-sm tw:md:grid-cols-[max-content_1fr]">
+        {MERCHANT_STATUSES.map((status) => (
+          <div key={status} className="tw:contents">
+            <dt className="tw:font-semibold">{MERCHANT_STATUS_TEXT[status]}</dt>
+            <dd className={`${MUTED} tw:m-0`}>{STATUS_EXPLANATION[status]}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   )
 }
 
-export function MerchantsPanel({ client, toast }: { client: MerchantsApi; toast: Toast }) {
+export interface MerchantsPanelProps {
+  client: MerchantsApi
+  canControl: boolean
+  search: MerchantSearch
+  onSearch: (search: MerchantSearch) => void
+}
+
+export function MerchantsPanel({ client, canControl, search, onSearch }: MerchantsPanelProps) {
+  const api = useWalletApi()
   const queryClient = useQueryClient()
-  const [filter, setFilter] = useState('')
-  const [editing, setEditing] = useState<Editing | null>(null)
-  const [formError, setFormError] = useState<string | null>(null)
-  const [resetting, setResetting] = useState<Resetting | null>(null)
+  const invalidateWallet = useInvalidateWallet()
+  const [acting, setActing] = useState<Acting | null>(null)
+  const [shown, setShown] = useState<Shown | null>(null)
   const merchants = useQuery({ queryKey: merchantsKeys.all, queryFn: client.list })
+  const needsExposure = acting !== null && acting.action !== 'limits'
+  const exposureId = acting?.merchant.id ?? ''
+  const exposure = useQuery({
+    queryKey: exposureKeys.get('merchant', exposureId),
+    queryFn: () => exposureApi(api).get('merchant', exposureId),
+    enabled: needsExposure,
+  })
 
   const update = useMutation({
-    mutationFn: ({ id, body }: { id: string; body: MerchantStatusBody; inForm: boolean }) =>
-      client.setStatus(id, body),
-    onSuccess: (_result, { body }) => {
-      toast(DONE[body.status], 'success')
-      setEditing(null)
-      setResetting(null)
-      return queryClient.invalidateQueries({ queryKey: merchantsKeys.all })
-    },
-    onError: (e: Error, { inForm }) => {
-      if (inForm) setFormError(e.message)
-      else {
-        setResetting(null)
-        toast('Update failed: ' + e.message, 'error')
-      }
+    mutationFn: ({ merchant, body }: { merchant: Merchant; body: MerchantStatusBody }) =>
+      client.setStatus(merchant.id, body),
+    onSuccess: (result) => {
+      if (acting) setShown({ title: DONE[acting.action], result })
+      setActing(null)
+      return Promise.all([
+        invalidateWallet(),
+        queryClient.invalidateQueries({ queryKey: merchantsKeys.all }),
+      ])
     },
   })
 
-  const open = (merchant: Merchant, mode: Mode) => {
-    setFormError(null)
-    setEditing({ merchant, mode })
+  const start = (merchant: Merchant, action: MerchantAction) => {
+    update.reset()
+    setActing({ merchant, action })
   }
+  const cancel = useCallback(() => {
+    setActing(null)
+    update.reset()
+  }, [update])
+  const closeResult = useCallback(() => setShown(null), [])
+
+  const status = search.status
+  const rows = merchants.data?.filter((m) => !status || m.status === status)
+  const updateError = update.isError ? errorText(update.error) : null
+  const exposureError = exposure.isError ? errorText(exposure.error) : null
+  const setStatus = (next: MerchantSearch['status']) => onSearch({ ...search, status: next })
 
   return (
     <>
+      <StatusLegend />
+      <div
+        role="group"
+        aria-label="Show merchants with"
+        className="tw:flex tw:flex-wrap tw:items-center tw:gap-2"
+      >
+        <Button
+          type="button"
+          size="small"
+          variant={status ? 'outline' : 'primary'}
+          aria-pressed={!status}
+          onClick={() => setStatus(undefined)}
+        >
+          All
+        </Button>
+        {MERCHANT_STATUSES.map((s) => (
+          <Button
+            key={s}
+            type="button"
+            size="small"
+            variant={status === s ? 'primary' : 'outline'}
+            aria-pressed={status === s}
+            onClick={() => setStatus(s)}
+          >
+            {MERCHANT_STATUS_TEXT[s]}
+          </Button>
+        ))}
+        {isFiltered(search) && (
+          <Button type="button" size="small" variant="outline" onClick={() => onSearch({})}>
+            Clear filters
+          </Button>
+        )}
+      </div>
       <IndexSection
         title="Merchants"
         query={{
-          data: merchants.data,
+          data: rows,
           isPending: merchants.isPending,
           isError: merchants.isError,
           error: merchants.error,
         }}
         search={{
           label: 'Search merchants',
-          placeholder: 'Search merchants…',
-          value: filter,
-          onChange: setFilter,
+          placeholder: 'Search by name or address…',
+          value: search.q ?? '',
+          onChange: (q) => onSearch({ ...search, q: q === '' ? undefined : q }),
           matches: matchesMerchant,
         }}
         count={{ noun: 'merchant' }}
         body={{
-          columns: merchantColumns(merchants.data),
+          columns: MERCHANT_COLUMNS,
           rowKey: (m) => m.id,
           rowActions: (m) => (
-            <RowActions
-              actions={rowActions(
-                m,
-                (mode) => open(m, mode),
-                (action) => setResetting({ merchant: m, action }),
-                update.isPending,
-              )}
+            <MerchantMenu
+              merchant={m}
+              canControl={canControl}
+              disabled={update.isPending}
+              onAction={(action) => start(m, action)}
             />
           ),
           messages: {
             loading: 'Loading merchants…',
-            empty: 'No merchant has been paid or seen yet.',
-            nothingFound: `No merchants match "${filter}"`,
+            empty: status
+              ? `No merchant has ${MERCHANT_STATUS_TEXT[status]}.`
+              : 'No agent has paid or seen a merchant yet.',
+            nothingFound: `No merchants match “${search.q ?? ''}”`,
             failed: merchants.error
               ? 'Failed to load merchants: ' + errorText(merchants.error)
               : undefined,
           },
         }}
       />
-      <SidePanel
-        open={editing !== null}
-        onOpenChange={(isOpen) => !isOpen && setEditing(null)}
-        title={editing?.mode === 'block' ? 'Block merchant' : 'Promote merchant'}
-        subtitle={editing ? editing.merchant.display_name || editing.merchant.origin : undefined}
-      >
-        {editing && (
-          <MerchantForm
-            key={`${editing.merchant.id}:${editing.mode}`}
-            editing={editing}
-            busy={update.isPending}
-            error={formError}
-            onSubmit={(body) => {
-              setFormError(null)
-              update.mutate({ id: editing.merchant.id, body, inForm: true })
-            }}
-          />
-        )}
-      </SidePanel>
-      <ConfirmAction
-        open={resetting !== null}
-        title={
-          resetting
-            ? `${RESET_TEXT[resetting.action].label} ${resetting.merchant.display_name || resetting.merchant.origin}?`
-            : ''
-        }
-        body={resetting ? RESET_TEXT[resetting.action].effect : undefined}
-        confirmLabel={resetting ? RESET_TEXT[resetting.action].label : ''}
-        busy={update.isPending}
-        tone="primary"
-        onCancel={() => setResetting(null)}
-        onConfirm={() =>
-          resetting &&
-          update.mutate({
-            id: resetting.merchant.id,
-            body: { status: 'observed' },
-            inForm: false,
-          })
-        }
-      />
+      {canControl && (
+        <SidePanel
+          open={acting?.action === 'limits'}
+          onOpenChange={(isOpen) => !isOpen && cancel()}
+          title="Set merchant limits"
+          subtitle={acting ? merchantName(acting.merchant) : undefined}
+        >
+          {acting?.action === 'limits' && (
+            <LimitsForm
+              key={acting.merchant.id}
+              merchant={acting.merchant}
+              busy={update.isPending}
+              error={updateError}
+              onSubmit={(body) => update.mutate({ merchant: acting.merchant, body })}
+            />
+          )}
+        </SidePanel>
+      )}
+      {acting?.action === 'block' && (
+        <ContainmentDialog
+          open
+          control="block_merchant"
+          scopeLabel={merchantName(acting.merchant)}
+          exposure={exposure.data}
+          exposureError={exposureError}
+          reasonRequired
+          busy={update.isPending}
+          error={updateError}
+          onCancel={cancel}
+          onConfirm={(reason) =>
+            update.mutate({ merchant: acting.merchant, body: bodyFor('block', reason) })
+          }
+        />
+      )}
+      {(acting?.action === 'unblock' || acting?.action === 'standard') && (
+        <ResetDialog
+          kind={acting.action}
+          name={merchantName(acting.merchant)}
+          exposure={exposure.data}
+          exposureError={exposureError}
+          busy={update.isPending}
+          error={updateError}
+          onCancel={cancel}
+          onConfirm={(reason) =>
+            update.mutate({ merchant: acting.merchant, body: bodyFor(acting.action, reason) })
+          }
+        />
+      )}
+      {shown && (
+        <ControlResultDialog
+          title={shown.title}
+          before={merchantControlState(shown.result.before)}
+          after={merchantControlState(shown.result.after)}
+          exposure={shown.result.exposure}
+          afterIsCurrent={shown.result.after_is_current}
+          onClose={closeResult}
+        />
+      )}
     </>
   )
 }
