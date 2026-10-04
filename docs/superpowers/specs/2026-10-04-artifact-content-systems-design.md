@@ -238,6 +238,15 @@ The web New artifact dialog only *records* the choice on an uploaded document an
   - `checklist`, the items echoed back fenced for the author to confirm.
 - **Result:** `{content_system, digest, checker_version, draft_sha256, status: checked | partial, findings}`. The wording is "Markdown source checked", never "artifact passed". The check is not bound to the published HTML: `html` and `markdown_source` are accepted independently, and the result says so.
 - **Privacy:** the checker stores nothing and logs nothing about the draft. The generic MCP audit (argument hashes) and chat message parts still record tool arguments, as for every tool, and the docs say so.
+- **Rules settled before implementation (checker version 1):**
+  - **Boundaries.** A section starts at its marker, or for a title-matched section at its heading, and ends at the next section start of either kind.
+  - **Heading-only sections.** A section whose only content is its heading is `empty_section`.
+  - **Variant sections.** These go where the payload lists them in `sections`; a variant only enables them.
+  - **Unresolved presence conditions.** `when-earlier-version` without `has_earlier_version` is reported as `info: presence_unknown`, never as missing. `when-real-ask` is the author's call and is never reported missing.
+  - **Status.** `partial` when any section was matched by title, a title was ambiguous, or a presence condition is unknown; otherwise `checked`.
+  - **Line numbers.** Original source line numbers are kept through normalisation (from the MarkdownIt token map), front matter included.
+  - **Code and HTML.** Inline code text is excluded from word counts and phrase matching, and raw HTML blocks other than markers are ignored. Text between inline HTML tags is prose and counts.
+  - **Ambiguity.** A section whose title matches two unclaimed headings is `ambiguous_title` and is not also reported missing.
 
 ## 10. Surfaces
 
