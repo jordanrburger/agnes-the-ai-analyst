@@ -4,7 +4,7 @@ import pytest
 
 from connectors.llm.exceptions import LLMError
 from src.session_analysis.extract import FacetExtractionError, extract_facets
-from src.session_analysis.record import PROMPT_VERSION, ConversationRecord, Message
+from src.session_analysis.record import PROMPT_VERSION, SIGNALS_PROMPT_VERSION, ConversationRecord, Message
 from src.session_analysis.signals import KnowledgeSignalRef
 
 _GOOD = {
@@ -212,22 +212,33 @@ def test_to_row_keys_are_stable():
 def test_knowledge_signals_are_parsed_into_facets_and_the_row():
     payload = dict(_GOOD)
     payload["knowledge_signals"] = [{"kind": "user_taught", "subject": "order count source", "turn_ids": [0]}]
-    facets = extract_facets(_record(), FakeExtractor(payload), model="m1")
+    facets = extract_facets(_record(), FakeExtractor(payload), model="m1", knowledge_signals=True)
     assert facets.knowledge_signals == (KnowledgeSignalRef("user_taught", "order count source", (0,)),)
     assert facets.to_row()["knowledge_signals"] == [
         {"kind": "user_taught", "subject": "order count source", "turn_ids": [0]}
     ]
 
 
-def test_a_reply_without_knowledge_signals_stores_an_empty_list():
-    facets = extract_facets(_record(), FakeExtractor(), model="m1")
+def test_without_signals_a_stray_knowledge_signals_reply_is_ignored():
+    payload = dict(_GOOD)
+    payload["knowledge_signals"] = [{"kind": "user_taught", "subject": "order count source", "turn_ids": [0]}]
+    facets = extract_facets(_record(), FakeExtractor(payload), model="m1")
     assert facets.knowledge_signals == ()
     assert facets.to_row()["knowledge_signals"] == []
 
 
-def test_rows_carry_the_current_prompt_version():
-    assert PROMPT_VERSION == 2
-    assert extract_facets(_record(), FakeExtractor(), model="m1").to_row()["prompt_version"] == 2
+def test_a_reply_without_knowledge_signals_stores_an_empty_list():
+    facets = extract_facets(_record(), FakeExtractor(), model="m1", knowledge_signals=True)
+    assert facets.knowledge_signals == ()
+    assert facets.to_row()["knowledge_signals"] == []
+
+
+def test_rows_carry_the_prompt_version_of_the_prompt_that_ran():
+    assert PROMPT_VERSION == 1
+    assert SIGNALS_PROMPT_VERSION == 2
+    assert extract_facets(_record(), FakeExtractor(), model="m1").to_row()["prompt_version"] == 1
+    signals = extract_facets(_record(), FakeExtractor(), model="m1", knowledge_signals=True)
+    assert signals.to_row()["prompt_version"] == 2
 
 
 def test_extractor_model_reads_the_resolved_model():

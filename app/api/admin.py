@@ -3194,9 +3194,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "teach, correct or find missing as memory signals, listed at "
                 "GET /api/memory/signals. Costs one LLM call per lesson found. Needs session "
                 "analysis on. Postgres-only. Takes effect on the next extraction, no restart. "
-                "To capture signals from existing history, turn this on BEFORE the one-time "
-                "re-extraction this release starts; a conversation re-extracted while this is "
-                "off produces signals only the next time it changes."
+                "Turning it on re-analyses session history once (facet prompt version 2), "
+                "which is how signals are captured from existing conversations; turning it "
+                "off again re-analyses nothing."
             ),
         },
     },

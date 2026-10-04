@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.worker.kinds_session_facets import record_from_conversation, run_session_facets
-from src.session_analysis.record import PROMPT_VERSION
+from src.session_analysis.record import PROMPT_VERSION, SIGNALS_PROMPT_VERSION
 
 _CONV = {
     "thread_id": "c1",
@@ -111,8 +111,9 @@ def test_job_swallows_requires_postgres_backend(monkeypatch):
     assert "postgres" in out["reason"].lower()
 
 
-def _enable(monkeypatch, mod, **cfg_overrides):
+def _enable(monkeypatch, mod, memory=False, **cfg_overrides):
     """Turn the feature on and stub out everything that needs a database."""
+    monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True} if memory else None)
     cfg = {
         "model": "test-model",
         "corpora": ("chat",),
@@ -322,9 +323,9 @@ def test_an_incomplete_capture_holds_the_page(monkeypatch):
 def test_a_cached_conversation_with_a_pending_capture_is_retried_without_re_extraction(monkeypatch):
     import app.worker.kinds_session_facets as mod
 
-    facets, marks = _enable(monkeypatch, mod)
+    facets, marks = _enable(monkeypatch, mod, memory=True)
     end = datetime.fromisoformat("2026-09-01T10:00:00+00:00")
-    facets.cache = {"c0": (end, PROMPT_VERSION)}
+    facets.cache = {"c0": (end, SIGNALS_PROMPT_VERSION)}
     refs = [{"kind": "user_taught", "subject": "bench", "turn_ids": [0]}]
     monkeypatch.setattr(mod, "pending_captures", lambda source, ids: {"c0": (end, refs)} if "c0" in ids else {})
     retried = []
@@ -339,7 +340,43 @@ def test_a_cached_conversation_with_a_pending_capture_is_retried_without_re_extr
     assert out["signals_recaptured"] == 1
     assert out["processed"] == 0
     assert "c0" not in facets.rows
-    assert marks.value == (datetime.fromisoformat("2026-09-01T11:00:00+00:00"), "c0")
+    assert marks.values["session_facets:v2"] == (datetime.fromisoformat("2026-09-01T11:00:00+00:00"), "c0")
+    assert marks.value is None
+
+
+def test_with_memory_on_a_base_version_row_is_re_extracted_with_signals(monkeypatch):
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod, memory=True)
+    facets.cache = {"c0": (datetime.fromisoformat("2026-09-01T10:00:00+00:00"), PROMPT_VERSION)}
+    flags = []
+
+    def _tracking(record, extractor, *, model, timeout_s=None, knowledge_signals=False):
+        flags.append(knowledge_signals)
+        return _real_extract(record, extractor, model=model, timeout_s=timeout_s, knowledge_signals=knowledge_signals)
+
+    _real_extract = mod.extract_facets
+    monkeypatch.setattr(mod, "extract_facets", _tracking)
+    monkeypatch.setattr(mod, "capture_memory_signals", lambda *a, **kw: None)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(1))
+    out = run_session_facets({})
+    assert flags == [True]
+    assert out["processed"] == 1
+    assert facets.rows["c0"]["prompt_version"] == SIGNALS_PROMPT_VERSION
+    assert "session_facets:v2" in marks.values
+
+
+def test_with_memory_off_a_signals_version_row_is_not_re_extracted(monkeypatch):
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    facets.cache = {"c0": (datetime.fromisoformat("2026-09-01T10:00:00+00:00"), SIGNALS_PROMPT_VERSION)}
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(1))
+    out = run_session_facets({})
+    assert out["processed"] == 0
+    assert out["skipped_cached"] == 1
+    assert "session_facets:v2" not in marks.values
+    assert marks.value is not None
 
 
 def test_a_pending_capture_for_an_older_state_is_not_retried(monkeypatch):
@@ -625,7 +662,7 @@ def test_concurrency_is_bounded_by_the_configured_maximum(monkeypatch):
     lock = threading.Lock()
     real_extract = mod.extract_facets
 
-    def _tracking(record, extractor, *, model, timeout_s=None):
+    def _tracking(record, extractor, *, model, timeout_s=None, knowledge_signals=False):
         nonlocal live, peak
         with lock:
             live += 1
@@ -775,7 +812,7 @@ def test_pool_threads_inherit_the_worker_s_llm_context(monkeypatch):
     seen: list[str | None] = []
     real_extract = mod.extract_facets
 
-    def _capture(record, extractor, *, model, timeout_s=None):
+    def _capture(record, extractor, *, model, timeout_s=None, knowledge_signals=False):
         seen.append(current_llm_context().job_id)
         return real_extract(record, extractor, model=model, timeout_s=timeout_s)
 
@@ -813,7 +850,7 @@ def test_a_permanent_failure_does_not_pin_the_page_forever(monkeypatch):
     _facets, marks = _enable(monkeypatch, mod)
     monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(2))
 
-    def _permanent(record, extractor, *, model, timeout_s=None):
+    def _permanent(record, extractor, *, model, timeout_s=None, knowledge_signals=False):
         raise FacetExtractionError("nope") from LLMRefusalError("refused")
 
     monkeypatch.setattr(mod, "extract_facets", _permanent)
@@ -832,7 +869,7 @@ def test_a_transient_failure_still_holds_the_page(monkeypatch):
     _facets, marks = _enable(monkeypatch, mod)
     monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(2))
 
-    def _transient(record, extractor, *, model, timeout_s=None):
+    def _transient(record, extractor, *, model, timeout_s=None, knowledge_signals=False):
         raise FacetExtractionError("slow down") from LLMRateLimitError("429")
 
     monkeypatch.setattr(mod, "extract_facets", _transient)

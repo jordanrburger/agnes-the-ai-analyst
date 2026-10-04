@@ -18,7 +18,7 @@ from src.corporate_memory.signal_pass import (
 from src.repositories import memory_signals_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import Facets
-from src.session_analysis.record import PROMPT_VERSION, ConversationRecord
+from src.session_analysis.record import SIGNALS_PROMPT_VERSION, ConversationRecord
 from src.session_analysis.signals import EXCERPTABLE_KINDS, KnowledgeSignalRef, parse_knowledge_signals
 
 logger = logging.getLogger(__name__)
@@ -139,6 +139,8 @@ def capture_memory_signals(
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
 ) -> CaptureStatus:
+    if facets.prompt_version != SIGNALS_PROMPT_VERSION:
+        return CaptureStatus.OFF
     return capture_signals(
         facets.record,
         facets.knowledge_signals,
@@ -159,7 +161,7 @@ def pending_captures(
     repo = _repo(repo_factory)
     if repo is None or not thread_ids:
         return {}
-    return repo.pending_captures(source=source, prompt_version=PROMPT_VERSION, thread_ids=list(thread_ids))
+    return repo.pending_captures(source=source, prompt_version=SIGNALS_PROMPT_VERSION, thread_ids=list(thread_ids))
 
 
 def retry_capture(
@@ -175,7 +177,7 @@ def retry_capture(
         record,
         parse_knowledge_signals(stored_refs, message_count=len(record.messages)),
         extractor,
-        prompt_version=PROMPT_VERSION,
+        prompt_version=SIGNALS_PROMPT_VERSION,
         model=model,
         deadline=deadline,
         repo_factory=repo_factory,

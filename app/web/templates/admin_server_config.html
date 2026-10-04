@@ -1037,7 +1037,7 @@ const SECTION_META = {
   },
   corporate_memory_v2: {
     title: "Corporate memory (rebuilt)",
-    help: "The rebuilt corporate memory. When on, session analysis records what users teach, correct or find missing as memory signals, listed at GET /api/memory/signals. Costs one LLM call per lesson found, not per conversation. Needs session_analysis on. Postgres-only. Read on every call, so a save needs no restart. To capture signals from existing history, turn this on BEFORE the one-time re-extraction this release starts; a conversation re-extracted while this is off produces signals only the next time it changes.",
+    help: "The rebuilt corporate memory. When on, session analysis records what users teach, correct or find missing as memory signals, listed at GET /api/memory/signals. Costs one LLM call per lesson found, not per conversation. Needs session_analysis on. Postgres-only. Read on every call, so a save needs no restart. Turning it on re-analyses session history once (facet prompt version 2), which is how signals are captured from existing conversations; turning it off again re-analyses nothing.",
   },
   graph: {
     title: "Node graph",

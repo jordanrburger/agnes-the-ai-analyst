@@ -101,7 +101,7 @@ def _record():
 
 
 def _facets(extractor):
-    return extract_facets(_record(), extractor, model="m")
+    return extract_facets(_record(), extractor, model="m", knowledge_signals=True)
 
 
 @pytest.fixture
@@ -178,6 +178,15 @@ def test_a_retry_rebuilds_the_lessons_from_the_stored_references(memory_on):
     assert status is capture_mod.CaptureStatus.STORED
     assert extractor.calls == 1
     assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["user_corrected", "knowledge_missing"]
+
+
+def test_facets_from_the_base_prompt_are_never_captured(memory_on):
+    extractor = Sequenced(FACETS_REPLY)
+    facets = extract_facets(_record(), extractor, model="m")
+    repo = FakeRepo()
+    status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
+    assert status is capture_mod.CaptureStatus.OFF
+    assert repo.calls == [] and repo.incomplete == []
 
 
 def test_pending_captures_is_empty_when_memory_is_off(monkeypatch):

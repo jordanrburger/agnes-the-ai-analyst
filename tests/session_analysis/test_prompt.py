@@ -9,7 +9,10 @@ from src.session_analysis.prompt import (
     MAX_TRANSCRIPT_CHARS,
     SYSTEM_PROMPT,
     build_prompt,
+    facet_schema,
+    render_marked_transcript,
     render_transcript,
+    system_prompt,
 )
 from src.session_analysis.record import (
     OUTCOME_TYPES,
@@ -192,40 +195,57 @@ def test_a_long_prompt_still_carries_the_conversation_s_ending():
     assert "OPENING-MARKER" in prompt
 
 
-def test_render_transcript_numbers_turns_by_their_position_in_the_record():
+def test_the_plain_transcript_carries_no_turn_markers():
+    messages = (Message("user", "how many active customers"), Message("assistant", "41"))
+    assert render_transcript(messages) == "user: how many active customers\nassistant: 41"
+
+
+def test_the_marked_transcript_numbers_turns_by_their_position_in_the_record():
     messages = (
         Message("user", "how many active customers"),
         Message("assistant", ""),
         Message("user", "active means an order in 90 days"),
     )
-    assert render_transcript(messages) == (
+    assert render_marked_transcript(messages) == (
         "[t0] user: how many active customers\n[t2] user: active means an order in 90 days"
     )
 
 
-def test_render_transcript_keeps_markers_when_clipped():
+def test_a_signals_prompt_renders_marked_turns_and_keeps_them_when_clipped():
     messages = tuple(Message("user", "x" * 500) for _ in range(40))
-    rendered = render_transcript(messages)
-    assert len(rendered) <= MAX_TRANSCRIPT_CHARS
-    assert rendered.startswith("[t0] user: ")
-    assert "[t39] user: " in rendered
+    rec = _record(messages=messages, transcript=render_transcript(messages))
+    prompt = build_prompt(rec, compute_deterministic(rec), knowledge_signals=True)
+    assert "[t0] user: " in prompt
+    assert "[t39] user: " in prompt
+    assert "[t0]" not in build_prompt(rec, compute_deterministic(rec))
 
 
-def test_schema_requires_knowledge_signals_with_the_kind_vocabulary():
-    prop = FACET_SCHEMA["properties"]["knowledge_signals"]
-    assert "knowledge_signals" in FACET_SCHEMA["required"]
+def test_the_base_schema_and_system_prompt_ask_for_no_knowledge_signals():
+    assert facet_schema(knowledge_signals=False) is FACET_SCHEMA
+    assert "knowledge_signals" not in FACET_SCHEMA["properties"]
+    assert system_prompt(knowledge_signals=False) == SYSTEM_PROMPT
+    assert "[t" not in SYSTEM_PROMPT
+
+
+def test_the_signals_schema_requires_knowledge_signals_with_the_kind_vocabulary():
+    schema = facet_schema(knowledge_signals=True)
+    prop = schema["properties"]["knowledge_signals"]
+    assert "knowledge_signals" in schema["required"]
+    assert set(schema["required"]) == set(schema["properties"])
     assert prop["type"] == "array"
     assert prop["items"]["properties"]["kind"]["enum"] == list(SIGNAL_KINDS)
     assert set(prop["items"]["required"]) == {"kind", "subject", "turn_ids"}
 
 
 def test_schema_uses_no_numeric_or_length_bounds_the_provider_rejects():
-    text = json.dumps(FACET_SCHEMA)
+    text = json.dumps(facet_schema(knowledge_signals=True))
     for keyword in ('"minimum"', '"maximum"', '"maxItems"', '"minItems"'):
         assert keyword not in text
 
 
-def test_system_prompt_explains_turn_markers_and_signal_kinds():
-    assert "[t" in SYSTEM_PROMPT
+def test_the_signals_system_prompt_explains_turn_markers_and_signal_kinds():
+    prompt = system_prompt(knowledge_signals=True)
+    assert "[t" in prompt
     for kind in SIGNAL_KINDS:
-        assert kind in SYSTEM_PROMPT
+        assert kind in prompt
+    assert prompt.endswith("Respond with valid JSON matching the provided schema and nothing else.")

@@ -328,13 +328,20 @@ pseudonymized mode for it.
 
 ## Memory signals
 
-Every facet extraction also asks the model for `knowledge_signals`: the
-moments in the conversation where knowledge about the user's organisation was
-taught, corrected, discovered, or found missing. Transcript lines carry a
-`[tN]` turn marker (`src/session_analysis/prompt.py::render_transcript`) so a
-signal can cite which turn it came from. With `corporate_memory_v2.enabled` on
-(`instance.yaml`, off by default, Postgres-only), each `knowledge_signals`
-entry of an excerptable kind gets one further LLM call
+With `corporate_memory_v2.enabled` on (`instance.yaml`, off by default,
+Postgres-only), facet extraction runs prompt version 2
+(`SIGNALS_PROMPT_VERSION`), which also asks the model for `knowledge_signals`:
+the moments in the conversation where knowledge about the user's organisation
+was taught, corrected, discovered, or found missing. Its transcript lines carry
+a `[tN]` turn marker (`src/session_analysis/prompt.py::render_marked_transcript`)
+so a signal can cite which turn it came from. With the switch off, extraction
+keeps prompt version 1, unchanged, with no `knowledge_signals` and no turn
+markers. The version is part of the facet cache key, so turning the switch on
+re-analyses both corpora once (the chat walk restarts under its
+`session_facets:v2` watermark; the analyst processor's `version` moves to 2 and
+the runner re-offers every file), and turning it off re-analyses nothing,
+because a version 2 row counts as current for version 1. Each
+`knowledge_signals` entry of an excerptable kind gets one further LLM call
 (`src/corporate_memory/signal_pass.py`) that re-reads just the cited turns and
 produces a verbatim `evidence_quote` — checked against the excerpt text, never
 accepted on the model's word alone — plus a short `statement` and an

@@ -57,7 +57,7 @@ from dataclasses import fields
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.instance_config import get_session_analysis_config
+from app.instance_config import get_memory_config, get_session_analysis_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
 from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
 from src.observability.llm_context import current_llm_context, llm_context
@@ -67,7 +67,13 @@ from src.session_analysis.extract import FacetExtractionError, extract_facets
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import render_transcript
 from src.session_analysis.reconcile import reconcile_recorded_feedback
-from src.session_analysis.record import PROMPT_VERSION, ConversationRecord, Message, already_extracted
+from src.session_analysis.record import (
+    PROMPT_VERSION,
+    ConversationRecord,
+    Message,
+    already_extracted,
+    facets_prompt_version,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +94,10 @@ logger = logging.getLogger(__name__)
 #: generation's row is simply left behind, which is a few bytes and an
 #: audit trail of when each generation started.
 WATERMARK_NAME = f"session_facets:v{PROMPT_VERSION}"
+
+
+def walk_watermark_name(version: int) -> str:
+    return f"session_facets:v{version}"
 
 #: The late-feedback sweep's own watermark (issue #2542). A thumbs-up/down is
 #: reconciliation Rule 1 — the highest-precedence signal there is — but it
@@ -472,6 +482,9 @@ def run_session_facets(payload: dict) -> dict:
         return _skipped("session_analysis disabled")
     if "chat" not in cfg["corpora"]:
         return _skipped("chat corpus not enabled")
+    knowledge_signals = get_memory_config() is not None
+    version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    walk_name = walk_watermark_name(version)
 
     try:
         facets_repo = session_facets_repo()
@@ -519,7 +532,7 @@ def run_session_facets(payload: dict) -> dict:
     from src.conversation_export import encode_cursor
 
     cached = facets_repo.get_cache_keys("chat")
-    watermark = watermarks.get(WATERMARK_NAME)
+    watermark = watermarks.get(walk_name)
     if watermark is None:
         since = _EPOCH
         start_cursor = None
@@ -593,8 +606,8 @@ def run_session_facets(payload: dict) -> dict:
     # `already_extracted` compares the version with >= rather than ==. See
     # its docstring: exact-tuple equality made an old worker re-extract (and
     # pay for) conversations a newer one had already done, every tick.
-    candidates = [r for r in page if not already_extracted(cached.get(r.thread_id), r.conversation_end)]
-    retry_refs = _pending_capture_refs(page, {r.thread_id for r in candidates})
+    candidates = [r for r in page if not already_extracted(cached.get(r.thread_id), r.conversation_end, version)]
+    retry_refs = _pending_capture_refs(page, {r.thread_id for r in candidates}) if knowledge_signals else {}
 
     deadline = time.monotonic() + TICK_BUDGET_SECONDS
     processed = 0
@@ -623,7 +636,9 @@ def run_session_facets(payload: dict) -> dict:
         if remaining < MIN_CALL_TIMEOUT_SECONDS:
             return None
         try:
-            result = extract_facets(record, extractor, model=model, timeout_s=remaining)
+            result = extract_facets(
+                record, extractor, model=model, timeout_s=remaining, knowledge_signals=knowledge_signals
+            )
         except FacetExtractionError as exc:
             # One bad conversation must not abort the tick. Whether it should
             # also hold the watermark depends on whether it can ever succeed.
@@ -734,9 +749,9 @@ def run_session_facets(payload: dict) -> dict:
         # cursor across everything between them. `export_watermarks_repo.get`
         # says the same thing from the other side — "a bare timestamp is not
         # a safe resume point on its own".
-        current = watermarks.get(WATERMARK_NAME)
+        current = watermarks.get(walk_name)
         if current is None or last_key >= tuple(current):
-            watermarks.set(WATERMARK_NAME, last_key[0], last_key[1])
+            watermarks.set(walk_name, last_key[0], last_key[1])
         else:
             logger.info(
                 "session-facets: watermark already at %s, not rewinding to %s",
@@ -1124,6 +1139,7 @@ def _iter_chat_conversations(
 __all__ = [
     "FEEDBACK_WATERMARK_NAME",
     "WATERMARK_NAME",
+    "walk_watermark_name",
     "record_from_conversation",
     "run_session_facets",
 ]

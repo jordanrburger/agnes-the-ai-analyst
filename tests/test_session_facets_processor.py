@@ -585,11 +585,11 @@ def test_run_processor_hands_the_tick_deadline_to_the_processor(tmp_path, monkey
 
 
 def _cached_session(tmp_path, monkeypatch, mod):
-    from src.session_analysis.record import PROMPT_VERSION
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
     path = _write_session(tmp_path)
     end = mod.record_from_turns(mod.parse_jsonl(path), thread_id="s1", user_id=None).conversation_end
-    return path, end, FakeRepo(cache={"s1": (end, PROMPT_VERSION)})
+    return path, end, FakeRepo(cache={"s1": (end, SIGNALS_PROMPT_VERSION)})
 
 
 def test_an_incomplete_capture_leaves_the_session_for_the_next_tick(tmp_path, monkeypatch):
@@ -614,7 +614,7 @@ def test_a_cached_session_with_a_pending_capture_is_retried_without_re_extractio
         mod, "retry_capture", lambda record, stored, *a, **kw: retried.append(stored) or mod.CaptureStatus.STORED
     )
     extractor = FakeExtractor()
-    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
+    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo, knowledge_signals=True)
     assert proc.process_session(path, "alice", "sess.jsonl", conn=None) == ProcessorResult(items_count=0)
     assert retried == [refs]
     assert repo.rows == {}
@@ -626,6 +626,43 @@ def test_a_retry_still_incomplete_keeps_the_session_unprocessed(tmp_path, monkey
     path, end, repo = _cached_session(tmp_path, monkeypatch, mod)
     monkeypatch.setattr(mod, "pending_captures", lambda source, ids: {"s1": (end, [])})
     monkeypatch.setattr(mod, "retry_capture", lambda *a, **kw: mod.CaptureStatus.PENDING)
-    proc = FacetsProcessor(extractor=FakeExtractor(), model="m1", repo_factory=lambda: repo)
+    proc = FacetsProcessor(extractor=FakeExtractor(), model="m1", repo_factory=lambda: repo, knowledge_signals=True)
     with pytest.raises(mod.MemoryCaptureIncomplete):
         proc.process_session(path, "alice", "sess.jsonl", conn=None)
+
+
+def test_the_processor_version_follows_the_memory_switch():
+    from src.session_analysis.record import PROMPT_VERSION, SIGNALS_PROMPT_VERSION
+
+    base = FacetsProcessor(extractor=FakeExtractor(), model="m1", repo_factory=FakeRepo)
+    signals = FacetsProcessor(extractor=FakeExtractor(), model="m1", repo_factory=FakeRepo, knowledge_signals=True)
+    assert base.version == PROMPT_VERSION
+    assert signals.version == SIGNALS_PROMPT_VERSION
+
+
+def test_a_base_version_row_is_re_extracted_once_memory_is_on(tmp_path, monkeypatch):
+    import services.session_processors.facets as mod
+    from src.session_analysis.record import PROMPT_VERSION, SIGNALS_PROMPT_VERSION
+
+    path = _write_session(tmp_path)
+    end = mod.record_from_turns(mod.parse_jsonl(path), thread_id="s1", user_id=None).conversation_end
+    repo = FakeRepo(cache={"s1": (end, PROMPT_VERSION)})
+    monkeypatch.setattr(mod, "capture_memory_signals", lambda *a, **kw: None)
+    proc = FacetsProcessor(extractor=FakeExtractor(), model="m1", repo_factory=lambda: repo, knowledge_signals=True)
+    assert proc.process_session(path, "alice", "sess.jsonl", conn=None) == ProcessorResult(items_count=1)
+    assert repo.rows[("analyst", "s1")]["prompt_version"] == SIGNALS_PROMPT_VERSION
+
+
+def test_the_rebuild_fingerprint_moves_with_the_memory_switch(monkeypatch):
+    import app.instance_config as instance_config
+    import services.session_processors.facets as mod
+
+    monkeypatch.setattr(
+        instance_config,
+        "get_session_analysis_config",
+        lambda: {"model": "m1", "corpora": ("analyst",), "max_conversations_per_run": 5},
+    )
+    monkeypatch.setattr(instance_config, "get_memory_config", lambda: None)
+    off = mod.facets_config_fingerprint()
+    monkeypatch.setattr(instance_config, "get_memory_config", lambda: {"enabled": True})
+    assert mod.facets_config_fingerprint() != off

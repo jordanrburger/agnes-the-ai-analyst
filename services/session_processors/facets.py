@@ -32,7 +32,13 @@ from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, 
 from src.session_analysis.extract import extract_facets
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import render_transcript
-from src.session_analysis.record import PROMPT_VERSION, ConversationRecord, Message, already_extracted
+from src.session_analysis.record import (
+    PROMPT_VERSION,
+    ConversationRecord,
+    Message,
+    already_extracted,
+    facets_prompt_version,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -273,10 +279,13 @@ class FacetsProcessor:
         model: str,
         repo_factory: Callable[[], Any],
         max_sessions_per_run: int | None = None,
+        knowledge_signals: bool = False,
     ) -> None:
         self._extractor = extractor
         self._model = model
         self._repo_factory = repo_factory
+        self._knowledge_signals = knowledge_signals
+        self.version = facets_prompt_version(knowledge_signals=knowledge_signals)
         #: Read by ``/api/admin/run-session-processor`` (via ``getattr``, so
         #: no other processor has to declare it) and passed to the runner as
         #: its attempt cap for this tick. This is how
@@ -347,8 +356,8 @@ class FacetsProcessor:
         # session, so `get_cache_keys` here would re-read every stored
         # analyst key per candidate.
         cached = repo.get_cache_key("analyst", thread_id)
-        if already_extracted(cached, record.conversation_end):
-            refs = _pending_refs(thread_id, record.conversation_end)
+        if already_extracted(cached, record.conversation_end, self.version):
+            refs = _pending_refs(thread_id, record.conversation_end) if self._knowledge_signals else None
             if refs is not None:
                 _settle_capture(
                     thread_id,
@@ -364,7 +373,13 @@ class FacetsProcessor:
 
         # A raise here is deliberate: the runner will NOT mark the session
         # processed, so a transient LLM failure retries on the next tick.
-        facets = extract_facets(record, self._extractor, model=self._model, timeout_s=_call_budget())
+        facets = extract_facets(
+            record,
+            self._extractor,
+            model=self._model,
+            timeout_s=_call_budget(),
+            knowledge_signals=self._knowledge_signals,
+        )
         stored = repo.upsert(facets.to_row())
         if not stored:
             # See SessionFacetsRepositoryPg.upsert: a concurrent pass already
@@ -408,10 +423,13 @@ def facets_config_fingerprint() -> "tuple | None":
         ai_config = (load_instance_config() or {}).get("ai")
     except Exception:  # noqa: BLE001 - mirrors build_facets_processor's own fallback
         ai_config = None
+    from app.instance_config import get_memory_config
+
     return (
         cfg["model"],
         cfg["max_conversations_per_run"],
         repr(sorted(ai_config.items())) if isinstance(ai_config, dict) else repr(ai_config),
+        get_memory_config() is not None,
     )
 
 
@@ -419,7 +437,7 @@ def build_facets_processor() -> FacetsProcessor:
     """Construct from instance config + env. Raises when the feature is off
     or the LLM is unconfigured — the registry catches that and simply omits
     the processor, exactly as it does for verification."""
-    from app.instance_config import get_session_analysis_config
+    from app.instance_config import get_memory_config, get_session_analysis_config
     from connectors.llm import create_extractor_from_env_or_config
     from src.repositories import session_facets_repo
 
@@ -463,4 +481,5 @@ def build_facets_processor() -> FacetsProcessor:
         model=model,
         repo_factory=session_facets_repo,
         max_sessions_per_run=cfg["max_conversations_per_run"],
+        knowledge_signals=get_memory_config() is not None,
     )

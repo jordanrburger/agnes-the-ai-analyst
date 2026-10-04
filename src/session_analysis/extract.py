@@ -21,7 +21,7 @@ from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMError
 from src.observability.llm_context import llm_context
 from src.session_analysis.deterministic import DeterministicFacets, compute_deterministic
-from src.session_analysis.prompt import FACET_SCHEMA, SYSTEM_PROMPT, build_prompt
+from src.session_analysis.prompt import build_prompt, facet_schema, system_prompt
 from src.session_analysis.reconcile import LlmFacets, Reconciled, reconcile
 from src.session_analysis.record import (
     FAILURE_TYPES,
@@ -30,10 +30,14 @@ from src.session_analysis.record import (
     SENTIMENTS,
     TASK_CATEGORIES,
     ConversationRecord,
+    facets_prompt_version,
 )
 from src.session_analysis.signals import KnowledgeSignalRef, parse_knowledge_signals
 
-MAX_RESPONSE_TOKENS = 1200
+#: Response budget. The schema has 16 short fields; 800 is comfortable and
+#: caps the cost of a model that decides to be verbose.
+MAX_RESPONSE_TOKENS = 800
+SIGNALS_MAX_RESPONSE_TOKENS = 1200
 
 
 class FacetExtractionError(RuntimeError):
@@ -183,6 +187,7 @@ def extract_facets(
     *,
     model: str,
     timeout_s: float | None = None,
+    knowledge_signals: bool = False,
 ) -> Facets:
     """Deterministic facets, then one LLM call, then reconciliation.
 
@@ -195,7 +200,7 @@ def extract_facets(
     decision about the budget itself, only relays what the driver computed.
     """
     deterministic = compute_deterministic(record)
-    prompt = build_prompt(record, deterministic)
+    prompt = build_prompt(record, deterministic, knowledge_signals=knowledge_signals)
 
     # Tag the ledger row this call will produce. `llm_context` is a
     # contextvar, not a client — binding it here rather than in each driver
@@ -210,10 +215,10 @@ def extract_facets(
         ):
             payload = extractor.extract_json(
                 prompt=prompt,
-                max_tokens=MAX_RESPONSE_TOKENS,
-                json_schema=FACET_SCHEMA,
+                max_tokens=SIGNALS_MAX_RESPONSE_TOKENS if knowledge_signals else MAX_RESPONSE_TOKENS,
+                json_schema=facet_schema(knowledge_signals=knowledge_signals),
                 schema_name="conversation_facets",
-                system=SYSTEM_PROMPT,
+                system=system_prompt(knowledge_signals=knowledge_signals),
                 timeout_s=timeout_s,
             )
     except LLMError as exc:
@@ -232,5 +237,10 @@ def extract_facets(
         reconciled=reconcile(record, deterministic, llm),
         model=model,
         extracted_at=datetime.now(UTC),
-        knowledge_signals=parse_knowledge_signals(payload.get("knowledge_signals"), message_count=len(record.messages)),
+        prompt_version=facets_prompt_version(knowledge_signals=knowledge_signals),
+        knowledge_signals=(
+            parse_knowledge_signals(payload.get("knowledge_signals"), message_count=len(record.messages))
+            if knowledge_signals
+            else ()
+        ),
     )

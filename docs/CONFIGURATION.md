@@ -445,11 +445,12 @@ conversation. Needs `session_analysis` on as well. Postgres-only. Live —
 read on every call via the `corporate_memory_v2` switch, so a save needs no
 restart.
 
-To capture signals from existing history, turn this on **before** the
-one-time re-extraction `session_analysis`'s `PROMPT_VERSION` bump starts for
-this release — it covers both corpora, chat and analyst. A conversation
-re-extracted while `corporate_memory_v2.enabled` is off produces signals only
-the next time it changes.
+Turning it on moves session analysis to facet prompt version 2, which asks
+for `knowledge_signals`, so both corpora (chat and analyst) re-analyse their
+history once — that is how signals are captured from existing conversations.
+Turning it off again returns to version 1 and re-analyses nothing: rows
+already at version 2 count as current. An instance that never turns it on
+keeps the version 1 prompt and pays for no re-analysis.
 
 ---
 

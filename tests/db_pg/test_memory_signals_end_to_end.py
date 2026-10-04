@@ -91,7 +91,9 @@ def _run(pg_engine_with_schema, tmp_path, monkeypatch, *, memory_on: bool):
     extractor = Scripted()
     run_processor(
         None,
-        FacetsProcessor(extractor=extractor, model="scripted", repo_factory=session_facets_repo),
+        FacetsProcessor(
+            extractor=extractor, model="scripted", repo_factory=session_facets_repo, knowledge_signals=memory_on
+        ),
         session_data_dir=sessions,
     )
     return extractor
@@ -111,6 +113,7 @@ def test_a_taught_definition_lands_as_a_memory_signal(pg_engine_with_schema, tmp
     assert signal["statement"].startswith("Bench means the is_bench flag")
     assert signal["user_id"] is None
     facets = session_facets_repo().list_facets(source="analyst", category=None, succeeded=None, limit=10, offset=0)
+    assert facets[0]["prompt_version"] == 2
     assert facets[0]["knowledge_signals"] == [
         {"kind": "user_taught", "subject": "definition of bench", "turn_ids": [2]}
     ]
@@ -123,9 +126,10 @@ def test_with_memory_off_the_facet_path_is_unchanged(pg_engine_with_schema, tmp_
     from src.repositories import memory_signals_repo, session_facets_repo
 
     assert memory_signals_repo().list_signals(limit=10) == []
-    assert (
-        len(session_facets_repo().list_facets(source="analyst", category=None, succeeded=None, limit=10, offset=0)) == 1
-    )
+    rows = session_facets_repo().list_facets(source="analyst", category=None, succeeded=None, limit=10, offset=0)
+    assert len(rows) == 1
+    assert rows[0]["prompt_version"] == 1
+    assert rows[0]["knowledge_signals"] == []
 
 
 def test_a_failing_signal_store_never_loses_the_facet_row(pg_engine_with_schema, tmp_path, monkeypatch):
