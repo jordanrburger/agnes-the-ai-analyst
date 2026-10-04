@@ -15301,7 +15301,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     from app.artifacts.access import require_person
     from app.auth.access import is_user_admin
     from app.services.library_sharing import share_group_ids_by_resource, visibility_from_group_ids
-    from src.artifacts.links import enqueue_index, snippet_html
+    from src.artifacts.links import enqueue_index, highlight_terms, snippet_html
     from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL
     from src.repositories import RequiresPostgresBackend
 
@@ -15381,6 +15381,10 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     for row in rows:
         escaped = snippet_html(row.get("search_snippet"))
         row["search_snippet"] = Markup(escaped) if escaped else None
+        if q and q.strip():
+            for field in ("title", "head_summary"):
+                marked = highlight_terms(row.get(field), q)
+                row[f"{field}_html"] = Markup(marked) if marked else None
 
     # The caller's tag cloud (the sidebar "folders"). Decorative next to the
     # list itself: a backend without the table renders the list untagged

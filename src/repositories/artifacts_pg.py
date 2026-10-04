@@ -2596,7 +2596,7 @@ class ArtifactsPgRepository:
                 sa.text(
                     "SELECT artifact_id, ts_headline('simple', body, websearch_to_tsquery('simple', :q), "
                     "'StartSel=' || :start || ', StopSel=' || :stop || "
-                    "', MaxFragments=1, MaxWords=30, MinWords=10, ShortWord=2') "
+                    "', MaxFragments=1, MaxWords=14, MinWords=5, ShortWord=2') "
                     "FROM artifact_search_index "
                     "WHERE artifact_id = ANY(:ids) "
                     "AND to_tsvector('simple', body) @@ websearch_to_tsquery('simple', :q)"

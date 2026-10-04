@@ -44,3 +44,18 @@ def test_candidate_count_is_bounded():
     text = " ".join(f"https://hub.example.com/artifacts/x{i}" for i in range(1000))
     referenced_artifact_ids(repo, text)
     assert repo.lookups <= 200
+
+
+def test_highlight_terms_escapes_before_wrapping_and_ignores_case():
+    from src.artifacts.links import highlight_terms
+
+    out = highlight_terms("Quokka <b>& co</b>", "quo b")
+    assert out == "<mark>Quo</mark>kka &lt;<mark>b</mark>&gt;&amp; co&lt;/<mark>b</mark>&gt;"
+    assert "<b>" not in out
+
+
+def test_highlight_terms_without_usable_terms_only_escapes():
+    from src.artifacts.links import highlight_terms
+
+    assert highlight_terms("a <i>", "-x") == "a &lt;i&gt;"
+    assert highlight_terms("", "x") is None

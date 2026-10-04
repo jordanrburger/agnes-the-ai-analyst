@@ -76,10 +76,22 @@
     document.dispatchEvent(new CustomEvent("artifact-links-changed"));
   }
 
+  function keepCardInView() {
+    var card = document.getElementById("pd-decisions");
+    if (!card) return;
+    var bar = document.querySelector(".pd-stickybar__inner");
+    var offset = bar ? bar.offsetHeight + 8 : 0;
+    var rect = card.getBoundingClientRect();
+    if (rect.top >= offset && rect.bottom <= window.innerHeight) return;
+    card.style.scrollMarginTop = offset + "px";
+    card.scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+
   async function refreshAfterChange(message) {
     toast("success", message);
     try {
       await refreshDecisions();
+      keepCardInView();
     } catch (_) {
       window.location.reload();
     }

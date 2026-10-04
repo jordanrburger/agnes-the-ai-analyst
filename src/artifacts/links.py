@@ -35,6 +35,17 @@ def snippet_html(snippet: str | None) -> str | None:
     return escaped.replace(SNIPPET_START, "<mark>").replace(SNIPPET_STOP, "</mark>")
 
 
+def highlight_terms(text: str | None, query: str | None) -> str | None:
+    if not text:
+        return None
+    terms = sorted({t for t in re.findall(r"[^\s\"'()]+", query or "") if t.lower() not in {"or", "and"} and not t.startswith("-")}, key=len, reverse=True)
+    escaped = html_lib.escape(text, quote=False)
+    if not terms:
+        return escaped
+    pattern = re.compile("|".join(re.escape(html_lib.escape(t, quote=False)) for t in terms), re.IGNORECASE)
+    return pattern.sub(lambda m: f"<mark>{m.group(0)}</mark>", escaped)
+
+
 def referenced_artifact_ids(repo: Any, *texts: str | None) -> list[str]:
     found: list[str] = []
     seen: set[str] = set()
