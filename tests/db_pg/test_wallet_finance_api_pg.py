@@ -1,7 +1,11 @@
 # ruff: noqa: F811
 from __future__ import annotations
 
+import csv
+import io
+import json
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import sqlalchemy as sa
@@ -11,12 +15,25 @@ from tests.db_pg.test_wallet_finance import (  # noqa: F401
     API,
     USD,
     _halt,
-    _reserve,
     _settled_purchase,
     _sign,
     chain,
     env,
 )
+from tests.db_pg.test_wallet_finance import (
+    _reserve as _reserve_one,
+)
+
+
+def _reserve(env, **kw):
+    kw.setdefault("url", f"https://m.example/{uuid.uuid4().hex}")
+    return _reserve_one(env, **kw)
+
+
+def _signed(env, **kw):
+    purchase = _reserve(env, **kw)
+    _sign(env, purchase)
+    return purchase
 
 
 def _topup(env, amount, *, occurred_at=None):
@@ -144,3 +161,260 @@ def test_overview_status_change_is_attributed(env, chain):
     assert body["status"] == "frozen"
     assert body["status_changed_by"] == {"id": "fin1", "name": "Fin", "email": "fin@test.com", "deleted": False}
     assert body["status_reason"] == "audit" and body["status_changed_at"]
+
+
+def _set(env, purchase, **cols):
+    assignments = ", ".join(f"{k} = :{k}" for k in cols)
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(
+            sa.text(f"UPDATE wallet_purchases SET {assignments} WHERE id = :pid"), {**cols, "pid": purchase["id"]}
+        )
+
+
+def _page(env, headers=None, **params):
+    r = env["client"].get(f"{API}/finance/purchases", headers=headers or env["fin"], params=params)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _page_csv(env, headers=None, **params):
+    r = env["client"].get(f"{API}/finance/purchases", headers=headers or env["fin"], params={**params, "format": "csv"})
+    assert r.status_code == 200, r.text
+    return r
+
+
+def _clone_purchases(env, purchase, n):
+    with env["repo"]._engine.begin() as conn:
+        columns = list(
+            conn.execute(
+                sa.text(
+                    "SELECT column_name FROM information_schema.columns WHERE table_name = 'wallet_purchases'"
+                    " ORDER BY ordinal_position"
+                )
+            ).scalars()
+        )
+        override = {
+            "id": "md5(random()::text || g::text)",
+            "idempotency_key": "md5(random()::text || g::text)",
+            "nonce": "NULL",
+            "tx_hash": "NULL",
+            "reserved_at": "reserved_at - g * interval '1 second'",
+        }
+        select = ", ".join(override.get(c, f'"{c}"') for c in columns)
+        names = ", ".join(f'"{c}"' for c in columns)
+        conn.execute(
+            sa.text(
+                f"INSERT INTO wallet_purchases ({names}) SELECT {select}"
+                " FROM wallet_purchases, generate_series(1, :n) g WHERE id = :pid"
+            ),
+            {"n": n, "pid": purchase["id"]},
+        )
+
+
+def _csv_rows(text):
+    return list(csv.DictReader(io.StringIO(text)))
+
+
+def test_purchases_page_and_cursor(env):
+    made = {_signed(env, amount=(i + 1) * USD)["id"] for i in range(5)}
+    first = _page(env, limit=2)
+    assert first["total"] == 5 and len(first["purchases"]) == 2 and first["last_page"] is False
+    assert first["timezone"] == "UTC" and first["as_of"]
+    seen = [p["id"] for p in first["purchases"]]
+    cursor = first["next_cursor"]
+    while cursor:
+        page = _page(env, limit=2, cursor=cursor)
+        seen += [p["id"] for p in page["purchases"]]
+        cursor = page["next_cursor"]
+    assert len(seen) == 5 and set(seen) == made
+    by_amount = _page(env, sort="amount", order="asc", limit=5)["purchases"]
+    assert [p["amount_usd"] for p in by_amount] == ["1", "2", "3", "4", "5"]
+    row = by_amount[0]
+    assert row["funding_user"] == {"id": "owner1", "name": "Owner", "email": "owner@test.com", "deleted": False}
+    assert row["agent"]["id"] == "a1"
+    assert row["merchant"]["origin"] == "https://m.example"
+    assert row["payment_state"] == "signed" and row["delivery_outcome"] == "not_sent"
+
+
+def test_purchases_last_page_flag(env):
+    _signed(env)
+    _signed(env)
+    page = _page(env, limit=2)
+    assert page["last_page"] is True and page["next_cursor"] is None
+    assert _page(env, limit=1)["last_page"] is False
+
+
+def test_cursor_reused_with_other_filters_422(env):
+    for _ in range(3):
+        _signed(env)
+    cursor = _page(env, limit=1)["next_cursor"]
+    c = env["client"]
+    r = c.get(f"{API}/finance/purchases", headers=env["fin"], params={"limit": 1, "cursor": cursor, "agent_id": "a1"})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "invalid_cursor"
+    r = c.get(f"{API}/finance/purchases", headers=env["fin"], params={"cursor": cursor, "sort": "amount"})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "invalid_cursor"
+    r = c.get(f"{API}/finance/purchases", headers=env["fin"], params={"cursor": "%%%"})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "invalid_cursor"
+    assert c.get(f"{API}/finance/purchases", headers=env["fin"], params={"limit": 201}).status_code == 422
+
+
+def test_purchases_state_multi_filter(env):
+    settled = _settled_purchase(env)
+    signed = _reserve(env)
+    _sign(env, signed)
+    _reserve(env)
+    rows = _page(env, state=["settled", "signed"])
+    assert {p["id"] for p in rows["purchases"]} == {settled["id"], signed["id"]}
+    assert rows["applied_filters"]["state"] == ["settled", "signed"]
+    assert env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params={"state": "x"}).status_code == 422
+
+
+def test_renamed_user_new_name_same_id_in_page_and_export(env):
+    _reserve(env)
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE users SET name = 'Renamed' WHERE id = 'owner1'"))
+    row = _page(env)["purchases"][0]
+    assert row["funding_user"]["id"] == "owner1" and row["funding_user"]["name"] == "Renamed"
+    exported = _csv_rows(_page_csv(env).text)
+    assert exported[0]["funding_user_id"] == "owner1" and exported[0]["funding_user_name"] == "Renamed"
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE wallet_purchases SET funding_user_id = 'gone1'"))
+    row = _page(env)["purchases"][0]
+    assert row["funding_user"] == {"id": "gone1", "name": None, "email": None, "deleted": True}
+    assert _csv_rows(_page_csv(env).text)[0]["funding_user_id"] == "gone1"
+
+
+def test_csv_streams_more_than_1000_rows(env):
+    _clone_purchases(env, _reserve(env), 1100)
+    r = _page_csv(env)
+    assert r.headers["content-type"].startswith("text/csv")
+    rows = _csv_rows(r.text)
+    assert len(rows) == 1101
+    assert len({row["purchase_id"] for row in rows}) == 1101
+
+
+def test_csv_amounts_are_exact_strings(env):
+    _signed(env, amount=1)
+    _signed(env, amount=1_234_567, purpose="=SUM(A1)")
+    rows = _csv_rows(_page_csv(env, sort="amount", order="asc").text)
+    assert [row["amount_usd"] for row in rows] == ["0.000001", "1.234567"]
+    assert rows[1]["purpose"] == "'=SUM(A1)"
+    assert rows[0]["asset"] == "USDC" and rows[0]["delivery_outcome"] == "not_sent"
+
+
+def test_csv_carries_export_filters_and_as_of(env):
+    _reserve(env)
+    since = "2020-01-01T00:00:00+00:00"
+    r = _page_csv(env, agent_id="a1", state=["reserved"], since=since)
+    as_of = r.headers["x-export-as-of"]
+    assert datetime.fromisoformat(as_of)
+    assert "wallet-purchases_2020-01-01_now.csv" in r.headers["content-disposition"]
+    rows = _csv_rows(r.text)
+    assert list(rows[0])[-2:] == ["export_filters", "export_as_of"]
+    assert json.loads(rows[0]["export_filters"]) == {"agent_id": "a1", "since": since, "state": ["reserved"]}
+    assert rows[0]["export_as_of"] == as_of
+
+
+def test_csv_snapshot_ignores_settlement_during_export(env, monkeypatch):
+    from src.repositories import wallet_finance_repo
+
+    signed = _reserve(env, amount=2 * USD)
+    _sign(env, signed)
+    _reserve(env, amount=1 * USD)
+    cls = type(wallet_finance_repo())
+    real = cls.export_purchases
+
+    @contextmanager
+    def racing(self, f, *, sort, order):
+        with real(self, f, sort=sort, order=order) as (as_of, rows):
+
+            def gen():
+                for i, row in enumerate(rows):
+                    if i == 0:
+                        env["repo"].mark_settled(signed["id"], uuid.uuid4().hex, "0x" + uuid.uuid4().hex, 100)
+                    yield row
+
+            yield as_of, gen()
+
+    monkeypatch.setattr(cls, "export_purchases", racing)
+    rows = {row["purchase_id"]: row for row in _csv_rows(_page_csv(env, sort="amount", order="asc").text)}
+    assert rows[signed["id"]]["payment_state"] == "signed"
+    assert env["repo"].get_purchase(signed["id"])["state"] == "settled"
+
+
+def test_csv_requires_reader(env):
+    from src.repositories import agents_repo
+    from tests.db_pg.test_wallet_finance import _agent_pat
+
+    _reserve(env)
+    reader = _reader(env)
+    assert _page_csv(env, headers=env["fin"]).status_code == 200
+    assert _page_csv(env, headers=reader).status_code == 200
+    assert len(_page(env, headers=reader)["purchases"]) == 1
+    r = env["client"].get(f"{API}/finance/purchases", headers=env["owner"], params={"format": "csv"})
+    assert r.status_code == 403
+    agent = agents_repo().get_or_create_default("owner1")
+    pat = _agent_pat("owner1", "owner@test.com", agent["id"])
+    r = env["client"].get(f"{API}/finance/purchases", headers=pat, params={"format": "csv"})
+    assert r.status_code in (401, 403)
+
+
+def _detail(env, purchase, headers=None):
+    r = env["client"].get(f"{API}/finance/purchases/{purchase['id']}", headers=headers or env["fin"])
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_purchase_detail_timeline_unknown_times_are_null(env):
+    purchase = _settled_purchase(env, purpose="buy data")
+    _set(env, purchase, signed_at=None)
+    body = _detail(env, purchase)
+    events = {e["event"]: e for e in body["timeline"]}
+    assert list(events) == ["reserved", "signed", "settled"]
+    assert events["reserved"]["at"] is not None
+    assert events["signed"]["at"] is None
+    assert events["settled"]["at"] is None
+    assert body["settlement"]["tx_hash"] == body["tx_hash"]
+    assert body["settlement"]["explorer_url"] == f"https://sepolia.basescan.org/tx/{body['tx_hash']}"
+    assert body["mandate"]["id"] == env["mandate"]["id"] and body["mandate"]["amount_usd"] == "500"
+    assert body["technical"]["session_id"] == "s1" and body["technical"]["method"] == "GET"
+    assert body["purpose"] == "buy data" and body["payment_state"] == "settled"
+    reader = _reader(env)
+    assert _detail(env, purchase, headers=reader)["id"] == purchase["id"]
+    when = datetime(2026, 1, 2, tzinfo=UTC)
+    _set(env, purchase, signed_at=when, first_sent_at=when, last_sent_at=when, send_attempts=2)
+    events = {e["event"]: e for e in _detail(env, purchase)["timeline"]}
+    assert list(events) == ["reserved", "signed", "sent", "settled"]
+    assert datetime.fromisoformat(events["sent"]["at"]) == when
+
+
+def test_purchase_detail_delivery_cases(env):
+    empty = _settled_purchase(env)
+    _set(env, empty, send_attempts=1, response_status=204, response_body=b"")
+    assert _detail(env, empty)["delivery"] == {
+        "outcome": "response_received",
+        "response_status": 204,
+        "body_retained": True,
+        "body_bytes": 0,
+        "truncated": False,
+    }
+    truncated = _settled_purchase(env)
+    _set(env, truncated, send_attempts=1, response_status=200, response_body=b"x" * 10, response_truncated=True)
+    delivery = _detail(env, truncated)["delivery"]
+    assert delivery["outcome"] == "response_received" and delivery["body_bytes"] == 10 and delivery["truncated"]
+    lost = _reserve(env)
+    _sign(env, lost)
+    _set(env, lost, send_attempts=3, response_status=None, response_body=None)
+    delivery = _detail(env, lost)["delivery"]
+    assert delivery["outcome"] == "no_response" and delivery["body_retained"] is False
+    assert delivery["body_bytes"] is None
+    failed = _settled_purchase(env)
+    _set(env, failed, send_attempts=1, response_status=500, response_body=b"err")
+    body = _detail(env, failed)
+    assert body["payment_state"] == "settled" and body["delivery"]["outcome"] == "merchant_error"
+
+
+def test_purchase_detail_404(env):
+    r = env["client"].get(f"{API}/finance/purchases/missing", headers=env["fin"])
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "purchase_not_found"
+    assert env["client"].get(f"{API}/finance/purchases/missing", headers=env["owner"]).status_code == 403

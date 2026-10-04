@@ -9,3 +9,20 @@
   `scan_cursor_block` and `scan_halted_reason` are gone from the top level.
   Available to spend is null, never zero, while the ledger has no entries.
   Finance readers (the `finance-read` Agent Wallet grant) can read it.
+- **BREAKING** `GET /api/v1/wallet/finance/purchases` now returns a page
+  (`purchases`, `next_cursor`, `last_page`, `total`, `applied_filters`,
+  `as_of`) instead of a bare list. Pages are keyset-paged with a cursor bound
+  to the filters and sort (`422 invalid_cursor` when reused under other ones),
+  `limit` is 1-200, `state` may repeat, and rows can be sorted by reservation
+  date or amount. Each row names the funding user, agent and Merchant by
+  their current name with a stable id (a deleted one is marked deleted) and
+  carries a payment state and a delivery outcome. `format=csv` now streams
+  every matching purchase from one snapshot with no row cap, adds the
+  filters and the snapshot time to every row and to `X-Export-As-Of`, and
+  uses new column names.
+
+### Added
+- `GET /api/v1/wallet/finance/purchases/{purchase_id}`: one Wallet Purchase
+  with its lifecycle timeline (a time that was not recorded is null, never
+  guessed), settlement with a block-explorer link, delivery outcome and
+  whether the Merchant's answer was kept, and technical details.

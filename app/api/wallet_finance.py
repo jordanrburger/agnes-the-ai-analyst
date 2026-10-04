@@ -2,24 +2,40 @@ from __future__ import annotations
 
 import csv
 import io
+import json
+from collections.abc import Iterator
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.api.wallet_refs import AttentionView, PersonRef, live_condition_view, person_ref
+from app.api.wallet_refs import (
+    AgentRef,
+    AttentionView,
+    MerchantRef,
+    PersonRef,
+    agent_ref,
+    live_condition_view,
+    merchant_ref,
+    person_ref,
+)
 from app.auth.access import WALLET_READ_IDS, require_any_resource_access, require_resource_access, wallet_can_control
 from app.auth.dependencies import require_human_credential
 from app.instance_config import get_value
 from app.resource_types import ResourceType
 from src.repositories import users_repo, wallet_finance_repo, wallet_repo
+from src.repositories.wallet_finance_pg import InvalidFinanceQuery, PurchaseFilter
 from src.wallet.attention import live_conditions, reconciliation_status
 from src.wallet.chain import ChainUnavailable, chain_client
 from src.wallet.control_audit import control_state, log_control_change
+from src.wallet.cursor import InvalidCursor, decode_cursor, encode_cursor, filters_hash
 from src.wallet.mandates import MandateRefused, parse_usd
 from src.wallet.networks import BASE
 from src.wallet.notices import render_notice
+from src.wallet.purchase_semantics import DeliveryOutcome, PaymentState, delivery_outcome
 from src.wallet.refusals import WalletRefused
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 
@@ -29,19 +45,29 @@ _wallet_manager = require_resource_access(ResourceType.WALLET, "default")
 _wallet_reader = require_any_resource_access(ResourceType.WALLET, WALLET_READ_IDS)
 
 _CSV_COLUMNS = (
+    "purchase_id",
     "reserved_at",
-    "funding_user",
-    "agent",
-    "session",
-    "turn",
-    "merchant",
+    "resolved_at",
+    "funding_user_id",
+    "funding_user_email",
+    "funding_user_name",
+    "agent_id",
+    "agent_name",
+    "mandate_id",
+    "merchant_id",
+    "merchant_origin",
     "url",
     "purpose",
     "amount_usd",
-    "state",
+    "payment_state",
+    "delivery_outcome",
+    "network",
+    "asset",
     "tx_hash",
-    "response_status",
+    "export_filters",
+    "export_as_of",
 )
+_EXPLORERS = {"base": "https://basescan.org", "base-sepolia": "https://sepolia.basescan.org"}
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -112,21 +138,91 @@ class ResumeScanBody(BaseModel):
 class FinancePurchaseView(BaseModel):
     id: str
     reserved_at: datetime
-    funding_user_id: str
-    agent_id: str
-    session_id: str | None
-    turn_id: str | None
+    resolved_at: datetime | None
+    funding_user: PersonRef
+    agent: AgentRef
     mandate_id: str
-    merchant_id: str | None
-    merchant_origin: str | None
+    merchant: MerchantRef | None
     url: str
     purpose: str | None
     amount_usd: str
-    state: str
+    payment_state: PaymentState
+    delivery_outcome: DeliveryOutcome
     refusal: str | None
     tx_hash: str | None
-    response_status: int | None
     network: str
+
+
+class AppliedPurchaseFilters(BaseModel):
+    user_id: str | None = None
+    agent_id: str | None = None
+    merchant_id: str | None = None
+    mandate_id: str | None = None
+    state: list[PaymentState] | None = None
+    since: datetime | None = None
+    until: datetime | None = None
+
+
+class FinancePurchasePage(BaseModel):
+    purchases: list[FinancePurchaseView]
+    next_cursor: str | None
+    last_page: bool
+    total: int
+    applied_filters: AppliedPurchaseFilters
+    sort: Literal["reserved_at", "amount"]
+    order: Literal["desc", "asc"]
+    timezone: Literal["UTC"]
+    as_of: datetime
+
+
+class PurchaseMandateSummary(BaseModel):
+    id: str
+    task: str | None
+    amount_usd: str
+    period: str
+    expires_at: datetime | None
+    status: str
+
+
+class TimelineEvent(BaseModel):
+    event: Literal["reserved", "signed", "sent", "settled", "released", "refused"]
+    at: datetime | None
+    detail: str | None
+
+
+class SettlementView(BaseModel):
+    tx_hash: str
+    block_number: int | None
+    block_time: datetime | None
+    explorer_url: str | None
+
+
+class DeliveryView(BaseModel):
+    outcome: DeliveryOutcome
+    response_status: int | None
+    body_retained: bool
+    body_bytes: int | None
+    truncated: bool
+
+
+class PurchaseTechnicalView(BaseModel):
+    session_id: str | None
+    turn_id: str | None
+    method: str
+    request_sha256: str
+    response_sha256: str | None
+    nonce: str | None
+    valid_before: datetime | None
+    send_attempts: int
+
+
+class FinancePurchaseDetail(FinancePurchaseView):
+    expected_deliverable: str | None
+    mandate: PurchaseMandateSummary | None
+    timeline: list[TimelineEvent]
+    settlement: SettlementView | None
+    delivery: DeliveryView
+    technical: PurchaseTechnicalView
 
 
 class MerchantView(BaseModel):
@@ -176,21 +272,90 @@ def _purchase_view(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": row["id"],
         "reserved_at": row["reserved_at"],
-        "funding_user_id": row["funding_user_id"],
-        "agent_id": row["agent_id"],
-        "session_id": row["session_id"],
-        "turn_id": row["turn_id"],
+        "resolved_at": row["resolved_at"],
+        "funding_user": person_ref(
+            row["funding_user_id"],
+            name=row["funding_user_name"],
+            email=row["funding_user_email"],
+            exists=row["funding_user_exists"],
+        ),
+        "agent": agent_ref(row["agent_id"], name=row["agent_name"], exists=row["agent_exists"]),
         "mandate_id": row["mandate_id"],
-        "merchant_id": row["merchant_id"],
-        "merchant_origin": row["merchant_origin"],
+        "merchant": merchant_ref(
+            row["merchant_id"], origin=row["merchant_origin"], display_name=row["merchant_display_name"]
+        ),
         "url": row["url"],
         "purpose": row["purpose"],
         "amount_usd": atomic_to_usd(row["amount_atomic"]),
-        "state": row["state"],
+        "payment_state": row["state"],
+        "delivery_outcome": delivery_outcome(int(row["send_attempts"] or 0), row["response_status"]),
         "refusal": row["refusal"],
         "tx_hash": row["tx_hash"],
-        "response_status": row["response_status"],
         "network": row["network"],
+    }
+
+
+def _explorer_url(network: str, tx_hash: str) -> str | None:
+    base = _EXPLORERS.get(network)
+    return f"{base}/tx/{tx_hash}" if base else None
+
+
+def _timeline(row: dict[str, Any]) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = [{"event": "reserved", "at": row["reserved_at"], "detail": None}]
+    if row["signed_at"] is not None or row["nonce"] is not None:
+        events.append({"event": "signed", "at": row["signed_at"], "detail": None})
+    attempts = int(row["send_attempts"] or 0)
+    if attempts > 0:
+        events.append({"event": "sent", "at": row["first_sent_at"], "detail": f"{attempts} attempt(s)"})
+    if row["state"] == "settled":
+        events.append({"event": "settled", "at": row["block_time"], "detail": None})
+    elif row["state"] in ("released", "refused"):
+        events.append({"event": row["state"], "at": row["resolved_at"], "detail": row["refusal"]})
+    return events
+
+
+def _purchase_detail(row: dict[str, Any]) -> dict[str, Any]:
+    mandate = row["mandate"]
+    tx_hash = row["tx_hash"]
+    return {
+        **_purchase_view(row),
+        "expected_deliverable": row["expected_deliverable"],
+        "mandate": None
+        if mandate is None
+        else {
+            "id": mandate["id"],
+            "task": mandate["task"],
+            "amount_usd": atomic_to_usd(mandate["amount_atomic"]),
+            "period": mandate["period"],
+            "expires_at": mandate["expires_at"],
+            "status": mandate["status"],
+        },
+        "timeline": _timeline(row),
+        "settlement": None
+        if row["state"] != "settled" or not tx_hash
+        else {
+            "tx_hash": tx_hash,
+            "block_number": row["block_number"],
+            "block_time": row["block_time"],
+            "explorer_url": _explorer_url(row["network"], tx_hash),
+        },
+        "delivery": {
+            "outcome": delivery_outcome(int(row["send_attempts"] or 0), row["response_status"]),
+            "response_status": row["response_status"],
+            "body_retained": row["response_bytes"] is not None,
+            "body_bytes": row["response_bytes"],
+            "truncated": bool(row["response_truncated"]),
+        },
+        "technical": {
+            "session_id": row["session_id"],
+            "turn_id": row["turn_id"],
+            "method": row["method"],
+            "request_sha256": row["request_sha256"],
+            "response_sha256": row["response_sha256"],
+            "nonce": row["nonce"],
+            "valid_before": row["valid_before"],
+            "send_attempts": int(row["send_attempts"] or 0),
+        },
     }
 
 
@@ -224,29 +389,116 @@ def _csv_cell(value: Any) -> str:
     return f"'{text}" if text.startswith(_FORMULA_PREFIXES) else text
 
 
-def _purchases_csv(rows: list[dict[str, Any]]) -> str:
+def _iso(value: datetime | None) -> str | None:
+    return None if value is None else value.isoformat()
+
+
+def _csv_line(values: list[Any]) -> str:
     out = io.StringIO()
-    writer = csv.writer(out)
-    writer.writerow(_CSV_COLUMNS)
-    for row in rows:
-        view = _purchase_view(row)
-        writer.writerow(
-            [
-                _csv_cell(view["reserved_at"].isoformat()),
-                _csv_cell(view["funding_user_id"]),
-                _csv_cell(view["agent_id"]),
-                _csv_cell(view["session_id"]),
-                _csv_cell(view["turn_id"]),
-                _csv_cell(view["merchant_origin"]),
-                _csv_cell(view["url"]),
-                _csv_cell(view["purpose"]),
-                _csv_cell(view["amount_usd"]),
-                _csv_cell(view["state"]),
-                _csv_cell(view["tx_hash"]),
-                _csv_cell(view["response_status"]),
-            ]
-        )
+    csv.writer(out).writerow([_csv_cell(v) for v in values])
     return out.getvalue()
+
+
+def _csv_record(row: dict[str, Any], export_filters: str, as_of: str) -> list[Any]:
+    view = _purchase_view(row)
+    return [
+        row["id"],
+        _iso(row["reserved_at"]),
+        _iso(row["resolved_at"]),
+        row["funding_user_id"],
+        row["funding_user_email"],
+        row["funding_user_name"],
+        row["agent_id"],
+        row["agent_name"],
+        row["mandate_id"],
+        row["merchant_id"],
+        row["merchant_origin"],
+        row["url"],
+        row["purpose"],
+        view["amount_usd"],
+        view["payment_state"],
+        view["delivery_outcome"],
+        row["network"],
+        "USDC",
+        row["tx_hash"],
+        export_filters,
+        as_of,
+    ]
+
+
+def _utc(value: datetime | None) -> datetime | None:
+    if value is None or value.tzinfo is not None:
+        return value
+    return value.replace(tzinfo=UTC)
+
+
+def _applied_filters(
+    user_id: str | None,
+    agent_id: str | None,
+    merchant_id: str | None,
+    mandate_id: str | None,
+    states: list[str],
+    since: datetime | None,
+    until: datetime | None,
+) -> dict[str, Any]:
+    raw = {
+        "user_id": user_id,
+        "agent_id": agent_id,
+        "merchant_id": merchant_id,
+        "mandate_id": mandate_id,
+        "state": sorted(set(states)) or None,
+        "since": since,
+        "until": until,
+    }
+    return {k: v for k, v in raw.items() if v not in (None, "")}
+
+
+def _export_filename(since: datetime | None, until: datetime | None) -> str:
+    start = since.date().isoformat() if since else "all"
+    end = until.date().isoformat() if until else "now"
+    return f"wallet-purchases_{start}_{end}.csv"
+
+
+def _invalid_query(exc: InvalidFinanceQuery) -> HTTPException:
+    return HTTPException(status_code=422, detail={"code": "invalid_query", "message": str(exc)})
+
+
+def _stream_purchases(
+    purchase_filter: PurchaseFilter,
+    sort: Literal["reserved_at", "amount"],
+    order: Literal["desc", "asc"],
+    applied: dict[str, Any],
+) -> StreamingResponse:
+    stack = ExitStack()
+    try:
+        as_of, rows = stack.enter_context(
+            wallet_finance_repo().export_purchases(purchase_filter, sort=sort, order=order)
+        )
+    except InvalidFinanceQuery as exc:
+        stack.close()
+        raise _invalid_query(exc) from None
+    except BaseException:
+        stack.close()
+        raise
+    as_of_text = as_of.isoformat()
+    export_filters = json.dumps(
+        {k: _iso(v) if isinstance(v, datetime) else v for k, v in applied.items()}, sort_keys=True
+    )
+
+    def body() -> Iterator[str]:
+        with stack:
+            yield _csv_line(list(_CSV_COLUMNS))
+            for row in rows:
+                yield _csv_line(_csv_record(row, export_filters, as_of_text))
+
+    return StreamingResponse(
+        body(),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": f'attachment; filename="{_export_filename(purchase_filter.since, purchase_filter.until)}"',
+            "X-Export-As-Of": as_of_text,
+        },
+    )
 
 
 def _live_wallet(repo) -> dict[str, Any]:
@@ -391,37 +643,82 @@ def wallet_overview(actor: dict = Depends(_wallet_reader)):
     }
 
 
-@router.get("/finance/purchases", response_model=list[FinancePurchaseView])
+@router.get("/finance/purchases", response_model=FinancePurchasePage)
 def list_wallet_purchases(
     user_id: str | None = None,
     agent_id: str | None = None,
     merchant_id: str | None = None,
     mandate_id: str | None = None,
-    state: str | None = None,
+    state: list[PaymentState] = Query(default_factory=list),
     since: datetime | None = None,
     until: datetime | None = None,
-    limit: int = Query(100, ge=1, le=1000),
+    sort: Literal["reserved_at", "amount"] = "reserved_at",
+    order: Literal["desc", "asc"] = "desc",
+    cursor: str | None = Query(default=None, max_length=1024),
+    limit: int = Query(50, ge=1, le=200),
     format: Literal["json", "csv"] = "json",
-    _actor: dict = Depends(_wallet_manager),
+    _actor: dict = Depends(_wallet_reader),
 ):
-    """Wallet Purchases across every user, newest first, as JSON or CSV."""
-    rows = wallet_repo().list_purchases(
-        user_id=user_id,
-        agent_id=agent_id,
-        merchant_id=merchant_id,
-        mandate_id=mandate_id,
-        state=state,
+    """Wallet Purchases across every user, one page at a time, or every matching purchase as a CSV export.
+
+    Pages are keyset-paged: pass `next_cursor` back as `cursor` with the same filters, sort and order; a cursor
+    reused under other filters is refused with `422 invalid_cursor`. `last_page` is true when nothing follows.
+    `since` and `until` bound the reservation date (UTC, `until` exclusive). `format=csv` streams every matching
+    purchase from one snapshot, uncapped, with the filters and the snapshot time (`X-Export-As-Of`) on every row.
+    `purpose` and `url` are untrusted text written by an agent or a Merchant.
+    """
+    since, until = _utc(since), _utc(until)
+    applied = _applied_filters(user_id, agent_id, merchant_id, mandate_id, list(state), since, until)
+    purchase_filter = PurchaseFilter(
+        user_id=user_id or None,
+        agent_id=agent_id or None,
+        merchant_id=merchant_id or None,
+        mandate_id=mandate_id or None,
+        states=tuple(applied.get("state") or ()),
         since=since,
         until=until,
-        limit=limit,
     )
     if format == "csv":
-        return Response(
-            content=_purchases_csv(rows),
-            media_type="text/csv",
-            headers={"Content-Disposition": 'attachment; filename="wallet-purchases.csv"'},
-        )
-    return [_purchase_view(r) for r in rows]
+        return _stream_purchases(purchase_filter, sort, order, applied)
+    bound = filters_hash(applied)
+    after = None
+    if cursor:
+        try:
+            after = decode_cursor(cursor, sort=sort, order=order, filters_hash=bound)
+        except InvalidCursor:
+            raise HTTPException(status_code=422, detail={"code": "invalid_cursor"}) from None
+    try:
+        page = wallet_finance_repo().purchase_page(purchase_filter, sort=sort, order=order, after=after, limit=limit)
+    except InvalidFinanceQuery as exc:
+        raise _invalid_query(exc) from None
+    next_cursor = None
+    if page.next_after is not None:
+        next_cursor = encode_cursor(sort, order, bound, page.next_after[0], page.next_after[1])
+    return {
+        "purchases": [_purchase_view(r) for r in page.rows],
+        "next_cursor": next_cursor,
+        "last_page": next_cursor is None,
+        "total": page.total,
+        "applied_filters": applied,
+        "sort": sort,
+        "order": order,
+        "timezone": "UTC",
+        "as_of": page.as_of,
+    }
+
+
+@router.get("/finance/purchases/{purchase_id}", response_model=FinancePurchaseDetail)
+def get_wallet_purchase(purchase_id: str, _actor: dict = Depends(_wallet_reader)):
+    """One Wallet Purchase with its lifecycle, settlement, delivery outcome and technical details.
+
+    A timeline event whose time was not recorded has `at: null`. `delivery.outcome` says only whether and how the
+    Merchant answered; whether the body was kept is `body_retained`. `purpose`, `url`, `expected_deliverable` and
+    `refusal` are untrusted text.
+    """
+    row = wallet_finance_repo().purchase_detail(purchase_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"code": "purchase_not_found"})
+    return _purchase_detail(row)
 
 
 @router.get("/merchants", response_model=list[MerchantView])

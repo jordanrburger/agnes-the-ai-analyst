@@ -180,40 +180,22 @@ def test_overview_without_wallet_is_404(env):
 def test_purchases_list_filters_and_limit(env):
     first = _settled_purchase(env, amount=1 * USD)
     _settled_purchase(env, amount=2 * USD)
-    r = env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params={"state": "settled"})
-    assert r.status_code == 200, r.text
-    rows = r.json()
-    assert len(rows) == 2 and rows[0]["amount_usd"] == "2"
-    assert rows[0]["merchant_origin"] == "https://m.example"
-    assert rows[0]["funding_user_id"] == "owner1" and rows[0]["agent_id"] == "a1"
-    assert rows[0]["session_id"] == "s1" and rows[0]["turn_id"] == "t1"
-    one = env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params={"limit": 1}).json()
-    assert len(one) == 1
-    by_user = env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params={"user_id": "nobody"}).json()
-    assert by_user == []
-    by_merchant = (
-        env["client"]
-        .get(
-            f"{API}/finance/purchases",
-            headers=env["fin"],
-            params={"merchant_id": env["merchant"]["id"], "agent_id": "a1"},
-        )
-        .json()
-    )
-    assert len(by_merchant) == 2
-    by_mandate = (
-        env["client"]
-        .get(
-            f"{API}/finance/purchases",
-            headers=env["fin"],
-            params={"mandate_id": env["mandate"]["id"], "state": "reserved"},
-        )
-        .json()
-    )
-    assert by_mandate == []
-    since = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
-    assert env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params={"since": since}).json() == []
-    assert first["id"] in {p["id"] for p in env["client"].get(f"{API}/finance/purchases", headers=env["fin"]).json()}
+
+    def rows(**params):
+        r = env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params=params)
+        assert r.status_code == 200, r.text
+        return r.json()["purchases"]
+
+    settled = rows(state="settled")
+    assert len(settled) == 2 and settled[0]["amount_usd"] == "2"
+    assert settled[0]["merchant"]["origin"] == "https://m.example"
+    assert settled[0]["funding_user"]["id"] == "owner1" and settled[0]["agent"]["id"] == "a1"
+    assert len(rows(limit=1)) == 1
+    assert rows(user_id="nobody") == []
+    assert len(rows(merchant_id=env["merchant"]["id"], agent_id="a1")) == 2
+    assert rows(mandate_id=env["mandate"]["id"], state="reserved") == []
+    assert rows(since=(datetime.now(UTC) + timedelta(hours=1)).isoformat()) == []
+    assert first["id"] in {p["id"] for p in rows()}
     assert env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params={"limit": 5000}).status_code == 422
 
 
@@ -225,7 +207,7 @@ def test_purchases_until_is_an_exclusive_upper_bound(env):
 
     def ids(**params):
         rows = env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params=params).json()
-        return [r["id"] for r in rows]
+        return [r["id"] for r in rows["purchases"]]
 
     assert ids(until=(now - timedelta(days=1)).isoformat()) == [old["id"]]
     assert ids(until=env["repo"].get_purchase(old["id"])["reserved_at"].isoformat()) == []
@@ -237,7 +219,7 @@ def test_purchases_carry_the_network_of_their_wallet(env):
     purchase = _settled_purchase(env)
     with env["repo"]._engine.begin() as conn:
         conn.execute(sa.text("UPDATE wallets SET network = 'base' WHERE id = :i"), {"i": env["wallet"]["id"]})
-    rows = env["client"].get(f"{API}/finance/purchases", headers=env["fin"]).json()
+    rows = env["client"].get(f"{API}/finance/purchases", headers=env["fin"]).json()["purchases"]
     assert [(r["id"], r["network"]) for r in rows] == [(purchase["id"], "base")]
 
 
@@ -247,27 +229,13 @@ def test_purchases_csv_attribution_columns(env):
     r = env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params={"format": "csv"})
     assert r.status_code == 200, r.text
     assert r.headers["content-type"].startswith("text/csv")
-    rows = list(csv.reader(io.StringIO(r.text)))
-    assert rows[0] == [
-        "reserved_at",
-        "funding_user",
-        "agent",
-        "session",
-        "turn",
-        "merchant",
-        "url",
-        "purpose",
-        "amount_usd",
-        "state",
-        "tx_hash",
-        "response_status",
-    ]
-    assert len(rows) == 3
-    purposes = {row[7] for row in rows[1:]}
-    assert purposes == {'\'=HYPERLINK("http://x")', "'@cmd"}
-    first = rows[1]
-    assert first[1] == "owner1" and first[2] == "a1" and first[3] == "s1" and first[4] == "t1"
-    assert first[5] == "https://m.example" and first[9] == "settled" and first[10].startswith("0x")
+    rows = list(csv.DictReader(io.StringIO(r.text)))
+    assert len(rows) == 2
+    assert {row["purpose"] for row in rows} == {'\'=HYPERLINK("http://x")', "'@cmd"}
+    first = rows[0]
+    assert first["funding_user_id"] == "owner1" and first["agent_id"] == "a1"
+    assert first["merchant_origin"] == "https://m.example" and first["payment_state"] == "settled"
+    assert first["tx_hash"].startswith("0x")
 
 
 def test_merchants_list(env):
@@ -665,9 +633,7 @@ def test_admin_nav_links_the_wallet_page_only_when_reachable(env, monkeypatch):
     assert 'href="/wallet"' not in env["client"].get("/admin/server-config", headers=env["admin"]).text
 
 
-def test_wallet_page_and_rail_hidden_on_the_duckdb_backend_even_with_the_switch_on(
-    tmp_path, monkeypatch, pg_engine
-):
+def test_wallet_page_and_rail_hidden_on_the_duckdb_backend_even_with_the_switch_on(tmp_path, monkeypatch, pg_engine):
     from tests.db_pg._parity_sweep_util import build_seeded_client
 
     client, admin_token = build_seeded_client("duckdb", tmp_path, monkeypatch, pg_engine)
