@@ -34,6 +34,7 @@ function WalletNoticesRoute() {
           onSearch={onSearch}
           network={overview?.network}
           canChat={bootstrap.user.can_chat === true}
+          canControl={overview?.can_control === true}
           liveCount={overview ? liveConditions(overview).length : undefined}
         />
       }

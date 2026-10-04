@@ -9,6 +9,7 @@ import { MUTED } from '../shell/StatusBadge'
 import { utcText } from '../ui'
 import { noticeKindText, RELATED_TEXT, SEVERITY_TEXT } from './kinds'
 import { MessageText } from './MessageText'
+import { NoticeActions, NoticeStatus } from './NoticeWorkflow'
 
 const SEVERITY_COLOR = {
   urgent: 'red',
@@ -22,7 +23,11 @@ function Related({ related }: { related: WalletNotice['related'] }) {
   return isWalletHref(related.href) ? <Link to={related.href}>{label}</Link> : <span>{label}</span>
 }
 
-export function noticeColumns(network?: string | null, canChat = false): Column<WalletNotice>[] {
+export function noticeColumns(
+  network?: string | null,
+  canChat = false,
+  canControl = false,
+): Column<WalletNotice>[] {
   const columns: Column<WalletNotice>[] = [
     {
       id: 'severity',
@@ -87,7 +92,10 @@ export function noticeColumns(network?: string | null, canChat = false): Column<
         </div>
       ),
     },
+    { id: 'status', header: 'Status', cell: (n) => <NoticeStatus notice={n} /> },
   ]
+  if (canControl)
+    columns.push({ id: 'actions', header: 'Actions', cell: (n) => <NoticeActions notice={n} /> })
   if (!canChat) return columns
   return [
     ...columns,

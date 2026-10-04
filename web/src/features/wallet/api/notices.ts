@@ -2,6 +2,9 @@ import type { components } from '../../../api/schema'
 import { call, type ApiClient } from './client'
 
 export type WalletNotice = components['schemas']['WalletNoticeView']
+export type NoticeControlResult = components['schemas']['NoticeControlResult']
+
+export const NOTE_MAX = 1000
 
 export const NOTICE_LIMIT = 200
 
@@ -23,6 +26,19 @@ export function noticesApi(api: ApiClient) {
       const body = await call(api.GET('/api/v1/wallet/notices', { params: { query } }))
       return body.notices
     },
+    acknowledge: (id: string): Promise<NoticeControlResult> =>
+      call(
+        api.PUT('/api/v1/wallet/notices/{notice_id}/acknowledgement', {
+          params: { path: { notice_id: id } },
+        }),
+      ),
+    resolve: (id: string, note: string): Promise<NoticeControlResult> =>
+      call(
+        api.PUT('/api/v1/wallet/notices/{notice_id}/resolution', {
+          params: { path: { notice_id: id } },
+          body: { note: note.trim() },
+        }),
+      ),
   }
 }
 

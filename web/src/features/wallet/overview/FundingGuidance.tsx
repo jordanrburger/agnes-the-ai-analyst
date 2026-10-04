@@ -1,3 +1,5 @@
+import qrcode from 'qrcode-generator'
+import { useMemo } from 'react'
 import type { WalletOverview } from '../api/overview'
 import { networkLabel, txExplorerUrl } from '../shell/network'
 import { Address, money, utcText } from '../ui'
@@ -36,6 +38,56 @@ function LastDeposit({
   )
 }
 
+const QR_MARGIN = 4
+
+function qrPath(address: string): { d: string; size: number } {
+  const code = qrcode(0, 'M')
+  code.addData(address)
+  code.make()
+  const count = code.getModuleCount()
+  const cells: string[] = []
+  for (let row = 0; row < count; row++)
+    for (let col = 0; col < count; col++)
+      if (code.isDark(row, col)) cells.push(`M${col + QR_MARGIN} ${row + QR_MARGIN}h1v1h-1z`)
+  return { d: cells.join(''), size: count + QR_MARGIN * 2 }
+}
+
+function AddressQr({
+  address,
+  asset,
+  network,
+}: {
+  address: string
+  asset: string
+  network: string
+}) {
+  const { d, size } = useMemo(() => qrPath(address), [address])
+  return (
+    <figure
+      aria-label="Scan to fund"
+      className="tw:m-0 tw:flex tw:flex-col tw:items-start tw:gap-1"
+    >
+      <svg
+        role="img"
+        aria-label={`QR code of the wallet address ${address}`}
+        viewBox={`0 0 ${size} ${size}`}
+        width={160}
+        height={160}
+        shapeRendering="crispEdges"
+        style={{ background: 'var(--ds-surface)' }}
+      >
+        <path d={d} fill="var(--ds-text-primary)" />
+      </svg>
+      <figcaption>
+        <strong>{`Only send ${asset} on ${network}`}</strong>
+        <span className="tw:block" style={{ color: 'var(--ds-text-secondary)' }}>
+          The code holds the wallet address only, with no amount or network.
+        </span>
+      </figcaption>
+    </figure>
+  )
+}
+
 export function FundingGuidance({
   network,
   funds,
@@ -64,6 +116,7 @@ export function FundingGuidance({
             : 'No low-balance warning is set'}
         </dd>
       </dl>
+      <AddressQr address={address} asset={asset} network={label} />
       <p
         role="note"
         className="tw:m-0"

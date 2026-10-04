@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { OverviewState } from '../../features/wallet/overview/OverviewPanel'
 import { AccessSettings } from '../../features/wallet/settings/AccessSettings'
 import { FundingSettings } from '../../features/wallet/settings/FundingSettings'
+import { NotificationSettings } from '../../features/wallet/settings/NotificationSettings'
 import { ReconciliationSettings } from '../../features/wallet/settings/ReconciliationSettings'
 import { SecurityPanel } from '../../features/wallet/settings/SecurityPanel'
 import { useWalletShell } from '../../features/wallet/shell/useWalletShell'
@@ -26,6 +27,7 @@ function WalletSettingsRoute() {
             <SecurityPanel overview={overview} />
             <ReconciliationSettings overview={overview} />
             <FundingSettings overview={overview} />
+            <NotificationSettings />
             <AccessSettings overview={overview} />
           </div>
         ) : (
