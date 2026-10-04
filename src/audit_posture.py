@@ -777,6 +777,7 @@ POSTURE: dict[str, str] = {
     "POST /api/store/entities/dryrun": "store.entity_dryrun",
     "POST /api/store/entities/from-components": "store.entity.create",
     "POST /api/store/entities/from-markdown": "store.entity.create",
+    "POST /api/store/entities/content-system": "store.entity.create",
     "POST /api/store/entities/preview": "store.entity_preview",
     "POST /api/store/entities/{entity_id}/install": "store.entity.install",
     "POST /api/store/entities/{entity_id}/rate": "store.entity.rate",
@@ -785,6 +786,7 @@ POSTURE: dict[str, str] = {
     "POST /api/store/import-bundle": "store.bundle.import",
     "PUT /api/store/entities/{entity_id}": "store.entity.update",
     "PUT /api/store/entities/{entity_id}/from-markdown": "store.entity.update",
+    "PUT /api/store/entities/{entity_id}/content-system": "store.entity.update",
     "PUT /api/store/entities/{entity_id}/publisher": "store.entity.publisher",
     "PUT /api/store/entities/{entity_id}/verification": "store.entity.verification",
     # -- app.api.store_lint_admin ----------------------------------------------
@@ -952,6 +954,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/design-systems/{ref}": "design_system.delete",
     "POST /api/design-systems/{ref}/versions": "design_system.version",
     "POST /api/design-systems/{ref}/fork": "design_system.fork",
+    "POST /api/content-systems/check": "exempt:ui_support",
     # One bundle version of a design system, not the whole row -- no
     # separate cataloged action exists for that narrower scope, so it
     # shares "design_system.delete" with the whole-row DELETE above.
@@ -2073,6 +2076,8 @@ READ_POSTURE: dict[str, str] = {
     # by every signed-in user (spec section 12) with nothing sensitive in a
     # listing, so these are UI-support reads rather than a new action.
     "GET /api/design-systems": "exempt:ui_support",
+    "GET /api/content-systems": "exempt:ui_support",
+    "GET /api/content-systems/{ref:path}": "content_system.read",
     "GET /api/design-systems/{ref}": "exempt:ui_support",
     "GET /api/admin/design-systems/examples": "exempt:ui_support",
     # -- app.api.artifacts_reader (host) --------------------------------
@@ -2708,6 +2713,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_share": "artifact.share.update",
     "design_system_list": "exempt:ui_support",
     "design_system_get": "exempt:ui_support",
+    "content_system_list": "exempt:ui_support",
+    "content_system_get": "exempt:ui_support",
+    "content_system_check": "exempt:ui_support",
     "admin_artifacts_gc": "artifact.gc",
     # wave 2: live data, readership, webhooks, audience
     "artifact_data": "artifact.read",

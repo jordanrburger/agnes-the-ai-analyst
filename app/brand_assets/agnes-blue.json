@@ -86,6 +86,7 @@
         "--ds-agnes-soft": "#ecfdf5",
         "--ds-assistant": "#0284c7",
         "--ds-assistant-dark": "#0369a1",
+        "--ds-assistant-ink": "#0369a1",
         "--ds-assistant-line": "#bae6fd",
         "--ds-assistant-soft": "#e0f2fe",
         "--ds-bg": "#f6f7fa",

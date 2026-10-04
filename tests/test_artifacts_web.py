@@ -17,6 +17,8 @@ for its `Depends(...)`-bound routes.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from app.api import artifacts
@@ -667,7 +669,7 @@ def test_list_page_columns_and_row_tags(web_client, owner_headers, fake_service,
     assert "Created " in text
     # Activity: the head version, with a zero comment part omitted.
     assert 'class="art-activity"' in text and ">v1<" in text
-    assert "0 comments" not in text and "proposal" not in text
+    assert "0 comments" not in text and not re.search(r"\d+ proposals?\b", text)
     # The title keeps its full text as a tooltip (it ellipsises on one line).
     assert 'title="Board pack"' in text
 

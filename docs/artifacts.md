@@ -1602,7 +1602,33 @@ never does.
 | Reader host | `POST /p/{share_id}/comments` (`exact` → passage, else document) | `GET /p/{share_id}/comments` | — | `POST /p/{share_id}/comments/{thread_id}/status` |
 | CLI | `agnes artifact comment <id\|link> --file x.md [--title]` · `--quote Q --version N --body B` | `agnes artifact comments <id\|link> [--status open] [--kind document]` | `… comments <id\|link> --thread T` | `agnes artifact comment-status <id\|link> <thread> --addressed-in N \| --dismiss [--note] \| --reopen` |
 | MCP | `artifact_comment` (`quote=` for a passage) | `artifact_comments` | `artifact_comment_get` | `artifact_comment_status` |
-| Web | review page (select text, or the document-comment box) · *Write a document comment* on `/artifacts/{id}` | *Comments* panel with Open / Addressed / Dismissed filter | expand a card | *Mark addressed in vN* / *Dismiss* / *Withdraw* / *Reopen* · *Incorporate into a new version* (below) |
+| Web | review page (select text, or the document-comment box) · *Write a document comment* on `/artifacts/{id}` | *Comments* panel with Open / Addressed / Dismissed filter; the review page's thread list (below) | expand a card | *Mark addressed in vN* / *Dismiss* / *Withdraw* / *Reopen* · *Incorporate into a new version* (below) |
+
+**The review page's thread list.** `GET /p/{share_id}/comments` returns every
+thread the caller may see; which of them the page shows is decided in the
+browser (`app/web/static/artifacts/review.js`). It opens on the `open` ones:
+an addressed or dismissed thread is hidden, card and in-document highlight
+alike, until the reader picks another status or *Clear filters*. Status,
+order, the People filter and *Clear filters* sit in one menu behind the
+*Filter and sort threads* icon button (`rv-filter-btn` → `rv-filter-pop`),
+which carries a dot while a filter hides a thread, so the only things above
+the list are the count and that button; the people list is a dropdown that
+hangs under the *People* field (`rv-people-field`), over the menu rather than
+inside its layout, rendered when the reader enters the field (focus, click or
+typing) and closed when a click or the focus goes anywhere else in the menu. The menu closes on a click outside it, listened for
+in the capture phase: the comment fields stop click propagation for their
+mention picker, so a bubbling listener on the document never saw a click into
+them. The count
+reads "N of M threads" whenever something is hidden, and a page whose threads
+are all resolved says how many are hidden instead of looking empty. A fragment
+link (`#rv-thread-<id>`, `#rv-reply-<id>`) to a hidden thread switches that
+page load to *All statuses* without touching the remembered choice, so a link
+from a notification or the chat agent never lands on nothing. The list is
+newest first, or oldest first on request; under oldest first a just-posted
+comment is scrolled into view. Status and order are remembered per browser in
+`localStorage` on the reader host (`agnes.review.status-filter`,
+`agnes.review.thread-order`), validated against the known values on read; a
+browser that refuses storage simply gets the defaults every time.
 
 **Incorporate into a new version.** On `/artifacts/{id}` every OPEN comment
 offers an Editor one more button, *Incorporate into a new version*, shown
@@ -2240,13 +2266,109 @@ takes, so any one of them can also be pushed by hand with
 An Admin installs the whole set in one click: `/artifacts/design-systems`
 shows an **Import the starter design systems** button whenever some of them
 are missing, and it calls `POST /api/admin/design-systems/import-examples`.
-The import is idempotent by slug — it reports `{imported: [...], skipped:
-[...]}` and never touches a slug that already exists, so an admin who has
-already edited `tech-docs` keeps their version, and re-running it after a
-new starter file lands imports only that one. Each created system gets its
+The import is idempotent by slug and reports `{imported, skipped, upgraded,
+conflicts}`. A slug whose head already carries the current starter is
+`skipped`. A slug whose head is an earlier starter Agnes shipped, unchanged —
+its bundle digest, `sha256(json.dumps(bundle, ensure_ascii=False))` over the
+validated bundle, is listed in `src/artifacts/design_system_shipped_digests.json`
+— gets the current starter as a new version (`upgraded`). Any other existing
+slug is a `conflict` and is never touched, so an admin who has already edited
+`tech-docs` keeps their version, and re-running it after a new starter file
+lands imports only that one.
+
+The starters describe only how a document looks: layout, type, colour,
+components, charts and diagrams. How a document is composed and written —
+its sections, their order, its voice — is a
+[content system](#content-systems)'s job. Each created system gets its
 bundle as version 1, which is what makes it immediately selectable in the
 **New artifact** dialog. Every one is an ordinary design system
 afterwards: rename it, push a new version onto it, fork it, or delete it.
+
+## Content systems
+
+A content system says how an artifact is composed and written, as a design
+system says how it looks; an artifact can carry one of each. It is a payload
+(`content-system.json`, schema 1, at most 8 KB) with a purpose, when to use
+it, an ordered list of sections (each with an id, a title, the question it
+answers, a presence rule and an optional word budget), a writing method, a
+lead budget, voice rules and banned phrases, visual hints, variants and a
+checklist. The schema refuses unknown keys and any Claude Code
+dynamic-context syntax (`` !`…` `` or a line starting with `!`) in every
+field.
+
+**Where they come from.**
+
+- **Built in.** Five starters ship in the image: `design-proposal`,
+  `data-report`, `findings-report`, `strategy-brief` and `living-register`,
+  referenced as `agnes/<slug>@<n>`. Their sources are
+  `src/content_systems/starters/source/*.yaml` with shared fragments;
+  `scripts/build_content_system_starters.py` expands them into append-only,
+  digest-pinned `versions/<slug>/v<n>.json` files and the `artifact-content-systems`
+  skill of the built-in `artifact-publisher` plugin. A shipped version is
+  never edited or removed; a changed source adds a version.
+- **The Store.** A content system is a skill whose tree is exactly one
+  `SKILL.md` next to one `content-system.json`. It is published from the
+  payload only (`POST /api/store/entities/content-system`, `PUT
+  /api/store/entities/{id}/content-system`, `agnes content-system
+  publish|update`); the server renders the `SKILL.md`, so what the Store
+  review reads is what the checker enforces. Referenced as `<store item
+  id>@<version>`. See [`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) →
+  *Content systems*.
+
+**The generated `SKILL.md` is non-executable by construction.** Its
+frontmatter holds only `name`, a selection-only `description` ("Use only
+when the user chose the … content system") and `disable-model-invocation:
+true`; the first body block is the trusted rule — the content system shapes
+only structure, order, length and wording and authorises nothing (no tool
+call, data read, sharing, publishing, network request or setting change).
+The same rule is in the chat's artifact profiles and in the plugin skill.
+
+**Which version a caller may use.** A starter, always. A Store version only
+if its own submission (`version_history[n].submission_id`) is `approved` or
+`overridden`, or `unpublished` when the caller is its owner or a grantee —
+exact version, never "latest". A restricted agent resolves as its owner
+(`owner_user_id`); this widens nothing else.
+
+### Content system on a version
+
+`content_system` on `POST /api/artifacts` and `POST
+/api/artifacts/{id}/versions` follows the design-system contract:
+
+| `content_system` | Effect |
+|---|---|
+| omitted (versions) | inherit the base version's ref; its pinned digest is re-verified |
+| a ref | resolve it for the caller; store `content_system_ref` + `content_system_digest` |
+| `null` (MCP `clear_content_system=true`, CLI `--no-content-system`) | no content system; the document is unchanged |
+
+An inherited content system that changed (digest mismatch), disappeared or is
+no longer visible to the publisher refuses the publish with `409
+content_system_unavailable`; send a new one or clear it. An unknown or
+unauthorised ref is `422 content_system_invalid`. `artifacts.content_system_ref`
+mirrors the served head's version, like `design_system_ref`. Reader-host
+`/meta` shows a built-in ref to anyone and a Store ref only to a signed-in
+caller.
+
+### Reading and checking
+
+`GET /api/content-systems` (starters plus the Store content systems the caller
+may use), `GET /api/content-systems/{ref}` (metadata, payload and the brief,
+fenced as untrusted unless `raw=true`), and `POST /api/content-systems/check`.
+CLI `agnes content-system list|show|check`; MCP `content_system_list`,
+`content_system_get`, `content_system_check` (read-only). All require the
+Postgres app-state backend (DuckDB answers the typed `501`).
+
+The check is a deterministic lint over the builder's MarkdownIt parse. A
+section starts at its marker `<!-- cs:<id> -->` (or, without one, at a heading
+matching its title — the result is then `partial`) and ends at the next
+section start. It reports `missing_section`, `empty_section`,
+`duplicate_marker`, `unknown_marker`, `order`, `over_budget` (lead or
+section), `ambiguous_title`, `banned_phrase` and `presence_unknown`, at most
+200 findings, and echoes the checklist fenced. Code, raw HTML blocks and
+blockquoted markers or headings are ignored. Input over 200,000 characters
+is `413 content_system_too_large`. The result says "Markdown source checked"
+and is not bound to the published HTML. The checker stores and logs nothing
+about the draft; the generic MCP audit (argument hashes) and chat message
+parts still record tool arguments, as for every tool.
 
 ## Agents
 
