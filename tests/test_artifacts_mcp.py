@@ -63,6 +63,9 @@ def test_artifact_tools_registered():
         "artifact_refresh",
         "artifact_data_settings",
         "artifact_reads",
+        "artifact_links",
+        "artifact_link_add",
+        "artifact_link_remove",
         "artifact_webhook_add",
         "artifact_webhook_test",
         "design_system_list",
@@ -340,6 +343,21 @@ class TestArtifactCommentsTools:
             "version": 2,
         }
 
+    def test_comment_and_reply_send_mentions(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"id": "pct_3"}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_comment("pub1", "hi @Bob", mentions=["bob@example.com"]))
+            assert mock_post.call_args[1]["json"] == {"body": "hi @Bob", "mentions": ["bob@example.com"]}
+            _run(mod.artifact_comment_reply("pub1", "pct_3", "ok @Bob", mentions=["bob@example.com"]))
+            assert mock_post.call_args[0][0].endswith("/api/artifacts/pub1/comments/pct_3/replies")
+            assert mock_post.call_args[1]["json"] == {"body": "ok @Bob", "mentions": ["bob@example.com"]}
+            _run(mod.artifact_comment_reply("pub1", "pct_3", "no mention"))
+            assert mock_post.call_args[1]["json"] == {"body": "no mention"}
+
     def test_open_thread_defaults_prefix_suffix_empty(self):
         mod = _import_mod()
 
@@ -563,8 +581,6 @@ class TestArtifactQueriesBundle:
         assert posted["queries"] == queries
 
     def test_update_sends_design_system(self):
-        """A version without ``design_system`` clears the artifact's
-        provenance, so the MCP path must be able to carry it like REST/CLI."""
         mod = _import_mod()
         data = {"number": 2, "state": "live"}
 
@@ -585,6 +601,27 @@ class TestArtifactQueriesBundle:
             _run(mod.artifact_update("pub1", 1, markdown="# v2"))
 
         assert "design_system" not in mock_post.call_args[1]["json"]
+
+    def test_update_clears_design_system_with_an_explicit_null(self):
+        mod = _import_mod()
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"number": 2}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_update("pub1", 1, markdown="# v2", clear_design_system=True))
+
+        posted = mock_post.call_args[1]["json"]
+        assert "design_system" in posted and posted["design_system"] is None
+
+    def test_update_refuses_both_a_design_system_and_a_clear(self):
+        mod = _import_mod()
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"number": 2}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            with pytest.raises(ValueError):
+                _run(mod.artifact_update("pub1", 1, markdown="# v2", design_system="corp@2", clear_design_system=True))
+        mock_post.assert_not_called()
 
 
 # ── artifact_data / artifact_refresh ─────────────────────────────────────────
@@ -680,6 +717,47 @@ class TestArtifactReadsTool:
 
         assert result == data
         assert mock_get.call_args[0][0].endswith("/api/artifacts/pub1/reads")
+
+
+class TestArtifactLinkTools:
+    def test_links_calls_the_links_route(self):
+        mod = _import_mod()
+        data = {"related": [], "references": [], "referenced_by": []}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_get = AsyncMock(return_value=_mock_resp(data))
+            MC.return_value.__aenter__.return_value.get = mock_get
+            result = _run(mod.artifact_links("pub1"))
+
+        assert result == data
+        assert mock_get.call_args[0][0].endswith("/api/artifacts/pub1/links")
+
+    def test_link_add_posts_the_target(self):
+        mod = _import_mod()
+        data = {"id": "pub2", "title": "T", "status": "draft", "created": True}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp(data, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            result = _run(mod.artifact_link_add("pub1", "pub2"))
+
+        assert result == data
+        assert mock_post.call_args[0][0].endswith("/api/artifacts/pub1/related")
+        assert mock_post.call_args[1]["json"] == {"target": "pub2"}
+
+    def test_link_remove_deletes_the_pair(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_delete = AsyncMock(return_value=_mock_resp({}, status=204))
+            MC.return_value.__aenter__.return_value.delete = mock_delete
+            result = _run(mod.artifact_link_remove("pub1", "pub2"))
+
+        assert result == {"artifact_id": "pub1", "target": "pub2", "removed": True}
+        assert mock_delete.call_args[0][0].endswith("/api/artifacts/pub1/related/pub2")
 
 
 # ── artifact_webhook_add ──────────────────────────────────────────────────────
@@ -1131,6 +1209,14 @@ _ROUTE_CASES = [
             "readership_enabled": True,
             "title": "T",
         },
+    ),
+    (
+        "artifact_settings",
+        (REF,),
+        {"form_responses": True},
+        "patch",
+        "/api/artifacts/P1",
+        {"form_responses": True},
     ),
     ("artifact_password", (REF,), {"password": "s3cret"}, "put", "/api/artifacts/P1/password", {"password": "s3cret"}),
     ("artifact_rotate_link", (REF,), {}, "post", "/api/artifacts/P1/rotate-link", None),

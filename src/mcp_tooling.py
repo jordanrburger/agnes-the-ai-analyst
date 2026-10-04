@@ -753,8 +753,24 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 TITLE_OVERRIDES: dict[str, str] = {
     "agent_builder_propose": "Update The Agent Builder Draft",
     "catalog": "List Available Tables",
+    "wallet_overview": "Read The Agent Wallet Overview",
+    "wallet_purchases": "List Wallet Purchases",
+    "wallet_access_overview": "List Purchased Access And Its Usage",
+    "wallet_paid_fetch": "Buy With Company Wallet",
+    "wallet_status": "Check My Spending Budget",
+    "wallet_discover": "Search Paid Services (x402 Catalog)",
+    "wallet_buy_access": "Buy Purchased Access With Company Wallet",
+    "wallet_access_list": "List Purchased Access I Can Use",
+    "wallet_access_share": "Update Purchased Access Sharing",
+    "wallet_access_usage": "Get Purchased Access Usage",
+    "apify_search_actors": "Search Apify Actors",
+    "apify_fetch_actor_details": "Read Apify Actor Details",
+    "apify_call_actor": "Run An Apify Actor",
+    "apify_get_actor_run": "Check An Apify Actor Run",
+    "apify_get_dataset_items": "Read Apify Dataset Items",
     "agent_runs": "List An Agent's Runs",
     "agent_attention": "List Runs Waiting On You",
+    "agent_schedules": "List Your Scheduled Runs",
     "agent_run_report_outcome": "Report What Became Of An Agent Run",
     "graph_type_map": "List Node Types With Counts",
     "graph_facets": "List Filterable Entity Values",
@@ -805,6 +821,11 @@ TITLE_OVERRIDES: dict[str, str] = {
     "issue_comment": "Add Issue Comment",
     "issue_reply": "Add Issue Reply",
     "issue_resolve": "Close Issue Report",
+    # An agent run's generated output files (TEAG-234) — "files" and
+    # "download" are bare nouns/verbs the derived-title scheme alone
+    # wouldn't flag as an action clearly enough on their own for the first.
+    "agent_job_files": "List Agent Job Files",
+    "agent_job_file_download": "Download Agent Job File",
 }
 
 

@@ -32,6 +32,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
+from app.web.spa import load_spa_routes
 from app.web.admin_nav import (
     ADMIN_NAV_HOME,
     ADMIN_NAV_OFFNAV,
@@ -216,6 +217,7 @@ class TestAdminNavInventoryCoverage:
         routes = {p for p, _ in _admin_get_routes()}
         route_literals = {_route_literal_prefix(p) for p in routes}
         route_literals |= _external_admin_route_literals()
+        route_literals |= {r.path for r in load_spa_routes() if r.spa}
         dead = []
         hrefs = []
         for section in ADMIN_NAV_SECTIONS:
@@ -1007,6 +1009,29 @@ class TestRailCollapseCss:
         start = RAIL_CSS.index("@media (min-width: 1025px) {")
         end = RAIL_CSS.index("@media (max-width: 1024px)")
         return RAIL_CSS[start:end]
+
+    def test_rail_css_braces_balance(self) -> None:
+        """A stray or missing brace silently reparents every rule after it.
+
+        An edit that inserted a block by finding "the last closing brace" put
+        the Agents attention badge inside a neighbouring `(hover: none)` query
+        — so it had no styling at all on an ordinary desktop — and nested its
+        collapsed-strip rules inside another rule, where CSS ignores them.
+        Neither showed up anywhere except on a collapsed rail.
+        """
+        assert RAIL_CSS.count("{") == RAIL_CSS.count("}"), "rail.css braces do not balance"
+
+    def test_the_attention_badge_is_styled_outside_any_media_query(self) -> None:
+        """Its base rule has to apply at every width the rail exists at. Nested
+        one level in (a media query, or another rule) it applies at none of
+        them, and the badge renders as unthemed text."""
+        import re
+
+        found = re.search(r"^html\[data-ui-layout=\"rail\"\] \.rail-i-attn \{", RAIL_CSS, re.M)
+        assert found, (
+            "the attention badge's base rule is indented — it has been nested inside "
+            "a media query or another rule, where it no longer applies"
+        )
 
     def test_icon_mode_rules_are_gated_to_desktop_only(self) -> None:
         """Guards against the collapse mechanism fighting the narrow-screen

@@ -500,7 +500,7 @@
     // name/actions row is scrolled out of view.
     (function stickyBar() {
       const bar = $("pd-stickybar");
-      const heroBar = document.querySelector(".detail-hero__bar");
+      const heroBar = document.querySelector(".detail-hero__title-row");
       if (!bar || !heroBar || !("IntersectionObserver" in window)) return;
       new IntersectionObserver(function (entries) {
         const hidden = !entries[0].isIntersecting;
@@ -994,6 +994,7 @@
       const options = $("pd-access-add-options");
       const commentsOpenBox = $("pd-access-comments-open");
       const commentsVisibleBox = $("pd-access-comments-visible");
+      const formResponsesBox = $("pd-access-form-responses");
       const saveBtn = $("pd-access-save");
       const errEl = $("pd-access-err");
       const dirtyEl = $("pd-access-dirty");
@@ -1005,10 +1006,12 @@
       const peopleAddInput = $("pd-people-add-input");
       const peopleAddBtn = $("pd-people-add");
       const peopleOptions = $("pd-people-add-options");
+      const peopleErrEl = $("pd-people-err");
       const initial = {
         reach: panel.dataset.reach,
         commentsOpen: commentsOpenBox ? commentsOpenBox.checked : null,
         commentsVisible: commentsVisibleBox ? commentsVisibleBox.checked : null,
+        formResponses: formResponsesBox ? formResponsesBox.checked : null,
       };
       const LEVELS = ["read", "contribute", "manage"];
       // The same words the server-rendered rows use (artifact_detail.html
@@ -1163,7 +1166,7 @@
           markDirty();
         });
       });
-      [commentsOpenBox, commentsVisibleBox].forEach(function (box) { if (box) box.addEventListener("change", markDirty); });
+      [commentsOpenBox, commentsVisibleBox, formResponsesBox].forEach(function (box) { if (box) box.addEventListener("change", markDirty); });
 
       // The refusal a reader of this page can act on, in words — the codes
       // the sharing/settings APIs answer with (`audience_exceeded` is a 409
@@ -1263,13 +1266,14 @@
       if (peopleAddInput) peopleAddInput.addEventListener("input", function () {
         const q = peopleAddInput.value.trim();
         if (peopleDebounce) window.clearTimeout(peopleDebounce);
-        if (q.length < 2) { peopleResults = []; refreshPeopleOptions(); clearErr(errEl); return; }
+        if (q.length < 2) { peopleResults = []; refreshPeopleOptions(); clearErr(peopleErrEl); return; }
+        if (findPerson(q)) { clearErr(peopleErrEl); return; }
         peopleDebounce = window.setTimeout(function () {
           fetch("/api/artifacts/people?q=" + encodeURIComponent(q) + "&limit=10", { credentials: "same-origin" })
             .then(function (r) {
               if (peopleAddInput.value.trim() !== q) return null;  // superseded by a later query
               if (r.status === 429) {
-                showErr(errEl, "Too many searches, try again in a minute.");
+                showErr(peopleErrEl, "Too many searches, try again in a minute.");
                 return [];
               }
               return r.ok ? r.json() : { data: [] };
@@ -1328,10 +1332,10 @@
         if (!typed) { peopleAddInput.focus(); return; }
         const target = findPerson(typed);
         if (!target) {
-          showErr(errEl, "No person matches “" + typed + "”. Type at least 2 characters and pick one from the list.");
+          showErr(peopleErrEl, "No person matches “" + typed + "”. Type at least 2 characters and pick one from the list.");
           return;
         }
-        clearErr(errEl);
+        clearErr(peopleErrEl);
         const tr = newPersonRow(target);
         peopleTbody.insertBefore(tr, peopleEmptyRow);
         wirePersonRow(tr);
@@ -1369,6 +1373,7 @@
           const rules = {};
           if (commentsOpenBox && commentsOpenBox.checked !== initial.commentsOpen) rules.comments_open = commentsOpenBox.checked;
           if (commentsVisibleBox && commentsVisibleBox.checked !== initial.commentsVisible) rules.comments_visible = commentsVisibleBox.checked;
+          if (formResponsesBox && formResponsesBox.checked !== initial.formResponses) rules.form_responses = formResponsesBox.checked;
           if (Object.keys(rules).length) {
             const res = await patchJSON(base, rules);
             if (!res.ok) { fail("the comment settings", await refusal(res, "Request failed")); return; }

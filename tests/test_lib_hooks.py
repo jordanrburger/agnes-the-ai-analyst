@@ -627,3 +627,41 @@ def test_legacy_hooks_false_for_third_party_only(tmp_path):
         }
     }), encoding="utf-8")
     assert workspace_has_legacy_hooks(tmp_path) is False
+
+
+def test_command_ownership_learns_the_profile_prefix():
+    from cli.lib.hooks import command_is_ours, command_profile
+    from cli.lib.user_scope import GLOBAL_UPDATE_HOOK_CMD
+
+    named = 'bash -c "( nohup agnes --profile acme update --quiet </dev/null >/dev/null 2>&1 & ) ; true"'
+    assert command_is_ours(named)
+    assert command_profile(named) == "acme"
+    assert command_is_ours('bash -c "agnes --profile=acme-2 statusline --session-start"')
+    assert command_profile('bash -c "agnes --profile=acme-2 statusline --session-start"') == "acme-2"
+    assert command_profile(GLOBAL_UPDATE_HOOK_CMD) == "default"
+    assert command_is_ours(GLOBAL_UPDATE_HOOK_CMD)
+    assert not command_is_ours('bash -c "agnes --profile Evil_Name update --quiet"')
+    assert not command_is_ours("echo hi from another tool")
+
+
+def test_workspace_installer_replaces_profile_prefixed_entries(tmp_path):
+    import json
+
+    from cli.lib.hooks import install_claude_hooks
+
+    ws = tmp_path / "ws"
+    (ws / ".claude").mkdir(parents=True)
+    stale = {
+        "hooks": {
+            "SessionStart": [
+                {"hooks": [{"type": "command", "command": 'bash -c "agnes --profile acme update --quiet"'}]},
+                {"hooks": [{"type": "command", "command": "echo third-party"}]},
+            ]
+        }
+    }
+    (ws / ".claude" / "settings.json").write_text(json.dumps(stale), encoding="utf-8")
+    install_claude_hooks(ws)
+    cfg = json.loads((ws / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    cmds = [h["command"] for e in cfg["hooks"]["SessionStart"] for h in e["hooks"]]
+    assert "echo third-party" in cmds
+    assert not any("--profile" in c for c in cmds)

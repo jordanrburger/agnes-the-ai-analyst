@@ -1569,6 +1569,103 @@ class PatchDataAppRequest(BaseModel):
         return value
 
 
+class DataAppSerialized(BaseModel):
+    """Public shape of one data app row — mirrors ``_serialize()`` exactly,
+    minus the dropped ``secrets_enc``/``service_token_id`` columns."""
+
+    id: str
+    slug: str
+    name: str
+    description: str | None = None
+    owner_user_id: str
+    repo_mode: str
+    repo_url: str | None = None
+    repo_branch: str | None = None
+    deployed_sha: str | None = None
+    runtime_tag: str | None = None
+    state: str
+    state_detail: str | None = None
+    env: str | None = None
+    cpu_limit: str | None = None
+    mem_limit: str | None = None
+    idle_timeout_s: int | None = None
+    sleep_mode: str | None = None
+    parent_app_id: str | None = None
+    is_draft: bool | None = None
+    draft_branch: str | None = None
+    external_url: str | None = None
+    source_ref: str | None = None
+    managed: bool
+    description_override: str | None = None
+    last_request_at: datetime | None = None
+    last_deploy_at: datetime | None = None
+    data_identity: Literal["owner", "viewer"]
+    data_package_ids: list[str] = []
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    kind: Literal["hosted", "linked"]
+    url: str
+    effective_description: str
+    reachable: bool
+
+
+class DataAppOut(DataAppSerialized):
+    """Body of one row in `GET /api/data-apps` — adds the owner's email the
+    route resolves alongside `_serialize()` (the Jinja `/apps` list page
+    resolved the same lookup itself; this is the first JSON caller)."""
+
+    owner_email: str
+
+
+class DataAppDraftOut(BaseModel):
+    """One entry of a prod app's inlined ``drafts`` list — see
+    `get_data_app`."""
+
+    id: str
+    slug: str
+    branch: str | None = None
+    state: str
+    url: str
+
+
+class DataAppDetailOut(DataAppOut):
+    """Body of `GET /api/data-apps/{slug}` — adds the owner/Admin-only
+    inlined drafts list and the resource's sharing visibility (the Jinja
+    detail page resolved both itself; this is the first JSON caller)."""
+
+    drafts: list[DataAppDraftOut] | None = None
+    visibility: Literal["private", "shared", "workspace"]
+
+
+class DataAppPatchOut(DataAppSerialized):
+    """Body of `PATCH /api/data-apps/{slug}` — the bare `_serialize()`
+    shape (no `owner_email`/`visibility`: patch never adds them), plus the
+    optional `redeploy` sub-object a `data_identity` flip can trigger."""
+
+    redeploy: dict[str, Any] | None = None
+
+
+class DataAppDeployOut(BaseModel):
+    """Body of `POST /api/data-apps/{slug}/deploy`."""
+
+    state: Literal["running"]
+    deployed_sha: str
+    tables: dict[str, Any]
+    deploy_check: dict[str, Any] | None = None
+
+
+class DataAppStopOut(BaseModel):
+    """Body of `POST /api/data-apps/{slug}/stop`."""
+
+    state: Literal["stopped"]
+
+
+class DataAppLogsOut(BaseModel):
+    """Body of `GET /api/data-apps/{slug}/logs`."""
+
+    logs: str
+
+
 def _draft_slug(parent_slug: str, branch: str) -> str:
     """Derive the draft's own slug from its parent + branch:
     ``<parent>--<branch>``, lowercased, non-``SLUG_RE`` characters folded to
@@ -1588,7 +1685,7 @@ def _draft_slug(parent_slug: str, branch: str) -> str:
     return cleaned
 
 
-@router.get("")
+@router.get("", response_model=list[DataAppOut])
 async def list_data_apps(
     user: dict = Depends(get_current_user),
     kind: str | None = None,
@@ -1616,7 +1713,7 @@ async def list_data_apps(
         rows = repo.list_linked(source_ref_prefix=f"{source}:" if source is not None else None)
     else:
         rows = repo.list(include_drafts=False)
-    out = []
+    visible: list[tuple[dict, str]] = []
     for r in rows:
         if r.get("state") == "linked_hidden":
             continue  # soft-deleted linked app — not shown
@@ -1629,8 +1726,11 @@ async def list_data_apps(
         # branch and as a belt-and-braces check on the SQL-filtered rows).
         if source is not None and not str(r.get("source_ref") or "").startswith(f"{source}:"):
             continue
-        out.append(serialized)
-    return out
+        visible.append((serialized, r["owner_user_id"]))
+    owner_emails = users_repo().get_by_ids(list({owner_id for _, owner_id in visible}))
+    for serialized, owner_id in visible:
+        serialized["owner_email"] = owner_emails.get(owner_id) or owner_id
+    return [serialized for serialized, _ in visible]
 
 
 async def _redeploy_for_data_identity_locked(row: dict) -> dict:
@@ -1683,7 +1783,7 @@ async def _redeploy_for_data_identity_locked(row: dict) -> dict:
     return {"triggered": True, "ok": True}
 
 
-@router.patch("/{slug}")
+@router.patch("/{slug}", response_model=DataAppPatchOut, response_model_exclude_unset=True)
 async def patch_data_app(
     slug: str,
     payload: PatchDataAppRequest,
@@ -2081,13 +2181,18 @@ def _feature_enabled_for_library() -> bool:
     return True
 
 
-@router.get("/{slug}")
+@router.get("/{slug}", response_model=DataAppDetailOut, response_model_exclude_unset=True)
 async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
+    from app.services.library_sharing import visibility_for
+
     _feature_gate()
     row = _get_row_or_404(slug)
     if not _can_view(user, row):
         raise HTTPException(status_code=403, detail="forbidden")
     out = _serialize(row)
+    owner = users_repo().get_by_id(row["owner_user_id"])
+    out["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
+    out["visibility"] = visibility_for(ResourceType.DATA_APP.value, slug)
     # Drafts are hidden from the list endpoint (`include_drafts=False`);
     # this is where they surface instead — inlined on their PROD parent's
     # detail response. Empty for a draft's own detail (drafts don't have
@@ -2109,7 +2214,12 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     return out
 
 
-@router.post("/{slug}/deploy", dependencies=[Depends(reject_keboola_header_credential)])
+@router.post(
+    "/{slug}/deploy",
+    dependencies=[Depends(reject_keboola_header_credential)],
+    response_model=DataAppDeployOut,
+    response_model_exclude_unset=True,
+)
 async def deploy_data_app(
     slug: str,
     payload: DeployRequest,
@@ -2573,7 +2683,7 @@ async def delete_draft(
     await _teardown_draft(repo, slug, draft, conn, user["id"])
 
 
-@router.post("/{slug}/stop")
+@router.post("/{slug}/stop", response_model=DataAppStopOut)
 async def stop_data_app(
     slug: str,
     user: dict = Depends(get_current_user),
@@ -2735,7 +2845,7 @@ async def set_data_app_secrets(
     return {"updated": True}
 
 
-@router.get("/{slug}/logs")
+@router.get("/{slug}/logs", response_model=DataAppLogsOut)
 async def get_data_app_logs(slug: str, tail: int = 200, user: dict = Depends(get_current_user)):
     _feature_gate()
     row = _get_row_or_404(slug)

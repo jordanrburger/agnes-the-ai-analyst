@@ -74,11 +74,14 @@ def _entry(page: documentation.DocPage, request: Request, **extra) -> dict:
     }
 
 
+MAX_LIST_LIMIT = 100
+
+
 @router.get("/api/documentation", response_model=DocumentationList)
 async def list_documentation(
     request: Request,
     q: str | None = Query(None, description="Search terms; omit to list every page"),
-    limit: int = Query(50, ge=1, le=100),
+    limit: int = Query(50, ge=1, le=MAX_LIST_LIMIT),
     user: dict = Depends(get_current_user),
 ):
     """The documentation pages on this instance, in index order — or, with

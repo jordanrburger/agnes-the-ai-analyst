@@ -186,7 +186,9 @@ def test_the_archive_selection_takes_the_budget_the_rest_of_the_tree_leaves(uplo
     _write(uploads, "newest.bin", b"n" * 40, age_seconds=0)
     _write(uploads, "older.bin", b"o" * 40, age_seconds=60)
 
-    assert [e.name for e in selected_archive_uploads(uploads, budget_bytes=50, visible_names=_all(uploads))] == ["newest.bin"]
+    assert [e.name for e in selected_archive_uploads(uploads, budget_bytes=50, visible_names=_all(uploads))] == [
+        "newest.bin"
+    ]
     assert selected_archive_uploads(uploads, budget_bytes=0, visible_names=_all(uploads)) == []
 
 
@@ -338,3 +340,21 @@ def test_the_undeliverable_note_names_the_file_and_forbids_pretending(uploads):
 
     assert "huge.pptx" in note
     assert "Do not claim to have read it" in note
+
+
+def test_uploads_the_current_message_names_ship_before_newer_ones(tmp_path):
+    import os
+
+    from app.chat.sandbox_uploads import pending_turn_uploads
+
+    (tmp_path / "old.png").write_bytes(b"o" * 60)
+    (tmp_path / "new.png").write_bytes(b"n" * 60)
+    os.utime(tmp_path / "old.png", ns=(1_000_000_000, 1_000_000_000))
+    os.utime(tmp_path / "new.png", ns=(2_000_000_000, 2_000_000_000))
+    visible = frozenset({"old.png", "new.png"})
+    plain, _ = pending_turn_uploads(tmp_path, {}, budget_bytes=100, visible_names=visible)
+    named, _ = pending_turn_uploads(
+        tmp_path, {}, budget_bytes=100, visible_names=visible, priority_names=frozenset({"old.png"})
+    )
+    assert [e.name for e in plain] == ["new.png"]
+    assert [e.name for e in named] == ["old.png"]

@@ -36,13 +36,14 @@ import asyncio
 import html as html_mod
 import json
 import logging
+import mimetypes
 import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -55,6 +56,7 @@ from fastapi.responses import (
 from fastapi.routing import APIRoute
 
 from app.artifacts import pages
+from app.artifacts.access import artifacts_enabled
 from app.artifacts.headers import (
     DESCRIBED_BY_LINK,
     GATE_CSP,
@@ -93,10 +95,12 @@ from app.artifacts.reader_auth import (
     unlock_cookie_name,
     verify_data_token,
     verify_data_token_or_public_snapshot,
+    view_as_read_only_error,
     view_as_refresh_refused,
 )
 from src.artifacts import usage_telemetry
-from src.artifacts.errors import ArtifactError, NotFound
+from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
+from src.artifacts.store_probe import classify_error, is_store_failure
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
     handoff_key,
@@ -136,11 +140,15 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "read-notice.js": ("artifacts/read-notice.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
     "ask-helper.js": ("artifacts/ask-helper.js", "application/javascript; charset=utf-8"),
+    "marked.min.js": ("vendor/marked.min.js", "application/javascript; charset=utf-8"),
+    "markdown-safe.js": ("js/components/markdown_safe.js", "application/javascript; charset=utf-8"),
     "review.js": ("artifacts/review.js", "application/javascript; charset=utf-8"),
+    "respond.js": ("artifacts/respond.js", "application/javascript; charset=utf-8"),
     "agnes-artifact.js": ("artifacts/agnes-artifact.js", "application/javascript; charset=utf-8"),
     "gate.js": ("artifacts/gate.js", "application/javascript; charset=utf-8"),
     "embed-gate.js": ("artifacts/embed-gate.js", "application/javascript; charset=utf-8"),
     "embed-diff.js": ("artifacts/embed-diff.js", "application/javascript; charset=utf-8"),
+    "visual-diff.js": ("artifacts/visual-diff.js", "application/javascript; charset=utf-8"),
     "review.css": ("artifacts/review.css", "text/css; charset=utf-8"),
     "menu.css": ("artifacts/menu.css", "text/css; charset=utf-8"),
     "slide-model.js": ("artifacts/slide-model.js", "application/javascript; charset=utf-8"),
@@ -151,6 +159,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
 }
 
 _STATIC_ROOT = Path(__file__).resolve().parent.parent / "web" / "static"
+_VENDORED_STATIC_PREFIX = "vendor/"
 
 #: The bundled design-system fonts directory and the name pattern served out
 #: of it: the generated ``fonts.css`` stylesheet, plus ``<family>/<file>.woff2``
@@ -252,8 +261,12 @@ class _ReaderRoute(APIRoute):
         document = getattr(self.endpoint, "__name__", "") in _DOCUMENT_ENDPOINTS
         embed = getattr(self.endpoint, "__name__", "") == "version_embed"
 
+        always_served = getattr(self.endpoint, "__name__", "") == "health"
+
         async def handler(request: Request) -> Response:
             try:
+                if request.scope.get("agnes_artifacts_host") and not always_served and not artifacts_enabled():
+                    raise NotFound("artifacts are disabled")
                 return await original(request)
             except HandoffRequired as challenge:
                 if embed and _challenge_format(request, document=True) == "html":
@@ -272,15 +285,31 @@ class _ReaderRoute(APIRoute):
                 apply_chrome_headers(response)
                 return response
             except ArtifactError as exc:
-                if request.method == "GET" and _challenge_format(request, document=document) == "html":
-                    # A person who followed a link gets a page, not the JSON
-                    # body (``{"error":"not_found",...}``) a script expects.
-                    return reader_error_response(request, exc.status, exc.message)
-                response = JSONResponse(exc.as_dict(), status_code=exc.status)
-                apply_chrome_headers(response)
-                return response
+                return _artifact_error_response(request, exc, document=document)
+            except Exception as exc:
+                if not is_store_failure(exc):
+                    raise
+                log.warning(
+                    "artifacts store failure on %s: %s (%s)",
+                    request.url.path,
+                    classify_error(exc),
+                    type(exc).__name__,
+                )
+                return _artifact_error_response(
+                    request,
+                    StoreUnavailable("the artifact store is unavailable; try again shortly"),
+                    document=document,
+                )
 
         return handler
+
+
+def _artifact_error_response(request: Request, exc: ArtifactError, *, document: bool) -> Response:
+    if request.method == "GET" and _challenge_format(request, document=document) == "html":
+        return reader_error_response(request, exc.status, exc.message)
+    response = JSONResponse(exc.as_dict(), status_code=exc.status)
+    apply_chrome_headers(response)
+    return response
 
 
 def reader_error_response(request: Request, status_code: int, message: str = "") -> Response:
@@ -562,9 +591,9 @@ _stream_gate: dict[str, Any] = {"limit": 0, "semaphore": None}
 def _stream_semaphore() -> asyncio.Semaphore:
     """One semaphore per process, rebuilt when the configured limit changes.
 
-    The limit is editable in ``/admin/server-config``, so it is read per call
-    rather than frozen at import; rebuilding on change is safe because an
-    in-flight stream holds a reference to the semaphore it acquired.
+    The limit is read per call rather than frozen at import; rebuilding on
+    change is safe because an in-flight stream holds a reference to the
+    semaphore it acquired.
     """
     from app.instance_config import artifacts_limits
 
@@ -731,7 +760,7 @@ def _ai_snippet(ctx: ReaderContext, number: int | None) -> bytes:
     Independent of the reader-menu opt-out: the menu is a UI choice, while
     an assistant handed the link has no other way to learn what it holds.
     """
-    return pages.ai_head_snippet(str(ctx.artifact["share_id"]), number).encode("utf-8")
+    return (pages.ai_head_snippet(str(ctx.artifact["share_id"]), number) + pages.favicon_link()).encode("utf-8")
 
 
 def _document_response(
@@ -769,6 +798,7 @@ def _meta_payload(ctx: ReaderContext) -> dict:
         "reader_menu": bool(pub["reader_menu"]),
         "comments_open": bool(pub.get("comments_open", True)),
         "comments_visible": bool(pub.get("comments_visible", True)),
+        "form_responses": bool(pub.get("form_responses", False)),
         "design_system": pub.get("design_system_ref"),
         "protected": password_active(pub),
         "expires_at": _iso_expiry(pub.get("expires_at")),
@@ -819,15 +849,27 @@ def _author_label(row: dict, names: dict[str, str]) -> str:
     return "former guest"
 
 
-def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str | None = None) -> list[dict]:
+def _thread_payload(
+    threads: list[dict],
+    names: dict[str, str],
+    viewer_id: str | None = None,
+    artifact_id: str = "",
+) -> list[dict]:
     """Threads as a link holder may see them: display names, never raw ids;
-    ``mine`` says which ones the caller wrote."""
+    ``mine`` says which ones the caller wrote and ``author_key`` is a
+    per-artifact pseudonym that groups one person's comments."""
+    from src.artifacts.secrets import comment_author_key
+
+    def key_of(row: dict) -> str | None:
+        return comment_author_key(artifact_id, row.get("author_user_id"))
+
     out = []
     for thread in threads:
         out.append(
             {
                 "id": thread["id"],
                 "kind": thread.get("kind") or ("passage" if thread.get("selector") else "document"),
+                "origin": thread.get("origin") or "comment",
                 "version_number": thread["version_number"],
                 "selector": thread.get("selector") or {},
                 "title": thread.get("title"),
@@ -837,6 +879,8 @@ def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str |
                 "status_note": thread.get("status_note"),
                 "created_at": str(thread.get("created_at") or ""),
                 "author_name": _author_label(thread, names),
+                "author_key": key_of(thread),
+                "mentions": [{"name": m.get("name")} for m in thread.get("mentions") or []],
                 "mine": bool(viewer_id) and thread.get("author_user_id") == viewer_id,
                 "replies": [
                     {
@@ -844,6 +888,9 @@ def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str |
                         "body": reply.get("body") or "",
                         "created_at": str(reply.get("created_at") or ""),
                         "author_name": _author_label(reply, names),
+                        "author_key": key_of(reply),
+                        "mine": bool(viewer_id) and reply.get("author_user_id") == viewer_id,
+                        "mentions": [{"name": m.get("name")} for m in reply.get("mentions") or []],
                     }
                     for reply in thread.get("replies") or []
                 ],
@@ -1284,7 +1331,7 @@ def _route_catalogue() -> list[dict]:
 
 
 @router.get("/_static/{name}", dependencies=[Depends(_require_host_scope)])
-def static_asset(name: str) -> Response:
+def static_asset(name: str, request: Request) -> Response:
     """Serve one of the allowlisted assets. Anything else is ``404``.
 
     ``name`` never reaches the filesystem: it is a dictionary key, and the
@@ -1299,8 +1346,16 @@ def static_asset(name: str) -> Response:
     path = _STATIC_ROOT / relative
     if not path.is_file():
         raise HTTPException(status_code=404, detail={"error": "not_found"})
-    response = FileResponse(path, media_type=media_type)
+    response = FileResponse(path, media_type=media_type, stat_result=path.stat())
     apply_static_headers(response)
+    if not relative.startswith(_VENDORED_STATIC_PREFIX):
+        response.headers["cache-control"] = "no-cache"
+        etag = response.headers.get("etag")
+        if etag and etag in request.headers.get("if-none-match", ""):
+            not_modified = Response(status_code=304)
+            for header in ("etag", "cache-control", "x-content-type-options", "referrer-policy", "x-robots-tag"):
+                not_modified.headers[header] = response.headers[header]
+            return not_modified
     return response
 
 
@@ -1340,6 +1395,23 @@ def static_font_asset(path: str) -> Response:
     response = FileResponse(resolved, media_type=media_type)
     apply_static_headers(response)
     response.headers["access-control-allow-origin"] = "*"
+    return response
+
+
+@router.get("/favicon.ico", dependencies=[Depends(_require_host_scope)])
+def favicon() -> Response:
+    from app.instance_config import get_instance_favicon
+
+    href = get_instance_favicon()
+    if href.startswith(("https://", "http://")):
+        return RedirectResponse(href, status_code=302)
+    path = pages.favicon_file(href) or (_STATIC_ROOT / pages.DEFAULT_FAVICON)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    media_type = mimetypes.guess_type(path.name)[0] or "image/x-icon"
+    response = FileResponse(path, media_type=media_type)
+    apply_static_headers(response)
+    response.headers["cache-control"] = "public, max-age=300"
     return response
 
 
@@ -1781,14 +1853,26 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
     have.
     """
     pub = ctx.artifact
+    forms = bool(pub.get("form_responses"))
+    shown = number if number is not None else pub.get("head_version")
+
+    def _bare() -> bytes | None:
+        if not forms:
+            return None
+        tag = pages.live_data_script_tag(str(pub["share_id"]), "", form_responses=True, version=shown)
+        return ("\n" + tag).encode("utf-8")
+
     if (pub.get("data_mode") or "none") == "none":
-        return None
+        return _bare()
     if ctx.actor is None or not ctx.actor.get("id"):
         from app.artifacts.reader_auth import public_snapshot_allowed
 
         if public_snapshot_allowed(pub):
-            return ("\n" + pages.live_data_script_tag(str(pub["share_id"]), "", public_snapshot=True)).encode("utf-8")
-        return None
+            tag = pages.live_data_script_tag(
+                str(pub["share_id"]), "", public_snapshot=True, form_responses=forms, version=shown
+            )
+            return ("\n" + tag).encode("utf-8")
+        return _bare()
     version = _version_for_token(ctx, number)
     # ``qh`` is the HEAD's query set, not the shown version's: the data
     # routes always serve the head's queries, and the token is refused once
@@ -1797,7 +1881,7 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
     if not ctx.binding:
         # A reader identity with nothing to bind a token to (an embed code's
         # one-response context) gets no token: an unbound one is refused.
-        return None
+        return _bare()
     token = mint_data_token(
         pub,
         user_id=str(ctx.actor["id"]),
@@ -1807,7 +1891,10 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
         binding=ctx.binding,
     )
     ttl = data_token_ttl(ctx.binding)
-    return ("\n" + pages.live_data_script_tag(str(pub["share_id"]), token, ttl_s=ttl)).encode("utf-8")
+    tag = pages.live_data_script_tag(
+        str(pub["share_id"]), token, ttl_s=ttl, form_responses=forms, version=shown
+    )
+    return ("\n" + tag).encode("utf-8")
 
 
 def _version_for_token(ctx: ReaderContext, number: int | None) -> dict | None:
@@ -1982,25 +2069,33 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
 def raw_document(request: Request, download: int = 0, ctx: ReaderContext = _READ) -> Response:
     """The stored bytes, exactly: no menu, no injection, nothing appended.
 
-    ``?download=1`` redirects to a short-lived presigned URL rather than
-    proxying the bytes — the object store is better at serving an attachment
-    than this process is, and the redirect keeps a 30 MiB download off the
-    stream semaphore entirely.
+    ``?download=1`` serves the file as an attachment. By default it redirects
+    to a short-lived presigned URL, which keeps a large download off the
+    stream semaphore; ``artifacts.download_mode: stream`` serves the same
+    bytes through this process for stores a reader's browser cannot reach.
     """
     svc = _service()
     number = ctx.artifact.get("head_version")
     if number is None:
         raise NotFound("this artifact has no live version")
     if download:
-        # The redirect IS the delivery here; the object store serves it. The
-        # read is recorded only once the presign succeeded, so a failed one
-        # is neither counted nor announced to the readership webhook.
+        from app.instance_config import effective_download_mode
+
+        if effective_download_mode(getattr(svc, "store", None)) == "stream":
+            response = _document_response(_open_document(ctx, number, source="raw"), request=request)
+            response.headers["content-disposition"] = _attachment_disposition(ctx.artifact, number)
+            return response
         location = svc.presign_download(ctx.artifact_id, number)
         _record_read(ctx, number, source="raw")
         response = RedirectResponse(location, status_code=302)
         apply_chrome_headers(response)
         return response
     return _document_response(_open_document(ctx, number, source="raw"), request=request)
+
+
+def _attachment_disposition(pub: dict, number: int) -> str:
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", str(pub.get("title") or "")).strip("-.")[:80] or "artifact"
+    return f'attachment; filename="{stem}-v{number}.html"'
 
 
 @router.get("/p/{share_id}/v/{number}", dependencies=[Depends(_require_host_scope)])
@@ -2134,7 +2229,7 @@ def _embed_diff_tail(ctx: ReaderContext, number: int, vs: str) -> bytes | None:
     this_html = _read_for_diff(ctx, number)
     other_html = _read_for_diff(ctx, other)
     if this_html is None or other_html is None:
-        return None
+        return b'\n<script src="/_static/embed-diff.js"></script>'
     payload = json.dumps({"side": "new" if number > other else "old", "keys": changed_keys(this_html, other_html)})
     payload = payload.replace("<", "\\u003c")
     return (
@@ -2260,13 +2355,18 @@ def _require_version_visibility(ctx: ReaderContext, number: int) -> dict:
 
 @router.get("/p/{share_id}/review/frame", dependencies=[Depends(_require_host_scope)])
 @_content_route
-def review_frame(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -> Response:
+def review_frame(request: Request, v: int | None = None, vs: str = "", ctx: ReaderContext = _READ) -> Response:
     """The document under review, in the one embeddable content response.
 
     ``FRAME_CSP`` (``frame-ancestors 'self'``) instead of ``'none'``, and one
     appended ``review-helper.js`` whose ``data-origin`` names this host — so
     the selections it posts can only reach a parent on the artifacts host,
     not an attacker's page that managed to embed the frame.
+
+    ``?vs=<n>`` is the visual diff's side-by-side mode, with the same meaning
+    and the same leniency as on :func:`version_embed`: the changed blocks are
+    highlighted and the frame reports and follows its scroll position, so the
+    two panes scroll together.
     """
     number = v if v is not None else ctx.artifact.get("head_version")
     if number is None:
@@ -2278,10 +2378,11 @@ def review_frame(request: Request, v: int | None = None, ctx: ReaderContext = _R
         + '"></script>'
     )
     stream = _open_document(ctx, int(number), source="review")
+    diff_tail = _embed_diff_tail(ctx, int(number), vs) if vs else None
     return _document_response(
         stream,
         request=request,
-        tail=tag.encode("utf-8") + _status_tail(ctx, int(number)),
+        tail=tag.encode("utf-8") + (diff_tail or b"") + _status_tail(ctx, int(number)),
         frame=True,
         head=_ai_snippet(ctx, int(number)),
     )
@@ -2365,11 +2466,13 @@ def live(ctx: ReaderContext = _META) -> Response:
     from src.repositories import artifacts_repo
 
     versions = artifacts_repo().list_versions(ctx.artifact_id)
+    visible = _visible_threads(ctx)
     payload = {
         "head_version": ctx.artifact.get("head_version"),
         "updated_at": str(ctx.artifact.get("updated_at") or ""),
         "versions_count": len(versions),
-        "comment_threads": len(_visible_threads(ctx)),
+        "comment_threads": len(visible),
+        "comment_replies": sum(len(thread.get("replies") or []) for thread in visible),
         "status": ctx.artifact["status"],
     }
     response = JSONResponse(payload)
@@ -2519,6 +2622,99 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
     return response
 
 
+def _respond_state(ctx: ReaderContext) -> str:
+    if ctx.actor is None:
+        return "anonymous"
+    if ctx.read_only:
+        return "read_only"
+    if not ctx.artifact.get("form_responses"):
+        return "disabled"
+    if not _may_comment_now(ctx):
+        return "closed"
+    return "ready"
+
+
+def _respond_audience(ctx: ReaderContext) -> str:
+    if ctx.artifact.get("comments_visible", True):
+        return "everyone who can open this document"
+    return "the document's authors and editors"
+
+
+def _reader_display_name(ctx: ReaderContext) -> str:
+    user = ctx.user or {}
+    return str(user.get("name") or user.get("email") or "you")
+
+
+@router.get("/p/{share_id}/respond", dependencies=[Depends(_require_host_scope)])
+def respond(ctx: ReaderContext = _READ) -> Response:
+    """The reader's confirmation window for a form response (Agnes chrome)."""
+    response = HTMLResponse(
+        pages.render_respond_page(
+            ctx.share_id,
+            str(ctx.artifact["title"]),
+            state=_respond_state(ctx),
+            reader_name=_reader_display_name(ctx),
+            audience=_respond_audience(ctx),
+            max_bytes=int(_service().limits["form_response_max_bytes"]),
+        )
+    )
+    apply_chrome_headers(response)
+    return response
+
+
+def _live_version_or_none(ctx: ReaderContext, raw: Any) -> int | None:
+    if not isinstance(raw, int) or isinstance(raw, bool):
+        return None
+    from src.repositories import artifacts_repo
+
+    row = artifacts_repo().get_version(ctx.artifact_id, raw)
+    if row is None or row.get("state") != "live":
+        return None
+    return raw
+
+
+@router.post("/p/{share_id}/responses", dependencies=[Depends(_require_host_scope)])
+async def create_form_response(request: Request, ctx: ReaderContext = _READ) -> Response:
+    """Save the answer a reader confirmed in the respond window as a comment
+    marked ``origin='form'``: ``{"body": "<markdown>", "title"?, "version"?}``."""
+    from src.artifacts.errors import ArtifactError
+
+    if ctx.actor is None:
+        raise ArtifactError("sign_in_required", 403, "sign in to this Agnes instance to send an answer")
+    if ctx.read_only:
+        raise view_as_read_only_error()
+    if not ctx.artifact.get("form_responses"):
+        raise ArtifactError("form_responses_disabled", 409, "this artifact does not accept form responses")
+    _require_comment_gate(ctx)
+    body = await _json_body(request)
+    text = body.get("body") if isinstance(body.get("body"), str) else ""
+    if not text.strip():
+        raise ArtifactError("form_response_empty", 422, "the answer is empty")
+    limit = int(_service().limits["form_response_max_bytes"])
+    if len(text.encode("utf-8")) > limit:
+        raise ArtifactError("form_response_too_large", 422, f"the answer is over the {limit} byte limit")
+
+    def _create() -> dict:
+        thread = _service().create_comment(
+            actor=ctx.service_actor,
+            artifact_id=ctx.artifact_id,
+            body=text,
+            version_number=_live_version_or_none(ctx, body.get("version")),
+            title=body.get("title") if isinstance(body.get("title"), str) else None,
+            origin="form",
+        )
+        _audit_comment(ctx, "artifact.comment.create", thread["id"], kind=thread["kind"], origin="form")
+        return thread
+
+    thread = await asyncio.to_thread(_create)
+    response = JSONResponse(
+        {"id": thread["id"], "kind": thread["kind"], "version_number": thread["version_number"], "status": "open"},
+        status_code=201,
+    )
+    apply_chrome_headers(response)
+    return response
+
+
 # ---------------------------------------------------------------------------
 # comments (same service methods as the main API)
 # ---------------------------------------------------------------------------
@@ -2563,13 +2759,28 @@ def list_comments(status: str | None = None, kind: str | None = None, ctx: Reade
             "head_version": ctx.artifact.get("head_version"),
             "comments_open": bool(ctx.artifact.get("comments_open", True)),
             "comments_visible": bool(ctx.artifact.get("comments_visible", True)),
+            "form_responses": bool(ctx.artifact.get("form_responses", False)),
             "scope": out["scope"],
             "counts": out["counts"],
             "may_comment": bool(out["may_comment"]) and not ctx.read_only,
             "may_moderate": out["may_moderate"],
-            "threads": _thread_payload(out["data"], names, (ctx.actor or {}).get("id")),
+            "threads": _thread_payload(
+                out["data"], names, (ctx.actor or {}).get("id"), ctx.artifact_id
+            ),
         }
     )
+    apply_chrome_headers(response)
+    return response
+
+
+@router.get("/p/{share_id}/comments/mentionable", dependencies=[Depends(_require_host_scope)])
+def mentionable_people(
+    q: str = "", thread: str | None = Query(default=None, max_length=64), ctx: ReaderContext = _READ
+) -> Response:
+    people = _service().mentionable_people(
+        actor=ctx.service_actor, artifact_id=ctx.artifact_id, query=q, thread_id=thread
+    )
+    response = JSONResponse({"data": people})
     apply_chrome_headers(response)
     return response
 
@@ -2609,6 +2820,7 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
     version = raw_version if isinstance(raw_version, int) and not isinstance(raw_version, bool) else None
     text = body.get("body") if isinstance(body.get("body"), str) else ""
     exact = body.get("exact") if isinstance(body.get("exact"), str) else ""
+    mentions = body.get("mentions")
 
     def _create() -> dict:
         # Blocking database work: run off the event loop (review #9).
@@ -2626,6 +2838,7 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
                     "prefix": body.get("prefix") or "",
                     "suffix": body.get("suffix") or "",
                 },
+                mentions=mentions,
             )
         else:
             thread = _service().create_comment(
@@ -2634,8 +2847,11 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
                 body=text,
                 version_number=version,
                 title=body.get("title") if isinstance(body.get("title"), str) else None,
+                mentions=mentions,
             )
-        _audit_comment(ctx, "artifact.comment.create", thread["id"], kind=thread["kind"])
+        _audit_comment(
+            ctx, "artifact.comment.create", thread["id"], kind=thread["kind"], mentions=len(thread.get("mentions") or [])
+        )
         return thread
 
     thread = await asyncio.to_thread(_create)
@@ -2659,8 +2875,9 @@ async def reply(thread_id: str, request: Request, ctx: ReaderContext = _READ) ->
             artifact_id=ctx.artifact_id,
             thread_id=thread_id,
             body=body.get("body") or "",
+            mentions=body.get("mentions"),
         )
-        _audit_comment(ctx, "artifact.comment.reply", thread_id)
+        _audit_comment(ctx, "artifact.comment.reply", thread_id, mentions=len(row.get("mentions") or []))
         return row
 
     row = await asyncio.to_thread(_reply)

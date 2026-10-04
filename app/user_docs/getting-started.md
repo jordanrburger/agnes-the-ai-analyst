@@ -65,7 +65,9 @@ If you are an admin and your instance is not fully set up yet, the row reads
 the steps — connect a source, choose tables, invite people and so on — each
 leading to the admin page where you do it; the panel's **Open setup on
 Admin** link takes you to the full setup checklist. Getting started takes its place
-once setup is complete.
+once setup is complete. **Hide setup steps** in the panel puts the row away
+for this browser without changing anything about the instance; **Show setup
+steps** in the **Help** menu brings it back.
 
 ### 3. Ask a first question
 
@@ -120,7 +122,10 @@ are typing):
 Your account menu (your name or picture) holds your personal pages:
 
 - [Profile](/me/profile) — your details, the groups you belong to, and your
-  access tokens for connecting other tools.
+  access tokens for connecting other tools. Your display name — the name
+  other people see next to your work — is edited there, or from the
+  terminal with `agnes auth set-name "Your Name"`. Your email address stays
+  the same, and signing in again does not undo the change.
 - [My connections](/me/connections) — your own connections to data sources
   and tools.
 - [Activity center](/me/activity) — your recent sessions, usage and data
@@ -129,6 +134,12 @@ Your account menu (your name or picture) holds your personal pages:
   password sign-in.
 - **My watches**, if your instance has artifacts turned on.
 - **Logout**.
+
+The menu also has a **Theme** switch: light, dark, or the system setting.
+Until you pick one, {{ brand }} follows your operating system, so a computer
+set to dark mode gets the dark theme. The exception is an instance your
+admin has set to dark: it starts dark whatever your operating system says.
+Your choice is remembered in this browser.
 
 ## Tips for your first week
 

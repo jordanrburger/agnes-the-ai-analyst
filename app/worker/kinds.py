@@ -116,6 +116,8 @@ distribution mirror, and the api-role write conversions) map onto:
   answer to the channel's surface (in-app notification, Telegram, Slack).
   Enqueued from ``app/worker/runtime.py``'s ``agent_response`` completion
   seam. See ``app/artifacts/watch_delivery.py`` for both.
+- ``artifacts-index`` (LIGHT) — rebuilds one artifact's full-text index row and
+  its detected links, or sweeps every artifact whose index is stale.
 - ``artifacts-summarize`` (LIGHT) — artifacts wave 3: one server-side LLM
   call that writes a summary + keywords for a version published without an
   author summary. Enqueued by
@@ -313,6 +315,7 @@ _DEFAULT_JIRA_REFRESH_LEASE_S = 300
 # follow-up.
 _DEFAULT_JIRA_ORG_REFRESH_LEASE_S = 1800
 _DEFAULT_LIGHT_LEASE_S = 300
+_WALLET_CATALOG_SYNC_LEASE_S = 1200
 # merge_adjacent_files/expire_snapshots/cleanup_old_files/VACUUM can each
 # take a while over a large lake — same shape of issue
 # _DEFAULT_HEARTBEAT_PROTECTED_LEASE_S above exists to fix; left as-is here,
@@ -1152,6 +1155,8 @@ TURN_FAILED_ERROR_PREFIX = "turn_failed: "
 #: `session_id`, `usage`, `raw_answer`), so the paid answer survives on the job and the run row.
 EVALUATOR_UNAVAILABLE_ERROR_PREFIX = "evaluator_unavailable: "
 
+MANDATE_REFUSED_ERROR_PREFIX = "mandate_refused: "
+
 
 def _agent_response_job_timeout_seconds() -> int:
     raw = os.environ.get("AGNES_AGENT_RESPONSE_JOB_TIMEOUT_S")
@@ -1203,6 +1208,7 @@ def _run_agent_response(payload: dict) -> dict:
         raise RuntimeError("agent_response: chat is disabled on this worker process")
 
     from app.chat.headless import await_completion, run_one_shot
+    from src.wallet.mandates import MandateRefused
 
     timeout_s = _agent_response_job_timeout_seconds()
     mode = payload.get("mode", "fresh")
@@ -1215,6 +1221,14 @@ def _run_agent_response(payload: dict) -> dict:
             owner_user_id=payload.get("owner_user_id"),
         )
     else:
+        mandate_kwargs: dict = {}
+        if payload.get("mandate") is not None:
+            from src.wallet.mandates import MandateSpec
+
+            mandate_kwargs = {
+                "mandate": MandateSpec(**payload["mandate"]),
+                "mandate_id": payload.get("mandate_id"),
+            }
         coro = run_one_shot(
             manager,
             user_email=payload["owner_email"],
@@ -1222,6 +1236,7 @@ def _run_agent_response(payload: dict) -> dict:
             prompt=payload["prompt"],
             timeout_s=timeout_s,
             owner_user_id=payload.get("owner_user_id"),
+            **mandate_kwargs,
         )
     # `run_coroutine_threadsafe` schedules onto the loop the live
     # ChatManager actually runs on (this handler itself executes in a
@@ -1246,6 +1261,9 @@ def _run_agent_response(payload: dict) -> dict:
         # `retry_in_seconds=None` on this kind (see `register_all_kinds()`
         # below) means this finalizes straight to `'failed'`, no retry loop.
         raise RuntimeError(f"{CONCURRENCY_CAP_ERROR_PREFIX}{exc}") from exc
+    except MandateRefused as exc:
+        refusal = {"code": exc.code, "message": str(exc)}
+        raise RuntimeError(f"{MANDATE_REFUSED_ERROR_PREFIX}{json.dumps(refusal)}") from exc
 
     _flush_usage_accumulator()
 
@@ -1497,6 +1515,13 @@ def _run_artifacts_summarize(payload: dict) -> dict:
     from src.artifacts.summaries import run_summarize_job
 
     return run_summarize_job(payload)
+
+
+def _run_artifacts_index(payload: dict) -> dict:
+    """``artifacts-index`` — see ``src.artifacts.links.run_index_job``."""
+    from src.artifacts.links import run_index_job
+
+    return run_index_job(payload)
 
 
 def _run_artifacts_code_review(payload: dict) -> dict:
@@ -2154,11 +2179,29 @@ def dispatch_job(job: dict) -> dict | None:
     return result
 
 
+def _run_artifact_mention_deliver(payload: dict) -> None:
+    from app.worker.kinds_artifact_mentions import run_mention_delivery
+
+    run_mention_delivery(payload)
+
+
 def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     """``artifacts-expiry-reminders`` — see ``app.worker.kinds_artifact_expiry``."""
     from app.worker.kinds_artifact_expiry import run_expiry_reminders
 
     return run_expiry_reminders(payload)
+
+
+def _run_wallet_reconcile(payload: dict) -> dict:
+    from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
+
+    return run_wallet_reconcile(payload)
+
+
+def _run_wallet_catalog_sync(payload: dict) -> dict:
+    from app.worker.kinds_wallet_catalog_sync import run_wallet_catalog_sync
+
+    return run_wallet_catalog_sync(payload)
 
 
 def _run_artifacts_usage_telemetry_flush(payload: dict) -> dict:
@@ -2403,6 +2446,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifacts-index",
+            handler=_run_artifacts_index,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifacts-code-review",
             handler=_run_artifacts_code_review,
             lane=LIGHT_LANE,
@@ -2466,6 +2518,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifact-mention-deliver",
+            handler=_run_artifact_mention_deliver,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifacts-expiry-reminders",
             handler=_run_artifacts_expiry_reminders,
             lane=LIGHT_LANE,
@@ -2474,6 +2535,24 @@ def register_all_kinds() -> None:
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             # No retry: the next 15-minute tick picks up whatever is still
             # pending, and a notice is claimed once whatever happens here.
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="wallet-reconcile",
+            handler=_run_wallet_reconcile,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="wallet-catalog-sync",
+            handler=_run_wallet_catalog_sync,
+            lane=LIGHT_LANE,
+            lease_seconds=_WALLET_CATALOG_SYNC_LEASE_S,
             retry_in_seconds=None,
         )
     )

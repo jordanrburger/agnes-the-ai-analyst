@@ -74,6 +74,7 @@ MigrationTask = GenericCopyTask
 _PK_COLUMNS: dict[str, list[str]] = {
     "chat_broker_tickets": ["token"],
     "artifact_user_grants": ["artifact_id", "user_id"],
+    "purchased_access_groups": ["access_id", "group_id"],
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
     "agent_execution_profiles": ["agent_id"],
     "agent_tool_approvals": ["agent_id", "grant_key"],
@@ -179,6 +180,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_versions": ["artifact_id", "number"],
     "artifact_grants": ["artifact_id", "group_id"],
     "artifact_counters": ["scope", "key", "bucket"],
+    "artifact_search_index": ["artifact_id"],
     "design_system_versions": ["design_system_id", "number"],
     # artifacts wave 2 (0123) — PG-only with no DuckDB source. A stored
     # snapshot is keyed by (artifact, query name) because the object it

@@ -666,6 +666,32 @@ def test_a_late_nack_for_an_earlier_submit_does_not_retract_the_current_one():
     assert out["noId"] == {"shown": ["first", "ok"], "refused": ["second", "third"]}
 
 
+def test_a_daily_budget_refusal_tells_the_page_the_limit_is_spent():
+    """The `/agents` Boundaries readout is a page-load snapshot; the gate's
+    `daily_budget` frame is what tells the page to stop showing headroom
+    (`agnes:daily-limit-reached`, Devin review on #3048). Other errors —
+    including the per-conversation budget — must not."""
+    out = _run(
+        r"""
+const EVENTS = [];
+global.dispatchEvent = (e) => { EVENTS.push(e.type); return true; };
+if (typeof CustomEvent === 'undefined') global.CustomEvent = class { constructor(t) { this.type = t; } };
+(async () => {
+  const p = P({ resolveSlug: () => '', sessionExtras: () => ({ profile: 'agent-builder' }) });
+  const sent = p.send('hello');
+  await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'error', kind: 'max_session_tokens', message: 'conversation budget' });
+  const afterOther = EVENTS.slice();
+  ws.frame({ type: 'error', kind: 'daily_budget', message: 'Daily spend cap of $7.50 reached.' });
+  console.log(JSON.stringify({ afterOther, all: EVENTS }));
+})();
+"""
+    )
+    assert out["afterOther"] == []
+    assert out["all"] == ["agnes:daily-limit-reached"]
+
+
 # ── Phases (spec §2) ──────────────────────────────────────────────────────
 # `phase` is the one "something is happening" field; these pin the table in
 # the spec row by row, because each row is a sentence the author reads while

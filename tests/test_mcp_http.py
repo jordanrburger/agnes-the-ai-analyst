@@ -406,6 +406,7 @@ class TestToolRegistration:
             # Triple-surface with GET /api/glossary/search + `agnes glossary
             # search`.
             "glossary_search",
+            "glossary_get",
             # The metric REGISTRY (`metric_definitions`) — the canonical SQL
             # and business rules an agent must adapt rather than invent.
             # Triple-surface with GET /api/metrics + GET /api/metrics/{id} +
@@ -636,6 +637,12 @@ class TestToolRegistration:
             # job's status/result — the counterpart to `admin_job_get` for a
             # caller who is not an admin. Mirrors GET /api/v1/jobs/{job_id}.
             "agent_job_get",
+            # An agent run's generated output files (TEAG-234) — job_id-scoped
+            # list/download over the same run, mirroring `agent_job_get`'s
+            # ownership posture. Triple-surface with GET /api/v1/jobs/{job_id}/
+            # files(/download).
+            "agent_job_files",
+            "agent_job_file_download",
             "agent_builder_propose",
             # Agent-as-API monthly usage (agent-api V1b, Task 8). Triple-
             # surface with GET /api/v1/agents/{slug}/usage +
@@ -649,11 +656,27 @@ class TestToolRegistration:
             "agent_runs",
             "agent_run_get",
             "agent_attention",
+            "agent_schedules",
             # External outcomes (autonomous-coding-agents design §G) — the
             # retrospective loop's write. Triple-surface with POST
             # /api/v1/agents/{slug}/runs/{run_id}/outcome and
             # `agnes agent run outcome`.
             "agent_run_report_outcome",
+            "wallet_overview",
+            "wallet_purchases",
+            "wallet_access_overview",
+            "wallet_paid_fetch",
+            "wallet_status",
+            "wallet_discover",
+            "wallet_buy_access",
+            "wallet_access_list",
+            "wallet_access_share",
+            "wallet_access_usage",
+            "apify_search_actors",
+            "apify_fetch_actor_details",
+            "apify_call_actor",
+            "apify_get_actor_run",
+            "apify_get_dataset_items",
             # Hosted data apps (data-apps platform plan, Task 11) — list/get
             # for any authenticated user with view access, deploy/logs for
             # app owner or Admin. Triple-surface with /api/data-apps* +
@@ -737,6 +760,9 @@ class TestToolRegistration:
             "artifact_read",
             "artifact_query",
             "artifact_reads",
+            "artifact_links",
+            "artifact_link_add",
+            "artifact_link_remove",
             "artifact_webhook_add",
             "artifact_webhook_test",
             "design_system_list",
@@ -760,6 +786,11 @@ class TestToolRegistration:
             "artifact_comment_get",
             "artifact_comment_status",
             "artifact_comment_delete",
+            "artifact_decisions",
+            "artifact_decision_add",
+            "artifact_decision_update",
+            "artifact_decision_delete",
+            "artifact_decision_suggest",
             "artifact_webhook_list",
             "artifact_webhook_remove",
             "artifact_tag_list",
@@ -2345,3 +2376,4 @@ class TestCollectionGetBudget:
         }
         out = self._get(mod, detail, files_page)
         assert out["files_next_offset"] is None
+

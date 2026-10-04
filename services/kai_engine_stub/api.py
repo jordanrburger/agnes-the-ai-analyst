@@ -591,6 +591,27 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("All 22 steps ran. Final answer: the number you were looking for is 42."),
         {"type": "finish"},
     ],
+    # A hand-drawn chart fenced as ```svg — what a model does after its
+    # matplotlib import fails and it writes the SVG itself. The chart channel
+    # is raw inline <svg>, but the fence must still come out as the chart, not
+    # its markup; streamed in pieces so the half-written fence is on screen
+    # for a while (it stays code until its </svg> arrives).
+    "svgchart": [
+        _text("Revenue per open day held up until August:\n\n```svg\n"),
+        _text('<svg viewBox="0 0 960 300" width="960" height="300" xmlns="http://www.w3.org/2000/svg">\n'),
+        _text('<text x="20" y="24" font-family="sans-serif" font-size="17" font-weight="bold">'),
+        _text("Revenue per open day (thousand CZK)</text>\n"),
+        _text('<line x1="60" y1="240" x2="920" y2="240" stroke="#999"/>\n'),
+        _text('<polyline points="70,179 172,106 275,104 377,113 480,120 582,166 685,72 787,200 890,150" '),
+        _text('fill="none" stroke="#8a5a2b" stroke-width="3"/>\n'),
+        _text('<g font-family="sans-serif" font-size="12" fill="#555" text-anchor="middle">'),
+        _text('<text x="70" y="260">Jan</text><text x="685" y="260">Jul</text>'),
+        _text('<text x="787" y="260">Aug</text><text x="890" y="260">Sep*</text></g>\n'),
+        _text('<text x="60" y="285" font-family="sans-serif" font-size="11" fill="#777">'),
+        _text("* September up to the 26th</text>\n</svg>\n```\n\n"),
+        _text("## Conclusion\n\nAugust was the weakest month; September is recovering.\n"),
+        {"type": "finish"},
+    ],
     # An AskUserQuestion round-trip. The engine parks the question on the
     # approval channel (`tool-approval-request` on a call named
     # AskUserQuestion) and the provider turns it into Agnes's own question
@@ -782,6 +803,29 @@ def _record(event: dict) -> bytes:
     return f"data: {json.dumps(event, ensure_ascii=False)}\n\n".encode()
 
 
+def _stub_photos() -> dict[str, bytes]:
+    from io import BytesIO
+
+    from PIL import Image, ImageDraw
+
+    def encode(im: Image.Image, fmt: str, **kw: object) -> bytes:
+        buf = BytesIO()
+        im.save(buf, fmt, **kw)
+        return buf.getvalue()
+
+    photos: dict[str, bytes] = {}
+    palette = [(214, 96, 77), (67, 147, 195), (120, 180, 90), (230, 180, 60), (150, 110, 190)]
+    for i, color in enumerate(palette, start=1):
+        size = (3000, 2000) if i % 2 else (1200, 1800)
+        im = Image.new("RGB", size, color)
+        draw = ImageDraw.Draw(im)
+        draw.ellipse((size[0] // 4, size[1] // 4, size[0] * 3 // 4, size[1] * 3 // 4), fill=(255, 255, 255))
+        photos[f"outputs/{i:02d}.jpg"] = encode(im, "JPEG", quality=90)
+    frames = [Image.new("RGB", (200, 200), c) for c in palette[:2]]
+    photos["outputs/06.gif"] = encode(frames[0], "GIF", save_all=True, append_images=frames[1:], duration=300, loop=0)
+    return photos
+
+
 @app.post("/api/chat")
 async def chat(request: Request, authorization: str | None = Header(default=None)):
     _verify_session_jwt(authorization)
@@ -793,6 +837,8 @@ async def chat(request: Request, authorization: str | None = Header(default=None
     approvals_supported = bool(body.get("supportsApprovalRequestedEvent"))
     chat_id = str(body["id"])
     _touch_sandbox(chat_id)
+    if "photos" in message.lower():
+        _session_files[chat_id].update(_stub_photos())
     if "deliverable" in message.lower():
         _session_files[chat_id].update(
             {

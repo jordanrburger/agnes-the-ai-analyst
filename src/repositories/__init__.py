@@ -245,6 +245,7 @@ __all__ = [
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
     "artifact_watches_repo",
+    "artifact_decisions_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
     # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
@@ -259,6 +260,8 @@ __all__ = [
     "agent_execution_profiles_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
+    "wallet_repo",
+    "wallet_access_repo",
     # Session-analysis clustering (0146_session_topics) — Postgres-only
     "session_facet_embeddings_repo",
     "session_topics_repo",
@@ -933,6 +936,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_watches": {
         PG: ("src.repositories.artifact_watches_pg", "ArtifactWatchesPgRepository"),
     },
+    "artifact_decisions": {
+        PG: ("src.repositories.artifact_decisions_pg", "ArtifactDecisionsPgRepository"),
+    },
     # Session facets (0122_session_facets) — POSTGRES-ONLY under the A3
     # ratchet. No DuckDB sibling; resolving this on a DuckDB-backed instance
     # raises RequiresPostgresBackend, which app/main.py turns into a 501.
@@ -965,6 +971,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # the management routes answer the typed 501.
     "agent_credentials": {
         PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
+    },
+    "wallet": {
+        PG: ("src.repositories.wallet_pg", "WalletPgRepository"),
+    },
+    "wallet_access": {
+        PG: ("src.repositories.wallet_access_pg", "WalletAccessPgRepository"),
     },
     # Session-analysis clustering (0146_session_topics) — POSTGRES-ONLY under
     # the A3 ratchet, same as session_facets above. No DuckDB siblings.
@@ -1632,6 +1644,11 @@ def artifact_watches_repo() -> Any:
     return _build("artifact_watches")
 
 
+def artifact_decisions_repo() -> Any:
+    """Decisions recorded against an artifact (PG-only)."""
+    return _build("artifact_decisions")
+
+
 # Session facets (0122_session_facets) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
 def session_facets_repo() -> Any:
@@ -1668,6 +1685,14 @@ def agent_execution_profiles_repo() -> Any:
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
 def agent_credentials_repo() -> Any:
     return _build("agent_credentials")
+
+
+def wallet_repo() -> Any:
+    return _build("wallet")
+
+
+def wallet_access_repo() -> Any:
+    return _build("wallet_access")
 
 
 # Session-analysis clustering (0146_session_topics) — POSTGRES-ONLY, same as

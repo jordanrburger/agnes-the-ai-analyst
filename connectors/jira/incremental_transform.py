@@ -15,6 +15,8 @@ from pathlib import Path
 import pandas as pd
 
 # Import transform functions from batch transform
+from app.utils import get_data_dir
+
 from .file_lock import parquet_month_lock
 from .transform import (
     ATTACHMENTS_SCHEMA,
@@ -46,7 +48,7 @@ logger = logging.getLogger(__name__)
 _MONTH_KEY_PATTERN = re.compile(r"^\d{4}-\d{2}$")
 
 DEFAULT_RAW_DIR = Path(os.environ.get("DATA_DIR", "/data")) / "extracts" / "jira" / "raw"
-DEFAULT_OUTPUT_DIR = Path(os.environ.get("DATA_DIR", "/data")) / "extracts" / "jira" / "data"
+DEFAULT_OUTPUT_DIR = get_data_dir() / "extracts" / "jira" / "data"
 
 
 def upsert_dataframe(

@@ -137,16 +137,16 @@ def list_sessions(
         "-q",
         help="Search session_id or filename",
     ),
-    tag: str | None = typer.Option(None, "--tag", help="Only sessions a reviewer tagged with this tag. Needs Postgres."),
+    tag: str | None = typer.Option(
+        None, "--tag", help="Only sessions a reviewer tagged with this tag. Needs Postgres."
+    ),
     review: str | None = typer.Option(
         None,
         "--review",
         help="Review queue: 'needs_review' (the extraction flagged it, or somebody asked), "
         "'reviewed', or 'unreviewed' (nobody has looked). Needs Postgres.",
     ),
-    rating: str | None = typer.Option(
-        None, "--rating", help="A reviewer's own call: 'good' or 'bad'. Needs Postgres."
-    ),
+    rating: str | None = typer.Option(None, "--rating", help="A reviewer's own call: 'good' or 'bad'. Needs Postgres."),
     limit: int = typer.Option(50, "--limit", help="Rows per page (1–200)"),
     offset: int = typer.Option(0, "--offset"),
     sort: str = typer.Option(
@@ -393,7 +393,9 @@ def search_sessions(
 
     # Origin, stated rather than assumed — same `[scope]` convention as
     # `agnes query`'s auto-fallback note.
-    typer.echo("[scope] server — cross-user transcripts live only where they were collected", err=True)
+    from cli.query_hints import scope_line
+
+    typer.echo(scope_line("server — cross-user transcripts live only where they were collected"), err=True)
 
     resp = api_get("/api/admin/sessions/search", params=params)
     _handle_error(resp, "sessions search")
@@ -641,8 +643,7 @@ def kpis(
     # how much failed, never what.
     for tool in data.get("failing_tools") or []:
         typer.echo(
-            f"  ! {tool['tool_name']:<20} {tool['errors']:>5} of {tool['invocations']:<6} "
-            f"({tool['rate'] * 100:.1f}%)"
+            f"  ! {tool['tool_name']:<20} {tool['errors']:>5} of {tool['invocations']:<6} ({tool['rate'] * 100:.1f}%)"
         )
     typer.echo(f"Tokens total:       {data.get('tokens_total', 0):,}")
     # `session_coverage` says how much of the window was measured: `none` -> the server
@@ -660,7 +661,15 @@ def kpis(
         )
     else:
         typer.echo(f"Cost total:         {_fmt_cost(data.get('cost_usd_total'))}")
-    if data.get("cost_basis") == "primary_model":
+    per_model = data.get("per_model_sessions") or 0
+    if data.get("cost_basis") == "per_model":
+        typer.echo("                    (each session priced per model, from its recorded turns)")
+    elif data.get("cost_basis") == "primary_model" and per_model:
+        typer.echo(
+            f"                    ({per_model} session(s) priced per model from recorded turns, "
+            "the rest at their primary model's rates)"
+        )
+    elif data.get("cost_basis") == "primary_model":
         typer.echo("                    (each session priced at its primary model's rates)")
     guessed = data.get("default_priced_sessions") or 0
     if guessed:
@@ -670,7 +679,9 @@ def kpis(
         )
     dur = data.get("duration_seconds") or {}
     if dur.get("p50") is not None:
-        typer.echo(f"Session length:     p50 {_fmt_duration(int(dur['p50']))} · p95 {_fmt_duration(int(dur.get('p95') or 0))}")
+        typer.echo(
+            f"Session length:     p50 {_fmt_duration(int(dur['p50']))} · p95 {_fmt_duration(int(dur.get('p95') or 0))}"
+        )
     if data.get("cache_accounting") == "unknown":
         # A transcript that never recorded cache tokens is stored as zero, so
         # every figure above is a floor — say it rather than let the number

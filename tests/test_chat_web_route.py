@@ -452,3 +452,21 @@ class TestWebJourneyMetricsBodyStamp:
         monkeypatch.setattr("src.repositories.use_pg", lambda: False)
         body = api_client.get("/chat").text
         assert 'data-web-journey-metrics="0"' in body
+
+
+class TestArtifactMenuEntry:
+    """The "+" menu's Artifact item opens a picker backed by ``GET /api/artifacts``,
+    which answers ``404 artifacts_disabled`` while the ``artifacts`` switch is off —
+    so the entry is drawn only while the switch is on."""
+
+    def test_menu_has_no_artifact_entry_while_artifacts_are_off(self, api_client: TestClient, monkeypatch):
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+        body = api_client.get("/chat").text
+        assert 'id="chat-plus-menu"' in body
+        assert 'data-upload-action="artifact"' not in body
+        assert 'data-upload-action="data"' in body
+
+    def test_menu_offers_the_artifact_entry_once_artifacts_are_on(self, api_client: TestClient, monkeypatch):
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        body = api_client.get("/chat").text
+        assert 'data-upload-action="artifact"' in body

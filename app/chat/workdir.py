@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import logging
+import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 if TYPE_CHECKING:
     from app.chat.profiles import ChatProfile
 
 from app.chat.persistence import ChatRepository
+from app.chat.types import validate_chat_session_id
 from src.initial_workspace import (
     TemplateStatus,
     initialize_default_workspace,
@@ -36,6 +40,10 @@ UPLOADS_DIRNAME = "uploads"
 #: workdir (agent-writable, no personal-workspace link at all) must never be
 #: mistaken for.
 UPLOADS_SYNC_MARKER = ".agnes-uploads-synced"
+
+UPLOADS_OBJECTS_DIRNAME = ".objects"
+UPLOAD_STORAGE_FLAT = "flat"
+UPLOAD_STORAGE_BY_ID = "by_id"
 
 #: Workspace entries ``prepare_session_dir`` symlinks into a session dir
 #: (``CLAUDE.local.md`` only when ``include_personal_override``). "scaffolds"
@@ -86,6 +94,9 @@ WORKSPACE_LINK_ENTRIES = (
 _FEATURE_GATED_SKILLS = {
     "agnes-data-apps-extras": ("data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
     "connect-this-tool": ("mcp", "connector_ui_enabled", "AGNES_MCP_CONNECTOR_UI_ENABLED", True),
+    "artifact-collaboration": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
+    "artifact-live-data": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
+    "artifact-publisher": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
 }
 
 
@@ -274,6 +285,90 @@ def _prune_disabled_feature_skills(ws: Path) -> None:
             logger.warning("workdir: could not prune skill %s", skill_name, exc_info=True)
 
 
+#: Names a template uses to keep an empty directory in version control. A
+#: directory holding nothing else is scaffolding — a place to PUT something —
+#: so whatever a session has there came from the turn.
+_PLACEHOLDER_NAMES = frozenset({".gitkeep", ".keep"})
+
+#: Deliverables live in ``outputs/`` by convention — the workspace prompt says
+#: so and the agent-API harvest scans it — so it is never template, whatever a
+#: template puts there.
+_NEVER_TEMPLATE = frozenset({"outputs"})
+
+
+def _is_template_dir(path: Path) -> bool:
+    """Whether a workspace directory carries CONTENT the template provided.
+
+    A directory the template filled (a data reference tree, a docs tree) is
+    template: nothing in a session's copy of it came from the turn. A
+    directory the template only reserved — ``deliverables/`` holding one
+    ``.gitkeep`` — is the opposite: it exists precisely so a turn can write
+    there, and skipping it would hide the deliverable the listing is for.
+
+    Stops at the first real file rather than counting them, so an 800-file
+    reference tree costs one hit. Unreadable counts as template, which keeps
+    the previous behaviour rather than flooding the listing — and that needs
+    ``onerror``: ``os.walk`` swallows a directory it cannot list by default
+    and simply yields nothing for it, which would read here as "no content,
+    so reserved" and put the whole tree back into the drawer.
+    """
+
+    def _raise(exc: OSError) -> None:
+        raise exc
+
+    try:
+        for _root, _dirs, files in os.walk(path, onerror=_raise):
+            for name in files:
+                if name not in _PLACEHOLDER_NAMES:
+                    return True
+    except OSError:
+        return True
+    return False
+
+
+def template_workspace_entries(template_root: Path) -> frozenset[str]:
+    """Top-level names a session that holds the WHOLE template inherits
+    rather than produces.
+
+    The engine session-file listing skips these at the top level so the
+    template does not bury the deliverable the reader came for. The set used
+    to be ``WORKSPACE_LINK_ENTRIES`` alone — an inventory of the template THIS
+    repo ships — which silently assumed no operator adds to it. An
+    ``initial_workspace`` that ships its own trees (a data-package reference
+    tree, a docs tree) fell straight through and filled the drawer with files
+    no turn ever wrote.
+
+    ``template_root`` is the tree the engine actually packs into its sandbox
+    (``app.api.kai._workspace_template_root``: the admin's synced template
+    when one is registered, else the bundled default) — NOT the owner's
+    per-user workspace. The workspace is a copy that can lag the template
+    (``needs_reinit`` keys on the Agnes version, not the template SHA), and it
+    carries per-user files, so reading it would hide a ``docs/answer.md``
+    after an operator drops ``docs/`` from the template, and could mistake a
+    reserved directory for a filled one.
+
+    So the shipped inventory is the floor and the template on disk supplies
+    the rest — minus the directories it only RESERVED (see
+    :func:`_is_template_dir`), which are where a turn puts things.
+
+    Only a listing over a copy of the whole template wants this set. A host
+    session dir gets just ``WORKSPACE_LINK_ENTRIES`` linked in
+    (:meth:`WorkdirManager.prepare_session_dir`), so the host walk keeps
+    skipping exactly that — an operator's ``docs/`` never reaches a host
+    session, and a ``docs/`` that does appear there is the turn's own output.
+
+    Fails toward showing MORE: an unreadable or absent template yields just
+    the shipped set, so the worst case is the old behaviour, never a hidden
+    deliverable.
+    """
+    base = frozenset(WORKSPACE_LINK_ENTRIES)
+    try:
+        found = {p.name for p in template_root.iterdir() if not p.is_dir() or _is_template_dir(p)}
+    except (OSError, ValueError):
+        return base
+    return (base | found) - _NEVER_TEMPLATE
+
+
 def _ensure_workspace_provenance_rails(ws: Path) -> None:
     """Append the ```sources contract to an operator-supplied workspace
     ``CLAUDE.md`` that lacks it — best-effort, like every other step that
@@ -317,6 +412,96 @@ def user_uploads_dir(user_email: str) -> Path:
     from app.utils import get_data_dir
 
     return get_data_dir() / "users" / _safe_email_dir(user_email) / "workspace" / UPLOADS_DIRNAME
+
+
+def _contained_session_dir(root: Path, chat_id: str) -> Path:
+    validate_chat_session_id(chat_id)
+    resolved_root = root.resolve()
+    target = (resolved_root / chat_id).resolve()
+    if target.parent != resolved_root:
+        raise ValueError("chat id escapes the sessions root")
+    return target
+
+
+def session_dir_for(user_email: str, chat_id: str) -> Path:
+    from app.utils import get_data_dir
+
+    return _contained_session_dir(get_data_dir() / "users" / _safe_email_dir(user_email) / "sessions", chat_id)
+
+
+_PLAIN_UPLOAD_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
+_UPLOAD_ID_RE = re.compile(r"^cup_[0-9a-f]{16}$")
+
+
+def new_upload_id() -> str:
+    return f"cup_{uuid4().hex[:16]}"
+
+
+def upload_storage_path(user_email: str, upload_id: str, filename: str, storage: str = UPLOAD_STORAGE_BY_ID) -> Path:
+    if not isinstance(filename, str) or not _PLAIN_UPLOAD_NAME_RE.fullmatch(filename):
+        raise ValueError("invalid upload name")
+    uploads = user_uploads_dir(user_email)
+    if storage == UPLOAD_STORAGE_FLAT:
+        return uploads / filename
+    if storage != UPLOAD_STORAGE_BY_ID:
+        raise ValueError("unknown upload storage layout")
+    if not isinstance(upload_id, str) or not _UPLOAD_ID_RE.fullmatch(upload_id):
+        raise ValueError("invalid upload id")
+    return uploads / UPLOADS_OBJECTS_DIRNAME / upload_id / filename
+
+
+def contained_upload_path(user_email: str, row: dict) -> Path | None:
+    try:
+        path = upload_storage_path(
+            user_email, str(row["id"]), str(row["filename"]), str(row.get("storage") or UPLOAD_STORAGE_FLAT)
+        )
+        root = user_uploads_dir(user_email).resolve()
+        if path.is_symlink() or not path.resolve().is_relative_to(root):
+            return None
+    except (ValueError, KeyError, OSError, RuntimeError):
+        return None
+    return path
+
+
+def remove_upload_storage(user_email: str, row: dict) -> None:
+    import shutil
+
+    path = contained_upload_path(user_email, row)
+    if path is None:
+        return
+    if row.get("storage") == UPLOAD_STORAGE_BY_ID:
+        shutil.rmtree(path.parent, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
+
+
+SESSION_UPLOADS_LINKED = "linked"
+SESSION_UPLOADS_NO_SESSION = "no_session"
+
+
+def link_session_uploads(user_email: str, chat_id: str, names: list[str]) -> str:
+    for name in names:
+        if not isinstance(name, str) or not _PLAIN_UPLOAD_NAME_RE.match(name):
+            raise ValueError("invalid upload name")
+    sdir = session_dir_for(user_email, chat_id)
+    if sdir.is_symlink():
+        raise OSError("the session dir is a symlink")
+    if not sdir.exists():
+        return SESSION_UPLOADS_NO_SESSION
+    if not sdir.is_dir():
+        raise OSError("the session dir is not a directory")
+    target_dir = sdir / UPLOADS_DIRNAME
+    if target_dir.is_symlink() or not target_dir.is_dir():
+        raise OSError("the session uploads entry is not a directory")
+    if target_dir.resolve().parent != sdir:
+        raise OSError("the session uploads entry escapes the session dir")
+    src_dir = user_uploads_dir(user_email)
+    for name in names:
+        src = src_dir / name
+        if src.is_symlink() or not src.is_file():
+            raise OSError("the staged upload is not a regular file")
+        os.link(src, target_dir / name)
+    return SESSION_UPLOADS_LINKED
 
 
 class WorkdirManager:
@@ -615,6 +800,7 @@ class WorkdirManager:
         only — it is never persisted, so no schema migration is involved.
         """
         sessions_root = self.user_sessions_root(user_email)
+        _contained_session_dir(sessions_root, chat_id)
         sessions_root.mkdir(parents=True, exist_ok=True)
         sdir = sessions_root / chat_id
         sdir.mkdir(parents=True, exist_ok=True)
@@ -770,14 +956,13 @@ class WorkdirManager:
         import os
         import shutil
 
-        from app.chat.sandbox_uploads import visible_upload_names
+        from app.chat.sandbox_uploads import visible_upload_paths
 
         uploads_dir = sdir / UPLOADS_DIRNAME
         if uploads_dir.is_symlink():
             uploads_dir.unlink()
         uploads_dir.mkdir(parents=True, exist_ok=True)
-        src_dir = ws / UPLOADS_DIRNAME
-        visible = visible_upload_names(user_email, chat_id)
+        visible = visible_upload_paths(user_email, chat_id)
         for existing in uploads_dir.iterdir():
             if existing.name == UPLOADS_SYNC_MARKER or existing.name in visible:
                 continue
@@ -791,23 +976,10 @@ class WorkdirManager:
                 shutil.rmtree(existing, ignore_errors=True)
             else:
                 existing.unlink(missing_ok=True)
-        for name in visible:
-            target = src_dir / name
+        for name, target in visible.items():
             link = uploads_dir / name
-            # The upload endpoint (`app/api/chat_uploads.py`) only ever
-            # writes a plain regular file directly under `src_dir` — never a
-            # symlink. `target.is_symlink()` here means something else put
-            # one there (the workspace uploads dir is agent-writable), and
-            # `is_file()` alone follows it: hard-linking through it would
-            # expose whatever it resolves to — possibly outside `src_dir`
-            # entirely — into the session's mounted uploads view (#2869,
-            # round 5). Rejected outright rather than realpath-checked: a
-            # legitimate upload is never a symlink, so there is no case to
-            # allow.
             if target.is_symlink() or not target.is_file():
                 continue
-            # Unconditional: never "only if missing" — see the forged-link
-            # paragraph above.
             if link.exists() or link.is_symlink():
                 if link.is_dir() and not link.is_symlink():
                     shutil.rmtree(link, ignore_errors=True)
@@ -983,6 +1155,7 @@ class WorkdirManager:
         Only intersection-filtered .claude/skills entries are copied in."""
         import shutil
 
+        _contained_session_dir(self._data_dir / "ephemeral_sessions", chat_id)
         root = self._data_dir / "ephemeral_sessions" / chat_id
         if root.exists():
             shutil.rmtree(root)

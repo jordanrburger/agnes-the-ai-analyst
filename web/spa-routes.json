@@ -2,7 +2,7 @@
   "routes": [
     {
       "path": "/admin/knowledge-digests",
-      "spa": false,
+      "spa": true,
       "title": "Knowledge digests",
       "chrome": "admin",
       "guard": "knowledge_digests",
@@ -38,6 +38,160 @@
       "chrome": "admin",
       "admin": true,
       "stylesheets": ["css/icon_btn.css", "css/admin_mcp_sources.css"]
+    },
+    {
+      "path": "/admin/mcp-tools/{tool_id}/grants",
+      "spa": false,
+      "title": "Tool grants",
+      "chrome": "admin",
+      "admin": true,
+      "entity": "mcp_tool"
+    },
+    {
+      "path": "/admin/agents",
+      "spa": false,
+      "title": "Agents",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true
+    },
+    {
+      "path": "/admin/studio/suggestions",
+      "spa": false,
+      "title": "Studio suggestions",
+      "chrome": "admin",
+      "guard": "studio",
+      "admin": true,
+      "stylesheets": ["css/icon_btn.css", "css/admin_studio_suggestions.css"]
+    },
+    {
+      "path": "/admin/issues",
+      "spa": false,
+      "title": "Issue reports",
+      "chrome": "admin",
+      "guard": "issue_reports",
+      "admin": true,
+      "stylesheets": ["css/filter_toolbar.css", "css/issue_pages.css"]
+    },
+    {
+      "path": "/admin/store",
+      "spa": false,
+      "title": "Store moderation",
+      "chrome": "admin",
+      "guard": "store_moderation",
+      "admin": true
+    },
+    {
+      "path": "/admin/store/lint",
+      "spa": true,
+      "title": "Store lint",
+      "chrome": "admin",
+      "admin": true,
+      "stylesheets": ["css/admin_store_lint.css"]
+    },
+    {
+      "path": "/admin/store/submissions",
+      "spa": false,
+      "title": "Submissions",
+      "chrome": "admin",
+      "admin": true,
+      "stylesheets": ["css/admin_store_submissions.css"]
+    },
+    {
+      "path": "/admin/store/submissions/{submission_id}",
+      "spa": false,
+      "title": "Submission detail",
+      "chrome": "admin",
+      "admin": true,
+      "entity": "store_submission"
+    },
+    {
+      "path": "/admin/tokens",
+      "spa": false,
+      "title": "Access tokens",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true,
+      "stylesheets": ["css/admin_tokens.css"]
+    },
+    {
+      "path": "/admin/sync",
+      "spa": false,
+      "title": "Sync",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true
+    },
+    {
+      "path": "/admin/marketplaces",
+      "spa": false,
+      "title": "Marketplaces",
+      "chrome": "admin",
+      "admin": true
+    },
+    {
+      "path": "/documentation",
+      "spa": false,
+      "title": "Documentation",
+      "chrome": "app",
+      "admin": false
+    },
+    {
+      "path": "/me/memory-mining",
+      "spa": false,
+      "title": "Memory mining",
+      "chrome": "app",
+      "admin": false,
+      "stylesheets": ["css/section_card.css"]
+    },
+    {
+      "path": "/connections/{source_id}",
+      "spa": false,
+      "title": "Connection",
+      "chrome": "app",
+      "admin": false,
+      "entity": "mcp_source"
+    },
+    {
+      "path": "/admin/semantic-sources",
+      "spa": false,
+      "title": "Semantic sources",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true
+    },
+    {
+      "path": "/catalog/t/{table_id}",
+      "spa": false,
+      "title": "Table",
+      "chrome": "app",
+      "admin": false,
+      "entity": "table"
+    },
+    {
+      "path": "/catalog/p/{slug}",
+      "spa": false,
+      "title": "Data package",
+      "chrome": "app",
+      "admin": false,
+      "entity": "data_package_by_slug",
+      "detail_back": "data_package"
+    },
+    {
+      "path": "/apps",
+      "spa": false,
+      "title": "Data apps",
+      "chrome": "app",
+      "admin": false
+    },
+    {
+      "path": "/wallet",
+      "spa": true,
+      "title": "Wallet",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
     }
   ]
 }

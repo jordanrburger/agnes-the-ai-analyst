@@ -31,17 +31,21 @@ from pydantic import BaseModel, Field
 
 from app.api.artifacts_models import (
     DesignSystemDetail,
+    DesignSystemExampleOut,
+    DesignSystemExamplesResponse,
     DesignSystemOut,
     DesignSystemsListResponse,
     DesignSystemVersionCreated,
 )
-from app.artifacts.access import human_id, require_person
+from app.artifacts.access import human_id, require_artifacts_enabled, require_person
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
 from src.artifacts.designs import BundleError, DesignLimits, validate_bundle
 from src.audit_helpers import log_safe
 
-router = APIRouter(prefix="/api/design-systems", tags=["design-systems"])
+router = APIRouter(
+    prefix="/api/design-systems", tags=["design-systems"], dependencies=[Depends(require_artifacts_enabled)]
+)
 
 #: The starter bundles shipped with the source tree — one JSON file per
 #: design system, ``{slug, name, description, note, bundle}``, where
@@ -163,12 +167,31 @@ def _enqueue_deletions(repo: Any, keys: list[str]) -> None:
         artifacts_repo().enqueue_blob_deletions(conn, None, keys)
 
 
+def _enrich_with_owner_and_guide_url(rows: list[dict]) -> list[dict]:
+    from app.instance_config import artifacts_config
+    from src.repositories import users_repo
+
+    cfg = artifacts_config()
+    emails = users_repo().get_by_ids(list({row["owner_user_id"] for row in rows}))
+    for row in rows:
+        row["owner_email"] = emails.get(row["owner_user_id"]) or row["owner_user_id"]
+        row["guide_url"] = (
+            f"https://{cfg['host']}/ds/{row['slug']}" if cfg.get("host") and row.get("head_version") else None
+        )
+    return rows
+
+
 @router.get("", response_model=DesignSystemsListResponse, response_model_exclude_unset=True)
 def list_design_systems(
     owner: str | None = None, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
+    from app.instance_config import artifacts_config
+
     owner_id = human_id(user) if owner == "me" else None
-    return {"data": repo.list(owner_user_id=owner_id)}
+    return {
+        "data": _enrich_with_owner_and_guide_url(repo.list(owner_user_id=owner_id)),
+        "reader_host_configured": bool(artifacts_config().get("host")),
+    }
 
 
 @router.post("", status_code=201, response_model=DesignSystemOut, response_model_exclude_unset=True)
@@ -348,12 +371,44 @@ def delete_bundle_version(
 # A separate router because the path lives under `/api/admin/...` (the prefix
 # an operator surface wears here, cf. `app/api/artifacts_admin.py`), not
 # under the catalogue's own `/api/design-systems`.
-admin_router = APIRouter(prefix="/api/admin/design-systems", tags=["design-systems"])
+admin_router = APIRouter(
+    prefix="/api/admin/design-systems", tags=["design-systems"], dependencies=[Depends(require_artifacts_enabled)]
+)
 
 
 class ImportExamplesResponse(BaseModel):
     imported: list[str] = Field(description="Slugs created by this call.")
     skipped: list[str] = Field(description="Slugs that already existed and were left untouched.")
+
+
+def _examples_unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail={
+            "error": "examples_unavailable",
+            "message": f"no starter design systems found at {EXAMPLE_DESIGN_SYSTEMS_DIR}",
+        },
+    )
+
+
+@admin_router.get(
+    "/examples",
+    response_model=DesignSystemExamplesResponse,
+    responses={503: {"description": "The image ships no starter design systems."}},
+)
+def list_example_design_systems(user: Any = Depends(require_admin)) -> DesignSystemExamplesResponse:
+    """The starter design systems shipped with the source tree — a
+    read-only listing of what ``POST .../import-examples`` would create, so
+    a caller can tell which of them are already installed without importing
+    anything."""
+    examples = load_example_design_systems()
+    if not examples:
+        raise _examples_unavailable()
+    return DesignSystemExamplesResponse(
+        data=[
+            DesignSystemExampleOut(slug=e["slug"], name=e["name"], description=e.get("description")) for e in examples
+        ]
+    )
 
 
 @admin_router.post("/import-examples", response_model=ImportExamplesResponse)
@@ -373,13 +428,7 @@ def import_example_design_systems(
     """
     examples = load_example_design_systems()
     if not examples:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "error": "examples_unavailable",
-                "message": f"no starter design systems found at {EXAMPLE_DESIGN_SYSTEMS_DIR}",
-            },
-        )
+        raise _examples_unavailable()
 
     uid = human_id(user)
     limits = _limits()

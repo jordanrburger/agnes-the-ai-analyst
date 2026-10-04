@@ -130,7 +130,7 @@ agnes admin telemetry reprocess
 POST /api/admin/telemetry/reprocess
 ```
 
-This clears `session_processor_state` rows for `processor_name IN ('usage', 'marketplace_rollup_30d')`, `usage_events`, `usage_session_summary`, `usage_tool_daily`, `usage_marketplace_item_daily`, and `usage_marketplace_item_window` in one transaction, then triggers fresh extraction. The verification processor is untouched.
+This clears `session_processor_state` rows for `processor_name IN ('usage', 'marketplace_rollup_30d')`, `usage_events`, `usage_session_summary`, `usage_tool_daily`, `usage_marketplace_item_daily`, and `usage_marketplace_item_window`, then triggers fresh extraction. On Postgres this is one transaction; on the DuckDB app-state backend `usage_events` is cleared first, in batches (avoiding a crash a single DELETE causes once it holds a few hundred thousand rows), and the remaining tables are cleared together afterward. The verification processor is untouched.
 
 ## 6. Privacy posture
 

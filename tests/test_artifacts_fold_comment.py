@@ -384,7 +384,7 @@ def test_the_deep_link_pins_the_prefill_to_the_session_new_chat_created():
     `currentChatId` happens to name when the promise settles."""
     js = CHAT_JS.read_text(encoding="utf-8")
     code = _code_only(js)
-    new_chat = code[code.index("async function newChat(agentSlug, artifactId) {") :]
+    new_chat = code[code.index("async function newChat(agentSlug, artifactId") :]
     new_chat = new_chat[: new_chat.index("\n}\n")]
     assert "return created.id;" in new_chat
     deep_link = code[code.index("const _artifactId = _takeArtifactIdFromUrl();") :]
@@ -602,13 +602,6 @@ def test_the_discuss_persona_knows_which_source_it_is_editing():
 
 
 def test_the_discuss_persona_pages_the_source_and_carries_the_version_forward():
-    """Two things a naive fold silently gets wrong: `artifact_read` returns at
-    most 40 000 characters per call, so the source must be paged with
-    `offset=next_offset` until `truncated` is false — publishing a partial
-    page would truncate the document; and `artifact_update` stores only what
-    it is given, so the head's design system and summary/keywords must be
-    re-sent or they are dropped — while the live-data queries are the one
-    thing the server carries forward when the call omits them."""
     from app.chat.profiles import get_profile
 
     p = get_profile("artifact-discuss")
@@ -620,7 +613,7 @@ def test_the_discuss_persona_pages_the_source_and_carries_the_version_forward():
         # Carry-forward, with the tool that exposes each piece; `queries` is
         # omitted, never rebuilt (see the next test).
         assert "queries" in fold and "carried forward" in fold
-        assert "design_system_ref" in fold and "design_system" in fold
+        assert "OMIT `design_system`" in fold or "Do NOT send `design_system`" in fold
         assert "head_summary" in fold and "keywords" in fold
         assert "artifact_update" in fold
 

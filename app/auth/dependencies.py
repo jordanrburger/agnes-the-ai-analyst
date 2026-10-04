@@ -812,6 +812,51 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
     return _dependency
 
 
+_human_credential_base = require_session_or_user_pat(allow_stack_surface=False)
+
+
+def require_human_credential(request: Request, user: dict = Depends(get_current_user)) -> dict:
+    user = _human_credential_base(request, user)
+    denied = HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="This endpoint requires a human credential: an interactive session or your own full-surface PAT",
+    )
+    state = getattr(request, "state", None)
+    if getattr(state, "chat_session_id", None):
+        raise denied
+    payload = getattr(state, "token_payload", None) or {}
+    if payload.get("scope") == "chat" or payload.get("chat_session_id"):
+        raise denied
+    return user
+
+
+_PERSON_PAT_SCOPES = frozenset({"cli-login", "general", "bootstrap-analyst"})
+
+
+def _is_person_token_payload(payload: dict | None) -> bool:
+    if not payload:
+        return False
+    scope = payload.get("scope")
+    if payload.get("typ") == "session":
+        return scope is None
+    if payload.get("typ") == "pat":
+        return scope is None or scope in _PERSON_PAT_SCOPES
+    return False
+
+
+def require_person_credential(request: Request, user: dict = Depends(get_current_user)) -> dict:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.service_accounts import is_person
+
+    payload = getattr(request.state, "token_payload", None)
+    if isinstance(user, PRINCIPAL_TYPES) or not is_person(user) or not _is_person_token_payload(payload):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This endpoint requires a signed-in person's session or their own personal access token",
+        )
+    return user
+
+
 def reject_keboola_header_credential(user: dict = Depends(get_current_user)) -> dict:
     """Block the X-StorageApi-Token header credential from routes that mint
     durable follow-on credentials — a Cowork setup bundle (setup token +

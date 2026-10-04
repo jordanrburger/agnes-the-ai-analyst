@@ -1,0 +1,19 @@
+{# The file page's graph card as a page of its own — the no-JavaScript
+   reader's destination from the file page's `<noscript>` link, same reason
+   and same shape as `library_graph_standalone.html`. #}
+{% extends "base_ds.html" %}
+
+{% block head_extra %}
+{% import "macros/_detail.html" as detail with context %}
+{{ detail.styles() }}
+{% include "macros/_graph_styles.html" %}
+{% endblock %}
+
+{% block content %}
+<div class="container">
+  <p style="margin: 0 0 var(--space-4);">
+    <a href="/library/{{ collection.slug }}/f/{{ file.id }}">&larr; {{ file.filename }}</a>
+  </p>
+  {% include "library_file_graph_section.html" %}
+</div>
+{% endblock %}

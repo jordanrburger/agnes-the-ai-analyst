@@ -278,6 +278,21 @@ def test_comment_replies_to_thread(runner, api):
     assert api.calls[-1][2]["json"] == {"body": "+1"}
 
 
+def test_comment_sends_mentions_on_a_thread_and_a_reply(runner, api):
+    api.route("POST", "/api/artifacts/p1/comments", httpx.Response(201, json={"id": "pct_1", "kind": "document"}))
+    api.route("POST", "/api/artifacts/p1/comments/pct_1/replies", httpx.Response(201, json={"id": "pcr_1"}))
+    opened = runner.invoke(
+        app, ["artifact", "comment", "p1", "--body", "hi @Bob", "--mention", "bob@example.com", "--mention", "c@example.com"]
+    )
+    assert opened.exit_code == 0, opened.output
+    assert api.calls[-1][2]["json"]["mentions"] == ["bob@example.com", "c@example.com"]
+    replied = runner.invoke(
+        app, ["artifact", "comment", "p1", "--thread", "pct_1", "--body", "hi", "--mention", "bob@example.com"]
+    )
+    assert replied.exit_code == 0, replied.output
+    assert api.calls[-1][2]["json"] == {"body": "hi", "mentions": ["bob@example.com"]}
+
+
 def test_comment_delete_thread(runner, api):
     api.route("DELETE", "/api/artifacts/p1/comments/pct_1", httpx.Response(204))
     result = runner.invoke(app, ["artifact", "comment", "p1", "--thread", "pct_1", "--delete"])
@@ -574,6 +589,23 @@ def test_update_require_head_sends_the_flag(runner, api, tmp_path):
     result = runner.invoke(app, ["artifact", "update", "p1", "--html", str(html), "--base-version", "1"])
     assert result.exit_code == 0, result.output
     assert "require_head" not in api.calls[-1][2]["json"]
+
+
+def test_update_keeps_sets_or_clears_the_design_system(runner, api, tmp_path):
+    html = tmp_path / "r.html"
+    html.write_text("<h1>hi</h1>")
+    api.route("POST", "/api/artifacts/p1/versions", httpx.Response(201, json={"number": 2, "state": "live"}))
+    base = ["artifact", "update", "p1", "--html", str(html), "--base-version", "1"]
+    assert runner.invoke(app, base).exit_code == 0
+    assert "design_system" not in api.calls[-1][2]["json"]
+    assert runner.invoke(app, [*base, "--design-system", "house@2"]).exit_code == 0
+    assert api.calls[-1][2]["json"]["design_system"] == "house@2"
+    assert runner.invoke(app, [*base, "--no-design-system"]).exit_code == 0
+    posted = api.calls[-1][2]["json"]
+    assert "design_system" in posted and posted["design_system"] is None
+    posts = sum(1 for call in api.calls if call[0] == "POST")
+    both = runner.invoke(app, [*base, "--design-system", "house@2", "--no-design-system"])
+    assert both.exit_code == 2 and sum(1 for call in api.calls if call[0] == "POST") == posts
 
 
 def test_data_shows_manifest(runner, api):

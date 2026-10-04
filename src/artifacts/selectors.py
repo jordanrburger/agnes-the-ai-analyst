@@ -32,6 +32,7 @@ __all__ = [
     "MAX_THREAD_BYTES",
     "Selector",
     "anchor_present",
+    "anchorable_text_of_html",
     "parse_selector",
     "text_of_html",
     "validate_body",
@@ -371,14 +372,72 @@ def text_of_html(html: str) -> str:
     return _normalize(unescaped)
 
 
-def anchor_present(selector: Selector, text: str) -> bool:
-    """Whether ``selector.exact`` still occurs in ``text`` (both normalised).
+_JS_STRING_LITERAL_RE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`", re.DOTALL)
+_JS_ESCAPE_RE = re.compile(r"\\(u\{[0-9a-fA-F]{1,6}\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|\r\n|[\s\S])")
+_SCRIPT_OPEN_TAG_REST_RE = re.compile(r"(?:[^>\"']|\"[^\"]*\"|'[^']*')*>")
+_JS_SIMPLE_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0", "\n": "", "\r\n": ""}
+MAX_SCRIPT_TEXT_CHARS = 5_000_000
 
-    Used as the server-side check (spec §8.4) that a thread's quote is still
-    anchorable in the version's rendered text -- prefix/suffix are advisory
-    context only and are not required to match.
-    """
-    needle = _normalize(selector.exact)
+
+def _decode_js_escape(match: re.Match[str]) -> str:
+    token = match.group(1)
+    if token[0] == "u" and len(token) > 1:
+        digits = token[2:-1] if token[1] == "{" else token[1:]
+        try:
+            return chr(int(digits, 16))
+        except (ValueError, OverflowError):
+            return ""
+    if token[0] == "x" and len(token) == 3:
+        return chr(int(token[1:], 16))
+    return _JS_SIMPLE_ESCAPES.get(token, token)
+
+
+def _join_surrogates(value: str) -> str:
+    return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def _script_bodies(html: str):
+    pos = 0
+    while True:
+        opener = _SCRIPT_OPEN_RE.search(html, pos)
+        if opener is None:
+            return
+        tag_rest = _SCRIPT_OPEN_TAG_REST_RE.match(html, opener.end())
+        if tag_rest is None:
+            return
+        closer = _SCRIPT_CLOSE_RE.search(html, tag_rest.end())
+        if closer is None:
+            return
+        yield html[tag_rest.end() : closer.start()]
+        pos = closer.end()
+
+
+def script_literal_text(html: str) -> str:
+    pieces: list[str] = []
+    total = 0
+    for body in _script_bodies(html or ""):
+        for literal in _JS_STRING_LITERAL_RE.finditer(body):
+            decoded = _join_surrogates(_JS_ESCAPE_RE.sub(_decode_js_escape, literal.group(0)[1:-1]))
+            text = _normalize(html_lib.unescape(_replace_tags_with_space(decoded)))
+            if not text:
+                continue
+            pieces.append(text)
+            total += len(text) + 1
+            if total >= MAX_SCRIPT_TEXT_CHARS:
+                return " ".join(pieces)
+    return " ".join(pieces)
+
+
+def anchorable_text_of_html(html: str) -> str:
+    return _normalize(text_of_html(html) + " " + script_literal_text(html))
+
+
+def _squash(value: str) -> str:
+    return "".join((value or "").split())
+
+
+def anchor_present(selector: Selector, text: str) -> bool:
+    needle = _squash(selector.exact)
     if not needle:
         return False
-    return needle in _normalize(text)
+    return needle in _squash(text)

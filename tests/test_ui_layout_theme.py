@@ -588,7 +588,7 @@ class TestRailOptIn:
         # Available-but-not-yet-added marketplace items are surfaced and the
         # ones already in the stack are marked (not filtered out).
         assert "Agents can use this" in text
-        assert "any plugin or skill available to you" in text.lower()
+        assert "any plugin, skill or connected system" in text.lower()
         # The "work in progress" notice is GONE (AGT-6). It said agents were
         # saved but that running them was still to come — and running them is
         # what the Chat button on each card now does, so the notice was
@@ -630,7 +630,9 @@ class TestRailOptIn:
         (Mark ready / Back to draft), reuses the list's `data-ag-del` hook and
         its DELETE /api/v1/agents/{id} handler, and — unlike the list card —
         confirms first, because here it is one button away from a primary
-        action on the config the caller is looking at."""
+        action on the config the caller is looking at. The list card's Delete
+        has since moved behind its row menu and confirms too; both doors go
+        through one `deleteAgent`."""
         resp = web_client.get("/agents", cookies=admin_cookie)
         assert resp.status_code == 200
         text = resp.text
@@ -643,9 +645,10 @@ class TestRailOptIn:
         assert fn, "headActionsHtml not found"
         existing = fn.group(1).rsplit("return statusPill(a) +", 1)[-1]
         assert existing.index('class="cc-btn ag-del-btn"') < existing.index("data-ag-status")
-        # Confirms only for the builder button; the list card is unchanged.
+        # Confirms, through the shared delete — the handler hands off rather
+        # than deleting by itself.
         assert "window.confirm(" in text
-        assert "t.classList.contains('ag-del-btn')" in text
+        assert "deleteAgent(t.getAttribute('data-ag-del'), { confirm: true })" in text
         # Delete is for an agent that EXISTS. A never-saved placeholder shows
         # "Save as draft" instead and is discarded by leaving — offering both
         # would be two buttons for one outcome.
@@ -662,7 +665,10 @@ class TestRailOptIn:
         assert resp.status_code == 200
         text = resp.text
         assert "ag-card--default" not in text
-        assert "Default agent" not in text
+        # "Default agent" survives in the page ONCE: the card renderer's meta
+        # line for the seeded default row (`metaLineHtml`), a JS string
+        # literal — never a rendered stack-derived card.
+        assert text.count("Default agent") == 1
         assert "ag-badge--system" not in text
         # With no agents yet the grid falls back to the build-your-first empty
         # state rather than a stack-derived card.
@@ -2282,9 +2288,10 @@ class TestRailChatsDestination:
         were on just to LOOK at the list; with one card in the slot for
         everyone, an admin's card can open the way a member's does.
 
-        What did NOT come back with it: the dismissal. No "Skip setup", no
-        per-browser flag, no pre-paint script, no "Show setup checklist" entry
-        to undo it. The card leaves on its own when the chain completes."""
+        What did NOT come back with it: the second menu entry. There is no
+        "Show setup checklist" beside "Show setup steps", and no second card
+        standing by in the slot. The dismissal itself is asserted in
+        `test_the_admin_chain_can_be_hidden_and_brought_back`."""
         self._enable_chat(web_client, monkeypatch)
         import app.web.router as _router
 
@@ -2329,9 +2336,82 @@ class TestRailChatsDestination:
         # The count never rides on the Admin row.
         admin_row = rail.split('<div class="rail-admin">', 1)[1].split("</div>", 1)[0]
         assert "rail-i-count" not in admin_row, "the count must not ride on Admin"
-        # No dismissal, no way back from one.
-        for gone in ("data-setupchain-skip", "rail-restart-setupchain", "agnes.setupchain.skipped", "Skip setup"):
+        # One way back, not two: "Show setup steps" is the restore entry.
+        for gone in ("rail-restart-setupchain", "Show setup checklist", "data-chain-alternate"):
             assert gone not in rail, gone
+
+    def test_the_admin_chain_can_be_hidden_and_brought_back(self, web_client, admin_cookie, monkeypatch):
+        """The card can be put away, and the Help menu brings it back.
+
+        It had no dismissal for a while, on the argument that the card leaves
+        on its own when the chain completes. On an instance in use it does not
+        complete: the last step reads done only while no table is outside a
+        package, no package is unshared and no account is uncovered, and a
+        file someone uploads or a package an admin keeps private on purpose
+        reopens it. So every admin read "Finish setup — 1 left" on an instance
+        set up months ago, with nothing to click that would clear it. No count
+        can tell a gap from a decision; the admin can, so the admin gets the
+        control.
+
+        The flag is a per-BROWSER display preference, like the analyst card's
+        (`agnes.journey.skipped`): the chain's steps are readings of instance
+        state, so there is nothing to write that would make them read done.
+        Stamped before first paint, because the card sits in the foot, whose
+        height positions every row above it."""
+        self._enable_chat(web_client, monkeypatch)
+        import app.web.router as _router
+
+        monkeypatch.setitem(
+            _router.templates.env.globals,
+            "admin_setup_rail",
+            lambda: {
+                "done": 5,
+                "total": 6,
+                "remaining": 1,
+                "complete": False,
+                "steps": [{"label": "Simulate a person", "done": False, "failed": False, "href": "/admin/access"}],
+            },
+        )
+        page = web_client.get("/library", cookies=admin_cookie).text
+        rail = page.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+
+        # The control: a button inside the panel, under the door to /admin.
+        panel = rail.split('id="rail-setupchain-panel"', 1)[1].split("</div>\n</div>", 1)[0]
+        assert "data-setupchain-skip" in panel, "the panel has no way to put the card away"
+        assert panel.index("Open setup on Admin") < panel.index("data-setupchain-skip")
+        assert ">Hide setup steps<" in panel
+
+        # Pre-paint: an inline script reads the flag BEFORE the card's markup,
+        # so a hidden card never flashes and the foot never jumps.
+        before_card = rail.split('id="railSetupChain"', 1)[0]
+        assert 'localStorage.getItem("agnes.setupchain.skipped")' in before_card
+        assert 'setAttribute("data-setupchain-skipped", "1")' in before_card
+
+        # The attribute hides the chain card and only the chain card — the
+        # analyst card keeps its own flag and its own rule.
+        css = web_client.get("/static/css/rail.css").text
+        assert 'html[data-ui-layout="rail"][data-setupchain-skipped="1"] .rail-getstarted.rail-setupchain {' in css
+        assert (
+            'html[data-ui-layout="rail"][data-journey-skipped="1"] .rail-getstarted:not(.rail-setupchain) {' in css
+        ), "skipping the analyst checklist must not take the setup card with it"
+
+        # The way back is still rendered while the card is hidden: the Help
+        # entry depends on the chain being pending, not on the card showing.
+        assert 'id="rail-show-setup"' in rail
+
+        js = web_client.get("/static/js/rail_setupchain.js").text
+        hide = js.split("[data-setupchain-skip]", 1)[1].split("showSetup", 1)[0]
+        assert "setHidden(true)" in hide
+        assert "setOpen(false)" in hide, "the panel stays pinned open under a hidden card"
+        assert "Help menu" in hide, "the toast does not say where the card went"
+        show = js.split('getElementById("rail-show-setup")', 1)[1]
+        assert show.index("setHidden(false)") < show.index("setOpen(true)"), (
+            "opening a panel inside a card that is still display:none shows nothing"
+        )
+        # Storage that throws (private mode) must not take the click with it.
+        store = js.split("function setHidden(", 1)[1].split("\n  }\n", 1)[0]
+        assert "try {" in store and "catch" in store
+        assert "removeAttribute(ATTR)" in store and "localStorage.removeItem(KEY)" in store
 
     def test_the_slot_holds_one_occupant_and_setup_comes_first(self, web_client, admin_cookie, monkeypatch):
         """Admin onboarding and member onboarding are different jobs, and the

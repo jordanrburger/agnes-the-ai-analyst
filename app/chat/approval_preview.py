@@ -160,6 +160,7 @@ PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
             "title",
             "note",
             "design_system",
+            "clear_design_system",
             "queries",
             "summary",
             "keywords",
@@ -167,7 +168,11 @@ PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
         }
     ),
 }
-GENERIC_ARGUMENTS: dict[str, frozenset[str]] = {"comment": frozenset(), "reply": frozenset(), "version": frozenset()}
+GENERIC_ARGUMENTS: dict[str, frozenset[str]] = {
+    "comment": frozenset({"mentions"}),
+    "reply": frozenset({"mentions"}),
+    "version": frozenset(),
+}
 
 #: MCP server segments, per provider — pinned equal to the grants module's
 #: constants by a test so the two cannot drift: the native runner spawns
@@ -707,21 +712,53 @@ def _inherited_bundle(base_row: dict | None) -> tuple[list[dict] | None, list[st
     return [q.as_dict() for q in manifest.queries], []
 
 
-def _design_system(args: dict, artifact: dict | None) -> dict | None:
-    """The design-system reference the version declares against the
-    artifact's current one. A version is branded only by what it itself
-    declares — publishing without ``design_system`` CLEARS the artifact's
-    reference — so "omitted" over a branded artifact is a change and is
-    said. ``changed`` is ``None`` when the artifact cannot be opened (its
-    reference is registry data); ``None`` altogether when neither side has
-    one."""
-    ref = args.get("design_system")
-    new = ref.strip() if isinstance(ref, str) and ref.strip() else None
+def _design_system(
+    args: dict, artifact: dict | None, base_row: dict | None, *, base_read: bool = True
+) -> tuple[dict | None, list[str]]:
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.service import ArtifactsService, RefChange
+
+    try:
+        change = RefChange.from_tool_args(args.get("design_system"), args.get("clear_design_system") is True)
+    except ValueError as exc:
+        return None, [str(exc)]
+    base = str(base_row["design_system_ref"]) if base_row and base_row.get("design_system_ref") else None
     current = artifact.get("design_system_ref") if artifact else None
     current = str(current) if current else None
-    if new is None and current is None:
-        return None
-    return {"new": new, "current": current, "changed": (new != current) if artifact else None}
+    refusals: list[str] = []
+    verified = True
+    if (
+        change.kind == "clear"
+        or change.kind == "replace"
+        and not (isinstance(change.value, str) and change.value.strip())
+    ):
+        new = None
+    elif change.kind == "omitted" and not base_read:
+        new, verified = None, False
+    else:
+        repo = _design_systems() if (change.kind == "replace" or base) else None
+        verified = repo is not None or (change.kind == "omitted" and base is None)
+        fallback = change.value.strip() if change.kind == "replace" else base
+        try:
+            new, _state = ArtifactsService.resolve_design_system_ref(change, base_row, repo)
+        except ArtifactError as exc:
+            new = fallback
+            if change.kind == "omitted":
+                refusals.append(_plain_refusal(exc.message))
+        except Exception:
+            logger.debug("artifact approval preview: design system check failed", exc_info=True)
+            new, verified = fallback, False
+    if new is None and current is None and base is None:
+        return None, refusals
+    view = {
+        "change": "cleared" if change.kind == "clear" else ("replaced" if change.kind == "replace" else "inherited"),
+        "new": new,
+        "base": base,
+        "current": current,
+        "changed": (new != current) if artifact else None,
+        "verified": verified,
+    }
+    return view, refusals
 
 
 def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, *, engine: bool = False) -> dict | None:
@@ -891,6 +928,8 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         for key in ("base_version", "title", "note", "design_system", "queries"):
             if args.get(key) is not None:
                 full[key] = args[key]
+        if args.get("clear_design_system") is True:
+            full["design_system"] = None
         _artifact_summary_payload(full, args.get("summary"), args.get("keywords"))
         preview["require_head"] = args.get("require_head") is True
         if preview["require_head"]:
@@ -937,15 +976,20 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         # forward (#3020) — shown, from the same service rule, so the card
         # never says "no live data" about a version that keeps it.
         inherited_from = None
-        if checked is not None and submitted is None and artifact:
-            base_number = preview["base_version"] if preview["base_version"] is not None else head
+        base_number = preview["base_version"] if preview["base_version"] is not None else head
+        base_row = None
+        if artifact:
             base_row = head_row if base_number == head else _head_version_row(str(artifact["id"]), base_number)
+        if checked is not None and submitted is None and artifact:
             inherited, inherited_refusals = _inherited_bundle(base_row)
             if inherited is not None:
                 submitted, inherited_from = inherited, base_number
             preview["refusals"] = list(dict.fromkeys(preview["refusals"] + inherited_refusals))
         preview["live_data"] = _live_data(submitted, invalid, head_row, readable, inherited_from)
-        preview["design_system"] = _design_system(args, artifact)
+        preview["design_system"], design_refusals = _design_system(
+            args, artifact, base_row, base_read=base_row is not None or base_number is None
+        )
+        preview["refusals"] = list(dict.fromkeys(preview["refusals"] + design_refusals))
     return preview
 
 

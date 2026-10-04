@@ -201,6 +201,14 @@ def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None
     return admin_id in _user_group_ids(user_id, conn=conn)
 
 
+def is_unrestricted_admin(user, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
+        return False
+    from src.rbac import _credential_surface
+
+    return bool(is_user_admin(user.get("id") or user.get("email") or "", conn) and _credential_surface(user) == "all")
+
+
 # ---------------------------------------------------------------------------
 # God-mode observability
 # ---------------------------------------------------------------------------
@@ -724,6 +732,37 @@ def require_graph_enabled() -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="facts_disabled")
 
 
+def require_wallet_spending_enabled() -> None:
+    from app.switches import switch_value
+
+    if not switch_value("wallet"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"kind": "wallet_disabled"})
+
+
+def wallet_page_visible(user: dict | None) -> bool:
+    from app.switches import switch_value
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+    from src.wallet.notices import WALLET_GRANT_ID
+
+    if not isinstance(user, dict) or not user.get("id"):
+        return False
+    if not has_resource_access(user, ResourceType.WALLET, WALLET_GRANT_ID):
+        return False
+    try:
+        repo = wallet_repo()
+    except RequiresPostgresBackend:
+        return False
+    if switch_value("wallet"):
+        return True
+    return repo.any_wallet_exists()
+
+
+def wallet_intent_check_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("wallet_intent_check"))
+
+
 def require_sharepoint_enabled() -> None:
     """Dependency: 404 the whole request when the ``sharepoint`` switch is off.
 
@@ -864,6 +903,9 @@ def require_resource_access(
         return user
 
     return dep
+
+
+require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
 
 
 def can_access_collection(

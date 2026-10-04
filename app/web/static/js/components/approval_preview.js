@@ -12,10 +12,6 @@
  * "Technical details" disclosure: the arguments are the truth of what will
  * run; this is a reading aid derived from them plus server-resolved labels.
  *
- * Two consumers, one renderer: /chat (`renderApprovalRequest` in chat.js)
- * and the artifact companion (`approvalCard` in artifact_ask.js), so the
- * same write reads the same way wherever it is asked.
- *
  * Safety. Every string from the preview reaches the DOM as a TEXT node —
  * `textContent`, never `innerHTML` — with exactly one exception: the comment
  * or version body (never the Markdown source kept beside an HTML version,
@@ -332,21 +328,34 @@
       });
   }
 
-  /** The design-system reference the version declares, against the
-   *  artifact's current one. Publishing WITHOUT one clears the artifact's
-   *  reference, so "none" over a branded artifact is a change and is said. */
   function designSystemNote(preview) {
     var ds = preview && preview.design_system;
     if (!ds || typeof ds !== "object") { return null; }
     var next = typeof ds.new === "string" && ds.new ? ds.new : null;
     var current = typeof ds.current === "string" && ds.current ? ds.current : null;
-    if (ds.changed !== true && ds.changed !== false) {
-      return next ? "Design system: " + next + "." : null;
+    var base = typeof ds.base === "string" && ds.base ? ds.base : null;
+    var unverified = ds.verified === false ? " It could not be verified here." : "";
+    if (ds.change === "inherited") {
+      if (next) { return "Design system: " + next + " (kept from the base version)." + unverified; }
+      if (ds.verified === false) {
+        return "Design system: kept from the base version, which could not be read here to name it.";
+      }
+      return current
+        ? "Design system: none (the base version has none); the current version uses " + current + "."
+        : null;
     }
-    if (ds.changed === false) { return "Design system: " + (next || "none") + " (unchanged)."; }
-    if (!next && current) { return "Design system: none — this version clears " + current + " from the artifact."; }
-    if (next && current) { return "Design system: " + next + " (the current version uses " + current + ")."; }
-    if (next) { return "Design system: " + next + " (the current version has none)."; }
+    if (ds.change === "cleared") {
+      var removed = base || current;
+      return removed ? "Design system: none — this version removes " + removed + "." : "Design system: none.";
+    }
+    if (ds.changed !== true && ds.changed !== false) {
+      return next ? "Design system: " + next + "." + unverified : null;
+    }
+    if (ds.changed === false) { return "Design system: " + (next || "none") + " (unchanged)." + unverified; }
+    if (next && current) {
+      return "Design system: " + next + " (the current version uses " + current + ")." + unverified;
+    }
+    if (next) { return "Design system: " + next + " (the current version has none)." + unverified; }
     return null;
   }
 

@@ -7,7 +7,8 @@ import type { Bootstrap } from './bootstrap'
 import { createAppRouter } from './router'
 import { handoff } from './routes/__root'
 
-// The pilot: a screen the bundle has, at a path the server still renders as Jinja.
+// The pilot: a screen the bundle has. Each case hands the router its own route
+// list, so the served flag here is the test's, not web/spa-routes.json's.
 const PILOT = '/admin/knowledge-digests'
 
 beforeEach(() => {

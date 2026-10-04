@@ -7,7 +7,7 @@ import httpx
 import typer
 
 from cli.auth_errors import AuthError, NotSignedIn, emit
-from cli.client import api_post
+from cli.client import api_patch, api_post, error_detail
 from cli.config import (
     clear_token,
     get_server_url,
@@ -541,11 +541,15 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         # the only case the offline fallback below is for.
         body = None
 
+    from cli.profile import active_profile
+
+    profile_name = active_profile()
     if body is not None:
         from cli.token_status import format_status_line
 
         payload = dict(body)
         payload["source"] = "server"
+        payload["profile"] = profile_name
         if as_json:
             import json as _json
 
@@ -555,6 +559,8 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         typer.echo(f"Email: {body.get('email') or 'unknown'}")
         web_url = (body.get("instance") or {}).get("web_url") or get_server_url()
         typer.echo(f"Instance: {web_url}")
+        if profile_name != "default":
+            typer.echo(f"Profile: {profile_name}")
         typer.echo(f"Token: {format_status_line(token)}")
         identity = body.get("external_identity")
         if identity is not None:
@@ -584,6 +590,7 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
                         "token": format_status_line(token),
                         "external_identity": identity,
                         "source": "cached_token",
+                        "profile": profile_name,
                     },
                     indent=2,
                     default=str,
@@ -593,6 +600,8 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         typer.echo("Offline (from the cached token):")
         typer.echo(f"Email: {payload.get('email') or 'unknown'}")
         typer.echo(f"Server: {get_server_url()}")
+        if profile_name != "default":
+            typer.echo(f"Profile: {profile_name}")
         typer.echo(f"Token: {format_status_line(token)}")
         if identity is not None:
             if identity.get("linked"):
@@ -699,9 +708,36 @@ def auth_status(as_json: bool = typer.Option(False, "--json", help="Machine-read
     typer.echo(f"Expires   : {payload['expires_at'] or 'never'}")
 
 
+@auth_app.command("set-name")
+def set_name(
+    name: str = typer.Argument(..., help="New display name (up to 120 characters)."),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Change your own display name.
+
+    The display name is what other people see next to your work. Your email
+    address does not change. Signing in again does not undo it.
+    """
+    resp = api_patch("/api/me/display-name", json={"name": name})
+    if resp.status_code != 200:
+        _emit_typed_error("request_failed", f"Failed: {error_detail(resp)}", as_json=as_json)
+        raise typer.Exit(1)
+    saved = resp.json().get("name") or name.strip()
+    if as_json:
+        import json as _json
+
+        typer.echo(_json.dumps({"name": saved}))
+    else:
+        typer.echo(f"Display name set to: {saved}")
+
+
 @auth_app.command("import-token")
 def import_token(
-    token: str = typer.Option(..., "--token", help="JWT / Personal Access Token to import"),
+    token: str = typer.Option(
+        None,
+        "--token",
+        help="JWT / Personal Access Token to import; asked for without echo when omitted",
+    ),
     server: str = typer.Option(
         None,
         "--server",
@@ -718,21 +754,28 @@ def import_token(
         help="Skip the server-side verification step (offline import)",
     ),
 ):
-    """Import a personal access token non-interactively.
+    """Import a personal access token.
 
     Decodes the JWT locally to extract the email claim, verifies it
     against the server, and writes it to ~/.config/agnes/token.json using the
     canonical format so subsequent `agnes auth whoami` / `agnes pull` calls
-    authenticate cleanly.
+    authenticate cleanly. Without --token the token is asked for and not
+    echoed, which keeps it out of the shell history.
 
     Example:
 
+        agnes auth import-token --server https://agnes.example.com
         agnes auth import-token --token "$AGNES_PAT"
-        agnes auth import-token --token "$AGNES_PAT" --server https://agnes.example.com
     """
     import os
 
     import jwt as pyjwt
+
+    if not token:
+        token = typer.prompt("Token", hide_input=True).strip()
+    if not token:
+        typer.echo("No token given.", err=True)
+        raise typer.Exit(1)
 
     # 1) Seed server URL so the verify call below uses the right base URL.
     if server:

@@ -135,6 +135,18 @@ class SessionProcessorStateRepository:
         ).fetchall()
         return len(rows)
 
+    def delete_for_session_files(self, session_files: list[str]) -> int:
+        if not session_files:
+            return 0
+        placeholders = ",".join("?" for _ in session_files)
+        rows = self.conn.execute(
+            f"""DELETE FROM session_processor_state
+                WHERE session_file IN ({placeholders})
+                RETURNING 1""",
+            list(session_files),
+        ).fetchall()
+        return len(rows)
+
     def max_processed_at(self, processor_name: str) -> datetime | None:
         """Most recent processed_at across all session rows for *processor_name*,
         or None if the processor has no state rows. Backs the session-pipeline

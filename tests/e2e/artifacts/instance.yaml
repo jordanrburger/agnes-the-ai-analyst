@@ -16,3 +16,6 @@ instance:
 
 data_source:
   type: "csv"
+
+artifacts:
+  download_mode: stream

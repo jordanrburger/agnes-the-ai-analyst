@@ -160,6 +160,23 @@ console.log(JSON.stringify(parts));
             "`message`, so both have to reach errorCopy"
         )
 
+    def test_chat_being_off_is_not_explained_as_a_config_key(self, preview_js):
+        """The server answers `chat_disabled` with an operator-facing hint that
+        names a config key and a file. True, and addressed to someone who is
+        not reading this pane — and /agents already says the same thing in the
+        reader's own words at the top of the page. Preview is the tab a
+        half-built agent is tried in, so this is the likeliest way to meet it."""
+        assert "chat_disabled" in preview_js
+        assert "an admin turns it on" in preview_js
+        assert "instance.yaml" not in preview_js, (
+            "a config file path reached the screen"
+        )
+
+    def test_missing_chat_access_names_who_can_grant_it(self, preview_js):
+        """A dead end is only fair if it says who opens it."""
+        assert "chat_access_denied" in preview_js
+        assert "Ask an admin to add you to a group that has chat" in preview_js
+
     def test_a_slow_engine_start_reads_as_retryable(self, preview_js):
         """`runner_not_ready` ("Runner did not become ready within 30 s") is the
         one failure here that is usually nobody's mistake — the first session on

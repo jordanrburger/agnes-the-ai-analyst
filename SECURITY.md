@@ -145,10 +145,13 @@ ALL`, `no-new-privileges`, resource limits, no Docker socket inside —
 `app/chat/docker_provider.py`); under the default `kai-agent` provider, the
 embedded engine's own remote execution sandbox. The in-sandbox
 `pre_tool_use.py` hook is **advisory only** (fail-open, Bash-only, agent-
-rewritable). Under the `docker` provider its `ask` and `deny` verdicts are at
-least acted on — the runner re-runs it from an SDK `PreToolUse` hook and
-suspends the call for a human decision, and the same gate confirms mutating
-MCP tool calls (see "The agent's tool calls are confirmed, with limits") — but
+rewritable). Its `deny` and `ask` verdicts are acted on by every Claude Code
+that loads the workspace's `settings.json`: a denied command is refused and an
+`ask` becomes a permission request. Under the `docker` provider the runner also
+re-runs it from an SDK `PreToolUse` hook and suspends the call for a human
+decision, and the same gate confirms mutating MCP tool calls (see "The agent's
+tool calls are confirmed, with limits"); under `kai-agent` the permission
+request goes to the engine, whose own policy answers it — but
 the enforcing egress layers sit outside the sandbox's reach —
 the docker provider's `chat.docker_egress_mode` (`none` joins an internal
 network with no route off the host; `allowlist` adds the egress-proxy
