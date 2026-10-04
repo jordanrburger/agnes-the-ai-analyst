@@ -32,8 +32,10 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
 
+import anyio
+import httpx
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.sse import sse_client
 from mcp.client.stdio import stdio_client
@@ -49,6 +51,9 @@ from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamablehttp_client
 
 from connectors.mcp.bounded_session import BoundedClientSession
+
+if TYPE_CHECKING:
+    from src.wallet.access_network import PinnedConnection
 
 logger = logging.getLogger(__name__)
 
@@ -790,12 +795,83 @@ async def _resolve_http_headers_async(
     return _build_http_headers(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id)
 
 
+def _single_leaf(exc: BaseException) -> Optional[BaseException]:
+    if not isinstance(exc, BaseExceptionGroup):
+        return exc
+    leaves = [leaf for leaf in (_single_leaf(e) for e in exc.exceptions) if leaf is not None]
+    real = [leaf for leaf in leaves if not isinstance(leaf, anyio.get_cancelled_exc_class())]
+    return real[0] if len(real) == 1 else None
+
+
+class _CallerAbort(Exception):
+    def __init__(self, original: BaseException) -> None:
+        super().__init__(type(original).__name__)
+        self.original = original
+
+
+def _contained_outcome(exc: BaseException, failure: Optional[BaseException]) -> BaseException:
+    from src.wallet.access_network import DestinationRefused, ResponseTooLarge, UpstreamFailure
+
+    if isinstance(exc, (anyio.get_cancelled_exc_class(), KeyboardInterrupt, SystemExit, GeneratorExit)):
+        return exc
+    if failure is not None:
+        return failure
+    leaf = _single_leaf(exc)
+    if isinstance(leaf, (_CallerAbort, DestinationRefused, ResponseTooLarge, TimeoutError, UpstreamFailure)):
+        return leaf
+    return UpstreamFailure(type(leaf if leaf is not None else exc).__name__)
+
+
+def _detach_upstream_failure(exc: BaseException) -> None:
+    from src.wallet.access_network import UpstreamFailure
+
+    if isinstance(exc, UpstreamFailure):
+        exc.__context__ = None
+        exc.__cause__ = None
+        exc.__suppress_context__ = True
+
+
+@asynccontextmanager
+async def _open_pinned_session(
+    pinned: PinnedConnection, inner: Optional[httpx.AsyncBaseTransport]
+) -> AsyncIterator[ClientSession]:
+    from src.wallet.access_network import access_deadline, credential_scope, pinned_http_client_factory
+
+    factory = pinned_http_client_factory(pinned, inner=inner)
+    deadline = access_deadline("access_call_timeout_seconds")
+    outcome: Optional[BaseException] = None
+    with credential_scope([pinned.token]):
+        try:
+            with anyio.fail_after(deadline), anyio.CancelScope() as cancel_scope:
+                factory.on_refused = cancel_scope.cancel
+                async with streamablehttp_client(
+                    pinned.endpoint,
+                    headers={"Authorization": f"Bearer {pinned.token}"},
+                    timeout=pinned.timeout_s,
+                    sse_read_timeout=pinned.timeout_s,
+                    httpx_client_factory=factory,
+                ) as (read, write, _get_session_id):
+                    async with BoundedClientSession(read, write) as session:
+                        await session.initialize()
+                        yield session
+        except BaseException as exc:
+            outcome = _contained_outcome(exc, factory.failure)
+            if outcome is exc:
+                raise
+        else:
+            outcome = factory.failure
+    if outcome is not None:
+        raise outcome
+
+
 @asynccontextmanager
 async def _open_session(
     source: Dict[str, Any],
     *,
     caller_user_id: Optional[str] = None,
     caller_agent_id: Optional[str] = None,
+    pinned: Optional[PinnedConnection] = None,
+    inner: Optional[httpx.AsyncBaseTransport] = None,
 ) -> AsyncIterator[ClientSession]:
     """Open an MCP session for the given source row (see mcp_sources schema).
 
@@ -809,6 +885,11 @@ async def _open_session(
     ``caller_user_id`` is propagated through to the secret lookup so
     sources with ``scope='per_user'`` resolve the analyst's own token.
     """
+    if pinned is not None:
+        async with _open_pinned_session(pinned, inner) as pinned_session:
+            yield pinned_session
+        return
+
     transport = (source.get("transport") or "").lower()
 
     if transport == "stdio":
@@ -904,6 +985,8 @@ async def list_tools_async(
     *,
     caller_user_id: Optional[str] = None,
     caller_agent_id: Optional[str] = None,
+    pinned: Optional[PinnedConnection] = None,
+    inner: Optional[httpx.AsyncBaseTransport] = None,
 ) -> List[ToolInfo]:
     """List the upstream's tools.
 
@@ -912,22 +995,29 @@ async def list_tools_async(
     per-user ``…/my-secret/test`` endpoint). Materialize/admin callers leave it
     ``None`` and stay on the shared vault path.
     """
-    async with _open_session(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id) as session:
-        result = await session.list_tools()
-        out: List[ToolInfo] = []
-        for t in result.tools:
-            schema = getattr(t, "inputSchema", None)
-            annotations = getattr(t, "annotations", None)
-            read_only = getattr(annotations, "readOnlyHint", None) if annotations else None
-            out.append(
-                ToolInfo(
-                    name=t.name,
-                    description=t.description,
-                    input_schema=schema,
-                    read_only=read_only,
+    try:
+        async with _open_session(
+            source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id, pinned=pinned, inner=inner
+        ) as session:
+            result = await session.list_tools()
+            out: List[ToolInfo] = []
+            for t in result.tools:
+                schema = getattr(t, "inputSchema", None)
+                annotations = getattr(t, "annotations", None)
+                read_only = getattr(annotations, "readOnlyHint", None) if annotations else None
+                out.append(
+                    ToolInfo(
+                        name=t.name,
+                        description=t.description,
+                        input_schema=schema,
+                        read_only=read_only,
+                    )
                 )
-            )
-        return out
+            return out
+    except BaseException as exc:
+        if pinned is not None:
+            _detach_upstream_failure(exc)
+        raise
 
 
 def list_tools(
@@ -947,6 +1037,9 @@ async def call_tool_async(
     *,
     caller_user_id: Optional[str] = None,
     caller_agent_id: Optional[str] = None,
+    pinned: Optional[PinnedConnection] = None,
+    inner: Optional[httpx.AsyncBaseTransport] = None,
+    before_call: Optional[Callable[[], Awaitable[None]]] = None,
 ) -> ToolCallResult:
     """Forward a single ``tool_name`` call to the upstream MCP described
     by ``source``.
@@ -956,14 +1049,29 @@ async def call_tool_async(
     have no calling user) leave it at ``None`` and stay on the shared
     vault / env-var path.
     """
-    async with _open_session(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id) as session:
-        result = await session.call_tool(tool_name, arguments or {})
-        is_error = bool(getattr(result, "isError", False))
-        return _to_call_result(
-            result.content,
-            structured=getattr(result, "structuredContent", None),
-            is_error=is_error,
-        )
+    try:
+        async with _open_session(
+            source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id, pinned=pinned, inner=inner
+        ) as session:
+            if before_call is not None:
+                try:
+                    await before_call()
+                except Exception as exc:
+                    raise _CallerAbort(exc) from None
+            result = await session.call_tool(tool_name, arguments or {})
+            is_error = bool(getattr(result, "isError", False))
+            return _to_call_result(
+                result.content,
+                structured=getattr(result, "structuredContent", None),
+                is_error=is_error,
+            )
+    except BaseException as exc:
+        leaf = _single_leaf(exc)
+        if isinstance(leaf, _CallerAbort):
+            raise leaf.original from None
+        if pinned is not None:
+            _detach_upstream_failure(exc)
+        raise
 
 
 def call_tool(
