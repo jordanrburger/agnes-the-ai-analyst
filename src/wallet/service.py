@@ -874,9 +874,6 @@ class WalletService:
                 or not authorization.get("header_name")
             ):
                 return self._stored_outcome(row, merchant)
-            halted = await asyncio.to_thread(self._resend_halted, repo, row)
-            if halted is not None:
-                return replace(self._stored_outcome(row, merchant), refusal=halted)
             await self._hold(access)
             if not await asyncio.to_thread(repo.claim_settled_resend, row["id"]):
                 return self._stored_outcome(row, merchant)

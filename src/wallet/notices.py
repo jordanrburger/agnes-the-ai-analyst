@@ -53,7 +53,9 @@ def _render_access(kind: str, payload: dict[str, Any]) -> tuple[str, str]:
             "Purchased Access paid but not delivered",
             (
                 f"{subject} was paid ({_usd(payload, 'amount_atomic')} USD) but the Merchant's response was lost"
-                " and cannot be requested again. Contact the Merchant with the Wallet Purchase."
+                " and cannot be requested again. Contact the Merchant with Wallet Purchase"
+                f" {payload.get('purchase_id', 'unknown')}"
+                f" (transaction {payload.get('tx_hash') or 'unknown'})."
             ),
         )
     if kind == "access.provisioning_failed":

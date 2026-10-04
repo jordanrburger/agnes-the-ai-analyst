@@ -214,7 +214,7 @@ def test_recovery_capture_keeps_first_success_and_refuses_lost_fence(repo, acces
     capture.capture("p1", 201, b'{"token": "first"}')
     capture.capture("p1", 201, b'{"token": "second"}')
     capture.capture("p1", 500, b"late")
-    assert _recovery(cred["id"])["status"] == 201
+    assert _recovery(cred["id"]) == {"status": 201, "body_b64": "eyJ0b2tlbiI6ICJmaXJzdCJ9"}
     _expire_lease(access_repo, cred["id"])
     assert access_repo.claim_operation(cred["id"], from_statuses={"pending"})
     with pytest.raises(WalletRefused) as exc:
@@ -222,6 +222,7 @@ def test_recovery_capture_keeps_first_success_and_refuses_lost_fence(repo, acces
     assert exc.value.code is Refusal.access_operation_lost
     with pytest.raises(OperationLost):
         access_repo.store_recovery(cred["id"], cred["operation_token"], 201, b"stale")
+    assert _recovery(cred["id"]) == {"status": 201, "body_b64": "eyJ0b2tlbiI6ICJmaXJzdCJ9"}
 
 
 def _case_none(repo, access_repo, world, account, monkeypatch):
@@ -315,30 +316,80 @@ def _case_failed_2xx(repo, access_repo, world, account, monkeypatch):
     return cred, None
 
 
+def _case_signed_non2xx(repo, access_repo, world, account, monkeypatch):
+    merchant = AccessMerchant(paid_script=["error500"] * 3)
+    service = _service(repo, merchant, account)
+    _, cred = _buy(service, access_repo)
+    assert _recovery(cred["id"])["status"] == 500
+    return cred, service
+
+
+def _case_settled_non2xx(repo, access_repo, world, account, monkeypatch):
+    merchant = AccessMerchant(paid_script=["error500"] * 3)
+    service = _service(repo, merchant, account)
+    outcome, cred = _buy(service, access_repo)
+    assert repo.mark_settled(outcome.purchase_id, uuid.uuid4().hex, "0x" + "ab" * 32, 100)
+    return cred, service
+
+
+def _case_refused_2xx(repo, access_repo, world, account, monkeypatch):
+    cred = _open(access_repo)
+    row, _ = _reserve_access(repo, world, cred, token=cred["operation_token"])
+    access_repo.store_recovery(cred["id"], cred["operation_token"], 201, b'{"token": "never-paid"}')
+    assert repo.mark_refused(row["id"], Refusal.over_max_amount)
+    return cred, None
+
+
+def _case_released_signed_2xx(repo, access_repo, world, account, monkeypatch):
+    outcome, cred = _buy(_service(repo, AccessMerchant(), account), access_repo)
+    assert _recovery(cred["id"])["status"] == 201
+    assert repo.mark_released(outcome.purchase_id, "authorization_expired")
+    return cred, None
+
+
+def _case_failed_2xx_settled(repo, access_repo, world, account, monkeypatch):
+    outcome, cred = _buy(_service(repo, AccessMerchant(), account), access_repo)
+    assert repo.mark_settled(outcome.purchase_id, uuid.uuid4().hex, "0x" + "ab" * 32, 100)
+    assert access_repo.fail_credential(cred["id"], cred["operation_token"], "validation_failed")
+    return cred, None
+
+
 TRANSITIONS = {
-    "none": (_case_none, "failed", "abandoned", "pending_kept"),
-    "reserved": (_case_reserved, "waiting", None, "pending"),
-    "refused": (_case_refused, "failed", "purchase_refused", "deleted"),
-    "released_unsigned": (_case_released_unsigned, "failed", "purchase_refused", "deleted"),
-    "released_signed": (_case_released_signed, "failed", "purchase_released", "deleted"),
-    "signed_2xx": (_case_signed_2xx, "active", None, "active"),
-    "signed_undelivered": (_case_signed_undelivered, "active", None, "active"),
-    "signed_after_valid_before": (_case_signed_expired, "waiting", None, "pending"),
-    "settled_2xx": (_case_settled_2xx, "active", None, "active"),
-    "settled_replay": (_case_settled_replay, "active", None, "active"),
-    "settled_no_replay": (_case_settled_no_replay, "failed", "delivery_unrecoverable", "failed"),
-    "failed_2xx": (_case_failed_2xx, "failed", "validation_failed", "failed"),
+    "none": (_case_none, "failed", "abandoned", "failed", "failed"),
+    "reserved": (_case_reserved, "waiting", None, "pending", "provisioning"),
+    "refused": (_case_refused, "failed", "purchase_refused", "deleted", "failed"),
+    "refused_2xx_copy": (_case_refused_2xx, "failed", "purchase_refused", "deleted", "failed"),
+    "released_unsigned": (_case_released_unsigned, "failed", "purchase_refused", "deleted", "failed"),
+    "released_signed": (_case_released_signed, "failed", "purchase_released", "deleted", "failed"),
+    "released_signed_2xx_copy": (_case_released_signed_2xx, "failed", "purchase_released", "deleted", "failed"),
+    "signed_2xx": (_case_signed_2xx, "active", None, "active", "active"),
+    "signed_undelivered": (_case_signed_undelivered, "active", None, "active", "active"),
+    "signed_non2xx_before_valid_before": (_case_signed_non2xx, "active", None, "active", "active"),
+    "signed_after_valid_before": (_case_signed_expired, "waiting", None, "pending", "provisioning"),
+    "settled_2xx": (_case_settled_2xx, "active", None, "active", "active"),
+    "settled_replay": (_case_settled_replay, "active", None, "active", "active"),
+    "settled_no_replay": (_case_settled_no_replay, "failed", "delivery_unrecoverable", "failed", "provisioning_failed"),
+    "settled_non2xx_no_replay": (
+        _case_settled_non2xx,
+        "failed",
+        "delivery_unrecoverable",
+        "kept_500",
+        "provisioning_failed",
+    ),
+    "failed_2xx": (_case_failed_2xx, "failed", "validation_failed", "kept_201", "provisioning_failed"),
+    "failed_2xx_settled": (_case_failed_2xx_settled, "failed", "validation_failed", "kept_201", "provisioning_failed"),
 }
 
 
 @pytest.mark.parametrize("case", sorted(TRANSITIONS))
 def test_recovery_transition_table(case, repo, access_repo, world, account, monkeypatch):
-    build, status, reason, expect = TRANSITIONS[case]
+    build, status, reason, expect, access_status = TRANSITIONS[case]
     cred, service = build(repo, access_repo, world, account, monkeypatch)
     _expire_lease(access_repo, cred["id"])
     result = _resume(cred, service=service)
     assert result.status == status
     current = access_repo.credential(cred["id"])
+    assert access_repo.get_access(cred["access_id"])["status"] == access_status
     if status == "failed":
         assert current["status"] == "failed" and current["failure_reason"] == reason
     if expect == "deleted":
@@ -347,8 +398,8 @@ def test_recovery_transition_table(case, repo, access_repo, world, account, monk
         assert current["status"] == "pending"
     if expect == "active":
         _assert_active_and_projected(access_repo, cred)
-    if case == "failed_2xx":
-        assert _recovery(cred["id"])["status"] == 201
+    if expect.startswith("kept_"):
+        assert _recovery(cred["id"])["status"] == int(expect[5:])
 
 
 @pytest.mark.parametrize("replay", [True, False])
@@ -370,6 +421,12 @@ def test_settlement_before_capture(replay, repo, access_repo, world, account, mo
     assert access_repo.get_access(cred["access_id"])["status"] == "provisioning_failed"
     notices = _notices(repo, "access.delivery_unrecoverable")
     assert len(notices) == 1 and notices[0]["recipients"] == {"grant": "wallet"}
+    purchase = repo.purchase_for_credential(cred["id"])
+    assert notices[0]["payload"]["purchase_id"] == purchase["id"]
+    assert notices[0]["payload"]["tx_hash"] == purchase["tx_hash"] == "0x" + "ab" * 32
+    from src.wallet.notices import render
+
+    assert purchase["id"] in "".join(render(notices[0]["kind"], notices[0]["payload"]))
     _expire_lease(access_repo, cred["id"])
     assert _resume(cred, service=service).status == "failed"
     assert len(_notices(repo, "access.delivery_unrecoverable")) == 1
@@ -510,6 +567,7 @@ def test_extraction_failure_marks_failed_and_notifies_without_token(repo, access
     assert current["failure_reason"] == "extraction_failed" and current["credential_stored"] is False
     notices = _notices(repo, "access.provisioning_failed")
     assert len(notices) == 1 and notices[0]["recipients"] == {"grant": "wallet"}
+    assert notices[0]["payload"]["purchase_id"] == repo.purchase_for_credential(cred["id"])["id"]
     assert TOKEN not in json.dumps(notices[0], default=str)
     assert _tables_containing(repo, TOKEN) == []
     assert TOKEN not in caplog.text
@@ -661,3 +719,157 @@ def test_crash_at_each_provision_boundary_recovers(boundary, repo, access_repo, 
     assert _resume(cred, service=service).status == "active"
     _assert_active_and_projected(access_repo, cred)
     assert signer.calls == 1
+
+
+def test_lost_fence_still_keeps_first_paid_copy(repo, access_repo):
+    from src.repositories.wallet_access_pg import OperationLost
+
+    cred = _open(access_repo)
+    _expire_lease(access_repo, cred["id"])
+    assert access_repo.claim_operation(cred["id"], from_statuses={"pending"})
+    with pytest.raises(OperationLost):
+        access_repo.store_recovery(cred["id"], cred["operation_token"], 502, b"error")
+    assert _recovery(cred["id"]) is None
+    with pytest.raises(OperationLost):
+        access_repo.store_recovery(cred["id"], cred["operation_token"], 201, b"paid")
+    assert _recovery(cred["id"])["status"] == 201
+    assert access_repo.credential(cred["id"])["recovery_expires_at"] is not None
+    with pytest.raises(OperationLost):
+        access_repo.store_recovery(cred["id"], cred["operation_token"], 201, b"second")
+    assert _recovery(cred["id"])["body_b64"] == "cGFpZA=="
+
+
+def test_fence_lost_mid_capture_keeps_token_and_resume_activates(repo, access_repo, world, account):
+    from src.wallet.access_provision import RecoveryCapture
+
+    class TakeoverCapture(RecoveryCapture):
+        def capture(self, purchase_id, status, body):
+            _expire_lease(access_repo, self.credential_id)
+            assert access_repo.claim_operation(self.credential_id, from_statuses={"pending"})
+            super().capture(purchase_id, status, body)
+
+    signer = CountingSigner(account)
+    service = _service(repo, AccessMerchant(), account, signer=signer)
+    key = uuid.uuid4().hex
+    cred = _open(access_repo, key)
+    capture = TakeoverCapture(cred["id"], cred["operation_token"])
+    with pytest.raises(WalletRefused) as exc:
+        _run(service.purchase(_spender(), _access_request(cred, key), capture=capture))
+    assert exc.value.code is Refusal.access_operation_lost
+    assert _recovery(cred["id"])["status"] == 201
+    _expire_lease(access_repo, cred["id"])
+    assert _resume(cred, service=service).status == "active"
+    _assert_active_and_projected(access_repo, cred)
+    assert signer.calls == 1
+    assert _notices(repo, "access.delivery_unrecoverable") == []
+
+
+def test_provision_refuses_a_released_purchase(repo, access_repo, world, account):
+    outcome, cred = _buy(_service(repo, AccessMerchant(), account), access_repo)
+    assert _provision(cred, MissingToolApify(token=TOKEN)).status == "failed"
+    assert repo.mark_released(outcome.purchase_id, "authorization_expired")
+    token = access_repo.claim_operation(cred["id"], from_statuses={"failed"})
+    assert _provision(cred, token=token).status == "waiting"
+    assert access_repo.credential(cred["id"])["status"] == "pending"
+    assert access_repo.active_credential(cred["access_id"]) is None
+
+
+def _wallet_service(repo, merchant, account, signer, *, spending):
+    from src.wallet.service import WalletService
+    from tests.wallet.fake_chain import FakeChain
+
+    return WalletService(
+        repo=repo,
+        http_client_factory=merchant.client,
+        chain=FakeChain(),
+        signer=signer,
+        manifest_fetcher=lambda origin: None,
+        intent_check=lambda *a, **k: None,
+        spending_enabled=lambda: spending,
+        turn_reader=lambda session_id: None,
+    )
+
+
+def test_settled_replay_recovers_while_spending_halted(repo, access_repo, world, account, monkeypatch):
+    cred, _, merchant, signer = _settled_without_copy(repo, access_repo, account)
+    _replayable(monkeypatch)
+    halted = _wallet_service(repo, merchant, account, signer, spending=False)
+    _expire_lease(access_repo, cred["id"])
+    assert _resume(cred, service=halted).status == "active"
+    assert signer.calls == 1
+    assert _notices(repo, "access.delivery_unrecoverable") == []
+
+
+def test_signed_redelivery_waits_while_spending_halted(repo, access_repo, world, account):
+    merchant = AccessMerchant(paid_script=["timeout"] * 3)
+    signer = CountingSigner(account)
+    _, cred = _buy(_service(repo, merchant, account, signer=signer), access_repo)
+    sent = len(merchant.requests)
+    halted = _wallet_service(repo, merchant, account, signer, spending=False)
+    _expire_lease(access_repo, cred["id"])
+    result = _resume(cred, service=halted)
+    assert (result.status, result.reason) == ("waiting", "wallet_disabled")
+    assert len(merchant.requests) == sent
+    assert access_repo.credential(cred["id"])["status"] == "pending"
+
+
+def test_two_concurrent_resumes_one_claims(repo, access_repo, world, account):
+    signer = CountingSigner(account)
+    merchant = AccessMerchant(paid_script=["timeout"] * 3)
+    service = _service(repo, merchant, account, signer=signer)
+    _, cred = _buy(service, access_repo)
+    _expire_lease(access_repo, cred["id"])
+    barrier = threading.Barrier(2)
+    results: list[Any] = []
+
+    def run():
+        barrier.wait(5)
+        results.append(_resume(cred, service=service).status)
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert sorted(results) == ["active", "in_progress"]
+    assert signer.calls == 1
+    _assert_active_and_projected(access_repo, cred)
+
+
+def test_sync_marks_only_the_credential_seen_under_the_lock(repo, access_repo, world, account, monkeypatch):
+    from src.repositories.mcp_sources_pg import MCPSourcePgRepository
+    from src.repositories.wallet_access_pg import WalletAccessPgRepository
+    from src.wallet.access_provision import sync_projection
+
+    cred = _open(access_repo)
+    assert access_repo.store_credential(cred["id"], cred["operation_token"], TOKEN)
+    upsert = MCPSourcePgRepository.upsert
+    active_credential = WalletAccessPgRepository.active_credential
+    activator: list[threading.Thread] = []
+
+    def activate():
+        access_repo.activate_credential(
+            cred["id"], cred["operation_token"], datetime.now(UTC) + timedelta(days=1), None
+        )
+
+    def upsert_then_activate(self, **kwargs):
+        upsert(self, **kwargs)
+        if not activator:
+            activator.append(threading.Thread(target=activate))
+            activator[0].start()
+            time.sleep(0.3)
+
+    def joined_active_credential(self, access_id):
+        for thread in activator:
+            thread.join(10)
+        return active_credential(self, access_id)
+
+    monkeypatch.setattr(MCPSourcePgRepository, "upsert", upsert_then_activate)
+    monkeypatch.setattr(WalletAccessPgRepository, "active_credential", joined_active_credential)
+    sync_projection(cred["access_id"])
+    for thread in activator:
+        thread.join(10)
+    current = access_repo.credential(cred["id"])
+    assert current["status"] == "active" and current["projection_done"] is False
+    assert _source(access_repo.get_access(cred["access_id"]))["enabled"] is False
+    assert [c["id"] for c in access_repo.projection_pending()] == [cred["id"]]

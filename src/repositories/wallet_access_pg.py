@@ -44,6 +44,7 @@ _USAGE_FIELDS = frozenset(
         "authorization_basis",
     }
 )
+_UNPAID_FAILURE_REASONS = frozenset({"abandoned", "purchase_refused", "purchase_released"})
 _USAGE_OUTCOMES = ("ok", "denied", "upstream_error", "timeout", "cancelled", "unknown")
 _SUMMARY_KEYS = {
     "user": "u.caller_user_id",
@@ -140,6 +141,16 @@ def _has_other_pending(conn: Connection, access_id: str, credential_id: str) -> 
             {"a": access_id, "id": credential_id},
         ).first()
         is not None
+    )
+
+
+def _replaces_copy(kept: int | None, status: int) -> bool:
+    return kept is None or (not _is_2xx(kept) and _is_2xx(status))
+
+
+def _keeps_paid_copy(row: Any, status: int) -> bool:
+    return (
+        row is not None and row.status in ("pending", "failed") and _is_2xx(status) and not _is_2xx(row.recovery_status)
     )
 
 
@@ -366,21 +377,23 @@ class WalletAccessPgRepository:
         retention = int(get_value("wallet", "access_recovery_retention_days", default=15))
         with self._engine.begin() as conn:
             row = self._lock_credential(conn, credential_id)
-            if not _fenced(row, operation_token):
-                raise OperationLost()
-            kept = row.recovery_status
-            if kept is not None and (_is_2xx(kept) or not _is_2xx(status)):
-                return False
-            copy = json.dumps({"status": status, "body_b64": base64.b64encode(body).decode("ascii")})
-            _write_secret(conn, recovery_secret_name(credential_id), copy)
-            conn.execute(
-                sa.text(
-                    "UPDATE access_credentials SET recovery_status = :status, recovery_expires_at = :until,"
-                    " updated_at = CURRENT_TIMESTAMP WHERE id = :id"
-                ),
-                {"status": status, "until": _now() + timedelta(days=retention), "id": credential_id},
-            )
-        return True
+            fenced = _fenced(row, operation_token)
+            stored = fenced and _replaces_copy(row.recovery_status, status)
+            if not fenced and _keeps_paid_copy(row, status):
+                stored = True
+            if stored:
+                copy = json.dumps({"status": status, "body_b64": base64.b64encode(body).decode("ascii")})
+                _write_secret(conn, recovery_secret_name(credential_id), copy)
+                conn.execute(
+                    sa.text(
+                        "UPDATE access_credentials SET recovery_status = :status, recovery_expires_at = :until,"
+                        " updated_at = CURRENT_TIMESTAMP WHERE id = :id"
+                    ),
+                    {"status": status, "until": _now() + timedelta(days=retention), "id": credential_id},
+                )
+        if not fenced:
+            raise OperationLost()
+        return stored
 
     def store_credential(self, credential_id: str, operation_token: str, token_value: str) -> bool:
         with self._engine.begin() as conn:
@@ -471,7 +484,15 @@ class WalletAccessPgRepository:
                 ),
                 {"reason": reason, "token": _new_id(), "id": credential_id},
             )
-            if row.access_status != "revoked" and not _has_active(conn, row.access_id):
+            if reason in _UNPAID_FAILURE_REASONS:
+                conn.execute(
+                    sa.text(
+                        "UPDATE purchased_access SET status = 'failed', updated_at = CURRENT_TIMESTAMP"
+                        " WHERE id = :id AND status = 'provisioning'"
+                    ),
+                    {"id": row.access_id},
+                )
+            elif row.access_status != "revoked" and not _has_active(conn, row.access_id):
                 conn.execute(
                     sa.text(
                         "UPDATE purchased_access SET status = 'provisioning_failed', updated_at = CURRENT_TIMESTAMP"
@@ -498,6 +519,17 @@ class WalletAccessPgRepository:
                 {"id": access_id, "now": _now()},
             ).scalar()
             is True
+        )
+
+    def active_projection_target(self, access_id: str, *, conn: Connection) -> dict[str, Any] | None:
+        return _row(
+            conn.execute(
+                sa.text(
+                    "SELECT id, projection_done, recovery_status FROM access_credentials"
+                    " WHERE access_id = :a AND status = 'active'"
+                ),
+                {"a": access_id},
+            ).first()
         )
 
     def set_projection_enabled(self, access_id: str, enabled: bool, *, conn: Connection) -> None:

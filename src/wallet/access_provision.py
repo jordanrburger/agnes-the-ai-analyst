@@ -18,11 +18,10 @@ from src.wallet.access_adapters import (
     adapter_for,
 )
 from src.wallet.access_network import PinnedConnection, credential_scope
+from src.wallet.notices import GRANT_RECIPIENTS
 from src.wallet.refusals import Refusal, WalletRefused
 
 logger = logging.getLogger(__name__)
-
-FINANCE_RECIPIENTS = {"grant": "wallet"}
 
 ProvisionStatus = Literal["active", "failed", "lost_race", "waiting"]
 ResumeStatus = Literal["active", "failed", "lost_race", "waiting", "in_progress", "revoked"]
@@ -54,6 +53,9 @@ class RecoveryCapture:
             raise WalletRefused(Refusal.access_operation_lost) from None
 
 
+_PAID_STATES = frozenset({"signed", "settled"})
+
+
 def _is_2xx(status: int | None) -> bool:
     return status is not None and 200 <= status <= 299
 
@@ -66,16 +68,24 @@ def _read_recovery(credential_id: str) -> tuple[int, bytes] | None:
     return int(copy["status"]), base64.b64decode(copy["body_b64"])
 
 
-def _notify(kind: str, credential: dict[str, Any], access: dict[str, Any], detail: str | None = None) -> None:
+def _notify(
+    kind: str,
+    credential: dict[str, Any],
+    access: dict[str, Any],
+    purchase: dict[str, Any],
+    detail: str | None = None,
+) -> None:
     payload: dict[str, Any] = {
         "access_id": access["id"],
         "adapter": access["adapter"],
         "credential_id": credential["id"],
         "amount_atomic": credential["amount_atomic"],
+        "purchase_id": purchase["id"],
+        "tx_hash": purchase.get("tx_hash"),
     }
     if detail is not None:
         payload["reason"] = detail
-    wallet_repo().enqueue_notice(f"{kind}:{credential['id']}", kind, FINANCE_RECIPIENTS, payload)
+    wallet_repo().enqueue_notice(f"{kind}:{credential['id']}", kind, GRANT_RECIPIENTS, payload)
 
 
 async def _validate(adapter: AccessAdapter, token: str, inner: Any) -> bool:
@@ -92,12 +102,17 @@ async def _validate(adapter: AccessAdapter, token: str, inner: Any) -> bool:
 
 
 async def _fail(
-    credential: dict[str, Any], access: dict[str, Any], operation_token: str, reason: str, detail: str | None
+    credential: dict[str, Any],
+    access: dict[str, Any],
+    purchase: dict[str, Any],
+    operation_token: str,
+    reason: str,
+    detail: str | None,
 ) -> ProvisionResult:
     repo = wallet_access_repo()
     if not await asyncio.to_thread(repo.fail_credential, credential["id"], operation_token, reason):
         return ProvisionResult("lost_race")
-    await asyncio.to_thread(_notify, "access.provisioning_failed", credential, access, detail)
+    await asyncio.to_thread(_notify, "access.provisioning_failed", credential, access, purchase, detail)
     return ProvisionResult("failed", reason)
 
 
@@ -124,7 +139,7 @@ async def provision(credential_id: str, operation_token: str, *, inner: Any = No
     with credential_scope() as scope:
         copy = await asyncio.to_thread(_read_recovery, credential_id)
         purchase = await asyncio.to_thread(wallet_repo().purchase_for_credential, credential_id)
-        if copy is None or not _is_2xx(copy[0]) or purchase is None:
+        if copy is None or not _is_2xx(copy[0]) or purchase is None or purchase["state"] not in _PAID_STATES:
             return ProvisionResult("waiting")
         status, body = copy
         try:
@@ -132,12 +147,12 @@ async def provision(credential_id: str, operation_token: str, *, inner: Any = No
                 status, body, purchased_at=purchase["reserved_at"], now=datetime.now(UTC)
             )
         except AccessExtractionFailed as exc:
-            return await _fail(credential, access, operation_token, "extraction_failed", exc.reason)
+            return await _fail(credential, access, purchase, operation_token, "extraction_failed", exc.reason)
         scope.add(extracted.token)
         if not await _store(credential_id, operation_token, extracted.token):
             return ProvisionResult("lost_race")
         if not await _validate(adapter, extracted.token, inner):
-            return await _fail(credential, access, operation_token, "validation_failed", None)
+            return await _fail(credential, access, purchase, operation_token, "validation_failed", None)
         activated = await asyncio.to_thread(
             repo.activate_credential,
             credential_id,
@@ -161,6 +176,7 @@ def sync_projection(access_id: str) -> None:
         return
     adapter = adapter_for(access["adapter"])
     with repo.access_lock(access_id) as conn:
+        active = repo.active_projection_target(access_id, conn=conn)
         enabled = repo.projection_state(access_id, conn=conn)
         mcp_sources_repo().upsert(
             id=access["mcp_source_id"],
@@ -172,7 +188,6 @@ def sync_projection(access_id: str) -> None:
             enabled=enabled,
         )
         repo.set_projection_enabled(access_id, enabled, conn=conn)
-    active = repo.active_credential(access_id)
     if active is None or active["projection_done"]:
         return
     if active["recovery_status"] is not None:
@@ -200,7 +215,13 @@ def _as_resume(result: ProvisionResult) -> ResumeResult:
 
 
 async def _fail_resume(
-    credential: dict[str, Any], token: str, reason: str, *, discard: bool = False, notice: str | None = None
+    credential: dict[str, Any],
+    purchase: dict[str, Any] | None,
+    token: str,
+    reason: str,
+    *,
+    discard: bool = False,
+    notice: str | None = None,
 ) -> ResumeResult:
     repo = wallet_access_repo()
     failed = await asyncio.to_thread(
@@ -208,9 +229,9 @@ async def _fail_resume(
     )
     if not failed:
         return ResumeResult("lost_race")
-    if notice is not None:
+    if notice is not None and purchase is not None:
         access = await asyncio.to_thread(repo.get_access, credential["access_id"])
-        await asyncio.to_thread(_notify, notice, credential, access, None)
+        await asyncio.to_thread(_notify, notice, credential, access, purchase, None)
     return ResumeResult("failed", reason)
 
 
@@ -238,14 +259,14 @@ async def _apply_transition(credential: dict[str, Any], token: str, inner: Any, 
     credential_id = credential["id"]
     purchase = await asyncio.to_thread(wallet_repo().purchase_for_credential, credential_id)
     if purchase is None:
-        return await _fail_resume(credential, token, "abandoned")
+        return await _fail_resume(credential, None, token, "abandoned")
     state = purchase["state"]
     if state == "reserved":
         return ResumeResult("waiting")
     if state == "refused" or (state == "released" and purchase["authorization"] is None):
-        return await _fail_resume(credential, token, "purchase_refused", discard=True)
+        return await _fail_resume(credential, purchase, token, "purchase_refused", discard=True)
     if state == "released":
-        return await _fail_resume(credential, token, "purchase_released", discard=True)
+        return await _fail_resume(credential, purchase, token, "purchase_released", discard=True)
     current = await asyncio.to_thread(repo.credential, credential_id)
     if _is_2xx(current["recovery_status"]):
         return _as_resume(await provision(credential_id, token, inner=inner))
@@ -256,11 +277,13 @@ async def _apply_transition(credential: dict[str, Any], token: str, inner: Any, 
         if valid_before is None or datetime.now(UTC) >= valid_before:
             return ResumeResult("waiting")
         try:
-            await wallet.redeliver(purchase["id"], capture, operation_token=token)
+            outcome = await wallet.redeliver(purchase["id"], capture, operation_token=token)
         except WalletRefused as exc:
             if exc.code is Refusal.access_operation_lost:
                 return ResumeResult("lost_race")
             raise
+        if outcome.refusal is not None:
+            return ResumeResult("waiting", str(outcome.refusal))
         return _as_resume(await provision(credential_id, token, inner=inner))
     adapter = adapter_for((await asyncio.to_thread(repo.get_access, credential["access_id"]))["adapter"])
     if adapter.settled_replay:
@@ -273,4 +296,6 @@ async def _apply_transition(credential: dict[str, Any], token: str, inner: Any, 
         result = await provision(credential_id, token, inner=inner)
         if result.status != "waiting":
             return _as_resume(result)
-    return await _fail_resume(credential, token, "delivery_unrecoverable", notice="access.delivery_unrecoverable")
+    return await _fail_resume(
+        credential, purchase, token, "delivery_unrecoverable", notice="access.delivery_unrecoverable"
+    )

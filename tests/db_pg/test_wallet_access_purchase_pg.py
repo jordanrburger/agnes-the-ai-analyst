@@ -826,12 +826,10 @@ def test_redeliver_settled_at_most_once_per_purchase(repo, access_repo, world, a
         turn_reader=lambda session_id: None,
     )
     sent = len(merchant.requests)
-    halted = _run(frozen.redeliver_settled(outcome.purchase_id, Capture(repo), operation_token=token))
-    assert halted.refusal is Refusal.wallet_disabled and len(merchant.requests) == sent
     service = _service(repo, merchant, account, signer=signer)
     merchant.paid_script = ["error500"]
-    first = _run(service.redeliver_settled(outcome.purchase_id, Capture(repo), operation_token=token))
-    assert first.status == 500 and len(merchant.requests) == sent + 1
+    first = _run(frozen.redeliver_settled(outcome.purchase_id, Capture(repo), operation_token=token))
+    assert first.refusal is None and first.status == 500 and len(merchant.requests) == sent + 1
     second = _run(service.redeliver_settled(outcome.purchase_id, Capture(repo), operation_token=token))
     assert second.status == 500 and len(merchant.requests) == sent + 1
 

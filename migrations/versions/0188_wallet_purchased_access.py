@@ -60,7 +60,7 @@ def upgrade() -> None:
         _ts("updated_at"),
         sa.PrimaryKeyConstraint("id"),
         sa.CheckConstraint(
-            "status IN ('provisioning', 'active', 'provisioning_failed', 'expired', 'revoked')",
+            "status IN ('provisioning', 'active', 'provisioning_failed', 'failed', 'expired', 'revoked')",
             name="ck_purchased_access_status",
         ),
         sa.UniqueConstraint("mcp_source_id", name="uq_purchased_access_mcp_source"),
