@@ -61,6 +61,15 @@ def workspace_anchor() -> Optional[Path]:
 
 
 def resolve_data_workspace() -> Optional[Path]:
+    workspace = _resolve_data_workspace_unchecked()
+    if workspace is not None:
+        from cli.profile import check_workspace_binding
+
+        check_workspace_binding(workspace)
+    return workspace
+
+
+def _resolve_data_workspace_unchecked() -> Path | None:
     # `if env_dir:` — an EMPTY `AGNES_LOCAL_DIR` falls through to the chain
     # below rather than meaning cwd, which the old inline
     # `Path(os.environ.get("AGNES_LOCAL_DIR", ".")).resolve()` did via

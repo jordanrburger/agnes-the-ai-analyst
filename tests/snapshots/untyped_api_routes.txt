@@ -122,6 +122,7 @@ GET /api/chat/sessions
 GET /api/chat/sessions/{chat_id}/cost
 GET /api/chat/sessions/{chat_id}/files/download
 GET /api/chat/sessions/{chat_id}/files/raw
+GET /api/chat/sessions/{chat_id}/files/thumb
 GET /api/chat/sessions/{chat_id}/messages
 GET /api/chat/sessions/{chat_id}/next-actions/memory
 GET /api/chat/skills

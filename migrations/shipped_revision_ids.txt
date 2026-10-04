@@ -241,4 +241,6 @@
 0185_agent_wallet
 0186_x402_services
 0187_artifact_form_responses
-0188_chat_user_memory
+0188_artifact_ds_ref_contract
+0189_wallet_purchased_access
+0190_chat_user_memory

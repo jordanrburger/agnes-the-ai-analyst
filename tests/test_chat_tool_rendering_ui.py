@@ -206,6 +206,28 @@ def test_the_slack_sink_strips_the_next_actions_trailer_on_both_post_paths():
 # ── tool labels: a reader-facing verb, never a raw tool id ───────────────────
 
 
+def test_wallet_tool_labels_say_what_the_agent_does():
+    js = _read(CHAT_JS)
+    fn = js[js.index("const _TOOL_LABELS") : js.index("function renderApprovalRequest")]
+    tools = [
+        "mcp__agnes__wallet_discover",
+        "mcp__agnes__wallet_paid_fetch",
+        "mcp__agnes__wallet_status",
+        "mcp__agnes-wallet__wallet_discover",
+        "mcp__agnes-wallet__paid_fetch",
+        "mcp__agnes-wallet__wallet_status",
+    ]
+    script = fn + f"\nprocess.stdout.write(JSON.stringify({json.dumps(tools)}.map((t) => _toolLabel(t, {{}}))));\n"
+    assert json.loads(_node_run(script)) == [
+        "Search paid services (x402 catalog)",
+        "Buy with company wallet",
+        "Check my spending budget",
+        "Search paid services (x402 catalog)",
+        "Buy with company wallet",
+        "Check my spending budget",
+    ]
+
+
 def test_tool_label_executable():
     js = _read(CHAT_JS)
     fn = js[js.index("const _TOOL_LABELS") : js.index("function renderApprovalRequest")]

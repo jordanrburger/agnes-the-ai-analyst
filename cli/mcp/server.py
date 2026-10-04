@@ -1816,6 +1816,9 @@ def run() -> None:
     a server outage or pre-Phase-2 image leaves the static tools above
     untouched (the dynamic helper logs to stderr and returns []).
     """
+    from cli import maintenance
+
+    maintenance.disable_wait()
     try:
         # Local import keeps the module's top-level import surface light
         # for callers that only need the static tools (or import this

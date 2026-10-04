@@ -52,8 +52,10 @@ import logging
 import re
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from src.artifacts import usage_telemetry
 from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, build_from_markdown
@@ -65,6 +67,7 @@ from src.artifacts.errors import (
     BaseNotHead,
     BuildFailed,
     DesignSystemInvalid,
+    DesignSystemUnavailable,
     ExternalAccessDenied,
     Finalized,
     InsufficientLevel,
@@ -90,8 +93,8 @@ from src.artifacts.selectors import (
     MAX_THREAD_BYTES,
     Selector,
     anchor_present,
+    anchorable_text_of_html,
     parse_selector,
-    text_of_html,
     validate_body,
 )
 from src.artifacts.slides import author_slide_count
@@ -305,6 +308,41 @@ _SETTABLE_STATUSES = ("draft", "final")
 _DS_REF_RE = re.compile(r"^(?P<ref>[A-Za-z0-9_-]{1,64})@(?P<number>\d{1,9})$")
 
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _split_ref(ref: str) -> tuple[str, int]:
+    ident, _, number = ref.rpartition("@")
+    return ident, int(number)
+
+
+@dataclass(frozen=True)
+class RefChange:
+    kind: Literal["omitted", "clear", "replace"]
+    value: Any = None
+
+    @classmethod
+    def of(cls, raw: Any) -> RefChange:
+        if isinstance(raw, RefChange):
+            return raw
+        if raw is None:
+            return cls("omitted")
+        return cls("replace", raw)
+
+    @classmethod
+    def from_tool_args(cls, value: Any, clear: bool) -> RefChange:
+        if value is not None and clear:
+            raise ValueError("send either design_system or clear_design_system, not both")
+        if clear:
+            return cls("clear")
+        return cls.of(value)
+
+    @classmethod
+    def from_request(cls, fields_set: set[str] | frozenset[str], field: str, value: Any) -> RefChange:
+        if field not in fields_set:
+            return cls("omitted")
+        if value is None:
+            return cls("clear")
+        return cls("replace", value)
 
 
 def _utc_day() -> str:
@@ -573,7 +611,9 @@ class ArtifactsService:
         inherited bundle are checked against the artifact by the write.)"""
         cls._check_title(title)
         cls._check_note(note)
-        cls._check_design_system_ref(design_system_ref, design_systems)
+        change = RefChange.of(design_system_ref)
+        if change.kind == "replace":
+            cls._check_design_system_ref(change.value, design_systems)
         if require_head and base_version is not None and latest_version is not None:
             cls._refuse_stale_base(int(base_version), int(latest_version))
         return {
@@ -619,6 +659,7 @@ class ArtifactsService:
         base_version: int | None,
         design_system_ref: str | None,
         state: str,
+        design_system_ref_state: str | None = None,
         queries: Manifest | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
@@ -693,6 +734,7 @@ class ArtifactsService:
                 html_key=html_key,
                 source_key=source_key,
                 design_system_ref=design_system_ref,
+                design_system_ref_state=design_system_ref_state,
                 summary=summary,
                 keywords=keywords,
             )
@@ -711,7 +753,17 @@ class ArtifactsService:
                 hint="the object store rejected the upload — retry, and check artifacts.object_store",
             ) from exc
 
-        with self.repo.engine.begin() as conn:  # transaction B
+        with (
+            self._aborting_on_unavailable_design_system(artifact_id, number, html_key, source_key, queries_key),
+            self.repo.engine.begin() as conn,
+        ):
+            if design_system_ref is not None and not self.repo.lock_design_system_version(
+                conn, *_split_ref(design_system_ref)
+            ):
+                raise DesignSystemUnavailable(
+                    f"the design system {design_system_ref} was deleted while this version was being published",
+                    hint="send a design_system to replace it, or clear it explicitly",
+                )
             try:
                 self.repo.finalize_version(
                     conn,
@@ -740,10 +792,6 @@ class ArtifactsService:
                 )
             if state == "live":
                 head = self.repo.recompute_head(conn, artifact_id)
-                # The artifact's ref is the provenance of its HEAD, so a
-                # live version without a design system clears it rather than
-                # leaving the previous one claiming credit.
-                self.repo.update_settings_in(conn, artifact_id, design_system_ref=design_system_ref)
                 # Only when this version became the head: an older upload
                 # finalising after a newer one (or a pin elsewhere) must not
                 # relabel the document readers are actually served.
@@ -755,6 +803,16 @@ class ArtifactsService:
             enqueue_index(artifact_id)
             self._request_code_review(artifact_id)
         return self.repo.get_version(artifact_id, number)  # type: ignore[return-value]
+
+    @contextmanager
+    def _aborting_on_unavailable_design_system(
+        self, artifact_id: str, number: int, html_key: str, source_key: str | None, queries_key: str | None
+    ) -> Iterator[None]:
+        try:
+            yield
+        except DesignSystemUnavailable:
+            self._abort_reserved(artifact_id, number, html_key, source_key, queries_key)
+            raise
 
     def head_summary(self, artifact: dict) -> dict:
         """``head_summary`` / ``head_keywords`` / ``head_summary_source`` —
@@ -862,7 +920,9 @@ class ArtifactsService:
         """Create an artifact and its first, ``live`` version."""
         self._check_visibility(visibility)
         _one_of("instance_audience", instance_audience, ARTIFACT_AUDIENCES)
-        self._require_design_system(design_system_ref)
+        design_system_ref, design_system_state = self.resolve_design_system_ref(
+            RefChange.of(design_system_ref), None, self._design_systems_for(RefChange.of(design_system_ref))
+        )
         self._check_title(title)
         if password is not None:
             self._require_public_for_password(visibility)
@@ -904,6 +964,7 @@ class ArtifactsService:
             note=None,
             base_version=None,
             design_system_ref=design_system_ref,
+            design_system_ref_state=design_system_state,
             state="live",
             queries=manifest,
             summary=summary,
@@ -927,7 +988,7 @@ class ArtifactsService:
         note: str | None,
         base_version: int | None,
         title: str | None,
-        design_system_ref: str | None,
+        design_system_ref: Any,
         queries: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | str | None = None,
@@ -945,6 +1006,7 @@ class ArtifactsService:
         elsewhere (republishing an older version)."""
         from app.artifacts.access import at_least
 
+        change = RefChange.of(design_system_ref)
         artifact = self._require(artifact_id)
         self._refuse_if_finalized(artifact)
         self._refuse_if_trashed(artifact)
@@ -964,16 +1026,14 @@ class ArtifactsService:
             require_head=require_head,
             base_version=base_version,
             latest_version=self._latest_version_number(artifact_id) if require_head else None,
-            design_system_ref=design_system_ref,
-            # Resolved only when there is a reference to check: the repo is
-            # Postgres-only, and a version without a design system must
-            # publish on a DuckDB-backed instance as it always has.
-            design_systems=self.design_systems if design_system_ref is not None else None,
+            design_system_ref=change,
+            design_systems=self._design_systems_for(change),
         )
         # ONE read of the base row: the row that passed validation is the row
         # whose bundle is inherited below. A second lookup could miss a
         # non-head base deleted in between and take that for "no bundle".
         base = self._check_base_version(artifact_id, base_version)
+        design_ref, design_state = self.resolve_design_system_ref(change, base, self._design_systems_for(change, base))
         built = checked["built"]
         manifest = checked["queries"]
         if manifest is None:
@@ -988,7 +1048,8 @@ class ArtifactsService:
             built=built,
             note=note,
             base_version=base["number"],
-            design_system_ref=design_system_ref,
+            design_system_ref=design_ref,
+            design_system_ref_state=design_state,
             state="live",
             queries=manifest,
             summary=checked["summary"],
@@ -1849,7 +1910,7 @@ class ArtifactsService:
             assert version_number is not None  # the dry run refused it otherwise
             version = self._require_version(artifact_id, int(version_number), servable=True)
             anchor = self._parse_selector_or_refuse(selector)
-            if not anchor_present(anchor, text_of_html(self.read_html_text(artifact_id, version["number"]))):
+            if not anchor_present(anchor, anchorable_text_of_html(self.read_html_text(artifact_id, version["number"]))):
                 raise AnchorNotFound(
                     "that quote does not occur in this version's text",
                     hint="re-select the passage on the version you are reading",
@@ -3093,36 +3154,48 @@ class ArtifactsService:
             raise InvalidContent("base_version is required", hint="send the version number you started from")
         return self._require_version(artifact_id, int(base_version), servable=True)
 
-    def _require_design_system(self, ref: str | None) -> None:
-        """Validate design-system provenance at submit time, once.
+    def _design_systems_for(self, change: RefChange, base: dict | None = None) -> Any:
+        if change.kind == "replace" or (change.kind == "omitted" and base and base.get("design_system_ref")):
+            return self.design_systems
+        return None
 
-        Checked here and never again (spec §9): the ref is provenance, so a
-        design system that is later deleted leaves the string in place rather
-        than rewriting history or breaking the version that used it.
-        """
-        if ref is None:
-            return  # no reference: the Postgres-only repository is never touched
-        self._check_design_system_ref(ref, self.design_systems)
+    @classmethod
+    def resolve_design_system_ref(
+        cls, change: RefChange, base: dict | None, design_systems: Any
+    ) -> tuple[str | None, str | None]:
+        if change.kind == "replace":
+            return cls._check_design_system_ref(change.value, design_systems), "resolved"
+        if change.kind == "clear" or not base or not base.get("design_system_ref"):
+            return None, None
+        inherited = base["design_system_ref"]
+        hint = "send a design_system to replace it, or clear it explicitly"
+        if base.get("design_system_ref_state") == "unresolved":
+            raise DesignSystemUnavailable(
+                f"the base version's design system {inherited} could not be resolved to one system", hint=hint
+            )
+        try:
+            canonical = cls._check_design_system_ref(inherited, design_systems)
+        except DesignSystemInvalid as exc:
+            raise DesignSystemUnavailable(
+                f"the base version's design system {inherited} is no longer available", hint=hint
+            ) from exc
+        return canonical, "resolved"
 
     @staticmethod
-    def _check_design_system_ref(ref: Any, design_systems: Any) -> None:
-        """The design-system rule, against the given repository — shared by
-        :meth:`_require_design_system` (the write) and
-        :meth:`validate_version_input` (the approval card's dry run), so a
-        blank or unknown reference is refused in both the same way. ``None``
-        is "no design system"; a repository of ``None`` skips the existence
-        check (a caller with nothing to check against)."""
+    def _check_design_system_ref(ref: Any, design_systems: Any) -> str | None:
         if ref is None:
-            return
+            return None
         if not isinstance(ref, str) or not (match := _DS_REF_RE.match(ref.strip())):
             raise DesignSystemInvalid(f"{ref!r} is not a '<design-system>@<version>' reference")
         if design_systems is None:
-            return
+            return ref.strip()
         design_system = design_systems.get(match.group("ref"))
         if design_system is None:
             raise DesignSystemInvalid(f"no such design system: {match.group('ref')}")
-        if design_systems.get_version(design_system["id"], int(match.group("number"))) is None:
+        number = int(match.group("number"))
+        if design_systems.get_version(design_system["id"], number) is None:
             raise DesignSystemInvalid(f"{ref} has no version {match.group('number')}")
+        return f"{design_system['id']}@{number}"
 
     @staticmethod
     def _refuse_if_finalized(artifact: dict) -> None:

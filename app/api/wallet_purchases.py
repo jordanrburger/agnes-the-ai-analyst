@@ -11,16 +11,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from app.api.agent_delegation import require_delegating_session
+from app.api.wallet_caller import CallerNotResolved, resolve
 from app.auth.dependencies import get_current_user
-from app.auth.pat_resolver import agent_id_from_request
-from app.auth.session_principal import AgentPrincipal
 from app.instance_config import get_value
 from src.audit_helpers import log_safe
-from src.repositories import RequiresPostgresBackend, chat_session_repo, wallet_repo
+from src.repositories import RequiresPostgresBackend, wallet_repo
 from src.wallet.chain import ChainUnavailable
 from src.wallet.discovery import MAX_QUERY_WORDS, catalog_synced_at, discover
-from src.wallet.funding import UnknownSession, funding_user_id_for_session
 from src.wallet.networks import Network, network_for
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.service import (
@@ -129,90 +126,29 @@ def wallet_service() -> WalletService:
     return WalletService()
 
 
+AGENT_ONLY_MESSAGE = (
+    "Only an agent can buy with the Agent Wallet. Use an agent token (create one in the agent's Spending section"
+    " on /agents) or ask the agent in chat."
+)
+_REFUSAL_MESSAGES = {"wallet_requires_agent": AGENT_ONLY_MESSAGE}
+
+
 def _refuse(code: str) -> HTTPException:
-    return HTTPException(status_code=403, detail={"code": code})
-
-
-def _agent_pat_spender(request: Request, agent_id: str) -> Spender:
-    from app.agents_model import is_admin_manageable_system_agent
-    from app.auth.pat_resolver import pat_is_expired
-    from src.repositories import access_token_repo, agents_repo, users_repo
-    from src.service_accounts import is_system_identity
-
-    wallet_repo()
-    payload = getattr(request.state, "token_payload", None) or {}
-    record = access_token_repo().get_by_id(payload.get("jti") or "")
-    if (
-        not record
-        or record.get("revoked_at") is not None
-        or pat_is_expired(record)
-        or record.get("agent_id") != agent_id
-    ):
-        raise _refuse("wallet_requires_agent")
-    agent = agents_repo().get_by_id(agent_id)
-    if not agent or agent.get("deleted_at") is not None:
-        raise _refuse("wallet_requires_agent")
-    owner = users_repo().get_by_id(agent.get("owner_user_id") or "")
-    if is_admin_manageable_system_agent(agent) or is_system_identity(owner):
-        raise _refuse("wallet_system_agent")
-    if not owner or not bool(owner.get("active", True)):
-        raise _refuse("wallet_requires_agent")
-    return Spender(agent_id=agent_id, session_id=None, funding_user_id=owner["id"])
-
-
-def _mcp_bridge_session_id(request: Request) -> str | None:
-    payload = getattr(request.state, "token_payload", None) or {}
-    if payload.get("typ") != "session" or payload.get("scope") != "mcp-oauth":
-        return None
-    session_id = payload.get("chat_session_id")
-    return session_id if isinstance(session_id, str) and session_id else None
-
-
-def _mcp_bridge_spender(session_id: str, user: dict) -> Spender:
-    from app.api.mcp_policy import AgentIdentityUnavailable, credential_agent_id
-
-    session = chat_session_repo().get_session(session_id)
-    if session is None or str(session.user_email).lower() != str(user.get("email") or "").lower():
-        raise _refuse("wallet_requires_agent")
-    try:
-        agent_id = credential_agent_id(user, chat_session_id=session_id)
-    except AgentIdentityUnavailable:
-        raise _refuse("wallet_requires_agent") from None
-    if not agent_id:
-        raise _refuse("wallet_requires_agent")
-    wallet_repo()
-    try:
-        funding_user_id = funding_user_id_for_session(session_id)
-    except UnknownSession:
-        raise _refuse("wallet_requires_agent") from None
-    return Spender(agent_id=agent_id, session_id=session_id, funding_user_id=funding_user_id)
+    detail = {"code": code}
+    if code in _REFUSAL_MESSAGES:
+        detail["message"] = _REFUSAL_MESSAGES[code]
+    return HTTPException(status_code=403, detail=detail)
 
 
 def require_wallet_spender(request: Request, user=Depends(get_current_user)) -> tuple[Spender, str]:
-    pat_agent_id = agent_id_from_request(request)
-    if pat_agent_id:
-        return _agent_pat_spender(request, pat_agent_id), user["id"]
-    bridge_session_id = _mcp_bridge_session_id(request)
-    if bridge_session_id is not None and isinstance(user, dict):
-        return _mcp_bridge_spender(bridge_session_id, user), user["id"]
     try:
-        session_id, caller_user_id, _email = require_delegating_session(request, user)
-    except HTTPException:
-        raise _refuse("wallet_requires_agent") from None
-    agent_id: str | None
-    if isinstance(user, AgentPrincipal):
-        agent_id = user.agent_id
-    else:
-        session = chat_session_repo().get_session(session_id)
-        agent_id = getattr(session, "agent_id", None) if session is not None else None
-    if not agent_id:
+        caller = resolve(request, user)
+    except CallerNotResolved as exc:
+        raise _refuse(exc.code) from None
+    if not caller.agent_id or not caller.funding_user_id:
         raise _refuse("wallet_requires_agent")
-    wallet_repo()
-    try:
-        funding_user_id = funding_user_id_for_session(session_id)
-    except UnknownSession:
-        raise _refuse("wallet_requires_agent") from None
-    return Spender(agent_id=agent_id, session_id=session_id, funding_user_id=funding_user_id), caller_user_id
+    spender = Spender(agent_id=caller.agent_id, session_id=caller.session_id, funding_user_id=caller.funding_user_id)
+    return spender, caller.user_id
 
 
 def _error(status: int, error: str, detail: str | None = None) -> JSONResponse:

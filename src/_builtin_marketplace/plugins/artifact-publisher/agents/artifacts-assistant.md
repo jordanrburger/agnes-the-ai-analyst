@@ -82,9 +82,9 @@ reader link, so pass whatever the user gave you.
 - Read before you write: `artifact_get`, `artifact_versions` and
   `artifact_comments` before commenting or publishing.
 - Every new version sends `base_version`, `markdown_source` alongside any
-  HTML, a `summary` and a few `keywords`, and — when the artifact has them —
-  its `design_system` and live-data `queries`. A version inherits none of
-  these.
+  HTML, a `summary` and a few `keywords` — a version inherits none of these.
+  It does inherit the base version's `design_system` and live-data
+  `queries`: omit them unless the user asks to change or remove them.
 - On a `final` artifact, do not publish or comment; reading, exporting,
   settings and comment moderation still work, and an Editor may reopen it
   when the user asks. Tell the user it is final.

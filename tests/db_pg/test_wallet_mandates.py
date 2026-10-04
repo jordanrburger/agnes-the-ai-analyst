@@ -100,7 +100,25 @@ def test_allowance_set_and_list(env):
     assert r.json()["daily_usd"] == "2" and r.json()["monthly_usd"] == "10" and r.json()["frozen"] is False
     listed = env["client"].get(f"{API}/allowances", headers=env["admin"])
     assert listed.status_code == 200
-    assert [a["user_id"] for a in listed.json()] == ["owner1"]
+    assert [(a["user_id"], a["email"], a["name"]) for a in listed.json()] == [("owner1", "owner@test.com", "Owner")]
+
+
+def test_allowance_set_by_email_resolves_the_user(env):
+    r = _allow(env, user_id="Other@Test.com", daily="3")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["user_id"] == "other1" and body["email"] == "other@test.com" and body["daily_usd"] == "3"
+    from src.repositories import audit_repo
+
+    rows = audit_repo().query(action_prefix="wallet.allowance.set", limit=10)[0]
+    assert any(r.get("resource") == "user:other1" for r in rows)
+    assert rows and "Other@Test.com" not in str(rows)
+
+
+def test_allowance_unknown_email_is_404(env):
+    r = _allow(env, user_id="ghost@test.com")
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == "user_not_found"
 
 
 def test_allowance_rejects_bad_amounts(env):

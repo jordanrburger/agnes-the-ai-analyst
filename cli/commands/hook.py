@@ -41,9 +41,11 @@ def _spawn_detached(argv: list[str]) -> None:
     if not launcher:
         typer.echo("agnes launcher not found; skipping detached run", err=True)
         return
+    from cli.profile import active_profile
+
     try:
         subprocess.Popen(
-            [launcher, *argv[1:]],
+            [launcher, "--profile", active_profile(), *argv[1:]],
             start_new_session=True,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,

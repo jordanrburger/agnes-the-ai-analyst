@@ -56,9 +56,13 @@
 	# instead of Caddy's bare default error body, so a rolling upgrade or a
 	# transient outage reads as "come back shortly", not a raw HTTP error.
 	handle_errors 502 503 504 {
-		header Content-Type "text/html; charset=utf-8"
-		respond 503 {
-			body <<HTML
+		header Retry-After 15
+		header X-Agnes-Maintenance upgrading
+		@maintenance_html header Accept *text/html*
+		handle @maintenance_html {
+			header Content-Type "text/html; charset=utf-8"
+			respond 503 {
+				body <<HTML
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Agnes — temporarily unavailable</title></head>
@@ -69,6 +73,11 @@ upgrade or a transient outage. Please retry in a minute.</p>
 </body>
 </html>
 HTML
+			}
+		}
+		handle {
+			header Content-Type application/json
+			respond `{"error":"server_upgrading","detail":"Agnes is upgrading or restarting. Retry in about a minute.","retry_after":15}` 503
 		}
 	}
 }
@@ -96,9 +105,13 @@ http://{$AGNES_ARTIFACTS_HOST:artifacts.invalid}:8080 {
 	}
 
 	handle_errors 502 503 504 {
-		header Content-Type "text/html; charset=utf-8"
-		respond 503 {
-			body <<HTML
+		header Retry-After 15
+		header X-Agnes-Maintenance upgrading
+		@maintenance_html header Accept *text/html*
+		handle @maintenance_html {
+			header Content-Type "text/html; charset=utf-8"
+			respond 503 {
+				body <<HTML
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Temporarily unavailable</title></head>
@@ -108,6 +121,11 @@ http://{$AGNES_ARTIFACTS_HOST:artifacts.invalid}:8080 {
 </body>
 </html>
 HTML
+			}
+		}
+		handle {
+			header Content-Type application/json
+			respond `{"error":"server_upgrading","detail":"Agnes is upgrading or restarting. Retry in about a minute.","retry_after":15}` 503
 		}
 	}
 }

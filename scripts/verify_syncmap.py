@@ -661,7 +661,8 @@ def check_entity_scoped_authz(added: dict[str, list[tuple[int, str]]], sources: 
                 route = _route_path(decorator)
                 if route is None or "{" not in route:
                     continue
-                segment = ast.get_source_segment(source, node) or ""
+                decorators = "".join(ast.get_source_segment(source, d) or "" for d in node.decorator_list)
+                segment = decorators + (ast.get_source_segment(source, node) or "")
                 if any(marker in segment for marker in _AUTHZ_MARKERS):
                     continue
                 findings.append(

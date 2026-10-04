@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 from secrets import token_bytes
+from urllib.parse import quote
 
+import click
 import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail
@@ -18,6 +20,10 @@ admin_wallet_app.add_typer(admin_wallet_rpc_app, name="rpc")
 admin_wallet_app.add_typer(admin_wallet_allowance_app, name="allowance")
 admin_wallet_merchant_app = typer.Typer(help="Block, promote or reset a Merchant", no_args_is_help=True)
 admin_wallet_app.add_typer(admin_wallet_merchant_app, name="merchant")
+admin_wallet_access_app = typer.Typer(
+    help="Purchased Access: review, revoke, narrow, unlock, reprovision, test", no_args_is_help=True
+)
+admin_wallet_app.add_typer(admin_wallet_access_app, name="access")
 
 _API = "/api/admin/wallet"
 _SECP256K1_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
@@ -111,7 +117,7 @@ def secrets(as_json: bool = typer.Option(False, "--json", help="Machine-readable
 
 @admin_wallet_allowance_app.command("set")
 def allowance_set(
-    user_id: str = typer.Argument(..., help="User id"),
+    user: str = typer.Argument(..., help="User id or email"),
     daily: str = typer.Option(..., "--daily", help="Daily USD ceiling, e.g. 2 or 0.5"),
     monthly: str = typer.Option(..., "--monthly", help="Monthly USD ceiling"),
     frozen: bool = typer.Option(False, "--frozen", help="Freeze the user's spending"),
@@ -119,7 +125,7 @@ def allowance_set(
 ):
     """Set a user's Spending Allowance (needs your interactive login or own full-surface PAT)."""
     resp = api_put(
-        f"/api/v1/wallet/allowances/{user_id}", json={"daily_usd": daily, "monthly_usd": monthly, "frozen": frozen}
+        f"/api/v1/wallet/allowances/{quote(user, safe='@')}", json={"daily_usd": daily, "monthly_usd": monthly, "frozen": frozen}
     )
     if resp.status_code != 200:
         _fail(resp)
@@ -152,7 +158,8 @@ def allowance_list(
 
 def _allowance_line(row: dict) -> str:
     state = "frozen" if row["frozen"] else "active"
-    return f"{row['user_id']}  daily=${row['daily_usd']}  monthly=${row['monthly_usd']}  {state}"
+    who = row.get("email") or row["user_id"]
+    return f"{who}  daily=${row['daily_usd']}  monthly=${row['monthly_usd']}  {state}"
 
 
 def _usd(value: str | None) -> str:
@@ -187,6 +194,7 @@ def purchases(
     mandate: str | None = typer.Option(None, "--mandate", help="Spending Mandate id"),
     state: str | None = typer.Option(None, "--state", help="reserved, signed, settled, released or refused"),
     since: str | None = typer.Option(None, "--since", help="ISO-8601 timestamp"),
+    until: str | None = typer.Option(None, "--until", help="ISO-8601 timestamp, exclusive"),
     limit: int = typer.Option(100, "--limit", min=1, max=1000, help="Maximum rows"),
     csv_out: bool = typer.Option(False, "--csv", help="Print the CSV export"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
@@ -199,6 +207,7 @@ def purchases(
         "mandate_id": mandate,
         "state": state,
         "since": since,
+        "until": until,
     }
     params: dict = {k: v for k, v in filters.items() if v is not None}
     params["limit"] = limit
@@ -244,6 +253,38 @@ def merchants(as_json: bool = typer.Option(False, "--json", help="Machine-readab
         return
     for row in rows:
         typer.echo(_merchant_line(row))
+
+
+@admin_wallet_app.command("notices")
+def notices(
+    kind: str | None = typer.Option(None, "--kind", help="Only this notice kind, e.g. wallet.low_balance"),
+    limit: int = typer.Option(50, "--limit", min=1, max=500, help="Maximum notices"),
+    before: str | None = typer.Option(None, "--before", help="Only notices created before this timestamp"),
+    before_id: str | None = typer.Option(None, "--before-id", help="With --before: break a tie on the notice id"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """List Agent Wallet notices, delivered or not, newest first."""
+    params: dict = {"kind": kind} if kind else {}
+    if before:
+        params["before"] = before
+    if before_id:
+        params["before_id"] = before_id
+    params["limit"] = limit
+    resp = api_get(f"{_FINANCE}/notices", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    rows = body.get("notices") or []
+    if not rows:
+        typer.echo("No notices.")
+        return
+    for row in rows:
+        delivered = f"delivered {row['delivered_at']}" if row["delivered_at"] else "not delivered"
+        typer.echo(f"{row['created_at']}  {row['kind']}  {row['title']}  ({delivered})")
+        typer.echo(f"  {row['message']}")
 
 
 def _patch_merchant(merchant_id: str, payload: dict) -> None:
@@ -317,3 +358,233 @@ def resume_scan(
         _fail(resp)
     body = resp.json()
     typer.echo(f"Reconciliation of wallet {body['address']} on {body['network']} resumes on the next run.")
+
+
+_ACCESS = f"{_FINANCE}/finance/access"
+_GENERATION_LABELS = {
+    "active": "active",
+    "pending": "being provisioned",
+    "superseded": "superseded by a renewal",
+    "failed_unpaid": "failed, nothing was paid",
+    "failed_paid": "failed after payment",
+    "paid_lost_activation": "failed, paid but a newer generation became active first",
+}
+
+
+def _access_path(access_id: str, tail: str) -> str:
+    return f"{_ACCESS}/{quote(access_id, safe='')}/{tail}"
+
+
+def _access_fail(resp) -> None:
+    from cli.commands.wallet import _access_fail as fail
+
+    fail(resp)
+
+
+def _view_lines(view: dict) -> list[str]:
+    balance = f"${view['balance_usd']}" if view.get("balance_status") == "ok" else "unknown"
+    lines = [
+        (
+            f"{view['access_id']}  {view['status']:<19}  {view['adapter']}  funding_user={view['funding_user_id']}"
+            f"  agent={view['buying_agent_id']}  expires={view.get('expires_at') or '-'}  balance={balance}"
+        )
+    ]
+    sharing = view.get("sharing") or {}
+    shared = ["everyone"] if sharing.get("everyone") else []
+    shared += [f"group:{g}" for g in sharing.get("group_ids") or []]
+    locked = " (locked by finance)" if sharing.get("locked") else ""
+    lines.append(f"  sharing: {', '.join(shared) or 'self only'}{locked}")
+    return lines
+
+
+def _echo_view(view: dict, as_json: bool) -> None:
+    if as_json:
+        typer.echo(json.dumps(view, indent=2))
+        return
+    for line in _view_lines(view):
+        typer.echo(line)
+
+
+def _finance_access_lines(view: dict) -> list[str]:
+    lines = _view_lines(view)
+    usage = view.get("usage") or {}
+    others = ", ".join(
+        f"{name} {usage[name]}"
+        for name in ("denied", "upstream_error", "timeout", "cancelled", "unknown", "started")
+        if usage.get(name)
+    )
+    lines.append(f"  calls: {usage.get('total', 0)} (ok {usage.get('ok', 0)}{', ' + others if others else ''})")
+    for gen in view.get("generations") or []:
+        label = _GENERATION_LABELS.get(gen["outcome"], gen["outcome"])
+        reason = f" [{gen['failure_reason']}]" if gen.get("failure_reason") else ""
+        lines.append(f"  generation {gen['generation']}: {label}{reason}")
+    if view.get("revoked_reason"):
+        lines.append(f"  revoked: {view['revoked_reason']}")
+    if view.get("reprovisionable"):
+        lines.append(f"  reprovision available: agnes admin wallet access reprovision {view['access_id']}")
+    return lines
+
+
+@admin_wallet_access_app.command("list")
+def access_list(
+    status: str | None = typer.Option(
+        None, "--status", help="provisioning, active, provisioning_failed, failed, expired or revoked"
+    ),
+    adapter: str | None = typer.Option(None, "--adapter", help="Access Adapter, e.g. apify"),
+    user: str | None = typer.Option(None, "--user", help="Funding User id"),
+    limit: int = typer.Option(100, "--limit", min=1, max=500, help="Maximum accesses"),
+    offset: int = typer.Option(0, "--offset", min=0, help="Accesses to skip"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """List every Purchased Access with its usage, generations and finance lock, newest first."""
+    filters = {"status": status, "adapter": adapter, "funding_user_id": user}
+    params: dict = {k: v for k, v in filters.items() if v is not None}
+    params.update({"limit": limit, "offset": offset})
+    resp = api_get(_ACCESS, params=params)
+    if resp.status_code != 200:
+        _access_fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    rows = body.get("accesses") or []
+    if not rows:
+        typer.echo("No Purchased Access.")
+    for view in rows:
+        for line in _finance_access_lines(view):
+            typer.echo(line)
+    if body.get("next_offset") is not None:
+        typer.echo(f"more: rerun with --offset {body['next_offset']}")
+    typer.echo("source: server")
+
+
+@admin_wallet_access_app.command("usage")
+def access_usage(
+    group_by: str = typer.Option(
+        "user",
+        "--group-by",
+        click_type=click.Choice(["user", "agent", "group", "access", "tool"]),
+        help="Group calls by user, agent, group, access or tool",
+    ),
+    since: str | None = typer.Option(None, "--since", help="ISO-8601 timestamp"),
+    until: str | None = typer.Option(None, "--until", help="ISO-8601 timestamp, exclusive"),
+    csv_out: bool = typer.Option(False, "--csv", help="Print the CSV export"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Access Usage across every Purchased Access, counted per outcome."""
+    params: dict = {"group_by": group_by}
+    if since:
+        params["since"] = since
+    if until:
+        params["until"] = until
+    if csv_out:
+        params["format"] = "csv"
+    resp = api_get(f"{_ACCESS}/usage", params=params)
+    if resp.status_code != 200:
+        _access_fail(resp)
+    if csv_out:
+        typer.echo(resp.text, nl=False)
+        return
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    rows = body.get("rows") or []
+    if not rows:
+        typer.echo("No usage.")
+    for row in rows:
+        typer.echo(
+            f"{row['key'] or '-'}  total={row['total']}  ok={row['ok']}  denied={row['denied']}"
+            f"  upstream_error={row['upstream_error']}  timeout={row['timeout']}  unknown={row['unknown']}"
+        )
+    if body.get("note"):
+        typer.echo(f"note: {body['note']}")
+    typer.echo("source: server")
+
+
+@admin_wallet_access_app.command("revoke")
+def access_revoke(
+    access_id: str = typer.Argument(..., help="Purchased Access id"),
+    reason: str = typer.Option(..., "--reason", help="Why the access is revoked"),
+    yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Revoke a Purchased Access for good (needs your interactive login or own full-surface PAT)."""
+    if not yes:
+        typer.confirm("Revoke this access for good? Nobody can call it again and it cannot be undone.", abort=True)
+    resp = api_put(_access_path(access_id, "revocation"), json={"reason": reason})
+    if resp.status_code != 200:
+        _access_fail(resp)
+    if as_json:
+        typer.echo(json.dumps(resp.json(), indent=2))
+        return
+    typer.echo(f"Access {access_id} is {resp.json()['status']}.")
+
+
+@admin_wallet_access_app.command("narrow")
+def access_narrow(
+    access_id: str = typer.Argument(..., help="Purchased Access id"),
+    share: list[str] = typer.Option(
+        [], "--share", help="Keep sharing with: everyone or group:<id> (repeatable); none means self only"
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Narrow who may call a Purchased Access and lock it until finance unlocks it."""
+    resp = api_put(_access_path(access_id, "sharing"), json={"sharing": list(share) or ["self"]})
+    if resp.status_code != 200:
+        _access_fail(resp)
+    _echo_view(resp.json(), as_json)
+
+
+@admin_wallet_access_app.command("unlock")
+def access_unlock(
+    access_id: str = typer.Argument(..., help="Purchased Access id"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Lift finance's sharing lock so the access's managers may widen it again."""
+    resp = api_delete(_access_path(access_id, "sharing-lock"))
+    if resp.status_code not in (200, 204):
+        _access_fail(resp)
+    if as_json:
+        typer.echo(json.dumps({"access_id": access_id, "locked": False}, indent=2))
+        return
+    typer.echo(f"Sharing of access {access_id} unlocked.")
+
+
+@admin_wallet_access_app.command("reprovision")
+def access_reprovision(
+    access_id: str = typer.Argument(..., help="Purchased Access id"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Re-run provisioning of a paid access whose newest generation failed; moves no money."""
+    resp = api_post(_access_path(access_id, "provisioning"))
+    if resp.status_code != 200:
+        _access_fail(resp)
+    _echo_view(resp.json(), as_json)
+
+
+@admin_wallet_access_app.command("test")
+def access_test(
+    access_id: str = typer.Argument(..., help="Purchased Access id"),
+    tool: str = typer.Argument(..., help="Tool to call, e.g. apify_search_actors"),
+    args: str = typer.Option("{}", "--args", help="Tool arguments as a JSON object"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Make a test call to a read-only Purchased Access tool as finance; recorded as Access Usage."""
+    try:
+        arguments = json.loads(args)
+    except ValueError:
+        arguments = None
+    if not isinstance(arguments, dict):
+        typer.echo("error: --args must be a JSON object", err=True)
+        raise typer.Exit(2)
+    resp = api_post(_access_path(access_id, "test-calls"), json={"tool": tool, "arguments": arguments})
+    if resp.status_code != 200:
+        _access_fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    truncated = "  (truncated)" if body["truncated"] else ""
+    typer.echo(f"ok  access={body['access_id']}  usage={body['usage_id']}{truncated}")
+    typer.echo(body["result"]["text"])

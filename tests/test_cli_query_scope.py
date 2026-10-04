@@ -229,3 +229,51 @@ class TestScopeConflicts:
             result = runner.invoke(app, ["query", "SELECT 1 AS id", "--remote"])
         assert result.exit_code == 0
         mock_post.assert_called_once()
+
+
+class TestProfileMismatchNeverFallsBack:
+    @pytest.fixture
+    def foreign_ws(self, tmp_config, monkeypatch):
+        from cli import profile
+
+        cfg = tmp_config / "config"
+        (cfg / "config.yaml").write_text("server: https://agnes.example.com\n", encoding="utf-8")
+        (cfg / "profiles" / "acme").mkdir(parents=True)
+        (cfg / "profiles" / "acme" / "config.yaml").write_text(
+            "server: https://agnes.acme.example.com\n", encoding="utf-8"
+        )
+        ws = tmp_config / "local"
+        (ws / ".claude").mkdir(parents=True, exist_ok=True)
+        (ws / ".claude" / "init-complete").write_text("", encoding="utf-8")
+        profile.bind_workspace(ws, "acme", "https://agnes.acme.example.com")
+        plain = tmp_config / "plain"
+        plain.mkdir()
+        monkeypatch.chdir(plain)
+        for name in ("AGNES_PROFILE", "AGNES_SESSION_ID", "AGNES_SERVER"):
+            monkeypatch.delenv(name, raising=False)
+        profile.set_explicit_profile(None)
+        yield ws
+        profile.set_explicit_profile(None)
+
+    @pytest.mark.parametrize("args", [["query", "select 1"], ["query", "--scope", "local", "select 1"]])
+    def test_query_refuses(self, foreign_ws, args):
+        with patch("cli.client.api_post", side_effect=AssertionError("must not run server-side")):
+            result = runner.invoke(app, args)
+        assert result.exit_code == 2, result.output
+        assert "bound to CLI profile 'acme'" in result.output
+        assert 'agnes --profile default query --remote "<SQL>"' in result.output
+        assert "agnes --profile acme <command>" in result.output
+        assert "select 1" not in result.output
+
+    def test_remote_is_unaffected(self, foreign_ws):
+        payload = {"columns": ["id"], "rows": [[1]], "truncated": False}
+        with patch("cli.client.api_post", return_value=_resp(200, payload)):
+            result = runner.invoke(app, ["query", "--remote", "select 1"])
+        assert result.exit_code == 0, result.output
+
+    def test_explore_refuses(self, foreign_ws):
+        with patch("cli.client.api_get", side_effect=AssertionError("must not run server-side")):
+            result = runner.invoke(app, ["explore", "orders"])
+        assert result.exit_code == 2, result.output
+        assert "bound to CLI profile 'acme'" in result.output
+        assert "agnes --profile default explore --remote" in result.output
