@@ -222,6 +222,7 @@ class AgentArtifact(Base):
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
     )
+    turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class AgentMemory(Base):
