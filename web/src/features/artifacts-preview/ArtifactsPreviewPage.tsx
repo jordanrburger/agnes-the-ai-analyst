@@ -485,6 +485,7 @@ export function ArtifactsPreviewPage({
           onTag={(id, tagBody) => tags.mutate({ id, body: tagBody })}
           onWatch={(r) => watch.mutate(r)}
           onCopyLink={copyLink}
+          needsChannel={needsChannel}
         />
       )}
       <ToastStack toasts={toasts} />

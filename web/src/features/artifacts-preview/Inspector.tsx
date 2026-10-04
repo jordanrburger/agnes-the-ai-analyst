@@ -2,7 +2,7 @@ import { Button, TextInput } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { FactList, SidePanel, StateView, type Fact } from '../../patterns'
-import { KEYS, type PreviewApi } from './api'
+import { KEYS, WATCH_CHANNELS_PATH, type PreviewApi } from './api'
 import { accessCopy, editedText } from './format'
 import type { AccessLabel, ArtifactRowData } from './types'
 
@@ -53,6 +53,7 @@ interface InspectorProps {
   onTag: (id: string, body: { add?: string[]; remove?: string[] }) => void
   onWatch: (row: ArtifactRowData) => void
   onCopyLink: (row: ArtifactRowData) => void
+  needsChannel?: boolean
 }
 
 export function Inspector({
@@ -64,6 +65,7 @@ export function Inspector({
   onTag,
   onWatch,
   onCopyLink,
+  needsChannel = false,
 }: InspectorProps) {
   const [label, setLabel] = useState('')
   const fetched = useQuery({
@@ -122,6 +124,12 @@ export function Inspector({
         ) : undefined
       }
     >
+      {needsChannel && (
+        <div role="alert" className="tw:mb-3 tw:text-sm">
+          Watching needs a place to send updates first.{' '}
+          <a href={WATCH_CHANNELS_PATH}>Set up a watch channel</a>
+        </div>
+      )}
       {!model && fetched.isPending && <StateView state="loading" message="Loading artifact…" />}
       {!model && (fetched.isError || fetched.data === null) && (
         <StateView state="not_found" message="This artifact is not available to you." />

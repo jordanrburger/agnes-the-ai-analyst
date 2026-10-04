@@ -306,6 +306,19 @@ describe('ArtifactsPreviewPage', () => {
     expect(link).toHaveAttribute('href', '/me/artifact-watches')
   })
 
+  it('shows channel setup inside the open inspector when Watch there fails', async () => {
+    handlers.set('POST /api/artifacts/f1/watches', () =>
+      json({ detail: { error: 'no_default_channel', message: 'no default' } }, 409),
+    )
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Quarterly review' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Watch' }))
+    expect(
+      await within(dialog).findByRole('link', { name: 'Set up a watch channel' }),
+    ).toHaveAttribute('href', '/me/artifact-watches')
+  })
+
   it('feedback popover sends vote and comment', async () => {
     let body: unknown = null
     handlers.set('PUT /api/ui-previews/artifacts-list/feedback', async (req) => {
