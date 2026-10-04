@@ -308,6 +308,7 @@ def test_list_rows_drop_the_persons_private_metadata(api, make):
     assert row["open_comments"] == 0
     assert row["opens_total"] is None and row["opens_unique"] is None
     assert row["my_tags"] == [] and row["via_group_ids"] == [] and row["i_watch"] is False
+    assert row["capabilities"]["edit"] is False and row["capabilities"]["share"] is False
 
 
 def test_list_rows_keep_counts_on_the_agents_own_publication(api):
@@ -326,3 +327,4 @@ def test_list_rows_keep_counts_on_the_agents_own_publication(api):
     (row,) = api.as_(_agent()).get("/api/artifacts").json()["data"]
     assert row["open_comments"] == 3 and row["opens_total"] == 10
     assert row["my_tags"] == [] and row["i_watch"] is False
+    assert row["capabilities"]["edit"] is True and row["capabilities"]["share"] is True

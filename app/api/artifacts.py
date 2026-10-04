@@ -434,6 +434,11 @@ def _principal_row(principal: Any, row: dict) -> dict:
     level = pub_access.effective_level(principal, out)
     if not pub_access.may_see_all_comments(level, out):
         out["open_comments"] = 0
+    out["capabilities"] = {
+        **out["capabilities"],
+        "edit": pub_access.at_least(level, "manage"),
+        "share": pub_access.at_least(level, "owner"),
+    }
     if not pub_access.at_least(level, "manage"):
         out["opens_total"] = out["opens_unique"] = None
         _drop_manager_only(out)
@@ -515,6 +520,10 @@ def list_artifacts(
         artifact_id=id,
         **filters,
     )
+    from app.instance_config import artifact_chat_enabled
+
+    is_admin = pub_access._is_admin(user)
+    ask_agnes = artifact_chat_enabled()
     for row in rows:
         row["head_topics"] = row_topics(row.get("head_keywords"))
         row["search_snippet"] = snippet_html(row.get("search_snippet"))
@@ -523,7 +532,13 @@ def list_artifacts(
         # by its own level in ``_principal_row`` — the same manage-or-better
         # rule the detail applies to its ``effective_level``. A row that does
         # not say fails CLOSED: the fields are dropped, never shown by default.
-        if not row.pop("caller_edits", False):
+        edits = bool(row.pop("caller_edits", False))
+        row["capabilities"] = {
+            "edit": edits,
+            "share": is_admin or row.get("owner_user_id") == uid,
+            "ask_agnes": ask_agnes,
+        }
+        if not edits:
             _drop_manager_only(row)
     if scope is not None:
         rows = [_principal_row(user, row) for row in rows]

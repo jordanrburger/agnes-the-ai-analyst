@@ -28562,6 +28562,24 @@ export interface components {
             /** Url */
             url?: string | null;
         };
+        /** ArtifactCapabilities */
+        ArtifactCapabilities: {
+            /**
+             * Ask Agnes
+             * @description The instance allows Ask Agnes in artifacts, so the per-artifact switch works.
+             */
+            ask_agnes: boolean;
+            /**
+             * Edit
+             * @description The caller may change the artifact's settings (Editor or better).
+             */
+            edit: boolean;
+            /**
+             * Share
+             * @description The caller may change who can open it (owner or admin).
+             */
+            share: boolean;
+        };
         /** ArtifactCodeReview */
         ArtifactCodeReview: {
             /** Applies */
@@ -29160,6 +29178,8 @@ export interface components {
              * @description Who can reach the artifact, derived server-side: public link, everyone on the instance, only the owner (no group, role or person grant), or selected people.
              */
             access_label?: ("only_owner" | "selected" | "everyone" | "public") | null;
+            /** @description What the caller may do with this row, so a client never has to guess. */
+            capabilities?: components["schemas"]["ArtifactCapabilities"] | null;
             /** Chat Agent Id */
             chat_agent_id?: string | null;
             /** Chat Agent Name */
