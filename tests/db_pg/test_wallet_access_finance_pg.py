@@ -43,12 +43,12 @@ def _entry(listing, access_id):
     return next(a for a in listing.json()["accesses"] if a["access_id"] == access_id)
 
 
-def _grant_wallet(user_id: str) -> None:
+def _grant_wallet(user_id: str, item: str = "default") -> None:
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
 
-    group = user_groups_repo().create(name=f"finance-{user_id}")["id"]
+    group = user_groups_repo().create(name=f"finance-{item}-{user_id}")["id"]
     user_group_members_repo().add_member(user_id, group, source="admin")
-    resource_grants_repo().create(group, "wallet", "default", assigned_by="test")
+    resource_grants_repo().create(group, "wallet", item, assigned_by="test")
 
 
 def test_finance_list_shows_usage_and_balance_status(env):
@@ -344,6 +344,21 @@ def test_wallet_grant_holder_is_finance(env):
     assert env["client"].get(_FIN, headers=_person("ud")).status_code == 200
     r = env["client"].put(f"{_FIN}/{access['id']}/revocation", headers=_person("ud"), json={"reason": "r"})
     assert r.status_code == 200 and r.json()["status"] == "revoked"
+
+
+def test_finance_reader_reads_access_but_cannot_control_it(env):
+    _grant_wallet("ud", "finance-read")
+    access = _access()
+    listing = env["client"].get(_FIN, headers=_person("ud"))
+    assert listing.status_code == 200, listing.text
+    assert [a["access_id"] for a in listing.json()["accesses"]] == [access["id"]]
+    assert env["client"].get(f"{_FIN}/usage", headers=_person("ud")).status_code == 200
+    csv_export = env["client"].get(f"{_FIN}/usage", headers=_person("ud"), params={"format": "csv"})
+    assert csv_export.status_code == 200 and csv_export.headers["content-type"].startswith("text/csv")
+    for method, path, kw in _all_routes(access["id"])[2:]:
+        r = env["client"].request(method, path, headers=_person("ud"), **kw)
+        assert r.status_code == 403, (method, path, r.text)
+    assert _rows(env, "SELECT status FROM purchased_access WHERE id = :i", i=access["id"]) == [{"status": "active"}]
 
 
 def test_agent_credentials_cannot_use_finance_routes(env):

@@ -106685,7 +106685,7 @@
     },
     "/api/v1/wallet/finance/access": {
       "get": {
-        "description": "Every Purchased Access across all users, newest first, for finance (an Admin or a holder of the Agent\nWallet grant). Each carries the safe metadata, the finance lock and revocation, its Access Usage counted\nper outcome, every credential generation (`outcome` labels a failed one as `failed_unpaid`,\n`failed_paid` or `paid_lost_activation` \u2014 paid, but a newer generation became active first), and\n`reprovisionable` when finance can re-run provisioning. A balance that could not be read is `unknown`,\nnever zero. Never a credential. Not gated by the `wallet` switch. Reached by `wallet_access_overview`\nand `agnes admin wallet access list`.",
+        "description": "Every Purchased Access across all users, newest first, for finance (an Admin, a holder of the\nAgent Wallet grant, or a Finance Reader). Each carries the safe metadata, the finance lock and revocation,\nits Access Usage counted per outcome, every credential generation (`outcome` labels a failed one as `failed_unpaid`,\n`failed_paid` or `paid_lost_activation` \u2014 paid, but a newer generation became active first), and\n`reprovisionable` when finance can re-run provisioning. A balance that could not be read is `unknown`,\nnever zero. Never a credential. Not gated by the `wallet` switch. Reached by `wallet_access_overview`\nand `agnes admin wallet access list`.",
         "operationId": "list_finance_access_api_v1_wallet_finance_access_get",
         "parameters": [
           {
@@ -106832,7 +106832,7 @@
     },
     "/api/v1/wallet/finance/access/usage": {
       "get": {
-        "description": "Access Usage across every Purchased Access, counted per outcome and grouped by calling person,\nagent, group, access or tool, as JSON or CSV. For finance. A call allowed through several groups\ncounts in each of them, so `group` totals overlap; the response's `note` (the CSV's first row) says\nso. Never carries arguments, results or credentials. Reached by `wallet_access_overview` and\n`agnes admin wallet access usage`.",
+        "description": "Access Usage across every Purchased Access, counted per outcome and grouped by calling person,\nagent, group, access or tool, as JSON or CSV. For finance, including Finance Readers. A call allowed through several groups\ncounts in each of them, so `group` totals overlap; the response's `note` (the CSV's first row) says\nso. Never carries arguments, results or credentials. Reached by `wallet_access_overview` and\n`agnes admin wallet access usage`.",
         "operationId": "get_finance_access_usage_api_v1_wallet_finance_access_usage_get",
         "parameters": [
           {

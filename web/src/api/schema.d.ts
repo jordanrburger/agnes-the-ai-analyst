@@ -23526,9 +23526,9 @@ export interface paths {
         };
         /**
          * List Finance Access
-         * @description Every Purchased Access across all users, newest first, for finance (an Admin or a holder of the Agent
-         *     Wallet grant). Each carries the safe metadata, the finance lock and revocation, its Access Usage counted
-         *     per outcome, every credential generation (`outcome` labels a failed one as `failed_unpaid`,
+         * @description Every Purchased Access across all users, newest first, for finance (an Admin, a holder of the
+         *     Agent Wallet grant, or a Finance Reader). Each carries the safe metadata, the finance lock and revocation,
+         *     its Access Usage counted per outcome, every credential generation (`outcome` labels a failed one as `failed_unpaid`,
          *     `failed_paid` or `paid_lost_activation` — paid, but a newer generation became active first), and
          *     `reprovisionable` when finance can re-run provisioning. A balance that could not be read is `unknown`,
          *     never zero. Never a credential. Not gated by the `wallet` switch. Reached by `wallet_access_overview`
@@ -23553,7 +23553,7 @@ export interface paths {
         /**
          * Get Finance Access Usage
          * @description Access Usage across every Purchased Access, counted per outcome and grouped by calling person,
-         *     agent, group, access or tool, as JSON or CSV. For finance. A call allowed through several groups
+         *     agent, group, access or tool, as JSON or CSV. For finance, including Finance Readers. A call allowed through several groups
          *     counts in each of them, so `group` totals overlap; the response's `note` (the CSV's first row) says
          *     so. Never carries arguments, results or credentials. Reached by `wallet_access_overview` and
          *     `agnes admin wallet access usage`.

@@ -3333,7 +3333,8 @@ row takes its credential kind from the server and stores the
 ### `/api/v1/wallet/finance/access` - Purchased Access for finance
 
 Finance (an Admin or a holder of the Agent Wallet grant) sees and controls
-every Purchased Access. None of these routes is gated by the `wallet` switch,
+every Purchased Access; a Finance Reader (the `finance-read` grant) reads the
+list and the usage, JSON or CSV, and every write refuses it with `403`. None of these routes is gated by the `wallet` switch,
 the writes need a human credential, an agent credential is refused, and every
 route answers `501 requires_postgres_backend` on DuckDB. Errors are `{error,
 detail?}`.

@@ -28,7 +28,7 @@ from app.api.wallet_access_models import (
 from app.api.wallet_caller import WalletCaller, resolve_wallet_caller
 from app.api.wallet_finance import _csv_cell
 from app.api.wallet_purchases import WalletError
-from app.auth.access import require_resource_access
+from app.auth.access import WALLET_READ_IDS, require_any_resource_access, require_resource_access
 from app.auth.dependencies import require_human_credential
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
@@ -42,6 +42,8 @@ from src.wallet.refusals import Refusal, WalletRefused
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/wallet/finance", tags=["wallet-finance"])
+
+_wallet_reader = require_any_resource_access(ResourceType.WALLET, WALLET_READ_IDS)
 
 AccessStatusFilter = Literal["provisioning", "active", "provisioning_failed", "failed", "expired", "revoked"]
 _USAGE_COLUMNS = ("key", "total", "started", "ok", "denied", "upstream_error", "timeout", "cancelled", "unknown")
@@ -104,7 +106,7 @@ def _finance_list(
 
 @router.get(
     "/access",
-    dependencies=[Depends(require_resource_access(ResourceType.WALLET, "default"))],
+    dependencies=[Depends(_wallet_reader)],
     response_model=FinanceAccessList,
     responses={422: {"model": WalletError, "description": "Unknown Access Adapter."}},
 )
@@ -116,9 +118,9 @@ async def list_finance_access(
     offset: int = Query(0, ge=0, description="Accesses to skip; pass the previous page's next_offset"),
     caller: WalletCaller = Depends(resolve_wallet_caller),
 ):
-    """Every Purchased Access across all users, newest first, for finance (an Admin or a holder of the Agent
-    Wallet grant). Each carries the safe metadata, the finance lock and revocation, its Access Usage counted
-    per outcome, every credential generation (`outcome` labels a failed one as `failed_unpaid`,
+    """Every Purchased Access across all users, newest first, for finance (an Admin, a holder of the
+    Agent Wallet grant, or a Finance Reader). Each carries the safe metadata, the finance lock and revocation,
+    its Access Usage counted per outcome, every credential generation (`outcome` labels a failed one as `failed_unpaid`,
     `failed_paid` or `paid_lost_activation` — paid, but a newer generation became active first), and
     `reprovisionable` when finance can re-run provisioning. A balance that could not be read is `unknown`,
     never zero. Never a credential. Not gated by the `wallet` switch. Reached by `wallet_access_overview`
@@ -142,7 +144,7 @@ def _usage_csv(rows: list[dict[str, Any]], note: str | None) -> str:
 
 @router.get(
     "/access/usage",
-    dependencies=[Depends(require_resource_access(ResourceType.WALLET, "default"))],
+    dependencies=[Depends(_wallet_reader)],
     response_model=AccessUsageList,
 )
 async def get_finance_access_usage(
@@ -153,7 +155,7 @@ async def get_finance_access_usage(
     _caller: WalletCaller = Depends(resolve_wallet_caller),
 ):
     """Access Usage across every Purchased Access, counted per outcome and grouped by calling person,
-    agent, group, access or tool, as JSON or CSV. For finance. A call allowed through several groups
+    agent, group, access or tool, as JSON or CSV. For finance, including Finance Readers. A call allowed through several groups
     counts in each of them, so `group` totals overlap; the response's `note` (the CSV's first row) says
     so. Never carries arguments, results or credentials. Reached by `wallet_access_overview` and
     `agnes admin wallet access usage`."""
