@@ -54,6 +54,7 @@ def okta_org(pg_instance, settings):
     okta.set_client_factory(lambda domain, client_id, key: OktaClient(domain, client_id, key, http=fake.client()))
     fake.add_user("00u1", "alice@example.com")
     fake.set_groups("00u1", [("00g1", "agnes-finance", "OKTA_GROUP")])
+    fake.add_user("00uA", "okta-admin@example.com")
     return fake
 
 
@@ -116,7 +117,7 @@ def test_login_match_ignores_case(okta_org, alice):
 
 
 def test_no_okta_user_means_no_groups(okta_org, alice):
-    okta_org.users.clear()
+    del okta_org.users["00u1"]
     assert _refresh(alice) == "user_gone"
     assert _groups(alice["id"]) == {}
     assert _state(alice["id"]).get("external_id") is None
@@ -142,6 +143,23 @@ def test_unavailable_keeps_memberships(okta_org, alice):
     assert _refresh(alice) == "unavailable"
     assert _groups(alice["id"]) == {"okta:00g1": "agnes-finance"}
     assert _state(alice["id"])["last_outcome"] == "unavailable:rate_limited"
+
+
+def test_bound_user_keeps_memberships_when_the_app_loses_its_role(okta_org, alice):
+    _refresh(alice)
+    okta_org.sees_users = False
+    assert _refresh(alice) == "unavailable"
+    assert _state(alice["id"])["last_outcome"] == "unavailable:role_missing"
+    assert _groups(alice["id"]) == {"okta:00g1": "agnes-finance"}
+    assert _state(alice["id"])["external_id"] == "00u1"
+
+
+def test_unbound_user_is_unavailable_when_the_app_sees_no_users(okta_org, alice):
+    okta_org.sees_users = False
+    assert _refresh(alice) == "unavailable"
+    assert _state(alice["id"])["last_outcome"] == "unavailable:role_missing"
+    assert _state(alice["id"]).get("external_id") is None
+    assert _groups(alice["id"]) == {}
 
 
 def test_suspended_user_loses_groups(okta_org, alice):
@@ -313,7 +331,8 @@ def test_probe_reports_groups_without_writing(okta_org, alice, settings):
     [
         (lambda o: setattr(o, "has_admin_role", False), "role_missing"),
         (lambda o: setattr(o, "granted_scopes", set()), "scope_not_granted"),
-        (lambda o: o.users.clear(), "user_not_found"),
+        (lambda o: o.users.pop("00u1"), "user_not_found"),
+        (lambda o: setattr(o, "sees_users", False), "role_missing"),
     ],
 )
 def test_probe_says_what_to_fix(okta_org, mutate, code):

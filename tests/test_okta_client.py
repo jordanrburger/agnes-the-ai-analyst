@@ -173,3 +173,12 @@ def test_nothing_secret_reaches_the_logs_or_the_url(okta, signing_key, caplog):
     assert body_marker not in text
     assert all(token not in text for token in okta.tokens)
     assert all("client_assertion" not in call and "access_token" not in call for call in okta.calls)
+
+
+def test_can_see_users_when_the_app_has_a_role(okta, signing_key):
+    assert _client(okta, signing_key).can_see_users() is True
+
+
+def test_cannot_see_users_when_okta_answers_an_empty_list(okta, signing_key):
+    okta.sees_users = False
+    assert _client(okta, signing_key).can_see_users() is False

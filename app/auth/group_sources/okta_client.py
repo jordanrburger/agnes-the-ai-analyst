@@ -199,6 +199,16 @@ class OktaClient:
             raise OktaUnavailable("bad_response") from exc
         return [u for u in users if u.login.lower() == login.lower()]
 
+    def can_see_users(self) -> bool:
+        response = self._get("/api/v1/users", {"limit": "1"})
+        try:
+            users = response.json()
+        except ValueError as exc:
+            raise OktaUnavailable("bad_response") from exc
+        if not isinstance(users, list):
+            raise OktaUnavailable("bad_response")
+        return bool(users)
+
     def get_user(self, user_id: str) -> OktaUser:
         response = self._get(f"/api/v1/users/{quote(user_id, safe='')}")
         try:

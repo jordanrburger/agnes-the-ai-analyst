@@ -86,7 +86,7 @@ def fetch(user_id: str, email: str) -> FetchResult:
         if bound_id is None:
             hits = client.find_by_login(email)
             if not hits:
-                return UserGone()
+                return UserGone() if client.can_see_users() else Unavailable("role_missing")
             if len(hits) > 1:
                 return Unavailable("ambiguous_login")
             okta_user = hits[0]
@@ -104,13 +104,15 @@ def fetch(user_id: str, email: str) -> FetchResult:
             try:
                 okta_user = client.get_user(bound_id)
             except OktaNotFound:
+                if not client.can_see_users():
+                    return Unavailable("role_missing")
                 return UserGone(conflict=bool(client.find_by_login(email)))
         if okta_user.status in GONE_STATUSES:
             return UserGone()
         try:
             groups = client.list_groups(okta_user.id)
         except OktaNotFound:
-            return UserGone()
+            return UserGone() if client.can_see_users() else Unavailable("role_missing")
     except OktaUnavailable as exc:
         return Unavailable(exc.code)
     return Groups(
@@ -181,7 +183,8 @@ def probe(login: str, *, cfg: OktaConfig | None = None) -> ProbeResult:
         client = _client(cfg, signing_key)
         hits = client.find_by_login(login)
         if not hits:
-            return ProbeResult(False, "user_not_found", "", login, ())
+            code = "user_not_found" if client.can_see_users() else "role_missing"
+            return ProbeResult(False, code, "", login, ())
         if len(hits) > 1:
             return ProbeResult(False, "ambiguous_login", "", login, ())
         groups = client.list_groups(hits[0].id)

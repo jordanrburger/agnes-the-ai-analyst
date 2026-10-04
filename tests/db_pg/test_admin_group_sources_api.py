@@ -138,7 +138,7 @@ def test_test_reports_groups_for_the_admins_own_login(env):
     [
         (lambda f: setattr(f, "granted_scopes", set()), "scope_not_granted", "okta.users.read"),
         (lambda f: setattr(f, "has_admin_role", False), "role_missing", "Admin roles"),
-        (lambda f: f.users.clear(), "user_not_found", "login"),
+        (lambda f: f.users.pop("00u1"), "user_not_found", "login"),
     ],
 )
 def test_test_says_what_to_fix(env, mutate, code, hint_part):
@@ -146,6 +146,7 @@ def test_test_says_what_to_fix(env, mutate, code, hint_part):
     _configure(client, admin_token)
     fake = _connect_fake(client, admin_token)
     fake.add_user("00u1", ADMIN_EMAIL)
+    fake.add_user("00uA", "okta-admin@example.com")
     mutate(fake)
     body = client.post(f"{BASE}/test", json={}, headers=_h(admin_token)).json()
     assert (body["ok"], body["error_code"]) == (False, code)
@@ -158,6 +159,7 @@ def test_enable_requires_a_passing_test(env):
     client, admin_token, _, pg_engine = env
     _configure(client, admin_token)
     fake = _connect_fake(client, admin_token)
+    fake.add_user("00uA", "okta-admin@example.com")
     body = client.put(f"{BASE}/state", json={"enabled": True}, headers=_h(admin_token)).json()["test"]
     assert (body["ok"], body["enabled"], body["error_code"]) == (False, False, "user_not_found")
     assert okta_config.load().enabled is False

@@ -29,6 +29,7 @@ class FakeOkta:
     public_jwk: dict | None = None
     granted_scopes: set[str] = field(default_factory=lambda: {"okta.users.read"})
     has_admin_role: bool = True
+    sees_users: bool = True
     dpop_required: bool = True
     page_size: int = 200
     rate_limited: bool = False
@@ -134,13 +135,20 @@ class FakeOkta:
             return httpx.Response(403, json={"errorCode": "E0000006"})
         path = request.url.path
         if path == "/api/v1/users":
+            if not self.sees_users:
+                return httpx.Response(200, json=[])
             wanted = request.url.params.get("filter", "")
+            if not wanted:
+                limit = int(request.url.params.get("limit", "200"))
+                return httpx.Response(200, json=list(self.users.values())[:limit])
             prefix, suffix = 'profile.login eq "', '"'
             if not (wanted.startswith(prefix) and wanted.endswith(suffix)):
                 return httpx.Response(400, json={"errorCode": "E0000031"})
             login = wanted[len(prefix) : -len(suffix)].lower()
             return httpx.Response(200, json=[u for u in self.users.values() if u["profile"]["login"].lower() == login])
         parts = path.strip("/").split("/")
+        if not self.sees_users:
+            return httpx.Response(404, json={"errorCode": "E0000007"})
         if len(parts) == 5 and parts[:3] == ["api", "v1", "users"] and parts[4] == "groups":
             if parts[3] not in self.users:
                 return httpx.Response(404, json={"errorCode": "E0000007"})

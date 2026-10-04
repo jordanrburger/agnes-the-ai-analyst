@@ -84,6 +84,7 @@ def test_test_and_enable_follow_the_connection(cli):
     _run(cli, "new-key", "--yes")
     fake = FakeOkta(public_jwk=_api(cli, "GET").json()["public_jwk"])
     okta.set_client_factory(lambda domain, client_id, key: OktaClient(domain, client_id, key, http=fake.client()))
+    fake.add_user("00uA", "okta-admin@example.com")
 
     failed = _run(cli, "enable")
     assert failed.exit_code == 1 and "No Okta user has this login" in failed.output

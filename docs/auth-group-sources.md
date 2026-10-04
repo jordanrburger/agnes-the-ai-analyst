@@ -122,7 +122,7 @@ concern one account each and are counted separately, and accounts with
 | `unavailable:not_configured` | Domain, client ID or key is missing. | Enter the Okta domain and client ID, and generate a key first. |
 | `unavailable:client_rejected` | Okta rejected the client. | Check the client ID and that the public key shown in Agnes is the one saved on the Okta app. |
 | `unavailable:scope_not_granted` | The app lacks the scope. | Grant `okta.users.read` on the app's Okta API Scopes tab. |
-| `unavailable:role_missing` | The app has no admin role. | Assign Read-only Administrator on the app's Admin roles tab. |
+| `unavailable:role_missing` | The app has no admin role, or the app sees no users at all (Okta returns an empty list when the app has no admin role). | Assign Read-only Administrator on the app's Admin roles tab. |
 | `unavailable:dpop_rejected` | Okta rejected the proof-of-possession header. | Check the server clock. |
 | `unavailable:unauthorized` | Okta rejected the request. | Check the client ID and the public key. |
 | `unavailable:rate_limited` | Okta is rate limiting requests. | Try again in a minute. |
