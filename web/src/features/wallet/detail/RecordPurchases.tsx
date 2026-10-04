@@ -38,7 +38,7 @@ export function RecordPurchases({ by, id }: RecordPurchasesProps) {
   })
   const search = { [by]: id, sort: sort.sort, order: sort.order }
   const query = useQuery({
-    queryKey: purchasesKeys.list(search),
+    queryKey: purchasesKeys.page(search),
     queryFn: () => client.list(search),
   })
   const state: SortState = {

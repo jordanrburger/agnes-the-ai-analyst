@@ -11,14 +11,16 @@ const LEVEL_TEXT: Record<Level, string> = {
   ok: 'Under 80% used',
   eighty: '80% used or more',
   full: 'Fully used',
+  over: 'Over the limit',
   unknown: 'Utilisation unknown',
 }
 
 const LEVEL_COLOR: Record<Level, string> = {
   ok: 'var(--ds-primary)',
-  eighty: 'var(--ds-warning, var(--ds-primary))',
-  full: 'var(--ds-danger, var(--ds-primary))',
-  unknown: 'var(--ds-border, currentColor)',
+  eighty: 'var(--ds-accent-warn-line)',
+  full: 'var(--ds-accent-danger-line)',
+  over: 'var(--ds-accent-danger-line)',
+  unknown: 'var(--ds-border)',
 }
 
 function Meter({
@@ -45,7 +47,7 @@ function Meter({
         aria-valuenow={width}
         aria-valuetext={`${shown}, ${LEVEL_TEXT[u.level]}`}
         data-level={u.level}
-        style={{ height: 6, borderRadius: 3, background: 'var(--ds-surface-muted, #8884)' }}
+        style={{ height: 6, borderRadius: 3, background: 'var(--ds-surface-sunken)' }}
       >
         <div
           style={{

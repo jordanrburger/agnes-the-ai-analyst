@@ -151,9 +151,10 @@ difference matters.
   (overdue settlement). It cannot be dismissed. It leaves the queue when the
   condition ends, and it says what to do next.
 - **A notice** is a message {{ brand }} raised about an event, such as a
-  deposit or a one-time alert. Notices from the last
-  `wallet.attention_window_days` days (7 by default) stay in the queue until
-  someone deals with them.
+  deposit or a one-time alert. A notice stays in the queue, however old it
+  is, until someone resolves it. When there are more open notices than the
+  queue shows, it says so and links to
+  [Notices](/wallet/notices?status=open) filtered to the open ones.
 
 On a notice, managers choose between two actions. **Acknowledge** says "I have
 seen this": it records who and when and keeps the notice listed as
@@ -163,7 +164,8 @@ Resolving a notice does not end a live condition that is still going on; that
 item stays until the cause is gone. Finance Readers see the queue and who
 acknowledged or resolved each notice, but not the buttons. Each live
 condition links to the notices raised about it. The full record, including
-resolved notices, stays on [Notices](/wallet/notices).
+resolved notices, stays on [Notices](/wallet/notices), where a filter shows
+open, acknowledged, resolved or all notices.
 
 ### Spend over time and top spenders
 

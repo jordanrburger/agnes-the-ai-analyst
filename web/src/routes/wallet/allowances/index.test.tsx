@@ -310,6 +310,55 @@ describe('Wallet allowances', () => {
     )
   })
 
+  it('meter colours each level differently from tokens', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/allowances': () =>
+        json([
+          { ...ALLOWANCE, set_by: null, daily_usd: '10', used_today_usd: '1', pending_today_usd: '0' },
+          {
+            ...ALLOWANCE,
+            set_by: null,
+            user: GRACE,
+            daily_usd: '10',
+            used_today_usd: '8.5',
+            pending_today_usd: '0',
+          },
+          {
+            ...ALLOWANCE,
+            set_by: null,
+            user: { ...GRACE, id: 'u3', name: 'Alan Turing', email: 'alan@example.com' },
+            daily_usd: '10',
+            used_today_usd: '12',
+            pending_today_usd: '0',
+          },
+        ]),
+    })
+    await screen.findByText('Ada Lovelace')
+    const fill = (name: string) => {
+      const meter = rowWith(name).getByRole('meter', { name: 'Utilisation today' })
+      const style = (meter.firstElementChild as HTMLElement).style.background
+      expect(style).toMatch(/^var\(--ds-[a-z-]+\)$/)
+      expect((meter as HTMLElement).style.background).toBe('var(--ds-surface-sunken)')
+      return style
+    }
+    const colours = new Set([fill('Ada Lovelace'), fill('Grace Hopper'), fill('Alan Turing')])
+    expect(colours.size).toBe(3)
+    expect(rowWith('Alan Turing').getByText('120% · Over the limit')).toBeInTheDocument()
+  })
+
+  it('a zero limit with spend is over the limit', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/allowances': () =>
+        json([
+          { ...ALLOWANCE, set_by: null, daily_usd: '0', used_today_usd: '1', pending_today_usd: '0' },
+        ]),
+    })
+    await screen.findByText('Ada Lovelace')
+    const meter = rowWith('Ada Lovelace').getByRole('meter', { name: 'Utilisation today' })
+    expect(meter).toHaveAttribute('data-level', 'over')
+    expect(rowWith('Ada Lovelace').queryByText(/Utilisation unknown/)).toBeNull()
+  })
+
   it('pending counts toward the meter', async () => {
     renderAt(PAGE, {
       'GET /api/v1/wallet/allowances': () =>

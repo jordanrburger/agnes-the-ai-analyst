@@ -62,12 +62,12 @@ export function usePersonRecord(userId: string): QueryLike<PersonRecord> {
     enabled: valid,
   })
   const mandates = useQuery({
-    queryKey: mandatesKeys.list({ user: userId }),
+    queryKey: mandatesKeys.page({ user: userId }),
     queryFn: () => mandatesApi(api).list({ user: userId }, null),
     enabled: valid,
   })
   const purchases = useQuery({
-    queryKey: purchasesKeys.list({ user: userId }),
+    queryKey: purchasesKeys.page({ user: userId }),
     queryFn: () => purchasesApi(api).list({ user: userId }),
     enabled: valid,
   })
@@ -221,7 +221,7 @@ const MANDATE_COLUMNS: Column<FinanceMandate>[] = [
 function PersonMandates({ userId }: { userId: string }) {
   const api = useWalletApi()
   const query = useQuery({
-    queryKey: mandatesKeys.list({ user: userId }),
+    queryKey: mandatesKeys.page({ user: userId }),
     queryFn: () => mandatesApi(api).list({ user: userId }, null),
   })
   const rows = query.data?.mandates

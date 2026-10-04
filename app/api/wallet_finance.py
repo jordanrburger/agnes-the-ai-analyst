@@ -833,26 +833,27 @@ def _notice_payload(row: dict[str, Any]) -> dict[str, Any]:
 
 
 class _NoticeContext:
-    def __init__(self, repo: Any) -> None:
-        self._repo = repo
-        self._purchase_wallets: dict[str, str | None] = {}
-        self._people: dict[str, PersonRef | None] = {}
+    def __init__(self, repo: Any, rows: list[dict[str, Any]]) -> None:
+        purchase_ids = [p for p in (_notice_payload(r).get("purchase_id") for r in rows) if isinstance(p, str) and p]
+        user_ids = [u for r in rows for u in (r.get("acknowledged_by"), r.get("resolved_by")) if u]
+        self._purchase_wallets, self._people = repo.notice_references(purchase_ids, user_ids)
 
     def wallet_id(self, payload: dict[str, Any]) -> str | None:
         purchase_id = payload.get("purchase_id")
         if not isinstance(purchase_id, str) or not purchase_id:
             return None
-        if purchase_id not in self._purchase_wallets:
-            purchase = self._repo.get_purchase(purchase_id)
-            self._purchase_wallets[purchase_id] = purchase["wallet_id"] if purchase else None
-        return self._purchase_wallets[purchase_id]
+        return self._purchase_wallets.get(purchase_id)
 
     def person(self, user_id: str | None) -> PersonRef | None:
         if not user_id:
             return None
-        if user_id not in self._people:
-            self._people[user_id] = _person(user_id)
-        return self._people[user_id]
+        user = self._people.get(user_id)
+        return person_ref(
+            user_id,
+            name=user["name"] if user else None,
+            email=user["email"] if user else None,
+            exists=user is not None,
+        )
 
     def view(self, row: dict[str, Any]) -> dict[str, Any]:
         payload = _notice_payload(row)
@@ -894,14 +895,15 @@ class _NoticeContext:
         ).model_dump()
 
 
-def _attention(repo: Any, conditions: list[LiveCondition], since: datetime) -> tuple[list[Any], bool]:
-    context = _NoticeContext(repo)
+def _attention(repo: Any, conditions: list[LiveCondition]) -> tuple[list[Any], bool]:
     limit = _ATTENTION_NOTICE_LIMIT
-    rows = repo.list_notices(limit=limit + 1, status=("open", "acknowledged"), since=since)
-    notices = [context.attention_item(r) for r in rows[:limit]]
+    rows = repo.list_notices(limit=limit + 1, status=("open", "acknowledged"))
+    shown = rows[:limit]
+    context = _NoticeContext(repo, shown)
+    notices = [context.attention_item(r) for r in shown]
     items = [
         live_condition_view(item) if isinstance(item, LiveCondition) else item
-        for item in attention_queue(conditions, notices, since=since)
+        for item in attention_queue(conditions, notices)
     ]
     return items, len(rows) > limit
 
@@ -918,7 +920,7 @@ def _notice_control(
         raise HTTPException(status_code=409, detail={"code": "notice_already_resolved"})
     if all(before.get(f) == after.get(f) for f in _NOTICE_CONTROL_FIELDS):
         raise HTTPException(status_code=409, detail={"code": "notice_already_acknowledged"})
-    context = _NoticeContext(repo)
+    context = _NoticeContext(repo, [before, after])
     return {
         "before": context.view(before),
         "after": context.view(after),
@@ -942,9 +944,9 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
 
     `current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is
     null when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and
-    this month are dated by reservation date in UTC. `attention` lists live conditions first, then the newest open and
-    acknowledged notices of the attention window; `attention_truncated` is true when older ones were left out, and
-    `GET /api/v1/wallet/notices` lists them all.
+    this month are dated by reservation date in UTC. `attention` lists live conditions first, then open and acknowledged
+    notices newest first, whatever their age, up to a cap; `attention_truncated` is true when older ones were left
+    out, and `GET /api/v1/wallet/notices?status=open` lists them.
     """
     repo = wallet_repo()
     wallet = _live_wallet(repo)
@@ -970,7 +972,7 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
         now=now,
     )
     deposit = snapshot.last_deposit
-    attention, attention_truncated = _attention(repo, conditions, attention_since)
+    attention, attention_truncated = _attention(repo, conditions)
     return {
         "address": wallet["address"],
         "network": wallet["network"],
@@ -1128,7 +1130,7 @@ def list_wallet_notices(
         raise HTTPException(status_code=422, detail={"code": "invalid_status", "allowed": list(NOTICE_STATUS_SQL)})
     repo = wallet_repo()
     rows = repo.list_notices(limit=limit, kind=kind, before=before, before_id=before_id, status=status)
-    context = _NoticeContext(repo)
+    context = _NoticeContext(repo, rows)
     return {"notices": [context.view(row) for row in rows]}
 
 
@@ -1143,7 +1145,7 @@ def get_wallet_notice(notice_id: str, _actor: dict = Depends(_wallet_reader)):
     row = repo.get_notice(notice_id)
     if row is None:
         raise HTTPException(status_code=404, detail={"code": "notice_not_found"})
-    return {**_NoticeContext(repo).view(row), "payload": _notice_payload(row)}
+    return {**_NoticeContext(repo, [row]).view(row), "payload": _notice_payload(row)}
 
 
 @router.put("/notices/{notice_id}/acknowledgement", response_model=NoticeControlResult)

@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg.test_wallet_finance import API, USD, _halt, chain, env  # noqa: F401
+from tests.db_pg.test_wallet_finance import API, USD, _halt, _reserve, chain, env  # noqa: F401
 
 
 def _notice(env, key, kind, payload, *, recipients=None, created_at=None):
@@ -148,8 +148,44 @@ def test_resolving_one_incident_leaves_other_notices_open(env, chain):
     assert other["status"] == "open" and other["resolved_at"] is None
     attention = env["client"].get(f"{API}/overview", headers=env["fin"]).json()["attention"]
     notice_ids = [a["notice_id"] for a in attention if a["source"] == "notice"]
-    assert notice_ids == [merchant]
-    assert old not in notice_ids
+    assert notice_ids == [merchant, old]
+    assert halted not in notice_ids
+
+
+def test_attention_notice_references_are_batched(env, chain, monkeypatch):
+    from src.repositories.wallet_pg import WalletPgRepository
+
+    purchase = _reserve(env)
+    nid = _notice(env, "u1", "merchant.new", {"merchant_id": env["merchant"]["id"]})
+    assert _ack(env, nid).status_code == 200
+    unresolved = _notice(env, "p1", "purchase.unresolved", {"purchase_id": purchase["id"]})
+
+    import app.api.wallet_finance as wallet_finance
+
+    def refuse(*_a, **_k):
+        raise AssertionError("per-notice lookup")
+
+    looked_up: list[str | None] = []
+    person = wallet_finance._person
+
+    def counted(user_id):
+        looked_up.append(user_id)
+        return person(user_id)
+
+    monkeypatch.setattr(WalletPgRepository, "get_purchase", refuse)
+    monkeypatch.setattr(wallet_finance, "_person", counted)
+    r = env["client"].get(f"{API}/overview", headers=env["fin"])
+    listed_response = env["client"].get(f"{API}/notices", headers=env["fin"])
+    assert looked_up == [env["wallet"].get("status_changed_by")]
+    assert r.status_code == 200, r.text
+    attention = r.json()["attention"]
+    acked = next(a for a in attention if a.get("notice_id") == nid)
+    assert acked["acknowledged_by"]["email"] == "fin@test.com"
+    overdue = next(a for a in attention if a.get("notice_id") == unresolved)
+    assert overdue["incident_key"] == f"overdue_settlement:wallet:{env['wallet']['id']}"
+    assert listed_response.status_code == 200, listed_response.text
+    listed = listed_response.json()["notices"]
+    assert any(n["id"] == nid and n["acknowledged_by"]["name"] == "Fin" for n in listed)
 
 
 def test_resolving_notice_keeps_live_condition_and_siblings(env, chain):

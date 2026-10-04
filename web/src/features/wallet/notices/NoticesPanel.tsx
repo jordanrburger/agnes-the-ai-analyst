@@ -6,9 +6,21 @@ import { NOTICE_LIMIT, noticesKeys, type NoticeCursor, type NoticesApi } from '.
 import { errorText } from '../format'
 import { noticeColumns } from './columns'
 import { NOTICE_KINDS } from './kinds'
-import type { NoticeSearch } from './search'
+import { NOTICE_STATUSES, type NoticeSearch, type NoticeStatus } from './search'
 
 const ANY_KIND = 'any'
+const ANY_STATUS = 'all'
+
+const STATUS_LABELS: Record<NoticeStatus, string> = {
+  open: 'Open',
+  acknowledged: 'Acknowledged',
+  resolved: 'Resolved',
+}
+
+const STATUS_ITEMS: SelectItem[] = [
+  { value: ANY_STATUS, label: 'All statuses' },
+  ...NOTICE_STATUSES.map((value) => ({ value, label: STATUS_LABELS[value] })),
+]
 
 const KIND_ITEMS: SelectItem[] = [
   { value: ANY_KIND, label: 'Any kind' },
@@ -54,13 +66,15 @@ export function NoticesPanel({
   canControl = false,
 }: NoticesPanelProps) {
   const kind = search.kind ?? ''
+  const status = search.status
+  const filtered = Boolean(kind || status)
   const columns = useMemo(
     () => noticeColumns(network, canChat, canControl),
     [network, canChat, canControl],
   )
   const notices = useInfiniteQuery({
-    queryKey: noticesKeys.list(kind),
-    queryFn: ({ pageParam }) => client.list(kind, pageParam),
+    queryKey: noticesKeys.list(search),
+    queryFn: ({ pageParam }) => client.list(search, pageParam),
     initialPageParam: undefined as NoticeCursor | undefined,
     getNextPageParam: (last) => {
       const oldest = last[last.length - 1]
@@ -83,9 +97,24 @@ export function NoticesPanel({
               sizing="small"
               items={KIND_ITEMS}
               value={kind || ANY_KIND}
-              onValueChange={(value) => onSearch(value === ANY_KIND ? {} : { kind: value })}
+              onValueChange={(value) =>
+                onSearch({ ...search, kind: value === ANY_KIND ? undefined : value })
+              }
             />
-            {kind && (
+            <Select
+              id="wallet-notice-status"
+              aria-label="Notice status"
+              sizing="small"
+              items={STATUS_ITEMS}
+              value={status ?? ANY_STATUS}
+              onValueChange={(value) =>
+                onSearch({
+                  ...search,
+                  status: NOTICE_STATUSES.find((s) => s === value),
+                })
+              }
+            />
+            {filtered && (
               <Button type="button" variant="outline" size="small" onClick={() => onSearch({})}>
                 Clear filters
               </Button>
@@ -104,7 +133,7 @@ export function NoticesPanel({
           rowKey: (n) => n.id,
           messages: {
             loading: 'Loading notices…',
-            empty: kind ? 'No notices of the selected kind.' : 'No wallet notices yet.',
+            empty: filtered ? 'No notices match the selected filters.' : 'No wallet notices yet.',
             failed: notices.error
               ? 'Failed to load notices: ' + errorText(notices.error)
               : undefined,

@@ -45,6 +45,30 @@ describe('/wallet/allowances/$user_id', () => {
     expect(new URL(req!.url).searchParams.get('user_id')).toBe('user-ada')
   })
 
+  it('opens the full purchases list from the detail page', async () => {
+    renderDetail('/wallet/allowances/user-ada')
+    await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' })
+    const purchases = section('purchases')
+    expect(await purchases.findByText('$0.50')).toBeTruthy()
+    fireEvent.click(purchases.getByRole('link', { name: 'View all purchases' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Agent Wallet' })).toBeTruthy()
+    await waitFor(() => expect(document.getElementById('purchases')).toBeNull())
+    expect(await screen.findByText('$0.50')).toBeTruthy()
+  })
+
+  it('opens the full mandates list from the detail page', async () => {
+    renderDetail('/wallet/allowances/user-ada', {
+      'GET /api/v1/wallet/finance/mandates': () =>
+        json({ ...MANDATES, last_page: false, next_cursor: 'c2', total: 30 }),
+    })
+    await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' })
+    const mandates = await waitFor(() => section('mandates'))
+    await mandates.findByRole('link', { name: 'Market research' })
+    fireEvent.click(mandates.getByRole('link', { name: 'View all mandates' }))
+    await waitFor(() => expect(document.getElementById('mandates')).toBeNull())
+    expect(await screen.findByRole('link', { name: 'Market research' })).toBeTruthy()
+  })
+
   it('offers the narrowest control with exposure after', async () => {
     renderDetail('/wallet/allowances/user-ada', {
       'PUT /api/v1/wallet/allowances/user-ada': () =>

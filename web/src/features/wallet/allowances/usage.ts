@@ -25,7 +25,7 @@ export function headroom(limit: string, used: string, pending: string): Headroom
   return left > 0n ? { kind: 'left', usd: fromUnits(left) } : { kind: 'none' }
 }
 
-export type Level = 'ok' | 'eighty' | 'full' | 'unknown'
+export type Level = 'ok' | 'eighty' | 'full' | 'over' | 'unknown'
 
 export interface Utilisation {
   level: Level
@@ -42,15 +42,23 @@ export function utilisation(limit: string, used: string, pending: string): Utili
     return { level: 'unknown', percent: 0, committed: 0n, limit: 0n }
   }
   const committed = u + p
-  if (l === 0n) return { level: 'unknown', percent: 0, committed, limit: l }
+  if (l === 0n) {
+    return { level: committed > 0n ? 'over' : 'full', percent: 100, committed, limit: l }
+  }
   const percent = Number((committed * 100n) / l)
-  const level: Level = committed >= l ? 'full' : committed * 5n >= l * 4n ? 'eighty' : 'ok'
+  const level: Level =
+    committed > l ? 'over' : committed === l ? 'full' : committed * 5n >= l * 4n ? 'eighty' : 'ok'
   return { level, percent, committed, limit: l }
 }
 
 export function compareUtilisation(a: Utilisation, b: Utilisation): number {
   if (a.level === 'unknown' || b.level === 'unknown') {
     return a.level === b.level ? 0 : a.level === 'unknown' ? 1 : -1
+  }
+  if (a.limit === 0n || b.limit === 0n) {
+    if (a.limit !== 0n) return 1
+    if (b.limit !== 0n) return -1
+    return a.committed === b.committed ? 0 : a.committed > b.committed ? -1 : 1
   }
   const left = a.committed * b.limit
   const right = b.committed * a.limit

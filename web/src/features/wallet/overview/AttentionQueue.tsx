@@ -1,7 +1,7 @@
 import { Badge, Button, Textarea } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
-import { ConfirmAction } from '../../../patterns'
+import { ConfirmAction, Note } from '../../../patterns'
 import { SectionCard } from '../../../patterns/SectionCard'
 import { noticesKeys } from '../api/notices'
 import { overviewApi, overviewKeys, type NoticeItem, type WalletOverview } from '../api/overview'
@@ -238,16 +238,14 @@ export function AttentionQueue({ overview, canChat }: AttentionQueueProps) {
   const acknowledge = useMutation({
     mutationFn: (notice: NoticeItem) => client.acknowledge(notice.notice_id),
     onMutate: () => setError(null),
-    onSuccess: refresh,
+    onSettled: refresh,
     onError: (e: Error) => setError(e.message),
   })
   const resolve = useMutation({
     mutationFn: ({ notice, note }: { notice: NoticeItem; note: string }) =>
       client.resolve(notice.notice_id, note),
-    onSuccess: () => {
-      setResolving(null)
-      return refresh()
-    },
+    onSuccess: () => setResolving(null),
+    onSettled: refresh,
     onError: (e: Error) => setError(e.message),
   })
   const groups = attentionGroups(overview)
@@ -285,6 +283,18 @@ export function AttentionQueue({ overview, canChat }: AttentionQueueProps) {
               ),
             )}
           </ul>
+        )}
+        {overview.attention_truncated && (
+          <Note
+            tone="warn"
+            action={{
+              label: 'View open notices',
+              href: '/wallet/notices?status=open',
+              variant: 'secondary',
+            }}
+          >
+            More open notices need attention than this list shows.
+          </Note>
         )}
         <a href="/wallet/notices" className="tw:text-sm">
           All notices

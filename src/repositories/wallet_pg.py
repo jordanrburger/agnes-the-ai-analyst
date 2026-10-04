@@ -1582,6 +1582,26 @@ class WalletPgRepository:
             ).all()
         return [dict(r._mapping) for r in rows]
 
+    def notice_references(
+        self, purchase_ids: Sequence[str], user_ids: Sequence[str]
+    ) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+        purchases = sorted(set(purchase_ids))
+        users = sorted(set(user_ids))
+        with self._engine.connect() as conn:
+            wallets = (
+                conn.execute(
+                    sa.text("SELECT id, wallet_id FROM wallet_purchases WHERE id = ANY(:ids)"), {"ids": purchases}
+                ).all()
+                if purchases
+                else []
+            )
+            people = (
+                conn.execute(sa.text("SELECT id, name, email FROM users WHERE id = ANY(:ids)"), {"ids": users}).all()
+                if users
+                else []
+            )
+        return {r.id: r.wallet_id for r in wallets}, {r.id: {"name": r.name, "email": r.email} for r in people}
+
     def get_notice(self, notice_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             return _row(conn.execute(sa.text("SELECT * FROM wallet_notices WHERE id = :id"), {"id": notice_id}).first())
