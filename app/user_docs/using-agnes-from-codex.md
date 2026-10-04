@@ -133,5 +133,9 @@ configuration as it was.
   project if it is a git repository.
 - If `agnes doctor` reports a problem, it names the fix. A `.agnes/workspace.json`
   file in your home folder or above the workspace is the one to remove.
-- Keep the workspace instructions short: Codex cuts project instructions at
-  about 32 KB, and `agnes doctor` warns before you get there.
+- Codex reads about 32 KB of project instructions by default and drops the
+  rest without saying so. When the workspace instructions get close to that,
+  {{ brand }} raises the limit for this workspace to 64 KB
+  (`project_doc_max_bytes` in the workspace's `.codex/config.toml`). A value you
+  set there yourself is left alone, and `agnes doctor` warns when the
+  instructions get close to whichever limit applies.

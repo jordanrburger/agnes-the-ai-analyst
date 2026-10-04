@@ -180,6 +180,17 @@ class ArtifactListItem(ArtifactDetail):
     webhook_count: int | None = None
     shared_directly: bool | None = None
     new_for_me: bool | None = None
+    head_topics: list[str] | None = Field(
+        default=None, description="Up to two normalized topics of the head version's keywords."
+    )
+    access_label: Literal["only_owner", "selected", "everyone", "public"] | None = Field(
+        default=None,
+        description=(
+            "Who can reach the artifact, derived server-side: public link, everyone on the instance, "
+            "only the owner (no group, role or person grant), or selected people."
+        ),
+    )
+    created_by_agent_name: str | None = Field(default=None, description="Name of the agent that created it, if any.")
 
 
 class ArtifactListResponse(_Out):
@@ -188,6 +199,46 @@ class ArtifactListResponse(_Out):
     limit: int
     offset: int
     view: str
+
+
+class ArtifactFacetStatus(_Out):
+    draft: int
+    final: int
+    trashed: int
+
+
+class ArtifactFacetTopic(_Out):
+    topic: str
+    count: int
+
+
+class ArtifactFacetOwner(_Out):
+    user_id: str
+    name: str | None = None
+    count: int
+
+
+class ArtifactFacetAgent(_Out):
+    agent_id: str
+    name: str | None = None
+    count: int
+
+
+class ArtifactFacetLabel(_Out):
+    tag: str
+    count: int
+
+
+class ArtifactFacetsResponse(_Out):
+    status: ArtifactFacetStatus
+    topics: list[ArtifactFacetTopic]
+    owners: list[ArtifactFacetOwner]
+    agents: list[ArtifactFacetAgent]
+    made_by_my_agents: int
+    my_labels: list[ArtifactFacetLabel] | None = Field(
+        default=None, description="The caller's private labels over the filtered rows; null for an agent credential."
+    )
+    total: int
 
 
 class ArtifactTagCount(_Out):
