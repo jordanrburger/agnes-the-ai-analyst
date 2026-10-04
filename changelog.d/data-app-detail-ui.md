@@ -1,0 +1,5 @@
+### Added
+- **A hosted data app's page now covers everything the CLI and MCP tools can do.** For an app's owner or an admin the page gains Settings (idle timeout, sleep mode, environment variables, memory and CPU limits editable by admins only, data identity, description, with a "Redeploy now" button when a change needs one), Secrets (names and update times only, add, replace or delete one, the value is never shown), Deployments (history with log tail and deploy-check findings, and "Roll back to this version"), Data (the app's own tables with a copyable query), Files (list, image preview, upload by choosing or dropping, copy address, delete) and Logs tabs. Delete asks for the app's slug, and the state now shows a readiness check with a refresh. Sections that need the Postgres backend or a configured file store say so instead of erroring; linked apps and shared viewers see only what applies to them.
+
+### Changed
+- The data-apps list shows when each app was last deployed and links to its page.

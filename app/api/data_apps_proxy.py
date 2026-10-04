@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
 import httpx
@@ -63,6 +64,7 @@ from app.api.data_apps import (
     _feature_gate,
     get_data_app_readiness,
     preview_cookie_name,
+    recorded_deployment,
     redeploy_current,
     release_op_lease,
     same_origin_serving_allowed,
@@ -76,6 +78,7 @@ from app.auth.rate_limit import limiter as _rate_limiter
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
+from src.data_apps import files, files_service, files_store
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable
 from src.repositories import data_apps_repo
 
@@ -339,7 +342,10 @@ async def _run_wake_fn(fn, row: dict, slug: str, holder: str) -> None:
 
     def _call() -> None:
         try:
-            fn(row)
+            with recorded_deployment(
+                row, sha=row.get("deployed_sha") or "", trigger="wake-redeploy", triggered_by=""
+            ):
+                fn(row)
         finally:
             release_op_lease(slug, holder)
 
@@ -740,6 +746,41 @@ async def _proxy(request: Request, slug: str, path: str, viewer_headers: Optiona
     )
 
 
+async def _stream_object(stream) -> AsyncIterator[bytes]:
+    try:
+        while True:
+            chunk = await run_in_threadpool(next, stream, None)
+            if chunk is None:
+                return
+            yield chunk
+    finally:
+        close = getattr(stream, "close", None)
+        if callable(close):
+            await run_in_threadpool(close)
+
+
+async def _serve_app_file(request: Request, row: dict, file_path: str) -> Response:
+    if request.method != "GET":
+        return Response(status_code=405, headers={"Allow": "GET"})
+    try:
+        file_row = await run_in_threadpool(files_service.get_file_row, row["id"], file_path)
+    except files_service.FileNotFound:
+        return JSONResponse({"detail": "file_not_found"}, status_code=404)
+    headers = files.serving_headers(file_row["content_type"], file_row["path"], file_row["sha256"])
+    if files.etag_matches(request.headers.get("if-none-match"), file_row["sha256"]):
+        return Response(
+            status_code=304,
+            headers={key: headers[key] for key in ("ETag", "Cache-Control", "X-Content-Type-Options")},
+        )
+    try:
+        stream = await run_in_threadpool(files_service.open_file_stream, row["id"], file_row)
+    except files_service.FileNotFound:
+        return JSONResponse({"detail": "file_not_found"}, status_code=404)
+    except files_store.FilesStoreUnavailable as exc:
+        return JSONResponse({"detail": "data_app_files_unavailable", "reason": exc.reason}, status_code=503)
+    return StreamingResponse(_stream_object(stream), headers=headers)
+
+
 @router.get("/apps/{slug}")
 async def proxy_redirect_trailing_slash(slug: str, request: Request):
     qs = f"?{request.url.query}" if request.url.query else ""
@@ -833,6 +874,9 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     refused = _same_origin_serving_refused(request, accepts_json, via_preview)
     if refused is not None:
         return refused
+
+    if path == files.FILES_URL_SEGMENT or path.startswith(f"{files.FILES_URL_SEGMENT}/"):
+        return await _serve_app_file(request, row, path[len(files.FILES_URL_SEGMENT) + 1 :])
 
     _touch(row)
 

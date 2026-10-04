@@ -52,7 +52,7 @@ from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.utils import get_data_dir
 from src.audit_helpers import log_safe
-from src.data_apps import tables, tables_service, tables_store
+from src.data_apps import files_service, tables, tables_service, tables_store
 from src.repositories import data_app_tables_repo, data_apps_repo, users_repo
 
 logger = logging.getLogger(__name__)
@@ -448,6 +448,8 @@ async def compact_data_app_tables(user: dict = Depends(require_admin)):
     rebuilt = await run_in_threadpool(tables_service.rebuild_if_owed, sorted(touched_sources))
     rebuild_pending = tables_service.pending_rebuild_sources()
 
+    orphan_files = await run_in_threadpool(_purge_orphaned_files)
+
     log_safe(
         user_id=user["id"],
         action="data_app.tables_compact",
@@ -458,6 +460,8 @@ async def compact_data_app_tables(user: dict = Depends(require_admin)):
             "errors": len(errors),
             "rebuilt": rebuilt,
             "rebuild_pending": len(rebuild_pending),
+            "orphan_files_deleted": orphan_files["deleted"],
+            "orphan_files_failed": orphan_files["failed"],
         },
     )
     return {
@@ -466,4 +470,17 @@ async def compact_data_app_tables(user: dict = Depends(require_admin)):
         "errors": errors,
         "rebuilt": rebuilt,
         "rebuild_pending": rebuild_pending,
+        "orphan_files": orphan_files,
     }
+
+
+def _purge_orphaned_files() -> dict[str, int]:
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        return files_service.purge_orphaned()
+    except RequiresPostgresBackend:
+        return {"deleted": 0, "failed": 0}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("compact-tables: orphaned file sweep failed: %s", exc)
+        return {"deleted": 0, "failed": 0}

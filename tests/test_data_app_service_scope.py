@@ -323,6 +323,11 @@ _DATA_APP_TABLES_ALLOWED = [
     "/api/data-apps/{slug}/tables",
     "/api/data-apps/{slug}/tables/{table}",
     "/api/data-apps/{slug}/tables/{table}/rows",
+    "/api/data-apps/demo/files",
+    "/api/data-apps/demo/files/logo.png",
+    "/api/data-apps/demo/files/img/deep/logo.png",
+    "/api/data-apps/{slug}/files",
+    "/api/data-apps/{slug}/files/{path:path}",
 ]
 
 _DATA_APP_TABLES_DENIED = [
@@ -333,6 +338,9 @@ _DATA_APP_TABLES_DENIED = [
     "/api/data-apps/demo/tables/answers/rows/x",
     "/api/data-apps/demo/tablesx",
     "/api/data-apps//tables",
+    "/api/data-apps/demo/filesx",
+    "/api/data-apps//files",
+    "/api/data-apps/demo/files-admin",
 ]
 
 
@@ -486,6 +494,8 @@ def test_the_admitted_route_set_is_pinned(client, shared_app):
         "/api/data-apps/{slug}/tables",
         "/api/data-apps/{slug}/tables/{table}",
         "/api/data-apps/{slug}/tables/{table}/rows",
+        "/api/data-apps/{slug}/files",
+        "/api/data-apps/{slug}/files/{path:path}",
     }
 
     unexpected = admitted - expected

@@ -1,0 +1,7 @@
+### Added
+- **Hosted data apps: secrets, settings and ops are now complete on REST, CLI and MCP.** `GET /api/data-apps/{slug}/secrets` lists secret names (never values), `PUT`/`DELETE /api/data-apps/{slug}/secrets/{name}` set or remove one secret without replacing the rest, with env-var-name validation, `AGNES_*` names refused (`422 reserved_secret_name`), a value size cap and a per-app key cap; the response says `redeploy_required` while the app runs. CLI: `agnes app secrets ls|set|unset` (`set` reads a hidden prompt or `--from-stdin`, never an argument). MCP: `data_app_secrets_list` and `data_app_secret_unset`; no tool sets a secret.
+- **Change an app's settings after creation.** `PATCH /api/data-apps/{slug}` now also takes `idle_timeout_s`, `sleep_mode`, `env`/`unset_env`, and (Admin only) `mem_limit` and `cpus`, and reports `redeploy_required` for the ones baked into the container. `agnes app set` and the MCP tool `data_app_set_settings` expose it. `GET /api/data-apps/{slug}` returns the stored `env` to the owner and Admins only.
+- **`agnes app readiness`** and MCP tools `data_app_readiness`, `data_app_stop` and `data_app_delete` (which requires `confirm_slug` equal to the slug) close the remaining REST-only operations. The data-apps skill and user guide explain how an app reads its secrets as environment variables.
+
+### Internal
+- `tests/test_data_apps_surface_parity.py` holds one capability matrix for every `/api/data-apps` route and fails when a new route is in neither it nor a closed exempt set.

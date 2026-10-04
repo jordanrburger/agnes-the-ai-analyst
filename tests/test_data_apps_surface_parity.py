@@ -1,0 +1,225 @@
+from __future__ import annotations
+
+import asyncio
+import os
+
+import pytest
+
+pytest.importorskip("mcp", reason="mcp package not installed")
+
+CAPABILITIES: dict[str, tuple[str, str, str]] = {
+    "list": ("GET /api/data-apps", "app list", "data_apps_list"),
+    "create": ("POST /api/data-apps", "app create", "data_app_create"),
+    "link": ("POST /api/data-apps", "app link", "data_app_link"),
+    "show": ("GET /api/data-apps/{slug}", "app show", "data_app_get"),
+    "set_description": ("PATCH /api/data-apps/{slug}", "app set-description", "data_app_set_description"),
+    "set_identity": ("PATCH /api/data-apps/{slug}", "app set-identity", "data_app_set_data_identity"),
+    "set_data_packages": ("PATCH /api/data-apps/{slug}", "app set-data-packages", "data_app_set_data_package_ids"),
+    "set_settings": ("PATCH /api/data-apps/{slug}", "app set", "data_app_set_settings"),
+    "delete": ("DELETE /api/data-apps/{slug}", "app delete", "data_app_delete"),
+    "deploy": ("POST /api/data-apps/{slug}/deploy", "app deploy", "data_app_deploy"),
+    "stop": ("POST /api/data-apps/{slug}/stop", "app stop", "data_app_stop"),
+    "logs": ("GET /api/data-apps/{slug}/logs", "app logs", "data_app_logs"),
+    "readiness": ("GET /api/data-apps/{slug}/readiness", "app readiness", "data_app_readiness"),
+    "draft_create": ("POST /api/data-apps/{slug}/drafts", "app draft create", "data_app_create_draft"),
+    "draft_delete": ("DELETE /api/data-apps/{slug}/drafts/{draft_slug}", "app draft delete", "data_app_delete_draft"),
+    "git_credential": ("POST /api/data-apps/{slug}/git-credential", "app git-credential", "data_app_git_credential"),
+    "preview_grant": (
+        "POST /api/data-apps/{slug}/preview-grant",
+        "exempt: mints the in-chat preview iframe cookie, a browser-only artifact with no terminal use",
+        "agnes_data_app_preview",
+    ),
+    "share_get": ("GET /api/sharing/groups", "app share", "data_app_share_get"),
+    "share_set": ("PUT /api/sharing/{resource_type}/{resource_id}", "app share", "data_app_share"),
+    "tables_list": ("GET /api/data-apps/{slug}/tables", "app tables list", "data_app_tables_list"),
+    "tables_show": (
+        "GET /api/data-apps/{slug}/tables/{table}",
+        "app tables show",
+        "exempt: redundant with data_app_tables_list, which already carries the per-table stats",
+    ),
+    "tables_declare": ("PUT /api/data-apps/{slug}/tables/{table}", "app tables declare", "data_app_table_declare"),
+    "tables_append": ("POST /api/data-apps/{slug}/tables/{table}/rows", "app tables append", "data_app_table_append"),
+    "tables_delete": ("DELETE /api/data-apps/{slug}/tables/{table}", "app tables delete", "data_app_table_delete"),
+    "files_list": ("GET /api/data-apps/{slug}/files", "app files ls", "data_app_files_list"),
+    "files_put": ("PUT /api/data-apps/{slug}/files/{path}", "app files put", "data_app_file_put"),
+    "files_delete": ("DELETE /api/data-apps/{slug}/files/{path}", "app files rm", "data_app_file_delete"),
+    "secrets_list": ("GET /api/data-apps/{slug}/secrets", "app secrets ls", "data_app_secrets_list"),
+    "secrets_set": (
+        "PUT /api/data-apps/{slug}/secrets/{name}",
+        "app secrets set",
+        "exempt: a vault write is never MCP-exposed, an agent-invokable credential store is a privilege-escalation seam",
+    ),
+    "secrets_unset": ("DELETE /api/data-apps/{slug}/secrets/{name}", "app secrets unset", "data_app_secret_unset"),
+    "secrets_replace_all": (
+        "PUT /api/data-apps/{slug}/secrets",
+        "exempt: superseded by the per-key set, kept for API compatibility only",
+        "exempt: a vault write is never MCP-exposed, an agent-invokable credential store is a privilege-escalation seam",
+    ),
+    "deployments_list": ("GET /api/data-apps/{slug}/deployments", "app deployments ls", "data_app_deployments_list"),
+    "deployments_show": (
+        "GET /api/data-apps/{slug}/deployments/{deployment_id}",
+        "app deployments show",
+        "data_app_deployment_get",
+    ),
+    "deployments_rollback": (
+        "POST /api/data-apps/{slug}/deployments/{deployment_id}/rollback",
+        "app deployments rollback",
+        "data_app_deployment_rollback",
+    ),
+}
+
+UI_SURFACE: dict[str, tuple[str, str]] = {
+    "list": ("data_apps.html", "data-apps-table"),
+    "create": ("", "exempt: creating an app needs a git repository and is driven from the CLI, MCP or API"),
+    "link": ("", "exempt: linked apps are published from the admin linked-apps page, not from an app's own page"),
+    "show": ("data_app_detail.html", "dda-state-badge"),
+    "set_description": ("data_app_detail.html", "dda-desc-form"),
+    "set_identity": ("data_app_detail.html", "dda-identity-form"),
+    "set_data_packages": ("", "exempt: a hosted app declares packages in its repo and the page shows them read-only"),
+    "set_settings": ("data_app_detail.html", "dda-settings-form"),
+    "delete": ("data_app_detail.html", "dda-delete-btn"),
+    "deploy": ("data_app_detail.html", "dda-deploy-btn"),
+    "stop": ("data_app_detail.html", "dda-stop-btn"),
+    "logs": ("data_app_detail.html", "dda-logs"),
+    "readiness": ("data_app_detail.html", "dda-readiness"),
+    "draft_create": ("", "exempt: drafts are created from a coding session, never from the detail page"),
+    "draft_delete": ("data_app_detail.html", "dda-delete-btn"),
+    "git_credential": ("", "exempt: mints a git credential for a terminal clone, no browser use"),
+    "preview_grant": ("", "exempt: mints the in-chat preview iframe cookie, a browser-only artifact"),
+    "share_get": ("data_app_detail.html", "dda-vis"),
+    "share_set": ("data_app_detail.html", "dda-vis"),
+    "tables_list": ("data_app_detail.html", "dda-tables-panel"),
+    "tables_show": ("data_app_detail.html", "dda-tables-panel"),
+    "tables_declare": ("", "exempt: declaring tables is an app or CLI action, the Data card is read-only"),
+    "tables_append": ("", "exempt: appending rows is an app or CLI action, the Data card is read-only"),
+    "tables_delete": ("", "exempt: dropping a table is an admin CLI action, the Data card is read-only"),
+    "files_list": ("data_app_detail.html", "dda-files-list"),
+    "files_put": ("data_app_detail.html", "dda-file-input"),
+    "files_delete": ("data_app_detail.html", "dda-files-list"),
+    "secrets_list": ("data_app_detail.html", "dda-secrets-body"),
+    "secrets_set": ("data_app_detail.html", "dda-secret-save"),
+    "secrets_unset": ("data_app_detail.html", "dda-secrets-body"),
+    "secrets_replace_all": ("", "exempt: superseded by the per-key set, kept for API compatibility only"),
+    "deployments_list": ("data_app_detail.html", "dda-deployments-body"),
+    "deployments_show": ("data_app_detail.html", "dda-deployment-detail"),
+    "deployments_rollback": ("data_app_detail.html", "dda-deployments-panel"),
+}
+
+EXEMPT_ROUTES: dict[str, str] = {
+    "POST /api/data-apps/reap-idle": "scheduler-triggered idle reaper, not an operator action",
+    "POST /api/data-apps/runner-events": "apps-runner sidecar report channel, authenticated by a shared runner token",
+    "POST /api/data-apps/compact-tables": "scheduler-triggered app-owned-tables compaction sweep",
+}
+
+HTTP_ONLY_TOOLS: frozenset[str] = frozenset({"data_app_link", "agnes_data_app_preview"})
+
+
+def _is_exempt(value: str) -> bool:
+    return value.startswith("exempt:")
+
+
+def _routes() -> set[str]:
+    os.environ.setdefault("TESTING", "1")
+    from app.main import create_app
+
+    spec = create_app().openapi()
+    return {f"{method.upper()} {path}" for path, ops in spec["paths"].items() for method in ops}
+
+
+def _cli_resolves(command: str) -> bool:
+    from typer.main import get_command
+
+    from cli.main import app
+
+    node = get_command(app)
+    for token in command.split(" "):
+        children = getattr(node, "commands", None)
+        if not children or token not in children:
+            return False
+        node = children[token]
+    return True
+
+
+def _http_tools() -> set[str]:
+    from app.api.mcp_http import mcp
+
+    return {t.name for t in asyncio.run(mcp.list_tools())}
+
+
+def _stdio_tools() -> set[str]:
+    from cli.mcp.server import mcp
+
+    return {t.name for t in asyncio.run(mcp.list_tools())}
+
+
+def test_every_capability_has_both_surfaces_or_a_stated_reason():
+    for name, (_rest, cli, mcp) in CAPABILITIES.items():
+        for surface in (cli, mcp):
+            if _is_exempt(surface):
+                assert len(surface) > len("exempt: ") + 20, f"{name}: exemption needs a real reason"
+
+
+def test_every_capability_rest_route_is_live():
+    live = _routes()
+    missing = {name: rest for name, (rest, _c, _m) in CAPABILITIES.items() if rest not in live}
+    assert not missing, f"capabilities naming routes that do not exist: {missing}"
+
+
+def test_every_data_apps_route_is_in_the_matrix_or_exempt():
+    live = {r for r in _routes() if r.split(" ", 1)[1].startswith("/api/data-apps")}
+    covered = {rest for rest, _c, _m in CAPABILITIES.values()} | set(EXEMPT_ROUTES)
+    unclassified = sorted(live - covered)
+    assert not unclassified, (
+        "new /api/data-apps routes must be added to CAPABILITIES (REST, CLI, MCP or an exempt reason) "
+        f"or to EXEMPT_ROUTES with a reason: {unclassified}"
+    )
+    stale = sorted(set(EXEMPT_ROUTES) - live)
+    assert not stale, f"EXEMPT_ROUTES lists routes that no longer exist: {stale}"
+
+
+def test_every_capability_cli_command_is_registered():
+    missing = {
+        name: cli for name, (_r, cli, _m) in CAPABILITIES.items() if not _is_exempt(cli) and not _cli_resolves(cli)
+    }
+    assert not missing, f"CLI commands missing: {missing}"
+
+
+def test_every_capability_mcp_tool_is_registered_on_both_transports():
+    http = _http_tools()
+    stdio = _stdio_tools()
+    missing_http = {n: t for n, (_r, _c, t) in CAPABILITIES.items() if not _is_exempt(t) and t not in http}
+    assert not missing_http, f"HTTP MCP tools missing: {missing_http}"
+    missing_stdio = {
+        n: t
+        for n, (_r, _c, t) in CAPABILITIES.items()
+        if not _is_exempt(t) and t not in HTTP_ONLY_TOOLS and t not in stdio
+    }
+    assert not missing_stdio, f"stdio MCP tools missing: {missing_stdio}"
+
+
+def test_no_mcp_tool_sets_a_secret():
+    tools = _http_tools() | _stdio_tools()
+    allowed = {"data_app_secret_unset", "data_app_secrets_list"}
+    setters = {t for t in tools if "data_app" in t and "secret" in t and t not in allowed}
+    assert setters == set(), f"vault writes are never MCP-exposed: {sorted(setters)}"
+
+
+def test_every_capability_declares_its_ui_element_or_a_reason():
+    assert set(UI_SURFACE) == set(CAPABILITIES)
+    for name, (_template, element) in UI_SURFACE.items():
+        if _is_exempt(element):
+            assert len(element) > len("exempt: ") + 20, f"{name}: exemption needs a real reason"
+
+
+def test_every_declared_ui_element_exists_in_its_template():
+    from pathlib import Path
+
+    templates = Path(__file__).resolve().parent.parent / "app" / "web" / "templates"
+    missing = {}
+    for name, (template, element) in UI_SURFACE.items():
+        if _is_exempt(element):
+            continue
+        source = (templates / template).read_text()
+        if element not in source:
+            missing[name] = f"{element} not in {template}"
+    assert not missing, f"capabilities whose UI element is gone: {missing}"

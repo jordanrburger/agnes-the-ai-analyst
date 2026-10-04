@@ -1139,6 +1139,123 @@ own namespace, so nothing else is affected). Deleting the app itself does
 an orphaned declaration (the app row already gone) once there is no owner
 left to authorize against.
 
+### App-owned files
+
+A hosted app can also store files - the images of a content app, an attached
+PDF - through `PUT/GET/DELETE /api/data-apps/{slug}/files[/{path}]` (CLI
+`agnes app files ls|put|rm`, MCP `data_app_files_list`/`data_app_file_put`/
+`data_app_file_delete`). Bytes live in an S3-compatible bucket reached through
+`src/object_store.py::S3ObjectStore`, at
+`<prefix>data-apps/<app_id>/files/<path>`; metadata (`path`, `content_type`,
+`size_bytes`, `sha256`, `uploaded_by`, timestamps) lives in the Postgres-only
+`data_app_files` table (migration `0193_data_app_files_deployments`,
+`src/repositories/data_app_files_pg.py`, no DuckDB sibling - A3 ratchet), keyed
+`(app_id, path)`. Keys use the app's id, not its slug, so a reused slug never
+inherits a deleted app's files.
+
+**The bucket is the apps' own.** `data_apps.object_store.{bucket,prefix,
+endpoint_url,region}` in `instance.yaml` (editable in `/admin/server-config`,
+read on every call) and the key pair in the vault rows
+`data_apps/object_store_access_key` and `data_apps/object_store_secret_key`
+(`/api/admin/data-app-files-secrets`, `agnes admin data-app-files-secret`).
+Nothing falls back to `artifacts.object_store` or `distribution.object_store`,
+so the three can be provisioned, rotated and torn down independently, and none
+needs a cloud provider's own service. `src/data_apps/files_store.py` caches the
+built store and rebuilds it when the config or credentials differ from the ones
+it was built with. With no bucket (or only half a key pair, an undecryptable
+vault row, or no `boto3`) every route answers `503
+data_app_files_unavailable` with a `reason` - never a 500. With neither key
+stored the client uses the host's ambient S3 credentials.
+
+**Untrusted input.** The path is validated, never normalised into validity
+(`src/data_apps/files.py::normalize_path`): relative, at most 16 segments of
+`[A-Za-z0-9._-]` not starting with a dot, so there is no `..`, no empty or
+absolute path and no character that means anything to S3 or a filesystem. The
+type must be on a closed list, the extension must belong to that type, and the
+bytes must match it (magic bytes for the binary types, UTF-8 for the text ones,
+a parse for JSON, an `<svg` root for SVG). HTML and JavaScript are not on the
+list. The stored type is what is served; the request's header is only ever an
+input to that decision.
+
+**Writes** run the upload in a single order: validate, reserve the metadata row
+under a per-app advisory lock that also enforces the count and byte quotas
+(`files_quota_exceeded`), then write the object. A failed object write removes
+the new row, or restores the previous one on an overwrite, so the table never
+describes bytes the bucket does not hold. A delete removes the object first and
+the row second: a failure in between leaves a row whose object is gone, which
+serves 404 and can be deleted again. Authorization is the app-owned-tables
+rule (owner, Admin, or the app's own `data-app:<slug>` service token; a viewer
+principal is refused; a service token cannot delete).
+
+**Serving** is the ingress proxy's job (`app/api/data_apps_proxy.py`):
+`GET /apps/<slug>/_files/<path>` (or `/_files/<path>` on a subdomain) is
+answered before the request would be forwarded to the container, after the
+same sign-in, `can_view` and same-origin checks as the app itself, and without
+waking or touching the container. The object is streamed through
+`open_stream` a chunk per thread hop. Every response has `nosniff` and
+`Content-Security-Policy: sandbox`; raster images are inline, everything else
+is `Content-Disposition: attachment`; `ETag` is the stored SHA-256, so a
+revalidation is answered `304` from the metadata row alone.
+
+**Lifecycle.** Deleting an app (or a draft) deletes its objects and rows
+best-effort; whatever the bucket refused stays as rows whose app no longer
+exists, and the nightly `POST /api/data-apps/compact-tables` sweep removes
+them (`orphan_files` in its answer). This is the opposite of app-owned tables,
+which deliberately survive an app delete because other people may query them.
+
+### Deployment history
+
+Before this, only the current `deployed_sha` was known. Every deploy now writes
+a row to the Postgres-only `data_app_deployments` table (migration
+`0193_data_app_files_deployments`, `src/repositories/data_app_deployments_pg.py`, no
+DuckDB sibling - A3 ratchet; routes answer the typed `501` on a DuckDB
+instance): sha, mode (`prod`/`dev`), ref, trigger (`manual`, `rollback`,
+`wake-redeploy`), who, start/finish, state (`deploying` -> `succeeded` |
+`failed`, later `superseded`), a short error, a capped `deploy_check` summary
+and the runner's log tail (64 KiB) fetched through the same `RunnerClient.logs`
+call `GET /{slug}/logs` uses.
+
+One code path records them. `run_recorded_deploy` (`app/api/data_apps.py`) wraps
+the whole body of `POST /{slug}/deploy`, so a refusal (empty repo, a
+`block`-mode deploy check, a runner failure) leaves a `failed` row;
+`POST /{slug}/deployments/{id}/rollback` calls the same function with the old
+sha, `trigger=rollback` and `rollback_of`, so it gets the same lease, deploy
+check, tables apply and runner hand-off as a normal deploy. The wake path
+records through `recorded_deployment` inside `_run_wake_fn`. Recording is
+best-effort by construction: `_begin_deployment`/`_finish_deployment` swallow
+and log any error, so a bookkeeping failure never fails or changes a deploy.
+History is pruned to `data_apps.deployments_keep` (default 50, read on each
+insert) in the same transaction as the insert, and removed with the app.
+
+### Secrets and runtime settings
+
+A hosted app's secrets live in the one Fernet-encrypted `data_apps.secrets_enc`
+blob. Its shape is a JSON object `{NAME: value}`; once a per-key route has
+written it, a sibling `"@meta"` object (`{NAME: iso timestamp}`, never a valid
+env name) records each key's `updated_at` without a new column.
+`src/data_apps/secret_blob.py` is the only reader and writer, and
+`_decrypt_secrets` strips the meta before the values reach `config.json`. The
+whole-set `PUT /secrets` still writes the plain dict, so a key last written
+that way reports `updated_at: null`. The per-key routes
+(`app/api/data_apps_secrets.py`) read-modify-write under the per-slug op lease,
+so two concurrent sets cannot lose each other; names are validated by
+`src/data_apps/runtime_settings.py::check_var_name` (an env-var-name pattern,
+`AGNES_*` refused), values capped at 8 KiB and the set at 64 names. Nothing
+returns a value: the list route answers names and timestamps, and no MCP tool
+sets one.
+
+`PATCH /{slug}` carries the post-create settings, planned by
+`_plan_runtime_settings` before any write. `idle_timeout_s` and `sleep_mode` are
+read live by the reaper and the wake path; `env` (stored as JSON in the
+existing `env` column), `mem_limit` and `cpu_limit` are baked in by
+`build_container_spec`, so the answer reports `redeploy_required` while the app
+is in a reachable state, and the redeploy stays an explicit deploy. The memory
+and CPU limits are Admin-only because they spend instance resources. `env` is
+returned to the owner and Admins only (`_serialize(include_env=...)` is
+default-deny), and the audit row records env key names and a digest, never
+values. `tests/test_data_apps_surface_parity.py` holds the capability matrix
+that keeps REST, CLI and MCP one-to-one for every `/api/data-apps` route.
+
 ---
 
 ## Background Jobs

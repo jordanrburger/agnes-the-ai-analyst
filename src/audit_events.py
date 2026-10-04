@@ -473,7 +473,9 @@ CATALOG: dict[str, AuditEvent] = {
     "slack.secret.read": AuditEvent(
         "slack.secret.read", "read", "The server-wide Slack bot secrets' presence/source status was read."
     ),
-    "jira.secret.set": AuditEvent("jira.secret.set", "mutation", "A Jira connector secret was set/rotated in the vault."),
+    "jira.secret.set": AuditEvent(
+        "jira.secret.set", "mutation", "A Jira connector secret was set/rotated in the vault."
+    ),
     "jira.secret.clear": AuditEvent(
         "jira.secret.clear", "mutation", "A Jira connector secret was cleared from the vault."
     ),
@@ -1385,7 +1387,9 @@ CATALOG: dict[str, AuditEvent] = {
         "disk and returns snippets of it, rather than only the summary counters.",
     ),
     "admin.agents_browse": AuditEvent(
-        "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents or GET /api/admin/agents)."
+        "admin.agents_browse",
+        "read",
+        "An admin opened the cross-owner agent inventory (/admin/agents or GET /api/admin/agents).",
     ),
     "admin.user_sessions_read": AuditEvent(
         "admin.user_sessions_read", "read", "An admin read a specific user's session list."
@@ -1571,6 +1575,64 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A hosted data app's table was deleted — parquet, registry row, and declaration all removed.",
     ),
+    "data_app.file_put": AuditEvent(
+        "data_app.file_put",
+        "mutation",
+        "A file was uploaded or overwritten in a hosted data app's own file store. "
+        "Params carry the path, size and content type, never the bytes.",
+    ),
+    "data_app.file_delete": AuditEvent(
+        "data_app.file_delete",
+        "mutation",
+        "A file was deleted from a hosted data app's own file store.",
+    ),
+    "data_app.rollback": AuditEvent(
+        "data_app.rollback",
+        "mutation",
+        "A hosted data app was redeployed at the sha of an earlier deployment. "
+        "Params carry the sha and the id of the deployment rolled back to.",
+    ),
+    "data_app.deployment_read": AuditEvent(
+        "data_app.deployment_read",
+        "read",
+        "One deployment's record of a hosted data app, including its captured runner log tail, was read.",
+    ),
+    "data_app_files.secret.set": AuditEvent(
+        "data_app_files.secret.set",
+        "mutation",
+        "An object-store credential for hosted data app files was set/rotated in the vault.",
+    ),
+    "data_app_files.secret.clear": AuditEvent(
+        "data_app_files.secret.clear",
+        "mutation",
+        "An object-store credential for hosted data app files was cleared from the vault.",
+    ),
+    "data_app_files.secret.read": AuditEvent(
+        "data_app_files.secret.read",
+        "read",
+        "The presence status of the hosted data app files object-store credentials was read.",
+    ),
+    "data_app.secret_set": AuditEvent(
+        "data_app.secret_set",
+        "mutation",
+        "One secret of a hosted data app was set or rotated; params carry the name, never the value.",
+    ),
+    "data_app.secret_unset": AuditEvent(
+        "data_app.secret_unset",
+        "mutation",
+        "One secret of a hosted data app was removed; params carry the name.",
+    ),
+    "data_app.secrets_list": AuditEvent(
+        "data_app.secrets_list",
+        "read",
+        "The names of a hosted data app's secrets were listed; never the values.",
+    ),
+    "data_app.settings_update": AuditEvent(
+        "data_app.settings_update",
+        "mutation",
+        "A hosted data app's runtime settings (idle timeout, sleep mode, memory, cpus, env) were changed; "
+        "params carry old and new values, and for env only the keys and a digest.",
+    ),
     "data_app.tables_apply": AuditEvent(
         "data_app.tables_apply",
         "mutation",
@@ -1648,8 +1710,7 @@ CATALOG: dict[str, AuditEvent] = {
     "process.restart.ack": AuditEvent(
         "process.restart.ack",
         "mutation",
-        "The scheduler answered a restart request — restarting, or declining because nothing would start "
-        "it again.",
+        "The scheduler answered a restart request — restarting, or declining because nothing would start it again.",
     ),
     # -- Per-connection retry-policy override (cost-levers task, lever A) ----
     "extraction.facts_retry_mode_set": AuditEvent(

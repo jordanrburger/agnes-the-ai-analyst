@@ -320,7 +320,10 @@ _DATA_APP_ALLOWED_SUBTREES = (
 # token's own `data-app:<slug>` scope here — the caller can name any app's
 # tables in the path, so pinning "this token's slug == this path's slug" is
 # the route handler's job, not this gate's.
-_DATA_APP_ALLOWED_PATTERNS = (re.compile(r"^/api/data-apps/[^/]+/tables(?:/[^/]+(?:/rows)?)?$"),)
+_DATA_APP_ALLOWED_PATTERNS = (
+    re.compile(r"^/api/data-apps/[^/]+/tables(?:/[^/]+(?:/rows)?)?$"),
+    re.compile(r"^/api/data-apps/[^/]+/files(?:/.+)?$"),
+)
 
 
 def _data_app_path_allowed(path: str) -> bool:

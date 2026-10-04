@@ -653,11 +653,177 @@ def test_detail_page_identity_script_rerenders_the_note_from_the_response(web_en
     assert resp.status_code == 200
     html = resp.text
     assert 'id="dda-identity-note"' in html
-    script = html[html.index('const noteEl = document.getElementById("dda-identity-note")') :]
-    assert "const NOTES = {" in script
-    assert "Sharing this app publishes what it fetches." in script
-    assert "Each viewer sees only what their own grants allow" in script
-    assert "NOTES[body.data_identity]" in script
-    # The re-render happens on the success path only: it sits after the
-    # `!r.ok` early return and before the `catch`.
-    assert script.index("if (!r.ok)") < script.index("NOTES[body.data_identity]") < script.index("} catch (e)")
+    config = html[html.index('id="dda-config"') :]
+    assert '"identityNotes"' in config
+    assert "Sharing this app publishes what it fetches." in config
+    assert "Each viewer sees only what their own grants allow" in config
+    script = html[html.index('const identityForm = $("dda-identity-form")') :]
+    assert "cfg.identityNotes[r.data.data_identity]" in script
+    assert (
+        script.index("if (!r.ok)") < script.index("cfg.identityNotes[r.data.data_identity]") < script.index("} finally")
+    )
+
+
+WORKSPACE_PANELS = ("settings", "secrets", "deployments", "data", "files", "logs")
+
+
+def _set_app_columns(slug: str, **columns) -> None:
+    from src.db import get_system_db
+    from src.repositories.data_apps import DataAppsRepository
+
+    conn = get_system_db()
+    try:
+        repo = DataAppsRepository(conn)
+        repo.update(repo.get_by_slug(slug)["id"], **columns)
+    finally:
+        conn.close()
+
+
+def _create_draft_row(parent_slug="wsparent", slug="wsparent--init", owner_id="owner1"):
+    from src.db import get_system_db
+    from src.repositories.data_apps import DataAppsRepository
+
+    parent_id = _create_app_row(slug=parent_slug, owner_id=owner_id, state="running")
+    conn = get_system_db()
+    try:
+        DataAppsRepository(conn).create_draft(parent_app_id=parent_id, slug=slug, branch="init", owner_user_id=owner_id)
+    finally:
+        conn.close()
+
+
+def _panel_names(page_html: str) -> list[str]:
+    import re
+
+    return re.findall(r'<section class="dda-panel" id="dda-panel-([a-z]+)"', page_html)
+
+
+def test_detail_owner_gets_every_workspace_card(web_env):
+    _create_app_row(slug="wsowner", owner_id="owner1", state="running")
+    c = web_env["client"]
+    resp = c.get("/apps/detail/wsowner", headers=_auth(web_env["owner_pat"]))
+    assert resp.status_code == 200
+    assert _panel_names(resp.text) == list(WORKSPACE_PANELS)
+    for element_id in (
+        "dda-settings-form",
+        "dda-secrets-form",
+        "dda-deployments-panel",
+        "dda-tables-panel",
+        "dda-files-panel",
+        "dda-delete-btn",
+        "dda-readiness",
+        "dda-readiness-refresh",
+        "dda-identity-form",
+        "dda-desc-form",
+    ):
+        assert f'id="{element_id}"' in resp.text, element_id
+    for name in WORKSPACE_PANELS:
+        assert f'data-tab="{name}"' in resp.text
+
+
+def test_detail_resource_limits_are_editable_for_admin_only(web_env):
+    _create_app_row(slug="wslimits", owner_id="owner1", state="running")
+    _set_app_columns("wslimits", mem_limit="512m")
+    c = web_env["client"]
+    owner = c.get("/apps/detail/wslimits", headers=_auth(web_env["owner_pat"]))
+    assert 'id="dda-mem-limit"' not in owner.text
+    assert 'id="dda-cpus"' not in owner.text
+    assert 'id="dda-mem-limit-readout"' in owner.text
+    assert "512m" in owner.text
+    admin = c.get("/apps/detail/wslimits", headers=_auth(web_env["admin_pat"]))
+    assert 'id="dda-mem-limit"' in admin.text
+    assert 'id="dda-cpus"' in admin.text
+    assert 'id="dda-mem-limit-readout"' not in admin.text
+
+
+def test_detail_granted_viewer_gets_no_workspace(web_env):
+    _create_app_row(slug="wsviewer", owner_id="owner1", state="running")
+    _set_app_columns("wsviewer", env='{"FEATURE_FLAG": "enabled-for-owner"}')
+    _grant_data_app("wsviewer", "other1", "dda-ws-viewers")
+    c = web_env["client"]
+    resp = c.get("/apps/detail/wsviewer", headers=_auth(web_env["other_pat"]))
+    assert resp.status_code == 200
+    assert _panel_names(resp.text) == []
+    for element_id in ("dda-tabs", "dda-secrets-form", "dda-delete-btn", "dda-settings-form", "dda-desc-form"):
+        assert f'id="{element_id}"' not in resp.text, element_id
+    assert "enabled-for-owner" not in resp.text
+    assert 'id="dda-readiness"' in resp.text
+    owner = c.get("/apps/detail/wsviewer", headers=_auth(web_env["owner_pat"]))
+    assert "enabled-for-owner" in owner.text
+
+
+def test_detail_linked_app_renders_only_what_applies(web_env):
+    _create_linked_row(slug="kbc-ws")
+    c = web_env["client"]
+    resp = c.get("/apps/detail/kbc-ws", headers=_auth(web_env["admin_pat"]))
+    assert resp.status_code == 200
+    assert _panel_names(resp.text) == []
+    for element_id in ("dda-readiness", "dda-secrets-form", "dda-settings-form", "dda-delete-btn", "dda-identity-form"):
+        assert f'id="{element_id}"' not in resp.text, element_id
+    assert 'id="dda-desc-form"' in resp.text
+
+
+def test_detail_draft_has_no_data_files_or_identity_cards(web_env):
+    _create_draft_row()
+    c = web_env["client"]
+    resp = c.get("/apps/detail/wsparent--init", headers=_auth(web_env["owner_pat"]))
+    assert resp.status_code == 200
+    assert _panel_names(resp.text) == ["settings", "secrets", "deployments", "logs"]
+    assert 'id="dda-identity-form"' not in resp.text
+    assert "A draft records no commit" in resp.text
+    assert "/api/data-apps/wsparent/drafts/wsparent--init" in resp.text
+
+
+def test_detail_page_never_renders_a_secret_value(web_env):
+    from app.secrets_vault import encrypt_secret
+    from src.data_apps import secret_blob
+
+    _create_app_row(slug="wssecret", owner_id="owner1", state="running")
+    blob = secret_blob.dump({"CRM_KEY": "s3cr3t-never-in-html"}, {"CRM_KEY": "2026-10-01T00:00:00+00:00"})
+    _set_app_columns("wssecret", secrets_enc=encrypt_secret(blob).decode("ascii"))
+    c = web_env["client"]
+    for pat in ("owner_pat", "admin_pat"):
+        resp = c.get("/apps/detail/wssecret", headers=_auth(web_env[pat]))
+        assert resp.status_code == 200
+        assert "s3cr3t-never-in-html" not in resp.text
+        assert "CRM_KEY" not in resp.text
+
+
+def test_detail_secret_input_is_a_non_autofilling_password_field(web_env):
+    import re
+
+    _create_app_row(slug="wspw", owner_id="owner1", state="running")
+    c = web_env["client"]
+    resp = c.get("/apps/detail/wspw", headers=_auth(web_env["owner_pat"]))
+    field = re.search(r'<input[^>]*id="dda-secret-value"[^>]*>', resp.text).group(0)
+    assert 'type="password"' in field
+    assert 'autocomplete="new-password"' in field
+    assert "value=" not in field
+
+
+def test_detail_script_renders_untrusted_text_without_innerhtml():
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parent.parent / "app/web/templates/_data_app_detail_scripts.html").read_text()
+    for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+        assert forbidden not in source, forbidden
+    assert source.count("fetch(") == 1
+    assert "?value=" not in source and "&value=" not in source
+
+
+def test_list_page_shows_last_deployed_and_a_details_link(web_env):
+    from src.db import get_system_db
+    from src.repositories.data_apps import DataAppsRepository
+
+    app_id = _create_app_row(slug="wslist", owner_id="owner1", name="WS list", state="running")
+    conn = get_system_db()
+    try:
+        DataAppsRepository(conn).record_deploy(app_id, "a1b2c3d4")
+        stamp = conn.execute("SELECT last_deploy_at FROM data_apps WHERE id = ?", [app_id]).fetchone()[0]
+    finally:
+        conn.close()
+    c = web_env["client"]
+    resp = c.get("/_legacy/apps", headers=_auth(web_env["owner_pat"]))
+    assert resp.status_code == 200
+    assert "Last deployed" in resp.text
+    assert str(stamp).replace("T", " ")[:16] in resp.text
+    assert 'href="/apps/detail/wslist">Details<' in resp.text

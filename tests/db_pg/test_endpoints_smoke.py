@@ -128,6 +128,72 @@ class TestSupportSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestDataAppFilesSecretsSmoke:
+    COVERED_ROUTES = {  # noqa: RUF012
+        "GET /api/admin/data-app-files-secrets",
+        "PUT /api/admin/data-app-files-secrets/{name}",
+        "DELETE /api/admin/data-app-files-secrets/{name}",
+    }
+
+    def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            path = "/api/admin/data-app-files-secrets/access_key"
+            assert c.put(path, json={"value": "AKIA-sensitive-value"}, headers=h).status_code == 204
+            r = c.get("/api/admin/data-app-files-secrets", headers=h)
+            assert r.status_code == 200, r.text
+            rows = {row["name"]: row for row in r.json()["secrets"]}
+            assert rows["access_key"]["has_value"] is True
+            assert rows["secret_key"]["has_value"] is False
+            assert "AKIA-sensitive-value" not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+            again = c.get("/api/admin/data-app-files-secrets", headers=h)
+            assert {row["name"]: row["has_value"] for row in again.json()["secrets"]}["access_key"] is False
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
+class TestDataAppSecretsSmoke:
+    COVERED_ROUTES = {  # noqa: RUF012
+        "GET /api/data-apps/{slug}/secrets",
+        "PUT /api/data-apps/{slug}/secrets/{name}",
+        "DELETE /api/data-apps/{slug}/secrets/{name}",
+    }
+
+    def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app import instance_config
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import data_apps_repo
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+        _reset_ephemeral_key_for_tests()
+        instance_config._instance_config = None
+        try:
+            data_apps_repo().create(slug="secretsapp", name="Secrets App", owner_user_id="admin1")
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            base = "/api/data-apps/secretsapp/secrets"
+            assert c.put(f"{base}/API_KEY", json={"value": "sensitive-value-123"}, headers=h).status_code == 200
+            listing = c.get(base, headers=h)
+            assert listing.status_code == 200, listing.text
+            assert [row["name"] for row in listing.json()["secrets"]] == ["API_KEY"]
+            assert "sensitive-value-123" not in listing.text
+            assert c.put(f"{base}/AGNES_TOKEN", json={"value": "x"}, headers=h).status_code == 422
+            assert c.delete(f"{base}/API_KEY", headers=h).status_code == 200
+            assert c.get(base, headers=h).json() == {"secrets": []}
+        finally:
+            instance_config._instance_config = None
+            _reset_ephemeral_key_for_tests()
+
+
 class TestOtlpHeadersSmoke:
     """The OTLP trace collector's auth headers, a ``system_secrets`` vault row
     (a frozen pre-A3 pair), so the round trip works on both backends.
@@ -3729,6 +3795,12 @@ KNOWN_UNTESTED = {
     "PUT /api/data-apps/{slug}/tables/{table}",
     "POST /api/data-apps/{slug}/tables/{table}/rows",
     "DELETE /api/data-apps/{slug}/tables/{table}",
+    "GET /api/data-apps/{slug}/files",
+    "PUT /api/data-apps/{slug}/files/{path}",
+    "DELETE /api/data-apps/{slug}/files/{path}",
+    "GET /api/data-apps/{slug}/deployments",
+    "GET /api/data-apps/{slug}/deployments/{deployment_id}",
+    "POST /api/data-apps/{slug}/deployments/{deployment_id}/rollback",
     # Nightly compaction sweep (task G) — same "needs a real Postgres backend
     # (data_app_tables is PG-only)" non-goal as the block above; also needs
     # real, dated parquet parts to exercise merge/skip/lock-busy behavior, so

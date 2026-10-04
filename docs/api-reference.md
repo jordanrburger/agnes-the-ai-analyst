@@ -3054,6 +3054,28 @@ prompt). Deliberately not MCP-exposed.
 - /api/admin/support-secrets
 - /api/admin/support-secrets/{name}
 
+### `/api/admin/data-app-files-secrets` - hosted app file store credentials
+
+Admin-only, write-only vault for the access key pair of the bucket hosted apps
+store their files in (`data_apps.object_store.*`, set in
+`/admin/server-config`). `{name}` is `access_key` or `secret_key`, stored as
+`system_secrets` rows `data_apps/object_store_access_key` and
+`data_apps/object_store_secret_key`. `GET` answers
+`{"secrets": [{name, has_value}], "bucket_configured": bool}` (never a value);
+`PUT {name}` with `{"value": "..."}` stores or rotates it (400
+`unknown_data_app_files_secret`, 400 for an empty value, 409
+`vault_key_not_configured` without `AGNES_VAULT_KEY`), `DELETE {name}` clears
+it. With neither stored the server uses its ambient S3 credentials; with only
+one, file routes answer `503 data_app_files_unavailable`
+(`credentials_incomplete`). Read on every request, so a write takes effect
+without a restart. Audit actions `data_app_files.secret.set|clear|read`,
+params always empty. CLI: `agnes admin data-app-files-secret
+status|set|clear` (the value comes from a hidden prompt). Deliberately not
+MCP-exposed.
+
+- /api/admin/data-app-files-secrets
+- /api/admin/data-app-files-secrets/{name}
+
 ### `/api/admin/jira-secrets` - Jira connector secret management
 
 Admin-only, write-only vault for the Jira connector's two secrets, `api_token`
@@ -4989,8 +5011,11 @@ wave 3B AI-authoring flow, matching the view-vs-mutate RBAC split above):
 `data_app_create_draft`, `data_app_delete_draft`, `data_app_git_credential`,
 `data_app_share_get`/`data_app_share`, `data_app_set_data_identity`,
 `data_app_tables_list`, `data_app_table_declare`, `data_app_table_append`,
-`data_app_table_delete` — no MCP analogue for
-create/stop/delete/secrets/reap-idle/compact-tables, or for `tables show` (redundant with
+`data_app_table_delete`, plus the ops-parity set `data_app_set_settings`,
+`data_app_secrets_list`, `data_app_secret_unset`, `data_app_readiness`,
+`data_app_stop` and `data_app_delete` (which needs `confirm_slug` equal to the
+slug) — no MCP analogue for create (beyond `data_app_create`), setting a secret
+value, reap-idle/compact-tables, or for `tables show` (redundant with
 `data_app_tables_list`'s per-table stats).
 
 **Data identity (TCRD-291, Postgres-backed instances only).** `data_identity`
@@ -5079,17 +5104,49 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/runner-events
 - /api/data-apps/{slug}
 - /api/data-apps/{slug}/deploy
+- /api/data-apps/{slug}/deployments
+- /api/data-apps/{slug}/deployments/{deployment_id}
+- /api/data-apps/{slug}/deployments/{deployment_id}/rollback
 - /api/data-apps/{slug}/drafts
 - /api/data-apps/{slug}/drafts/{draft_slug}
+- /api/data-apps/{slug}/files
+- /api/data-apps/{slug}/files/{path}
 - /api/data-apps/{slug}/git-credential
 - /api/data-apps/{slug}/logs
 - /api/data-apps/{slug}/preview-grant
 - /api/data-apps/{slug}/readiness
 - /api/data-apps/{slug}/secrets
+- /api/data-apps/{slug}/secrets/{name}
 - /api/data-apps/{slug}/stop
 - /api/data-apps/{slug}/tables
 - /api/data-apps/{slug}/tables/{table}
 - /api/data-apps/{slug}/tables/{table}/rows
+
+**Deployment history (Postgres-backed instances only).** Every deploy of a
+hosted app - `POST /{slug}/deploy`, a rollback, and the wake-on-request
+redeploy of a sleeping `recreate` app - leaves one row, including a deploy that
+failed or was refused (the row carries the short `error`). `GET /{slug}/deployments?limit=`
+(default 20, max 200, newest first) lists `{id, sha, mode, ref, trigger,
+triggered_by, started_at, finished_at, state, error, rollback_of}` without logs;
+`state` is `deploying`, `succeeded`, `failed` or `superseded` (a later success
+of the same mode replaced it); `trigger` is `manual`, `rollback` or
+`wake-redeploy`. `GET /{slug}/deployments/{id}` adds `deploy_check` (a capped
+summary of the deploy-time exposure scan) and `log_tail` (the runner's last
+lines captured when the deployment finished, capped at 64 KiB); `404
+deployment_not_found`. `POST /{slug}/deployments/{id}/rollback` redeploys that
+deployment's sha through the same path as `POST /{slug}/deploy` with `sha`
+(trigger `rollback`, `rollback_of` set, audited as `data_app.rollback`); refused
+with `409 rollback_sha_unavailable` when the commit is no longer in the app's
+repo, `409 rollback_target_not_deployed` for a failed deployment,
+`400 prod_on_draft` for a draft and `400 external_repo_sha_unsupported` for an
+external repo. All three are owner/Admin only - a view grantee does not see
+deploy logs. History is kept per app up to `data_apps.deployments_keep`
+(default 50, editable in `/admin/server-config`) and deleted with the app.
+`GET /{slug}` carries `last_deployment` `{id, sha, state, finished_at}` (viewers
+get no `id`). A DuckDB-backed instance answers `501 requires_postgres_backend`
+on the three routes. CLI: `agnes app deployments ls|show|rollback`. MCP:
+`data_app_deployments_list`, `data_app_deployment_get`,
+`data_app_deployment_rollback` (requires `confirm_sha`, the target sha prefix).
 
 `POST /{slug}/deploy` fast-forwards the app's internal git repo's
 `agnes-live` branch, mints a fresh PAT scoped to `data-app:<slug>` (revoking
@@ -5118,6 +5175,86 @@ runs one `SyncOrchestrator().rebuild()` only if something actually
 compacted. A per-table failure is recorded in the response's `errors` list
 and never aborts the rest of the sweep, the same shape as `/reap-idle`'s own
 per-app fault isolation.
+
+**App-owned files** (`app/api/data_apps_files.py`, Postgres-backed instances
+only - a DuckDB-backed instance answers `501 requires_postgres_backend`) let a
+hosted app keep uploaded files, such as the images of a content app, in an
+object store of its own. `GET /{slug}/files?prefix=&limit=` lists them
+(`{files: [{path, content_type, size_bytes, sha256, uploaded_by, uploaded_at,
+updated_at, serve_path, url}], count, total_bytes}`; `limit` 1-1000, default
+200). `PUT /{slug}/files/{path}` uploads or overwrites one file: the request
+body is the raw bytes and `Content-Type` its type, answered
+`{...metadata, created}`. `DELETE /{slug}/files/{path}` removes it (204).
+`{path}` is relative, up to 16 `/`-separated segments of letters, digits and
+`._-` (no leading dot, no empty or `.`/`..` segment, 255 characters overall;
+`422 invalid_path`). Allowed types are a closed list: PNG, JPEG, GIF, WebP,
+AVIF, ICO, SVG, PDF, plain text, CSV, Markdown and JSON (`415
+content_type_not_allowed`); the extension must agree with the type and the
+bytes must match it (`422 content_type_mismatch`), a missing or
+`application/octet-stream` type is inferred from the extension, and an empty
+body is `422 empty_file`. Caps come from `data_apps.files_max_file_bytes`
+(10 MiB, `413 file_too_large`), `files_max_files_per_app` (1000) and
+`files_max_total_bytes_per_app` (1 GiB), the last two answering `413
+files_quota_exceeded` with `quota: files|bytes`. Without
+`data_apps.object_store.bucket` every route answers `503
+data_app_files_unavailable` with a `reason`; a failed bucket write is `502
+object_store_error` and leaves the previous file intact. RBAC is the
+app-owned-tables rule: the owner, an Admin, or the app's own `data-app:<slug>`
+service token; a viewer principal is refused, and a service token may not
+delete (`403 service_token_cannot_delete`). The bytes are served by the app's
+own ingress at `GET /apps/<slug>/_files/<path>` (or `/_files/<path>` on a
+subdomain), behind the same access check as the app, without waking the
+container. Responses carry `ETag` (`304` on `If-None-Match`),
+`Cache-Control: private, no-cache`, `X-Content-Type-Options: nosniff` and
+`Content-Security-Policy: sandbox`; everything except raster images and icons
+is sent as `Content-Disposition: attachment`. Deleting an app deletes its
+files; a file the bucket would not release is swept by the next
+`POST /compact-tables` run (`orphan_files` in its answer). Audit actions
+`data_app.file_put`, `data_app.file_delete`. CLI: `agnes app files
+ls|put|rm`. MCP: `data_app_files_list`, `data_app_file_put` (base64, 2 MiB
+cap), `data_app_file_delete`.
+
+**Secrets (write-only).** `PUT /{slug}/secrets` replaces the whole encrypted set
+(`{"secrets": {NAME: value}}`, unchanged). The per-key routes are the ones a
+UI or an agent-adjacent workflow uses, all owner/Admin only and `400
+linked_app_not_hosted` on a linked app: `GET /{slug}/secrets` answers
+`{"secrets": [{"name", "updated_at"}]}` - names only, never a value, not even
+masked; `PUT /{slug}/secrets/{name}` with `{"value": "..."}` merges one secret
+into the set and answers `{"name", "updated_at", "redeploy_required"}`;
+`DELETE /{slug}/secrets/{name}` removes one (`404 secret_not_found`) and
+answers `{"name", "removed", "redeploy_required"}`. A name is an environment
+variable name (`[A-Za-z_][A-Za-z0-9_]{0,63}`, `422 invalid_secret_name`); any
+name starting `AGNES_` is the platform's (`422 reserved_secret_name`); a value
+is 1 byte to 8 KiB (`422 secret_value_too_large`) and a set holds at most 64
+names (`422 too_many_secrets`). The app receives each secret as an environment
+variable after its next deploy, so `redeploy_required` is `true` while the app
+is running. `updated_at` is `null` for a secret last written by the whole-set
+`PUT`. A missing vault key is `409 vault_key_not_configured`. Audit actions
+`data_app.secret_set`, `data_app.secret_unset`, `data_app.secrets_list` (names
+only, never values). CLI: `agnes app secrets ls|set|unset` - `set` reads the
+value from a hidden prompt or `--from-stdin`, never an argument. MCP:
+`data_app_secrets_list` and `data_app_secret_unset` only - a vault write is
+never MCP-exposed.
+
+**Settings after creation.** `PATCH /{slug}` also takes `idle_timeout_s`
+(300-86400) and `sleep_mode` (`recreate`|`pause`), which apply live, and `env`
+(`{NAME: value}`, merged into the stored set), `unset_env` (`[NAME]`),
+`mem_limit` (`512m`, `2g`; 128m to 64g; `""` resets to the instance default)
+and `cpus` (0.1 to 64), which are baked into the container. `mem_limit` and
+`cpus` are Admin-only (`403 admin_required_for_resource_limits`). The response
+adds `redeploy_required` (a baked field changed and the app is running) and
+`redeploy_required_fields`; the redeploy itself stays an explicit `POST
+/{slug}/deploy`. `env` is stored in clear: use it for non-secret configuration
+only. Env names follow the secret-name rules (`422 invalid_env_name`,
+`reserved_env_name`, `env_value_too_large` over 2 KiB, `too_many_env_vars` over
+64). `GET /{slug}` returns the stored env as a JSON-object string in `env` to
+the owner and Admins only; every other reader, and the list, get `null`. Audit
+action `data_app.settings_update` records old and new values for the plain
+fields and, for env, only the key names and a digest. CLI: `agnes app set`.
+MCP: `data_app_set_settings`. `GET /{slug}/readiness` (`{state, ready}`) has the
+CLI `agnes app readiness` and the MCP tool `data_app_readiness`; `POST
+/{slug}/stop` the MCP tool `data_app_stop`; `DELETE /{slug}` the MCP tool
+`data_app_delete(slug, confirm_slug)`, irreversible.
 
 `POST /{slug}/git-credential` mints a 24h-scoped PAT (`data-app-git:<slug>`)
 for an AI-authoring session and returns it embedded in a `git+https` clone

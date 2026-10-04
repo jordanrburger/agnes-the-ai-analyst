@@ -727,6 +727,7 @@ from app.api.admin_graph import legacy_router as admin_graph_legacy_router
 from app.api.admin_graph import router as admin_graph_router
 from app.api.admin_jira_secrets import router as admin_jira_secrets_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
+from app.api.admin_data_app_files_secrets import router as admin_data_app_files_secrets_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_source_connections import router as source_connections_admin_router
@@ -819,6 +820,9 @@ from app.api.admin_analytics import router as admin_analytics_router
 from app.marketplace_server.router import router as marketplace_server_router
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.api.data_apps import router as data_apps_router
+from app.api.data_apps_deployments import router as data_apps_deployments_router
+from app.api.data_apps_files import router as data_apps_files_router
+from app.api.data_apps_secrets import router as data_apps_secrets_router
 from app.api.data_apps_tables import router as data_apps_tables_router
 from app.api.data_apps_git import router as data_apps_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
@@ -3397,6 +3401,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_datasource_secrets_router)
     app.include_router(admin_slack_secrets_router)
     app.include_router(admin_support_secrets_router)
+    app.include_router(admin_data_app_files_secrets_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(source_connections_admin_router)
@@ -3589,6 +3594,9 @@ def create_app() -> FastAPI:
     # secrets, logs, readiness, admin reap-idle. See app/api/data_apps.py.
     app.include_router(data_apps_router)
     app.include_router(data_apps_tables_router)
+    app.include_router(data_apps_files_router)
+    app.include_router(data_apps_secrets_router)
+    app.include_router(data_apps_deployments_router)
 
     # Web UI for hosted data apps: GET /apps (list) + GET /apps/detail/{slug}
     # (detail) — see app/web/router.py's `apps_web_router`. MUST be

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import functools
 import hashlib
 import json
@@ -34,6 +35,8 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 from app.auth.public_url import pinned_public_base_url
+from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
+from src.data_apps.sha_confirm import require_matching_sha
 from src.mcp_tooling import (
     compact_graph_result,
     compact_listing,
@@ -886,6 +889,18 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_table_declare",
     "data_app_table_append",
     "data_app_table_delete",
+    "data_app_files_list",
+    "data_app_file_put",
+    "data_app_file_delete",
+    "data_app_set_settings",
+    "data_app_secrets_list",
+    "data_app_secret_unset",
+    "data_app_readiness",
+    "data_app_stop",
+    "data_app_delete",
+    "data_app_deployments_list",
+    "data_app_deployment_get",
+    "data_app_deployment_rollback",
     # Wave 3C in-chat preview loop (Task 4/5) — chat-surface-ONLY render
     # directives for the split-pane preview iframe (spec §7/§9): no REST/CLI
     # analogue exists or is planned (the fixed render-directive JSON these
@@ -1013,6 +1028,18 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_table_declare",
     "data_app_table_append",
     "data_app_table_delete",
+    "data_app_files_list",
+    "data_app_file_put",
+    "data_app_file_delete",
+    "data_app_set_settings",
+    "data_app_secrets_list",
+    "data_app_secret_unset",
+    "data_app_readiness",
+    "data_app_stop",
+    "data_app_delete",
+    "data_app_deployments_list",
+    "data_app_deployment_get",
+    "data_app_deployment_rollback",
     "agnes_data_app_preview",
     "agnes_data_app_refresh",
     "agnes_data_app_close",
@@ -6789,6 +6816,343 @@ def register_foundation_tools(
                 f"{base_url}/api/data-apps/{_path_segment(slug)}/tables/{_path_segment(table)}",
                 headers=headers_fn(),
                 timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {"status": "deleted"}
+
+    def _file_path_url(path: str) -> str:
+        return "/".join(_path_segment(part) for part in path.split("/"))
+
+    @tool(read_only=True)
+    async def data_app_files_list(slug: str, prefix: str | None = None, limit: int | None = None) -> dict:
+        """List the files a hosted app has stored (images, PDFs, text) - metadata only.
+
+        Owner/Admin, or the app's own ``data-app:<slug>`` service token.
+
+        Args:
+            slug:   The app's slug.
+            prefix: Only files under this folder, e.g. ``images``.
+            limit:  Max files returned (default 200, max 1000).
+
+        Returns ``{"files": [{"path", "content_type", "size_bytes", "sha256", "serve_path", "url", ...}],
+        "count", "total_bytes"}``. Mirrors ``GET /api/data-apps/{slug}/files`` and
+        ``agnes app files ls``.
+        """
+        params: dict = {}
+        if prefix:
+            params["prefix"] = prefix
+        if limit is not None:
+            params["limit"] = limit
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/files",
+                params=params,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_file_put(slug: str, path: str, content_base64: str, content_type: str | None = None) -> dict:
+        """Upload or overwrite one file in a hosted app's own file store.
+
+        The app serves it at ``_files/<path>`` under its own origin, behind the
+        same access control as the app itself. Allowed types: PNG, JPEG, GIF,
+        WebP, AVIF, ICO, SVG, PDF, plain text, CSV, Markdown and JSON; the bytes
+        must match the type. Through MCP the decoded file is capped at 2 MiB -
+        larger files go through ``agnes app files put``. Owner/Admin, or the
+        app's own ``data-app:<slug>`` service token.
+
+        Args:
+            slug:           The app's slug.
+            path:           Relative path, e.g. ``images/logo.png`` (letters, digits, ``._-``).
+            content_base64: The file bytes, base64-encoded.
+            content_type:   Content type; inferred from the extension when omitted.
+
+        Returns the stored file's metadata plus ``created``. Mirrors
+        ``PUT /api/data-apps/{slug}/files/{path}`` and ``agnes app files put``.
+        """
+        try:
+            data = base64.b64decode(content_base64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("content_base64 is not valid base64") from exc
+        if len(data) > MCP_UPLOAD_MAX_BYTES:
+            raise ValueError(
+                f"file is {len(data)} bytes; MCP uploads are capped at {MCP_UPLOAD_MAX_BYTES} bytes - "
+                "use `agnes app files put` for larger files"
+            )
+        request_headers = dict(headers_fn())
+        request_headers["Content-Type"] = content_type or "application/octet-stream"
+        async with httpx.AsyncClient() as c:
+            r = await c.put(
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/files/{_file_path_url(path)}",
+                content=data,
+                headers=request_headers,
+                timeout=120,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True)
+    async def data_app_file_delete(slug: str, path: str) -> dict:
+        """Delete one file from a hosted app's own file store.
+
+        Owner/Admin only - the app's own service token is refused
+        (``403 service_token_cannot_delete``).
+
+        Args:
+            slug: The app's slug.
+            path: The file's path, e.g. ``images/logo.png``.
+
+        Returns ``{"status": "deleted"}``. Mirrors
+        ``DELETE /api/data-apps/{slug}/files/{path}`` and ``agnes app files rm``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.request(
+                "DELETE",
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/files/{_file_path_url(path)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {"status": "deleted"}
+
+    @tool(read_only=True)
+    async def data_app_deployments_list(slug: str, limit: int | None = None) -> dict:
+        """List a hosted app's deployment history, newest first - owner/Admin only.
+
+        Args:
+            slug:  The app's slug.
+            limit: Max deployments returned (default 20, max 200).
+
+        Returns ``{"deployments": [{"id", "sha", "mode", "ref", "trigger", "triggered_by",
+        "started_at", "finished_at", "state", "error", "rollback_of"}], "count"}``;
+        no logs - use ``data_app_deployment_get`` for one. Mirrors
+        ``GET /api/data-apps/{slug}/deployments`` and ``agnes app deployments ls``.
+        """
+        params: dict = {}
+        if limit is not None:
+            params["limit"] = limit
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/deployments",
+                params=params,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def data_app_deployment_get(slug: str, deployment_id: str) -> dict:
+        """Show one deployment of a hosted app with its runner log tail - owner/Admin only.
+
+        Args:
+            slug:          The app's slug.
+            deployment_id: The deployment id from ``data_app_deployments_list``.
+
+        Returns the list fields plus ``deploy_check`` (summary of the deploy-time
+        exposure scan) and ``log_tail`` (the last runner log lines captured when
+        the deployment finished or failed, capped at 64 KiB). Mirrors
+        ``GET /api/data-apps/{slug}/deployments/{id}`` and ``agnes app deployments show``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/deployments/{_path_segment(deployment_id)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True)
+    async def data_app_deployment_rollback(slug: str, deployment_id: str, confirm_sha: str) -> dict:
+        """Redeploy a hosted app at the sha of an earlier deployment - owner/Admin only.
+
+        This REDEPLOYS the running app (the container restarts on the older
+        code), exactly like ``data_app_deploy`` with that sha. Refused when the
+        sha is no longer in the app's repo (``rollback_sha_unavailable``).
+
+        Args:
+            slug:          The app's slug.
+            deployment_id: The deployment to roll back to.
+            confirm_sha:   The first 7 or more characters of that deployment's sha;
+                           the call is refused when it does not match.
+
+        Returns ``{"state", "deployed_sha", "tables"}``. Mirrors
+        ``POST /api/data-apps/{slug}/deployments/{id}/rollback`` and
+        ``agnes app deployments rollback``.
+        """
+        async with httpx.AsyncClient() as c:
+            target = await c.get(
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/deployments/{_path_segment(deployment_id)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(target)
+            require_matching_sha(target.json().get("sha", ""), confirm_sha)
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/deployments/{_path_segment(deployment_id)}/rollback",
+                headers=headers_fn(),
+                timeout=660,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_set_settings(
+        slug: str,
+        idle_timeout_s: int | None = None,
+        sleep_mode: Literal["recreate", "pause"] | None = None,
+        mem_limit: str | None = None,
+        cpus: float | None = None,
+        env: dict[str, str] | None = None,
+        unset_env: list[str] | None = None,
+    ) -> dict:
+        """Change a hosted app's NON-SECRET runtime settings after creation - owner/Admin only.
+
+        ``idle_timeout_s`` (300-86400) and ``sleep_mode`` apply live. ``env``
+        (names to set, merged into the existing set), ``unset_env`` (names to
+        drop), ``mem_limit`` (e.g. ``512m``) and ``cpus`` are baked into the
+        container, so the result says ``redeploy_required`` and a
+        ``data_app_deploy`` applies them; ``mem_limit``/``cpus`` are Admin-only.
+        ``env`` is stored in clear and visible to the owner and Admins - NEVER
+        put a credential in it. Secrets are set only by a human with
+        ``agnes app secrets set``; no tool sets one.
+
+        Args:
+            slug:           The app's slug.
+            idle_timeout_s: Seconds idle before the app sleeps.
+            sleep_mode:     ``"recreate"`` or ``"pause"``.
+            mem_limit:      Container memory such as ``512m`` or ``2g`` (empty string resets).
+            cpus:           Container CPUs such as ``1.5``.
+            env:            ``{NAME: value}`` to set; names starting ``AGNES_`` are reserved.
+            unset_env:      Names to remove.
+
+        Returns the updated app dict plus ``redeploy_required`` and
+        ``redeploy_required_fields``. Mirrors ``PATCH /api/data-apps/{slug}``
+        and ``agnes app set``.
+        """
+        payload = {
+            key: value
+            for key, value in {
+                "idle_timeout_s": idle_timeout_s,
+                "sleep_mode": sleep_mode,
+                "mem_limit": mem_limit,
+                "cpus": cpus,
+                "env": env,
+                "unset_env": unset_env,
+            }.items()
+            if value is not None
+        }
+        async with httpx.AsyncClient() as c:
+            r = await c.patch(
+                f"{base_url}/api/data-apps/{_path_segment(slug)}",
+                json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def data_app_secrets_list(slug: str) -> dict:
+        """List the NAMES of a hosted app's secrets - never their values - owner/Admin only.
+
+        Args:
+            slug: The app's slug.
+
+        Returns ``{"secrets": [{"name", "updated_at"}]}``. Mirrors
+        ``GET /api/data-apps/{slug}/secrets`` and ``agnes app secrets ls``.
+        Values are write-only and there is deliberately no tool that sets one:
+        a person sets them with ``agnes app secrets set`` (hidden prompt).
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/data-apps/{_path_segment(slug)}/secrets", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True)
+    async def data_app_secret_unset(slug: str, name: str) -> dict:
+        """Remove ONE secret from a hosted app - owner/Admin only.
+
+        A running app keeps the value until it is redeployed
+        (``redeploy_required``).
+
+        Args:
+            slug: The app's slug.
+            name: The secret's name, from ``data_app_secrets_list``.
+
+        Returns ``{"name", "removed", "redeploy_required"}``. Mirrors
+        ``DELETE /api/data-apps/{slug}/secrets/{name}`` and
+        ``agnes app secrets unset``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.request(
+                "DELETE",
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/secrets/{_path_segment(name)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def data_app_readiness(slug: str) -> dict:
+        """Whether a hosted app's container is up and answering.
+
+        Args:
+            slug: The app's slug.
+
+        Returns ``{"state": "...", "ready": bool}``. Mirrors
+        ``GET /api/data-apps/{slug}/readiness`` and ``agnes app readiness``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/data-apps/{_path_segment(slug)}/readiness", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_stop(slug: str) -> dict:
+        """Stop a running hosted app and revoke its service token - owner/Admin only.
+
+        The app stays registered; ``data_app_deploy`` starts it again with a
+        fresh token.
+
+        Args:
+            slug: The app's slug.
+
+        Returns ``{"state": "stopped"}``. Mirrors
+        ``POST /api/data-apps/{slug}/stop`` and ``agnes app stop``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(f"{base_url}/api/data-apps/{_path_segment(slug)}/stop", headers=headers_fn(), timeout=120)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True)
+    async def data_app_delete(slug: str, confirm_slug: str) -> dict:
+        """Permanently delete a hosted app - IRREVERSIBLE - owner/Admin only.
+
+        Stops the container, revokes its credentials, deletes its drafts, files
+        and secrets and removes the registry row. Its git repository stays on
+        disk and its app-owned tables stay in the catalog. There is no undo, so
+        ``confirm_slug`` must repeat ``slug`` exactly; ask the user before
+        calling.
+
+        Args:
+            slug:         The app's slug.
+            confirm_slug: The same slug again, as an explicit confirmation.
+
+        Returns ``{"status": "deleted"}``. Mirrors
+        ``DELETE /api/data-apps/{slug}`` and ``agnes app delete``.
+        """
+        if confirm_slug != slug:
+            raise ValueError("data_app_delete refused: confirm_slug must equal slug exactly")
+        async with httpx.AsyncClient() as c:
+            r = await c.request(
+                "DELETE", f"{base_url}/api/data-apps/{_path_segment(slug)}", headers=headers_fn(), timeout=120
             )
             _raise_for_status_with_detail(r)
             return {"status": "deleted"}

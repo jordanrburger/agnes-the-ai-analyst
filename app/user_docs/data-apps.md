@@ -74,6 +74,36 @@ you share it with a broad group. For the same reason, {{ brand }} may ask
 you to confirm before sharing an owner-mode app widely. Changing the mode
 restarts the app.
 
+## Managing an app from its page
+
+Everything above can also be done from the app's own page in the Library, so
+you do not need a terminal. Open the app and, as its owner or an admin, you get
+a set of tabs next to the app's state:
+
+- **Settings** holds the idle timeout, sleep mode, environment variables, the
+  memory and CPU limits (shown to you, editable by admins only), the data
+  identity and the description. When a change needs a redeploy, the page says so
+  and offers a **Redeploy now** button.
+- **Secrets** lists the names of the app's secrets and when each changed, never
+  a value. Add or replace one (the value field hides what you type and is cleared
+  after saving) or delete one. A secret reaches the app after its next deploy.
+- **Deployments** lists every deploy, newest first, with its outcome and who
+  started it. Open one to read its log and the deploy check's findings, or
+  choose **Roll back to this version** on an earlier production deployment.
+- **Data** lists the app's own tables with their columns, row count and size,
+  and gives you the query to read one from your terminal. Declaring and adding
+  rows stays with the app.
+- **Files** lists the files the app stores, previews images, lets you upload
+  (choose a file or drop it on the page), copy a file's address and delete it.
+- **Logs** shows the latest lines of the app's output.
+
+Next to the state, the page shows whether the app is ready and lets you refresh
+that; **Deploy**, **Stop** and **Delete** sit above the tabs, and Delete asks you
+to type the app's name first. A section that needs the Postgres backend, or a file
+store your admin has not set up, says so instead of showing an error. Someone the
+app is only shared with sees the app's details but none of these tabs, and a
+linked app (below) has no tabs because nothing runs here.
+
 ## Collecting data: app-owned tables
 
 A form or survey app can save what people submit into its own tables.
@@ -83,13 +113,75 @@ admins) can then query the collected rows like any other table — in chat,
 or with `agnes query`. Ask {{ brand }} to set this up when you build the app
 ("save each response to a table").
 
+## Storing files: images and documents
+
+An app that lets people upload pictures or documents — a small content
+site, a product catalogue — can keep them in {{ brand }} too. The files
+belong to the app and are deleted with it. They are shown back by the app
+at its own address, so only people who may open the app can see them, and
+they appear even while the app is asleep.
+
+Only common, safe kinds are accepted: PNG, JPEG, GIF, WebP, AVIF and ICO
+pictures, SVG drawings, PDF, plain text, CSV, Markdown and JSON. Each file
+must really be what it says it is, and there are limits on the size of a
+file (10 MB by default), the number of files and the total size. Pictures
+display inline; the other kinds download rather than open, so an uploaded
+file can never run as a page. Ask {{ brand }} to set this up when you build
+the app ("let editors upload a cover image").
+
+Storing files needs a file store, which your admin sets up once
+(see the [admin guide](/documentation/admin-guide)). If the app reports that file storage is not available, ask
+your admin; nothing is lost.
+
+## Deployment history and rolling back
+
+Every time an app is deployed, {{ brand }} keeps a record: which version
+(commit) went out, who started it, whether it worked, and the last lines of the
+app's log from that moment, so you can see why a deploy failed without the app
+running. A deploy that was refused or failed is recorded too. Only the app's
+owner and admins see this history. If a new version misbehaves, roll back to the
+version of an earlier successful deployment; the app is redeployed on that code
+and the rollback is recorded as a deployment of its own. A version can only be
+rolled back to while its commit still exists in the app's repository. The
+history keeps the most recent deployments of each app (50 by default; an admin
+can change it) and goes away when the app is deleted. It is available when your
+{{ brand }} runs on the Postgres backend.
+
+## Settings, secrets and environment variables
+
+An app's owner (or an admin) can change how a hosted app runs after it was
+created, without touching its code. How long an idle app waits before it goes to
+sleep, and whether it is paused or recreated, take effect straight away. Plain
+environment variables and the memory and CPU limits become part of the
+container, so they apply on the app's next deploy; {{ brand }} tells you when a
+redeploy is needed. Only an admin can change the memory and CPU limits.
+
+Anything sensitive, such as an API key for another system, is a **secret**, not
+an environment variable. A secret is stored encrypted, can be set or replaced
+but never read back, and reaches the app as an environment variable of the same
+name on its next deploy. Environment variables are not hidden: the owner and
+admins can read them, so never put a key in one. Names starting with `AGNES_`
+belong to the platform and are refused.
+
+```bash
+agnes app set <slug> --idle-timeout 900 --sleep-mode pause
+agnes app set <slug> --env REGION=eu --unset-env OLD_FLAG
+agnes app secrets set <slug> WEATHER_API_KEY    # asks for the value, input is hidden
+agnes app secrets ls <slug>                     # names only, never values
+agnes app secrets unset <slug> WEATHER_API_KEY
+agnes app deploy <slug>                         # apply env and secret changes
+```
+
+The chat assistant can change plain settings and remove a secret for you, but it
+never sets a secret's value: you type that yourself.
+
 ## Sleeping and waking
 
 An app that nobody has used for a while goes to sleep to free up resources.
 The next visit wakes it: you see a short "starting" page, and the app loads
 by itself once it is ready, running the version you last published. Keep
-anything that must last — such as submitted answers — in app-owned tables
-(above), not inside the app itself.
+anything that must last — such as submitted answers or uploaded pictures — in
+app-owned tables or files (above), not inside the app itself.
 
 ## Linking an app that runs elsewhere
 
@@ -113,8 +205,9 @@ linked app; it only records where it lives and who may find it.
   before you publish.
 - **Think about who sees what** before sharing: owner mode publishes your
   view of the data.
-- **Never put passwords or keys in the app.** If an app needs to reach
-  another system, ask your admin how that should be done.
+- **Never put passwords or keys in the app's code or its environment
+  variables.** Store them as secrets (above); the app reads them as
+  environment variables.
 
 ## For technical users: CLI
 
@@ -125,12 +218,19 @@ agnes app open <slug>                           # print the app's address
 agnes app create <slug> "Regional dashboard"    # create a hosted app (needs authoring access)
 agnes app deploy <slug>                         # deploy the latest commit
 agnes app logs <slug>
+agnes app deployments ls <slug>                 # deploy history, newest first
+agnes app deployments show <slug> <id> --log    # what the app logged for that deploy
+agnes app deployments rollback <slug> <id>      # redeploy that deployment's version
 agnes app stop <slug>
+agnes app readiness <slug>                      # is the container up?
 agnes app share <slug> --group Sales            # replaces the whole audience
 agnes app share <slug> --private
 agnes app set-identity <slug> viewer            # or: owner
 agnes app link <slug> "Sales BI report" --url https://bi.example.com/report
 agnes app tables list <slug>                    # the app's own tables
+agnes app files ls <slug>                       # the files the app stores
+agnes app files put <slug> logo.png --as brand/logo.png
+agnes app files rm <slug> brand/logo.png        # owner or admin only
 ```
 
 `agnes app share` sets the **complete** list of groups each time, so name

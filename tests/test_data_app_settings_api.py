@@ -1,0 +1,171 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from tests.test_data_apps_api import (  # noqa: F401
+    _auth,
+    admin_client,
+    api_env,
+    client_as_other_user,
+    client_as_user,
+    fake_runner,
+)
+
+
+@pytest.fixture
+def owned(client_as_user):
+    assert client_as_user.post("/api/data-apps", json={"slug": "sapp", "name": "S"}).status_code == 201
+    return "sapp"
+
+
+@pytest.fixture
+def patch(api_env):
+    def _patch(who: str, slug: str, body: dict):
+        return api_env["client"].patch(f"/api/data-apps/{slug}", json=body, headers=_auth(api_env[f"{who}_pat"]))
+
+    return _patch
+
+
+def _set_state(slug, state):
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(slug)
+    data_apps_repo().set_state(row["id"], state)
+
+
+class TestLiveSettings:
+    def test_idle_timeout_and_sleep_mode(self, owned, patch):
+        r = patch("owner", "sapp", {"idle_timeout_s": 900, "sleep_mode": "pause"})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["idle_timeout_s"] == 900
+        assert body["sleep_mode"] == "pause"
+        assert body["redeploy_required"] is False
+        assert body["redeploy_required_fields"] == []
+
+    def test_idle_timeout_clamped(self, owned, patch):
+        assert patch("owner", "sapp", {"idle_timeout_s": 5}).status_code == 400
+
+    def test_sleep_mode_validated(self, owned, patch):
+        assert patch("owner", "sapp", {"sleep_mode": "explode"}).status_code == 422
+
+    def test_stranger_forbidden(self, owned, patch):
+        assert patch("other", "sapp", {"idle_timeout_s": 900}).status_code == 403
+
+    def test_description_only_patch_has_no_redeploy_fields(self, owned, patch):
+        body = patch("owner", "sapp", {"description": "d"}).json()
+        assert "redeploy_required" not in body
+
+    def test_empty_body_still_nothing_to_update(self, owned, patch):
+        r = patch("owner", "sapp", {})
+        assert r.status_code == 400
+        assert r.json()["detail"] == "nothing_to_update"
+
+    def test_linked_app_refused(self, client_as_user, patch):
+        client_as_user.post(
+            "/api/data-apps",
+            json={"slug": "lnk", "name": "L", "repo_mode": "linked", "external_url": "https://example.com/x"},
+        )
+        r = patch("owner", "lnk", {"idle_timeout_s": 900})
+        assert r.status_code == 400
+        assert r.json()["detail"].startswith("linked_app_not_hosted")
+
+
+class TestEnv:
+    def test_set_and_unset(self, owned, patch):
+        body = patch("owner", "sapp", {"env": {"A": "1", "B": "2"}}).json()
+        assert json.loads(body["env"]) == {"A": "1", "B": "2"}
+        body = patch("owner", "sapp", {"env": {"C": "3"}, "unset_env": ["A"]}).json()
+        assert json.loads(body["env"]) == {"B": "2", "C": "3"}
+
+    def test_env_change_needs_redeploy_when_running(self, owned, patch):
+        _set_state("sapp", "running")
+        body = patch("owner", "sapp", {"env": {"A": "1"}}).json()
+        assert body["redeploy_required"] is True
+        assert body["redeploy_required_fields"] == ["env"]
+
+    def test_env_change_on_stopped_app_needs_no_redeploy(self, owned, patch):
+        body = patch("owner", "sapp", {"env": {"A": "1"}}).json()
+        assert body["redeploy_required"] is False
+        assert body["redeploy_required_fields"] == ["env"]
+
+    def test_unchanged_env_requires_nothing(self, owned, patch):
+        patch("owner", "sapp", {"env": {"A": "1"}})
+        _set_state("sapp", "running")
+        body = patch("owner", "sapp", {"env": {"A": "1"}}).json()
+        assert body["redeploy_required"] is False
+
+    @pytest.mark.parametrize("name", ["AGNES_TOKEN", "AGNES_X", "AGNES_URL"])
+    def test_reserved_names_refused(self, owned, patch, name):
+        r = patch("owner", "sapp", {"env": {name: "x"}})
+        assert r.status_code == 422
+        assert r.json()["detail"] == "reserved_env_name"
+
+    def test_invalid_name_refused(self, owned, patch):
+        r = patch("owner", "sapp", {"env": {"bad-name": "x"}})
+        assert r.status_code == 422
+        assert r.json()["detail"] == "invalid_env_name"
+
+    def test_value_too_large(self, owned, patch):
+        r = patch("owner", "sapp", {"env": {"A": "x" * 5000}})
+        assert r.status_code == 422
+        assert r.json()["detail"] == "env_value_too_large"
+
+    def test_env_visible_to_owner_and_admin_not_to_viewers(self, owned, patch, client_as_user, admin_client, api_env):
+        patch("owner", "sapp", {"env": {"A": "1"}})
+        assert json.loads(client_as_user.get("/api/data-apps/sapp").json()["env"]) == {"A": "1"}
+        assert json.loads(admin_client.get("/api/data-apps/sapp").json()["env"]) == {"A": "1"}
+
+        from src.db import get_system_db
+        from src.repositories.resource_grants import ResourceGrantsRepository
+
+        conn = get_system_db()
+        try:
+            gid = conn.execute("SELECT id FROM user_groups WHERE name='Everyone'").fetchone()[0]
+            ResourceGrantsRepository(conn).create(group_id=gid, resource_type="data_app", resource_id="sapp")
+        finally:
+            conn.close()
+        body = api_env["client"].get("/api/data-apps/sapp", headers=_auth(api_env["other_pat"])).json()
+        assert body.get("env") is None
+
+    def test_list_never_exposes_env(self, owned, patch, client_as_user):
+        patch("owner", "sapp", {"env": {"A": "1"}})
+        rows = client_as_user.get("/api/data-apps").json()
+        assert all(r.get("env") is None for r in rows)
+
+    def test_audit_has_keys_and_digest_not_values(self, owned, patch):
+        from src.repositories import audit_repo
+
+        patch("owner", "sapp", {"env": {"SOME_KEY": "super-visible-value"}})
+        rows = audit_repo().query(action="data_app.settings_update", limit=5)
+        assert rows
+        dumped = json.dumps(rows, default=str)
+        assert "super-visible-value" not in dumped
+        assert "SOME_KEY" in dumped
+        assert "sha256" in dumped
+
+
+class TestResourceLimits:
+    def test_owner_cannot_change_limits(self, owned, patch):
+        r = patch("owner", "sapp", {"mem_limit": "2g"})
+        assert r.status_code == 403
+        assert r.json()["detail"] == "admin_required_for_resource_limits"
+
+    def test_admin_can(self, owned, patch):
+        _set_state("sapp", "running")
+        body = patch("admin", "sapp", {"mem_limit": "2G", "cpus": 1.5}).json()
+        assert body["mem_limit"] == "2g"
+        assert body["cpu_limit"] == "1.5"
+        assert sorted(body["redeploy_required_fields"]) == ["cpus", "mem_limit"]
+        assert body["redeploy_required"] is True
+
+    def test_invalid_limits(self, owned, patch):
+        assert patch("admin", "sapp", {"mem_limit": "lots"}).json()["detail"] == "invalid_mem_limit"
+        assert patch("admin", "sapp", {"cpus": 500}).json()["detail"] == "invalid_cpus"
+
+    def test_empty_mem_limit_resets_to_default(self, owned, patch):
+        patch("admin", "sapp", {"mem_limit": "2g"})
+        body = patch("admin", "sapp", {"mem_limit": ""}).json()
+        assert body["mem_limit"] == ""

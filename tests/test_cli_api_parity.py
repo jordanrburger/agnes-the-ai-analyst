@@ -365,6 +365,8 @@ def parity_env(seeded_app, monkeypatch):
             "cli.commands.admin_mcp",
             "cli.commands.admin_connection",
             "cli.commands.admin_support",
+            "cli.commands.admin_data_app_files",
+            "cli.commands.data_apps",
             "cli.commands.mcp",
             "cli.commands.collections",
             "cli.commands.auth",
@@ -1973,6 +1975,182 @@ class TestSupportSecretParity:
 
         assert delta_api == delta_cli
         assert delta_api[0] is None
+
+
+class TestDataAppFilesSecretParity:
+    NAME = "access_key"
+    VAULT_KEY = "data_apps/object_store_access_key"
+    VALUE = "parity-object-store-key-0001"
+
+    @pytest.fixture(autouse=True)
+    def _stable_vault_key(self, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        yield
+        _reset_ephemeral_key_for_tests()
+
+    def _snapshot(self) -> tuple:
+        from src.repositories import system_secrets_repo
+
+        conn = get_system_db()
+        audit = _snapshot_audit_actions(conn, prefix="data_app_files.secret.")
+        conn.close()
+        return system_secrets_repo().get(self.VAULT_KEY), audit
+
+    def _reset(self):
+        from src.repositories import system_secrets_repo
+
+        system_secrets_repo().delete(self.VAULT_KEY)
+        conn = get_system_db()
+        conn.execute("DELETE FROM audit_log WHERE action LIKE 'data_app_files.secret.%'")
+        conn.close()
+
+    def test_set_parity(self, parity_env):
+        self._reset()
+        r = parity_env["client"].put(
+            f"/api/admin/data-app-files-secrets/{self.NAME}",
+            json={"value": self.VALUE},
+            headers=_auth(parity_env["admin_token"]),
+        )
+        assert r.status_code == 204, r.text
+        delta_api = self._snapshot()
+
+        self._reset()
+        parity_env["run_cli"](["admin", "data-app-files-secret", "set", self.NAME], input=self.VALUE + "\n")
+        delta_cli = self._snapshot()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] == self.VALUE
+
+    def test_clear_parity(self, parity_env):
+        from src.repositories import system_secrets_repo
+
+        self._reset()
+        system_secrets_repo().upsert(self.VAULT_KEY, self.VALUE)
+        r = parity_env["client"].delete(
+            f"/api/admin/data-app-files-secrets/{self.NAME}", headers=_auth(parity_env["admin_token"])
+        )
+        assert r.status_code == 204, r.text
+        delta_api = self._snapshot()
+
+        self._reset()
+        system_secrets_repo().upsert(self.VAULT_KEY, self.VALUE)
+        parity_env["run_cli"](["admin", "data-app-files-secret", "clear", self.NAME, "--yes"])
+        delta_cli = self._snapshot()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] is None
+
+
+class TestDataAppOpsParity:
+    SLUG = "parityapp"
+
+    @pytest.fixture(autouse=True)
+    def _app(self, parity_env, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app import instance_config
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import data_apps_repo
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+        _reset_ephemeral_key_for_tests()
+        instance_config._instance_config = None
+        data_apps_repo().create(slug=self.SLUG, name="Parity App", owner_user_id="admin1")
+        yield
+        instance_config._instance_config = None
+        _reset_ephemeral_key_for_tests()
+
+    def _reset(self):
+        from src.repositories import data_apps_repo
+
+        row = data_apps_repo().get_by_slug(self.SLUG)
+        data_apps_repo().update(row["id"], secrets_enc="", env="{}", idle_timeout_s=1800, sleep_mode="recreate")
+        conn = get_system_db()
+        conn.execute("DELETE FROM audit_log WHERE action LIKE 'data_app.%'")
+        conn.close()
+
+    def _state(self):
+        import json
+
+        from app.secrets_vault import decrypt_secret
+        from src.data_apps import secret_blob
+        from src.repositories import data_apps_repo
+
+        row = data_apps_repo().get_by_slug(self.SLUG)
+        secrets = secret_blob.load(decrypt_secret(row["secrets_enc"].encode("ascii")))[0] if row["secrets_enc"] else {}
+        conn = get_system_db()
+        audit = _snapshot_audit_actions(conn, prefix="data_app.")
+        conn.close()
+        return secrets, json.loads(row["env"]), row["idle_timeout_s"], row["sleep_mode"], audit
+
+    def test_secret_set_parity(self, parity_env):
+        self._reset()
+        r = parity_env["client"].put(
+            f"/api/data-apps/{self.SLUG}/secrets/API_KEY",
+            json={"value": "parity-secret"},
+            headers=_auth(parity_env["admin_token"]),
+        )
+        assert r.status_code == 200, r.text
+        delta_api = self._state()
+
+        self._reset()
+        parity_env["run_cli"](["app", "secrets", "set", self.SLUG, "API_KEY", "--from-stdin"], input="parity-secret\n")
+        delta_cli = self._state()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] == {"API_KEY": "parity-secret"}
+
+    def test_secret_unset_parity(self, parity_env):
+        def seed():
+            self._reset()
+            parity_env["client"].put(
+                f"/api/data-apps/{self.SLUG}/secrets/API_KEY",
+                json={"value": "v"},
+                headers=_auth(parity_env["admin_token"]),
+            )
+            conn = get_system_db()
+            conn.execute("DELETE FROM audit_log WHERE action LIKE 'data_app.%'")
+            conn.close()
+
+        seed()
+        r = parity_env["client"].delete(
+            f"/api/data-apps/{self.SLUG}/secrets/API_KEY", headers=_auth(parity_env["admin_token"])
+        )
+        assert r.status_code == 200, r.text
+        delta_api = self._state()
+
+        seed()
+        parity_env["run_cli"](["app", "secrets", "unset", self.SLUG, "API_KEY", "--yes"])
+        delta_cli = self._state()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] == {}
+
+    def test_settings_parity(self, parity_env):
+        self._reset()
+        r = parity_env["client"].patch(
+            f"/api/data-apps/{self.SLUG}",
+            json={"idle_timeout_s": 900, "sleep_mode": "pause", "env": {"A": "1"}},
+            headers=_auth(parity_env["admin_token"]),
+        )
+        assert r.status_code == 200, r.text
+        delta_api = self._state()
+
+        self._reset()
+        parity_env["run_cli"](
+            ["app", "set", self.SLUG, "--idle-timeout", "900", "--sleep-mode", "pause", "--env", "A=1"]
+        )
+        delta_cli = self._state()
+
+        assert delta_api == delta_cli
+        assert delta_api[1] == {"A": "1"}
+        assert delta_api[2] == 900
 
 
 class TestMCPSourceBulkGrantParity:

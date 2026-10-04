@@ -2984,6 +2984,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/data-app-files-secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Data App Files Secrets */
+        get: operations["list_data_app_files_secrets_api_admin_data_app_files_secrets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/data-app-files-secrets/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Data App Files Secret */
+        put: operations["set_data_app_files_secret_api_admin_data_app_files_secrets__name__put"];
+        post?: never;
+        /** Delete Data App Files Secret */
+        delete: operations["delete_data_app_files_secret_api_admin_data_app_files_secrets__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/data-packages": {
         parameters: {
             query?: never;
@@ -15598,6 +15633,15 @@ export interface paths {
          *     rather than silently accepting a value the next deploy would overwrite.
          *     Postgres-backed instances only: the column is PG-only (A3), so on
          *     DuckDB the repo raises ``RequiresPostgresBackend`` → 501.
+         *
+         *     **Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s`` and
+         *     ``sleep_mode`` (``recreate``|``pause``) take effect live; ``env`` (merge
+         *     ``env``, drop ``unset_env``), ``mem_limit`` and ``cpus`` are baked into the
+         *     container, so the response carries ``redeploy_required`` and
+         *     ``redeploy_required_fields`` and a redeploy applies them. ``mem_limit`` and
+         *     ``cpus`` are Admin-only. ``env`` is NOT for secrets: it is stored in
+         *     clear and readable by the owner and Admins in ``GET /{slug}``; use
+         *     ``PUT /{slug}/secrets/{name}`` for credentials.
          */
         patch: operations["patch_data_app_api_data_apps__slug__patch"];
         trace?: never;
@@ -15613,6 +15657,57 @@ export interface paths {
         put?: never;
         /** Deploy Data App */
         post: operations["deploy_data_app_api_data_apps__slug__deploy_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/deployments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Data App Deployments */
+        get: operations["list_data_app_deployments_api_data_apps__slug__deployments_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/deployments/{deployment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Data App Deployment */
+        get: operations["get_data_app_deployment_api_data_apps__slug__deployments__deployment_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/deployments/{deployment_id}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rollback Data App Deployment */
+        post: operations["rollback_data_app_deployment_api_data_apps__slug__deployments__deployment_id__rollback_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -15679,6 +15774,41 @@ export interface paths {
          *     delete, row delete, config-dir cleanup.
          */
         delete: operations["delete_draft_api_data_apps__slug__drafts__draft_slug__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Data App Files */
+        get: operations["list_data_app_files_api_data_apps__slug__files_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/files/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Data App File */
+        put: operations["put_data_app_file_api_data_apps__slug__files__path__put"];
+        post?: never;
+        /** Delete Data App File */
+        delete: operations["delete_data_app_file_api_data_apps__slug__files__path__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -15823,11 +15953,42 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List Data App Secrets
+         * @description Names of the secrets stored for an app, never their values — owner or Admin.
+         */
+        get: operations["list_data_app_secrets_api_data_apps__slug__secrets_get"];
         /** Set Data App Secrets */
         put: operations["set_data_app_secrets_api_data_apps__slug__secrets_put"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/secrets/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Data App Secret
+         * @description Set or rotate ONE secret, leaving the others untouched — owner or Admin.
+         *
+         *     The value is write-only: no endpoint ever returns it. A running app keeps
+         *     the previous value until it is redeployed (``redeploy_required``).
+         */
+        put: operations["set_data_app_secret_api_data_apps__slug__secrets__name__put"];
+        post?: never;
+        /**
+         * Unset Data App Secret
+         * @description Remove ONE secret — owner or Admin. A running app keeps it until redeployed.
+         */
+        delete: operations["unset_data_app_secret_api_data_apps__slug__secrets__name__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -30426,6 +30587,69 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** DataAppDeploymentDetailOut */
+        DataAppDeploymentDetailOut: {
+            /** Deploy Check */
+            deploy_check?: {
+                [key: string]: unknown;
+            } | null;
+            /** Error */
+            error: string;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Log Tail */
+            log_tail: string;
+            /** Mode */
+            mode: string;
+            /** Ref */
+            ref: string;
+            /** Rollback Of */
+            rollback_of?: string | null;
+            /** Sha */
+            sha: string;
+            /** Started At */
+            started_at?: string | null;
+            /** State */
+            state: string;
+            /** Trigger */
+            trigger: string;
+            /** Triggered By */
+            triggered_by: string;
+        };
+        /** DataAppDeploymentOut */
+        DataAppDeploymentOut: {
+            /** Error */
+            error: string;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Mode */
+            mode: string;
+            /** Ref */
+            ref: string;
+            /** Rollback Of */
+            rollback_of?: string | null;
+            /** Sha */
+            sha: string;
+            /** Started At */
+            started_at?: string | null;
+            /** State */
+            state: string;
+            /** Trigger */
+            trigger: string;
+            /** Triggered By */
+            triggered_by: string;
+        };
+        /** DataAppDeploymentsOut */
+        DataAppDeploymentsOut: {
+            /** Count */
+            count: number;
+            /** Deployments */
+            deployments: components["schemas"]["DataAppDeploymentOut"][];
+        };
         /**
          * DataAppDetailOut
          * @description Body of `GET /api/data-apps/{slug}` — adds the owner/Admin-only
@@ -30476,6 +30700,7 @@ export interface components {
             kind: "hosted" | "linked";
             /** Last Deploy At */
             last_deploy_at?: string | null;
+            last_deployment?: components["schemas"]["DataAppLastDeploymentOut"] | null;
             /** Last Request At */
             last_request_at?: string | null;
             /** Managed */
@@ -30536,6 +30761,89 @@ export interface components {
             state: string;
             /** Url */
             url: string;
+        };
+        /** DataAppFileOut */
+        DataAppFileOut: {
+            /** Content Type */
+            content_type: string;
+            /** Path */
+            path: string;
+            /** Serve Path */
+            serve_path: string;
+            /** Sha256 */
+            sha256: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Uploaded At */
+            uploaded_at?: string | null;
+            /** Uploaded By */
+            uploaded_by: string;
+            /** Url */
+            url: string;
+        };
+        /** DataAppFilePutOut */
+        DataAppFilePutOut: {
+            /** Content Type */
+            content_type: string;
+            /** Created */
+            created: boolean;
+            /** Path */
+            path: string;
+            /** Serve Path */
+            serve_path: string;
+            /** Sha256 */
+            sha256: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Uploaded At */
+            uploaded_at?: string | null;
+            /** Uploaded By */
+            uploaded_by: string;
+            /** Url */
+            url: string;
+        };
+        /** DataAppFilesOut */
+        DataAppFilesOut: {
+            /** Count */
+            count: number;
+            /** Files */
+            files: components["schemas"]["DataAppFileOut"][];
+            /** Total Bytes */
+            total_bytes: number;
+        };
+        /** DataAppFilesSecretBody */
+        DataAppFilesSecretBody: {
+            /** Value */
+            value: string;
+        };
+        /** DataAppFilesSecretStatus */
+        DataAppFilesSecretStatus: {
+            /** Has Value */
+            has_value: boolean;
+            /** Name */
+            name: string;
+        };
+        /** DataAppFilesSecretsStatus */
+        DataAppFilesSecretsStatus: {
+            /** Bucket Configured */
+            bucket_configured: boolean;
+            /** Secrets */
+            secrets: components["schemas"]["DataAppFilesSecretStatus"][];
+        };
+        /** DataAppLastDeploymentOut */
+        DataAppLastDeploymentOut: {
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id?: string | null;
+            /** Sha */
+            sha: string;
+            /** State */
+            state: string;
         };
         /**
          * DataAppLogsOut
@@ -30698,6 +31006,10 @@ export interface components {
             redeploy?: {
                 [key: string]: unknown;
             } | null;
+            /** Redeploy Required */
+            redeploy_required?: boolean | null;
+            /** Redeploy Required Fields */
+            redeploy_required_fields?: string[] | null;
             /** Repo Branch */
             repo_branch?: string | null;
             /** Repo Mode */
@@ -30720,6 +31032,36 @@ export interface components {
             updated_at?: string | null;
             /** Url */
             url: string;
+        };
+        /** DataAppSecretOut */
+        DataAppSecretOut: {
+            /** Name */
+            name: string;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** DataAppSecretSetOut */
+        DataAppSecretSetOut: {
+            /** Name */
+            name: string;
+            /** Redeploy Required */
+            redeploy_required: boolean;
+            /** Updated At */
+            updated_at: string;
+        };
+        /** DataAppSecretUnsetOut */
+        DataAppSecretUnsetOut: {
+            /** Name */
+            name: string;
+            /** Redeploy Required */
+            redeploy_required: boolean;
+            /** Removed */
+            removed: boolean;
+        };
+        /** DataAppSecretsListOut */
+        DataAppSecretsListOut: {
+            /** Secrets */
+            secrets: components["schemas"]["DataAppSecretOut"][];
         };
         /**
          * DataAppStopOut
@@ -34429,12 +34771,26 @@ export interface components {
              * @default false
              */
             confirm_broad_share: boolean;
+            /** Cpus */
+            cpus?: number | null;
             /** Data Identity */
             data_identity?: ("owner" | "viewer") | null;
             /** Data Package Ids */
             data_package_ids?: string[] | null;
             /** Description */
             description?: string | null;
+            /** Env */
+            env?: {
+                [key: string]: string;
+            } | null;
+            /** Idle Timeout S */
+            idle_timeout_s?: number | null;
+            /** Mem Limit */
+            mem_limit?: string | null;
+            /** Sleep Mode */
+            sleep_mode?: ("recreate" | "pause") | null;
+            /** Unset Env */
+            unset_env?: string[] | null;
         };
         /**
          * PatchItemRequest
@@ -35791,6 +36147,11 @@ export interface components {
             collection?: components["schemas"]["ScopeCollectionRef"] | null;
             /** Collection Kept */
             collection_kept: boolean;
+        };
+        /** SecretValueBody */
+        SecretValueBody: {
+            /** Value */
+            value: string;
         };
         /** SecretsRequest */
         SecretsRequest: {
@@ -43365,6 +43726,145 @@ export interface operations {
                         [key: string]: unknown;
                     };
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_data_app_files_secrets_api_admin_data_app_files_secrets_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppFilesSecretsStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_data_app_files_secret_api_admin_data_app_files_secrets__name__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataAppFilesSecretBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_data_app_files_secret_api_admin_data_app_files_secrets__name__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -67259,6 +67759,151 @@ export interface operations {
             };
         };
     };
+    list_data_app_deployments_api_data_apps__slug__deployments_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppDeploymentsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_app_deployment_api_data_apps__slug__deployments__deployment_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppDeploymentDetailOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rollback_data_app_deployment_api_data_apps__slug__deployments__deployment_id__rollback_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppDeployOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_draft_api_data_apps__slug__drafts_post: {
         parameters: {
             query?: never;
@@ -67319,6 +67964,150 @@ export interface operations {
             path: {
                 slug: string;
                 draft_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_data_app_files_api_data_apps__slug__files_get: {
+        parameters: {
+            query?: {
+                prefix?: string | null;
+                limit?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppFilesOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_data_app_file_api_data_apps__slug__files__path__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppFilePutOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_data_app_file_api_data_apps__slug__files__path__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                path: string;
             };
             cookie?: never;
         };
@@ -67544,6 +68333,53 @@ export interface operations {
             };
         };
     };
+    list_data_app_secrets_api_data_apps__slug__secrets_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppSecretsListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_data_app_secrets_api_data_apps__slug__secrets_put: {
         parameters: {
             query?: never;
@@ -67568,6 +68404,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_data_app_secret_api_data_apps__slug__secrets__name__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretValueBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppSecretSetOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unset_data_app_secret_api_data_apps__slug__secrets__name__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppSecretUnsetOut"];
                 };
             };
             /** @description Not authenticated */

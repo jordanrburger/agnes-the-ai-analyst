@@ -234,6 +234,8 @@ __all__ = [
     "google_group_sync_state_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
+    "data_app_deployments_repo",
+    "data_app_files_repo",
     "data_app_tables_repo",
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
@@ -898,6 +900,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # app-state table, no DuckDB backend.
     "data_app_tables": {
         PG: ("src.repositories.data_app_tables_pg", "DataAppTablesPgRepository"),
+    },
+    "data_app_files": {
+        PG: ("src.repositories.data_app_files_pg", "DataAppFilesPgRepository"),
+    },
+    "data_app_deployments": {
+        PG: ("src.repositories.data_app_deployments_pg", "DataAppDeploymentsPgRepository"),
     },
     # Artifacts — the artifact row, its versions, above-read grants,
     # quota counters and the blob-deletion outbox
@@ -1586,6 +1594,14 @@ def google_group_sync_state_repo() -> Any:
 # the app-wide 501 handler.
 def data_app_tables_repo() -> Any:
     return _build("data_app_tables")
+
+
+def data_app_files_repo() -> Any:
+    return _build("data_app_files")
+
+
+def data_app_deployments_repo() -> Any:
+    return _build("data_app_deployments")
 
 
 # Artifacts (port of the KBC Artifact Hub, issue #2502) — POSTGRES-ONLY.

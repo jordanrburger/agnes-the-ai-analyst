@@ -56,6 +56,8 @@ from src.models.chat_uploads import ChatUpload
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
+from src.models.data_app_deployments import DataAppDeployment
+from src.models.data_app_files import DataAppFile
 from src.models.data_app_tables import DataAppTable
 from src.models.data_apps import DataApp
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
@@ -220,6 +222,8 @@ __all__ = [
     "CorpusFileSource",
     "Correction",
     "DataApp",
+    "DataAppDeployment",
+    "DataAppFile",
     "DataAppTable",
     "DataPackage",
     "DataPackageSemanticModel",

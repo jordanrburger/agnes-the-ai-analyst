@@ -122,6 +122,15 @@ def api_put_json(path: str, payload: dict) -> dict:
     return r.json()
 
 
+def api_put_bytes(path: str, data: bytes, content_type: str, *, timeout: float = 120) -> dict:
+    url = f"{get_server_url().rstrip('/')}{path}"
+    r = httpx.put(url, content=data, headers={**_headers(), "Content-Type": content_type}, timeout=timeout)
+    _raise_for_status(r)
+    if not r.content:
+        return {}
+    return r.json()
+
+
 def api_patch_json(path: str, payload: dict) -> dict:
     url = f"{get_server_url().rstrip('/')}{path}"
     r = httpx.patch(url, json=payload, headers=_headers(), timeout=30)

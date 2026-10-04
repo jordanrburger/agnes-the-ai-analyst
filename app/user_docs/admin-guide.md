@@ -191,6 +191,16 @@ Clearing the address stops the export, unless the server was set up with
 the older `OTEL_EXPORTER_OTLP_*` variables: the export then returns to
 their collector.
 
+If you host data apps, the files those apps let people upload (pictures,
+PDFs) go to a bucket of their own: enter its name, optional folder prefix,
+endpoint and region under the **Data apps** section here, and store its
+access key and secret key with `agnes admin data-app-files-secret set
+access_key` and `... set secret_key` (with neither stored, the server's own
+ambient credentials are used). It is separate from the artifacts and
+distribution buckets, takes effect without a restart, and with no bucket set
+apps report that file storage is not available. The same section holds the
+per-app caps on file size, count and total size.
+
 Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether

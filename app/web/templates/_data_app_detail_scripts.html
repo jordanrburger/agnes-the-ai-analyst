@@ -1,0 +1,929 @@
+<script>
+(function () {
+  "use strict";
+
+  const cfg = JSON.parse(document.getElementById("dda-config").textContent);
+  const BASE = "/api/data-apps/" + encodeURIComponent(cfg.slug);
+  const $ = (id) => document.getElementById(id);
+
+  function el(tag, props) {
+    const node = document.createElement(tag);
+    const attrs = props || {};
+    Object.keys(attrs).forEach((key) => {
+      const value = attrs[key];
+      if (value === null || value === undefined || value === false) return;
+      if (key === "class") node.className = value;
+      else if (key === "text") node.textContent = value;
+      else if (key.indexOf("on") === 0) node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value === true ? "" : value);
+    });
+    for (let i = 2; i < arguments.length; i++) {
+      const kids = [].concat(arguments[i]);
+      kids.forEach((kid) => {
+        if (kid === null || kid === undefined || kid === false) return;
+        node.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+      });
+    }
+    return node;
+  }
+
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  async function call(method, path, opts) {
+    const options = opts || {};
+    const init = { method: method, credentials: "include", headers: {} };
+    if (options.json !== undefined) {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(options.json);
+    } else if (options.body !== undefined) {
+      init.headers["Content-Type"] = options.contentType;
+      init.body = options.body;
+    }
+    const url = path.indexOf("/api/") === 0 ? path : BASE + path;
+    let response;
+    try {
+      response = await fetch(url, init);
+    } catch (e) {
+      return { ok: false, status: 0, code: "network_error", info: {}, data: {} };
+    }
+    const text = await response.text();
+    let data = {};
+    try { data = text ? JSON.parse(text) : {}; } catch (e) { data = {}; }
+    let code = null;
+    let info = {};
+    const detail = data && data.detail;
+    if (typeof detail === "string") {
+      code = detail.split(":")[0].trim();
+    } else if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+      code = detail.error || null;
+      info = detail;
+    }
+    if (data && typeof data.error === "string") code = data.error;
+    return { ok: response.ok, status: response.status, code: code, info: info, data: data };
+  }
+
+  const MESSAGES = {
+    network_error: "The server could not be reached. Check your connection and try again.",
+    forbidden: "You do not have permission to do that.",
+    operation_in_progress: "Another operation on this app is still running. Try again in a moment.",
+    linked_app_not_hosted: "This app runs outside Agnes, so this does not apply to it.",
+    admin_required_for_resource_limits: "Only an admin can change memory and CPU limits.",
+    nothing_to_update: "Nothing to save.",
+    invalid_mem_limit: "Memory limit must look like 512m or 2g, between 128 MiB and 64 GiB.",
+    invalid_cpus: "CPUs must be between 0.1 and 64.",
+    invalid_env_name: "Variable names use letters, digits and underscores, start with a letter or underscore, and have at most 64 characters.",
+    reserved_env_name: "Names starting with AGNES_ are reserved by the platform.",
+    env_value_too_large: "An environment value is larger than 2 KiB.",
+    too_many_env_vars: "An app can have at most 64 environment variables.",
+    invalid_secret_name: "Secret names use letters, digits and underscores, start with a letter or underscore, and have at most 64 characters.",
+    reserved_secret_name: "Names starting with AGNES_ are reserved by the platform.",
+    secret_value_too_large: "A secret value can be at most 8 KiB.",
+    too_many_secrets: "An app can hold at most 64 secrets.",
+    secret_not_found: "That secret no longer exists.",
+    secrets_unreadable: "The stored secrets could not be read. An admin needs to check the vault key.",
+    vault_key_not_configured: "The server has no vault key configured, so secrets cannot be stored.",
+    deployment_not_found: "That deployment no longer exists.",
+    rollback_target_not_prod: "Only a production deployment can be rolled back to.",
+    rollback_target_not_deployed: "That deployment never reached a running state, so it cannot be restored.",
+    rollback_sha_unavailable: "The commit of that deployment is no longer in the app's repository, so it cannot be restored.",
+    prod_on_draft: "A draft cannot be rolled back; deploy it again instead.",
+    external_repo_sha_unsupported: "Apps from an external repository always deploy the latest commit, so a rollback is not possible.",
+    invalid_path: "The path is not valid: use letters, digits, dots, dashes and underscores, with at most 16 folders.",
+    empty_file: "That file is empty.",
+    file_too_large: "That file is larger than the per-file limit.",
+    content_type_not_allowed: "That file type is not allowed.",
+    content_type_mismatch: "The file does not match its declared type.",
+    files_quota_exceeded: "This app has reached its file storage quota.",
+    object_store_error: "The file storage rejected the request. Try again.",
+    file_not_found: "That file no longer exists.",
+    service_token_cannot_delete: "This credential cannot delete files.",
+    data_app_files_unavailable: "File storage is not configured on this instance.",
+    requires_postgres_backend: "This needs the Postgres app-state backend."
+  };
+
+  function formatBytes(n) {
+    if (n === null || n === undefined || isNaN(n)) return "—";
+    const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let value = Number(n);
+    let i = 0;
+    while (value >= 1024 && i < units.length - 1) { value /= 1024; i++; }
+    return (i === 0 ? String(value) : value.toFixed(value >= 10 ? 0 : 1)) + " " + units[i];
+  }
+
+  function describeError(r, fallback) {
+    let text = MESSAGES[r.code];
+    if (r.code === "file_too_large" && r.info.max_bytes) {
+      text = "That file is larger than the limit of " + formatBytes(r.info.max_bytes) + ".";
+    } else if (r.code === "content_type_not_allowed" && Array.isArray(r.info.allowed)) {
+      text = "That file type is not allowed. Allowed types: " + r.info.allowed.join(", ") + ".";
+    } else if (r.code === "files_quota_exceeded" && r.info.quota) {
+      text = r.info.quota === "files"
+        ? "This app has reached its limit of " + r.info.limit + " files."
+        : "This app has reached its storage limit of " + formatBytes(r.info.limit) + ".";
+    } else if (r.code === "invalid_path" && r.info.reason) {
+      text = MESSAGES.invalid_path + " (" + String(r.info.reason).replace(/_/g, " ") + ")";
+    }
+    if (text) return text;
+    const detail = r.data && r.data.detail;
+    if (typeof detail === "string" && detail) return detail;
+    if (detail && typeof detail === "object" && !Array.isArray(detail) && (detail.hint || detail.message)) {
+      return detail.hint || detail.message;
+    }
+    if (Array.isArray(detail) && detail.length && detail[0].msg) return detail[0].msg;
+    return fallback || ("Request failed (" + r.status + ").");
+  }
+
+  function setResult(node, text, kind) {
+    node.textContent = text;
+    node.classList.toggle("is-error", kind === "error");
+    node.classList.toggle("is-ok", kind === "ok");
+    node.hidden = !text;
+  }
+
+  function stateCard(container, title, text, kind, action) {
+    clear(container);
+    container.append(
+      el("div", { class: "dda-state-card" + (kind === "error" ? " is-error" : ""), role: kind === "error" ? "alert" : "status" },
+        el("strong", { text: title }),
+        el("span", { text: text }),
+        action ? el("div", { class: "dda-form-actions" }, action) : null)
+    );
+  }
+
+  function loadingCard(container) {
+    clear(container);
+    container.append(el("div", { class: "dda-loading", role: "status", text: "Loading…" }));
+  }
+
+  function failureCard(container, r, retry) {
+    if (r.code === "requires_postgres_backend") {
+      stateCard(container, "Not available on this instance",
+        "This section needs the Postgres app-state backend, which this instance does not use.", "neutral");
+      return;
+    }
+    if (r.code === "data_app_files_unavailable") {
+      stateCard(container, "File storage is not configured",
+        "An admin sets data_apps.object_store in the server configuration to turn file storage on.", "neutral");
+      return;
+    }
+    const retryButton = retry
+      ? el("button", { type: "button", class: "btn btn-secondary btn-sm", onclick: retry, text: "Try again" })
+      : null;
+    stateCard(container, "Could not load this section", describeError(r), "error", retryButton);
+  }
+
+  function formatTime(iso) {
+    if (!iso) return "—";
+    const date = new Date(iso);
+    if (isNaN(date.getTime())) return "—";
+    return el("time", { datetime: iso, title: iso, text: date.toLocaleString() });
+  }
+
+  function shortSha(sha) {
+    return sha ? sha.slice(0, 10) : "";
+  }
+
+  async function copyText(text, button) {
+    try {
+      await navigator.clipboard.writeText(text);
+      const original = button.textContent;
+      button.textContent = "Copied";
+      setTimeout(() => { button.textContent = original; }, 1800);
+    } catch (e) {
+      await alertModal("Could not copy to clipboard: " + e.message);
+    }
+  }
+
+  function badge(text, klass) {
+    return el("span", { class: "dda-badge" + (klass ? " dda-badge--" + klass : ""), text: text });
+  }
+
+  async function redeploy(button) {
+    button.disabled = true;
+    const previous = button.textContent;
+    button.textContent = "Redeploying…";
+    const r = await call("POST", "/deploy", { json: {} });
+    if (!r.ok) {
+      await alertModal("Redeploy failed: " + describeError(r));
+      button.disabled = false;
+      button.textContent = previous;
+      return;
+    }
+    location.reload();
+  }
+
+  const handoff = $("dda-handoff-btn");
+  if (handoff) {
+    handoff.addEventListener("click", async () => {
+      let prompt = "Show me the data behind the \"" + cfg.slug + "\" data app and let's discuss it — " +
+        "run `agnes app show " + cfg.slug + "` first";
+      if (cfg.packageIds.length) {
+        prompt += ", then pull its declared data package(s) locally (`agnes stack add data_package <id>`" +
+          " for each, then `agnes pull`)";
+      }
+      await copyText(prompt + ".", handoff);
+    });
+  }
+
+{% if can_manage %}
+  const descForm = $("dda-desc-form");
+  if (descForm) {
+    descForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const result = $("dda-desc-result");
+      const save = $("dda-desc-save");
+      save.disabled = true;
+      const r = await call("PATCH", "", { json: { description: $("dda-desc-input").value } });
+      save.disabled = false;
+      if (!r.ok) {
+        setResult(result, describeError(r), "error");
+        return;
+      }
+      $("dda-description").textContent = r.data.effective_description || "—";
+      setResult(result, "Saved.", "ok");
+    });
+  }
+
+{% endif %}
+{% if is_hosted %}
+  const readinessBadge = $("dda-readiness");
+  async function refreshReadiness() {
+    if (!readinessBadge) return;
+    const button = $("dda-readiness-refresh");
+    button.disabled = true;
+    const r = await call("GET", "/readiness");
+    button.disabled = false;
+    readinessBadge.hidden = false;
+    if (!r.ok) {
+      readinessBadge.className = "dda-badge dda-badge--warn";
+      readinessBadge.textContent = "readiness unknown";
+      return;
+    }
+    const stateBadge = $("dda-state-badge");
+    if (r.data.state && stateBadge.textContent !== r.data.state) {
+      stateBadge.textContent = r.data.state;
+      stateBadge.className = "dda-badge dda-badge--" + r.data.state;
+    }
+    if (r.data.ready) {
+      readinessBadge.className = "dda-badge dda-badge--ready";
+      readinessBadge.textContent = "ready";
+    } else if (["running", "deploying", "sleeping"].indexOf(r.data.state) === -1) {
+      readinessBadge.className = "dda-badge";
+      readinessBadge.textContent = "not running";
+    } else {
+      readinessBadge.className = "dda-badge dda-badge--notready";
+      readinessBadge.textContent = r.data.state === "sleeping" ? "asleep" : "not ready";
+    }
+  }
+  if (readinessBadge) {
+    $("dda-readiness-refresh").addEventListener("click", refreshReadiness);
+    refreshReadiness();
+  }
+
+{% endif %}
+{% if show_workspace %}
+  async function runAction(button, path) {
+    button.disabled = true;
+    const previous = button.textContent;
+    button.textContent = "Working…";
+    const r = await call("POST", path, { json: {} });
+    if (!r.ok) {
+      await alertModal("Failed: " + describeError(r));
+      button.disabled = false;
+      button.textContent = previous;
+      return;
+    }
+    location.reload();
+  }
+
+  const deployButton = $("dda-deploy-btn");
+  const stopButton = $("dda-stop-btn");
+  const deleteButton = $("dda-delete-btn");
+  if (deployButton) deployButton.addEventListener("click", () => runAction(deployButton, "/deploy"));
+  if (stopButton) stopButton.addEventListener("click", () => runAction(stopButton, "/stop"));
+  if (deleteButton) {
+    deleteButton.addEventListener("click", async () => {
+      const typed = await promptModal({
+        title: "Delete this app?",
+        message: "This stops the app and removes it from Agnes. Its repository is kept. Type " + cfg.slug + " to confirm.",
+        placeholder: cfg.slug,
+        confirmText: "Delete app"
+      });
+      if (typed === null || typed === undefined) return;
+      if (typed.trim() !== cfg.slug) {
+        await alertModal("The text you typed does not match the app's slug, so nothing was deleted.");
+        return;
+      }
+      deleteButton.disabled = true;
+      const r = await call("DELETE", cfg.deletePath);
+      if (!r.ok) {
+        deleteButton.disabled = false;
+        await alertModal("Delete failed: " + describeError(r));
+        return;
+      }
+      location.assign(cfg.listPath);
+    });
+  }
+
+{% endif %}
+{% if show_workspace and not app.is_draft %}
+  const identityForm = $("dda-identity-form");
+  if (identityForm) {
+    const select = $("dda-identity");
+    const resultNode = $("dda-identity-result");
+    const noteNode = $("dda-identity-note");
+    const save = $("dda-identity-save");
+    const modeCards = document.querySelectorAll(".dda-mode");
+    identityForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      setResult(resultNode, "", null);
+      save.disabled = true;
+      try {
+        const patch = (confirmBroadShare) => {
+          const payload = { data_identity: select.value };
+          if (confirmBroadShare) payload.confirm_broad_share = true;
+          return call("PATCH", "", { json: payload });
+        };
+        let r = await patch(false);
+        if (r.status === 409 && ["broad_share_needs_confirmation", "recipient_missing_package_grant"].indexOf(r.code) !== -1) {
+          const proceed = await confirmModal({
+            title: "This change needs confirmation",
+            message: r.info.hint || "Resend with confirmation to proceed anyway.",
+            confirmText: "Proceed anyway",
+            cancelText: "Cancel",
+            danger: true
+          });
+          if (!proceed) return;
+          r = await patch(true);
+        }
+        if (!r.ok) {
+          setResult(resultNode, describeError(r), "error");
+          return;
+        }
+        const outcome = r.data.redeploy || {};
+        if (!outcome.triggered) setResult(resultNode, "Saved. No redeploy was needed.", "ok");
+        else if (outcome.ok) setResult(resultNode, "Saved — redeploy triggered.", "ok");
+        else setResult(resultNode, "Saved, but the redeploy failed" + (outcome.detail ? ": " + outcome.detail : "."), "error");
+        if (noteNode && cfg.identityNotes[r.data.data_identity]) {
+          noteNode.textContent = cfg.identityNotes[r.data.data_identity];
+        }
+        modeCards.forEach((card) => card.classList.toggle("is-current", card.dataset.mode === r.data.data_identity));
+      } finally {
+        save.disabled = false;
+      }
+    });
+  }
+
+{% endif %}
+{% if show_workspace %}
+  const tabButtons = Array.prototype.slice.call(document.querySelectorAll("#dda-tabs [role=tab]"));
+  const loaded = {};
+  const loaders = {};
+
+  function activateTab(name, focus) {
+    tabButtons.forEach((tab) => {
+      const active = tab.dataset.tab === name;
+      tab.classList.toggle("is-active", active);
+      tab.setAttribute("aria-selected", active ? "true" : "false");
+      tab.tabIndex = active ? 0 : -1;
+      if (active && focus) tab.focus();
+    });
+    document.querySelectorAll("#dda-tabs [data-panel]").forEach((panel) => {
+      panel.hidden = panel.dataset.panel !== name;
+    });
+    if (!loaded[name] && loaders[name]) {
+      loaded[name] = true;
+      loaders[name]();
+    }
+    if (history.replaceState) history.replaceState(null, "", "#" + name);
+  }
+
+  if (tabButtons.length) {
+    tabButtons.forEach((tab, index) => {
+      const name = tab.dataset.tab;
+      tab.id = "dda-tab-" + name;
+      tab.setAttribute("aria-controls", "dda-panel-" + name);
+      const panel = $("dda-panel-" + name);
+      if (panel) panel.setAttribute("aria-labelledby", tab.id);
+      tab.addEventListener("click", () => activateTab(name, false));
+      tab.addEventListener("keydown", (event) => {
+        let next = null;
+        if (event.key === "ArrowRight") next = (index + 1) % tabButtons.length;
+        else if (event.key === "ArrowLeft") next = (index - 1 + tabButtons.length) % tabButtons.length;
+        else if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = tabButtons.length - 1;
+        if (next === null) return;
+        event.preventDefault();
+        activateTab(tabButtons[next].dataset.tab, true);
+      });
+    });
+  }
+
+  const settingsForm = $("dda-settings-form");
+  if (settingsForm) {
+    const envRows = $("dda-env-rows");
+    const result = $("dda-settings-result");
+    const notice = $("dda-settings-redeploy");
+    let baselineEnv = Object.assign({}, cfg.envVars);
+    let model = [];
+    const baseline = {
+      idle: $("dda-idle-timeout").value,
+      sleep: $("dda-sleep-mode").value,
+      mem: $("dda-mem-limit") ? $("dda-mem-limit").value : "",
+      cpus: $("dda-cpus") ? $("dda-cpus").value : ""
+    };
+
+    function resetModel() {
+      model = Object.keys(baselineEnv).sort().map((name) => ({ name: name, value: baselineEnv[name], isNew: false, removed: false }));
+    }
+
+    function renderEnv() {
+      clear(envRows);
+      const visible = model.filter((row) => !row.removed);
+      if (!visible.length) {
+        envRows.append(el("p", { class: "dda-hint", text: "No environment variables set." }));
+        return;
+      }
+      model.forEach((row, index) => {
+        if (row.removed) return;
+        const name = el("input", {
+          class: "dda-input", type: "text", value: row.name, readonly: !row.isNew, placeholder: "NAME",
+          "aria-label": "Variable name", autocomplete: "off", autocapitalize: "off", spellcheck: "false", maxlength: "64",
+          oninput: (event) => { row.name = event.target.value; }
+        });
+        const value = el("input", {
+          class: "dda-input", type: "text", value: row.value, placeholder: "value",
+          "aria-label": "Value of " + (row.name || "new variable"), autocomplete: "off", spellcheck: "false",
+          oninput: (event) => { row.value = event.target.value; }
+        });
+        const remove = el("button", {
+          type: "button", class: "btn btn-secondary btn-sm", text: "Remove",
+          "aria-label": "Remove " + (row.name || "variable"),
+          onclick: () => {
+            if (row.isNew) model.splice(index, 1);
+            else row.removed = true;
+            renderEnv();
+          }
+        });
+        envRows.append(el("div", { class: "dda-env-row" }, name, value, remove));
+      });
+    }
+
+    resetModel();
+    renderEnv();
+
+    $("dda-env-add").addEventListener("click", () => {
+      model.push({ name: "", value: "", isNew: true, removed: false });
+      renderEnv();
+      const inputs = envRows.querySelectorAll(".dda-env-row:last-child input");
+      if (inputs.length) inputs[0].focus();
+    });
+
+    function collectPayload() {
+      const payload = {};
+      const idle = $("dda-idle-timeout").value.trim();
+      if (idle !== baseline.idle) {
+        const seconds = Number(idle);
+        if (!idle || !Number.isInteger(seconds) || seconds < cfg.idleMin || seconds > cfg.idleMax) {
+          return { error: "Idle timeout must be a whole number of seconds between " + cfg.idleMin + " and " + cfg.idleMax + "." };
+        }
+        payload.idle_timeout_s = seconds;
+      }
+      const sleep = $("dda-sleep-mode").value;
+      if (sleep !== baseline.sleep) payload.sleep_mode = sleep;
+      if (cfg.isAdmin) {
+        const mem = $("dda-mem-limit").value.trim();
+        if (mem !== baseline.mem) payload.mem_limit = mem;
+        const cpus = $("dda-cpus").value.trim();
+        if (cpus !== baseline.cpus) {
+          if (!cpus) return { error: "Enter a CPU value; the platform default cannot be restored from here." };
+          payload.cpus = Number(cpus);
+        }
+      }
+      const set = {};
+      const unset = [];
+      const seen = {};
+      for (let i = 0; i < model.length; i++) {
+        const row = model[i];
+        if (row.removed) { unset.push(row.name); continue; }
+        const name = row.name.trim();
+        if (!name) {
+          if (row.isNew && !row.value) continue;
+          return { error: "Every environment variable needs a name." };
+        }
+        if (seen[name]) return { error: "The variable " + name + " appears twice." };
+        seen[name] = true;
+        if (row.isNew || baselineEnv[name] !== row.value) set[name] = row.value;
+      }
+      if (Object.keys(set).length) payload.env = set;
+      if (unset.length) payload.unset_env = unset;
+      return { payload: payload };
+    }
+
+    settingsForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      setResult(result, "", null);
+      const collected = collectPayload();
+      if (collected.error) { setResult(result, collected.error, "error"); return; }
+      if (!Object.keys(collected.payload).length) { setResult(result, "Nothing has changed.", null); return; }
+      const save = $("dda-settings-save");
+      save.disabled = true;
+      const r = await call("PATCH", "", { json: collected.payload });
+      save.disabled = false;
+      if (!r.ok) { setResult(result, describeError(r), "error"); return; }
+      baseline.idle = r.data.idle_timeout_s === null || r.data.idle_timeout_s === undefined ? "" : String(r.data.idle_timeout_s);
+      baseline.sleep = r.data.sleep_mode || baseline.sleep;
+      if (cfg.isAdmin) {
+        baseline.mem = r.data.mem_limit || "";
+        baseline.cpus = r.data.cpu_limit || "";
+        $("dda-mem-limit").value = baseline.mem;
+        $("dda-cpus").value = baseline.cpus;
+      }
+      try { baselineEnv = JSON.parse(r.data.env || "{}"); } catch (e) { baselineEnv = {}; }
+      resetModel();
+      renderEnv();
+      setResult(result, "Saved.", "ok");
+      const fields = r.data.redeploy_required_fields || [];
+      if (r.data.redeploy_required) {
+        $("dda-settings-redeploy-text").textContent = "Changed " + fields.join(", ").replace("mem_limit", "memory limit").replace("cpus", "CPUs").replace("env", "environment variables") + ". It takes effect after a redeploy.";
+        notice.hidden = false;
+      } else {
+        notice.hidden = true;
+      }
+    });
+
+    $("dda-redeploy-btn").addEventListener("click", (event) => redeploy(event.currentTarget));
+  }
+
+  const secretsForm = $("dda-secrets-form");
+  if (secretsForm) {
+    const body = $("dda-secrets-body");
+    const wrap = $("dda-secrets-wrap");
+    const state = $("dda-secrets-state");
+    const result = $("dda-secrets-result");
+    const notice = $("dda-secrets-redeploy");
+
+    async function loadSecrets() {
+      loadingCard(state);
+      wrap.hidden = true;
+      const r = await call("GET", "/secrets");
+      if (!r.ok) {
+        failureCard(state, r, loadSecrets);
+        secretsForm.hidden = r.code === "requires_postgres_backend";
+        return;
+      }
+      secretsForm.hidden = false;
+      clear(state);
+      clear(body);
+      const items = r.data.secrets || [];
+      if (!items.length) {
+        stateCard(state, "No secrets yet", "Add a credential below; the app reads it as an environment variable after the next deploy.", "neutral");
+        return;
+      }
+      wrap.hidden = false;
+      items.forEach((item) => {
+        const replace = el("button", {
+          type: "button", class: "btn btn-secondary btn-sm", text: "Replace", "aria-label": "Replace " + item.name,
+          onclick: () => { $("dda-secret-name").value = item.name; $("dda-secret-value").focus(); }
+        });
+        const remove = el("button", {
+          type: "button", class: "btn btn-secondary btn-sm", text: "Delete", "aria-label": "Delete " + item.name,
+          onclick: () => deleteSecret(item.name)
+        });
+        body.append(el("tr", null,
+          el("td", null, el("code", { class: "dda-code", text: item.name })),
+          el("td", { class: "nowrap" }, formatTime(item.updated_at)),
+          el("td", null, el("div", { class: "dda-row-actions" }, replace, remove))));
+      });
+    }
+    loaders.secrets = loadSecrets;
+
+    async function deleteSecret(name) {
+      const ok = await confirmModal({
+        title: "Delete secret " + name + "?",
+        message: "The app stops receiving it after the next redeploy. This cannot be undone.",
+        confirmText: "Delete secret",
+        danger: true
+      });
+      if (!ok) return;
+      const r = await call("DELETE", "/secrets/" + encodeURIComponent(name));
+      if (!r.ok) { setResult(result, describeError(r), "error"); return; }
+      setResult(result, "Deleted " + name + ".", "ok");
+      notice.hidden = !r.data.redeploy_required;
+      loadSecrets();
+    }
+
+    secretsForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const nameInput = $("dda-secret-name");
+      const valueInput = $("dda-secret-value");
+      const name = nameInput.value.trim();
+      if (!name || !valueInput.value) {
+        setResult(result, "Enter both a name and a value.", "error");
+        return;
+      }
+      const save = $("dda-secret-save");
+      save.disabled = true;
+      const r = await call("PUT", "/secrets/" + encodeURIComponent(name), { json: { value: valueInput.value } });
+      save.disabled = false;
+      if (!r.ok) { setResult(result, describeError(r), "error"); return; }
+      valueInput.value = "";
+      nameInput.value = "";
+      setResult(result, "Saved " + name + ".", "ok");
+      notice.hidden = !r.data.redeploy_required;
+      loadSecrets();
+    });
+
+    $("dda-secrets-redeploy-btn").addEventListener("click", (event) => redeploy(event.currentTarget));
+  }
+
+  const deploymentsBody = $("dda-deployments-body");
+  if (deploymentsBody) {
+    const wrap = $("dda-deployments-wrap");
+    const state = $("dda-deployments-state");
+    const detailNode = $("dda-deployment-detail");
+    const result = $("dda-deployments-result");
+
+    function stateClass(value) {
+      return ["succeeded", "failed", "deploying", "superseded"].indexOf(value) === -1 ? "" : value;
+    }
+
+    function canRollBack(item) {
+      return !cfg.isDraft && cfg.repoMode !== "external" && item.mode === "prod" && !!item.sha &&
+        ["succeeded", "superseded"].indexOf(item.state) !== -1 && item.sha !== cfg.deployedSha;
+    }
+
+    async function rollBack(item) {
+      const ok = await confirmModal({
+        title: "Roll back to this version?",
+        message: "The app will be redeployed from commit " + shortSha(item.sha) + ". Running sessions restart.",
+        confirmText: "Roll back",
+        danger: true
+      });
+      if (!ok) return;
+      setResult(result, "Rolling back…", null);
+      const r = await call("POST", "/deployments/" + encodeURIComponent(item.id) + "/rollback", { json: {} });
+      if (!r.ok) { setResult(result, describeError(r, "The rollback failed."), "error"); return; }
+      setResult(result, "Rolled back to " + shortSha(item.sha) + ".", "ok");
+      setTimeout(() => location.reload(), 800);
+    }
+
+    async function showDetail(item) {
+      detailNode.hidden = false;
+      loadingCard(detailNode);
+      Array.prototype.forEach.call(deploymentsBody.querySelectorAll("tr"), (row) => {
+        row.classList.toggle("is-selected", row.dataset.id === item.id);
+      });
+      const r = await call("GET", "/deployments/" + encodeURIComponent(item.id));
+      if (!r.ok) { failureCard(detailNode, r, () => showDetail(item)); return; }
+      const d = r.data;
+      clear(detailNode);
+      const meta = el("dl", { class: "dda-detail-meta" });
+      [["State", badge(d.state, stateClass(d.state))], ["Commit", d.sha ? el("code", { class: "dda-code", text: d.sha }) : "none recorded (draft)"],
+        ["Reference", d.ref || "—"], ["Mode", d.mode], ["Trigger", d.trigger], ["Started by", d.triggered_by || "—"],
+        ["Started", formatTime(d.started_at)], ["Finished", formatTime(d.finished_at)]].forEach((pair) => {
+        meta.append(el("div", null, el("dt", { text: pair[0] }), el("dd", null, pair[1])));
+      });
+      if (d.rollback_of) meta.append(el("div", null, el("dt", { text: "Rollback of" }), el("dd", null, el("code", { class: "dda-code", text: d.rollback_of }))));
+      detailNode.append(el("h3", { text: "Deployment details" }), meta);
+      if (d.error) detailNode.append(el("div", { class: "dda-state-card is-error", role: "alert" }, el("strong", { text: "Error" }), el("span", { text: d.error })));
+      detailNode.append(el("h3", { text: "Deploy check" }));
+      const check = d.deploy_check;
+      if (!check) {
+        detailNode.append(el("p", { class: "dda-hint", text: "No deploy check was recorded for this deployment." }));
+      } else {
+        const summary = check.status === "pass" ? "Passed with no findings." :
+          check.status === "skipped" ? "Skipped" + (check.reason ? ": " + check.reason : ".") :
+          (check.finding_count || 0) + " finding(s).";
+        detailNode.append(el("p", { class: "dda-hint", text: summary }));
+        const findings = check.findings || [];
+        if (findings.length) {
+          const list = el("ul", { class: "dda-findings" });
+          findings.forEach((finding) => {
+            const where = finding.file ? finding.file + (finding.line ? ":" + finding.line : "") : "";
+            list.append(el("li", { class: "dda-finding" },
+              badge(finding.severity || "info", finding.severity === "warn" ? "warn" : ""), " ",
+              el("code", { text: finding.rule_id || "" }), " ",
+              el("span", { text: finding.message || "" }),
+              where ? el("div", { class: "dda-hint", text: where }) : null));
+          });
+          detailNode.append(list);
+          if (check.truncated) detailNode.append(el("p", { class: "dda-hint", text: "More findings were recorded than are shown here." }));
+        }
+      }
+      detailNode.append(el("h3", { text: "Log tail" }), el("pre", { class: "dda-logs", text: d.log_tail || "(no log recorded)" }));
+      detailNode.scrollIntoView({ block: "nearest" });
+    }
+
+    async function loadDeployments() {
+      loadingCard(state);
+      wrap.hidden = true;
+      detailNode.hidden = true;
+      const r = await call("GET", "/deployments?limit=50");
+      if (!r.ok) { failureCard(state, r, loadDeployments); return; }
+      clear(state);
+      clear(deploymentsBody);
+      const items = r.data.deployments || [];
+      if (!items.length) {
+        stateCard(state, "No deployments recorded yet", "Each deploy of this app is listed here with its outcome.", "neutral");
+        return;
+      }
+      wrap.hidden = false;
+      items.forEach((item) => {
+        const actions = el("div", { class: "dda-row-actions" },
+          el("button", { type: "button", class: "btn btn-secondary btn-sm", text: "Details", "aria-label": "Details of deployment from " + (item.started_at || item.id), onclick: () => showDetail(item) }));
+        if (canRollBack(item)) {
+          actions.append(el("button", {
+            type: "button", class: "btn btn-secondary btn-sm", text: "Roll back to this version",
+            onclick: () => rollBack(item)
+          }));
+        }
+        const shaCell = item.sha ? el("code", { class: "dda-code", title: item.sha, text: shortSha(item.sha) }) : el("span", { class: "dda-hint", title: "A draft records no commit", text: "none" });
+        const triggerCell = el("td", { class: "nowrap" }, item.trigger);
+        if (item.rollback_of) triggerCell.append(" ", badge("restores " + item.rollback_of.slice(0, 8), "warn"));
+        const row = el("tr", { "data-id": item.id },
+          el("td", { class: "nowrap" }, badge(item.state, stateClass(item.state))),
+          el("td", { class: "nowrap" }, shaCell),
+          triggerCell,
+          el("td", null, item.triggered_by || "—"),
+          el("td", { class: "nowrap" }, formatTime(item.started_at)),
+          el("td", { class: "nowrap" }, formatTime(item.finished_at)),
+          el("td", null, actions));
+        deploymentsBody.append(row);
+      });
+    }
+    loaders.deployments = loadDeployments;
+    $("dda-deployments-refresh").addEventListener("click", loadDeployments);
+  }
+
+{% if show_workspace and not app.is_draft %}
+  const tablesList = $("dda-tables-list");
+  if (tablesList) {
+    const state = $("dda-tables-state");
+
+    async function loadTables() {
+      loadingCard(state);
+      clear(tablesList);
+      const r = await call("GET", "/tables");
+      if (!r.ok) { failureCard(state, r, loadTables); return; }
+      clear(state);
+      const tables = r.data.tables || [];
+      if (!tables.length) {
+        stateCard(state, "No tables declared", "An app declares tables in its agnes-config/tables.json or through the CLI.", "neutral");
+        return;
+      }
+      tables.forEach((table) => {
+        const view = table.view_name || ("app_" + cfg.slug + "_" + table.table_name);
+        const hint = "agnes query \"SELECT COUNT(*) AS n FROM " + view + "\"";
+        const columns = el("ul", { class: "dda-cols", "aria-label": "Columns of " + table.table_name });
+        (table.columns || []).forEach((column) => {
+          columns.append(el("li", null, column.name || "", " ", el("span", { text: column.type || "" })));
+        });
+        const meta = el("dl", { class: "dda-detail-meta" });
+        [["Rows", Number(table.row_count || 0).toLocaleString()], ["Size", formatBytes(table.size_bytes)],
+          ["Parts", String(table.part_count === undefined ? "—" : table.part_count)], ["Last append", formatTime(table.last_append_at)]].forEach((pair) => {
+          meta.append(el("div", null, el("dt", { text: pair[0] }), el("dd", null, pair[1])));
+        });
+        const copy = el("button", { type: "button", class: "btn btn-secondary btn-sm", text: "Copy query", onclick: (event) => copyText(hint, event.currentTarget) });
+        tablesList.append(el("div", { class: "dda-card" },
+          el("h3", null, el("code", { class: "dda-code", text: view })),
+          table.description ? el("p", { class: "dda-lede", text: table.description }) : null,
+          meta, columns,
+          el("div", { class: "dda-copy-line" }, el("code", { text: hint }), copy)));
+      });
+    }
+    loaders.data = loadTables;
+    $("dda-tables-refresh").addEventListener("click", loadTables);
+  }
+
+  const filesList = $("dda-files-list");
+  if (filesList) {
+    const state = $("dda-files-state");
+    const bodyNode = $("dda-files-body");
+    const wrap = $("dda-files-wrap");
+    const result = $("dda-files-result");
+    const drop = $("dda-files-drop");
+    const quota = $("dda-files-quota");
+    const rasterTypes = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/x-icon"];
+
+    function encodePath(path) {
+      return path.split("/").map(encodeURIComponent).join("/");
+    }
+
+    function thumbnail(file) {
+      const icon = () => el("div", { class: "dda-thumb dda-thumb--icon", "aria-hidden": "true", text: (file.path.split(".").pop() || "file").slice(0, 4).toUpperCase() });
+      if (rasterTypes.indexOf(file.content_type) === -1) return icon();
+      const image = el("img", { class: "dda-thumb", src: file.url, alt: "", loading: "lazy", width: "44", height: "44" });
+      image.addEventListener("error", () => { image.replaceWith(icon()); });
+      return image;
+    }
+
+    async function deleteFile(file) {
+      const ok = await confirmModal({
+        title: "Delete " + file.path + "?",
+        message: "The app can no longer serve this file. This cannot be undone.",
+        confirmText: "Delete file",
+        danger: true
+      });
+      if (!ok) return;
+      const r = await call("DELETE", "/files/" + encodePath(file.path));
+      if (!r.ok) { setResult(result, describeError(r), "error"); return; }
+      setResult(result, "Deleted " + file.path + ".", "ok");
+      loadFiles();
+    }
+
+    async function loadFiles() {
+      loadingCard(state);
+      bodyNode.hidden = true;
+      const r = await call("GET", "/files");
+      if (!r.ok) { failureCard(state, r, loadFiles); return; }
+      clear(state);
+      bodyNode.hidden = false;
+      clear(filesList);
+      const files = r.data.files || [];
+      const limits = cfg.fileLimits;
+      quota.textContent = files.length + " of " + limits.max_files_per_app + " files, " + formatBytes(r.data.total_bytes || 0) +
+        " of " + formatBytes(limits.max_total_bytes_per_app) + " used. Up to " + formatBytes(limits.max_file_bytes) + " per file.";
+      wrap.hidden = !files.length;
+      if (!files.length) {
+        state.append(el("div", { class: "dda-hint", text: "No files uploaded yet." }));
+      }
+      files.forEach((file) => {
+        const absolute = new URL(file.url, location.origin).href;
+        const copy = el("button", { type: "button", class: "btn btn-secondary btn-sm", text: "Copy URL", "aria-label": "Copy URL of " + file.path, onclick: (event) => copyText(absolute, event.currentTarget) });
+        const remove = el("button", { type: "button", class: "btn btn-secondary btn-sm", text: "Delete", "aria-label": "Delete " + file.path, onclick: () => deleteFile(file) });
+        filesList.append(el("tr", null,
+          el("td", null, thumbnail(file)),
+          el("td", null, el("code", { class: "dda-code", text: file.path })),
+          el("td", null, file.content_type),
+          el("td", { class: "num nowrap" }, formatBytes(file.size_bytes)),
+          el("td", null, file.uploaded_by || "—", el("div", { class: "dda-hint" }, formatTime(file.uploaded_at))),
+          el("td", null, el("div", { class: "dda-row-actions" }, copy, remove))));
+      });
+    }
+    loaders.files = loadFiles;
+    $("dda-files-refresh").addEventListener("click", loadFiles);
+
+    async function uploadAll(fileList) {
+      const prefix = $("dda-file-prefix").value.trim().replace(/^\/+|\/+$/g, "");
+      const messages = [];
+      let okCount = 0;
+      for (const file of Array.prototype.slice.call(fileList)) {
+        const path = prefix ? prefix + "/" + file.name : file.name;
+        if (file.size > cfg.fileLimits.max_file_bytes) {
+          messages.push(file.name + ": " + MESSAGES.file_too_large.replace("the per-file limit", "the limit of " + formatBytes(cfg.fileLimits.max_file_bytes)));
+          continue;
+        }
+        setResult(result, "Uploading " + file.name + "…", null);
+        const r = await call("PUT", "/files/" + encodePath(path), { body: file, contentType: file.type || "application/octet-stream" });
+        if (r.ok) okCount++;
+        else messages.push(file.name + ": " + describeError(r));
+      }
+      if (messages.length) setResult(result, messages.join(" "), "error");
+      else setResult(result, "Uploaded " + okCount + (okCount === 1 ? " file." : " files."), "ok");
+      $("dda-file-input").value = "";
+      loadFiles();
+    }
+
+    $("dda-file-input").addEventListener("change", (event) => {
+      if (event.target.files.length) uploadAll(event.target.files);
+    });
+    ["dragenter", "dragover"].forEach((name) => drop.addEventListener(name, (event) => {
+      event.preventDefault();
+      drop.classList.add("is-over");
+    }));
+    ["dragleave", "drop"].forEach((name) => drop.addEventListener(name, (event) => {
+      event.preventDefault();
+      drop.classList.remove("is-over");
+    }));
+    drop.addEventListener("drop", (event) => {
+      if (event.dataTransfer && event.dataTransfer.files.length) uploadAll(event.dataTransfer.files);
+    });
+  }
+
+{% endif %}
+  const logsNode = $("dda-logs");
+  if (logsNode) {
+    async function loadLogs() {
+      logsNode.textContent = "Loading…";
+      const r = await call("GET", "/logs?tail=200");
+      if (!r.ok) {
+        logsNode.textContent = "Failed to load logs: " + describeError(r);
+        return;
+      }
+      logsNode.textContent = r.data.logs || "(no logs yet)";
+    }
+    loaders.logs = loadLogs;
+    $("dda-logs-refresh").addEventListener("click", loadLogs);
+  }
+
+  if (tabButtons.length) {
+    const wanted = location.hash.replace("#", "");
+    const known = tabButtons.map((tab) => tab.dataset.tab);
+    activateTab(known.indexOf(wanted) === -1 ? known[0] : wanted, false);
+  }
+{% endif %}
+})();
+</script>

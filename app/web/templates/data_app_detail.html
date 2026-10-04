@@ -1,13 +1,4 @@
 {% extends "base_ds.html" %}
-{# Data app detail — the kind-hero anatomy the other detail pages wear. The
-   only copy of this page: the frozen pre-redesign template and the
-   `_detail_template()` switch that chose between them both retired with the
-   topnav chrome (Wave 0, 2026-08 legacy retirement).
-
-   Every id and script of the retired page is kept verbatim (dda-state-badge,
-   dda-description, dda-deploy-btn, dda-stop-btn, dda-logs, dda-desc-form,
-   dda-desc-input, dda-desc-save) — the scripts below ARE the legacy
-   scripts. #}
 
 {% block title %}{{ app.name }} — Data apps — {{ config.INSTANCE_NAME }}{% endblock %}
 
@@ -16,12 +7,9 @@
 {% block head_extra %}
 {% import "macros/_detail.html" as detail with context %}
 {{ detail.styles() }}
-{# The Sharing chip below IS the sharing control for a caller who may
-   re-share this app — ship the dialog behind it, exactly as the Library's
-   collection detail page does. #}
 {% if can_share %}{{ detail.share_assets() }}{% endif %}
+<link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <style>
-  /* ── Page-local: the facts card, actions row, logs pane ── */
   .dda-facts {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
     gap: 14px 18px;
@@ -33,58 +21,193 @@
     text-transform: uppercase; color: var(--ds-text-muted); margin-bottom: 3px;
   }
   .dda-fact .value { font-size: 14px; overflow-wrap: anywhere; }
-  .dda-fact .value code { font-size: 13px; background: var(--ds-surface-sunken); padding: 1px 6px; border-radius: 5px; }
+  .dda-fact .value code, .dda-grant-note code, .dda-code {
+    font-size: 13px; background: var(--ds-surface-sunken); padding: 1px 6px; border-radius: 5px;
+  }
   .dda-badge {
-    display: inline-block; padding: 2px 10px; border-radius: 999px;
+    display: inline-block; padding: 2px 10px; border-radius: var(--ds-radius-pill);
     font-size: 12px; font-weight: 600;
     background: var(--ds-surface-sunken); color: var(--ds-text-secondary);
   }
-  .dda-badge--running { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
+  .dda-badge--running, .dda-badge--succeeded, .dda-badge--ready {
+    background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink);
+  }
+  .dda-badge--deploying, .dda-badge--sleeping, .dda-badge--superseded {
+    background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink);
+  }
+  .dda-badge--failed, .dda-badge--error {
+    background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink);
+  }
+  .dda-badge--warn, .dda-badge--notready {
+    background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
+  }
+  .dda-state-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+  .dda-refresh {
+    border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary);
+    border-radius: var(--ds-radius-btn); font-size: 12px; padding: 1px 9px; cursor: pointer; line-height: 1.6;
+  }
+  .dda-refresh:hover { background: var(--ds-surface-sunken); }
+  .dda-refresh:focus-visible, .dda-tab-link:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 1px; }
+  .dda-hint { font-size: 12.5px; color: var(--ds-text-muted); }
   .dda-actions { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
-  .dda-section h3 { font-size: 15px; margin: 0 0 8px; }
+  .dda-grant-note { color: var(--ds-text-secondary); font-size: 13px; }
+  .dda-identity-note { color: var(--ds-text-secondary); font-size: 13px; margin: 0 0 18px; }
+  .dda-handoff { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; flex-wrap: wrap; }
+  .dda-handoff-note { font-size: 12.5px; color: var(--ds-text-muted); }
+
+  #dda-app, .dda-tabs, .dda-panel, .dda-card { min-width: 0; max-width: 100%; }
+  .dda-tabs { margin: 8px 0 0; }
+  .dda-tabs .tab-strip { overflow-x: auto; max-width: 100%; flex-wrap: nowrap; }
+  .dda-tabs .tab-strip__item { white-space: nowrap; }
+  .dda-panel { padding: 18px 0 8px; }
+  .dda-panel[hidden] { display: none; }
+  .dda-card {
+    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md, 10px);
+    background: var(--ds-surface); padding: 16px 18px; margin-bottom: 16px;
+  }
+  .dda-card h3 { font-size: 15px; margin: 0 0 4px; }
+  .dda-card > .dda-lede { font-size: 13px; color: var(--ds-text-secondary); margin: 0 0 14px; max-width: 70ch; }
+  .dda-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+  .dda-card-head .dda-lede { margin: 0; }
+
+  .dda-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px 18px; margin-bottom: 14px; }
+  .dda-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .dda-field > label, .dda-field > .dda-label { font-size: 12.5px; font-weight: 600; color: var(--ds-text-secondary); }
+  .dda-field .dda-hint { margin: 0; }
+  .dda-input {
+    height: 38px; width: 100%; box-sizing: border-box; padding: 0 12px; font: inherit; font-size: 13px;
+    color: var(--ds-text-primary); background: var(--ds-surface);
+    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
+  }
+  .dda-input:focus-visible { outline: none; border-color: var(--ds-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 20%, transparent); }
+  .dda-input[disabled], .dda-input[readonly] { background: var(--ds-surface-sunken); color: var(--ds-text-muted); }
+  .dda-field .fbar-select { display: flex; width: 100%; }
+  .dda-field .fbar-select select { width: 100%; }
+  .dda-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .dda-input--grow { flex: 1; min-width: 240px; width: auto; }
+  .dda-field--block { margin-bottom: 14px; }
+  .dda-field--prefix { max-width: 420px; margin-bottom: 12px; }
+  .dda-field--grow { flex: 1; min-width: 260px; }
+  .dda-secrets-form { margin-top: 16px; }
+  .dda-readout { font-size: 14px; padding: 8px 0; }
+  .dda-readout code { font-size: 13px; background: var(--ds-surface-sunken); padding: 1px 6px; border-radius: 5px; }
+
+  .dda-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin: 0 0 14px; padding: 0; list-style: none; }
+  .dda-mode {
+    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md, 10px);
+    padding: 10px 12px; background: var(--ds-surface-sunken); font-size: 13px; color: var(--ds-text-secondary);
+  }
+  .dda-mode.is-current { border-color: var(--ds-primary); background: var(--ds-surface); }
+  .dda-mode strong { display: block; color: var(--ds-text-primary); margin-bottom: 2px; font-size: 13px; }
+  .dda-form-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+  .dda-env-rows { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+  .dda-env-row { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(160px, 2fr) auto; gap: 8px; align-items: center; }
+  .dda-env-row .dda-input { font-family: var(--ds-font-mono); }
+
+  .dda-result { font-size: 13px; color: var(--ds-text-secondary); margin: 10px 0 0; }
+  .dda-result.is-error { color: var(--ds-accent-danger-ink); }
+  .dda-result.is-ok { color: var(--ds-accent-success-ink); }
+  .dda-notice {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    border: 1px solid var(--ds-accent-warn-line); background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
+    border-radius: var(--ds-radius-md, 10px); padding: 10px 14px; margin-top: 12px; font-size: 13px;
+  }
+  .dda-notice[hidden] { display: none; }
+  .dda-state-card {
+    border: 1px dashed var(--ds-border); border-radius: var(--ds-radius-md, 10px);
+    padding: 22px 18px; text-align: center; color: var(--ds-text-secondary); font-size: 13.5px;
+    background: var(--ds-surface-sunken);
+  }
+  .dda-state-card strong { display: block; color: var(--ds-text-primary); margin-bottom: 4px; font-size: 14px; }
+  .dda-state-card.is-error { border-style: solid; border-color: var(--ds-accent-danger-line); background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
+  .dda-loading { color: var(--ds-text-muted); font-size: 13px; padding: 12px 0; }
+
+  .dda-table-wrap { overflow-x: auto; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md, 10px); }
+  .dda-table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 13px; }
+  .dda-table th {
+    text-align: left; font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+    color: var(--ds-text-muted); padding: 9px 12px; background: var(--ds-surface-sunken); white-space: nowrap;
+  }
+  .dda-table td { padding: 9px 12px; border-top: 1px solid var(--ds-border-light); vertical-align: middle; }
+  .dda-table td code { overflow-wrap: anywhere; }
+  .dda-table td.num, .dda-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .dda-table td.nowrap { white-space: nowrap; }
+  .dda-table tr.is-selected td { background: var(--ds-surface-sunken); }
+  .dda-row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+  .dda-link-btn {
+    border: 0; background: none; padding: 0; font: inherit; color: var(--ds-text-link); cursor: pointer; text-decoration: underline;
+  }
+  .dda-link-btn:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; border-radius: 3px; }
+
   .dda-logs {
     max-height: 480px; overflow: auto; font-size: 12.5px; line-height: 1.5;
     border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md, 10px);
-    background: var(--ds-surface-sunken); padding: 12px 14px; margin: 0 0 18px;
-    white-space: pre-wrap;
+    background: var(--ds-surface-sunken); color: var(--ds-text-primary); padding: 12px 14px; margin: 0 0 12px;
+    white-space: pre-wrap; overflow-wrap: anywhere;
   }
-  .dda-desc-form { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
-  .dda-desc-form input {
-    flex: 1; min-width: 280px;
-    border: 1px solid var(--ds-border); border-radius: 8px;
-    padding: 7px 10px; font-size: 13px;
-    background: var(--ds-surface); color: var(--ds-text-primary);
+  .dda-findings { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .dda-finding { border: 1px solid var(--ds-border); border-radius: 8px; padding: 8px 10px; font-size: 13px; background: var(--ds-surface); }
+  .dda-finding code { font-size: 12px; }
+  .dda-detail-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 16px; font-size: 13px; margin-bottom: 10px; }
+  .dda-detail-meta dt { font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ds-text-muted); }
+  .dda-detail-meta dd { margin: 0; overflow-wrap: anywhere; }
+
+  .dda-tables { display: flex; flex-direction: column; gap: 14px; }
+  .dda-cols { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+  .dda-cols li { font-size: 12px; background: var(--ds-surface-sunken); border-radius: 6px; padding: 2px 8px; }
+  .dda-cols li span { color: var(--ds-text-muted); }
+  .dda-copy-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .dda-copy-line code { font-family: var(--ds-font-mono); font-size: 12.5px; background: var(--ds-surface-sunken); padding: 4px 8px; border-radius: 6px; overflow-wrap: anywhere; }
+
+  .dda-drop {
+    border: 2px dashed var(--ds-border); border-radius: var(--ds-radius-md, 10px);
+    padding: 18px; text-align: center; font-size: 13.5px; color: var(--ds-text-secondary);
+    background: var(--ds-surface-sunken); margin-bottom: 14px;
   }
-  .dda-desc-form input:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 1px; }
-  .dda-grant-note { color: var(--ds-text-secondary); font-size: 13px; }
-  .dda-grant-note code { background: var(--ds-surface-sunken); padding: 1px 6px; border-radius: 5px; }
-  /* Data identity — the note explaining the current mode, and (managers
-     only) the owner/viewer toggle that changes it. */
-  .dda-identity-note { color: var(--ds-text-secondary); font-size: 13px; margin: 0 0 18px; }
-  .dda-identity-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
-  .dda-identity-form select {
-    border: 1px solid var(--ds-border); border-radius: 8px;
-    padding: 7px 10px; font-size: 13px;
-    background: var(--ds-surface); color: var(--ds-text-primary);
+  .dda-drop.is-over { border-color: var(--ds-primary); background: color-mix(in srgb, var(--ds-primary) 8%, var(--ds-surface)); }
+  .dda-drop input[type="file"] { max-width: 100%; margin-top: 8px; font-size: 13px; color: var(--ds-text-secondary); }
+  .dda-quota { font-size: 12.5px; color: var(--ds-text-muted); margin: 6px 0 0; }
+  .dda-thumb {
+    width: 44px; height: 44px; border-radius: 8px; border: 1px solid var(--ds-border);
+    background: var(--ds-surface-sunken); object-fit: cover; display: block;
   }
-  .dda-identity-form select:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 1px; }
-  .dda-identity-result { font-size: 13px; color: var(--ds-text-secondary); margin: 0 0 18px; }
-  .dda-identity-result.is-error { color: var(--ds-accent-danger-ink); }
-  /* "Open in your local AI" — copy-to-clipboard hand-off prompt (#2554). */
-  .dda-handoff { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; flex-wrap: wrap; }
-  .dda-handoff-note { font-size: 12.5px; color: var(--ds-text-muted); }
+  .dda-thumb--icon { display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: var(--ds-text-muted); }
+
+  @media (max-width: 640px) {
+    .dda-env-row { grid-template-columns: 1fr; }
+    .dda-card { padding: 14px; }
+    .dda-facts { padding: 14px; }
+    .dda-actions .btn { flex: 1 1 auto; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .dda-drop { transition: background var(--ds-motion-fast) var(--ds-ease-standard), border-color var(--ds-motion-fast) var(--ds-ease-standard); }
+  }
 </style>
 {% endblock %}
+
+{% macro description_card() %}
+  <div class="dda-card" id="dda-description-card">
+    <h3>Description</h3>
+    <p class="dda-lede">
+      {% if app.kind == 'linked' %}The ingest sync refreshes this app's description; a value here pins your own and won't be clobbered.{% else %}The one-line summary readers see in the library and on this page.{% endif %}
+    </p>
+    <form id="dda-desc-form" class="dda-form-actions">
+      <label class="dda-sr" for="dda-desc-input">Description</label>
+      <input type="text" class="dda-input dda-input--grow" id="dda-desc-input" value="{{ app.description_override or app.description or '' }}" placeholder="Custom description…" maxlength="500" autocomplete="off" />
+      {{ ds.button('Save', variant='primary', id='dda-desc-save', type='submit') }}
+    </form>
+    <p class="dda-result" id="dda-desc-result" role="status" hidden></p>
+  </div>
+{% endmacro %}
 
 {% block content %}
 {% import "macros/_detail.html" as detail with context %}
 
-{# Back goes to the Library's Files band under rail (where the app row the
-   visitor clicked lives — /apps itself 302s there); topnav never renders
-   this template, and a paper-on-topnav instance keeps the live /apps page
-   detail_back passes through. #}
 {% set _back = detail_back('data_app', '/apps', 'All data apps') %}
 {% set _meta = [{'icon': 'link', 'text': ('linked' if app.kind == 'linked' else app.state)}] %}
+{% set is_hosted = app.kind == 'hosted' %}
+{% set show_workspace = can_manage and is_hosted %}
 
 {% call detail.hero(
      kind='library', name=app.name, glyph='app',
@@ -94,7 +217,7 @@
      back_href=_back.href, back_label=_back.label) %}
 {% endcall %}
 
-<div class="detail-body container">
+<div class="detail-body container" id="dda-app">
   <div class="dda-facts">
     <div class="dda-fact">
       <span class="label">Slug</span>
@@ -106,15 +229,15 @@
         {% if app.kind == 'linked' %}
         <span class="dda-badge" id="dda-state-badge">linked</span>
         {% else %}
-        <span class="dda-badge {% if app.state == 'running' %}dda-badge--running{% endif %}" id="dda-state-badge">{{ app.state }}</span>
+        <span class="dda-state-line">
+          <span class="dda-badge dda-badge--{{ app.state }}" id="dda-state-badge">{{ app.state }}</span>
+          <span class="dda-badge" id="dda-readiness" role="status" aria-live="polite" hidden></span>
+          <button type="button" class="dda-refresh" id="dda-readiness-refresh" aria-label="Refresh readiness">Refresh</button>
+        </span>
+        {% if app.state == 'sleeping' %}<span class="dda-hint">Asleep: opening the app's URL wakes it.</span>{% endif %}
         {% endif %}
       </span>
     </div>
-    {# A failed deploy/stop records the runner's own words in state_detail. It
-       was stored and returned by the API all along but never rendered, so the
-       page showed a bare `error` and the operator had nothing to go on — the
-       Logs pane 502s in exactly this situation, which is what made it a dead
-       end. Shown only when there is something to say. #}
     {% if app.state_detail %}
     <div class="dda-fact">
       <span class="label">Error</span>
@@ -145,19 +268,11 @@
         {% endif %}
       </span>
     </div>
-    {# The chip IS the control for a caller who may re-share this app (the
-       dialog re-renders it in place after a save); for anyone else it is a
-       plain read-out of the same `visibility` — `share=None` is what makes
-       `detail.visibility_chip` render a non-interactive span. #}
     <div class="dda-fact">
       <span class="label">Sharing</span>
       <span class="value">{{ detail.visibility_chip(visibility, id='dda-vis',
              share=({'type': 'data_app', 'id': app.slug, 'title': app.name} if can_share else None)) }}</span>
     </div>
-    {# Declarative claim of which data package(s) this app is built on
-       (issue #2554) — IDs only, never expanded into names/descriptions
-       here (the API never sends that, by design: expanding would leak a
-       package's contents to a viewer with no grant on it). #}
     {% if app.data_package_ids %}
     <div class="dda-fact">
       <span class="label">Data packages</span>
@@ -166,271 +281,279 @@
     {% endif %}
   </div>
 
-  {# "Open in your local AI" (issue #2554, Phase 3) — pure client-side
-     copy-to-clipboard, no new backend endpoint. The pasted text hands the
-     analyst's own local Claude Code session (the `agnes init` workspace,
-     `agnes-data-apps-handoff` skill) everything it needs to pull this app's
-     declared data package(s) into their own stack and discuss it there,
-     with much richer local context than this hosted chat. #}
   <div class="dda-handoff">
     {{ ds.button('Open in your local AI', variant='secondary', id='dda-handoff-btn') }}
     <span class="dda-handoff-note">Copies a prompt to your clipboard — paste it into your own Claude Code session.</span>
   </div>
 
-  {# One source for both the server-rendered note and the script that
-     re-renders it after a save — neutral wording, because an Admin may be
-     managing someone else's app: the data is read under the OWNER's grants,
-     not the reader's. #}
   {% set identity_note_owner = "Viewers see data under the app owner's grants (" ~ app.owner_email ~ "). Sharing this app publishes what it fetches." %}
   {% set identity_note_viewer = "Each viewer sees only what their own grants allow (admins included)." %}
-  {% if app.kind == 'hosted' %}
+  {% if is_hosted %}
   <p class="dda-identity-note" id="dda-identity-note">
     {% if app.data_identity == 'viewer' %}{{ identity_note_viewer }}{% else %}{{ identity_note_owner }}{% endif %}
   </p>
   {% endif %}
 
-  {% if can_manage and app.kind == 'hosted' and not app.is_draft %}
-  <form id="dda-identity-form" class="dda-identity-form">
-    <label for="dda-identity">Data identity</label>
-    <select id="dda-identity">
-      <option value="owner"{% if app.data_identity != 'viewer' %} selected{% endif %}>Owner — runs under the app owner's grants</option>
-      <option value="viewer"{% if app.data_identity == 'viewer' %} selected{% endif %}>Viewer — runs under each viewer's own grants</option>
-    </select>
-    {{ ds.button('Save', variant='primary', id='dda-identity-save', type='submit') }}
-  </form>
-  <p class="dda-identity-result" id="dda-identity-result" hidden></p>
-  {% endif %}
-
-  {% if can_manage and app.kind == 'hosted' %}
+  {% if show_workspace %}
   <div class="dda-actions">
     {{ ds.button('Deploy', variant='primary', id='dda-deploy-btn') }}
     {{ ds.button('Stop', variant='secondary', id='dda-stop-btn') }}
+    {{ ds.button('Delete', variant='danger', id='dda-delete-btn') }}
   </div>
 
-  <div class="dda-section">
-    <h3>Logs</h3>
-    <pre class="dda-logs" id="dda-logs">Loading…</pre>
+  {% set _tabs = [
+       {'label': 'Settings', 'data_tab': 'settings', 'active': True},
+       {'label': 'Secrets', 'data_tab': 'secrets', 'active': False},
+       {'label': 'Deployments', 'data_tab': 'deployments', 'active': False}] %}
+  {% if not app.is_draft %}
+    {% set _ = _tabs.append({'label': 'Data', 'data_tab': 'data', 'active': False}) %}
+    {% set _ = _tabs.append({'label': 'Files', 'data_tab': 'files', 'active': False}) %}
+  {% endif %}
+  {% set _ = _tabs.append({'label': 'Logs', 'data_tab': 'logs', 'active': False}) %}
+
+  <div class="dda-tabs" id="dda-tabs">
+    {{ ds.tabs(kind='button', items=_tabs, aria_label='Data app sections') }}
+
+    <section class="dda-panel" id="dda-panel-settings" data-panel="settings" role="tabpanel" tabindex="0" aria-label="Settings">
+      <div class="dda-card" id="dda-runtime-card">
+        <h3>Runtime settings</h3>
+        <p class="dda-lede">Idle timeout and sleep mode apply live. Memory, CPU and environment variables are baked into the container, so they take effect after a redeploy.</p>
+        <form id="dda-settings-form" autocomplete="off" novalidate>
+          <div class="dda-grid">
+            <div class="dda-field">
+              <label for="dda-idle-timeout">Idle timeout (seconds)</label>
+              <input class="dda-input" type="number" id="dda-idle-timeout" min="{{ idle_timeout_min }}" max="{{ idle_timeout_max }}" step="60" value="{{ app.idle_timeout_s if app.idle_timeout_s is not none else '' }}">
+              <p class="dda-hint">Between {{ idle_timeout_min }} and {{ idle_timeout_max }}. After this long without a request the app goes to sleep.</p>
+            </div>
+            <div class="dda-field">
+              <label for="dda-sleep-mode">Sleep mode</label>
+              <span class="fbar-select">
+                <select id="dda-sleep-mode">
+                  {% for mode in sleep_modes %}<option value="{{ mode }}"{% if app.sleep_mode == mode %} selected{% endif %}>{{ 'Recreate' if mode == 'recreate' else 'Pause' }}</option>{% endfor %}
+                </select>
+              </span>
+              <p class="dda-hint">Recreate removes the idle container and rebuilds it on the next request. Pause freezes it and resumes faster.</p>
+            </div>
+            <div class="dda-field">
+              <label for="dda-mem-limit">Memory limit</label>
+              {% if is_admin %}
+              <input class="dda-input" type="text" id="dda-mem-limit" value="{{ app.mem_limit or '' }}" placeholder="512m or 2g" autocomplete="off">
+              <p class="dda-hint">Blank keeps the platform default.</p>
+              {% else %}
+              <div class="dda-readout" id="dda-mem-limit-readout">{% if app.mem_limit %}<code>{{ app.mem_limit }}</code>{% else %}Platform default{% endif %}</div>
+              <p class="dda-hint">Only an admin can change resource limits.</p>
+              {% endif %}
+            </div>
+            <div class="dda-field">
+              <label for="dda-cpus">CPUs</label>
+              {% if is_admin %}
+              <input class="dda-input" type="number" id="dda-cpus" min="0.1" max="64" step="0.1" value="{{ app.cpu_limit or '' }}" placeholder="e.g. 1.5">
+              <p class="dda-hint">Blank keeps the platform default.</p>
+              {% else %}
+              <div class="dda-readout" id="dda-cpus-readout">{% if app.cpu_limit %}<code>{{ app.cpu_limit }}</code>{% else %}Platform default{% endif %}</div>
+              <p class="dda-hint">Only an admin can change resource limits.</p>
+              {% endif %}
+            </div>
+          </div>
+
+          <div class="dda-field dda-field--block">
+            <span class="dda-label" id="dda-env-label">Environment variables</span>
+            <p class="dda-hint">Stored in clear and visible to the app's owner and admins. Use the Secrets tab for credentials. Names starting with <code>AGNES_</code> are reserved.</p>
+            <div class="dda-env-rows" id="dda-env-rows" role="group" aria-labelledby="dda-env-label"></div>
+            <div>{{ ds.button('Add variable', variant='secondary', id='dda-env-add') }}</div>
+          </div>
+
+          <div class="dda-form-actions">
+            {{ ds.button('Save settings', variant='primary', id='dda-settings-save', type='submit') }}
+          </div>
+        </form>
+        <p class="dda-result" id="dda-settings-result" role="status" hidden></p>
+        <div class="dda-notice" id="dda-settings-redeploy" hidden>
+          <span id="dda-settings-redeploy-text">These changes take effect after a redeploy.</span>
+          {{ ds.button('Redeploy now', variant='primary', id='dda-redeploy-btn') }}
+        </div>
+      </div>
+
+      {% if not app.is_draft %}
+      <div class="dda-card" id="dda-identity-card">
+        <h3>Data identity</h3>
+        <p class="dda-lede">Decides whose data grants the app reads Agnes data with.</p>
+        <ul class="dda-modes">
+          <li class="dda-mode{% if app.data_identity != 'viewer' %} is-current{% endif %}" data-mode="owner"><strong>Owner</strong>The app always reads data under its owner's grants. Everyone who can open the app sees the same data, so sharing the app publishes what it fetches.</li>
+          <li class="dda-mode{% if app.data_identity == 'viewer' %} is-current{% endif %}" data-mode="viewer"><strong>Viewer</strong>The app reads data under each viewer's own grants, with row-level policies applied to them. Two viewers can see different data.</li>
+        </ul>
+        <form id="dda-identity-form" class="dda-form-actions">
+          <div class="dda-field dda-field--grow">
+            <label for="dda-identity">Data identity</label>
+            <span class="fbar-select">
+              <select id="dda-identity">
+                <option value="owner"{% if app.data_identity != 'viewer' %} selected{% endif %}>Owner — runs under the app owner's grants</option>
+                <option value="viewer"{% if app.data_identity == 'viewer' %} selected{% endif %}>Viewer — runs under each viewer's own grants</option>
+              </select>
+            </span>
+          </div>
+          {{ ds.button('Save', variant='primary', id='dda-identity-save', type='submit') }}
+        </form>
+        <p class="dda-result" id="dda-identity-result" role="status" hidden></p>
+      </div>
+      {% endif %}
+
+      {{ description_card() }}
+    </section>
+
+    <section class="dda-panel" id="dda-panel-secrets" data-panel="secrets" role="tabpanel" tabindex="0" aria-label="Secrets" hidden>
+      <div class="dda-card" id="dda-secrets-panel">
+        <div class="dda-card-head">
+          <div>
+            <h3>Secrets</h3>
+            <p class="dda-lede">Encrypted and write-only: values are never shown again, only their names and when they last changed. A running app keeps the old value until it is redeployed.</p>
+          </div>
+        </div>
+        <div id="dda-secrets-state"></div>
+        <div class="dda-table-wrap" id="dda-secrets-wrap" hidden>
+          <table class="dda-table">
+            <thead><tr><th scope="col">Name</th><th scope="col">Updated</th><th scope="col"><span class="dda-sr">Actions</span></th></tr></thead>
+            <tbody id="dda-secrets-body"></tbody>
+          </table>
+        </div>
+        <form id="dda-secrets-form" class="dda-secrets-form" autocomplete="off" novalidate>
+          <div class="dda-grid">
+            <div class="dda-field">
+              <label for="dda-secret-name">Name</label>
+              <input class="dda-input" type="text" id="dda-secret-name" maxlength="64" placeholder="API_KEY" autocomplete="off" autocapitalize="off" spellcheck="false">
+              <p class="dda-hint">Letters, digits and underscores. An existing name is replaced. <code>AGNES_</code> is reserved.</p>
+            </div>
+            <div class="dda-field">
+              <label for="dda-secret-value">Value</label>
+              <input class="dda-input" type="password" id="dda-secret-value" autocomplete="new-password" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore>
+              <p class="dda-hint">Up to 8 KiB. Cleared after saving.</p>
+            </div>
+          </div>
+          <div class="dda-form-actions">
+            {{ ds.button('Save secret', variant='primary', id='dda-secret-save', type='submit') }}
+          </div>
+        </form>
+        <p class="dda-result" id="dda-secrets-result" role="status" hidden></p>
+        <div class="dda-notice" id="dda-secrets-redeploy" hidden>
+          <span>Secret changes take effect after a redeploy.</span>
+          {{ ds.button('Redeploy now', variant='primary', id='dda-secrets-redeploy-btn') }}
+        </div>
+      </div>
+    </section>
+
+    <section class="dda-panel" id="dda-panel-deployments" data-panel="deployments" role="tabpanel" tabindex="0" aria-label="Deployments" hidden>
+      <div class="dda-card" id="dda-deployments-panel">
+        <div class="dda-card-head">
+          <div>
+            <h3>Deployments</h3>
+            <p class="dda-lede">Newest first.{% if app.is_draft %} A draft records no commit, so there is nothing to roll back to.{% else %} Roll back to redeploy the commit of an earlier production deployment.{% endif %}</p>
+          </div>
+          <button type="button" class="dda-refresh" id="dda-deployments-refresh">Refresh</button>
+        </div>
+        <div id="dda-deployments-state"></div>
+        <div class="dda-table-wrap" id="dda-deployments-wrap" hidden>
+          <table class="dda-table">
+            <thead><tr><th scope="col">State</th><th scope="col">Commit</th><th scope="col">Trigger</th><th scope="col">By</th><th scope="col">Started</th><th scope="col">Finished</th><th scope="col"><span class="dda-sr">Actions</span></th></tr></thead>
+            <tbody id="dda-deployments-body"></tbody>
+          </table>
+        </div>
+        <div id="dda-deployment-detail" hidden></div>
+        <p class="dda-result" id="dda-deployments-result" role="status" hidden></p>
+      </div>
+    </section>
+
+    {% if not app.is_draft %}
+    <section class="dda-panel" id="dda-panel-data" data-panel="data" role="tabpanel" tabindex="0" aria-label="Data" hidden>
+      <div class="dda-card" id="dda-tables-panel">
+        <div class="dda-card-head">
+          <div>
+            <h3>App-owned tables</h3>
+            <p class="dda-lede">Tables this app declares and appends to. Read-only here: declaring and appending is done by the app or the CLI. Each table is queryable by its catalog name.</p>
+          </div>
+          <button type="button" class="dda-refresh" id="dda-tables-refresh">Refresh</button>
+        </div>
+        <div id="dda-tables-state"></div>
+        <div class="dda-tables" id="dda-tables-list"></div>
+      </div>
+    </section>
+
+    <section class="dda-panel" id="dda-panel-files" data-panel="files" role="tabpanel" tabindex="0" aria-label="Files" hidden>
+      <div class="dda-card" id="dda-files-panel">
+        <div class="dda-card-head">
+          <div>
+            <h3>Files</h3>
+            <p class="dda-lede">Images and documents the app serves at <code>{{ app.url }}_files/&lt;path&gt;</code>.</p>
+          </div>
+          <button type="button" class="dda-refresh" id="dda-files-refresh">Refresh</button>
+        </div>
+        <div id="dda-files-state"></div>
+        <div id="dda-files-body" hidden>
+          <div class="dda-drop" id="dda-files-drop">
+            <div>Drop a file here, or choose one.</div>
+            <label class="dda-sr" for="dda-file-input">File to upload</label>
+            <input type="file" id="dda-file-input" multiple>
+            <p class="dda-quota" id="dda-files-quota"></p>
+          </div>
+          <div class="dda-field dda-field--prefix">
+            <label for="dda-file-prefix">Folder for new uploads (optional)</label>
+            <input class="dda-input" type="text" id="dda-file-prefix" placeholder="images" autocomplete="off" autocapitalize="off" spellcheck="false">
+          </div>
+          <div class="dda-table-wrap" id="dda-files-wrap" hidden>
+            <table class="dda-table">
+              <thead><tr><th scope="col"><span class="dda-sr">Preview</span></th><th scope="col">Path</th><th scope="col">Type</th><th scope="col" class="num">Size</th><th scope="col">Uploaded</th><th scope="col"><span class="dda-sr">Actions</span></th></tr></thead>
+              <tbody id="dda-files-list"></tbody>
+            </table>
+          </div>
+        </div>
+        <p class="dda-result" id="dda-files-result" role="status" hidden></p>
+      </div>
+    </section>
+    {% endif %}
+
+    <section class="dda-panel" id="dda-panel-logs" data-panel="logs" role="tabpanel" tabindex="0" aria-label="Logs" hidden>
+      <div class="dda-card">
+        <div class="dda-card-head">
+          <div>
+            <h3>Logs</h3>
+            <p class="dda-lede">The last 200 lines of the app's container output.</p>
+          </div>
+          <button type="button" class="dda-refresh" id="dda-logs-refresh">Refresh</button>
+        </div>
+        <pre class="dda-logs" id="dda-logs">Loading…</pre>
+      </div>
+    </section>
   </div>
   {% endif %}
 
   {% if can_manage and app.kind == 'linked' %}
-  <div class="dda-section">
-    <h3>Description override</h3>
-    <p class="dda-grant-note">The ingest sync refreshes this app's description; a value here pins your own and won't be clobbered.</p>
-    <form id="dda-desc-form" class="dda-desc-form">
-      <input type="text" id="dda-desc-input" value="{{ app.description_override or '' }}" placeholder="Custom description…" />
-      {{ ds.button('Save', variant='primary', id='dda-desc-save', type='submit') }}
-    </form>
-  </div>
+  {{ description_card() }}
   {% endif %}
 
-  {# Replaces the old unconditional "grant them data_app:<slug> in
-     /admin/access" hint: the chip is the actual control now (for a manager)
-     or a plain read-out (for a granted viewer) — the /admin/access route
-     still works, but it is no longer the only door. #}
   <p class="dda-grant-note">
     {{ detail.visibility_chip(visibility, id='dda-vis-bottom',
            share=({'type': 'data_app', 'id': app.slug, 'title': app.name} if can_share else None)) }}
   </p>
 </div>
-{# Closes the `.detail` wrapper `detail.hero()` opens — the macro only closes
-   `.detail-hero` itself, so every migrated detail template emits this (see
-   memory_domain_detail.html, library_detail.html). Without it the browser
-   implicitly closed it at the end of the block, leaving the trailing scripts
-   and anything base_ds renders inside `content` scoped under `.detail`'s
-   `--kind` / `detail--panels` rules. #}
 </div>
 
-{% if can_manage and app.kind == 'hosted' and not app.is_draft %}
-<script>
-(function () {
-  const slug = {{ app.slug | tojson }};
-  const form = document.getElementById("dda-identity-form");
-  const select = document.getElementById("dda-identity");
-  const resultEl = document.getElementById("dda-identity-result");
-  const noteEl = document.getElementById("dda-identity-note");
-  const NOTES = { owner: {{ identity_note_owner | tojson }}, viewer: {{ identity_note_viewer | tojson }} };
-  const btn = document.getElementById("dda-identity-save");
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    resultEl.hidden = true;
-    resultEl.classList.remove("is-error");
-    btn.disabled = true;
-    try {
-      async function patchIdentity(confirmBroadShare) {
-        const payload = { data_identity: select.value };
-        if (confirmBroadShare) payload.confirm_broad_share = true;
-        const r = await fetch(`/api/data-apps/${encodeURIComponent(slug)}`, {
-          method: "PATCH",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        const body = await r.json().catch(() => ({}));
-        return { r, body };
-      }
-
-      let { r, body } = await patchIdentity(false);
-      // Same structured 409 the sharing dialog answers
-      // (`_guard_data_app_broad_share` / the patch_data_app re-check,
-      // `app/api/sharing.py` / `app/api/data_apps.py`) — offer the same
-      // confirm-and-retry here rather than surfacing a raw "HTTP 409".
-      if (r.status === 409 && body.detail && body.detail.error &&
-          ["broad_share_needs_confirmation", "recipient_missing_package_grant"].indexOf(body.detail.error) !== -1) {
-        const proceed = await confirmModal({
-          title: "This change needs confirmation",
-          message: body.detail.hint || "Resend with confirmation to proceed anyway.",
-          confirmText: "Proceed anyway",
-          cancelText: "Cancel",
-          danger: true,
-        });
-        if (!proceed) return;
-        ({ r, body } = await patchIdentity(true));
-      }
-      if (r.status === 501) {
-        await alertModal(
-          body.error === "requires_postgres_backend"
-            ? "Requires the Postgres app-state backend"
-            : "Failed: " + r.status
-        );
-        return;
-      }
-      if (!r.ok) {
-        await alertModal("Failed: " + (window.apiDetailText ? window.apiDetailText(body.detail, String(r.status)) : (body.detail || r.status)));
-        return;
-      }
-      const redeploy = body.redeploy || {};
-      let msg;
-      if (!redeploy.triggered) {
-        msg = "Saved. No redeploy was needed.";
-      } else if (redeploy.ok) {
-        msg = "Saved — redeploy triggered.";
-      } else {
-        msg = "Saved, but the redeploy failed" + (redeploy.detail ? ": " + redeploy.detail : ".");
-        resultEl.classList.add("is-error");
-      }
-      resultEl.textContent = msg;
-      resultEl.hidden = false;
-      // The explanation must describe the mode the server now HOLDS, not the
-      // one the page was rendered with — a failed save above returned
-      // early, so the previous text survives there.
-      if (noteEl && NOTES[body.data_identity]) {
-        noteEl.textContent = NOTES[body.data_identity];
-      }
-    } catch (e) {
-      await alertModal("Network error: " + e.message);
-    } finally {
-      btn.disabled = false;
-    }
-  });
-})();
-</script>
-{% endif %}
-<script>
-(function () {
-  const btn = document.getElementById("dda-handoff-btn");
-  if (!btn) return;
-  const slug = {{ app.slug | tojson }};
-  const packageIds = {{ (app.data_package_ids or []) | tojson }};
-  btn.addEventListener("click", async () => {
-    let prompt = `Show me the data behind the "${slug}" data app and let's discuss it — ` +
-      "run \`agnes app show " + slug + "\` first";
-    if (packageIds.length) {
-      prompt += ", then pull its declared data package(s) locally (\`agnes stack add data_package <id>\`" +
-        " for each, then \`agnes pull\`)";
-    }
-    prompt += ".";
-    try {
-      await navigator.clipboard.writeText(prompt);
-      const orig = btn.textContent;
-      btn.textContent = "Copied — paste into Claude Code";
-      setTimeout(() => { btn.textContent = orig; }, 2000);
-    } catch (e) {
-      await alertModal("Could not copy to clipboard: " + e.message);
-    }
-  });
-})();
-</script>
-{% if can_manage and app.kind == 'linked' %}
-<script>
-(function () {
-  const slug = {{ app.slug | tojson }};
-  const form = document.getElementById("dda-desc-form");
-  const input = document.getElementById("dda-desc-input");
-  const descEl = document.getElementById("dda-description");
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    try {
-      const r = await fetch(`/api/data-apps/${encodeURIComponent(slug)}`, {
-        method: "PATCH",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ description: input.value }),
-      });
-      if (!r.ok) {
-        const err = await r.json().catch(() => ({}));
-        await alertModal("Failed: " + (err.detail || r.status));
-        return;
-      }
-      const body = await r.json();
-      descEl.textContent = body.effective_description || "—";
-    } catch (e) {
-      await alertModal("Network error: " + e.message);
-    }
-  });
-})();
-</script>
-{% endif %}
-{% if can_manage and app.kind == 'hosted' %}
-<script>
-(function () {
-  const slug = {{ app.slug | tojson }};
-  const logsEl = document.getElementById("dda-logs");
-  const deployBtn = document.getElementById("dda-deploy-btn");
-  const stopBtn = document.getElementById("dda-stop-btn");
-
-  async function loadLogs() {
-    try {
-      const r = await fetch(`/api/data-apps/${encodeURIComponent(slug)}/logs?tail=200`, { credentials: "include" });
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      const body = await r.json();
-      logsEl.textContent = body.logs || "(no logs yet)";
-    } catch (e) {
-      logsEl.textContent = "Failed to load logs: " + e.message;
-    }
-  }
-
-  async function runAction(btn, path) {
-    btn.disabled = true;
-    const prev = btn.textContent;
-    btn.textContent = "Working…";
-    try {
-      const r = await fetch(`/api/data-apps/${encodeURIComponent(slug)}/${path}`, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
-      });
-      if (!r.ok) {
-        const err = await r.json().catch(() => ({}));
-        await alertModal("Failed: " + (err.detail || r.status));
-        btn.disabled = false;
-        btn.textContent = prev;
-        return;
-      }
-      location.reload();
-    } catch (e) {
-      await alertModal("Network error: " + e.message);
-      btn.disabled = false;
-      btn.textContent = prev;
-    }
-  }
-
-  deployBtn.addEventListener("click", () => runAction(deployBtn, "deploy"));
-  stopBtn.addEventListener("click", () => runAction(stopBtn, "stop"));
-
-  loadLogs();
-})();
-</script>
-{% endif %}
+<script type="application/json" id="dda-config">{{ {
+  'slug': app.slug,
+  'kind': app.kind,
+  'isDraft': app.is_draft or False,
+  'isAdmin': is_admin,
+  'canManage': can_manage,
+  'state': app.state,
+  'deployedSha': app.deployed_sha or '',
+  'repoMode': app.repo_mode,
+  'identityNotes': {'owner': identity_note_owner, 'viewer': identity_note_viewer},
+  'envVars': env_vars,
+  'idleMin': idle_timeout_min,
+  'idleMax': idle_timeout_max,
+  'deletePath': delete_path,
+  'listPath': '/apps',
+  'fileLimits': file_limits,
+  'appUrl': app.url,
+  'packageIds': app.data_package_ids or [],
+} | tojson }}</script>
+{% include "_data_app_detail_scripts.html" %}
 {% endblock %}

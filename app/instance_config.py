@@ -2606,6 +2606,22 @@ def get_data_apps_config() -> dict:
     return cfg
 
 
+def data_apps_files_object_store_config() -> dict | None:
+    def _text(name: str) -> str:
+        raw = get_value("data_apps", "object_store", name, default=None)
+        return raw.strip() if isinstance(raw, str) else ""
+
+    bucket = _text("bucket")
+    if not bucket:
+        return None
+    return {
+        "bucket": bucket,
+        "prefix": _text("prefix"),
+        "endpoint_url": _text("endpoint_url") or None,
+        "region": _text("region") or None,
+    }
+
+
 def session_cookie_domain() -> str | None:
     """``Domain`` attribute for the session cookie (``access_token``), or
     ``None`` for no ``Domain`` attribute at all — i.e. exactly today's

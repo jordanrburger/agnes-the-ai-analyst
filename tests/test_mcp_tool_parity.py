@@ -329,6 +329,18 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_table_declare",
         "data_app_table_append",
         "data_app_table_delete",
+        "data_app_files_list",
+        "data_app_file_put",
+        "data_app_file_delete",
+        "data_app_set_settings",
+        "data_app_secrets_list",
+        "data_app_secret_unset",
+        "data_app_readiness",
+        "data_app_stop",
+        "data_app_delete",
+        "data_app_deployments_list",
+        "data_app_deployment_get",
+        "data_app_deployment_rollback",
         "agnes_data_app_preview",
         "agnes_data_app_refresh",
         "agnes_data_app_close",
@@ -523,6 +535,7 @@ _TITLE_VERBS = {
     "report",
     # An agent run's generated output files (TEAG-234) — `agent_job_file_download`.
     "download",
+    "stop",
 }
 
 

@@ -6730,9 +6730,23 @@ async def data_app_detail_page(
     can_share = can_manage
 
     owner = users_repo().get_by_id(row["owner_user_id"])
-    serialized = _serialize(row)
+    from app.api.data_apps import _IDLE_TIMEOUT_MAX, _IDLE_TIMEOUT_MIN, _effective_config
+    from src.data_apps import runtime_settings
+    from src.data_apps.files import FileLimits
+
+    serialized = _serialize(row, include_env=can_manage)
     serialized["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
     serialized["badge_class"] = _state_badge_class(row["state"])
+    env_vars = runtime_settings.stored_env(row.get("env")) if can_manage else {}
+    serialized["env"] = None
+
+    delete_path = f"/api/data-apps/{slug}"
+    if row.get("is_draft") and row.get("parent_app_id"):
+        parent = data_apps_repo().get(row["parent_app_id"])
+        if parent:
+            delete_path = f"/api/data-apps/{parent['slug']}/drafts/{slug}"
+
+    file_limits = FileLimits.from_config(_effective_config())
 
     return templates.TemplateResponse(
         request,
@@ -6740,6 +6754,16 @@ async def data_app_detail_page(
         {
             **_chrome_ctx(request, user),
             "app": serialized,
+            "env_vars": env_vars,
+            "delete_path": delete_path,
+            "idle_timeout_min": _IDLE_TIMEOUT_MIN,
+            "idle_timeout_max": _IDLE_TIMEOUT_MAX,
+            "file_limits": {
+                "max_file_bytes": file_limits.max_file_bytes,
+                "max_files_per_app": file_limits.max_files_per_app,
+                "max_total_bytes_per_app": file_limits.max_total_bytes_per_app,
+            },
+            "sleep_modes": list(runtime_settings.SLEEP_MODES),
             "is_owner": is_owner,
             "is_admin": is_admin,
             "can_manage": can_manage,

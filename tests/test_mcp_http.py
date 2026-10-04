@@ -713,6 +713,18 @@ class TestToolRegistration:
             "data_app_table_declare",
             "data_app_table_append",
             "data_app_table_delete",
+            "data_app_files_list",
+            "data_app_file_put",
+            "data_app_file_delete",
+            "data_app_set_settings",
+            "data_app_secrets_list",
+            "data_app_secret_unset",
+            "data_app_readiness",
+            "data_app_stop",
+            "data_app_delete",
+            "data_app_deployments_list",
+            "data_app_deployment_get",
+            "data_app_deployment_rollback",
             # Wave 3C in-chat preview loop (Task 4/5) — chat-surface-only
             # render directives for the split-pane preview iframe (spec
             # §7/§9): no REST/CLI analogue. `agnes_data_app_preview`'s

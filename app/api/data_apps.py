@@ -86,6 +86,7 @@ from app.resource_types import ResourceType
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
+from src.data_apps import runtime_settings, secret_blob
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
 from src.data_apps.description import effective_description
 from src.data_apps.external_url import is_safe_external_url
@@ -215,6 +216,9 @@ _CONFIG_DEFAULTS = {
     "tables_max_parts_per_table": 4096,
     "tables_compact_after_hours": 6,
     "tables_compact_max_bytes": 4294967296,
+    "files_max_file_bytes": 10485760,
+    "files_max_files_per_app": 1000,
+    "files_max_total_bytes_per_app": 1073741824,
 }
 
 # `POST /api/data-apps` quota-check-then-create serialization. Short TTL —
@@ -478,6 +482,142 @@ def _audit(
         logger.warning("audit log failed for %s/%s", action, resource)
 
 
+def _purge_app_files(app_id: str) -> dict[str, int]:
+    from src.data_apps import files_service
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        return files_service.purge_all_for_app(app_id)
+    except RequiresPostgresBackend:
+        return {"deleted": 0, "failed": 0}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("_purge_app_files: lookup failed for app %s: %s", app_id, exc)
+        return {"deleted": 0, "failed": 0}
+
+
+def _deployment_mode(row: dict) -> str:
+    return "dev" if row.get("is_draft") else "prod"
+
+
+def _deployment_ref(row: dict) -> str:
+    if row.get("is_draft"):
+        return row.get("draft_branch") or ""
+    return row.get("repo_branch") or "main"
+
+
+def _begin_deployment(
+    row: dict,
+    *,
+    sha: str,
+    trigger: str,
+    triggered_by: str,
+    rollback_of: str | None = None,
+) -> str | None:
+    from src.data_apps import deployments
+    from src.repositories import RequiresPostgresBackend, data_app_deployments_repo
+
+    try:
+        record = data_app_deployments_repo().begin(
+            app_id=row["id"],
+            sha=sha,
+            mode=_deployment_mode(row),
+            ref=_deployment_ref(row),
+            trigger=trigger,
+            triggered_by=triggered_by,
+            rollback_of=rollback_of,
+            keep=deployments.keep_limit(),
+        )
+    except RequiresPostgresBackend:
+        return None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not record deployment start for data app %s: %s", row.get("slug"), exc)
+        return None
+    return record["id"]
+
+
+def _capture_log_tail(slug: str) -> str:
+    from src.data_apps import deployments
+
+    try:
+        return deployments.cap_log_tail(_runner().logs(slug, deployments.LOG_TAIL_LINES))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _finish_deployment(
+    deployment_id: str | None,
+    row: dict,
+    *,
+    state: str,
+    sha: str | None = None,
+    error: str = "",
+    deploy_check: dict | None = None,
+) -> None:
+    if deployment_id is None:
+        return
+    from src.data_apps import deployments
+    from src.repositories import data_app_deployments_repo
+
+    try:
+        data_app_deployments_repo().finish(
+            deployment_id,
+            state=state,
+            sha=sha,
+            error=deployments.cap_error(error),
+            deploy_check=deployments.summarize_deploy_check(deploy_check),
+            log_tail=_capture_log_tail(row["slug"]),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not record deployment result for data app %s: %s", row.get("slug"), exc)
+
+
+@contextlib.contextmanager
+def recorded_deployment(row: dict, *, sha: str, trigger: str, triggered_by: str):
+    from src.data_apps import deployments
+
+    deployment_id = _begin_deployment(row, sha=sha, trigger=trigger, triggered_by=triggered_by)
+    try:
+        yield
+    except BaseException as exc:
+        _finish_deployment(deployment_id, row, state="failed", error=deployments.failure_text(exc))
+        raise
+    _finish_deployment(deployment_id, row, state="succeeded")
+
+
+def _purge_app_deployments(app_id: str) -> None:
+    from src.repositories import RequiresPostgresBackend, data_app_deployments_repo
+
+    try:
+        data_app_deployments_repo().delete_for_app(app_id)
+    except RequiresPostgresBackend:
+        return
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("_purge_app_deployments: delete failed for app %s: %s", app_id, exc)
+
+
+def _last_deployment_summary(app_id: str, *, viewer: bool) -> dict | None:
+    from src.repositories import RequiresPostgresBackend, data_app_deployments_repo
+
+    try:
+        latest = data_app_deployments_repo().latest(app_id)
+    except RequiresPostgresBackend:
+        return None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("_last_deployment_summary failed for app %s: %s", app_id, exc)
+        return None
+    if latest is None:
+        return None
+    finished = latest["finished_at"]
+    summary = {
+        "sha": latest["sha"],
+        "state": latest["state"],
+        "finished_at": finished.isoformat() if finished is not None else None,
+    }
+    if not viewer:
+        summary = {"id": latest["id"], **summary}
+    return summary
+
+
 def _tables_left_in_catalog(app_id: str) -> list[str]:
     """View names of any `data_app_tables` rows still declared for `app_id`
     at delete time — informational only for the `data_app.delete` audit row
@@ -600,9 +740,11 @@ def _app_url(slug: str, cfg: dict) -> str:
 REACHABLE_STATES: frozenset[str] = frozenset({"running", "sleeping", "deploying"})
 
 
-def _serialize(row: dict, cfg: dict | None = None) -> dict:
+def _serialize(row: dict, cfg: dict | None = None, *, include_env: bool = False) -> dict:
     cfg = cfg if cfg is not None else _effective_config()
     out = {k: v for k, v in row.items() if k not in ("secrets_enc", "service_token_id")}
+    if not include_env:
+        out["env"] = None
     kind = "linked" if row.get("repo_mode") == "linked" else "hosted"
     out["kind"] = kind
     # A linked app opens at its external URL (Agnes doesn't proxy it); a hosted
@@ -697,12 +839,58 @@ def _clamp_idle_timeout(value: int | None) -> int | None:
     return value
 
 
+_RUNTIME_SETTING_FIELDS = ("idle_timeout_s", "sleep_mode", "mem_limit", "cpus", "env", "unset_env")
+
+
+def _runtime_settings_requested(payload: PatchDataAppRequest) -> bool:
+    return any(getattr(payload, field) is not None for field in _RUNTIME_SETTING_FIELDS)
+
+
+def _plan_runtime_settings(row: dict, payload: PatchDataAppRequest, user: dict) -> tuple[dict, dict, list[str]]:
+    _reject_linked(row)
+    updates: dict[str, Any] = {}
+    changes: dict[str, Any] = {}
+    if payload.idle_timeout_s is not None:
+        value = _clamp_idle_timeout(payload.idle_timeout_s)
+        if value != row.get("idle_timeout_s"):
+            updates["idle_timeout_s"] = value
+            changes["idle_timeout_s"] = {"from": row.get("idle_timeout_s"), "to": value}
+    if payload.sleep_mode is not None and payload.sleep_mode != row.get("sleep_mode"):
+        updates["sleep_mode"] = payload.sleep_mode
+        changes["sleep_mode"] = {"from": row.get("sleep_mode"), "to": payload.sleep_mode}
+    if (payload.mem_limit is not None or payload.cpus is not None) and not is_user_admin(user["id"]):
+        raise HTTPException(status_code=403, detail="admin_required_for_resource_limits")
+    try:
+        if payload.mem_limit is not None:
+            value = runtime_settings.normalise_mem_limit(payload.mem_limit)
+            if value != (row.get("mem_limit") or ""):
+                updates["mem_limit"] = value
+                changes["mem_limit"] = {"from": row.get("mem_limit") or "", "to": value}
+        if payload.cpus is not None:
+            value = runtime_settings.normalise_cpus(payload.cpus)
+            if value != (row.get("cpu_limit") or ""):
+                updates["cpu_limit"] = value
+                changes["cpus"] = {"from": row.get("cpu_limit") or "", "to": value}
+        if payload.env is not None or payload.unset_env is not None:
+            to_set = payload.env or {}
+            to_unset = payload.unset_env or []
+            before = runtime_settings.stored_env(row.get("env"))
+            merged = runtime_settings.merge_env(row.get("env"), to_set, to_unset)
+            if merged != before:
+                updates["env"] = json.dumps(merged)
+                changes["env"] = runtime_settings.env_audit_summary(before, to_set, to_unset)
+    except runtime_settings.SettingsError as exc:
+        raise HTTPException(status_code=422, detail=exc.code) from exc
+    redeploy_fields = [name for name in changes if name in runtime_settings.REDEPLOY_FIELDS]
+    return updates, changes, redeploy_fields
+
+
 def _decrypt_secrets(row: dict) -> dict:
     enc = row.get("secrets_enc")
     if not enc:
         return {}
     try:
-        return json.loads(decrypt_secret(enc.encode("ascii")))
+        return secret_blob.load(decrypt_secret(enc.encode("ascii")))[0]
     except Exception:
         logger.warning("failed to decrypt secrets for data app %s; deploying with none", row["slug"])
         return {}
@@ -1477,6 +1665,12 @@ class PatchDataAppRequest(BaseModel):
     # blocks at share-time, reachable here too by setting either field on an
     # already-shared app (issue #2554).
     confirm_broad_share: bool = False
+    idle_timeout_s: int | None = None
+    sleep_mode: Literal["recreate", "pause"] | None = None
+    mem_limit: str | None = None
+    cpus: float | None = None
+    env: dict[str, str] | None = None
+    unset_env: list[str] | None = None
 
     @field_validator("data_package_ids")
     @classmethod
@@ -1559,6 +1753,13 @@ class DataAppDraftOut(BaseModel):
     url: str
 
 
+class DataAppLastDeploymentOut(BaseModel):
+    id: str | None = None
+    sha: str
+    state: str
+    finished_at: str | None = None
+
+
 class DataAppDetailOut(DataAppOut):
     """Body of `GET /api/data-apps/{slug}` — adds the owner/Admin-only
     inlined drafts list and the resource's sharing visibility (the Jinja
@@ -1566,6 +1767,7 @@ class DataAppDetailOut(DataAppOut):
 
     drafts: list[DataAppDraftOut] | None = None
     visibility: Literal["private", "shared", "workspace"]
+    last_deployment: DataAppLastDeploymentOut | None = None
 
 
 class DataAppPatchOut(DataAppSerialized):
@@ -1574,6 +1776,8 @@ class DataAppPatchOut(DataAppSerialized):
     optional `redeploy` sub-object a `data_identity` flip can trigger."""
 
     redeploy: dict[str, Any] | None = None
+    redeploy_required: bool | None = None
+    redeploy_required_fields: list[str] | None = None
 
 
 class DataAppDeployOut(BaseModel):
@@ -1749,12 +1953,31 @@ async def patch_data_app(
     rather than silently accepting a value the next deploy would overwrite.
     Postgres-backed instances only: the column is PG-only (A3), so on
     DuckDB the repo raises ``RequiresPostgresBackend`` → 501.
+
+    **Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s`` and
+    ``sleep_mode`` (``recreate``|``pause``) take effect live; ``env`` (merge
+    ``env``, drop ``unset_env``), ``mem_limit`` and ``cpus`` are baked into the
+    container, so the response carries ``redeploy_required`` and
+    ``redeploy_required_fields`` and a redeploy applies them. ``mem_limit`` and
+    ``cpus`` are Admin-only. ``env`` is NOT for secrets: it is stored in
+    clear and readable by the owner and Admins in ``GET /{slug}``; use
+    ``PUT /{slug}/secrets/{name}`` for credentials.
     """
     _feature_gate()
     row = _get_row_or_404(slug)
     _require_owner_or_admin(user, row)
-    if payload.description is None and payload.data_identity is None and payload.data_package_ids is None:
+    if (
+        payload.description is None
+        and payload.data_identity is None
+        and payload.data_package_ids is None
+        and not _runtime_settings_requested(payload)
+    ):
         raise HTTPException(status_code=400, detail="nothing_to_update")
+    runtime_updates: dict[str, Any] = {}
+    runtime_changes: dict[str, Any] = {}
+    redeploy_fields: list[str] = []
+    if _runtime_settings_requested(payload):
+        runtime_updates, runtime_changes, redeploy_fields = _plan_runtime_settings(row, payload, user)
 
     from src.repositories import RequiresPostgresBackend, use_pg
 
@@ -1919,6 +2142,15 @@ async def patch_data_app(
             repo.set_description_override(slug, payload.description)
             _audit(conn, user["id"], "data_app.set_description", f"data_app:{slug}", {})
 
+        if runtime_updates:
+            repo.update(row["id"], **runtime_updates)
+            log_safe(
+                user_id=user["id"],
+                action="data_app.settings_update",
+                resource=f"data_app:{slug}",
+                params={"changes": runtime_changes, "redeploy_fields": redeploy_fields},
+            )
+
         if payload.data_package_ids is not None:
             repo.set_data_package_ids(slug, payload.data_package_ids)
             _audit(
@@ -1932,9 +2164,13 @@ async def patch_data_app(
         if op_lease_holder is not None:
             release_op_lease(slug, op_lease_holder)
 
-    out = _serialize(_get_row_or_404(slug))
+    fresh = _get_row_or_404(slug)
+    out = _serialize(fresh, include_env=True)
     if redeploy is not None:
         out["redeploy"] = redeploy
+    if _runtime_settings_requested(payload):
+        out["redeploy_required"] = bool(redeploy_fields) and fresh.get("state") in REACHABLE_STATES
+        out["redeploy_required_fields"] = redeploy_fields
     return out
 
 
@@ -2111,10 +2347,13 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     row = _get_row_or_404(slug)
     if not _can_view(user, row):
         raise HTTPException(status_code=403, detail="forbidden")
-    out = _serialize(row)
+    out = _serialize(row, include_env=user["id"] == row["owner_user_id"] or is_user_admin(user["id"]))
     owner = users_repo().get_by_id(row["owner_user_id"])
     out["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
     out["visibility"] = visibility_for(ResourceType.DATA_APP.value, slug)
+    out["last_deployment"] = _last_deployment_summary(
+        row["id"], viewer=not (user["id"] == row["owner_user_id"] or is_user_admin(user["id"]))
+    )
     # Drafts are hidden from the list endpoint (`include_drafts=False`);
     # this is where they surface instead — inlined on their PROD parent's
     # detail response. Empty for a draft's own detail (drafts don't have
@@ -2155,7 +2394,75 @@ async def deploy_data_app(
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
 
+    return await run_recorded_deploy(slug, payload, user, conn, row, trigger="manual")
+
+
+async def run_recorded_deploy(
+    slug: str,
+    payload: DeployRequest,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    row: dict,
+    *,
+    trigger: str,
+    rollback_of: str | None = None,
+    audit_action: str = "data_app.deploy",
+) -> dict:
+    from src.data_apps import deployments
+
     holder = require_op_lease(slug)
+    deployment_id = await run_in_threadpool(
+        _begin_deployment,
+        row,
+        sha=payload.sha or "",
+        trigger=trigger,
+        triggered_by=user.get("email") or user["id"],
+        rollback_of=rollback_of,
+    )
+    try:
+        result = await _deploy_locked(
+            slug,
+            payload,
+            user,
+            conn,
+            row,
+            holder,
+            audit_action,
+            {"rollback_of": rollback_of} if rollback_of else {},
+        )
+    except BaseException as exc:
+        detail = getattr(exc, "detail", None)
+        failed_check = detail.get("deploy_check") if isinstance(detail, dict) else None
+        await run_in_threadpool(
+            _finish_deployment,
+            deployment_id,
+            row,
+            state="failed",
+            error=deployments.failure_text(exc),
+            deploy_check=failed_check,
+        )
+        raise
+    await run_in_threadpool(
+        _finish_deployment,
+        deployment_id,
+        row,
+        state="succeeded",
+        sha=result["deployed_sha"],
+        deploy_check=result.get("deploy_check"),
+    )
+    return result
+
+
+async def _deploy_locked(
+    slug: str,
+    payload: DeployRequest,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    row: dict,
+    holder: str,
+    audit_action: str,
+    audit_params: dict,
+) -> dict:
     try:
         repo = data_apps_repo()
         deploy_check_result: CheckReport | None = None
@@ -2290,7 +2597,7 @@ async def deploy_data_app(
 
         repo.record_deploy(row["id"], sha)
         repo.set_state(row["id"], "running")
-        _audit(conn, user["id"], "data_app.deploy", f"data_app:{slug}", {"sha": sha})
+        _audit(conn, user["id"], audit_action, f"data_app:{slug}", {"sha": sha, **audit_params})
 
         result: dict = {"state": "running", "deployed_sha": sha, "tables": tables_result}
         if deploy_check_result is not None:
@@ -2544,6 +2851,8 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
 
     repo.delete(draft["id"])
     _rmtree_config_dir(draft_slug)
+    await run_in_threadpool(_purge_app_files, draft["id"])
+    await run_in_threadpool(_purge_app_deployments, draft["id"])
 
     _audit(
         conn,
@@ -2699,12 +3008,17 @@ async def delete_data_app(
 
         _rmtree_config_dir(slug)
 
+        files_outcome = await run_in_threadpool(_purge_app_files, row["id"])
+        await run_in_threadpool(_purge_app_deployments, row["id"])
+
         _audit(
             conn,
             user["id"],
             "data_app.delete",
             f"data_app:{slug}",
             {
+                "files_deleted": files_outcome["deleted"],
+                "files_left_for_sweep": files_outcome["failed"],
                 "repo_dir_left_on_disk": True,
                 # Tables stay in the catalog on purpose (see the docstring
                 # above) — recorded here so it's visible who deleted the app

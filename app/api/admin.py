@@ -1261,6 +1261,59 @@ def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None
         )
 
 
+_DATA_APPS_OBJECT_STORE_KEYS: tuple[str, ...] = ("bucket", "prefix", "endpoint_url", "region")
+_DATA_APPS_FILE_LIMIT_KEYS: tuple[str, ...] = (
+    "files_max_file_bytes",
+    "files_max_files_per_app",
+    "files_max_total_bytes_per_app",
+    "deployments_keep",
+)
+
+
+def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("data_apps")
+    if patch is None:
+        return
+    if not isinstance(patch, dict):
+        raise HTTPException(status_code=422, detail="data_apps must be an object")
+    allowed_top = {"object_store", *_DATA_APPS_FILE_LIMIT_KEYS}
+    unknown = sorted(k for k in patch if k not in allowed_top)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
+                "data_apps.files_max_* and data_apps.deployments_keep are. The rest of data_apps is set in instance.yaml or by the deployment."
+            ),
+        )
+    for key in _DATA_APPS_FILE_LIMIT_KEYS:
+        if key in patch:
+            value = patch[key]
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a positive integer")
+    if "object_store" not in patch:
+        return
+    store = patch["object_store"]
+    if not isinstance(store, dict):
+        raise HTTPException(status_code=422, detail="data_apps.object_store must be an object")
+    extra = sorted(k for k in store if k not in _DATA_APPS_OBJECT_STORE_KEYS)
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"data_apps.object_store.{extra[0]} cannot be changed here; only "
+                f"{', '.join(_DATA_APPS_OBJECT_STORE_KEYS)} are. The access and secret keys are a vault "
+                "secret: PUT /api/admin/data-app-files-secrets/{name} (`agnes admin data-app-files-secret set`)."
+            ),
+        )
+    for key in _DATA_APPS_OBJECT_STORE_KEYS:
+        if key in store and store[key] is not None and not isinstance(store[key], str):
+            raise HTTPException(status_code=422, detail=f"data_apps.object_store.{key} must be a string")
+    endpoint = (store.get("endpoint_url") or "").strip()
+    if endpoint and not endpoint.lower().startswith(("http://", "https://")):
+        raise HTTPException(status_code=422, detail="data_apps.object_store.endpoint_url must be an http(s) URL")
+
+
 def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
     """Refuse what ``support_config`` would ignore or refuse at read time.
 
@@ -2000,6 +2053,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # Only `otlp.endpoint` (`_PARTIAL_SECTION_LEAVES`); `_validate_observability_section`
     # refuses the rest, `content_export` included.
     "observability",
+    "data_apps",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -2010,6 +2064,11 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
 #: validator refuses it on save. `tests/test_admin_configure_api.py` holds
 #: every entry to both conditions.
 _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
+    "data_apps": (
+        "only data_apps.object_store.* (the bucket hosted apps store their files in) and "
+        "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length); the data_apps and allow_same_origin switches "
+        "stay locked and _validate_data_apps_section refuses everything else"
+    ),
     "artifacts": (
         "only artifacts.code_review.model (the security check's model), "
         "artifacts.status_bars.* (the reader-host status bars), "
@@ -2028,6 +2087,16 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
 #: key it renders, and an export must be valid `apply` input, so either would
 #: otherwise carry a key the section's validator refuses.
 _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
+    "data_apps": (
+        ("object_store", "bucket"),
+        ("object_store", "prefix"),
+        ("object_store", "endpoint_url"),
+        ("object_store", "region"),
+        ("files_max_file_bytes",),
+        ("files_max_files_per_app",),
+        ("files_max_total_bytes_per_app",),
+        ("deployments_keep",),
+    ),
     "artifacts": (
         ("code_review", "model"),
         ("status_bars", "expiry_warning_days"),
@@ -2206,6 +2275,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
     "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail), expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days) and usage_telemetry.* (read per send in src/artifacts/usage_telemetry.py's _resolve_send_target()) and chat.enabled (read per call via app/instance_config.py's artifact_chat_enabled()), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
+    "data_apps": "live",
     "observability": "live",  # its one editable leaf, otlp.endpoint, is read per span and per export batch (src/observability/otel.py::configured_endpoint -> get_value), and the exporter rebuilds itself when it changed
     "jira": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
@@ -2696,6 +2766,52 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "detail_key or detail_key:column. Falls back to JIRA_ORG_DETAIL_FIELDS while this "
                 "is empty."
             ),
+        },
+    },
+    "data_apps": {
+        "object_store": {
+            "kind": "object",
+            "hint": (
+                "The S3-compatible bucket hosted data apps store their uploaded files in (images, PDFs, "
+                "text). Separate from the artifacts and distribution buckets - nothing falls back to them. "
+                "The access and secret keys are a vault secret: PUT /api/admin/data-app-files-secrets/{name} "
+                "(`agnes admin data-app-files-secret set`), never a field here. Read on every request, so a "
+                "save applies without a restart; with no bucket, app files are off."
+            ),
+            "fields": {
+                "bucket": {"kind": "string", "default": "", "hint": "Bucket name. Empty turns app files off."},
+                "prefix": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Optional key prefix inside the bucket; objects land under <prefix>/data-apps/<app>/files/.",
+                },
+                "endpoint_url": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "S3-compatible endpoint (MinIO, SeaweedFS, GCS interoperability). Empty = AWS S3.",
+                },
+                "region": {"kind": "string", "default": "", "hint": "Bucket region, if the endpoint needs one."},
+            },
+        },
+        "files_max_file_bytes": {
+            "kind": "int",
+            "default": 10485760,
+            "hint": "Largest single file an app may upload, in bytes.",
+        },
+        "files_max_files_per_app": {
+            "kind": "int",
+            "default": 1000,
+            "hint": "Most files one app may hold.",
+        },
+        "files_max_total_bytes_per_app": {
+            "kind": "int",
+            "default": 1073741824,
+            "hint": "Total bytes one app may hold across all its files.",
+        },
+        "deployments_keep": {
+            "kind": "int",
+            "default": 50,
+            "hint": "Deployments kept per app in its history (newest first); older ones are pruned on each new deploy.",
         },
     },
     "observability": {
@@ -5836,6 +5952,7 @@ async def update_server_config(
     _validate_jira_section(scrubbed_sections)
     _validate_artifacts_section(scrubbed_sections)
     _validate_observability_section(scrubbed_sections)
+    _validate_data_apps_section(scrubbed_sections)
     # A network call with a 30 s budget: off the event loop.
     from starlette.concurrency import run_in_threadpool
 

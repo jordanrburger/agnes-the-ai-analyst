@@ -1594,6 +1594,15 @@ data_apps:
   tables_max_parts_per_table: 4096     # hard cap even after inline compaction
   tables_compact_after_hours: 6        # nightly sweep: merge parts older than this
   tables_compact_max_bytes: 4294967296 # 4 GiB — nightly sweep candidate-set cap
+  object_store:
+    bucket: ""
+    prefix: ""
+    endpoint_url: ""
+    region: ""
+  files_max_file_bytes: 10485760
+  files_max_files_per_app: 1000
+  files_max_total_bytes_per_app: 1073741824
+  deployments_keep: 50
 
 
 # --- Collections search (hybrid lexical+vector chunk search) ---
