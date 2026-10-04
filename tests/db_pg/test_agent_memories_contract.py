@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -370,3 +370,27 @@ def test_pg_an_auto_replacement_retires_the_whole_chain_that_replaced_its_target
         replaces_id="old",
     )
     assert [m["id"] for m in repo.list_for_agent("a1", status="active")] == ["auto"]
+
+
+def test_pg_an_approval_that_waited_for_the_lock_is_stamped_after_the_wait(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    import threading
+    import time
+
+    import sqlalchemy as sa
+
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="new", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext('agent-memories:' || :agent_id))"), {"agent_id": "a1"}
+        )
+        worker = threading.Thread(target=repo.approve, args=("new",))
+        worker.start()
+        time.sleep(0.5)
+        released_at = datetime.now(UTC)
+    worker.join(timeout=10)
+    assert repo.get("new")["activated_at"] >= released_at
+    assert repo.get("old")["archived_at"] >= released_at

@@ -34,11 +34,11 @@ class AgentMemoriesPgRepository:
         reason: str | None = None,
         replaces_id: str | None = None,
     ) -> None:
-        now = datetime.now(UTC)
-        activated_at = now if status == "active" else None
         with self._engine.begin() as conn:
             if status == "active" and replaces_id:
                 _lock_agent_memories(conn, agent_id)
+            now = datetime.now(UTC)
+            activated_at = now if status == "active" else None
             conn.execute(
                 sa.text(
                     """
@@ -121,12 +121,12 @@ class AgentMemoriesPgRepository:
         return [dict(r) for r in rows]
 
     def approve(self, id: str) -> None:
-        now = datetime.now(UTC)
         with self._engine.begin() as conn:
             owner = conn.execute(sa.text("SELECT agent_id FROM agent_memories WHERE id = :id"), {"id": id}).scalar()
             if owner is None:
                 return
             _lock_agent_memories(conn, owner)
+            now = datetime.now(UTC)
             activated = (
                 conn.execute(
                     sa.text(
