@@ -139,6 +139,17 @@
             },
             "title": "Accesses",
             "type": "array"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
           }
         },
         "required": [
@@ -363,6 +374,13 @@
             "title": "Mcp Source Id",
             "type": "string"
           },
+          "mutating_tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Mutating Tools",
+            "type": "array"
+          },
           "purchase_id": {
             "anyOf": [
               {
@@ -423,6 +441,7 @@
           "purchase_id",
           "purchase_state",
           "tools",
+          "mutating_tools",
           "is_manager"
         ],
         "title": "AccessView",
@@ -102800,6 +102819,33 @@
             }
           },
           {
+            "description": "Most accesses returned, newest first",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Most accesses returned, newest first",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Accesses to skip; pass the previous page's next_offset",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Accesses to skip; pass the previous page's next_offset",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -102983,6 +103029,7 @@
             "name": "tool",
             "required": true,
             "schema": {
+              "maxLength": 64,
               "title": "Tool",
               "type": "string"
             }
@@ -103131,6 +103178,7 @@
             "name": "access_id",
             "required": true,
             "schema": {
+              "maxLength": 64,
               "title": "Access Id",
               "type": "string"
             }
@@ -103206,6 +103254,7 @@
             "name": "access_id",
             "required": true,
             "schema": {
+              "maxLength": 64,
               "title": "Access Id",
               "type": "string"
             }
@@ -103298,6 +103347,7 @@
             "name": "access_id",
             "required": true,
             "schema": {
+              "maxLength": 64,
               "title": "Access Id",
               "type": "string"
             }

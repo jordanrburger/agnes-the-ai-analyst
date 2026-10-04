@@ -27396,6 +27396,8 @@ export interface components {
         AccessList: {
             /** Accesses */
             accesses: components["schemas"]["AccessView"][];
+            /** Next Offset */
+            next_offset?: number | null;
         };
         /** AccessSharing */
         AccessSharing: {
@@ -27473,6 +27475,8 @@ export interface components {
             is_manager: boolean;
             /** Mcp Source Id */
             mcp_source_id: string;
+            /** Mutating Tools */
+            mutating_tools: string[];
             /** Purchase Id */
             purchase_id: string | null;
             /** Purchase State */
@@ -84481,6 +84485,10 @@ export interface operations {
             query?: {
                 /** @description Only this Access Adapter, e.g. apify */
                 adapter?: string | null;
+                /** @description Most accesses returned, newest first */
+                limit?: number;
+                /** @description Accesses to skip; pass the previous page's next_offset */
+                offset?: number;
             };
             header?: {
                 authorization?: string | null;

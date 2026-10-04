@@ -29,6 +29,7 @@ class AccessView(BaseModel):
     purchase_id: str | None
     purchase_state: str | None
     tools: list[str]
+    mutating_tools: list[str]
     is_manager: bool
 
 
@@ -44,6 +45,7 @@ class BuyAccessBody(BaseModel):
 
 class AccessList(BaseModel):
     accesses: list[AccessView]
+    next_offset: int | None = None
 
 
 class SharingBody(BaseModel):

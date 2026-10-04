@@ -439,7 +439,9 @@ def test_duckdb_backend_501(tmp_path, monkeypatch, pg_engine):
 
     client, admin_token = build_seeded_client("duckdb", tmp_path, monkeypatch, pg_engine)
     headers = {"Authorization": f"Bearer {admin_token}"}
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "wallet")
     for method, path, kw in (
+        ("POST", _API, {"json": _buy_body()}),
         ("GET", _API, {}),
         ("GET", f"{_API}/x", {}),
         ("PUT", f"{_API}/x/sharing", {"json": {"sharing": ["self"]}}),
@@ -466,3 +468,100 @@ def test_agents_picker_lists_usable_purchased_access(env):
 
     scope = {(row["item_type"], row["item_id"]) for row in agents_repo().get_scope("ag_b")}
     assert ("connection", shared["mcp_source_id"]) in scope
+
+
+def test_buy_renewal_of_unreachable_access_is_access_not_found(env):
+    theirs = _access()
+    shared = _access(groups=[env["g1"]])
+    headers = _agent_pat("ag_b", "ub")
+    unknown = env["client"].post(_API, headers=headers, json=_buy_body(renew_access_id="no-such-access"))
+    hidden = env["client"].post(_API, headers=headers, json=_buy_body(renew_access_id=theirs["id"]))
+    assert unknown.status_code == hidden.status_code == 402
+    assert unknown.json() == hidden.json() == {"error": "access_not_found"}
+    visible = env["client"].post(_API, headers=headers, json=_buy_body(renew_access_id=shared["id"]))
+    assert visible.status_code == 402 and visible.json()["error"] == "not_access_manager"
+
+
+def test_view_names_the_mutating_tools(env):
+    access = _access()
+    view = env["client"].get(f"{_API}/{access['id']}", headers=_person("ua")).json()
+    assert view["mutating_tools"] == ["apify_call_actor"]
+    assert set(view["mutating_tools"]) <= set(view["tools"])
+
+
+def _count_statements(fn) -> int:
+    from sqlalchemy import event
+    from sqlalchemy.engine import Engine
+
+    seen: list[str] = []
+
+    def listener(conn, cursor, statement, parameters, context, executemany):
+        seen.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", listener)
+    try:
+        fn()
+    finally:
+        event.remove(Engine, "before_cursor_execute", listener)
+    return len(seen)
+
+
+def test_list_is_bounded_newest_first_and_batched(env):
+    created = [_access(groups=[env["g1"]]) for _ in range(3)]
+    get = lambda: env["client"].get(_API, headers=_person("ub"), params={"limit": 50})
+    few = _count_statements(get)
+    created += [_access(groups=[env["g1"]]) for _ in range(9)]
+    created += [_access(agent="ag_b", funder="ud") for _ in range(3)]
+    many = _count_statements(get)
+    assert many == few
+    newest = [a["id"] for a in reversed(created) if a["funding_user_id"] == "ua"]
+    page = env["client"].get(_API, headers=_person("ub"), params={"limit": 5})
+    assert page.status_code == 200, page.text
+    assert [a["access_id"] for a in page.json()["accesses"]] == newest[:5]
+    assert page.json()["next_offset"] == 5
+    last = env["client"].get(_API, headers=_person("ub"), params={"limit": 5, "offset": 10}).json()
+    assert [a["access_id"] for a in last["accesses"]] == newest[10:]
+    assert last["next_offset"] is None
+    assert env["client"].get(_API, headers=_person("ub"), params={"limit": 201}).status_code == 422
+
+
+def test_path_params_are_bounded(env):
+    long = "x" * 65
+    assert env["client"].get(f"{_API}/{long}", headers=_person("ua")).status_code == 422
+    call = env["client"].post(f"{_API}/tools/{long}/call", headers=_person("ua"), json={"arguments": {}})
+    assert call.status_code == 422
+
+
+def test_share_checks_authority_before_syntax(env):
+    shared = _access(groups=[env["g1"]])
+    r = env["client"].put(f"{_API}/{shared['id']}/sharing", headers=_person("ub"), json={"sharing": ["nobody"]})
+    assert r.status_code == 403 and r.json()["error"] == "not_access_manager"
+
+
+def test_unexpected_buy_failure_is_audited(env, monkeypatch):
+    async def boom(*args, **kwargs):
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr("app.api.wallet_access.buy_access", boom)
+    r = env["client"].post(_API, headers=_agent_pat(), json=_buy_body())
+    assert r.status_code == 503 and r.json() == {"error": "purchase_failed"}
+    audit = _audit(env, "wallet.access.buy")
+    assert [row["params"]["refusal"] for row in audit] == ["purchase_failed"]
+    assert "secret detail" not in json.dumps(audit[0]["params"])
+
+
+@pytest.mark.parametrize(
+    "method,path",
+    [
+        ("GET", "/API/v1/wallet/access"),
+        ("PUT", "/api/v1/wallet/access/a%2Fb/sharing"),
+        ("GET", "/api/v1/wallet/access/.."),
+        ("GET", "/api/v1/wallet/access/%2E%2E"),
+    ],
+)
+def test_agent_pat_routing_never_reaches_another_route(env, method, path):
+    r = env["client"].request(method, path, headers=_agent_pat(), json={"sharing": ["self"]})
+    assert r.status_code in (401, 404, 405), r.text
+    if r.status_code == 404 and r.headers.get("content-type", "").startswith("application/json"):
+        body = r.json()
+        assert body.get("error") in (None, "access_not_found") or body.get("detail") == "Not Found"

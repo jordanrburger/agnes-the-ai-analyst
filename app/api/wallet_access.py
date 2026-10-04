@@ -4,9 +4,9 @@ import asyncio
 import logging
 import re
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi import APIRouter, Depends, Header, Path, Query, Response
 from fastapi.responses import JSONResponse
 
 from app.api import wallet_purchases
@@ -30,10 +30,10 @@ from app.auth.dependencies import get_current_user
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, wallet_access_repo
-from src.wallet.access import BuyAccessRequest, access_view, buy_access
+from src.wallet.access import BuyAccessRequest, access_view, access_views, buy_access
 from src.wallet.access_adapters import adapter_for
 from src.wallet.access_executor import AccessCallResult, execute
-from src.wallet.access_policy import is_manager, parse_sharing, set_sharing, within_reach
+from src.wallet.access_policy import is_manager, parse_sharing, reachable_accesses, set_sharing, within_reach
 from src.wallet.chain import ChainUnavailable
 from src.wallet.notices import WALLET_GRANT_ID
 from src.wallet.refusals import Refusal, WalletRefused
@@ -57,6 +57,7 @@ _CALL_STATUS = {
     "response_too_large": 502,
     "timeout": 504,
 }
+AccessIdPath = Annotated[str, Path(max_length=64)]
 _NOT_FOUND = {Refusal.access_not_found}
 _UNPROCESSABLE = {Refusal.invalid_sharing, Refusal.access_adapter_unknown}
 
@@ -88,8 +89,9 @@ def _quote(quote: PurchaseQuote) -> PurchaseQuoteView:
     )
 
 
-def _audit(caller: WalletCaller, action: str, resource: str, params: dict[str, Any]) -> None:
-    log_safe(
+async def _audit(caller: WalletCaller, action: str, resource: str, params: dict[str, Any]) -> None:
+    await asyncio.to_thread(
+        log_safe,
         user_id=caller.user_id,
         action=action,
         resource=resource,
@@ -114,14 +116,14 @@ def _reachable(access_id: str, caller: WalletCaller) -> tuple[dict | None, bool]
     return None, False
 
 
-def _visible(caller: WalletCaller, adapter: str | None) -> list[AccessView]:
+def _visible(caller: WalletCaller, adapter: str | None, limit: int, offset: int) -> AccessList:
     key = adapter_for(adapter).key if adapter else None
-    views: list[AccessView] = []
-    for access in wallet_access_repo().list_accesses(adapter=key):
-        if is_manager(access, caller) or within_reach(access, caller):
-            views.append(access_view(access["id"], caller))
-    views.sort(key=lambda view: (not view.is_manager, view.status != "active"))
-    return views
+    rows = wallet_access_repo().list_accesses(adapter=key)
+    rows.sort(key=lambda access: (access["created_at"], access["id"]), reverse=True)
+    kept = [access for access, _managed in reachable_accesses(rows, caller)]
+    page = kept[offset : offset + limit]
+    next_offset = offset + limit if len(kept) > offset + limit else None
+    return AccessList(accesses=access_views(page, caller), next_offset=next_offset)
 
 
 _BUY_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -152,6 +154,7 @@ async def create_access(
     `200` for a replay of the same `idempotency_key`; `quote_only` returns the Merchant's terms without
     paying. A refusal is a `402` whose `error` names the reason. Only an agent can buy; gated by the
     `wallet` switch. Reached by `wallet_buy_access` and `agnes wallet access buy`."""
+    wallet_access_repo()
     if not caller.agent_id or not caller.funding_user_id:
         raise wallet_purchases._refuse("wallet_requires_agent")
     request = BuyAccessRequest(
@@ -168,27 +171,29 @@ async def create_access(
     try:
         outcome = await buy_access(caller, request, service=wallet_purchases.wallet_service())
     except WalletRefused as exc:
-        _audit(caller, "wallet.access.buy", resource, {**base, "refusal": exc.code.value})
+        await _audit(caller, "wallet.access.buy", resource, {**base, "refusal": exc.code.value})
         return _error(402, exc.code.value, exc.detail or None)
     except MerchantUnreachable:
-        _audit(caller, "wallet.access.buy", resource, {**base, "refusal": "merchant_unreachable"})
+        await _audit(caller, "wallet.access.buy", resource, {**base, "refusal": "merchant_unreachable"})
         return _error(502, "merchant_unreachable")
     except ChainUnavailable:
-        _audit(caller, "wallet.access.buy", resource, {**base, "refusal": "chain_unavailable"})
+        await _audit(caller, "wallet.access.buy", resource, {**base, "refusal": "chain_unavailable"})
         return _error(503, "chain_unavailable")
     except SignerMismatch:
+        await _audit(caller, "wallet.access.buy", resource, {**base, "refusal": "signing_unavailable"})
         return _error(503, "signing_unavailable")
     except RequiresPostgresBackend:
         raise
     except Exception as exc:  # noqa: BLE001
         logger.warning("purchased access buy failed (%s)", type(exc).__name__)
+        await _audit(caller, "wallet.access.buy", resource, {**base, "refusal": "purchase_failed"})
         return _error(503, "purchase_failed")
     if isinstance(outcome, PurchaseQuote):
         response.status_code = 200
         return _quote(outcome)
     view, created = outcome
     response.status_code = 201 if created else 200
-    _audit(
+    await _audit(
         caller,
         "wallet.access.buy",
         f"purchased_access:{view.access_id}",
@@ -210,6 +215,8 @@ async def create_access(
 )
 async def list_access(
     adapter: str | None = Query(None, max_length=64, description="Only this Access Adapter, e.g. apify"),
+    limit: int = Query(50, ge=1, le=200, description="Most accesses returned, newest first"),
+    offset: int = Query(0, ge=0, description="Accesses to skip; pass the previous page's next_offset"),
     caller: WalletCaller = Depends(resolve_wallet_caller),
 ):
     """The Purchased Accesses the caller manages (its own owner pair, any status) or may call through
@@ -218,10 +225,9 @@ async def list_access(
     `wallet` switch. Reached by `wallet_access_list` and `agnes wallet access list`; the agents page offers
     the active ones as connections."""
     try:
-        views = await asyncio.to_thread(_visible, caller, adapter)
+        return await asyncio.to_thread(_visible, caller, adapter, limit, offset)
     except WalletRefused as exc:
         return _error(_refusal_status(exc.code), exc.code.value, exc.detail or None)
-    return AccessList(accesses=views)
 
 
 @router.get(
@@ -229,7 +235,7 @@ async def list_access(
     response_model=AccessView,
     responses={404: {"model": WalletError, "description": "No such access the caller manages or may use."}},
 )
-async def get_access(access_id: str, caller: WalletCaller = Depends(resolve_wallet_caller)):
+async def get_access(access_id: AccessIdPath, caller: WalletCaller = Depends(resolve_wallet_caller)):
     """One Purchased Access the caller manages or may call through sharing; `404 access_not_found`
     otherwise, whether or not it exists. Reached by `agnes wallet access show`."""
     access, _managed = await asyncio.to_thread(_reachable, access_id, caller)
@@ -248,7 +254,7 @@ async def get_access(access_id: str, caller: WalletCaller = Depends(resolve_wall
     },
 )
 async def put_access_sharing(
-    access_id: str,
+    access_id: AccessIdPath,
     body: SharingBody,
     caller: WalletCaller = Depends(resolve_wallet_caller),
 ):
@@ -258,9 +264,11 @@ async def put_access_sharing(
     refused while finance has locked the sharing (`sharing_locked`). Reached by `wallet_access_share` and
     `agnes wallet access share`."""
     resource = f"purchased_access:{access_id}"
-    access, _managed = await asyncio.to_thread(_reachable, access_id, caller)
+    access, managed = await asyncio.to_thread(_reachable, access_id, caller)
     if access is None:
         return _error(404, Refusal.access_not_found.value)
+    if not managed:
+        return _error(403, Refusal.not_access_manager.value)
     try:
         spec = parse_sharing(body.sharing)
     except ValueError:
@@ -269,9 +277,9 @@ async def put_access_sharing(
     try:
         await asyncio.to_thread(set_sharing, access_id, spec, caller)
     except WalletRefused as exc:
-        _audit(caller, "wallet.access.share", resource, {**params, "refusal": exc.code.value})
+        await _audit(caller, "wallet.access.share", resource, {**params, "refusal": exc.code.value})
         return _error(_refusal_status(exc.code), exc.code.value, exc.detail or None)
-    _audit(caller, "wallet.access.share", resource, params)
+    await _audit(caller, "wallet.access.share", resource, params)
     return await asyncio.to_thread(access_view, access_id, caller)
 
 
@@ -288,7 +296,7 @@ def _usage(access_id: str, since: datetime | None, group_by: str) -> list[dict]:
     },
 )
 async def get_access_usage(
-    access_id: str,
+    access_id: AccessIdPath,
     since: datetime | None = Query(None, description="Only calls started at or after this time"),
     group_by: UsageGroupBy = Query("user", description="user, agent, group or tool"),
     caller: WalletCaller = Depends(resolve_wallet_caller),
@@ -299,7 +307,9 @@ async def get_access_usage(
     Never carries arguments, results or credentials. Reached by `wallet_access_usage` and
     `agnes wallet access usage`."""
     finance = (
-        caller.agent_id is None and caller.human and has_resource_access(user, ResourceType.WALLET, WALLET_GRANT_ID)
+        caller.agent_id is None
+        and caller.human
+        and await asyncio.to_thread(has_resource_access, user, ResourceType.WALLET, WALLET_GRANT_ID)
     )
     access, managed = await asyncio.to_thread(_reachable, access_id, caller)
     if not finance and access is None:
@@ -309,7 +319,9 @@ async def get_access_usage(
     if finance and await asyncio.to_thread(wallet_access_repo().get_access, access_id) is None:
         return _error(404, Refusal.access_not_found.value)
     rows = await asyncio.to_thread(_usage, access_id, since, group_by)
-    return AccessUsageList(access_id=access_id, group_by=group_by, since=since, rows=[AccessUsageRow(**row) for row in rows])
+    return AccessUsageList(
+        access_id=access_id, group_by=group_by, since=since, rows=[AccessUsageRow(**row) for row in rows]
+    )
 
 
 def _call_error(result: AccessCallResult) -> JSONResponse:
@@ -344,7 +356,7 @@ def _call_error(result: AccessCallResult) -> JSONResponse:
     },
 )
 async def call_access_tool(
-    tool: str,
+    tool: Annotated[str, Path(max_length=64)],
     body: AccessCallBody,
     caller: WalletCaller = Depends(resolve_wallet_caller),
     x_agnes_transport: str | None = Header(None),
@@ -359,7 +371,7 @@ async def call_access_tool(
     `agnes wallet access call`."""
     transport = x_agnes_transport if x_agnes_transport and _TRANSPORT.fullmatch(x_agnes_transport) else None
     result = await execute(tool, body.arguments, caller, access_id=body.access_id, reported_transport=transport)
-    _audit(
+    await _audit(
         caller,
         "wallet.access.call",
         f"purchased_access:{result.access_id}" if result.access_id else f"tool:{tool}",

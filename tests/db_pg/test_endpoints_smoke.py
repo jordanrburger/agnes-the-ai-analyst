@@ -3525,7 +3525,7 @@ class TestWalletAccess:
                 assert r.status_code == 501, r.text
                 assert r.json()["error"] == "requires_postgres_backend"
             return
-        assert listed.status_code == 200 and listed.json() == {"accesses": []}
+        assert listed.status_code == 200 and listed.json() == {"accesses": [], "next_offset": None}
         for r in (one, share, usage):
             assert r.status_code == 404, r.text
             assert r.json()["error"] == "access_not_found"

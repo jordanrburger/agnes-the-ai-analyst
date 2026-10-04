@@ -3199,7 +3199,8 @@ with the calling agent's Spending Mandate, under the same rules and refusals as
 `wallet` switch gates it (`404` when off). `sharing` lists `self`, `everyone`
 or `group:<id>` for groups the Funding User belongs to; `renew_access_id`
 buys the next generation of an access the caller manages and keeps its
-sharing. It returns the access view (below), `201` when created and `200` for
+sharing. A `renew_access_id` the caller can neither manage nor use is refused
+`access_not_found`, the same as an unknown id. It returns the access view (below), `201` when created and `200` for
 a replay of the same key. With `quote_only` it returns the Merchant's terms
 (`{quoted: true, ...}`) and creates nothing. A refusal is `402 {error,
 detail}` (`no_active_mandate`, `invalid_sharing`, `renewal_in_flight`,
@@ -3207,22 +3208,26 @@ detail}` (`no_active_mandate`, `invalid_sharing`, `renewal_in_flight`,
 `502 merchant_unreachable`, and an unreachable chain or a failed purchase is
 `503`.
 
-`GET /access?adapter=` (`agnes wallet access list`) lists the accesses the
-caller manages (any status) or may call through sharing, as `{accesses:
-[...]}`. Each access view is `{access_id, mcp_source_id, adapter, status,
+`GET /access?adapter=&limit=&offset=` (`agnes wallet access list`) lists the
+accesses the caller manages or that are shared with it, in any status, newest
+first, as `{accesses: [...], next_offset}`. `limit` is 1-200 (default 50), and
+`next_offset` is the `offset` of the next page, or `null` on the last one. Each access view is `{access_id, mcp_source_id, adapter, status,
 expires_at, balance_usd, balance_status, balance_observed_at, sharing:
 {everyone, group_ids, locked}, buying_agent_id, funding_user_id, purchase_id,
-purchase_state, tools, is_manager}`. An unknown adapter is `422
+purchase_state, tools, mutating_tools, is_manager}`. `mutating_tools` names
+the tools that run paid actions at the Merchant (`apify_call_actor`). An unknown adapter is `422
 access_adapter_unknown`. The `/agents` page offers each active one as a
-connection labelled "Purchased access: <adapter> (expires …)".
+connection labelled "Purchased access: <adapter> (expires …)" and says which
+tools spend its prepaid credit.
 `GET /access/{access_id}` (`agnes wallet access show`) returns one view. It
-answers `404 access_not_found` unless the caller manages the access or may
-use it, whether or not the access exists. Listing, reading and calling are
+answers `404 access_not_found` unless the caller manages the access or it is
+shared with the caller (in any status), whether or not the access exists. Listing, reading and calling are
 not gated by the `wallet` switch.
 
 `PUT /access/{access_id}/sharing` (`agnes wallet access share`) takes
-`{sharing: [...]}` and replaces the sharing. A recipient gets `403
-not_access_manager`, a group outside the Funding User's groups `403
+`{sharing: [...]}` and replaces the sharing. An access the caller can neither
+manage nor use is `404 access_not_found`, a recipient gets `403
+not_access_manager` (before the values are checked), a group outside the Funding User's groups `403
 sharing_beyond_reach`, widening while finance has locked it `403
 sharing_locked`, a revoked access `403 access_revoked`, and a malformed value
 `422 invalid_sharing`.
@@ -3231,7 +3236,8 @@ sharing_locked`, a revoked access `403 access_revoked`, and a malformed value
 (`agnes wallet access usage`) returns `{access_id, group_by, since, rows:
 [{key, total, started, ok, denied, upstream_error, timeout, cancelled,
 unknown}]}` to the access's managers and to finance (the Agent Wallet grant
-with a human credential). A recipient gets `403 not_access_manager`. Rows
+with a human credential). A recipient gets `403 not_access_manager`; anyone
+else gets `404 access_not_found`. Rows
 never carry arguments, results or credentials.
 
 `POST /access/tools/{tool}/call` (`agnes wallet access call`) takes

@@ -565,7 +565,8 @@
           return {
             id: a.mcp_source_id,
             name: 'Purchased access: ' + a.adapter + ' (expires ' + until + ')',
-            tools: (a.tools || []).map(function (n) { return { name: n, mutating: false }; })
+            purchased: true,
+            tools: (a.tools || []).map(function (n) { return { name: n, mutating: (a.mutating_tools || []).indexOf(n) >= 0 }; })
           };
         });
       })
@@ -1471,9 +1472,13 @@
       '<div class="ag-row-body">' +
         '<div class="ag-row-name">' + esc(c.name) +
           '<span class="ag-kind ag-kind--plugin">Connection</span>' +
-          (writes ? '<span class="ag-row-meta">Can change data</span>' : '<span class="ag-row-meta">Read-only</span>') + '</div>' +
+          (c.purchased ? '<span class="ag-row-meta">' + (writes ? 'Spends prepaid credit' : 'Prepaid') + '</span>' :
+            (writes ? '<span class="ag-row-meta">Can change data</span>' : '<span class="ag-row-meta">Read-only</span>')) + '</div>' +
         '<div class="ag-row-desc">' + esc(shown) + '</div>' +
-        (writes ? '<div class="ag-row-desc">Some tools change data in the connected system — your admin has to allow writes for your groups, otherwise the agent gets the read-only ones. It uses the agent owner’s login for the system.</div>' : '') +
+        (c.purchased ? '<div class="ag-row-desc">Prepaid access bought with the Agent Wallet. ' +
+          (writes ? 'Some tools run paid actions at the Merchant and use up the access’s prepaid credit, without asking first. ' : '') +
+          'It uses the access’s own credential, never yours.</div>' :
+          (writes ? '<div class="ag-row-desc">Some tools change data in the connected system — your admin has to allow writes for your groups, otherwise the agent gets the read-only ones. It uses the agent owner’s login for the system.</div>' : '')) +
       '</div>' +
       '<button type="button" class="ag-tglbtn' + (mode === 'pick' && on ? ' on' : '') +
         (mode === 'attached' ? ' ag-tglbtn--rm' : '') + '" data-ag-conn="' + esc(c.id) + '">' + label + '</button>' +

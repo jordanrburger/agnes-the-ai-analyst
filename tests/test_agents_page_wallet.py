@@ -41,6 +41,9 @@ def test_connection_picker_offers_usable_purchased_access(page, monkeypatch):
     assert "'Purchased access: ' + a.adapter + ' (expires '" in resp.text
     assert "a.status === 'active'" in resp.text
     assert "id: a.mcp_source_id" in resp.text
+    assert "(a.mutating_tools || []).indexOf(n) >= 0" in resp.text
+    assert "Spends prepaid credit" in resp.text
+    assert "use up the access’s prepaid credit" in resp.text
 
 
 def test_wallet_spending_context_reports_missing_allowance(monkeypatch):

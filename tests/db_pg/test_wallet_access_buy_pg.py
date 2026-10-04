@@ -386,11 +386,9 @@ def test_renewal_by_non_manager_refused(repo, access_repo, world, account):
     first, _ = _buy(service)
     before = _count(repo, "access_credentials")
     other_agent = _caller(agent_id="a2")
-    assert _refused(lambda: _buy(service, _request(renew=first.access_id), other_agent)) is Refusal.not_access_manager
+    assert _refused(lambda: _buy(service, _request(renew=first.access_id), other_agent)) is Refusal.access_not_found
     for_other_user = _caller(user_id="u2", funding="u2")
-    assert (
-        _refused(lambda: _buy(service, _request(renew=first.access_id), for_other_user)) is Refusal.not_access_manager
-    )
+    assert _refused(lambda: _buy(service, _request(renew=first.access_id), for_other_user)) is Refusal.access_not_found
     assert _refused(lambda: _buy(service, _request(renew="missing"))) is Refusal.access_not_found
     assert _count(repo, "access_credentials") == before
 

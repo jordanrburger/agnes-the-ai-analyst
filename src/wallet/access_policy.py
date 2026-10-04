@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import functools
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -157,30 +158,72 @@ def _check_state(access: dict, now: datetime) -> None:
         raise AccessDenied("access_not_active")
 
 
-def _share_basis(access: dict, caller: WalletCaller) -> AuthorizationBasis:
-    if access["share_everyone"] and _is_person(str(caller.funding_user_id)):
+def _scope_ids(caller: WalletCaller) -> Any:
+    from app.api.mcp_policy import connection_scope_ids
+
+    return connection_scope_ids(caller.authority)
+
+
+@dataclass(frozen=True)
+class _Lookups:
+    groups: Callable[[str], frozenset[str]]
+    is_person: Callable[[str], bool]
+    scope_ids: Callable[[WalletCaller], Any]
+
+
+_DIRECT = _Lookups(
+    groups=lambda user_id: _groups(user_id),
+    is_person=lambda user_id: _is_person(user_id),
+    scope_ids=lambda caller: _scope_ids(caller),
+)
+
+
+def _memoized() -> _Lookups:
+    scope: list[Any] = []
+
+    def scope_once(caller: WalletCaller) -> Any:
+        if not scope:
+            scope.append(_scope_ids(caller))
+        return scope[0]
+
+    return _Lookups(groups=functools.cache(_groups), is_person=functools.cache(_is_person), scope_ids=scope_once)
+
+
+def _share_basis(access: dict, caller: WalletCaller, lookups: _Lookups = _DIRECT) -> AuthorizationBasis:
+    if access["share_everyone"] and lookups.is_person(str(caller.funding_user_id)):
         return AuthorizationBasis("everyone", frozenset())
     access_groups = frozenset(access.get("group_ids") or ())
     if access_groups:
-        shared = _groups(str(caller.funding_user_id)) & access_groups & _groups(access["funding_user_id"])
+        candidates = lookups.groups(str(caller.funding_user_id)) & access_groups
+        shared = candidates & lookups.groups(access["funding_user_id"]) if candidates else frozenset()
         if shared:
             return AuthorizationBasis("group", shared)
     raise AccessDenied("access_not_shared_with_you")
 
 
-def _reach_basis(access: dict, caller: WalletCaller) -> AuthorizationBasis:
+def _reach_basis(access: dict, caller: WalletCaller, lookups: _Lookups = _DIRECT) -> AuthorizationBasis:
     if is_manager(access, caller):
         return AuthorizationBasis("owner", frozenset())
     if not caller.funding_user_id:
         raise AccessDenied("caller_unresolved")
-    basis = _share_basis(access, caller)
+    basis = _share_basis(access, caller, lookups)
     if caller.agent_id is not None:
-        from app.api.mcp_policy import connection_scope_ids
-
-        scope = connection_scope_ids(caller.authority)
+        scope = lookups.scope_ids(caller)
         if scope is not None and access["mcp_source_id"] not in scope:
             raise AccessDenied("connection_not_in_scope")
     return basis
+
+
+def reachable_accesses(accesses: Iterable[dict], caller: WalletCaller) -> list[tuple[dict, bool]]:
+    lookups = _memoized()
+    kept: list[tuple[dict, bool]] = []
+    for access in accesses:
+        try:
+            basis = _reach_basis(access, caller, lookups)
+        except AccessDenied:
+            continue
+        kept.append((access, basis.kind == "owner"))
+    return kept
 
 
 def within_reach(access: dict, caller: WalletCaller) -> bool:

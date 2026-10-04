@@ -720,6 +720,17 @@ class WalletAccessPgRepository:
             ).all()
         return _rows(rows)
 
+    def credentials_for(self, access_ids: Iterable[str]) -> list[dict[str, Any]]:
+        ids = sorted(set(access_ids))
+        if not ids:
+            return []
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT * FROM access_credentials WHERE access_id = ANY(:ids) ORDER BY access_id, generation"),
+                {"ids": ids},
+            ).all()
+        return _rows(rows)
+
     def active_credential(self, access_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(

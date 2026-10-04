@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -15,7 +16,7 @@ from src.repositories.wallet_access_pg import (
     RenewalInFlight,
 )
 from src.wallet.access_adapters import AccessAdapter, access_setting, adapter_for
-from src.wallet.access_policy import SharingSpec, check_reach, is_manager, parse_sharing
+from src.wallet.access_policy import SharingSpec, check_reach, is_manager, parse_sharing, within_reach
 from src.wallet.access_provision import PAID_PURCHASE_STATES, RecoveryCapture, provision, resume, sync_projection
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.service import PurchaseQuote, PurchaseRequest, Spender, access_fingerprint
@@ -94,8 +95,11 @@ def _check_renewal(access_id: str, adapter: AccessAdapter, caller: WalletCaller)
     access = wallet_access_repo().get_access(access_id)
     if access is None or access["adapter"] != adapter.key:
         raise WalletRefused(Refusal.access_not_found)
-    if not is_manager(access, caller):
-        raise WalletRefused(Refusal.not_access_manager)
+    if is_manager(access, caller):
+        return
+    if not within_reach(access, caller):
+        raise WalletRefused(Refusal.access_not_found)
+    raise WalletRefused(Refusal.not_access_manager)
 
 
 def _purchase_request(adapter: AccessAdapter, amount_atomic: int, req: BuyAccessRequest) -> PurchaseRequest:
@@ -149,8 +153,6 @@ def access_view(access_id: str, caller: WalletCaller) -> AccessView:
 
 
 def _view(access_id: str, credential_id: str | None, caller: WalletCaller) -> AccessView:
-    from app.api.wallet_access_models import AccessSharing, AccessView
-
     repo = wallet_access_repo()
     access = repo.get_access(access_id)
     active = repo.active_credential(access_id)
@@ -158,6 +160,35 @@ def _view(access_id: str, credential_id: str | None, caller: WalletCaller) -> Ac
         latest = repo.credentials(access_id)
         credential_id = active["id"] if active else (latest[-1]["id"] if latest else None)
     purchase = wallet_repo().purchase_for_credential(credential_id) if credential_id else None
+    return _build_view(access, active, purchase, caller)
+
+
+def access_views(accesses: list[dict[str, Any]], caller: WalletCaller) -> list[AccessView]:
+    if not accesses:
+        return []
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for credential in wallet_access_repo().credentials_for([access["id"] for access in accesses]):
+        grouped[credential["access_id"]].append(credential)
+    picks: dict[str, tuple[dict[str, Any] | None, str | None]] = {}
+    for access in accesses:
+        credentials = grouped.get(access["id"], [])
+        active = next((c for c in credentials if c["status"] == "active"), None)
+        chosen = active or (credentials[-1] if credentials else None)
+        picks[access["id"]] = (active, chosen["id"] if chosen else None)
+    purchases = wallet_repo().purchases_for_credentials(cid for _active, cid in picks.values() if cid)
+    views = []
+    for access in accesses:
+        active, credential_id = picks[access["id"]]
+        purchase = purchases.get(credential_id) if credential_id else None
+        views.append(_build_view(access, active, purchase, caller))
+    return views
+
+
+def _build_view(
+    access: dict[str, Any], active: dict[str, Any] | None, purchase: dict[str, Any] | None, caller: WalletCaller
+) -> AccessView:
+    from app.api.wallet_access_models import AccessSharing, AccessView
+
     balance = active["balance_atomic"] if active else None
     adapter = adapter_for(access["adapter"])
     return AccessView(
@@ -179,6 +210,7 @@ def _view(access_id: str, credential_id: str | None, caller: WalletCaller) -> Ac
         purchase_id=purchase["id"] if purchase else None,
         purchase_state=purchase["state"] if purchase else None,
         tools=[tool.exposed_name for tool in adapter.tools],
+        mutating_tools=[tool.exposed_name for tool in adapter.tools if tool.mutating],
         is_manager=is_manager(access, caller),
     )
 

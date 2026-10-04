@@ -490,14 +490,17 @@ def test_cli_access_buy_refusal_exits_2():
 
 def test_cli_access_list_and_show():
     with patch("cli.commands.wallet.api_get", return_value=_resp(200, {"accesses": [ACCESS]})) as get:
-        listed = runner.invoke(app, ["wallet", "access", "list", "--adapter", "apify"])
+        listed = runner.invoke(app, ["wallet", "access", "list", "--adapter", "apify", "--limit", "5"])
     assert listed.exit_code == 0, listed.output
-    assert get.call_args.kwargs["params"] == {"adapter": "apify"}
+    assert get.call_args.kwargs["params"] == {"adapter": "apify", "limit": 5, "offset": 0}
     assert "acc1" in listed.output and "purchased-acc1" in listed.output and "source: server" in listed.output
     with patch("cli.commands.wallet.api_get", return_value=_resp(200, ACCESS)) as get:
         shown = runner.invoke(app, ["wallet", "access", "show", "acc1", "--json"])
     assert get.call_args.args[0] == f"{_API}/access/acc1"
     assert json.loads(shown.output)["access_id"] == "acc1"
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, ACCESS)):
+        plain = runner.invoke(app, ["wallet", "access", "show", "acc1"])
+    assert "source: server" in plain.output
 
 
 def test_cli_access_call_prints_result_and_reports_transport():
@@ -524,3 +527,58 @@ def test_cli_access_call_prints_error_code_and_exits_nonzero():
     assert "error: upstream_error — bad" in failed.output
     bad = runner.invoke(app, ["wallet", "access", "call", "apify_search_actors", "--arguments", "[1]"])
     assert bad.exit_code == 1
+
+
+def test_cli_access_list_points_at_the_next_page():
+    page = {"accesses": [ACCESS], "next_offset": 1}
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, page)):
+        listed = runner.invoke(app, ["wallet", "access", "list", "--limit", "1"])
+    assert "--offset 1" in listed.output
+
+
+def test_cli_access_paths_are_quoted():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, ACCESS)) as get:
+        runner.invoke(app, ["wallet", "access", "show", "../finance/purchases"])
+    assert get.call_args.args[0] == f"{_API}/access/..%2Ffinance%2Fpurchases"
+    usage = {"access_id": "a", "group_by": "user", "since": None, "rows": []}
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, usage)) as get:
+        used = runner.invoke(app, ["wallet", "access", "usage", "a/b"])
+    assert get.call_args.args[0] == f"{_API}/access/a%2Fb/usage"
+    assert "source: server" in used.output
+    with patch("cli.commands.wallet.api_put", return_value=_resp(200, ACCESS)) as put:
+        runner.invoke(app, ["wallet", "access", "share", "a/b", "--share", "self"])
+    assert put.call_args.args[0] == f"{_API}/access/a%2Fb/sharing"
+    with patch("cli.commands.wallet.api_post", return_value=_resp(404, {"error": "access_tool_unknown"})) as post:
+        runner.invoke(app, ["wallet", "access", "call", "x/../y"])
+    assert post.call_args.args[0] == f"{_API}/access/tools/x%2F..%2Fy/call"
+
+
+@pytest.mark.parametrize(
+    "code,hint",
+    [
+        ("access_not_found", "agnes wallet access list"),
+        ("no_purchased_access", "agnes wallet access buy"),
+        ("access_tool_unknown", "agnes wallet access show"),
+    ],
+)
+def test_cli_access_not_found_hints_the_next_step(code, hint):
+    with patch("cli.commands.wallet.api_post", return_value=_resp(404, {"error": code})):
+        result = runner.invoke(app, ["wallet", "access", "call", "apify_search_actors"])
+    assert result.exit_code == 2
+    assert hint in result.output
+
+
+def test_cli_access_usage_rejects_unknown_group_by_and_renders_validation_errors():
+    rejected = runner.invoke(app, ["wallet", "access", "usage", "acc1", "--group-by", "bogus"])
+    assert rejected.exit_code == 2
+    invalid = {"detail": [{"loc": ["query", "since"], "msg": "Input should be a valid datetime"}]}
+    with patch("cli.commands.wallet.api_get", return_value=_resp(422, invalid)):
+        result = runner.invoke(app, ["wallet", "access", "usage", "acc1", "--since", "yesterday"])
+    assert result.exit_code == 2
+    assert "Input should be a valid datetime" in result.output
+    assert "[{" not in result.output
+
+
+def test_cli_access_call_help_names_the_lost_connection_exit():
+    result = runner.invoke(app, ["wallet", "access", "call", "--help"])
+    assert "exit 3" in result.output

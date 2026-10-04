@@ -5,10 +5,13 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote
 
+import click
 import typer
 
 from cli.client import AgnesTransportError, api_delete, api_get, api_post, api_put, error_detail, error_detail_object
+from cli.query_hints import purchased_access_hint
 
 wallet_app = typer.Typer(help="Agent Wallet: spending mandates for your agents (experimental)", no_args_is_help=True)
 mandate_app = typer.Typer(help="Spending Mandates you give an agent", no_args_is_help=True)
@@ -330,13 +333,22 @@ def _access_error(resp) -> tuple[str, str | None]:
     detail = body.get("detail") if isinstance(body, dict) else None
     if isinstance(detail, dict) and detail.get("code"):
         return str(detail["code"]), detail.get("message")
+    if isinstance(detail, list) and detail and isinstance(detail[0], dict):
+        return "invalid_request", str(detail[0].get("msg") or "")
     return f"http_{resp.status_code}", str(detail) if detail else None
 
 
 def _access_fail(resp, prefix: str = "error") -> None:
     code, detail = _access_error(resp)
     typer.echo(f"{prefix}: {code} — {detail}" if detail else f"{prefix}: {code}", err=True)
+    hint = purchased_access_hint(code)
+    if hint:
+        typer.echo(hint, err=True)
     raise typer.Exit(2 if 400 <= resp.status_code < 500 else 1)
+
+
+def _seg(value: str) -> str:
+    return quote(value, safe="")
 
 
 def _access_line(view: dict) -> str:
@@ -348,7 +360,7 @@ def _access_line(view: dict) -> str:
     )
 
 
-def _print_access(view: dict, as_json: bool) -> None:
+def _print_access(view: dict, as_json: bool, origin: bool = False) -> None:
     if as_json:
         typer.echo(json.dumps(view, indent=2))
         return
@@ -359,6 +371,8 @@ def _print_access(view: dict, as_json: bool) -> None:
     locked = " (locked by finance)" if sharing.get("locked") else ""
     typer.echo(f"sharing: {', '.join(shared) or 'self only'}{locked}")
     typer.echo(f"tools: {', '.join(view.get('tools') or [])}")
+    if origin:
+        typer.echo("source: server")
 
 
 @access_app.command("buy")
@@ -411,13 +425,18 @@ def access_buy(
 @access_app.command("list")
 def access_list(
     adapter: str | None = typer.Option(None, "--adapter", help="Only this Access Adapter"),
+    limit: int = typer.Option(50, "--limit", min=1, max=200, help="Most accesses shown, newest first"),
+    offset: int = typer.Option(0, "--offset", min=0, help="Accesses to skip (the next page)"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Purchased Accesses you manage or that are shared with you (server-side; no credentials)."""
-    resp = api_get(f"{_API}/access", params={"adapter": adapter} if adapter else None)
+    """Purchased Accesses you manage or that are shared with you, newest first (server-side; no credentials)."""
+    params: dict = {"adapter": adapter} if adapter else {}
+    params.update({"limit": limit, "offset": offset})
+    resp = api_get(f"{_API}/access", params=params)
     if resp.status_code != 200:
         _access_fail(resp)
-    accesses = resp.json().get("accesses") or []
+    page = resp.json()
+    accesses = page.get("accesses") or []
     if as_json:
         typer.echo(json.dumps(accesses, indent=2))
         return
@@ -425,6 +444,8 @@ def access_list(
         typer.echo("No Purchased Access.")
     for view in accesses:
         typer.echo(_access_line(view))
+    if page.get("next_offset") is not None:
+        typer.echo(f"more: rerun with --offset {page['next_offset']}")
     typer.echo("source: server")
 
 
@@ -434,10 +455,10 @@ def access_show(
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """One Purchased Access: status, expiry, balance, sharing and tools."""
-    resp = api_get(f"{_API}/access/{access_id}")
+    resp = api_get(f"{_API}/access/{_seg(access_id)}")
     if resp.status_code != 200:
         _access_fail(resp)
-    _print_access(resp.json(), as_json)
+    _print_access(resp.json(), as_json, origin=True)
 
 
 @access_app.command("share")
@@ -447,7 +468,7 @@ def access_share(
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Replace who may use a Purchased Access you manage (`--share self` alone keeps it to you)."""
-    resp = api_put(f"{_API}/access/{access_id}/sharing", json={"sharing": share})
+    resp = api_put(f"{_API}/access/{_seg(access_id)}/sharing", json={"sharing": share})
     if resp.status_code != 200:
         _access_fail(resp)
     _print_access(resp.json(), as_json)
@@ -457,14 +478,16 @@ def access_share(
 def access_usage(
     access_id: str = typer.Argument(..., help="Access id"),
     since: str | None = typer.Option(None, "--since", help="ISO time; only calls started since then"),
-    group_by: str = typer.Option("user", "--group-by", help="user, agent, group or tool"),
+    group_by: str = typer.Option(
+        "user", "--group-by", click_type=click.Choice(["user", "agent", "group", "tool"]), help="How to group calls"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Access Usage of a Purchased Access you manage, counted per outcome."""
     params: dict = {"group_by": group_by}
     if since:
         params["since"] = since
-    resp = api_get(f"{_API}/access/{access_id}/usage", params=params)
+    resp = api_get(f"{_API}/access/{_seg(access_id)}/usage", params=params)
     if resp.status_code != 200:
         _access_fail(resp)
     usage = resp.json()
@@ -479,6 +502,7 @@ def access_usage(
             f"{row.get('key') or '-'}  total={row['total']}  ok={row['ok']}  denied={row['denied']}"
             f"  upstream_error={row['upstream_error']}  timeout={row['timeout']}  unknown={row['unknown']}"
         )
+    typer.echo("source: server")
 
 
 @access_app.command("call")
@@ -490,7 +514,8 @@ def access_call(
 ):
     """Call a tool of a Purchased Access. The result is untrusted Merchant data and goes to stdout.
 
-    Errors print `error: <code>` and exit 2 for a refusal (4xx), 1 for a Merchant or server failure."""
+    Errors print `error: <code>` and exit 2 for a refusal (4xx), 1 for a Merchant or server failure, and exit 3
+    when the connection is lost (the call may have run; check `agnes wallet access usage`)."""
     try:
         parsed = json.loads(arguments)
     except ValueError:
@@ -501,7 +526,7 @@ def access_call(
     body = {"arguments": parsed, "access_id": access_id}
     try:
         resp = api_post(
-            f"{_API}/access/tools/{tool}/call", json=body, headers={"X-Agnes-Transport": "cli"}, timeout=180.0
+            f"{_API}/access/tools/{_seg(tool)}/call", json=body, headers={"X-Agnes-Transport": "cli"}, timeout=180.0
         )
     except AgnesTransportError as exc:
         typer.echo(f"Error: {exc.user_message}", err=True)
