@@ -216,27 +216,6 @@ describe('ArtifactsPreviewPage', () => {
     expect(screen.getByText('My labels')).toBeInTheDocument()
   })
 
-  it('inspector fetches artifact outside loaded page', async () => {
-    handlers.set('GET /api/artifacts/zz9', () =>
-      json({
-        id: 'zz9',
-        title: 'Far away report',
-        head_summary: 'Not on the first page',
-        head_version: 4,
-        head_keywords: ['pricing'],
-        owner_user_id: 'u-other',
-        visibility: 'public',
-        updated_at: '2026-10-01T10:00:00Z',
-        url: 'https://artifacts.example.com/p/zz9',
-      }),
-    )
-    mount({}, '/artifacts-preview?sel=zz9')
-    expect(await screen.findByText('Far away report')).toBeInTheDocument()
-    expect(screen.getByText('Not on the first page')).toBeInTheDocument()
-    expect(screen.getByText('v4')).toBeInTheDocument()
-    expect(screen.getByText('Public link')).toBeInTheDocument()
-  })
-
   it('inspector uses the loaded row and edits labels', async () => {
     let body: unknown = null
     handlers.set('PUT /api/artifacts/f1/tags', async (req) => {
@@ -250,6 +229,42 @@ describe('ArtifactsPreviewPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add label' }))
     await waitFor(() => expect(body).toEqual({ add: ['to-read'] }))
     expect(requests.some((r) => new URL(r.url).pathname === '/api/artifacts/f1')).toBe(false)
+  })
+
+  it('deep link outside the loaded rows opens the full row model', async () => {
+    let query: URLSearchParams | null = null
+    mount(
+      {
+        'GET /api/artifacts': (req) => {
+          const params = new URL(req.url).searchParams
+          if (params.get('id') === 'x9') {
+            query = params
+            return json({
+              data: [
+                artifact('x9', 'Deep linked', 'draft', {
+                  owner_user_id: 'u-me',
+                  created_by_agent_name: 'Research agent',
+                  opens_total: 7,
+                  open_comments: 2,
+                  my_tags: ['to-read'],
+                }),
+              ],
+              total: 1,
+              limit: 1,
+              offset: 0,
+              view: 'all',
+            })
+          }
+          return listHandler()(req)
+        },
+      },
+      '/artifacts-preview?sel=x9',
+    )
+    expect(await screen.findByText('Research agent')).toBeInTheDocument()
+    expect(screen.getByText('Open comments')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove label to-read' })).toBeInTheDocument()
+    expect(query!.get('include_trashed')).toBe('true')
+    expect(query!.get('limit')).toBe('1')
   })
 
   it('watch subscribes to versions and comments', async () => {

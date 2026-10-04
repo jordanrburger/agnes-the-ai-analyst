@@ -12369,7 +12369,8 @@ export interface paths {
          *     ``created_by_agent_name``. ``keyword`` matches the normalized topic;
          *     ``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the
          *     caller's own artifacts made by an agent, ``watching`` the ones the
-         *     caller watches. A restricted principal gets ``400 person_only_filter``
+         *     caller watches. ``id`` is an exact artifact id, still subject to the
+         *     caller's visibility. A restricted principal gets ``400 person_only_filter``
          *     for ``tag``, ``watching`` and ``made_by_agents``.
          */
         get: operations["list_artifacts_api_artifacts_get"];
@@ -62350,6 +62351,7 @@ export interface operations {
                 keyword?: string | null;
                 owner?: string | null;
                 agent?: string | null;
+                id?: string | null;
                 made_by_agents?: boolean;
                 watching?: boolean;
                 has_live_data?: boolean | null;

@@ -70792,7 +70792,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``.",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``.",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -70915,6 +70915,23 @@
                 }
               ],
               "title": "Agent"
+            }
+          },
+          {
+            "in": "query",
+            "name": "id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Id"
             }
           },
           {

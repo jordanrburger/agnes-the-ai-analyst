@@ -446,6 +446,7 @@ def list_artifacts(
     keyword: str | None = Query(default=None, max_length=200),
     owner: str | None = Query(default=None, max_length=200),
     agent: str | None = Query(default=None, max_length=200),
+    id: str | None = Query(default=None, max_length=200),
     made_by_agents: bool = False,
     watching: bool = False,
     has_live_data: bool | None = None,
@@ -478,7 +479,8 @@ def list_artifacts(
     ``created_by_agent_name``. ``keyword`` matches the normalized topic;
     ``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the
     caller's own artifacts made by an agent, ``watching`` the ones the
-    caller watches. A restricted principal gets ``400 person_only_filter``
+    caller watches. ``id`` is an exact artifact id, still subject to the
+    caller's visibility. A restricted principal gets ``400 person_only_filter``
     for ``tag``, ``watching`` and ``made_by_agents``.
     """
     uid = human_id(user)
@@ -499,6 +501,7 @@ def list_artifacts(
         offset=offset,
         owner=owner,
         agent=agent,
+        artifact_id=id,
         **filters,
     )
     for row in rows:

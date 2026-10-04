@@ -459,7 +459,6 @@ export function ArtifactsPreviewPage({
           id={search.sel}
           row={selectedRow}
           api={api}
-          facets={collectionFacets.data}
           currentUserId={currentUserId}
           onClose={() => onSearch({ ...search, sel: undefined })}
           onTag={(id, tagBody) => tags.mutate({ id, body: tagBody })}

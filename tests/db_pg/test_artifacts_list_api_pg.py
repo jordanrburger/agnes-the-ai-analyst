@@ -199,3 +199,17 @@ def test_stoplisted_keyword_matches_nothing_instead_of_everything(state_backend,
     _create(c, me, "Plan", keywords=["Security"])
     for word in ("draft", "final", "artifact"):
         assert c.get("/api/artifacts", params={"keyword": word}, headers=me).json()["total"] == 0
+
+
+def test_id_filter_returns_the_visible_row_only(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    mine = _create(c, me, "My report", keywords=["security"])
+    _create(c, me, "Another")
+    private = _create(c, other, "Their draft")
+    body = c.get("/api/artifacts", params={"id": mine["id"], "include_trashed": True, "limit": 1}, headers=me).json()
+    assert [r["id"] for r in body["data"]] == [mine["id"]] and body["total"] == 1
+    assert body["data"][0]["head_topics"] == ["security"]
+    assert _ids(c.get("/api/artifacts", params={"id": private["id"]}, headers=me)) == set()
+    assert _ids(c.get("/api/artifacts", params={"id": "nope"}, headers=me)) == set()

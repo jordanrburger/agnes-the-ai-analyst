@@ -1,7 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type {
-  ArtifactDetailData,
   ArtifactListPage,
   ArtifactWatchData,
   FacetQuery,
@@ -20,7 +19,9 @@ export const WATCH_CHANNELS_PATH = '/me/artifact-watches'
 
 export function isNoDefaultChannel(error: unknown): boolean {
   return (
-    error instanceof ApiError && error.status === 409 && error.message.includes('no_default_channel')
+    error instanceof ApiError &&
+    error.status === 409 &&
+    error.message.includes('no_default_channel')
   )
 }
 
@@ -42,8 +43,14 @@ export function artifactsPreviewApi(api: ApiClient) {
       unwrap(api.GET('/api/artifacts', { params: { query } })),
     facets: (query: FacetQuery): Promise<Facets> =>
       unwrap(api.GET('/api/artifacts/facets', { params: { query } })),
-    detail: (id: string): Promise<ArtifactDetailData> =>
-      unwrap(api.GET('/api/artifacts/{artifact_id}', { params: artifactPath(id) })),
+    one: async (id: string): Promise<ArtifactListPage['data'][number] | null> => {
+      const page = await unwrap(
+        api.GET('/api/artifacts', {
+          params: { query: { id, include_trashed: true, limit: 1 } },
+        }),
+      )
+      return page.data[0] ?? null
+    },
     setTags: (id: string, body: { add?: string[]; remove?: string[] }) =>
       unwrap(
         api.PUT('/api/artifacts/{artifact_id}/tags', {

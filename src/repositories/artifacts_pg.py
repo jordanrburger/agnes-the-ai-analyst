@@ -418,6 +418,7 @@ class ArtifactsPgRepository:
         principal_agent_id: str | None = None,
         owner: str | None = None,
         agent: str | None = None,
+        artifact_id: str | None = None,
         made_by_agents: bool = False,
     ) -> tuple[list[dict[str, Any]], int]:
         """One page of the artifacts list, fully decorated, in ONE query.
@@ -491,6 +492,7 @@ class ArtifactsPgRepository:
             principal_agent_id=principal_agent_id,
             owner=owner,
             agent=agent,
+            artifact_id=artifact_id,
             made_by_agents=made_by_agents,
         )
         params["limit"] = max(1, min(int(limit), 1000))
@@ -820,6 +822,7 @@ class ArtifactsPgRepository:
         q: str | None = None,
         owner: str | None = None,
         agent: str | None = None,
+        artifact_id: str | None = None,
         made_by_agents: bool = False,
     ) -> tuple[str, dict[str, Any], bool]:
         """The list's visibility predicate plus its structured filters.
@@ -909,6 +912,9 @@ class ArtifactsPgRepository:
         if owner:
             where += " AND p.owner_user_id = :owner"
             params["owner"] = owner
+        if artifact_id:
+            where += " AND p.id = :artifact_id"
+            params["artifact_id"] = artifact_id
         if agent:
             where += " AND p.created_by_agent_id = :agent"
             params["agent"] = agent

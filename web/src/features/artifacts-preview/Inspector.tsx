@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { FactList, SidePanel, StateView, type Fact } from '../../patterns'
 import { KEYS, type PreviewApi } from './api'
 import { accessCopy, editedText } from './format'
-import type { AccessLabel, ArtifactDetailData, ArtifactRowData, Facets } from './types'
+import type { AccessLabel, ArtifactRowData } from './types'
 
 const MUTED = { color: 'var(--ds-text-secondary)' }
 
@@ -23,12 +23,6 @@ interface Model {
   updatedAt: string | null
   mine: boolean
   labels: string[] | null
-}
-
-function accessFromDetail(d: ArtifactDetailData): AccessLabel | null {
-  if (d.visibility === 'public') return 'public'
-  if (d.visibility === 'instance' && d.instance_audience === 'everyone') return 'everyone'
-  return null
 }
 
 export function modelFromRow(row: ArtifactRowData, userId: string | null): Model {
@@ -50,51 +44,25 @@ export function modelFromRow(row: ArtifactRowData, userId: string | null): Model
   }
 }
 
-export function modelFromDetail(
-  d: ArtifactDetailData,
-  userId: string | null,
-  facets: Facets | undefined,
-): Model {
-  const owner = facets?.owners.find((o) => o.user_id === d.owner_user_id)
-  return {
-    id: d.id,
-    title: d.title || 'Untitled',
-    summary: d.head_summary ?? null,
-    ownerName: owner?.name || null,
-    madeBy: null,
-    access: accessFromDetail(d),
-    version: d.head_version ?? null,
-    opens: null,
-    openComments: null,
-    topics: d.head_keywords ?? [],
-    url: d.url ?? null,
-    updatedAt: d.updated_at ?? null,
-    mine: userId !== null && d.owner_user_id === userId,
-    labels: null,
-  }
-}
-
 interface InspectorProps {
   id: string
   row?: ArtifactRowData
   api: PreviewApi
-  facets?: Facets
   currentUserId: string | null
   onClose: () => void
   onTag: (id: string, body: { add?: string[]; remove?: string[] }) => void
 }
 
-export function Inspector({ id, row, api, facets, currentUserId, onClose, onTag }: InspectorProps) {
+export function Inspector({ id, row, api, currentUserId, onClose, onTag }: InspectorProps) {
   const [label, setLabel] = useState('')
-  const detail = useQuery({
+  const fetched = useQuery({
     queryKey: KEYS.detail(id),
-    queryFn: () => api.detail(id),
+    queryFn: () => api.one(id),
     enabled: !row,
   })
 
-  let model: Model | null = null
-  if (row) model = modelFromRow(row, currentUserId)
-  else if (detail.data) model = modelFromDetail(detail.data, currentUserId, facets)
+  const source = row ?? fetched.data ?? null
+  const model: Model | null = source ? modelFromRow(source, currentUserId) : null
 
   const facts: Fact[] = model
     ? [
@@ -133,8 +101,8 @@ export function Inspector({ id, row, api, facets, currentUserId, onClose, onTag 
         ) : undefined
       }
     >
-      {!model && detail.isPending && <StateView state="loading" message="Loading artifact…" />}
-      {!model && detail.isError && (
+      {!model && fetched.isPending && <StateView state="loading" message="Loading artifact…" />}
+      {!model && (fetched.isError || fetched.data === null) && (
         <StateView state="not_found" message="This artifact is not available to you." />
       )}
       {model && (
