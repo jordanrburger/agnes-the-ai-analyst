@@ -30,7 +30,7 @@ If you have set your agent to save notes without asking, the line reads **Rememb
 
 ## Start a conversation without memory
 
-Before you send the first message of a new chat, press the notebook button beside the message box. The chat then shows **Memory off**: it does not use your saved notes and does not suggest new ones. Once the conversation has started, the choice cannot be changed, and the conversation is saved like any other.
+Before you send the first message of a new chat, press **Chat without memory**. The chat then shows **Memory off**: it does not use your saved notes and does not suggest new ones. Once the conversation has started, the choice cannot be changed, and the conversation is saved like any other.
 
 ## What it will not remember
 

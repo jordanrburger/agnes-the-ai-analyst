@@ -6143,7 +6143,7 @@ async function _releaseEmptyCurrentSession() {
   }
 }
 
-async function newChat(agentSlug, artifactId, { ask = false } = {}) {
+async function newChat(agentSlug, artifactId, { ask = false, beforeOpen = null } = {}) {
   _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
   const body = { surface: "web" };
@@ -6194,6 +6194,7 @@ async function newChat(agentSlug, artifactId, { ask = false } = {}) {
   });
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
+  if (beforeOpen) await beforeOpen(created.id);
   openSession(created.id, created.ws_url);
   // `openSession` claimed `chat_new` for this generation before its first await.
   const openGen = _openGeneration;
@@ -12041,7 +12042,7 @@ async function _releaseSwappedEmptySession(confirmedEmpty) {
   }
 }
 
-async function ensureWsReady(swapAgent = false, releaseLeaving = false) {
+async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachments = []) {
   // A pick made on the landing beats an EMPTY session sitting under it.
   //
   // `swapAgent` is DECIDED BY THE CALLER, and it has to be. The condition is
@@ -12076,7 +12077,9 @@ async function ensureWsReady(swapAgent = false, releaseLeaving = false) {
     // `newChat` would try, but its own helper reads `_sessionHasTurns`,
     // which the caller has already set (see `_releaseSwappedEmptySession`).
     await _releaseSwappedEmptySession(releaseLeaving);
-    await newChat(_pendingAgentSlug || undefined);
+    await newChat(_pendingAgentSlug || undefined, undefined, {
+      beforeOpen: (chatId) => _carryUploadsToChat(attachments, chatId),
+    });
   } else if (ws && ws.readyState === 1) {
     return;
   } else if (currentChatId) {
@@ -12300,7 +12303,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   const heldChatId = currentChatId;
   try {
     _resetWsReconnect();
-    await ensureWsReady(swapAgent, releaseLeaving);
+    await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);
     submitChatId = currentChatId;
     afterMessageId = _lastPersistedMessageId();
     if (holdComposer && submitChatId !== heldChatId) {

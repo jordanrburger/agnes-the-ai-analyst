@@ -90,7 +90,8 @@ const _flushUserNoteDismissals = () => {};
 const _releaseEmptyCurrentSession = async () => {};
 const setThreadTitle = () => {};
 const _journeyTag = () => {};
-const openSession = () => {};
+const opened = [];
+const openSession = (id) => { opened.push(id); };
 let _openGeneration = 0;
 const _agentsLoaded = Promise.resolve();
 const _agentById = () => null;
@@ -679,10 +680,54 @@ def test_every_upload_dialog_hands_its_chat_to_add_uploaded():
 def test_the_carry_sits_after_the_held_composer_return_and_before_the_send():
     js = CHAT_JS.read_text(encoding="utf-8")
     submit = _function(js, "async function submitUserMessage(")
-    swap = submit.index("await ensureWsReady(swapAgent, releaseLeaving);")
+    swap = submit.index("await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);")
     held = submit.index("if (holdComposer && submitChatId !== heldChatId)")
     early_return = submit.index("return;", held)
     carry = submit.index("await _carryUploadsToChat(pendingAttachments, submitChatId)")
     send = submit.index("ws.send(", swap)
     assert swap < held < early_return < carry < send
     assert "swapAgent" not in submit[submit.rindex("\n", 0, carry) : carry]
+
+
+def test_new_chat_runs_its_before_open_step_with_the_new_id_before_the_session_opens():
+    out = _run(
+        """
+const seen = [];
+await newChat(undefined, undefined, { beforeOpen: async (id) => { seen.push([id, opened.length]); } });
+out.seen = seen;
+out.opened = opened;
+"""
+    )
+    assert out["seen"] == [["s1", 0]]
+    assert out["opened"] == ["s1"]
+
+
+def test_a_swap_attaches_the_pending_uploads_before_the_new_session_opens():
+    js = CHAT_JS.read_text(encoding="utf-8")
+    script = (
+        r"""
+let ws = null;
+let currentChatId = "old";
+let _pendingAgentSlug = "agnes";
+let _pendingUploadChatId = null;
+const events = [];
+const _releaseSwappedEmptySession = async () => { events.push("release"); };
+const _carryUploadsToChat = async (items, id) => { events.push(["carry", items.map((i) => i.uploadName), id]); };
+const newChat = async (slug, artifactId, opts = {}) => {
+  if (opts.beforeOpen) await opts.beforeOpen("new");
+  events.push(["open", "new"]);
+  ws = { readyState: 1 };
+};
+const openSession = async () => { events.push("reopen"); };
+"""
+        + _function(js, "async function ensureWsReady(")
+        + """
+(async () => {
+  await ensureWsReady(true, false, [{ uploadName: "big.csv" }]);
+  console.log(JSON.stringify(events));
+})();"""
+    )
+    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    events = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert events == ["release", ["carry", ["big.csv"], "new"], ["open", "new"]]
