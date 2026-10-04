@@ -1191,6 +1191,8 @@ RETIRED_TOOL_ALIASES: dict[str, str] = {
 }
 RETIRED_TOOL_NAMES: frozenset[str] = frozenset(RETIRED_TOOL_ALIASES)
 
+_RESERVED_TOOL_NAMES: frozenset[str] = frozenset(FOUNDATION_TOOL_NAMES) | RETIRED_TOOL_NAMES
+
 
 ADMIN_TOOL_NAMES: frozenset[str] = frozenset(n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_"))
 
@@ -1273,6 +1275,24 @@ def _adapter_description(exposed_name: str) -> Callable[[Callable], Callable]:
         return fn
 
     return apply
+
+
+def _advertise_pinned_adapter_schemas(mcp: FastMCP) -> None:
+    from app.chat.runner import adapter_tool_schema
+    from src.wallet.access_adapters import ADAPTERS
+
+    for adapter in ADAPTERS.values():
+        for adapter_tool in adapter.tools:
+            registered = mcp._tool_manager.get_tool(adapter_tool.exposed_name)
+            if registered is None:
+                raise LookupError(adapter_tool.exposed_name)
+            registered.parameters = adapter_tool_schema(adapter_tool.input_schema)
+
+
+def is_reserved_tool_name(name: str) -> bool:
+    from src.wallet.access_adapters import adapter_tool
+
+    return name in _RESERVED_TOOL_NAMES or adapter_tool(name) is not None
 
 
 def feature_hidden_tool_names() -> frozenset[str]:
@@ -9877,4 +9897,5 @@ def register_foundation_tools(
     for _old_name, _new_name in RETIRED_TOOL_ALIASES.items():
         _register_retired_alias(mcp, _old_name, locals()[_new_name])
 
+    _advertise_pinned_adapter_schemas(mcp)
     return list(FOUNDATION_TOOL_NAMES)

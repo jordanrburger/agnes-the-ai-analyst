@@ -399,3 +399,47 @@ def test_access_list_share_and_usage_reach_their_routes(monkeypatch):
         "/api/v1/wallet/access/a1/usage",
         {"group_by": "agent"},
     )
+
+
+def _pinned_with_access_id(adapter_tool) -> dict:
+    schema = adapter_tool.input_schema
+    return {
+        **schema,
+        "properties": {
+            **schema["properties"],
+            "access_id": {"type": "string", "description": "The Purchased Access to use; Agnes picks one when empty"},
+        },
+    }
+
+
+def _assert_pinned_schemas(mcp):
+    tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
+    for adapter_tool in _adapter_tools():
+        listed = tools[adapter_tool.exposed_name].inputSchema
+        assert listed == _pinned_with_access_id(adapter_tool), adapter_tool.exposed_name
+    call_options = tools["apify_call_actor"].inputSchema["properties"]["callOptions"]
+    assert "maxTotalChargeUsd" in call_options["properties"]
+    assert tools["apify_call_actor"].inputSchema["properties"]["waitSecs"]["maximum"] == 45
+
+
+def test_adapter_tools_advertise_the_pinned_schema_on_sse():
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    from app.api import mcp_http
+
+    _assert_pinned_schemas(mcp_http.mcp)
+
+
+def test_adapter_tools_advertise_the_pinned_schema_on_streamable(seeded_app):
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    mcp = seeded_app["client"].app.state.mcp_streamable_instance
+    assert mcp is not None
+    _assert_pinned_schemas(mcp)
+
+
+def test_native_and_mcp_advertise_the_same_adapter_schema():
+    from app.api import mcp_http
+
+    tools = {t.name: t for t in asyncio.run(mcp_http.mcp.list_tools())}
+    native = {name: schema for name, _description, schema, _ in runner._access_tool_specs()}
+    for adapter_tool in _adapter_tools():
+        assert native[adapter_tool.exposed_name] == tools[adapter_tool.exposed_name].inputSchema

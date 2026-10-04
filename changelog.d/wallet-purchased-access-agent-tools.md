@@ -13,3 +13,10 @@
   policy that denies a tool still wins. `wallet_buy_access` is hidden while
   the `wallet` switch is off; the other tools stay listed. A new purchase is
   callable on every replica at once, without re-registering anything.
+- **Agnes tool names are reserved for MCP passthrough tools.** A passthrough
+  tool cannot take the name of an Agnes tool, including the Purchased Access
+  tools: `POST`/`PUT /api/admin/mcp-tools` answer `409 tool_name_reserved`,
+  and a registry row that already holds such a name is skipped with a
+  warning, so it can no longer replace the Agnes tool's schema or hide it
+  from `tools/list`. A marketplace plugin can no longer supply an MCP server
+  named `agnes-wallet`.

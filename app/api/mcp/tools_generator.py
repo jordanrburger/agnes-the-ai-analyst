@@ -314,6 +314,8 @@ def register_passthrough_tools(
 
     from src.wallet.access_classify import SourceClassificationUnavailable, without_purchased
 
+    from app.api.mcp.foundation_tools import is_reserved_tool_name
+
     candidates = tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True)
     try:
         tools = without_purchased(candidates, key="source_id")
@@ -326,6 +328,12 @@ def register_passthrough_tools(
         if source is None or not source.get("enabled", True):
             logger.warning(
                 "passthrough %s skipped — source %s missing/disabled", tool["exposed_name"], tool["source_id"]
+            )
+            continue
+
+        if is_reserved_tool_name(tool["exposed_name"]) or mcp_instance._tool_manager.get_tool(tool["exposed_name"]):
+            logger.warning(
+                "passthrough %s skipped — the name is reserved for an Agnes tool; rename it", tool["exposed_name"]
             )
             continue
 
@@ -515,6 +523,10 @@ def install_grant_filtered_list_tools(
             # yet, but log loudly: this is a security-visibility control.
             logger.exception("could not snapshot passthrough universe; tools/list filter disabled")
             universe = set()
+
+    from app.api.mcp.foundation_tools import is_reserved_tool_name
+
+    universe = {name for name in universe if not is_reserved_tool_name(name)}
 
     async def _filtered_list_tools():
         all_tools = await base_list_tools()

@@ -109,6 +109,25 @@ def test_cross_human_call_and_discovery_on_every_surface(env, monkeypatch):
     streamable_list = _streamable(monkeypatch, app, "wallet_access_list", relay_b)
     assert mine["id"] not in {a["access_id"] for a in streamable_list["accesses"]}
 
+    bearer["token"] = relay_b
+    managed = [
+        asyncio.run(runner._access_share({"access_id": mine["id"], "sharing": ["everyone"]})),
+        asyncio.run(runner._access_usage({"access_id": mine["id"]})),
+    ]
+    bearer.clear()
+    managed += [
+        _sse("wallet_access_share", relay_b, access_id=mine["id"], sharing=["everyone"]),
+        _sse("wallet_access_usage", relay_b, access_id=mine["id"]),
+        _streamable(monkeypatch, app, "wallet_access_share", relay_b, access_id=mine["id"], sharing=["everyone"]),
+        _streamable(monkeypatch, app, "wallet_access_usage", relay_b, access_id=mine["id"]),
+    ]
+    assert [(m["error"], m["http_status"]) for m in managed] == [("access_not_found", 404)] * 6
+    from src.repositories import wallet_access_repo
+
+    after = wallet_access_repo().get_access(mine["id"])
+    assert after["share_everyone"] is False
+    assert _rows(env, "SELECT * FROM purchased_access_groups WHERE access_id = :a", a=mine["id"]) == []
+
     assert env["apify"].rpc_methods().count("tools/call") == 0
     owned = _sse("apify_search_actors", _bearer(_agent_pat("ag_x", "ua")), keywords="maps")
     assert owned["ok"] is True and owned["access_id"] == mine["id"]

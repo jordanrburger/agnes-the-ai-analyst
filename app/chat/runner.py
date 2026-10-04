@@ -295,7 +295,8 @@ def _mcp_tool_is_read_only(tool_name: str) -> bool:
     return server == _AGNES_MCP_SERVER_NAME and tool in _READ_ONLY_AGNES_MCP_TOOLS
 
 
-_WALLET_SERVER_PREFIX = "mcp__agnes-wallet__"
+_WALLET_MCP_SERVER_NAME = "agnes-wallet"
+_WALLET_SERVER_PREFIX = f"mcp__{_WALLET_MCP_SERVER_NAME}__"
 _NATIVE_READ_ONLY_WALLET_TOOLS = frozenset(
     _WALLET_SERVER_PREFIX + name
     for name in (
@@ -2342,7 +2343,7 @@ _ACCESS_ID_PROPERTY = {
 }
 
 
-def _native_adapter_schema(schema: dict) -> dict:
+def adapter_tool_schema(schema: dict) -> dict:
     return {**schema, "properties": {**schema.get("properties", {}), "access_id": _ACCESS_ID_PROPERTY}}
 
 
@@ -2620,7 +2621,7 @@ def _access_tool_specs() -> list[tuple[str, str, dict, object]]:
         async def _adapter_call(args: dict, _name: str = name) -> dict:
             return await _access_tool(_name, args)
 
-        specs.append((name, description, _native_adapter_schema(schema), _adapter_call))
+        specs.append((name, description, adapter_tool_schema(schema), _adapter_call))
     return specs
 
 
@@ -2651,7 +2652,7 @@ def _wallet_mcp_server():
         return await _wallet_discover_tool_result(args)
 
     return create_sdk_mcp_server(
-        "agnes-wallet", tools=[_paid_fetch_tool, _wallet_status_tool, _wallet_discover_tool, *access_tools]
+        _WALLET_MCP_SERVER_NAME, tools=[_paid_fetch_tool, _wallet_status_tool, _wallet_discover_tool, *access_tools]
     )
 
 
@@ -3510,7 +3511,7 @@ async def _real_agent_loop(
         mcp_servers = {**mcp_servers, "agnes-delegation": delegation_server}
     wallet_server = _wallet_mcp_server()
     if wallet_server is not None:
-        mcp_servers = {**mcp_servers, "agnes-wallet": wallet_server}
+        mcp_servers = {**mcp_servers, _WALLET_MCP_SERVER_NAME: wallet_server}
     options_kwargs: dict = dict(
         permission_mode="bypassPermissions",
         cwd=str(workdir),
