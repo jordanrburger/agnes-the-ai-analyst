@@ -1,138 +1,127 @@
-import { Button, Checkbox, FormGroup, Label } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { IndexSection, RowActions, SidePanel } from '../../../patterns'
 import {
   allowancesKeys,
   type Allowance,
-  type AllowanceBody,
+  type AllowanceControlResult,
   type AllowancesApi,
 } from '../api/allowances'
+import { exposureApi, exposureKeys } from '../api/exposure'
+import { peopleApi } from '../api/people'
 import { errorText } from '../format'
+import { ControlResultDialog } from '../shell/ControlResultDialog'
+import { MUTED } from '../shell/StatusBadge'
 import type { Toast } from '../shell/toast'
+import { useInvalidateWallet } from '../shell/WalletHeaderActions'
+import { useWalletApi } from '../shell/useWalletOverview'
+import { ContainmentDialog, personLabel } from '../ui'
+import { AllowanceForm, type AllowanceDraft } from './AllowanceForm'
 import { ALLOWANCE_COLUMNS, matchesAllowance } from './columns'
+import { allowanceControlState } from './controlState'
 
 interface Editing {
   allowance: Allowance | null
 }
 
-function AllowanceForm({
-  allowance,
-  busy,
-  error,
-  onSubmit,
-}: {
-  allowance: Allowance | null
-  busy: boolean
-  error: string | null
-  onSubmit: (userId: string, body: AllowanceBody) => void
-}) {
-  const [user, setUser] = useState(allowance?.user.email ?? allowance?.user.id ?? '')
-  const [daily, setDaily] = useState(allowance?.daily_usd ?? '')
-  const [monthly, setMonthly] = useState(allowance?.monthly_usd ?? '')
-  const [frozen, setFrozen] = useState(allowance?.frozen ?? false)
-  const ready = user.trim() !== '' && daily.trim() !== '' && monthly.trim() !== ''
-
-  return (
-    <div className="tw:flex tw:flex-col tw:gap-4">
-      <FormGroup>
-        <Label htmlFor="wallet-allowance-user">
-          Email <Label.Required />
-        </Label>
-        <FormGroup.TextInput
-          id="wallet-allowance-user"
-          type="email"
-          autoComplete="off"
-          disabled={allowance !== null}
-          value={user}
-          onValueChange={setUser}
-        />
-      </FormGroup>
-      <FormGroup>
-        <Label htmlFor="wallet-allowance-daily">
-          Daily limit (USD) <Label.Required />
-        </Label>
-        <FormGroup.TextInput
-          id="wallet-allowance-daily"
-          inputMode="decimal"
-          autoComplete="off"
-          value={daily}
-          onValueChange={setDaily}
-        />
-      </FormGroup>
-      <FormGroup>
-        <Label htmlFor="wallet-allowance-monthly">
-          Monthly limit (USD) <Label.Required />
-        </Label>
-        <FormGroup.TextInput
-          id="wallet-allowance-monthly"
-          inputMode="decimal"
-          autoComplete="off"
-          value={monthly}
-          onValueChange={setMonthly}
-        />
-      </FormGroup>
-      <Checkbox
-        id="wallet-allowance-frozen"
-        aria-label="Frozen"
-        checked={frozen}
-        onCheckedChange={(checked) => setFrozen(checked === true)}
-        description="Frozen: this user's agents cannot make new Wallet Purchases"
-      />
-      {error && (
-        <p role="alert" className="tw:text-destructive">
-          {error}
-        </p>
-      )}
-      <Button
-        type="button"
-        variant="primary"
-        disabled={!ready || busy}
-        onClick={() =>
-          onSubmit(allowance ? allowance.user.id : user.trim(), {
-            daily_usd: daily.trim(),
-            monthly_usd: monthly.trim(),
-            frozen,
-          })
-        }
-      >
-        Save allowance
-      </Button>
-    </div>
-  )
+interface Saving {
+  draft: AllowanceDraft
+  reason?: string
+  wasFrozen: boolean
 }
 
-export function AllowancesPanel({ client, toast }: { client: AllowancesApi; toast: Toast }) {
+interface Shown {
+  title: string
+  result: AllowanceControlResult
+}
+
+const USAGE_NOTE =
+  'Usage counts purchases by purchase date, UTC; pending means reserved or signed and not yet settled. What is left is not guaranteed: Spending Mandates, merchant limits and the wallet balance also limit what an agent can spend.'
+
+export function AllowancesPanel({
+  client,
+  toast,
+  canControl,
+}: {
+  client: AllowancesApi
+  toast: Toast
+  canControl: boolean
+}) {
+  const api = useWalletApi()
+  const people = useMemo(() => peopleApi(api), [api])
   const queryClient = useQueryClient()
+  const invalidateWallet = useInvalidateWallet()
   const [filter, setFilter] = useState('')
   const [editing, setEditing] = useState<Editing | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
+  const [freezing, setFreezing] = useState<AllowanceDraft | null>(null)
+  const [shown, setShown] = useState<Shown | null>(null)
   const allowances = useQuery({ queryKey: allowancesKeys.all, queryFn: client.list })
+  const exposure = useQuery({
+    queryKey: exposureKeys.get('user', freezing?.user.id ?? ''),
+    queryFn: () => exposureApi(api).get('user', freezing?.user.id ?? ''),
+    enabled: freezing !== null,
+  })
 
   const save = useMutation({
-    mutationFn: ({ userId, body }: { userId: string; body: AllowanceBody }) =>
-      client.set(userId, body),
-    onSuccess: () => {
-      toast('Allowance saved', 'success')
+    mutationFn: ({ draft, reason }: Saving) =>
+      client.set(draft.user.id, {
+        daily_usd: draft.daily_usd,
+        monthly_usd: draft.monthly_usd,
+        frozen: draft.frozen,
+        ...(reason ? { frozen_reason: reason } : {}),
+      }),
+    onSuccess: (result, { reason, wasFrozen }) => {
       setEditing(null)
-      return queryClient.invalidateQueries({ queryKey: allowancesKeys.all })
+      setFreezing(null)
+      if (reason) setShown({ title: 'Allowance frozen', result })
+      else if (wasFrozen && !result.after.frozen) setShown({ title: 'Allowance unfrozen', result })
+      else toast('Allowance saved', 'success')
+      return Promise.all([
+        invalidateWallet(),
+        queryClient.invalidateQueries({ queryKey: allowancesKeys.all }),
+      ])
     },
     onError: (e: Error) => setFormError(e.message),
   })
 
   const open = (allowance: Allowance | null) => {
     setFormError(null)
+    save.reset()
     setEditing({ allowance })
   }
 
+  const startFreeze = (draft: AllowanceDraft) => {
+    save.reset()
+    setEditing(null)
+    setFreezing({ ...draft, frozen: true })
+  }
+
+  const submit = (draft: AllowanceDraft, current: Allowance | null) => {
+    setFormError(null)
+    const wasFrozen = current?.frozen ?? false
+    if (draft.frozen && !wasFrozen) startFreeze(draft)
+    else save.mutate({ draft, wasFrozen })
+  }
+
+  const cancelFreeze = useCallback(() => {
+    setFreezing(null)
+    save.reset()
+  }, [save])
+  const closeResult = useCallback(() => setShown(null), [])
+
   return (
     <>
+      <p className={`${MUTED} tw:text-sm`}>{USAGE_NOTE}</p>
       <IndexSection
-        title="Spending allowances"
+        title="Spending Allowances"
         actions={
-          <Button type="button" size="small" variant="primary" onClick={() => open(null)}>
-            Set allowance
-          </Button>
+          canControl ? (
+            <Button type="button" size="small" variant="primary" onClick={() => open(null)}>
+              Set allowance
+            </Button>
+          ) : undefined
         }
         query={{
           data: allowances.data,
@@ -141,60 +130,101 @@ export function AllowancesPanel({ client, toast }: { client: AllowancesApi; toas
           error: allowances.error,
         }}
         search={{
-          label: 'Search allowances by email or name',
-          placeholder: 'Search by email or name…',
+          label: 'Search allowances by name or email',
+          placeholder: 'Search by name or email…',
           value: filter,
           onChange: setFilter,
           matches: matchesAllowance,
         }}
         count={{ noun: 'allowance' }}
+        empty={
+          <p className={MUTED}>
+            {`Nobody has a Spending Allowance yet. Agents buy only for people who have one${canControl ? ': use Set allowance to give someone a daily and monthly limit.' : '.'}`}
+          </p>
+        }
         body={{
           columns: ALLOWANCE_COLUMNS,
           rowKey: (a) => a.user.id,
-          rowActions: (a) => (
-            <RowActions
-              actions={[
-                {
-                  label: 'Edit',
-                  title: `Edit ${a.user.email ?? a.user.id}`,
-                  onClick: () => open(a),
-                },
-              ]}
-            />
-          ),
+          rowActions: canControl
+            ? (a) => (
+                <RowActions
+                  actions={[
+                    {
+                      label: 'Edit',
+                      title: `Edit the allowance of ${personLabel(a.user)}`,
+                      onClick: () => open(a),
+                    },
+                    ...(a.frozen || a.user.deleted
+                      ? []
+                      : [
+                          {
+                            label: 'Freeze',
+                            title: `Freeze the allowance of ${personLabel(a.user)}`,
+                            onClick: () =>
+                              startFreeze({
+                                user: a.user,
+                                daily_usd: a.daily_usd,
+                                monthly_usd: a.monthly_usd,
+                                frozen: true,
+                              }),
+                          },
+                        ]),
+                  ]}
+                />
+              )
+            : undefined,
           messages: {
             loading: 'Loading allowances…',
-            empty: 'No user has a spending allowance yet.',
-            nothingFound: `No allowances match "${filter}"`,
+            empty: 'Nobody has a Spending Allowance yet.',
+            nothingFound: `No allowances match “${filter}”`,
             failed: allowances.error
               ? 'Failed to load allowances: ' + errorText(allowances.error)
               : undefined,
           },
         }}
       />
-      <SidePanel
-        open={editing !== null}
-        onOpenChange={(isOpen) => !isOpen && setEditing(null)}
-        title={editing?.allowance ? 'Edit allowance' : 'Set allowance'}
-        subtitle={
-          editing?.allowance
-            ? (editing.allowance.user.email ?? editing.allowance.user.id)
-            : undefined
-        }
-      >
-        {editing && (
-          <AllowanceForm
-            key={editing.allowance?.user.id ?? 'new'}
-            allowance={editing.allowance}
-            busy={save.isPending}
-            error={formError}
-            onSubmit={(userId, body) => {
-              setFormError(null)
-              save.mutate({ userId, body })
-            }}
-          />
-        )}
-      </SidePanel>
+      {canControl && (
+        <SidePanel
+          open={editing !== null}
+          onOpenChange={(isOpen) => !isOpen && setEditing(null)}
+          title={editing?.allowance ? 'Edit allowance' : 'Set allowance'}
+          subtitle={editing?.allowance ? personLabel(editing.allowance.user) : undefined}
+        >
+          {editing && (
+            <AllowanceForm
+              key={editing.allowance?.user.id ?? 'new'}
+              allowance={editing.allowance}
+              busy={save.isPending}
+              error={formError}
+              search={people.search}
+              onSubmit={(draft) => submit(draft, editing.allowance)}
+            />
+          )}
+        </SidePanel>
+      )}
+      {freezing && (
+        <ContainmentDialog
+          open
+          control="freeze_person"
+          scopeLabel={`${personLabel(freezing.user)}’s Spending Allowance`}
+          exposure={exposure.data}
+          exposureError={exposure.isError ? errorText(exposure.error) : null}
+          reasonRequired
+          busy={save.isPending}
+          error={save.isError ? errorText(save.error) : null}
+          onCancel={cancelFreeze}
+          onConfirm={(reason) => save.mutate({ draft: freezing, reason, wasFrozen: false })}
+        />
+      )}
+      {shown && (
+        <ControlResultDialog
+          title={shown.title}
+          before={allowanceControlState(shown.result.before)}
+          after={allowanceControlState(shown.result.after)}
+          exposure={shown.result.exposure}
+          onClose={closeResult}
+        />
+      )}
     </>
   )
 }
