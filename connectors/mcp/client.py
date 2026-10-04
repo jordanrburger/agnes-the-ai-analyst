@@ -49,6 +49,7 @@ from mcp.client.stdio import stdio_client
 # yield arity), not an import swap; until that happens `mcp<2` in pyproject is
 # what keeps this callable, and `test_mcp_client_transport.py` guards both ends.
 from mcp.client.streamable_http import streamablehttp_client
+from mcp.shared.exceptions import McpError
 
 from connectors.mcp.bounded_session import BoundedClientSession
 
@@ -816,14 +817,16 @@ class _CallerAbort(Exception):
 
 
 def _contained_outcome(exc: BaseException, failure: Optional[BaseException]) -> BaseException:
-    from src.wallet.access_network import DestinationRefused, ResponseTooLarge, UpstreamFailure
+    from src.wallet.access_network import DestinationRefused, ResponseTooLarge, UpstreamFailure, UpstreamRpcError
 
     if isinstance(exc, (anyio.get_cancelled_exc_class(), KeyboardInterrupt, SystemExit, GeneratorExit)):
         return exc
     if failure is not None:
         return failure
     leaf = _single_leaf(exc)
-    if isinstance(leaf, (_CallerAbort, DestinationRefused, ResponseTooLarge, TimeoutError, UpstreamFailure)):
+    if isinstance(
+        leaf, (_CallerAbort, DestinationRefused, ResponseTooLarge, TimeoutError, UpstreamFailure, UpstreamRpcError)
+    ):
         return leaf
     return UpstreamFailure(type(leaf if leaf is not None else exc).__name__)
 
@@ -1067,7 +1070,14 @@ async def call_tool_async(
                     await before_call()
                 except Exception as exc:
                     raise _CallerAbort(exc) from None
-            result = await session.call_tool(tool_name, arguments or {})
+            try:
+                result = await session.call_tool(tool_name, arguments or {})
+            except McpError as exc:
+                if pinned is None:
+                    raise
+                from src.wallet.access_network import UpstreamRpcError
+
+                raise UpstreamRpcError(exc.error.code, exc.error.message) from None
             is_error = bool(getattr(result, "isError", False))
             return _to_call_result(
                 result.content,

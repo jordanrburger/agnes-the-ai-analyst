@@ -22,7 +22,20 @@ class HookedApify(FakeApify):
         self.on_initialize = kwargs.pop("on_initialize", None)
         self.on_call = kwargs.pop("on_call", None)
         self.call_result = kwargs.pop("call_result", None)
+        self.rpc_error = kwargs.pop("rpc_error", None)
         super().__init__(**kwargs)
+
+    def _mcp(self, entry: dict[str, Any]) -> Any:
+        message = json.loads(entry["body"])
+        if self.rpc_error is not None and message.get("method") == "tools/call":
+            from starlette.responses import Response
+
+            from tests.wallet.fake_apify import sse_event
+
+            reply = {"jsonrpc": "2.0", "id": message["id"], "error": self.rpc_error}
+            headers = {"content-type": "text/event-stream", "mcp-session-id": self.session_id}
+            return Response(sse_event(reply), status_code=200, headers=headers)
+        return super()._mcp(entry)
 
     def _result(self, method: str | None, params: dict[str, Any]) -> dict[str, Any]:
         if method == "initialize" and self.on_initialize is not None:
@@ -362,21 +375,53 @@ def test_result_scrubbed_with_snapshot_even_if_generation_deleted_mid_call(env):
     assert "[credential removed]" in result.text
 
 
-def test_errors_never_carry_upstream_text_or_token(env, caplog):
+def test_tool_error_result_is_returned_scrubbed(env, caplog):
     access = _access()
-    marker = "UPSTREAM-SECRET-MESSAGE"
+    marker = "UPSTREAM-TOOL-MESSAGE"
     fake = HookedApify(
         token=TOKEN,
         call_result={**_search_result(f"{marker} {TOKEN}"), "isError": True},
     )
     with caplog.at_level(logging.DEBUG):
         result = _execute("apify_search_actors", SEARCH, _owner(), fake)
-    assert result.error == "upstream_error"
-    dumped = repr(result) + json.dumps({"text": result.text, "data": result.data})
-    assert marker not in dumped and TOKEN not in dumped
+    assert not result.ok and result.error == "upstream_error"
+    assert marker in result.text and TOKEN not in result.text
+    assert TOKEN not in repr(result) + json.dumps({"text": result.text, "data": result.data})
     row = _usage(env["engine"], access["id"])[0]
+    assert (row["outcome"], row["error_code"]) == ("upstream_error", "upstream_error")
     assert marker not in json.dumps(row, default=str) and TOKEN not in json.dumps(row, default=str)
     assert marker not in caplog.text and TOKEN not in caplog.text
+
+
+def test_rpc_error_detail_reaches_caller_without_token(env, caplog):
+    access = _access()
+    message = (
+        f"Input validation error: /waitSecs: must be <= 45\x07 bearer {TOKEN} " + json.dumps(TOKEN) + " " + "y" * 900
+    )
+    fake = HookedApify(token=TOKEN, rpc_error={"code": -32602, "message": message})
+    with caplog.at_level(logging.DEBUG):
+        result = _execute("apify_search_actors", SEARCH, _owner(), fake)
+    assert not result.ok and result.error == "upstream_error"
+    assert result.detail is not None
+    assert "/waitSecs: must be <= 45" in result.detail
+    assert TOKEN not in result.detail and "\x07" not in result.detail
+    assert len(result.detail) <= 500
+    assert result.text == "" and result.data is None
+    row = _usage(env["engine"], access["id"])[0]
+    dumped = json.dumps(row, default=str)
+    assert row["error_code"] == "upstream_error" and "waitSecs" not in dumped and TOKEN not in dumped
+    assert "waitSecs" not in caplog.text and TOKEN not in caplog.text
+
+
+def test_transport_failure_stays_code_only(env, monkeypatch):
+    _settings(monkeypatch, access_call_timeout_seconds=2)
+    _access()
+    marker = "BROKEN-INIT-MARKER"
+    fake = FakeApify(token=TOKEN, raw_sse={"initialize": f"event: message\ndata: {marker} {TOKEN}\n\n".encode()})
+    result = _execute("apify_search_actors", SEARCH, _owner(), fake)
+    assert not result.ok and result.error in ("upstream_error", "timeout")
+    assert result.detail is None
+    assert marker not in repr(result) and TOKEN not in repr(result)
 
 
 def test_arguments_validated_against_pinned_schema(env):

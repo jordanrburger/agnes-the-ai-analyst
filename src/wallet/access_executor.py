@@ -3,7 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -15,7 +16,9 @@ from src.wallet.access_network import (
     DestinationRefused,
     PinnedConnection,
     ResponseTooLarge,
+    UpstreamRpcError,
     credential_scope,
+    scrub,
     scrub_value,
 )
 from src.wallet.access_policy import AccessDenied, AuthorizationBasis, authorize_call, usable_accesses
@@ -25,6 +28,9 @@ if TYPE_CHECKING:
     from src.wallet.access_adapters import AccessAdapter, AdapterTool
 
 logger = logging.getLogger(__name__)
+
+MAX_DETAIL_CHARS = 500
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 @dataclass(frozen=True)
@@ -36,6 +42,7 @@ class AccessCallResult:
     data: Any
     truncated: bool
     error: str | None
+    detail: str | None = None
 
 
 @dataclass(frozen=True)
@@ -218,6 +225,11 @@ def _shape_result(text: str, data: Any, secrets: tuple[str, ...]) -> tuple[str, 
     return clean_text, clean_data, cut
 
 
+def _detail(message: object, secrets: tuple[str, ...]) -> str:
+    text = scrub(str(message), secrets)
+    return _CONTROL_CHARS.sub("", text)[:MAX_DETAIL_CHARS]
+
+
 def _classify(exc: BaseException) -> tuple[str, str]:
     if isinstance(exc, AccessDenied):
         return "denied", exc.code
@@ -307,20 +319,20 @@ async def execute(
         outcome, code = _classify(exc)
         await asyncio.to_thread(_finish, prepared.usage_id, outcome, code)
         _log(prepared, tool, outcome, exc)
-        return _refused(code, access_key, prepared.usage_id)
-    if result.is_error:
-        await asyncio.to_thread(_finish, prepared.usage_id, "upstream_error", "upstream_error")
-        _log(prepared, tool, "upstream_error")
-        return _refused("upstream_error", access_key, prepared.usage_id)
-    await asyncio.to_thread(_finish, prepared.usage_id, "ok", None)
-    _log(prepared, tool, "ok")
+        refused = _refused(code, access_key, prepared.usage_id)
+        if isinstance(exc, UpstreamRpcError):
+            return replace(refused, detail=_detail(exc.detail, prepared.secrets))
+        return refused
+    outcome, code = ("upstream_error", "upstream_error") if result.is_error else ("ok", None)
+    await asyncio.to_thread(_finish, prepared.usage_id, outcome, code)
+    _log(prepared, tool, outcome)
     text, data, truncated = _shape_result(result.text, result.data, prepared.secrets)
     return AccessCallResult(
-        ok=True,
+        ok=not result.is_error,
         access_id=access_key,
         usage_id=prepared.usage_id,
         text=text,
         data=data,
         truncated=truncated,
-        error=None,
+        error=code,
     )
