@@ -3529,9 +3529,7 @@ class TestWalletMandates:
         mandates = c.get("/api/v1/wallet/mandates", headers=h)
         revoked = c.delete("/api/v1/wallet/mandates/missing", headers=h)
         finance_mandates = c.get("/api/v1/wallet/finance/mandates", headers=h)
-        revocation = c.put(
-            "/api/v1/wallet/finance/mandates/missing/revocation", headers=h, json={"reason": "smoke"}
-        )
+        revocation = c.put("/api/v1/wallet/finance/mandates/missing/revocation", headers=h, json={"reason": "smoke"})
         people = c.get("/api/v1/wallet/people", headers=h, params={"q": "admin"})
         funding_users = c.get("/api/v1/wallet/finance/funding-users", headers=h, params={"q": "admin"})
         create = c.post(
@@ -3781,6 +3779,47 @@ class TestWalletFinance:
         assert reconciliation.status_code == 404
         assert ledger.status_code == 404
         assert exposure.status_code == 404
+
+
+class TestWalletFinanceR2:
+    COVERED_ROUTES: ClassVar[set[str]] = {
+        "GET /api/v1/wallet/finance/trend",
+        "GET /api/v1/wallet/finance/top",
+        "GET /api/v1/wallet/finance/agents",
+        "GET /api/v1/wallet/finance/mandates/{mandate_id}",
+        "GET /api/v1/wallet/notices/{notice_id}",
+        "PUT /api/v1/wallet/notices/{notice_id}/acknowledgement",
+        "PUT /api/v1/wallet/notices/{notice_id}/resolution",
+        "GET /api/v1/wallet/notice-settings",
+        "PUT /api/v1/wallet/notice-settings",
+    }
+
+    def test_round_trip_or_typed_501(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        responses = [
+            c.get("/api/v1/wallet/finance/trend", headers=h),
+            c.get("/api/v1/wallet/finance/top", headers=h, params={"dimension": "merchant"}),
+            c.get("/api/v1/wallet/finance/agents", headers=h),
+            c.get("/api/v1/wallet/finance/mandates/missing", headers=h),
+            c.get("/api/v1/wallet/notices/missing", headers=h),
+            c.put("/api/v1/wallet/notices/missing/acknowledgement", headers=h),
+            c.put("/api/v1/wallet/notices/missing/resolution", headers=h, json={"note": "smoke"}),
+            c.get("/api/v1/wallet/notice-settings", headers=h),
+            c.put("/api/v1/wallet/notice-settings", headers=h, json={"email_mode": "urgent"}),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            for r in responses:
+                assert r.status_code == 501, r.text
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        trend, top, agents, mandate, notice, ack, resolve, settings, changed = responses
+        assert trend.status_code == 404 and top.status_code == 404
+        assert agents.status_code == 200 and agents.json() == []
+        assert mandate.status_code == 404 and mandate.json()["detail"]["code"] == "mandate_not_found"
+        for r in (notice, ack, resolve):
+            assert r.status_code == 404 and r.json()["detail"]["code"] == "notice_not_found"
+        assert settings.status_code == 200 and settings.json()["email_mode"] == "all"
+        assert changed.status_code == 200 and changed.json()["email_mode"] == "urgent"
 
 
 KNOWN_UNTESTED = {
@@ -5857,8 +5896,12 @@ class TestAgentRunsSmoke:
         for sid in ("sch_a", "sch_b"):
             agent_schedules_repo().create(id=sid, agent_id=agent_id, name=sid, schedule="daily 06:00", prompt="p")
             agent_runs_repo().open_run(
-                id=f"run_{sid}", agent_id=agent_id, owner_user_id="analyst1", trigger_kind="schedule",
-                prompt="p", trigger_ref=sid,
+                id=f"run_{sid}",
+                agent_id=agent_id,
+                owner_user_id="analyst1",
+                trigger_kind="schedule",
+                prompt="p",
+                trigger_ref=sid,
             )
             agent_runs_repo().close_run(f"run_{sid}", "failed", error_code="boom")
         headers = self._headers(env)

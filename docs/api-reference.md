@@ -3191,6 +3191,55 @@ new wallet frozen. Reads are on MCP as `wallet_overview`, `wallet_purchases`,
 - /api/v1/wallet/unfreeze
 - /api/v1/wallet/resume-scan
 
+### `/api/v1/wallet/finance/trend`, `/top`, `/agents`, mandate and notice detail, `/notice-settings` - Agent Wallet trends and notice workflow
+
+The reads need a wallet manager or a Finance Reader, the notice workflow needs
+a manager with a human credential, and `/notice-settings` needs only a human
+credential. Every route answers `501 requires_postgres_backend` on DuckDB.
+
+`GET /finance/trend` (`since`, `until` as UTC days, default the 30 days ending
+tomorrow, at most 366; `basis` `reservation|chain`) returns `{basis, timezone,
+as_of, since, until, previous_since, previous_until, days, total_usd,
+pending_total_usd, previous_total_usd, change_pct, current_period_complete,
+recorded_basis_entries, previous_recorded_basis_entries,
+reconciled_through_block, scan_checked_at}`; every day is listed and a day
+without purchases is zero. The reservation basis carries pending spend and
+nulls the chain-only fields; the chain basis has no pending figure and counts,
+per period, settlements dated only by their recording time. `change_pct` is
+`null` without a previous total, and `current_period_complete` is false while
+the period includes today. `GET /finance/top` (`dimension`
+`merchant|person|agent`, `since`, `until`, `limit` 1..20 default 5) ranks by
+settled, then pending spend, then id; `purchase_count` counts settled and
+pending purchases. `GET /finance/agents` (`q`, `limit` 1..200) lists the agents
+that made a purchase or hold a Spending Mandate as `{id, name, deleted}`. `GET
+/finance/mandates/{mandate_id}` returns one Spending Mandate with its usage in
+the current window (`404 mandate_not_found`).
+
+`GET /notices/{notice_id}` returns one notice with `status`
+(`open|acknowledged|resolved`), who acknowledged and resolved it and when, the
+resolution note and `incident_key` (`404 notice_not_found`); `GET /notices`
+also takes `status`. `PUT /notices/{notice_id}/acknowledgement` and `PUT
+/notices/{notice_id}/resolution` (`{note}`, 1..1000 characters, `422
+note_required` / `note_too_long`) return `{before, after, after_is_current}`,
+answer `409 notice_already_acknowledged` / `notice_already_resolved`, and are
+audited with the actor and the before and after state; neither hides the live
+condition a notice reports. The overview's `attention_truncated` says when
+older open notices were left out of `attention`. `GET`/`PUT /notice-settings`
+(`{email_mode: all|urgent|none}`, `422 invalid_email_mode`) read and set the
+caller's own email preference and return `{email_mode, eligible_for,
+email_available, explanation}`. Reads are on MCP as `wallet_spend_trend`,
+`wallet_top_spend`, `wallet_agents`, `wallet_mandate` and `wallet_notice`; the
+notice workflow and the settings are never MCP-exposed.
+
+- /api/v1/wallet/finance/trend
+- /api/v1/wallet/finance/top
+- /api/v1/wallet/finance/agents
+- /api/v1/wallet/finance/mandates/{mandate_id}
+- /api/v1/wallet/notices/{notice_id}
+- /api/v1/wallet/notices/{notice_id}/acknowledgement
+- /api/v1/wallet/notices/{notice_id}/resolution
+- /api/v1/wallet/notice-settings
+
 ### `/api/v1/wallet/purchases` and `/api/v1/wallet/status` - Wallet Purchases (agents only)
 
 Two callers reach these routes, both agents. A live agent run calls them

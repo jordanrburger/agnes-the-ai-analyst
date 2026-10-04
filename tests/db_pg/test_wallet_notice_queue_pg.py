@@ -338,3 +338,22 @@ def test_notice_settings_default_and_repo(env):
     assert repo.get_notice_settings("fin1") == "none"
     with pytest.raises(ValueError):
         repo.set_notice_settings("fin1", "weekly")
+
+
+def test_duckdb_501(tmp_path, monkeypatch, pg_engine):
+    from tests.db_pg._parity_sweep_util import build_seeded_client
+
+    client, token = build_seeded_client("duckdb", tmp_path, monkeypatch, pg_engine)
+    headers = {"Authorization": f"Bearer {token}"}
+    calls = (
+        ("GET", f"{API}/notices/n1", {}),
+        ("PUT", f"{API}/notices/n1/acknowledgement", {}),
+        ("PUT", f"{API}/notices/n1/resolution", {"json": {"note": "fine"}}),
+        ("GET", f"{API}/notice-settings", {}),
+        ("PUT", f"{API}/notice-settings", {"json": {"email_mode": "none"}}),
+        ("GET", f"{API}/finance/mandates/m1", {}),
+    )
+    for method, url, kwargs in calls:
+        r = client.request(method, url, headers=headers, **kwargs)
+        assert r.status_code == 501, (method, url, r.text)
+        assert r.json()["error"] == "requires_postgres_backend"
