@@ -9,7 +9,7 @@
 **Tech Stack:** FastAPI, SQLAlchemy 2 on Postgres 16, `opentelemetry-proto`, typer (CLI), the repo's MCP foundation-tool registry.
 
 **Spec:** `docs/superpowers/specs/2026-10-03-session-telemetry-ingest-design.md`
-**Builds on:** Part 1, PR keboola/agnes-the-ai-analyst#3372 (`src/session_telemetry/*`, `src/repositories/client_sessions_pg.py`, migration `0192_client_sessions`). Start this plan only after #3372 has merged; branch from `main`.
+**Builds on:** Part 1, PR keboola/agnes-the-ai-analyst#3372 (`src/session_telemetry/*`, `src/repositories/client_sessions_pg.py`, migration `0193_client_sessions`). Start this plan only after #3372 has merged; branch from `main`.
 
 ## Global Constraints
 
@@ -1088,7 +1088,7 @@ Wiring:
 - `src/audit_posture.py`: `POSTURE["PUT /api/admin/telemetry/identities/{identity_id}"] = "telemetry.identity.assign"`, `POSTURE["DELETE /api/admin/telemetry/identities/{identity_id}"] = "telemetry.identity.unassign"`, `READ_POSTURE["GET /api/admin/telemetry/ingest"] = "telemetry.ingest_status.read"`, `READ_POSTURE["GET /api/admin/telemetry/identities"] = "telemetry.identities.read"`, and add both GET routes to `READ_SELF_AUDITING` (the handlers write their own rows).
 - `docs/api-reference.md`: rows for the four paths in the same section as Task 4 (or an admin subsection), each naming its CLI command and MCP tool (Tasks 6-7).
 - `tests/db_pg/test_endpoints_smoke.py`: a `TestTelemetryIngestAdminSmoke` class with `COVERED_ROUTES` = the four method-qualified paths; on DuckDB each answers `501`, on Postgres `GET`s answer `200` and `PUT`/`DELETE` of an unknown id answer `404`.
-- Parity sweeps: the two parameter-free GETs are PG-only, so add both to `_PG_ONLY_ROUTE_EXEMPTIONS` in `tests/db_pg/test_get_status_parity_sweep.py` with the reason "reads client_sessions / client_identities, PG-only tables (0192_client_sessions, A3 ratchet)".
+- Parity sweeps: the two parameter-free GETs are PG-only, so add both to `_PG_ONLY_ROUTE_EXEMPTIONS` in `tests/db_pg/test_get_status_parity_sweep.py` with the reason "reads client_sessions / client_identities, PG-only tables (0193_client_sessions, A3 ratchet)".
 
 - [ ] **Step 4: Run them to see them pass**
 

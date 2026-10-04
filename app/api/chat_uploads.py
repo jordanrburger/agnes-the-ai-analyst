@@ -60,7 +60,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from pydantic import BaseModel
 
 from app.auth.access import require_chat_access
-from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
+from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES, has_text_sidecar_extension
 from app.chat.workdir import (
     UPLOAD_STORAGE_BY_ID,
     UPLOADS_DIRNAME,
@@ -469,7 +469,9 @@ def _engine_provider_active(request: Request) -> bool:
     return getattr(cfg, "provider", "") == "kai-agent"
 
 
-async def _mid_conversation_delivery_warning(request: Request, size_bytes: int, chat_id: str | None) -> str | None:
+async def _mid_conversation_delivery_warning(
+    request: Request, size_bytes: int, chat_id: str | None, filename: str = ""
+) -> str | None:
     """Warn the user, at upload time, when a file cannot ride an engine turn
     into a sandbox that is ALREADY RUNNING for this conversation.
 
@@ -516,6 +518,11 @@ async def _mid_conversation_delivery_warning(request: Request, size_bytes: int, 
     owner = await asyncio.to_thread(routing.owner_of, chat_id)
     if owner is None:
         return None
+    if has_text_sidecar_extension(filename):
+        return (
+            f"This file is larger than {_MID_CONVERSATION_CEILING_KB} KB, so this conversation's running sandbox "
+            "will receive its extracted text instead, if the document has any. Images and charts are not included."
+        )
     return (
         f"This file is larger than {_MID_CONVERSATION_CEILING_KB} KB and can't reach "
         "this conversation's running sandbox — start a new conversation to use it."
@@ -798,7 +805,7 @@ async def chat_upload(
         )
 
         delivery_notes = [
-            visibility_warning or await _mid_conversation_delivery_warning(request, size_bytes, chat_id),
+            visibility_warning or await _mid_conversation_delivery_warning(request, size_bytes, chat_id, safe_name),
             library_warning,
         ]
         delivery_warning = " ".join(note for note in delivery_notes if note) or None
@@ -979,7 +986,9 @@ async def attach_chat_upload(
     # per-turn cap has no delivery channel at all into an already-running
     # engine sandbox, the same gap a fresh oversized upload already warns
     # about (#2869, round 6).
-    delivery_warning = await _mid_conversation_delivery_warning(request, upload_path.stat().st_size, body.chat_id)
+    delivery_warning = await _mid_conversation_delivery_warning(
+        request, upload_path.stat().st_size, body.chat_id, upload_path.name
+    )
     return AttachUploadResponse(
         id=updated["id"],
         filename=updated["filename"],

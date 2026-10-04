@@ -245,4 +245,5 @@
 0189_wallet_purchased_access
 0190_artifact_content_systems
 0191_ui_preview_feedback
-0192_client_sessions
+0192_agent_artifacts_turn_id
+0193_client_sessions
