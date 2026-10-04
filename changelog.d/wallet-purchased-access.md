@@ -77,7 +77,7 @@
   headless run refuses them. The log names the file.
 
 ### Internal
-- Migration `0188_wallet_purchased_access` (Postgres only) adds
+- Migration `0189_wallet_purchased_access` (Postgres only) adds
   `purchased_access`, `purchased_access_groups`, `access_credentials` and
   `access_usage`, and gives `wallet_purchases` a `kind`, an
   `access_credential_id` link and a `response_size`. The new

@@ -4183,7 +4183,16 @@ can return the author's own source instead of a converted one.
 edit was made against). `queries` on `POST …/versions`: omitted or `null`
 keeps the base version's bundle (carried forward unchanged, re-serialized
 canonically); `[]` removes it; a list replaces it — the same rule as
-`agnes artifact update` and MCP `artifact_update`. `require_head: true`
+`agnes artifact update` and MCP `artifact_update`. `design_system` on
+`POST …/versions`: omitted keeps the base version's design system (not the
+head's), `null` removes it (the document is unchanged), a
+`<id-or-slug>@<n>` value replaces it; every accepted reference is stored as
+`ds_<id>@<n>`. MCP spells the removal `clear_design_system=true` and the CLI
+`--no-design-system`. An inherited design system whose system or version no
+longer exists — or a legacy slug reference the 0188 backfill could not prove
+— refuses the publish with `409 design_system_unavailable`; nothing is
+substituted. The artifact's `design_system_ref` always mirrors the version
+readers are served (HEAD), including while HEAD is pinned. `require_head: true`
 (opt-in, also `agnes artifact update --require-head` and MCP
 `artifact_update(require_head=True)`) refuses the publish with `409
 base_not_head` when `base_version` is no longer the latest version, for
@@ -4220,7 +4229,8 @@ translation every surface (REST, reader host, CLI, MCP) shares:
 `not_found` 404, `finalized` 409, `retention_full` 409, `stale_head` 409,
 `quota_exceeded` 429, `too_large` 413, `anchor_not_found` 422,
 `invalid_state` 409, `external_access_denied` 403, `password_required` 401,
-`password_wrong` 403, `design_system_invalid` 422, `invalid_content` 400,
+`password_wrong` 403, `design_system_invalid` 422,
+`design_system_unavailable` 409, `invalid_content` 400,
 `build_failed` 422, `base_not_head` 409 (`POST …/versions` with
 `require_head: true` and a `base_version` that is no longer the latest;
 the body's `head_version` names the current head), `storage_failed` 503,
@@ -4363,7 +4373,7 @@ component_executable`, everything else that fails validation is `422
 invalid_bundle` with a `findings` array of JSON Pointers. `POST
 .../{ref}/fork` copies the source's head bundle into a new, independent
 design system (`forked_from: {slug, version}` recorded, immutable).
-Limits (`artifacts.limits.design_systems.*`, admin-editable) cap bytes,
+Limits (`artifacts.design_systems.*` in `instance.yaml`) cap bytes,
 versions, tokens and font hosts per spec §17; exceeding `max_per_owner` or
 `max_versions` answers `429 quota_exceeded` / `409 retention_full`.
 
