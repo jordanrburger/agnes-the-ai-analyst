@@ -112,7 +112,11 @@ describe('Wallet merchants', () => {
     expect(link).toHaveAttribute('href', 'https://api.example.com')
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-    expect(rowWith('Odd').queryByRole('link')).toBeNull()
+    expect(rowWith('Odd').queryByRole('link', { name: /javascript/ })).toBeNull()
+    expect(rowWith('Odd').getByRole('link', { name: 'Odd' })).toHaveAttribute(
+      'href',
+      '/wallet/merchants/mer2',
+    )
     expect(rowWith('Odd').getByText('javascript:alert(1)')).toBeInTheDocument()
   })
 

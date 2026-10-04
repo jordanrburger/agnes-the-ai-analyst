@@ -1,0 +1,126 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import {
+  ADA,
+  ALLOWANCE,
+  EXPOSURE,
+  MANDATES,
+  OVERVIEW_READER,
+  PURCHASE_PAGE,
+} from '../../../features/wallet/testing/fixtures'
+import { bodyOf, json, requestsTo, stubFetch } from '../../../features/wallet/testing/harness'
+import { renderDetail, section } from '../../../features/wallet/detail/testing'
+
+stubFetch()
+
+const EMPTY_MANDATES = { ...MANDATES, mandates: [], total: 0 }
+const EMPTY_PURCHASES = { ...PURCHASE_PAGE, purchases: [], total: 0 }
+const NOT_FOUND = 'This person has no Spending Allowance, mandate or purchase'
+
+describe('/wallet/allowances/$user_id', () => {
+  it('renders from its id', async () => {
+    renderDetail('/wallet/allowances/user-ada')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' })).toBeTruthy()
+    const allowance = section('allowance')
+    expect(allowance.getByText('$0.50 used + $0.25 pending of $5.00')).toBeTruthy()
+    expect(allowance.getByText('$4.00 used + $0.25 pending of $50.00')).toBeTruthy()
+    const mandates = await waitFor(() => section('mandates'))
+    expect(
+      (await mandates.findByRole('link', { name: 'Market research' })).getAttribute('href'),
+    ).toBe('/wallet/mandates/m1')
+    expect(mandates.getByText('Stated by the agent')).toBeTruthy()
+    const req = requestsTo('GET', '/api/v1/wallet/finance/mandates')[0]
+    expect(new URL(req!.url).searchParams.get('user_id')).toBe('user-ada')
+  })
+
+  it('shows its purchases', async () => {
+    renderDetail('/wallet/allowances/user-ada')
+    await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' })
+    const purchases = section('purchases')
+    expect(await purchases.findByText('$0.50')).toBeTruthy()
+    expect(purchases.getByRole('link', { name: 'View all purchases' }).getAttribute('href')).toBe(
+      '/wallet/purchases?user=user-ada',
+    )
+    const req = requestsTo('GET', '/api/v1/wallet/finance/purchases')[0]
+    expect(new URL(req!.url).searchParams.get('user_id')).toBe('user-ada')
+  })
+
+  it('offers the narrowest control with exposure after', async () => {
+    renderDetail('/wallet/allowances/user-ada', {
+      'PUT /api/v1/wallet/allowances/user-ada': () =>
+        json({
+          before: ALLOWANCE,
+          after: {
+            ...ALLOWANCE,
+            frozen: true,
+            frozen_reason: 'Lost laptop',
+            frozen_by: ADA,
+            frozen_at: '2026-10-04T10:00:00Z',
+          },
+          exposure_before: { ...EXPOSURE, scope: 'user', id: 'user-ada' },
+          exposure: { ...EXPOSURE, scope: 'user', id: 'user-ada', signed_usd: '0.40' },
+          after_is_current: true,
+        }),
+    })
+    await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' })
+    fireEvent.click(section('controls').getByRole('button', { name: 'Freeze allowance' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(await dialog.findByText('$1.50')).toBeTruthy()
+    fireEvent.change(dialog.getByLabelText('Reason (required)'), {
+      target: { value: 'Lost laptop' },
+    })
+    fireEvent.click(dialog.getByRole('button', { name: 'Freeze allowance' }))
+    const result = within(await screen.findByRole('dialog', { name: 'Allowance frozen' }))
+    expect(result.getByText('Remaining Exposure after the action')).toBeTruthy()
+    expect(result.getByText('$0.40')).toBeTruthy()
+    expect(await bodyOf('PUT', '/api/v1/wallet/allowances/user-ada')).toEqual({
+      daily_usd: '5.00',
+      monthly_usd: '50.00',
+      frozen: true,
+      frozen_reason: 'Lost laptop',
+    })
+    const exposure = requestsTo('GET', '/api/v1/wallet/finance/exposure').find(
+      (r) => new URL(r.url).searchParams.get('scope') === 'user',
+    )
+    expect(new URL(exposure!.url).searchParams.get('id')).toBe('user-ada')
+  })
+
+  it('hides the control from a reader', async () => {
+    renderDetail('/wallet/allowances/user-ada', {
+      'GET /api/v1/wallet/overview': () => json(OVERVIEW_READER),
+    })
+    await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' })
+    expect(screen.queryByRole('button', { name: 'Freeze allowance' })).toBeNull()
+  })
+
+  it('renders a funding user without an allowance from their records', async () => {
+    renderDetail('/wallet/allowances/user-ada', {
+      'GET /api/v1/wallet/allowances': () => json([]),
+    })
+    expect(await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' })).toBeTruthy()
+    expect(section('allowance').getByText(/No Spending Allowance is set/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Freeze allowance' })).toBeNull()
+  })
+
+  it('unknown id shows not found', async () => {
+    renderDetail('/wallet/allowances/user-nobody', {
+      'GET /api/v1/wallet/finance/mandates': () => json(EMPTY_MANDATES),
+      'GET /api/v1/wallet/finance/purchases': () => json(EMPTY_PURCHASES),
+    })
+    expect(await screen.findByText(NOT_FOUND)).toBeTruthy()
+  })
+
+  it('an invalid id shows not found without asking for records', async () => {
+    renderDetail('/wallet/allowances/bad%20id')
+    expect(await screen.findByText(NOT_FOUND)).toBeTruthy()
+    expect(requestsTo('GET', '/api/v1/wallet/finance/purchases')).toHaveLength(0)
+  })
+
+  it('shows purchases as failed, never as empty, when they cannot load', async () => {
+    renderDetail('/wallet/allowances/user-ada', {
+      'GET /api/v1/wallet/finance/purchases': () => json({ detail: 'boom' }, 500),
+    })
+    await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' })
+    expect(await section('purchases').findByText(/Failed to load purchases/)).toBeTruthy()
+  })
+})
