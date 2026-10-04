@@ -680,8 +680,8 @@ def test_every_upload_dialog_hands_its_chat_to_add_uploaded():
 def test_the_carry_sits_after_the_held_composer_return_and_before_the_send():
     js = CHAT_JS.read_text(encoding="utf-8")
     submit = _function(js, "async function submitUserMessage(")
-    swap = submit.index("await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);")
-    held = submit.index("if (holdComposer && submitChatId !== heldChatId)")
+    swap = submit.index("const ready = await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);")
+    held = submit.index("if (!ready || (holdComposer && submitChatId !== heldChatId))")
     early_return = submit.index("return;", held)
     carry = submit.index("await _carryUploadsToChat(pendingAttachments, submitChatId)")
     send = submit.index("ws.send(", swap)
@@ -736,8 +736,33 @@ const openSession = async () => { events.push("reopen"); };
 def test_a_conversation_opened_while_the_before_open_step_waits_is_not_replaced():
     out = _run(
         """
-await newChat(undefined, undefined, { beforeOpen: async () => { _openGeneration += 1; } });
+out.result = await newChat(undefined, undefined, { beforeOpen: async () => { _openGeneration += 1; } });
 out.opened = opened;
 """
     )
     assert out["opened"] == []
+    assert out["result"] is None
+
+
+def test_a_swap_whose_new_session_was_superseded_reports_it_instead_of_using_another_socket():
+    js = CHAT_JS.read_text(encoding="utf-8")
+    script = (
+        r"""
+let ws = { readyState: 1, close() {} };
+let currentChatId = "old";
+let _pendingAgentSlug = "agnes";
+let _pendingUploadChatId = null;
+const _releaseSwappedEmptySession = async () => {};
+const _carryUploadsToChat = async () => {};
+const newChat = async () => { ws = { readyState: 1 }; return null; };
+const openSession = async () => {};
+"""
+        + _function(js, "async function ensureWsReady(")
+        + """
+(async () => {
+  console.log(JSON.stringify({ result: await ensureWsReady(true, false, []) }));
+})();"""
+    )
+    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout.strip().splitlines()[-1]) == {"result": False}

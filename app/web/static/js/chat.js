@@ -6197,7 +6197,7 @@ async function newChat(agentSlug, artifactId, { ask = false, beforeOpen = null }
   if (beforeOpen) {
     const beforeGen = _openGeneration;
     await beforeOpen(created.id);
-    if (beforeGen !== _openGeneration) return;
+    if (beforeGen !== _openGeneration) return null;
   }
   openSession(created.id, created.ws_url);
   // `openSession` claimed `chat_new` for this generation before its first await.
@@ -12081,11 +12081,12 @@ async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachme
     // `newChat` would try, but its own helper reads `_sessionHasTurns`,
     // which the caller has already set (see `_releaseSwappedEmptySession`).
     await _releaseSwappedEmptySession(releaseLeaving);
-    await newChat(_pendingAgentSlug || undefined, undefined, {
+    const opened = await newChat(_pendingAgentSlug || undefined, undefined, {
       beforeOpen: (chatId) => _carryUploadsToChat(attachments, chatId),
     });
+    if (opened === null) return false;
   } else if (ws && ws.readyState === 1) {
-    return;
+    return true;
   } else if (currentChatId) {
     await openSession(currentChatId);
   } else if (_pendingUploadChatId) {
@@ -12103,7 +12104,7 @@ async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachme
     await newChat(_pendingAgentSlug || undefined);
   }
   for (let i = 0; i < 60; i++) {
-    if (ws && ws.readyState === 1) return;
+    if (ws && ws.readyState === 1) return true;
     await new Promise(r => setTimeout(r, 100));
   }
   throw new Error("WebSocket did not open within 6 s");
@@ -12307,10 +12308,10 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   const heldChatId = currentChatId;
   try {
     _resetWsReconnect();
-    await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);
+    const ready = await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);
     submitChatId = currentChatId;
     afterMessageId = _lastPersistedMessageId();
-    if (holdComposer && submitChatId !== heldChatId) {
+    if (!ready || (holdComposer && submitChatId !== heldChatId)) {
       // The reader opened another conversation while this one reconnected:
       // the text was not written for it, so nothing is sent — it stays in the
       // composer, unlocked, with what was attached, for the reader to decide.

@@ -1809,7 +1809,7 @@ def test_submit_tracks_in_flight_only_after_the_send_and_marks_earlier_exits_not
     # awaits after that can outlive a chat switch, and the tracker entry,
     # the redraw and the send itself all follow the captured id, never
     # `currentChatId` at exit time.
-    settled = submit.index("await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);")
+    settled = submit.index("const ready = await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);")
     assert "submitChatId = currentChatId;" in submit[settled : settled + 200]
     assert "if (currentChatId !== submitChatId) {" in before_send
     assert "chatId: currentChatId" not in submit[helper:]
