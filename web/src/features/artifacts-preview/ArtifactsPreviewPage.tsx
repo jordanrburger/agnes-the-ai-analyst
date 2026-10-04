@@ -1,4 +1,5 @@
-import { Button, ToggleGroup } from '@keboola/design'
+import { Button, DropdownMenu, Select, Switch, ToggleGroup } from '@keboola/design'
+import { EllipsisIcon } from '@keboola/design/icons'
 import {
   useInfiniteQuery,
   useMutation,
@@ -6,24 +7,35 @@ import {
   useQueryClient,
   type InfiniteData,
 } from '@tanstack/react-query'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
+import type { ApiClient } from '../../api/client'
 import { ToastStack, useToasts } from '../../components/Toaster'
-import { PageHeader, StateView } from '../../patterns'
+import { StateView } from '../../patterns'
 import {
   DRAFT_PAGE_LIMIT,
   FINAL_SECTION_LIMIT,
   KEYS,
   WATCH_CHANNELS_PATH,
-  isNoDefaultChannel,
   artifactsPreviewApi,
+  isNoDefaultChannel,
   type PreviewApi,
 } from './api'
-import { ArtifactRow, ROW_GRID, rowColumns } from './ArtifactRow'
+import { ArtifactRow } from './ArtifactRow'
+import { Inspector } from './Inspector'
+import { ListHeader } from './ListHeader'
+import { Explainer, NEW_ARTIFACT_PATH } from './Explainer'
 import { FeedbackButton } from './FeedbackButton'
 import { plural } from './format'
-import { Inspector } from './Inspector'
-import { SearchTokens } from './SearchTokens'
-import { Sidebar } from './Sidebar'
+import { FilterTokens, SearchTokens, activeTokens } from './SearchTokens'
+import { COLLECTION_TITLES, Sidebar, collectionOptions } from './Sidebar'
 import {
   collectionOf,
   collectionScope,
@@ -32,27 +44,56 @@ import {
   listQuery,
   statusOf,
 } from './state'
+import { RADIUS, SIZES, SPACE, T, TYPE, ellipsis, type ColumnsMode } from './styles'
 import type {
   ArtifactListPage,
   ArtifactRowData,
   Collection,
+  InspectorPresentation,
+  LayoutMode,
   PreviewSearch,
+  RowActions,
+  SortKey,
   StatusFilter,
 } from './types'
-import type { ApiClient } from '../../api/client'
 
-const MUTED = { color: 'var(--ds-text-secondary)' }
-
-const TITLES: Record<Collection, string> = {
-  all: 'All I can see',
-  mine: 'My work',
-  shared: 'Shared with me',
-  watching: 'Watching',
-  agents: 'Made by my agents',
-  trash: 'Trash',
-}
+export const WIDE_MIN = 960
+export const MEDIUM_MIN = 760
+const ROW_HEIGHT = 84
+const SKELETON_ROWS = 4
 
 type ListStatus = 'final' | 'draft' | 'trashed'
+
+const SORT_LABELS: Record<SortKey, string> = {
+  updated: 'Last edited',
+  created: 'Created',
+  title: 'Title',
+  opens: 'Most opened',
+}
+const RELEVANCE = 'relevance'
+
+export function layoutFor(width: number | null): LayoutMode {
+  if (!width) return 'wide'
+  if (width >= WIDE_MIN) return 'wide'
+  if (width >= MEDIUM_MIN) return 'medium'
+  return 'narrow'
+}
+
+function useContentWidth(ref: { current: HTMLElement | null }): number | null {
+  const [width, setWidth] = useState<number | null>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    setWidth(el.getBoundingClientRect().width || null)
+    const observer = new ResizeObserver((entries) => {
+      const next = entries[0]?.contentRect.width
+      if (typeof next === 'number') setWidth(next || null)
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [ref])
+  return width
+}
 
 function usePaged(
   api: PreviewApi,
@@ -68,7 +109,7 @@ function usePaged(
     readonly unknown[],
     number
   >({
-    queryKey: [...KEYS.all, 'paged', status, limit, filterQuery(search)],
+    queryKey: [...KEYS.all, 'paged', listQuery(search, status, limit, 0)],
     queryFn: ({ pageParam }) => api.list(listQuery(search, status, limit, pageParam)),
     initialPageParam: 0,
     getNextPageParam: (last, pages) => {
@@ -79,49 +120,65 @@ function usePaged(
   })
 }
 
-const NARROW_QUERY = '(max-width: 900px)'
-
-function useNarrow(): boolean {
-  const query = () =>
-    typeof window.matchMedia === 'function' && window.matchMedia(NARROW_QUERY).matches
-  const [narrow, setNarrow] = useState(query)
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return
-    const list = window.matchMedia(NARROW_QUERY)
-    const onChange = () => setNarrow(list.matches)
-    list.addEventListener?.('change', onChange)
-    return () => list.removeEventListener?.('change', onChange)
-  }, [])
-  return narrow
-}
-
 function rowsOf(data: InfiniteData<ArtifactListPage> | undefined): ArtifactRowData[] {
   return data?.pages.flatMap((p) => p.data) ?? []
 }
 
-interface SectionProps {
-  title?: string
-  total: number | undefined
-  action?: ReactNode
-  children: ReactNode
+function SkeletonRows({ count }: { count: number }) {
+  return (
+    <ul
+      aria-busy="true"
+      aria-label="Loading artifacts"
+      style={{ margin: 0, padding: 0, listStyle: 'none' }}
+    >
+      {Array.from({ length: count }, (_, i) => (
+        <li
+          key={i}
+          aria-hidden="true"
+          style={{
+            height: ROW_HEIGHT,
+            boxSizing: 'border-box',
+            padding: `${SPACE.md}px ${SPACE.lg}px`,
+            borderBottom: `1px solid ${T.borderLight}`,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: SPACE.sm,
+            justifyContent: 'center',
+          }}
+        >
+          <div style={{ height: 14, width: '42%', borderRadius: 4, background: T.surfaceDim }} />
+          <div style={{ height: 12, width: '68%', borderRadius: 4, background: T.surfaceDim }} />
+          <div style={{ height: 12, width: '24%', borderRadius: 4, background: T.surfaceDim }} />
+        </li>
+      ))}
+    </ul>
+  )
 }
 
-function Section({ title, total, action, children }: SectionProps) {
+interface GroupLabelProps {
+  glyph: string
+  label: string
+  count: number | undefined
+  action?: ReactNode
+}
+
+function GroupLabel({ glyph, label, count, action }: GroupLabelProps) {
   return (
-    <section aria-label={title} className="tw:mb-6">
-      {title && (
-        <div className="tw:mb-1 tw:flex tw:items-baseline tw:gap-2">
-          <h2 className="tw:text-sm tw:font-semibold">{title}</h2>
-          {total !== undefined && (
-            <span className="tw:text-sm" style={MUTED}>
-              {total}
-            </span>
-          )}
-          <span className="tw:ml-auto">{action}</span>
-        </div>
-      )}
-      {children}
-    </section>
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'baseline',
+        gap: SPACE.sm,
+        padding: `${SPACE.md}px ${SPACE.lg}px ${SPACE.xs}px`,
+      }}
+    >
+      <h2 style={{ ...TYPE.sectionLabel, display: 'flex', gap: 6, margin: 0 }}>
+        <span aria-hidden="true">{glyph}</span>
+        <span>{label}</span>
+        {count !== undefined && <span style={{ fontWeight: 400 }}>{count}</span>}
+      </h2>
+      <span style={{ marginLeft: 'auto' }}>{action}</span>
+    </div>
   )
 }
 
@@ -130,6 +187,7 @@ interface ArtifactsPreviewPageProps {
   search: PreviewSearch
   onSearch: (next: PreviewSearch) => void
   currentUserId: string | null
+  isAdmin?: boolean
 }
 
 export function ArtifactsPreviewPage({
@@ -137,6 +195,7 @@ export function ArtifactsPreviewPage({
   search,
   onSearch,
   currentUserId,
+  isAdmin = false,
 }: ArtifactsPreviewPageProps) {
   const api = useMemo(() => artifactsPreviewApi(client), [client])
   const queryClient = useQueryClient()
@@ -145,6 +204,15 @@ export function ArtifactsPreviewPage({
   const status = statusOf(search)
   const trash = collection === 'trash'
   const patch = (next: Partial<PreviewSearch>) => onSearch({ ...search, ...next, sel: undefined })
+
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const searchRef = useRef<HTMLInputElement | null>(null)
+  const rowEls = useRef(new Map<string, HTMLElement>())
+  const width = useContentWidth(rootRef)
+  const layout = layoutFor(width)
+  const narrow = layout === 'narrow'
+  const [overflowPanel, setOverflowPanel] = useState<'feedback' | 'explainer' | null>(null)
+  const moreRef = useRef<HTMLButtonElement | null>(null)
 
   const state = useQuery({
     queryKey: KEYS.state,
@@ -173,7 +241,7 @@ export function ArtifactsPreviewPage({
 
   const showFinalSection = !trash && status === 'all'
   const finalTop = useQuery({
-    queryKey: [...KEYS.all, 'final-top', filtered],
+    queryKey: [...KEYS.all, 'final-top', listQuery(search, 'final', FINAL_SECTION_LIMIT, 0)],
     queryFn: () => api.list(listQuery(search, 'final', FINAL_SECTION_LIMIT, 0)),
     enabled: showFinalSection,
   })
@@ -181,17 +249,19 @@ export function ArtifactsPreviewPage({
   const drafts = usePaged(api, search, 'draft', DRAFT_PAGE_LIMIT, !trash && status !== 'final')
   const trashed = usePaged(api, search, 'trashed', DRAFT_PAGE_LIMIT, trash)
 
-  const visible: ArtifactRowData[] = [
-    ...(finalTop.data?.data ?? []),
-    ...rowsOf(finals.data),
-    ...rowsOf(drafts.data),
-    ...rowsOf(trashed.data),
-  ]
+  const visible = useMemo<ArtifactRowData[]>(
+    () => [
+      ...(finalTop.data?.data ?? []),
+      ...rowsOf(finals.data),
+      ...rowsOf(drafts.data),
+      ...rowsOf(trashed.data),
+    ],
+    [finalTop.data, finals.data, drafts.data, trashed.data],
+  )
   const selectedRow = search.sel ? visible.find((r) => r.id === search.sel) : undefined
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEYS.all })
   const [needsChannel, setNeedsChannel] = useState(false)
-  const narrow = useNarrow()
   const fail = (error: unknown) =>
     isNoDefaultChannel(error)
       ? setNeedsChannel(true)
@@ -205,12 +275,6 @@ export function ArtifactsPreviewPage({
       toast(row.i_watch ? 'Stopped watching' : 'Watching', 'success')
       return refresh()
     },
-    onError: fail,
-  })
-  const tags = useMutation({
-    mutationFn: (args: { id: string; body: { add?: string[]; remove?: string[] } }) =>
-      api.setTags(args.id, args.body),
-    onSuccess: refresh,
     onError: fail,
   })
   const feedback = useMutation({
@@ -227,29 +291,109 @@ export function ArtifactsPreviewPage({
       .catch(fail)
   }
 
+  const focusRow = useCallback((id: string) => {
+    const el = rowEls.current.get(id)
+    if (!el) return
+    const target = el.matches('button, a, [tabindex]')
+      ? el
+      : el.querySelector<HTMLElement>('button, a, [tabindex]')
+    target?.focus()
+  }, [])
+
+  const closeInspector = useCallback(() => {
+    const id = search.sel
+    onSearch({ ...search, sel: undefined })
+    if (id) setTimeout(() => focusRow(id), 0)
+  }, [search, onSearch, focusRow])
+
+  const inspectorOpen = Boolean(search.sel)
+  const inlineInspector = layout === 'wide' && inspectorOpen
+  const presentation: InspectorPresentation =
+    layout === 'wide' ? 'inline' : layout === 'medium' ? 'sheet' : 'fullscreen'
+  const columns: ColumnsMode = layout === 'narrow' || inlineInspector ? 'compact' : 'full'
+
+  useEffect(() => {
+    if (search.sel) rowEls.current.get(search.sel)?.scrollIntoView?.({ block: 'nearest' })
+  }, [search.sel])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target instanceof HTMLElement ? event.target : document.body
+      const typing = target.closest(
+        'input, textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"], [role="listbox"]',
+      )
+      if (typing) return
+      if (event.key === '/') {
+        event.preventDefault()
+        searchRef.current?.focus()
+        return
+      }
+      if (event.key === 'Escape') {
+        if (search.sel) closeInspector()
+        return
+      }
+      if (target.closest('[role="dialog"], [role="menu"]')) return
+      const idle = target === document.body || target === document.documentElement
+      const inList =
+        target.closest('[data-pane="list"]') !== null &&
+        target.closest('[role="switch"], [role="radio"], [role="radiogroup"]') === null
+      if (!idle && !inList) return
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        if (visible.length === 0) return
+        event.preventDefault()
+        const at = visible.findIndex((r) => r.id === search.sel)
+        const step = event.key === 'ArrowDown' ? 1 : -1
+        const next = visible[at < 0 ? (step > 0 ? 0 : visible.length - 1) : at + step]
+        if (!next) return
+        const inRow = [...rowEls.current.values()].some((el) => el.contains(document.activeElement))
+        onSearch({ ...search, sel: next.id })
+        if (inRow) setTimeout(() => focusRow(next.id), 0)
+        return
+      }
+      if (event.key === 'Enter' && target === document.body && selectedRow?.url) {
+        event.preventDefault()
+        window.location.assign(selectedRow.url)
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [search, visible, selectedRow, onSearch, closeInspector, focusRow])
+
+  const actions: RowActions = {
+    onSelect: (id) => onSearch({ ...search, sel: id }),
+    onOpen: (row) => {
+      if (row.url) window.location.assign(row.url)
+    },
+    onWatch: (row) => watch.mutate(row),
+    onCopyLink: copyLink,
+    onTopic: (topic) => patch({ topic }),
+  }
+
   const renderRow = (row: ArtifactRowData) => (
     <ArtifactRow
       key={row.id}
       row={row}
-      currentUserId={currentUserId}
+      columns={columns}
       selected={row.id === search.sel}
-      onSelect={(id) => onSearch({ ...search, sel: id })}
-      onTopic={(topic) => patch({ topic })}
-      onWatch={(r) => watch.mutate(r)}
-      onCopyLink={copyLink}
-      compact={narrow}
+      currentUserId={currentUserId}
+      actions={actions}
+      rowRef={(el: HTMLElement | null) => {
+        if (el) rowEls.current.set(row.id, el)
+        else rowEls.current.delete(row.id)
+      }}
     />
   )
 
   const list = (rows: ArtifactRowData[]) => (
-    <ul role="list" className="tw:m-0 tw:list-none tw:p-0">
+    <ul role="list" style={{ margin: 0, padding: 0, listStyle: 'none' }}>
       {rows.map(renderRow)}
     </ul>
   )
 
   const loadMore = (q: ReturnType<typeof usePaged>) =>
     q.hasNextPage && (
-      <div className="tw:py-3 tw:text-center">
+      <div style={{ padding: SPACE.md, textAlign: 'center' }}>
         <Button
           type="button"
           variant="outline"
@@ -267,6 +411,8 @@ export function ArtifactsPreviewPage({
     onSearch({
       view: search.view,
       status: search.status,
+      sort: search.sort,
+      live: search.live,
     })
 
   const emptyFor = (kind: ListStatus): ReactNode => {
@@ -276,7 +422,7 @@ export function ArtifactsPreviewPage({
           state="nothing_found"
           message={
             search.q
-              ? `Nothing matched “${search.q}” in ${TITLES[collection]}.`
+              ? `Nothing matched “${search.q}” in ${COLLECTION_TITLES[collection]}.`
               : 'Nothing matches these filters.'
           }
           action={
@@ -287,7 +433,7 @@ export function ArtifactsPreviewPage({
         />
       )
     }
-    if (kind === 'final' && status === 'all') {
+    if (kind === 'final') {
       return (
         <StateView
           state="empty"
@@ -312,14 +458,14 @@ export function ArtifactsPreviewPage({
           state="empty"
           message="No artifacts yet. Publish your first one."
           action={
-            <Button size="small" onClick={() => window.location.assign('/artifacts?new=1')}>
+            <Button size="small" onClick={() => window.location.assign(NEW_ARTIFACT_PATH)}>
               New artifact
             </Button>
           }
         />
       )
     }
-    return <StateView state="empty" message={`Nothing in ${TITLES[collection]} yet.`} />
+    return <StateView state="empty" message={`Nothing in ${COLLECTION_TITLES[collection]} yet.`} />
   }
 
   const failed = (
@@ -334,57 +480,69 @@ export function ArtifactsPreviewPage({
     />
   )
 
-  const pagedSection = (q: ReturnType<typeof usePaged>, kind: ListStatus, title?: string) => {
+  const pagedBody = (q: ReturnType<typeof usePaged>, kind: ListStatus) => {
     const rows = rowsOf(q.data)
-    const total = q.data?.pages[0]?.total
     return (
-      <Section title={title} total={title ? total : undefined}>
+      <>
         {q.isError && failed}
-        {q.isPending && !q.isError && <StateView state="loading" message="Loading artifacts…" />}
+        {q.isPending && !q.isError && <SkeletonRows count={SKELETON_ROWS} />}
         {!q.isPending && !q.isError && rows.length === 0 && emptyFor(kind)}
         {rows.length > 0 && list(rows)}
         {loadMore(q)}
-      </Section>
+      </>
     )
   }
 
   const finalCount = facets.data?.status.final
   const draftCount = facets.data?.status.draft
+  const finalRows = finalTop.data?.data ?? []
   const finalTotal = finalTop.data?.total ?? finalCount ?? 0
+  const draftRows = rowsOf(drafts.data)
 
-  const body = (() => {
-    if (trash) return pagedSection(trashed, 'trashed')
-    if (status === 'final') return pagedSection(finals, 'final')
-    if (status === 'draft') return pagedSection(drafts, 'draft')
+  const allBody = () => {
+    if (finalTop.isError || drafts.isError) return failed
+    const loading = finalTop.isPending || drafts.isPending
+    if (loading) return <SkeletonRows count={SKELETON_ROWS} />
+    if (finalRows.length === 0 && draftRows.length === 0) return emptyFor('draft')
     return (
       <>
-        <Section
-          title="Final"
-          total={finalTop.data?.total}
-          action={
-            finalTotal > FINAL_SECTION_LIMIT && (
-              <Button
-                type="button"
-                variant="invisible"
-                size="small"
-                onClick={() => patch({ status: 'final' })}
-              >
-                Show all {finalTotal} final
-              </Button>
-            )
-          }
-        >
-          {finalTop.isError && failed}
-          {finalTop.isPending && !finalTop.isError && (
-            <StateView state="loading" message="Loading artifacts…" />
-          )}
-          {finalTop.data && finalTop.data.data.length === 0 && emptyFor('final')}
-          {finalTop.data && finalTop.data.data.length > 0 && list(finalTop.data.data)}
-        </Section>
-        {pagedSection(drafts, 'draft', 'Drafts')}
+        {finalRows.length > 0 && (
+          <section aria-label="Final">
+            <GroupLabel glyph="✓" label="Final" count={finalTotal} action={undefined} />
+            {list(finalRows)}
+            {finalTotal > FINAL_SECTION_LIMIT && (
+              <div style={{ padding: `${SPACE.xs}px ${SPACE.lg}px` }}>
+                <Button
+                  type="button"
+                  variant="invisible"
+                  size="small"
+                  style={{ color: T.link }}
+                  onClick={() => patch({ status: 'final' })}
+                >
+                  Show all {finalTotal} final →
+                </Button>
+              </div>
+            )}
+          </section>
+        )}
+        {draftRows.length > 0 && (
+          <section aria-label="Drafts">
+            <GroupLabel glyph="✎" label="Drafts" count={drafts.data?.pages[0]?.total} />
+            {list(draftRows)}
+            {loadMore(drafts)}
+          </section>
+        )}
       </>
     )
-  })()
+  }
+
+  const body = trash
+    ? pagedBody(trashed, 'trashed')
+    : status === 'final'
+      ? pagedBody(finals, 'final')
+      : status === 'draft'
+        ? pagedBody(drafts, 'draft')
+        : allBody()
 
   const total = trash
     ? (facets.data?.status.trashed ?? trashed.data?.pages[0]?.total)
@@ -392,102 +550,391 @@ export function ArtifactsPreviewPage({
       ? facets.data.status.final + facets.data.status.draft
       : undefined
 
-  return (
-    <div>
-      <PageHeader
-        title={TITLES[collection]}
-        subtitle={total === undefined ? undefined : plural(total, 'artifact')}
-        actions={
-          <>
-            <FeedbackButton
-              initial={state.data?.my_feedback}
-              onSend={(body) => feedback.mutateAsync(body)}
-            />
-            <Button size="small" onClick={() => window.location.assign('/artifacts?new=1')}>
-              New artifact
-            </Button>
-          </>
+  const madeByAgents = allFacets.data?.made_by_my_agents ?? 0
+  const sortValue: string = search.sort ?? (search.q ? RELEVANCE : 'updated')
+  const sortItems = [
+    ...(search.q ? [{ value: RELEVANCE, label: 'Best match' }] : []),
+    ...(Object.keys(SORT_LABELS) as SortKey[]).map((value) => ({
+      value,
+      label: SORT_LABELS[value],
+    })),
+  ]
+  const hasStrip = Boolean(search.q) || activeTokens(search).length > 0
+
+  const paneStyle: CSSProperties = { minWidth: 0 }
+
+  const sendFeedback = (fb: { vote: -1 | 1; comment?: string | null }) => feedback.mutateAsync(fb)
+
+  const titleBlock = (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'baseline',
+        gap: SPACE.sm,
+        minWidth: 0,
+        flex: '0 1 auto',
+      }}
+    >
+      <h1 style={{ ...TYPE.pageTitle, margin: 0, ...ellipsis }}>{COLLECTION_TITLES[collection]}</h1>
+      {total !== undefined && (
+        <span style={{ ...TYPE.meta, flex: 'none' }} aria-label={plural(total, 'artifact')}>
+          {total}
+        </span>
+      )}
+    </div>
+  )
+
+  const newArtifact = (
+    <Button size="small" onClick={() => window.location.assign(NEW_ARTIFACT_PATH)}>
+      New artifact
+    </Button>
+  )
+
+  const setPanel = (panel: 'feedback' | 'explainer') => (open: boolean) => {
+    setOverflowPanel(open ? panel : null)
+    if (!open) setTimeout(() => moreRef.current?.focus(), 0)
+  }
+
+  const moreMenu = (
+    <div style={{ position: 'relative', flex: 'none' }}>
+      <DropdownMenu>
+        <DropdownMenu.Trigger asChild>
+          <Button
+            ref={moreRef}
+            type="button"
+            variant="outline"
+            size="small"
+            aria-label="More"
+            style={{ gap: SPACE.xs }}
+          >
+            <EllipsisIcon size={14} aria-hidden="true" />
+            More
+          </Button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content
+          align="end"
+          onCloseAutoFocus={(event) => {
+            if (overflowPanel) event.preventDefault()
+          }}
+        >
+          <DropdownMenu.Item onSelect={() => setOverflowPanel('feedback')}>
+            Feedback
+          </DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => setOverflowPanel('explainer')}>
+            What artifacts are for
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu>
+      <FeedbackButton
+        anchorOnly
+        open={overflowPanel === 'feedback'}
+        onOpenChange={setPanel('feedback')}
+        initial={state.data?.my_feedback}
+        onSend={sendFeedback}
+      />
+      <Explainer
+        anchorOnly
+        open={overflowPanel === 'explainer'}
+        onOpenChange={setPanel('explainer')}
+      />
+    </div>
+  )
+
+  const searchField = (
+    <SearchTokens
+      search={search}
+      facets={collectionFacets.data}
+      onChange={patch}
+      inputRef={searchRef}
+    />
+  )
+
+  const header = narrow ? (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: SPACE.sm,
+        boxSizing: 'border-box',
+        padding: `${SPACE.sm}px ${SPACE.lg}px`,
+        borderBottom: `1px solid ${T.border}`,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.sm }}>
+        {titleBlock}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: SPACE.sm,
+            flex: 'none',
+            marginLeft: 'auto',
+          }}
+        >
+          {newArtifact}
+          {moreMenu}
+        </div>
+      </div>
+      <div style={{ minWidth: 0 }}>{searchField}</div>
+    </div>
+  ) : (
+    <div
+      style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        gap: SPACE.md,
+        minHeight: SIZES.headerMinHeight,
+        boxSizing: 'border-box',
+        padding: `${SPACE.sm}px ${SPACE.lg}px`,
+        borderBottom: `1px solid ${T.border}`,
+      }}
+    >
+      {titleBlock}
+      {searchField}
+      <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.sm, flex: 'none' }}>
+        <Explainer />
+        <FeedbackButton initial={state.data?.my_feedback} onSend={sendFeedback} />
+        {newArtifact}
+      </div>
+    </div>
+  )
+
+  const toolbar = (
+    <div
+      style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: SPACE.md,
+        minHeight: SIZES.toolbarMinHeight,
+        boxSizing: 'border-box',
+        padding: `${SPACE.xs}px ${SPACE.lg}px`,
+        borderBottom: `1px solid ${T.borderLight}`,
+      }}
+    >
+      {trash ? (
+        <span />
+      ) : (
+        <ToggleGroup
+          type="single"
+          size="small"
+          aria-label="Status"
+          value={status}
+          style={{ background: T.surfaceDim, borderRadius: RADIUS.item, padding: 2 }}
+          onValueChange={(next) => {
+            if (next === 'all' || next === 'final' || next === 'draft')
+              patch({ status: next as StatusFilter })
+          }}
+        >
+          {(
+            [
+              ['all', 'All', total],
+              ['final', 'Final', finalCount],
+              ['draft', 'Drafts', draftCount],
+            ] as const
+          ).map(([value, label, count]) => (
+            <ToggleGroup.Item
+              key={value}
+              value={value}
+              style={
+                status === value
+                  ? { background: T.surface, boxShadow: T.shadowSm, fontWeight: 600 }
+                  : undefined
+              }
+            >
+              {label} {count !== undefined && count}
+            </ToggleGroup.Item>
+          ))}
+        </ToggleGroup>
+      )}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: SPACE.lg,
+          ...(narrow ? { flex: '1 1 100%', justifyContent: 'space-between' } : null),
+        }}
+      >
+        <Switch
+          size="small"
+          checked={Boolean(search.live)}
+          onCheckedChange={(on) => patch({ live: on || undefined })}
+        >
+          Live data
+        </Switch>
+        <span style={{ display: 'flex', alignItems: 'center', gap: SPACE.sm }}>
+          <span style={TYPE.meta}>Sort</span>
+          <Select
+            aria-label="Sort by"
+            sizing="small"
+            items={sortItems}
+            value={sortValue}
+            onValueChange={(next) => {
+              const isDefault = next === RELEVANCE || (next === 'updated' && !search.q)
+              patch({ sort: isDefault ? undefined : (next as SortKey) })
+            }}
+          />
+        </span>
+      </div>
+    </div>
+  )
+
+  const strip = hasStrip && (
+    <div
+      style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        gap: SPACE.sm,
+        padding: `${SPACE.sm}px ${SPACE.lg}px`,
+        borderBottom: `1px solid ${T.borderLight}`,
+      }}
+    >
+      {search.q && (
+        <span style={TYPE.body}>
+          Searching in {COLLECTION_TITLES[collection]} · {plural(total ?? 0, 'result')}
+        </span>
+      )}
+      <FilterTokens search={search} facets={collectionFacets.data} onChange={patch} />
+    </div>
+  )
+
+  const narrowSelector = narrow && (
+    <div
+      style={{ padding: `${SPACE.sm}px ${SPACE.lg}px`, borderBottom: `1px solid ${T.borderLight}` }}
+    >
+      <Select
+        aria-label="Collection"
+        sizing="small"
+        items={collectionOptions(collection, madeByAgents, isAdmin)}
+        value={collection}
+        onValueChange={(next) =>
+          patch({
+            view: next as Collection,
+            status: undefined,
+            topic: undefined,
+            owner: undefined,
+            agent: undefined,
+            label: undefined,
+          })
         }
       />
-      <p className="tw:mb-4 tw:text-sm" style={MUTED}>
-        You are trying the new Artifacts page ·{' '}
-        <a href={currentPageLink(search)}>Back to the current page</a>
+    </div>
+  )
+
+  const inspector = search.sel && (
+    <Inspector
+      key={search.sel}
+      id={search.sel}
+      row={selectedRow}
+      api={api}
+      currentUserId={currentUserId}
+      presentation={presentation}
+      onClose={closeInspector}
+      onWatch={(r) => watch.mutate(r)}
+      onCopyLink={copyLink}
+      onChanged={() => {
+        void refresh()
+      }}
+      needsChannel={needsChannel}
+    />
+  )
+
+  return (
+    <div ref={rootRef} style={{ fontFamily: T.font, minWidth: 0 }}>
+      <p style={{ ...TYPE.meta, margin: `0 0 ${SPACE.sm}px` }}>
+        {narrow ? 'New Artifacts page' : 'You are trying the new Artifacts page'} ·{' '}
+        <a href={currentPageLink(search)} style={{ color: T.link }}>
+          {narrow ? 'Back to current' : 'Back to the current page'}
+        </a>
       </p>
       <div
-        className="tw:grid tw:gap-8"
-        style={{ gridTemplateColumns: narrow ? 'minmax(0,1fr)' : '220px minmax(0,1fr)' }}
+        style={{
+          display: 'flex',
+          alignItems: 'stretch',
+          background: T.surface,
+          border: `1px solid ${T.border}`,
+          borderRadius: RADIUS.panel,
+          minHeight: 560,
+        }}
       >
-        <aside>
-          <Sidebar
-            collection={collection}
-            search={search}
-            collectionFacets={collectionFacets.data}
-            allFacets={allFacets.data}
-            onChange={(next) => patch(next)}
-          />
-        </aside>
-        <main className="tw:min-w-0">
-          <SearchTokens search={search} facets={collectionFacets.data} onChange={patch} />
-          {search.q && (
-            <p className="tw:mt-2 tw:text-sm" style={MUTED}>
-              Searching in {TITLES[collection]} · {plural(total ?? 0, 'result')}
-            </p>
-          )}
-          {!trash && (
-            <div className="tw:my-4">
-              <ToggleGroup
-                type="single"
-                size="small"
-                aria-label="Status"
-                value={status}
-                onValueChange={(next) => {
-                  if (next === 'all' || next === 'final' || next === 'draft')
-                    patch({ status: next as StatusFilter })
+        {!narrow && (
+          <aside
+            data-pane="sidebar"
+            style={{
+              flex: 'none',
+              width: SIZES.sidebar,
+              boxSizing: 'border-box',
+              padding: SPACE.md,
+              background: T.surfaceDim,
+              borderRight: `1px solid ${T.border}`,
+              borderRadius: `${RADIUS.panel}px 0 0 ${RADIUS.panel}px`,
+            }}
+          >
+            <Sidebar
+              collection={collection}
+              search={search}
+              collectionFacets={collectionFacets.data}
+              allFacets={allFacets.data}
+              currentUserId={currentUserId}
+              admin={isAdmin}
+              onChange={(next) => patch(next)}
+            />
+          </aside>
+        )}
+        <div style={{ ...paneStyle, flex: 1, display: 'flex', flexDirection: 'column' }}>
+          {header}
+          <div style={{ flex: 1, display: 'flex', alignItems: 'stretch', minWidth: 0 }}>
+            <main
+              data-pane="list"
+              style={{ ...paneStyle, flex: 1, display: 'flex', flexDirection: 'column' }}
+            >
+              {narrowSelector}
+              {toolbar}
+              {strip}
+              <ListHeader columns={columns} />
+              {needsChannel && (
+                <div role="alert" style={{ ...TYPE.body, padding: `${SPACE.sm}px ${SPACE.lg}px` }}>
+                  Watching needs a place to send updates first.{' '}
+                  <a href={WATCH_CHANNELS_PATH} style={{ color: T.link }}>
+                    Set up a watch channel
+                  </a>
+                </div>
+              )}
+              <div style={{ flex: 1, minWidth: 0 }}>{body}</div>
+            </main>
+            {inlineInspector && (
+              <aside
+                data-pane="inspector"
+                style={{
+                  flex: 'none',
+                  width: SIZES.inspector,
+                  boxSizing: 'border-box',
+                  borderLeft: `1px solid ${T.border}`,
+                  borderRadius: `0 0 ${RADIUS.panel}px 0`,
+                  background: T.surface,
                 }}
               >
-                <ToggleGroup.Item value="all">All {total !== undefined && total}</ToggleGroup.Item>
-                <ToggleGroup.Item value="final">
-                  Final {finalCount !== undefined && finalCount}
-                </ToggleGroup.Item>
-                <ToggleGroup.Item value="draft">
-                  Drafts {draftCount !== undefined && draftCount}
-                </ToggleGroup.Item>
-              </ToggleGroup>
-            </div>
-          )}
-          <div
-            aria-hidden="true"
-            className={`${ROW_GRID} tw:border-b tw:px-3 tw:py-2 tw:text-xs tw:font-semibold tw:uppercase`}
-            style={{ ...MUTED, ...rowColumns(narrow), borderColor: 'var(--ds-border)' }}
-          >
-            <span>Name</span>
-            {!narrow && <span>Owner</span>}
-            {!narrow && <span>Access</span>}
-            <span>Edited</span>
+                <div
+                  style={{
+                    position: 'sticky',
+                    top: 0,
+                    alignSelf: 'start',
+                    maxHeight: '100vh',
+                    display: 'flex',
+                    flexDirection: 'column',
+                  }}
+                >
+                  {inspector}
+                </div>
+              </aside>
+            )}
           </div>
-          {needsChannel && (
-            <div role="alert" className="tw:my-3 tw:text-sm">
-              Watching needs a place to send updates first.{' '}
-              <a href={WATCH_CHANNELS_PATH}>Set up a watch channel</a>
-            </div>
-          )}
-          {body}
-        </main>
+        </div>
       </div>
-      {search.sel && (
-        <Inspector
-          key={search.sel}
-          id={search.sel}
-          row={selectedRow}
-          api={api}
-          currentUserId={currentUserId}
-          onClose={() => onSearch({ ...search, sel: undefined })}
-          onTag={(id, tagBody) => tags.mutate({ id, body: tagBody })}
-          onWatch={(r) => watch.mutate(r)}
-          onCopyLink={copyLink}
-          needsChannel={needsChannel}
-        />
-      )}
+      {!inlineInspector && inspector}
       <ToastStack toasts={toasts} />
     </div>
   )

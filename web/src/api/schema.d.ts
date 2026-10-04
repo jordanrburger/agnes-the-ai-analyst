@@ -12367,7 +12367,7 @@ export interface paths {
          *     ``open_comments``, ``opens_total``/``opens_unique``
          *     (``null`` unless readership is on and the caller may see it),
          *     ``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,
-         *     ``head_topics`` (up to two normalized topics), ``access_label`` and
+         *     ``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and
          *     ``created_by_agent_name``. ``keyword`` matches the normalized topic;
          *     ``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the
          *     caller's own artifacts made by an agent, ``watching`` the ones the
@@ -28562,6 +28562,24 @@ export interface components {
             /** Url */
             url?: string | null;
         };
+        /** ArtifactCapabilities */
+        ArtifactCapabilities: {
+            /**
+             * Ask Agnes
+             * @description The instance allows Ask Agnes in artifacts, so the per-artifact switch works.
+             */
+            ask_agnes: boolean;
+            /**
+             * Edit
+             * @description The caller may change the artifact's settings (Editor or better).
+             */
+            edit: boolean;
+            /**
+             * Share
+             * @description The caller may change who can open it (owner or admin).
+             */
+            share: boolean;
+        };
         /** ArtifactCodeReview */
         ArtifactCodeReview: {
             /** Applies */
@@ -29160,6 +29178,13 @@ export interface components {
              * @description Who can reach the artifact, derived server-side: public link, everyone on the instance, only the owner (no group, role or person grant), or selected people.
              */
             access_label?: ("only_owner" | "selected" | "everyone" | "public") | null;
+            /**
+             * All Topics
+             * @description Every normalized topic of the head version's keywords, stoplist removed, no limit.
+             */
+            all_topics?: string[] | null;
+            /** @description What the caller may do with this row, so a client never has to guess. */
+            capabilities?: components["schemas"]["ArtifactCapabilities"] | null;
             /** Chat Agent Id */
             chat_agent_id?: string | null;
             /** Chat Agent Name */

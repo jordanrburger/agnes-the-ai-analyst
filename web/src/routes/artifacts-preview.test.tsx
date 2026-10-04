@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../api/client'
 import type { Bootstrap } from '../bootstrap'
+import { artifactsPreviewApi } from '../features/artifacts-preview/api'
 import { accessCopy } from '../features/artifacts-preview/format'
-import { modelFromRow } from '../features/artifacts-preview/Inspector'
+import { Inspector, modelFromRow } from '../features/artifacts-preview/Inspector'
 import { createAppRouter } from '../router'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -82,6 +84,7 @@ function mount(
   overrides: Record<string, Handler> = {},
   url = '/artifacts-preview',
   facets: Record<string, unknown> = FACETS,
+  isAdmin = false,
 ) {
   handlers.set('GET /api/artifacts', listHandler())
   handlers.set('GET /api/artifacts/facets', () => json(facets))
@@ -97,7 +100,7 @@ function mount(
   })
   const api = createApiClient('csrf-test', 'http://localhost')
   const bootstrap: Bootstrap = {
-    user: { id: 'u-me', email: 'ada@example.com', name: 'Ada', is_admin: false },
+    user: { id: 'u-me', email: 'ada@example.com', name: 'Ada', is_admin: isAdmin },
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: '/artifacts-preview',
@@ -108,6 +111,28 @@ function mount(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
+  )
+}
+
+function mockWidth(width: number) {
+  class FakeResizeObserver {
+    constructor(private readonly callback: (entries: unknown[]) => void) {}
+    observe(target: Element) {
+      this.callback([{ contentRect: { width }, target }])
+    }
+    unobserve() {}
+    disconnect() {}
+  }
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+}
+
+function pane(name: string) {
+  return document.querySelector(`[data-pane="${name}"]`)
+}
+
+function facetRequests() {
+  return requests.filter(
+    (r) => r.method === 'GET' && new URL(r.url).pathname === '/api/artifacts/facets',
   )
 }
 
@@ -133,25 +158,108 @@ describe('ArtifactsPreviewPage', () => {
     expect(listRequests('final')[0]?.url).toContain('limit=5')
     expect(listRequests('draft')[0]?.url).toContain('limit=25')
     expect(new URL(listRequests('final')[0]!.url).searchParams.get('include_trashed')).toBe('false')
-    expect(screen.getByRole('heading', { name: 'Final' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Drafts' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /^Final/ })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /^Drafts/ })).toBeInTheDocument()
   })
 
   it('drops the owner and access columns on a narrow screen', async () => {
-    vi.stubGlobal('matchMedia', (q: string) => ({
-      matches: q === '(max-width: 900px)',
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }))
+    mockWidth(600)
     mount()
     await screen.findByText('Rough notes')
+    expect(screen.getByRole('combobox', { name: 'Collection' })).toBeInTheDocument()
     expect(screen.queryByText('Grace Hopper')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Copy link to/ })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Rough notes' }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByRole('button', { name: 'Watch' })).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Copy link' })).toBeInTheDocument()
-    vi.unstubAllGlobals()
+    expect(pane('sidebar')).toBeNull()
+  })
+
+  it('shortens the note and folds Feedback and the explainer into More on a narrow page', async () => {
+    mockWidth(600)
+    mount()
+    await screen.findByText('Rough notes')
+    expect(screen.getByRole('link', { name: 'Back to current' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Back to the current page' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'New artifact' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Feedback' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'What artifacts are for' })).toBeNull()
+    const header = screen.getByRole('heading', { level: 1 }).parentElement!.parentElement!
+      .parentElement!
+    expect(header.contains(screen.getByRole('searchbox', { name: 'Search artifacts' }))).toBe(true)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Feedback' }))
+    expect(await screen.findByText('How is the new Artifacts page?')).toBeInTheDocument()
+  })
+
+  it('opens the explainer from More on a narrow page', async () => {
+    mockWidth(600)
+    mount()
+    await screen.findByText('Rough notes')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'What artifacts are for' }))
+    expect(await screen.findByText('Meeting prep that becomes the deck')).toBeInTheDocument()
+  })
+
+  it('shows three panes on a wide page once something is selected', async () => {
+    mockWidth(1300)
+    mount()
+    await screen.findByText('Rough notes')
+    expect(pane('sidebar')).not.toBeNull()
+    expect(pane('list')).not.toBeNull()
+    expect(pane('inspector')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Rough notes' }))
+    await screen.findByRole('complementary', { name: 'Artifact details' })
+    expect(pane('inspector')).not.toBeNull()
+  })
+
+  it('spans the header over the list and the inline inspector and pins the inspector', async () => {
+    mockWidth(1300)
+    mount()
+    await screen.findByText('Rough notes')
+    fireEvent.click(screen.getByRole('button', { name: 'Rough notes' }))
+    await screen.findByRole('complementary', { name: 'Artifact details' })
+    const header = screen.getByRole('heading', { level: 1 }).parentElement!.parentElement!
+    expect(header.contains(screen.getByRole('searchbox', { name: 'Search artifacts' }))).toBe(true)
+    expect(header.contains(pane('list'))).toBe(false)
+    expect(header.nextElementSibling?.contains(pane('list'))).toBe(true)
+    expect(header.nextElementSibling?.contains(pane('inspector'))).toBe(true)
+    const pinned = pane('inspector')!.firstElementChild as HTMLElement
+    expect(pinned.style.position).toBe('sticky')
+    expect(pinned.style.top).toBe('0px')
+    expect(pinned.style.maxHeight).toBe('100vh')
+  })
+
+  it('shows My work and Shared with me counts from the everything facets', async () => {
+    mockWidth(1300)
+    mount({}, '/artifacts-preview', {
+      ...FACETS,
+      owners: [
+        { user_id: 'u-me', name: 'Ada', count: 1 },
+        { user_id: 'u-other', name: 'Grace Hopper', count: 2 },
+      ],
+    })
+    await screen.findByText('Rough notes')
+    const nav = screen.getByRole('navigation', { name: 'Artifact collections' })
+    const mine = within(nav).getByRole('button', { name: /^My work/ })
+    const shared = within(nav).getByRole('button', { name: /^Shared with me/ })
+    await waitFor(() => expect(mine).toHaveTextContent('My work1'))
+    expect(shared).toHaveTextContent('Shared with me2')
+    expect(within(nav).getByRole('button', { name: /^Watching/ })).toHaveTextContent(/^Watching$/)
+    expect(facetRequests()).toHaveLength(1)
+  })
+
+  it('keeps the inspector out of the layout on a medium page', async () => {
+    mockWidth(900)
+    mount()
+    await screen.findByText('Rough notes')
+    expect(pane('sidebar')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Rough notes' }))
+    await screen.findByRole('dialog')
+    expect(pane('inspector')).toBeNull()
   })
 
   it('records the visit once on load with a POST, never on the GET', async () => {
@@ -279,7 +387,7 @@ describe('ArtifactsPreviewPage', () => {
       '/artifacts-preview?sel=x9',
     )
     expect(await screen.findByText('Research agent')).toBeInTheDocument()
-    expect(screen.getByText('Open comments')).toBeInTheDocument()
+    expect(screen.getByText('Comments')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Remove label to-read' })).toBeInTheDocument()
     expect(query!.get('include_trashed')).toBe('true')
     expect(query!.get('limit')).toBe('1')
@@ -312,7 +420,7 @@ describe('ArtifactsPreviewPage', () => {
     )
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Quarterly review' }))
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('complementary', { name: 'Artifact details' })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Watch' }))
     expect(
       await within(dialog).findByRole('link', { name: 'Set up a watch channel' }),
@@ -357,12 +465,164 @@ describe('ArtifactsPreviewPage', () => {
     )
   })
 
-  it('empty final shows view drafts', async () => {
+  it('hides the Final section entirely when it has no rows', async () => {
     mount({ 'GET /api/artifacts': listHandler([], DRAFT_ROWS) })
+    expect(await screen.findByText('Rough notes')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /^Final/ })).toBeNull()
+    expect(screen.getByRole('heading', { name: /^Drafts/ })).toBeInTheDocument()
+  })
+
+  it('empty final tab shows view drafts', async () => {
+    mount({ 'GET /api/artifacts': listHandler([], DRAFT_ROWS) }, '/artifacts-preview?status=final')
     expect(await screen.findByText('No final documents yet.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'View drafts' }))
     await waitFor(() => expect(screen.queryByText('No final documents yet.')).toBeNull())
     expect(await screen.findByText('Rough notes')).toBeInTheDocument()
+  })
+
+  it('offers to show all final documents beyond the first five', async () => {
+    mount({
+      'GET /api/artifacts': (req) => {
+        const status = new URL(req.url).searchParams.get('status')
+        const data = status === 'final' ? FINAL_ROWS : status === 'draft' ? DRAFT_ROWS : []
+        const total = status === 'final' ? 7 : data.length
+        return json({ data, total, limit: 25, offset: 0, view: 'all' })
+      },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all 7 final →' }))
+    await waitFor(() =>
+      expect(listRequests('final').some((r) => r.url.includes('limit=25'))).toBe(true),
+    )
+  })
+
+  it('shows skeleton rows while the list loads', async () => {
+    mount({ 'GET /api/artifacts': () => new Promise<Response>(() => {}) })
+    expect(await screen.findByLabelText('Loading artifacts')).toBeInTheDocument()
+    expect(screen.queryByText('Quarterly review')).toBeNull()
+  })
+
+  it('carries sort and live data in the URL, the requests and the facets', async () => {
+    mount({}, '/artifacts-preview?sort=title&live=true')
+    await screen.findByText('Quarterly review')
+    for (const status of ['final', 'draft']) {
+      const params = new URL(listRequests(status)[0]!.url).searchParams
+      expect(params.get('sort')).toBe('title')
+      expect(params.get('has_live_data')).toBe('true')
+    }
+    expect(
+      facetRequests().some((r) => new URL(r.url).searchParams.get('has_live_data') === 'true'),
+    ).toBe(true)
+    expect(screen.getByRole('switch', { name: 'Live data' })).toBeChecked()
+  })
+
+  it('keeps Last edited as an explicit sort while searching', async () => {
+    mount({}, '/artifacts-preview?q=budget')
+    await waitFor(() => expect(listRequests('final').length).toBeGreaterThan(0))
+    expect(new URL(listRequests('final')[0]!.url).searchParams.get('sort')).toBe('relevance')
+    fireEvent.keyDown(screen.getByLabelText('Sort by'), { key: 'Enter' })
+    const options = Array.from(document.querySelectorAll('[role=option]'))
+    fireEvent.click(options.find((o) => o.textContent === 'Last edited')!)
+    await waitFor(() =>
+      expect(
+        listRequests('final').some((r) => new URL(r.url).searchParams.get('sort') === 'updated'),
+      ).toBe(true),
+    )
+    expect(screen.getByLabelText('Sort by')).toHaveTextContent('Last edited')
+  })
+
+  it('the live data switch refetches with has_live_data', async () => {
+    mount()
+    await screen.findByText('Quarterly review')
+    expect(new URL(listRequests('final')[0]!.url).searchParams.has('has_live_data')).toBe(false)
+    fireEvent.click(screen.getByRole('switch', { name: 'Live data' }))
+    await waitFor(() =>
+      expect(
+        listRequests('final').some(
+          (r) => new URL(r.url).searchParams.get('has_live_data') === 'true',
+        ),
+      ).toBe(true),
+    )
+  })
+
+  it('lists All on instance for admins only', async () => {
+    mount()
+    await screen.findByText('Quarterly review')
+    expect(screen.queryByRole('button', { name: /All on instance/ })).toBeNull()
+    cleanup()
+    mount({}, '/artifacts-preview', FACETS, true)
+    expect(await screen.findByRole('button', { name: /All on instance/ })).toBeInTheDocument()
+  })
+
+  it('the instance view asks the API for view=instance', async () => {
+    mount({}, '/artifacts-preview?view=instance', FACETS, true)
+    await screen.findByText('Quarterly review')
+    expect(new URL(listRequests('final')[0]!.url).searchParams.get('view')).toBe('instance')
+  })
+
+  it('arrow keys move the selection and Escape closes the inspector', async () => {
+    mount()
+    await screen.findByText('Quarterly review')
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' })
+    const dialog = await screen.findByRole('complementary', { name: 'Artifact details' })
+    expect(within(dialog).getAllByText('Quarterly review').length).toBeGreaterThan(0)
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' })
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('complementary', { name: 'Artifact details' })).getAllByText(
+          'Rough notes',
+        ).length,
+      ).toBeGreaterThan(0),
+    )
+    fireEvent.keyDown(document.body, { key: 'ArrowUp' })
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('complementary', { name: 'Artifact details' })).getAllByText(
+          'Quarterly review',
+        ).length,
+      ).toBeGreaterThan(0),
+    )
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    await waitFor(() =>
+      expect(screen.queryByRole('complementary', { name: 'Artifact details' })).toBeNull(),
+    )
+  })
+
+  it('ignores arrow keys while focus is on a control outside the list', async () => {
+    const editable = artifact('f1', 'Quarterly review', 'final', {
+      owner_user_id: 'u-me',
+      capabilities: { edit: true, share: true, ask_agnes: true },
+      chat_enabled: false,
+    })
+    mount({ 'GET /api/artifacts': listHandler([editable]) }, '/artifacts-preview?sel=f1')
+    const toggle = await screen.findByLabelText('Ask Agnes')
+    const selected = () => document.querySelector('[data-pane="list"] li[aria-current="true"]')
+    expect(selected()).toHaveTextContent('Quarterly review')
+    toggle.focus()
+    fireEvent.keyDown(toggle, { key: 'ArrowDown' })
+    fireEvent.keyDown(toggle, { key: 'ArrowUp' })
+    const sidebarControl = document.querySelector('[data-pane="sidebar"] button') as HTMLElement
+    fireEvent.keyDown(sidebarControl, { key: 'ArrowDown' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(selected()).toHaveTextContent('Quarterly review')
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' })
+    await waitFor(() => expect(selected()).toHaveTextContent('Rough notes'))
+  })
+
+  it('the slash key focuses the search field', async () => {
+    mount()
+    await screen.findByText('Quarterly review')
+    fireEvent.keyDown(document.body, { key: '/' })
+    expect(screen.getByRole('searchbox', { name: 'Search artifacts' })).toHaveFocus()
+  })
+
+  it('explains what artifacts are for with a way to try it', async () => {
+    mount()
+    await screen.findByText('Quarterly review')
+    fireEvent.click(screen.getByRole('button', { name: 'What artifacts are for' }))
+    expect(await screen.findByText('Meeting prep that becomes the deck')).toBeInTheDocument()
+    const links = screen.getAllByRole('link', { name: /^Try it/ })
+    expect(links).toHaveLength(6)
+    expect(links[0]).toHaveAttribute('href', '/artifacts?new=1')
   })
 
   it('shows the empty-instance state with a way to publish', async () => {
@@ -418,16 +678,10 @@ describe('ArtifactsPreviewPage', () => {
         }),
       ]),
     })
-    const mark = await screen.findByText('pricing')
+    const mark = await screen.findByText('pricing', { selector: 'mark' })
     expect(mark.tagName).toBe('MARK')
     expect(screen.getByText(/a <b>/)).toBeInTheDocument()
   })
-
-  function facetRequests() {
-    return requests.filter(
-      (r) => r.method === 'GET' && new URL(r.url).pathname === '/api/artifacts/facets',
-    )
-  }
 
   it('the All collection fetches facets once', async () => {
     mount()
@@ -452,11 +706,235 @@ describe('ArtifactsPreviewPage', () => {
     }
   })
 
-  it('inspector topics come only from head_topics', () => {
+  it('inspector topics are every topic the server lists', () => {
     const row = artifact('f1', 'Quarterly review', 'final', {
-      head_topics: undefined,
-      head_keywords: ['Raw Keyword'],
+      head_topics: ['raw keyword', 'second'],
+      all_topics: ['raw keyword', 'second', 'third'],
     })
-    expect(modelFromRow(row as never, null).topics).toEqual([])
+    expect(modelFromRow(row as never, null).topics).toEqual(['raw keyword', 'second', 'third'])
+    expect(modelFromRow(artifact('f2', 'Other', 'final') as never, null).topics).toEqual([])
+  })
+})
+
+const EDITOR = { edit: true, share: true, ask_agnes: true }
+
+function renderInspector(
+  extra: Record<string, unknown> = {},
+  props: Partial<Parameters<typeof Inspector>[0]> = {},
+) {
+  const row = artifact('f1', 'Quarterly review', 'draft', {
+    owner_user_id: 'u-me',
+    capabilities: EDITOR,
+    chat_enabled: false,
+    readership_enabled: false,
+    comments_open: true,
+    comments_visible: true,
+    head_version: 12,
+    review_url: 'https://artifacts.example.com/p/f1/review',
+    versions_url: 'https://artifacts.example.com/p/f1/versions',
+    data_mode: 'none',
+    ...extra,
+  })
+  const onClose = vi.fn()
+  const onChanged = vi.fn()
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const api = artifactsPreviewApi(createApiClient('csrf-test', 'http://localhost'))
+  render(
+    <QueryClientProvider client={queryClient}>
+      <Inspector
+        id="f1"
+        row={row as never}
+        api={api}
+        currentUserId="u-me"
+        presentation="inline"
+        onClose={onClose}
+        onWatch={vi.fn()}
+        onCopyLink={vi.fn()}
+        onChanged={onChanged}
+        {...props}
+      />
+    </QueryClientProvider>,
+  )
+  return { onClose, onChanged }
+}
+
+describe('Inspector', () => {
+  it('renders inline as a plain pane without a dialog or backdrop', () => {
+    renderInspector()
+    expect(screen.getByRole('complementary', { name: 'Artifact details' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('figure', { name: 'Summary preview' })).toBeNull()
+    expect(screen.getAllByText('Quarterly review')).toHaveLength(1)
+  })
+
+  it('keeps the comment switches behind a collapsed disclosure', async () => {
+    const user = userEvent.setup()
+    renderInspector()
+    const toggle = screen.getByRole('button', { name: 'Comment settings' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('switch', { name: 'Anyone who can open it may comment' })).toBeNull()
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('switch', { name: 'Anyone who can open it may comment' })).toBeChecked()
+    expect(
+      screen.getByRole('switch', { name: 'Comments visible to everyone who can open it' }),
+    ).toBeChecked()
+    await user.click(toggle)
+    expect(screen.queryByRole('switch', { name: 'Anyone who can open it may comment' })).toBeNull()
+  })
+
+  it('groups the facts into two sets', () => {
+    renderInspector({ created_by_agent_name: 'Scout', data_mode: 'viewer' })
+    const groups = Array.from(
+      document.querySelectorAll('dl[aria-label="Details"] > div'),
+    ) as HTMLElement[]
+    expect(groups).toHaveLength(2)
+    const labels = (el: HTMLElement) =>
+      Array.from(el.querySelectorAll('dt')).map((d) => d.textContent)
+    expect(labels(groups[0]!)).toEqual(['Status', 'Owner', 'Made by', 'Access'])
+    expect(labels(groups[1]!)).toEqual(['Ask Agnes', 'Readers', 'Comments', 'Version', 'Live data'])
+  })
+
+  it('renders the sheet presentation as a dialog', async () => {
+    renderInspector({}, { presentation: 'sheet' })
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('marks a draft as final and reopens a final one', async () => {
+    let body: unknown = null
+    handlers.set('PATCH /api/artifacts/f1', async (req) => {
+      body = await req.json()
+      return json({ id: 'f1' })
+    })
+    const { onChanged } = renderInspector()
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as final' }))
+    await waitFor(() => expect(body).toEqual({ status: 'final' }))
+    await waitFor(() => expect(onChanged).toHaveBeenCalled())
+    expect(await screen.findByRole('button', { name: 'Reopen as draft' })).toBeInTheDocument()
+  })
+
+  it('shows an inline error and reverts when a change fails', async () => {
+    handlers.set('PATCH /api/artifacts/f1', () => json({ detail: 'nope' }, 409))
+    const { onChanged } = renderInspector({ chat_enabled: false })
+    fireEvent.click(screen.getByRole('switch', { name: 'Ask Agnes' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('nope')
+    expect(screen.getByRole('switch', { name: 'Ask Agnes' })).not.toBeChecked()
+    expect(onChanged).not.toHaveBeenCalled()
+  })
+
+  it('hides the Ask Agnes switch when the instance does not allow it', () => {
+    renderInspector({ capabilities: { ...EDITOR, ask_agnes: false } })
+    expect(screen.queryByRole('switch', { name: 'Ask Agnes' })).toBeNull()
+    expect(screen.getByText('Not available on this instance')).toBeInTheDocument()
+  })
+
+  it('turns Ask Agnes on through a PATCH', async () => {
+    let body: unknown = null
+    handlers.set('PATCH /api/artifacts/f1', async (req) => {
+      body = await req.json()
+      return json({ id: 'f1' })
+    })
+    renderInspector()
+    fireEvent.click(screen.getByRole('switch', { name: 'Ask Agnes' }))
+    await waitFor(() => expect(body).toEqual({ chat_enabled: true }))
+  })
+
+  it('tells not tracked apart from zero opens', () => {
+    renderInspector({ readership_enabled: false, opens_total: null })
+    expect(screen.getByText('Not tracked')).toBeInTheDocument()
+  })
+
+  it('shows zero opens when tracking is on', () => {
+    renderInspector({ readership_enabled: true, opens_total: 0, opens_unique: 0 })
+    expect(screen.getByText('0 opens · 0 people')).toBeInTheDocument()
+  })
+
+  it('offers no switches to someone who cannot edit', () => {
+    renderInspector({ capabilities: { edit: false, share: false, ask_agnes: true } })
+    expect(screen.queryAllByRole('switch')).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: 'Mark as final' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Change sharing…' })).toBeNull()
+  })
+
+  it('links sharing and data settings to the detail page', () => {
+    renderInspector({ data_mode: 'viewer', access_label: 'public' })
+    expect(screen.getByRole('link', { name: 'Change sharing…' })).toHaveAttribute(
+      'href',
+      '/artifacts/f1#pd-access-panel',
+    )
+    expect(screen.getByRole('link', { name: 'Data settings →' })).toHaveAttribute(
+      'href',
+      '/artifacts/f1#pd-data',
+    )
+    expect(screen.getByRole('link', { name: 'Review →' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'History →' })).toBeInTheDocument()
+  })
+
+  it('lists every topic of the row', () => {
+    renderInspector({ all_topics: ['security', 'pricing', 'q4 plan', 'x'] })
+    const topics = within(screen.getByRole('region', { name: 'Topics' }))
+      .getAllByRole('listitem')
+      .map((li) => li.textContent)
+    expect(topics).toEqual(['#security', '#pricing', '#q4 plan', '#x'])
+  })
+
+  it('moves to trash from the overflow menu', async () => {
+    let trashed = 0
+    handlers.set('DELETE /api/artifacts/f1', () => {
+      trashed += 1
+      return new Response(null, { status: 204 })
+    })
+    const user = userEvent.setup()
+    const { onChanged } = renderInspector()
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Move to trash' }))
+    await waitFor(() => expect(trashed).toBe(1))
+    await waitFor(() => expect(onChanged).toHaveBeenCalled())
+  })
+
+  it('restores a trashed artifact from the overflow menu', async () => {
+    let restored = 0
+    handlers.set('POST /api/artifacts/f1/restore', () => {
+      restored += 1
+      return json({ id: 'f1' })
+    })
+    const user = userEvent.setup()
+    renderInspector({ status: 'trashed' })
+    expect(screen.queryByRole('button', { name: 'Mark as final' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Restore' }))
+    await waitFor(() => expect(restored).toBe(1))
+  })
+
+  it('offers no settings switches on a trashed artifact but keeps Restore', async () => {
+    const user = userEvent.setup()
+    renderInspector({ status: 'trashed', chat_enabled: true, readership_enabled: true })
+    expect(screen.queryAllByRole('switch')).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: 'Comment settings' })).toBeNull()
+    expect(screen.getByText('On')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    expect(await screen.findByRole('menuitem', { name: 'Restore' })).toBeInTheDocument()
+  })
+
+  it('offers no trash action to someone who cannot edit', async () => {
+    const user = userEvent.setup()
+    renderInspector({ capabilities: { edit: false, share: false, ask_agnes: false } })
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    expect(await screen.findByRole('menuitem', { name: 'Details page' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Move to trash' })).toBeNull()
+  })
+
+  it('closes on Escape', () => {
+    const { onClose } = renderInspector()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Copy link' }), { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows channel setup inside the inspector when needed', () => {
+    renderInspector({}, { needsChannel: true })
+    expect(screen.getByRole('link', { name: 'Set up a watch channel' })).toHaveAttribute(
+      'href',
+      '/me/artifact-watches',
+    )
   })
 })
