@@ -43,7 +43,9 @@ models. In short:
   wallet row lock, settles a signed purchase whose nonce it has seen used
   (under the wallet lock), and releases one whose expiry is covered by the
   scan and whose nonce is unused.
-- **Admin.** Wallet freeze/unfreeze, user (allowance) freeze, mandate
+- **Admin.** Wallet freeze/unfreeze, the `wallet` switch turning off and on
+  (`walletOn`: new purchases are refused and a re-send or replay is halted,
+  as `_spending_enabled` and `_resend_halted` do), user (allowance) freeze, mandate
   revocation, merchant block (`update_merchant`: wallet lock, then merchant),
   key rotation on the same network and the network switch with its
   `purchases_in_flight` guard (`create_wallet`). Which of these run is chosen
@@ -72,8 +74,8 @@ signer-address re-check fences a reservation made under the old key.
 
 | Config | Checks | Result (local, Apple M-series) |
 |---|---|---|
-| `WalletPurchase.cfg` | all safety invariants, freeze/unfreeze | clean, 2.3 M distinct states, ~30 s |
-| `WalletPurchase__authority.cfg` | same, with user freeze, revoke, merchant block | clean, 9.1 M states, ~1.5 min |
+| `WalletPurchase.cfg` | all safety invariants, freeze/unfreeze, switch off/on | clean, 2.3 M distinct states, ~30 s |
+| `WalletPurchase__authority.cfg` | same, with user freeze, revoke, merchant block, switch off/on | clean, 9.1 M states, ~1.5 min |
 | `WalletPurchase__rotation.cfg` | same, with one key rotation or network switch | clean, 1.7 M states, ~40 s |
 | `WalletPurchase__liveness.cfg` | `SignedResolves` under fairness, no admin writers | clean, 109 k states, ~45 s |
 | `WalletPurchase__pre_fix.cfg` | `EXPECT: violation NoResendAfterFreeze` — the loop before the fix | violation, as expected |

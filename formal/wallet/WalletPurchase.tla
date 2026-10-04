@@ -28,14 +28,14 @@ NoRow == [state |-> "none", owner |-> 0, w |-> 0, mand |-> 0, amt |-> 0,
 Counted == {"reserved", "signed", "settled"}
 InFlightStates == {"reserved", "signed"}
 
-VARIABLES wallet, live, vaultAddr, userFrozen, mandState, merchBlocked,
+VARIABLES wallet, live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn,
           lock, row, pc, seenW, sigAddr, attempts, replaying, snap,
           decidedHalted, merchantHas, chainPending, chainFinal, expired,
           pastExpiry, scannedUses, scannedPast, settleCount, sentByKey,
           badResend, badResendStrict, badSwitch, signedOnRetired,
           adminSteps, admPc
 
-vars == <<wallet, live, vaultAddr, userFrozen, mandState, merchBlocked,
+vars == <<wallet, live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn,
           lock, row, pc, seenW, sigAddr, attempts, replaying, snap,
           decidedHalted, merchantHas, chainPending, chainFinal, expired,
           pastExpiry, scannedUses, scannedPast, settleCount, sentByKey,
@@ -44,7 +44,7 @@ vars == <<wallet, live, vaultAddr, userFrozen, mandState, merchBlocked,
 
 chainVars == <<merchantHas, chainPending, chainFinal, expired, pastExpiry,
                scannedUses, scannedPast>>
-authVars == <<wallet, live, vaultAddr, userFrozen, mandState, merchBlocked>>
+authVars == <<wallet, live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn>>
 localVars == <<seenW, sigAddr, attempts, replaying, snap, decidedHalted>>
 ghostVars == <<settleCount, sentByKey, badResend, badResendStrict, badSwitch,
                signedOnRetired>>
@@ -60,7 +60,7 @@ MerchUse == UserUse
 
 Free(l) == lock[l] = None
 ReleaseAll(p) == lock' = [l \in LockIds |-> IF lock[l] = p THEN None ELSE lock[l]]
-Halted(w) == wallet[w].status # "active" \/ userFrozen
+Halted(w) == wallet[w].status # "active" \/ userFrozen \/ ~walletOn
 Authorized(w, m) ==
   /\ wallet[w].status = "active"
   /\ ~userFrozen
@@ -100,6 +100,7 @@ Init ==
   /\ userFrozen = FALSE
   /\ mandState = [m \in Mandates |-> "active"]
   /\ merchBlocked = FALSE
+  /\ walletOn = TRUE
   /\ lock = [l \in LockIds |-> None]
   /\ row = [k \in Keys |-> NoRow]
   /\ pc = [r \in Reqs |-> "start"]
@@ -134,7 +135,7 @@ Start(r) ==
   /\ pc[r] = "start"
   /\ IF row[k].state # "none"
        THEN ToReplay(r) /\ UNCHANGED seenW
-     ELSE IF live # 0 /\ wallet[live].status = "active" /\ mandState[MandateOf(k)] = "active"
+     ELSE IF walletOn /\ live # 0 /\ wallet[live].status = "active" /\ mandState[MandateOf(k)] = "active"
        THEN Goto(r, "res_pre") /\ seenW' = [seenW EXCEPT ![r] = live] /\ UNCHANGED snap
      ELSE Goto(r, "done") /\ UNCHANGED <<seenW, snap>>
   /\ UNCHANGED <<authVars, lock, row, sigAddr, attempts, replaying, decidedHalted,
@@ -343,28 +344,34 @@ Freeze ==
   /\ AdminStep("freeze")
   /\ live # 0 /\ wallet[live].status = "active" /\ Free(LW(live))
   /\ wallet' = [wallet EXCEPT ![live].status = "frozen"]
-  /\ UNCHANGED <<live, vaultAddr, userFrozen, mandState, merchBlocked, lock, row, pc,
+  /\ UNCHANGED <<live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn, lock, row, pc,
                  localVars, chainVars, ghostVars, admPc>>
 
 Unfreeze ==
   /\ AdminStep("freeze")
   /\ live # 0 /\ wallet[live].status = "frozen" /\ Free(LW(live))
   /\ wallet' = [wallet EXCEPT ![live].status = "active"]
-  /\ UNCHANGED <<live, vaultAddr, userFrozen, mandState, merchBlocked, lock, row, pc,
+  /\ UNCHANGED <<live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn, lock, row, pc,
                  localVars, chainVars, ghostVars, admPc>>
 
 UserFreeze ==
   /\ AdminStep("userfreeze")
   /\ Free(LA)
   /\ userFrozen' = ~userFrozen
-  /\ UNCHANGED <<wallet, live, vaultAddr, mandState, merchBlocked, lock, row, pc,
+  /\ UNCHANGED <<wallet, live, vaultAddr, mandState, merchBlocked, walletOn, lock, row, pc,
                  localVars, chainVars, ghostVars, admPc>>
 
 Revoke(m) ==
   /\ AdminStep("revoke")
   /\ Free(LM(m)) /\ mandState[m] = "active"
   /\ mandState' = [mandState EXCEPT ![m] = "revoked"]
-  /\ UNCHANGED <<wallet, live, vaultAddr, userFrozen, merchBlocked, lock, row, pc,
+  /\ UNCHANGED <<wallet, live, vaultAddr, userFrozen, merchBlocked, walletOn, lock, row, pc,
+                 localVars, chainVars, ghostVars, admPc>>
+
+FlagToggle ==
+  /\ AdminStep("flag")
+  /\ walletOn' = ~walletOn
+  /\ UNCHANGED <<wallet, live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn, lock, row, pc,
                  localVars, chainVars, ghostVars, admPc>>
 
 Block1 ==
@@ -381,7 +388,7 @@ Block2 ==
   /\ merchBlocked' = TRUE
   /\ ReleaseAll(ADM)
   /\ admPc' = "idle"
-  /\ UNCHANGED <<wallet, live, vaultAddr, userFrozen, mandState, row, pc, localVars,
+  /\ UNCHANGED <<wallet, live, vaultAddr, userFrozen, mandState, walletOn, row, pc, localVars,
                  chainVars, ghostVars, adminSteps>>
 
 NewWallet(net) ==
@@ -400,7 +407,7 @@ Rotate ==
   /\ AdminStep("rotate")
   /\ live # 0 /\ live < MaxWallets /\ RotationLocksFree
   /\ NewWallet(wallet[live].net)
-  /\ UNCHANGED <<userFrozen, merchBlocked, lock, row, pc, localVars, chainVars,
+  /\ UNCHANGED <<userFrozen, merchBlocked, walletOn, lock, row, pc, localVars, chainVars,
                  ghostVars, admPc>>
 
 Switch ==
@@ -409,7 +416,7 @@ Switch ==
   /\ ~\E k \in Keys : row[k].w = live /\ row[k].state \in InFlightStates
   /\ badSwitch' = (badSwitch \/ \E k \in Keys : row[k].w = live /\ row[k].state \in InFlightStates)
   /\ NewWallet(3 - wallet[live].net)
-  /\ UNCHANGED <<userFrozen, merchBlocked, lock, row, pc, localVars, chainVars,
+  /\ UNCHANGED <<userFrozen, merchBlocked, walletOn, lock, row, pc, localVars, chainVars,
                  settleCount, sentByKey, badResend, badResendStrict, signedOnRetired,
                  admPc>>
 
@@ -429,7 +436,7 @@ RcStep ==
 
 AdminAct ==
   \/ Freeze \/ Unfreeze \/ UserFreeze \/ (\E m \in Mandates : Revoke(m))
-  \/ Block1 \/ Block2 \/ Rotate \/ Switch
+  \/ Block1 \/ Block2 \/ Rotate \/ Switch \/ FlagToggle
 
 Next ==
   \/ \E r \in Reqs : ReqStep(r)

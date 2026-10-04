@@ -233,7 +233,10 @@ class WalletConcurrency(RuleBasedStateMachine):
         for t in threads:
             t.join(60)
         self._barrier = None
+        hook_fired = self._on_first_paid is None
         self._on_first_paid = None
+        if on_first_paid and not hook_fired and not any(t.is_alive() for t in threads):
+            act()
         if failures:
             raise failures[0]
         assert not any(t.is_alive() for t in threads)
