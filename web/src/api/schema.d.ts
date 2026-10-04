@@ -33154,6 +33154,8 @@ export interface components {
             balance_usd: string | null;
             /** Buying Agent Id */
             buying_agent_id: string;
+            /** Buying Agent Name */
+            buying_agent_name: string | null;
             /**
              * Created At
              * Format: date-time
@@ -33161,14 +33163,24 @@ export interface components {
             created_at: string;
             /** Expires At */
             expires_at: string | null;
+            /** Funding User Email */
+            funding_user_email: string | null;
             /** Funding User Id */
             funding_user_id: string;
+            /** Funding User Name */
+            funding_user_name: string | null;
             /** Generations */
             generations: components["schemas"]["AccessGenerationView"][];
+            /** Group Names */
+            group_names: {
+                [key: string]: string;
+            };
             /** Is Manager */
             is_manager: boolean;
             /** Mcp Source Id */
             mcp_source_id: string;
+            /** Merchant Name */
+            merchant_name: string;
             /** Mutating Tools */
             mutating_tools: string[];
             /** Purchase Id */

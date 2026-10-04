@@ -17651,6 +17651,17 @@
             "title": "Buying Agent Id",
             "type": "string"
           },
+          "buying_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buying Agent Name"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -17668,9 +17679,31 @@
             ],
             "title": "Expires At"
           },
+          "funding_user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Funding User Email"
+          },
           "funding_user_id": {
             "title": "Funding User Id",
             "type": "string"
+          },
+          "funding_user_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Funding User Name"
           },
           "generations": {
             "items": {
@@ -17679,12 +17712,23 @@
             "title": "Generations",
             "type": "array"
           },
+          "group_names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Group Names",
+            "type": "object"
+          },
           "is_manager": {
             "title": "Is Manager",
             "type": "boolean"
           },
           "mcp_source_id": {
             "title": "Mcp Source Id",
+            "type": "string"
+          },
+          "merchant_name": {
+            "title": "Merchant Name",
             "type": "string"
           },
           "mutating_tools": {
@@ -17828,7 +17872,12 @@
           "revoked_reason",
           "usage",
           "generations",
-          "reprovisionable"
+          "reprovisionable",
+          "merchant_name",
+          "buying_agent_name",
+          "funding_user_email",
+          "funding_user_name",
+          "group_names"
         ],
         "title": "FinanceAccessView",
         "type": "object"

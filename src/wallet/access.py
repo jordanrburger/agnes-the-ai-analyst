@@ -387,9 +387,11 @@ def finance_views(
         grouped[credential["access_id"]].append(credential)
     purchases = wallet_repo().purchases_for_credentials(c["id"] for cs in grouped.values() for c in cs)
     now = datetime.now(UTC)
+    agents, people, groups = _finance_names(accesses)
     views = []
     for access in accesses:
         credentials = grouped.get(access["id"], [])
+        person = people.get(access["funding_user_id"]) or {}
         active = next((c for c in credentials if c["status"] == "active"), None)
         latest = credentials[-1] if credentials else None
         chosen = active or latest
@@ -409,9 +411,31 @@ def finance_views(
                 reprovisionable=latest is not None
                 and latest["status"] != "pending"
                 and reprovision_eligible(access, latest, active, purchases.get(latest["id"]), now),
+                merchant_name=adapter_for(access["adapter"]).display_name,
+                buying_agent_name=agents.get(access["buying_agent_id"]),
+                funding_user_email=person.get("email"),
+                funding_user_name=person.get("name"),
+                group_names={gid: groups[gid] for gid in access["group_ids"] if gid in groups},
             )
         )
     return views
+
+
+def _finance_names(
+    accesses: list[dict[str, Any]],
+) -> tuple[dict[str, str], dict[str, dict[str, Any]], dict[str, str]]:
+    from src.repositories import agents_repo, user_groups_repo, users_repo
+
+    agent_repo = agents_repo()
+    agents = {}
+    for agent_id in {access["buying_agent_id"] for access in accesses}:
+        row = agent_repo.get_by_id(agent_id)
+        if row and row.get("name"):
+            agents[agent_id] = row["name"]
+    people = users_repo().get_info_by_ids(sorted({access["funding_user_id"] for access in accesses}))
+    wanted = {gid for access in accesses for gid in access["group_ids"]}
+    groups = {g["id"]: g["name"] for g in user_groups_repo().list_all() if g["id"] in wanted} if wanted else {}
+    return agents, people, groups
 
 
 def _claim_reprovision(access_id: str) -> tuple[dict[str, Any], str]:

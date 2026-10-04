@@ -577,3 +577,210 @@ describe('WalletPage security', () => {
     ).toBeInTheDocument()
   })
 })
+
+const USAGE = {
+  key: 'acc1',
+  total: 7,
+  ok: 5,
+  denied: 1,
+  upstream_error: 1,
+  timeout: 0,
+  cancelled: 0,
+  started: 0,
+  unknown: 0,
+}
+
+const ACCESS = {
+  access_id: 'acc1',
+  adapter: 'apify',
+  merchant_name: 'Apify',
+  mcp_source_id: 'src1',
+  status: 'active',
+  expires_at: '2026-10-16T10:00:00Z',
+  balance_usd: null,
+  balance_status: 'unknown',
+  balance_observed_at: null,
+  sharing: { everyone: false, group_ids: ['grp-sales', 'grp-ops'], locked: true },
+  group_names: { 'grp-sales': 'Sales', 'grp-ops': 'Operations' },
+  buying_agent_id: 'agent-research',
+  buying_agent_name: 'Research bot',
+  funding_user_id: 'user-ada',
+  funding_user_email: 'ada@example.com',
+  funding_user_name: 'Ada Lovelace',
+  purchase_id: 'p9',
+  purchase_state: 'settled',
+  tools: [],
+  mutating_tools: [],
+  is_manager: false,
+  created_at: '2026-10-02T10:00:00Z',
+  sharing_locked_by: 'admin-1',
+  sharing_locked_at: '2026-10-03T10:00:00Z',
+  revoked_by: null,
+  revoked_at: null,
+  revoked_reason: null,
+  usage: USAGE,
+  reprovisionable: false,
+  generations: [
+    {
+      generation: 1,
+      status: 'superseded',
+      outcome: 'paid_lost_activation',
+      amount_usd: '1.00',
+      paid: true,
+      purchase_id: 'p8',
+      purchase_state: 'settled',
+      created_at: '2026-10-02T10:00:00Z',
+      activated_at: null,
+      expires_at: null,
+      failure_reason: null,
+    },
+    {
+      generation: 2,
+      status: 'active',
+      outcome: 'active',
+      amount_usd: '1.00',
+      paid: true,
+      purchase_id: 'p9',
+      purchase_state: 'settled',
+      created_at: '2026-10-02T11:00:00Z',
+      activated_at: '2026-10-02T11:01:00Z',
+      expires_at: '2026-10-16T10:00:00Z',
+      failure_reason: null,
+    },
+  ],
+}
+
+const ACCESS_PATH = '/api/v1/wallet/finance/access'
+
+function mountAccess(access: Record<string, unknown>, overrides: Record<string, Handler> = {}) {
+  return mount({
+    [`GET ${ACCESS_PATH}`]: () => json({ accesses: [access], next_offset: null }),
+    ...overrides,
+  })
+}
+
+describe('WalletPage access', () => {
+  it('lists purchased access by name with an unknown balance never shown as zero', async () => {
+    mountAccess(ACCESS)
+    await openTab('Access')
+    await screen.findByText('Research bot')
+    const row = rowWith('Research bot')
+    expect(row.getByText('Apify')).toBeInTheDocument()
+    expect(row.getByText('Ada Lovelace')).toBeInTheDocument()
+    expect(row.getByText('ada@example.com')).toBeInTheDocument()
+    expect(row.getByText('Unknown')).toBeInTheDocument()
+    expect(row.queryByText(/\$0/)).toBeNull()
+    expect(row.getByText(/Sales, Operations/)).toBeInTheDocument()
+    expect(row.getByText('Locked')).toBeInTheDocument()
+    expect(row.getByText(/7 calls/)).toBeInTheDocument()
+    expect(row.getByText(/5 succeeded/)).toBeInTheDocument()
+    expect(row.getByText(/Paid, but a newer one became active first/)).toBeInTheDocument()
+    expect(row.getByText(/Ready to call/)).toBeInTheDocument()
+    expect(row.queryByText('agent-research')).toBeNull()
+    expect(row.queryByText('user-ada')).toBeNull()
+  })
+
+  it('shows a known balance with the time it was observed', async () => {
+    mountAccess({
+      ...ACCESS,
+      balance_status: 'ok',
+      balance_usd: '0.75',
+      balance_observed_at: '2026-10-03T09:00:00Z',
+    })
+    await openTab('Access')
+    await screen.findByText('Research bot')
+    const row = rowWith('Research bot')
+    expect(row.getByText('$0.75')).toBeInTheDocument()
+    expect(row.getByText(/as of/)).toBeInTheDocument()
+  })
+
+  it('explains a failed access in plain language', async () => {
+    mountAccess({ ...ACCESS, status: 'failed', generations: [] })
+    await openTab('Access')
+    await screen.findByText('Research bot')
+    expect(rowWith('Research bot').getByText(/did not complete/)).toBeInTheDocument()
+  })
+
+  it('revokes only with a reason and after a confirmation', async () => {
+    mountAccess(ACCESS, {
+      [`PUT ${ACCESS_PATH}/acc1/revocation`]: () => json({ ...ACCESS, status: 'revoked' }),
+    })
+    await openTab('Access')
+    await screen.findByText('Research bot')
+    fireEvent.click(rowWith('Research bot').getByRole('button', { name: 'Revoke' }))
+    expect(requests.some((r) => r.method === 'PUT')).toBe(false)
+    const dialog = screen.getByRole('dialog', { name: /Revoke Apify access/ })
+    const confirm = within(dialog).getByRole('button', { name: 'Revoke' })
+    expect(confirm).toBeDisabled()
+    fireEvent.change(within(dialog).getByLabelText(/Reason/), { target: { value: 'left team' } })
+    expect(confirm).toBeEnabled()
+    fireEvent.click(confirm)
+    expect(await screen.findByText(/Access revoked/)).toBeInTheDocument()
+    expect(await bodyOf('PUT', `${ACCESS_PATH}/acc1/revocation`)).toEqual({ reason: 'left team' })
+  })
+
+  it('narrows only within the current sharing and locks it', async () => {
+    mountAccess(ACCESS, {
+      [`PUT ${ACCESS_PATH}/acc1/sharing`]: () =>
+        json({ ...ACCESS, sharing: { everyone: false, group_ids: ['grp-sales'], locked: true } }),
+    })
+    await openTab('Access')
+    await screen.findByText('Research bot')
+    fireEvent.click(rowWith('Research bot').getByRole('button', { name: 'Narrow' }))
+    const dialog = screen.getByRole('dialog', { name: /Narrow who may call Apify access/ })
+    expect(within(dialog).queryByLabelText('Everyone')).toBeNull()
+    fireEvent.click(within(dialog).getByLabelText('Operations'))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Narrow and lock' }))
+    expect(await screen.findByText(/Sharing narrowed and locked/)).toBeInTheDocument()
+    expect(await bodyOf('PUT', `${ACCESS_PATH}/acc1/sharing`)).toEqual({
+      sharing: ['group:grp-sales'],
+    })
+  })
+
+  it('unlocks a locked access after a confirmation', async () => {
+    mountAccess(ACCESS, {
+      [`DELETE ${ACCESS_PATH}/acc1/sharing-lock`]: () => new Response(null, { status: 204 }),
+    })
+    await openTab('Access')
+    await screen.findByText('Research bot')
+    fireEvent.click(rowWith('Research bot').getByRole('button', { name: 'Unlock' }))
+    const dialog = screen.getByRole('dialog', { name: /Unlock sharing of Apify access/ })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Unlock' }))
+    expect(await screen.findByText(/Sharing unlocked/)).toBeInTheDocument()
+    expect(
+      requests.some(
+        (r) =>
+          r.method === 'DELETE' && new URL(r.url).pathname === `${ACCESS_PATH}/acc1/sharing-lock`,
+      ),
+    ).toBe(true)
+  })
+
+  it('offers reprovision only when the access is reprovisionable', async () => {
+    mountAccess(ACCESS)
+    await openTab('Access')
+    await screen.findByText('Research bot')
+    expect(rowWith('Research bot').queryByRole('button', { name: 'Reprovision' })).toBeNull()
+  })
+
+  it('reprovisions a paid failed access and shows the refusal readably', async () => {
+    mountAccess(
+      { ...ACCESS, status: 'provisioning_failed', reprovisionable: true },
+      {
+        [`POST ${ACCESS_PATH}/acc1/provisioning`]: () =>
+          json({ error: 'nothing_to_reprovision', message: 'nothing_to_reprovision' }, 409),
+      },
+    )
+    await openTab('Access')
+    await screen.findByText('Research bot')
+    expect(rowWith('Research bot').getByText(/setup failed/)).toBeInTheDocument()
+    fireEvent.click(rowWith('Research bot').getByRole('button', { name: 'Reprovision' }))
+    const dialog = screen.getByRole('dialog', { name: /Reprovision Apify access/ })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Reprovision' }))
+    expect(
+      await screen.findByText(/Nothing to reprovision \(nothing_to_reprovision\)/),
+    ).toBeInTheDocument()
+    expect(requests.some((r) => r.method === 'POST' && r.url.endsWith('/acc1/provisioning'))).toBe(
+      true,
+    )
+  })
+})

@@ -104,6 +104,11 @@ class FinanceAccessView(AccessView):
     usage: AccessUsageRow
     generations: list[AccessGenerationView]
     reprovisionable: bool
+    merchant_name: str
+    buying_agent_name: str | None
+    funding_user_email: str | None
+    funding_user_name: str | None
+    group_names: dict[str, str]
 
 
 class FinanceAccessList(BaseModel):

@@ -487,3 +487,13 @@ def test_re_revoke_retries_projection_sync(env, monkeypatch):
         r = env["client"].put(f"{_FIN}/{access['id']}/revocation", headers=env["admin"], json={"reason": "r"})
         assert r.status_code == 200
     assert calls == [access["id"], access["id"]]
+
+
+def test_finance_list_names_people_agents_groups_and_merchant(env):
+    shared = _access(groups=[env["g1"]])
+    entry = _entry(env["client"].get(_FIN, headers=env["admin"]), shared["id"])
+    assert entry["buying_agent_name"] == "X"
+    assert entry["funding_user_email"] == "ua@test.com"
+    assert entry["funding_user_name"] == "ua"
+    assert entry["group_names"] == {env["g1"]: "g1"}
+    assert entry["merchant_name"] == "Apify"
