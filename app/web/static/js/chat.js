@@ -1354,6 +1354,8 @@ function setThreadTitle(title) {
  *  untrusted author text and this is the last place it passes through. */
 const SUBJECT_TITLE_MAX = 120;
 
+const ARTIFACT_BOUND_AGENT_LABEL = "About this artifact";
+
 /** The "Discussing: <title> (vN)" line above a conversation that is ABOUT
  *  something — today an `artifact-discuss` session opened from an artifact
  *  reader's "Discuss in Agnes". `subject` is the `{kind, title, version, url}`
@@ -1365,6 +1367,8 @@ const SUBJECT_TITLE_MAX = 120;
  *  The link takes only an http(s) URL, set via `href`. */
 function _syncSubjectLine(subject) {
   _syncArtifactDock(subject);
+  _syncAgentSelect();
+  _syncAgentIdentity();
   const line = $("chat-subject");
   const link = $("chat-subject-link");
   const version = $("chat-subject-version");
@@ -1386,7 +1390,7 @@ function _syncSubjectLine(subject) {
   const url = typeof subject.url === "string" && /^https?:\/\//.test(subject.url) ? subject.url : "";
   if (url) link.href = url;
   else link.removeAttribute("href");
-  version.textContent = Number.isInteger(subject.version) ? `(v${subject.version})` : "";
+  version.textContent = Number.isInteger(subject.version) ? `\u00b7 v${subject.version}` : "";
   line.hidden = false;
 }
 
@@ -4499,6 +4503,13 @@ function _syncAgentIdentity() {
   _renderAgentHero();
   const badge = $("chat-thread-agent");
   if (!badge) return;
+  if (_boundDiscussMeta()) {
+    badge.textContent = ARTIFACT_BOUND_AGENT_LABEL;
+    badge.title = "This conversation answers from the artifact's own instructions";
+    badge.hidden = false;
+    badge.classList.remove("is-plain", "is-gone");
+    return;
+  }
   const agent = _namedAgentForSession();
   const name = _agentLabel(agent);
 
@@ -4712,6 +4723,11 @@ function _syncAgentSelect() {
   const wrap = $("chat-agent-select");
   const label = $("chat-agent-select-label");
   if (!wrap || !label) return;
+  if (_boundDiscussMeta()) {
+    _closeAgentSelect();
+    wrap.hidden = true;
+    return;
+  }
   // ALWAYS rendered — this element is the page's identity as well as its
   // control, and the identity is true whether or not there is an alternative.
   // It used to hide itself below two agents, which was right while "who" and
@@ -4774,6 +4790,7 @@ function _selectedAgent() {
  *  agent the cache cannot resolve reads as "different", which fails towards
  *  honouring the explicit pick rather than silently sending elsewhere. */
 function _pendingPickChangesAgent() {
+  if (_boundDiscussMeta()) return false;
   if (!_pendingAgentPicked) return false;
   const bound = _agentById(_currentAgentId);
   return ((bound && bound.slug) || null) !== (_pendingAgentSlug || null);
@@ -12253,6 +12270,26 @@ function autosizeComposer() {
 if (typeof ResizeObserver === "function") {
   const _composerForm = $("chat-form");
   if (_composerForm) new ResizeObserver(_syncComposerHeightVar).observe(_composerForm);
+}
+
+const _THREAD_TOP_ROW_SELECTOR =
+  ".cloud-chat-main > .cloud-chat-subject, .cloud-chat-main > .cloud-chat-artifacts, .cloud-chat-main > .cloud-chat-artifact-questions";
+
+function _syncThreadTopHeightVar() {
+  const shell = document.querySelector(".cloud-chat-shell");
+  if (!shell) return;
+  let total = 0;
+  document.querySelectorAll(_THREAD_TOP_ROW_SELECTOR).forEach((row) => {
+    if (!row.hidden) total += Math.ceil(row.offsetHeight);
+  });
+  const next = `${total}px`;
+  if (shell.style.getPropertyValue("--chat-thread-top-h") === next) return;
+  shell.style.setProperty("--chat-thread-top-h", next);
+}
+
+if (typeof ResizeObserver === "function") {
+  const _threadTopObserver = new ResizeObserver(_syncThreadTopHeightVar);
+  document.querySelectorAll(_THREAD_TOP_ROW_SELECTOR).forEach((row) => _threadTopObserver.observe(row));
 }
 
 // #new-chat is the sidebar's +New chat button (topnav) OR the rail's

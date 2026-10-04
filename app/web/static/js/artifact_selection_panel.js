@@ -221,7 +221,17 @@
   /* The chip's label, its text-only body (an excerpt) and the FULL text
      behind it — `textContent` material, never markup. The bound query
      names are the document's own declarations and are shown before Send. */
+  function overExcerpt(text) {
+    return String(text || "").replace(/\s+/g, " ").trim().length > EXCERPT;
+  }
+
   function describe(sel) {
+    var d = describeParts(sel);
+    d.truncated = !!sel && overExcerpt(d.full);
+    return d;
+  }
+
+  function describeParts(sel) {
     if (!sel) return { label: "", text: "", full: "" };
     if (sel.kind === "pick") {
       var parts = [excerpt(sel.text) || wordless(sel)];
@@ -244,18 +254,18 @@
       if (shots.length) described.images = shots.slice();
       return described;
     }
-    return { label: "Selected", text: sel.exact || "", full: sel.exact || "" };
+    return { label: "Selected", text: excerpt(sel.exact), full: sel.exact || "" };
   }
 
   /* Whether the reader is acting right now — the click or drag that made
      the frame post. `navigator.userActivation` where the browser has it;
-     without it nothing can be known, so `replacing` decides (see above). */
-  function readerActing(replacing) {
+     without it nothing can be known and the first staging is allowed. */
+  function readerActing() {
     var nav = typeof navigator !== "undefined" ? navigator : null;
     if (nav && nav.userActivation && typeof nav.userActivation.isActive === "boolean") {
       return nav.userActivation.isActive;
     }
-    return !replacing;
+    return true;
   }
 
   /* What the `user_msg` frame carries as `selection`. */
@@ -287,11 +297,11 @@
     var now = typeof opts.now === "function" ? opts.now : function () { return Date.now(); };
     /* Captures the frame announced during a gesture: id -> start time. */
     var pending = [];
-    function acting(replacing) {
-      if (!probe) return readerActing(replacing);
+    function acting() {
+      if (!probe) return readerActing();
       var state = probe();
       if (state === true || state === false) return state;
-      return !replacing;
+      return true;
     }
     function rememberCapture(id) {
       var t = now();
@@ -332,10 +342,10 @@
         if (data.type === "ask-capture-start") {
           /* The gesture check for a pick/region happens HERE, at gesture
              time; the capture's result may arrive later. Only a mode that
-             captures, only while the reader is acting, and — replacing a
-             staged chip — only then too. */
+             captures, only while the reader is acting, and never over a
+             staged chip. */
           if ((mode !== "pick" && mode !== "region") || typeof data.id !== "string" || !data.id || data.id.length > 64) return null;
-          if (!acting(!!staged)) return null;
+          if (staged || !acting()) return null;
           rememberCapture(data.id);
           return null;
         }
@@ -344,13 +354,14 @@
         if (data.type === "ask-select") {
           /* Consent: only while the reader is acting; never a swap of a
              staged chip behind their back. */
-          if (!acting(!!staged)) return null;
+          if (staged || !acting()) return null;
         } else if (typeof data.capture_id !== "string" || !takeCapture(data.capture_id)) {
           /* A pick/region is accepted only with the id of a capture the
              reader started (announced during their gesture, within the
              window, under this mode, not yet used). */
           return null;
         }
+        if (staged) return null;
         var sel = READERS[data.type](data);
         if (!sel) return null;
         staged = sel;
