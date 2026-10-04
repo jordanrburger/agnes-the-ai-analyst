@@ -3524,6 +3524,11 @@ html[data-ui-layout="rail"] .cloud-chat-shell {
     min-height: 0;
     height: auto;
   }
+  html[data-ui-layout="rail"] body.chat-page-body .cloud-chat-shell.has-thread {
+    height: 100%;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
 }
 
 
