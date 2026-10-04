@@ -58,3 +58,37 @@ def test_odd_attribute_values_never_sink_the_batch():
     assert by_key["m:5"].client_session_id == "77" and by_key["m:5"].content == "[1]"
     assert [e.content for e in events if e.kind == "prompt"] == ["valid"]
     assert all(e.client_session_id for e in events)
+
+
+def _set_events(name):
+    return events_from_logs([r for s, b in batches(name) if s == "logs" for r in decode_logs(b)])
+
+
+def _rollout_call_ids(name):
+    from tests.session_telemetry_fixtures import transcript_lines
+
+    return {
+        line["payload"]["call_id"]
+        for line in transcript_lines(name)
+        if line.get("type") == "response_item" and str(line["payload"].get("type", "")).endswith("call")
+    }
+
+
+def test_only_the_model_level_call_of_a_script_is_kept():
+    for name in ("codex_basic", "codex_multi"):
+        tools = [e for e in _set_events(name) if e.kind in ("tool_call", "tool_result")]
+        assert {e.ref for e in tools} == _rollout_call_ids(name), name
+        assert not [e.event_key for e in tools if e.ref.startswith("exec-")], name
+
+
+def test_the_model_level_result_holds_the_output():
+    outputs = {e.ref: e.content or "" for e in _set_events("codex_multi") if e.kind == "tool_result"}
+    assert len(outputs) == 3
+    assert any("The colour of the door is teal." in o for o in outputs.values())
+    assert any("PINEAPPLE-42" in o for o in outputs.values())
+
+
+def test_a_model_call_is_placed_before_the_tool_calls_it_issued():
+    events = sorted(_set_events("codex_multi"), key=lambda e: e.occurred_at)
+    kinds = [e.kind for e in events if e.kind in ("usage", "tool_call")]
+    assert kinds == ["usage", "tool_call", "usage", "tool_call", "usage", "tool_call", "usage"]

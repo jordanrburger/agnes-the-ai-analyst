@@ -508,3 +508,49 @@ def test_telemetry_and_file_of_one_session_keep_the_files_summary(repo, file_fir
     assert {k: stored[k] for k in fields} == {k: expected[k] for k in fields}
     assert expected["input_tokens"] + expected["output_tokens"] > 0 and expected["tool_calls"] > 0
     assert row["has_file"] and row["has_telemetry"]
+
+
+def _telemetry_of(signal, body):
+    from src.session_telemetry import claude_code, codex
+    from src.session_telemetry.otlp import decode_logs, decode_traces
+
+    if signal == "logs":
+        records = decode_logs(body)
+        return claude_code.events_from_logs(records) + codex.events_from_logs(records)
+    return claude_code.events_from_spans(decode_traces(body))
+
+
+@pytest.mark.parametrize("with_file", [False, True])
+@pytest.mark.parametrize("name", ["codex_basic", "codex_multi"])
+def test_a_captured_session_through_the_store_keeps_the_files_summary(repo, name, with_file):
+    from services.session_pipeline.codex_rollout import convert
+    from services.session_processors.usage_lib import compute_summary, iter_events
+    from src.session_telemetry.legacy_turns import legacy_turns
+    from src.session_telemetry.transcript import events_from_transcript
+    from tests.session_telemetry_fixtures import batches, transcript_lines
+
+    lines = transcript_lines(name)
+    client, sid, file_events = events_from_transcript(lines)
+    for signal, body in batches(name):
+        events = _telemetry_of(signal, body)
+        if events:
+            repo.append(events, source="telemetry", received_at=T0)
+    if with_file:
+        replace = "telemetry" if client == "codex" else None
+        repo.append(file_events, source="file", received_at=T0, replace_source=replace)
+    row = repo.find(client, sid)
+    turns = legacy_turns(repo.events(row["id"]), client_session_id=sid, include_agents=False)
+    expected_lines = convert(lines) if client == "codex" else lines
+    stored = compute_summary(turns, [e.__dict__ for e in iter_events(turns)])
+    expected = compute_summary(expected_lines, [e.__dict__ for e in iter_events(expected_lines)])
+    fields = (
+        "assistant_messages",
+        "tool_calls",
+        "tool_errors",
+        "distinct_tools",
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_creation_tokens",
+    )
+    assert {k: stored[k] for k in fields} == {k: expected[k] for k in fields}

@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 
 from services.session_pipeline.codex_rollout import convert
 from services.session_processors.usage_lib import compute_summary, iter_events, iter_turn_usage
+from src.session_telemetry import codex
 from src.session_telemetry.claude_code import events_from_logs, events_from_spans
 from src.session_telemetry.events import make_event
 from src.session_telemetry.legacy_turns import legacy_turns, rows_from_events
@@ -35,7 +36,7 @@ def _summary(turns):
 def _telemetry_turns(name, include_agents):
     logs = [r for s, b in batches(name) if s == "logs" for r in decode_logs(b)]
     spans = [x for s, b in batches(name) if s == "traces" for x in decode_traces(b)]
-    events = events_from_logs(logs) + events_from_spans(spans)
+    events = events_from_logs(logs) + events_from_spans(spans) + codex.events_from_logs(logs)
     sid = events[0].client_session_id
     rows = rows_from_events(events, source="telemetry")
     return legacy_turns(rows, client_session_id=sid, include_agents=include_agents)
@@ -46,6 +47,23 @@ def test_summary_from_telemetry_equals_summary_from_the_file():
         from_file = _summary(transcript_lines(name))
         from_telemetry = _summary(_telemetry_turns(name, include_agents=False))
         assert {k: from_telemetry[k] for k in FIELDS} == {k: from_file[k] for k in FIELDS}, name
+
+
+def test_codex_summary_from_telemetry_equals_summary_from_the_file():
+    fields = (
+        "assistant_messages",
+        "tool_calls",
+        "tool_errors",
+        "distinct_tools",
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_creation_tokens",
+    )
+    for name in ("codex_basic", "codex_multi"):
+        from_file = _summary(convert(transcript_lines(name)))
+        from_telemetry = _summary(_telemetry_turns(name, include_agents=False))
+        assert {k: from_telemetry[k] for k in fields} == {k: from_file[k] for k in fields}, name
 
 
 def test_subagent_calls_add_tokens_and_turns():

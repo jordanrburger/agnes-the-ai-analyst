@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
@@ -18,6 +19,7 @@ from src.session_telemetry.events import (
 from src.session_telemetry.otlp import LogRecord
 
 CLIENT = "codex"
+_NESTED_CALL = re.compile(r"exec-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 def is_codex(service: str) -> bool:
@@ -62,7 +64,7 @@ def _events(record: LogRecord) -> list[SessionEvent]:
         ]
     if name == "codex.tool_result":
         call_id = as_id(a.get("call_id"))
-        if not call_id:
+        if not call_id or _NESTED_CALL.fullmatch(call_id):
             return []
         start = before(at, a.get("duration_ms"))
         tool_name = as_id(a.get("tool_name"))
@@ -97,13 +99,14 @@ def _events(record: LogRecord) -> list[SessionEvent]:
             cached,
             0,
         )
+        start = before(at, a.get("ttft_ms"))
         return [
             make_event(
                 CLIENT,
                 sid,
-                usage_key(None, model, counts, at),
+                usage_key(None, model, counts, start),
                 "usage",
-                at,
+                start,
                 model=model,
                 input_tokens=counts[0],
                 output_tokens=counts[1],
