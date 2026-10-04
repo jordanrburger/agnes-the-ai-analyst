@@ -427,6 +427,20 @@ console.log(JSON.stringify({ res, target: _artifactDock.target(), open: !$('chat
     assert out["open"] is True
 
 
+def test_the_requested_version_never_mutates_the_cached_subject():
+    out = _node(
+        """
+finderRows = [BOUND];
+_sessionsCache = [BOUND];
+await _adoptOrCreateBoundArtifactChat('shr_q3', { version: 2 });
+await tick(); await tick();
+console.log(JSON.stringify({ cached: SUBJECT.version, target: _artifactDock.target() }));
+"""
+    )
+    assert out["cached"] == 3
+    assert out["target"]["version"] == 2
+
+
 @pytest.mark.parametrize("v", [None, 0, -1, 1.5, "2"])
 def test_no_or_a_bad_version_docks_the_subjects_own_version(v):
     out = _node(

@@ -31,6 +31,7 @@ from app.chat.artifact_companion import (
     CompanionRefused,
     CompanionResolution,
 )
+from app.chat.artifact_selection import grounded_target_of
 from app.chat.artifact_sources import (
     ArtifactResolver,
     attach_artifact_sources,
@@ -1218,6 +1219,19 @@ CANCEL_DELIVERED = "delivered"
 CANCEL_TURN_CHANGED = "turn_changed"
 CANCEL_PUBLISHED = "published"
 CANCEL_NO_RUNNER = "no_runner"
+
+
+def _turn_user_text(recent_messages: list[Any], turn_id: str | None) -> str | None:
+    users = [m for m in recent_messages if getattr(m, "role", None) == "user"]
+    if not users:
+        return None
+    if turn_id:
+        for m in users:
+            if getattr(m, "turn_id", None) == turn_id:
+                return m.content
+    if all(getattr(m, "turn_id", None) is None for m in users):
+        return users[0].content
+    return None
 
 
 def _executing_turn_id(live: LiveSession) -> str | None:
@@ -5115,8 +5129,10 @@ class ChatManager:
                     if live.profile in (ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG):
                         session_row = self._repo.get_session(live.chat_id)
                         subject_ref = getattr(session_row, "profile_subject_id", None)
+                    turn_user_text = _turn_user_text(recent_messages, _executing_turn_id(live))
                     if (
                         subject_ref
+                        or grounded_target_of(turn_user_text) is not None
                         or declares_artifacts(frame["sources"])
                         or has_artifact_uses(turn_parts)
                         or any(has_artifact_uses(p) for p in prior_parts)
@@ -5133,9 +5149,7 @@ class ChatManager:
                                 turn_parts,
                                 identity,
                                 cache=cache,
-                                user_text=next(
-                                    (m.content for m in recent_messages if getattr(m, "role", None) == "user"), None
-                                ),
+                                user_text=turn_user_text,
                                 prior_parts=prior_parts,
                                 content=frame.get("content"),
                                 subject_ref=subject_ref,

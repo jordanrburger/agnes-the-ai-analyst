@@ -1390,7 +1390,8 @@ function _syncSubjectLine(subject) {
   const url = typeof subject.url === "string" && /^https?:\/\//.test(subject.url) ? subject.url : "";
   if (url) link.href = url;
   else link.removeAttribute("href");
-  version.textContent = Number.isInteger(subject.version) ? `\u00b7 v${subject.version}` : "";
+  const shownVersion = _dockedSubject(subject).version;
+  version.textContent = Number.isInteger(shownVersion) ? `\u00b7 v${shownVersion}` : "";
   line.hidden = false;
 }
 
@@ -1643,6 +1644,12 @@ function _startNewBoundArtifactConversation() {
 }
 
 let _pendingDockVersion = null;
+let _dockedVersion = null;
+
+function _dockedSubject(subject) {
+  if (!subject || !_dockedVersion || _dockedVersion.chatId !== currentChatId) return subject;
+  return Object.assign({}, subject, { version: _dockedVersion.version });
+}
 
 function _takePendingDockVersion() {
   const version = _pendingDockVersion;
@@ -1669,10 +1676,11 @@ function _syncArtifactDock(subject) {
     return;
   }
   const requested = _takePendingDockVersion();
-  if (requested) subject.version = requested;
+  if (requested) _dockedVersion = { chatId: currentChatId, version: requested };
+  const shown = _dockedSubject(subject);
   if (_dockChatId === currentChatId) {
     if (requested) {
-      _showBesideChat(subject);
+      _showBesideChat(shown);
       return;
     }
     _setArtifactDockOpen(!_dockDismissed);
@@ -1680,7 +1688,7 @@ function _syncArtifactDock(subject) {
   }
   _dockChatId = currentChatId;
   _dockDismissed = false;
-  const target = window.ArtifactDock.targetFrom(subject);
+  const target = window.ArtifactDock.targetFrom(shown);
   _setArtifactDockOpen(true);
   _artifactDock.show(target);
   _syncArtifactsStrip(_lastArtifactsStrip);

@@ -338,15 +338,12 @@ def split_grounded(text: str) -> tuple[str, str] | None:
 
 
 _VERDICT_TARGET = re.compile(
-    r"in version (\d+) of the artifact(?: ([A-Za-z0-9_-]{1,64})(?=[.;]| is a chart))?"
+    r"(?<!un)verified: (?:this passage )?occurs (?:\d+ times )?in version (\d+) of the artifact"
+    r"(?: ([A-Za-z0-9_-]{1,64})(?=[.;]))?"
 )
 
 
 def grounded_target_of(text: Any) -> tuple[str | None, int] | None:
-    """``(ref or None, version)`` a persisted user text's verdict line says
-    its selection was found in, or ``None`` when the text carries no block or
-    an unverified one. ``ref`` is ``None`` when the line names no artifact
-    (the session's own subject)."""
     from app.chat.artifact_attachments import split_attached
 
     if not isinstance(text, str):

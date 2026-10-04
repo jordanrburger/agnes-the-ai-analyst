@@ -857,8 +857,7 @@ def ask_page_path(ref: str, version: int | None = None) -> str:
     whatever the caller addresses the artifact by — from the reader host
     the CURRENT share id, exactly as "Discuss in Agnes" does, so a rotated
     link cuts the companion off with the link — percent-encoded so no ref
-    can add a path segment. ``version`` (a non-head version the reader is
-    on) is appended as ``?v=<n>``.
+    can add a path segment.
     """
     path = f"/artifacts/{quote(str(ref), safe='')}/ask"
     return path if version is None else f"{path}?v={int(version)}"

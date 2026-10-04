@@ -699,14 +699,6 @@ def attach_artifact_sources(
     a declared id the viewer cannot open is dropped rather than shown as
     the model's opaque id (review on #3017).
 
-    Two more things make a source. A verified selection in the turn's user
-    message (``user_text``) is a document chip at the version the selection
-    was found in — the reader handed the model that passage, so the answer
-    is grounded in it even when no tool ran. And an artifact an EARLIER turn
-    read (``prior_parts``) is a source of an answer that names it — by id,
-    share id or title in ``content``, or through a declared ``artifact:``
-    line — without re-reading it (the TEAG-216 rule, for chips).
-
     Writes (a comment, a new version) are not sources; they are reported by
     :func:`conversation_artifacts`. Mutates and returns ``sources`` in
     place; a no-op (no lookup) when the turn neither read an artifact nor
@@ -731,24 +723,30 @@ def attach_artifact_sources(
     # but not here (review on #3017).
     versions: dict[str, int | None] = {}
     queries: dict[str, dict[str, str | None]] = {}
-    current_refs = {u.ref for u in reads}
+    current_read_refs = {u.ref for u in reads if u.role == ROLE_READ}
     answer = (content or "").lower()
     declared_refs = {str(c.get("ref") or "").strip().lower() for c in declared}
 
     def mentioned(res: dict[str, Any]) -> bool:
         for key in ("artifact_id", "share_id", "title"):
             value = res.get(key)
-            if isinstance(value, str) and value.strip():
-                token = value.strip().lower()
-                if token in declared_refs or token in answer:
+            if not isinstance(value, str) or not value.strip():
+                continue
+            token = value.strip().lower()
+            if token in declared_refs:
+                return True
+            if key == "title":
+                if f"[{token}](" in answer:
                     return True
+            elif re.search(rf"(?<![a-z0-9_-]){re.escape(token)}(?![a-z0-9_-])", answer):
+                return True
         return False
 
-    for use in [*prior_reads, *reads]:
+    for use, is_prior in [*((u, True) for u in prior_reads), *((u, False) for u in reads)]:
         res = resolve(use.ref)
         if res is None or not res.get("artifact_id"):
             continue
-        if use.ref not in current_refs and not mentioned(res):
+        if is_prior and use.ref not in current_read_refs and not mentioned(res):
             continue
         aid = res["artifact_id"]
         by_artifact.setdefault(aid, res)

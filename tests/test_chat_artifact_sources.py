@@ -1098,3 +1098,60 @@ def test_the_reload_path_threads_the_selection_and_prior_reads(monkeypatch):
     assert seen[0]["user_text"] == selection_text and seen[0]["prior_parts"] == []
     assert seen[1]["user_text"] == "and then?" and seen[1]["prior_parts"] == [read]
     assert seen[1]["subject_ref"] == "shr_1" and seen[1]["content"] == "b"
+
+
+def test_a_wordless_pick_is_not_a_verified_selection():
+    from app.chat.artifact_selection import BLOCK_LEAD, grounded_target_of
+
+    wordless = (
+        f"{BLOCK_LEAD} — a picked element, no text: what the reader selected in version 2 of the artifact "
+        "shr_1 is a chart element and/or bound data, described below.\n\nwhat is this?"
+    )
+    verified = f"{BLOCK_LEAD} — a picked element, verified: occurs in version 2 of the artifact shr_1.\n\nq"
+    assert grounded_target_of(wordless) is None
+    assert grounded_target_of(verified) == ("shr_1", 2)
+
+
+def test_a_prior_read_needs_a_mention_even_when_the_turn_only_queried_the_artifact():
+    prior = [[_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]]
+    current = [_tool("mcp__agnes__artifact_query", {"artifact_id": "shr_1", "name": "infra_cost"}, _query_result())]
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []},
+        current,
+        USER,
+        resolver=_resolver,
+        prior_parts=prior,
+        content="Revenue rose.",
+    )
+
+    assert [(c["version"], c["query"]) for c in out["claims"]] == [(None, "infra_cost")]
+
+
+def test_a_plain_title_in_the_answer_is_not_a_mention_but_a_link_or_an_exact_id_is():
+    prior = [[_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]]
+
+    def refs(content):
+        out = attach_artifact_sources(
+            {"declared": False, "claims": []}, None, USER, resolver=_resolver, prior_parts=prior, content=content
+        )
+        return [(c["ref"], c["version"]) for c in out["claims"]]
+
+    assert refs("Compare the infra cost, last 6 months with last year.") == []
+    assert refs("See shr_10 for details.") == []
+    assert refs("See [Infra cost, last 6 months](https://a.example.com/p/other).") == [("art1", 2)]
+    assert refs("It is at https://a.example.com/p/shr_1.") == [("art1", 2)]
+
+
+def test_the_live_turn_selects_the_user_message_of_its_own_turn():
+    from types import SimpleNamespace
+
+    from app.chat.manager import _turn_user_text
+
+    def msg(role, content, turn):
+        return SimpleNamespace(role=role, content=content, turn_id=turn)
+
+    rows = [msg("user", "later", "t2"), msg("assistant", "a", "t1"), msg("user", "mine", "t1")]
+    assert _turn_user_text(rows, "t1") == "mine"
+    assert _turn_user_text(rows, "t3") is None
+    legacy = [msg("user", "newest", None), msg("user", "older", None)]
+    assert _turn_user_text(legacy, "t1") == "newest"
