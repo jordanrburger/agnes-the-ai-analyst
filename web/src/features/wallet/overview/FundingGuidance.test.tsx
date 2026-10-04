@@ -17,7 +17,7 @@ vi.mock('qrcode-generator', async (importOriginal) => {
   }
   return { default: factory }
 })
-import { FundingGuidance, type FundingGuidanceProps } from './FundingGuidance'
+import { FundingGuidance, QR_DARK, QR_LIGHT, type FundingGuidanceProps } from './FundingGuidance'
 
 const PROPS: FundingGuidanceProps = {
   network: OVERVIEW_V2.network,
@@ -89,6 +89,24 @@ describe('FundingGuidance', () => {
     expect(encoded).toEqual([ADDRESS])
     const qr = screen.getByRole('img', { name: `QR code of the wallet address ${ADDRESS}` })
     expect(qr.querySelector('path')?.getAttribute('d')).toMatch(/^M/)
+  })
+
+  it('qr is dark on a fixed light background in the dark theme', () => {
+    document.documentElement.setAttribute('data-theme', 'dark')
+    try {
+      render(<FundingGuidance {...PROPS} />)
+      const qr = screen.getByRole('img', { name: `QR code of the wallet address ${ADDRESS}` })
+      const background = qr.querySelector('rect')
+      expect(background?.getAttribute('fill')).toBe(QR_LIGHT)
+      expect(background?.getAttribute('width')).toBe(qr.getAttribute('viewBox')?.split(' ')[2])
+      expect(qr.querySelector('path')?.getAttribute('fill')).toBe(QR_DARK)
+      expect(QR_DARK).toBe('#000000')
+      expect(QR_LIGHT).toBe('#ffffff')
+      expect(qr.outerHTML).not.toContain('var(')
+      expect(qr.querySelector('path')?.getAttribute('d')).toMatch(/^M4 4h1/)
+    } finally {
+      document.documentElement.removeAttribute('data-theme')
+    }
   })
 
   it('qr shows the network warning', () => {

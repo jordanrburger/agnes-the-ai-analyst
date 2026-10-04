@@ -39,6 +39,8 @@ function LastDeposit({
 }
 
 const QR_MARGIN = 4
+export const QR_DARK = '#000000'
+export const QR_LIGHT = '#ffffff'
 
 function qrPath(address: string): { d: string; size: number } {
   const code = qrcode(0, 'M')
@@ -74,9 +76,9 @@ function AddressQr({
         width={160}
         height={160}
         shapeRendering="crispEdges"
-        style={{ background: 'var(--ds-surface)' }}
       >
-        <path d={d} fill="var(--ds-text-primary)" />
+        <rect width={size} height={size} fill={QR_LIGHT} />
+        <path d={d} fill={QR_DARK} />
       </svg>
       <figcaption>
         <strong>{`Only send ${asset} on ${network}`}</strong>
