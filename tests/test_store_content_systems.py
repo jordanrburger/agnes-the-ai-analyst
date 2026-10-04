@@ -326,3 +326,26 @@ def test_a_long_skill_name_and_a_long_owner_still_publish(client):
         "/api/store/entities/content-system", json={"payload": _payload(name=long_name)}, headers=headers
     )
     assert resp.status_code == 201, resp.text
+
+
+def test_a_baked_name_that_contradicts_the_payload_is_refused(tmp_path):
+    from fastapi import HTTPException
+
+    from app.api.store import _require_valid_imported_content_systems
+
+    skill_md, payload = _generated(_payload())
+    skill = tmp_path / "plugin" / "skills" / "x"
+    skill.mkdir(parents=True)
+    (skill / "content-system.json").write_bytes(payload)
+    for name, ok in (
+        ("incident-review-by-author", True),
+        ("incident-review__archived__1700000000-by-author", True),
+        ("other-" + "y" * 120 + "-by-author", False),
+        ("incident-review", False),
+    ):
+        (skill / "SKILL.md").write_text(skill_md.replace('name: "incident-review"', f"name: {name}"))
+        if ok:
+            _require_valid_imported_content_systems("e1", tmp_path, "skill")
+        else:
+            with pytest.raises(HTTPException):
+                _require_valid_imported_content_systems("e1", tmp_path, "skill")

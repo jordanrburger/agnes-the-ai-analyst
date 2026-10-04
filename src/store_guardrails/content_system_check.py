@@ -12,7 +12,6 @@ PAYLOAD_FILE = "content-system.json"
 SKILL_FILE = "SKILL.md"
 SYNTH_MANIFEST = Path(".claude-plugin") / "plugin.json"
 JUNK_NAMES = {".DS_Store"}
-_NAME_LINE_RE = re.compile(r'^name: "?[a-z0-9][a-z0-9-]*"?$', re.MULTILINE)
 
 
 def _issue(file: str, code: str, hint: str) -> dict[str, Any]:
@@ -31,8 +30,15 @@ def carries_payload(root: Path) -> bool:
     return root.is_dir() and any(not _is_junk(p.relative_to(root)) for p in root.rglob(PAYLOAD_FILE))
 
 
-def _normalise_name(text: str) -> str:
-    return _NAME_LINE_RE.sub("name: <name>", text, count=1)
+def _baked_name_line(skill_name: str) -> re.Pattern[str]:
+    return re.compile(
+        rf'^name: "?{re.escape(skill_name)}(?:__archived__\d+)?-by-[a-z0-9][a-z0-9-]*"?$',
+        re.MULTILINE,
+    )
+
+
+def _unbake(text: str, skill_name: str) -> str:
+    return _baked_name_line(skill_name).sub(f"name: {json.dumps(skill_name)}", text, count=1)
 
 
 def _payload_issues(path: Path, rel: str) -> tuple[dict | None, list[dict[str, Any]]]:
@@ -54,7 +60,7 @@ def _skill_md_issues(skill_md: Path, payload: dict, rel: str, *, baked: bool) ->
     if len(text.encode("utf-8")) > MAX_SKILL_MD_BYTES:
         return [_issue(rel, "content_system_too_large", f"SKILL.md must be at most {MAX_SKILL_MD_BYTES} bytes.")]
     expected = render_skill_md(payload, STORE_SKILL_HEADER)
-    matches = _normalise_name(text) == _normalise_name(expected) if baked else text == expected
+    matches = (_unbake(text, payload["skill"]["name"]) if baked else text) == expected
     if not matches:
         return [
             _issue(
