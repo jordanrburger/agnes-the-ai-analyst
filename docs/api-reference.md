@@ -5629,6 +5629,20 @@ the previous one), decrypts the app's stored secrets, builds the runtime
 `config.json` + container spec, and hands both to the `apps-runner` sidecar.
 A failed runner call sets the app's state to `error` (with the runner's own
 message in `state_detail`, which the detail response carries) and returns 502.
+`runner.up()` only starts the container, so the deploy then waits for the
+container's own healthcheck for up to `data_apps.deploy_wait_seconds`
+(default 30, clamped to 0–120, 0 = do not wait) and reports the outcome:
+`200 {"state": "running", "ready": true}` when it serves; `202 {"state":
+"deploying", "state_label": "deploying", "ready": false}` when it is still starting (the row is left in
+`deploying`; `GET /{slug}/readiness` flips it to `running`, and `reap-idle`
+marks it `error` if it never does); `502 {"detail": {"error":
+"app_failed_to_start"}}` with the app in `error` when the container exited
+during the wait. A status probe that cannot be answered counts as still
+starting, never as failed. The data-app detail, list and deploy responses also carry `state_label`,
+the wording a person should read: `created` -> `not deployed`, every
+other state unchanged (`running` appears only once the container is healthy) (the stored `state` is untouched).
+CLI: `agnes app deploy <slug> [--wait]` — `--wait`
+polls `/readiness` after a 202 and exits non-zero if the app never serves.
 The two causes are reported apart, because they send an operator to different
 places: `runner_unavailable` means the sidecar never answered — it is down,
 unreachable, or slower than the client timeout — while `runner_error: <code>`
