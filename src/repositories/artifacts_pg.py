@@ -1410,6 +1410,18 @@ class ArtifactsPgRepository:
         return int(latest) if latest is not None else None
 
     @staticmethod
+    def lock_design_system_version(conn: Connection, design_system_id: str, number: int) -> bool:
+        return (
+            conn.execute(
+                sa.text(
+                    "SELECT 1 FROM design_system_versions WHERE design_system_id = :id AND number = :n FOR SHARE"
+                ),
+                {"id": design_system_id, "n": number},
+            ).first()
+            is not None
+        )
+
+    @staticmethod
     def _mirror_head_refs(conn: Connection, artifact_id: str, head: int | None) -> None:
         conn.execute(
             sa.text(

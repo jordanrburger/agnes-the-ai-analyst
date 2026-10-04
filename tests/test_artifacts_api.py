@@ -330,6 +330,9 @@ class FakeArtifactsRepo:
             raise KeyError(f"{artifact_id}@v{number}")
         return dict(row)
 
+    def lock_design_system_version(self, conn, design_system_id: str, number: int) -> bool:
+        return True
+
     def recompute_head(self, conn, artifact_id: str) -> int | None:
         pub = self._pubs[artifact_id]
         live = [v["number"] for (pid, _n), v in self._versions.items() if pid == artifact_id and v["state"] == "live"]

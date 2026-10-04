@@ -712,7 +712,9 @@ def _inherited_bundle(base_row: dict | None) -> tuple[list[dict] | None, list[st
     return [q.as_dict() for q in manifest.queries], []
 
 
-def _design_system(args: dict, artifact: dict | None, base_row: dict | None) -> tuple[dict | None, list[str]]:
+def _design_system(
+    args: dict, artifact: dict | None, base_row: dict | None, *, base_read: bool = True
+) -> tuple[dict | None, list[str]]:
     from src.artifacts.errors import ArtifactError
     from src.artifacts.service import ArtifactsService, RefChange
 
@@ -731,6 +733,8 @@ def _design_system(args: dict, artifact: dict | None, base_row: dict | None) -> 
         and not (isinstance(change.value, str) and change.value.strip())
     ):
         new = None
+    elif change.kind == "omitted" and not base_read:
+        new, verified = None, False
     else:
         repo = _design_systems() if (change.kind == "replace" or base) else None
         verified = repo is not None or (change.kind == "omitted" and base is None)
@@ -982,7 +986,9 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
                 submitted, inherited_from = inherited, base_number
             preview["refusals"] = list(dict.fromkeys(preview["refusals"] + inherited_refusals))
         preview["live_data"] = _live_data(submitted, invalid, head_row, readable, inherited_from)
-        preview["design_system"], design_refusals = _design_system(args, artifact, base_row)
+        preview["design_system"], design_refusals = _design_system(
+            args, artifact, base_row, base_read=base_row is not None or base_number is None
+        )
         preview["refusals"] = list(dict.fromkeys(preview["refusals"] + design_refusals))
     return preview
 

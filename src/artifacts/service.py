@@ -309,6 +309,11 @@ _DS_REF_RE = re.compile(r"^(?P<ref>[A-Za-z0-9_-]{1,64})@(?P<number>\d{1,9})$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
+def _split_ref(ref: str) -> tuple[str, int]:
+    ident, _, number = ref.rpartition("@")
+    return ident, int(number)
+
+
 @dataclass(frozen=True)
 class RefChange:
     kind: Literal["omitted", "clear", "replace"]
@@ -747,7 +752,49 @@ class ArtifactsService:
                 hint="the object store rejected the upload — retry, and check artifacts.object_store",
             ) from exc
 
+        try:
+            self._finalize(
+                artifact_id=artifact_id,
+                number=number,
+                state=state,
+                html_bytes=html_bytes,
+                source_bytes=source_bytes,
+                design_system_ref=design_system_ref,
+                queries=queries,
+                queries_key=queries_key,
+                rename_to=rename_to,
+            )
+        except DesignSystemUnavailable:
+            self._abort_reserved(artifact_id, number, html_key, source_key, queries_key)
+            raise
+        if not summary:
+            self._enqueue_summary(artifact_id, number)
+        if state == "live":
+            enqueue_index(artifact_id)
+            self._request_code_review(artifact_id)
+        return self.repo.get_version(artifact_id, number)  # type: ignore[return-value]
+
+    def _finalize(
+        self,
+        *,
+        artifact_id: str,
+        number: int,
+        state: str,
+        html_bytes: bytes,
+        source_bytes: bytes | None,
+        design_system_ref: str | None,
+        queries: Manifest | None,
+        queries_key: str | None,
+        rename_to: str | None,
+    ) -> None:
         with self.repo.engine.begin() as conn:  # transaction B
+            if design_system_ref is not None and not self.repo.lock_design_system_version(
+                conn, *_split_ref(design_system_ref)
+            ):
+                raise DesignSystemUnavailable(
+                    f"the design system {design_system_ref} was deleted while this version was being published",
+                    hint="send a design_system to replace it, or clear it explicitly",
+                )
             try:
                 self.repo.finalize_version(
                     conn,
@@ -781,12 +828,6 @@ class ArtifactsService:
                 # relabel the document readers are actually served.
                 if rename_to is not None and head == number:
                     self.repo.update_settings_in(conn, artifact_id, title=rename_to)
-        if not summary:
-            self._enqueue_summary(artifact_id, number)
-        if state == "live":
-            enqueue_index(artifact_id)
-            self._request_code_review(artifact_id)
-        return self.repo.get_version(artifact_id, number)  # type: ignore[return-value]
 
     def head_summary(self, artifact: dict) -> dict:
         """``head_summary`` / ``head_keywords`` / ``head_summary_source`` —

@@ -602,13 +602,6 @@ def test_the_discuss_persona_knows_which_source_it_is_editing():
 
 
 def test_the_discuss_persona_pages_the_source_and_carries_the_version_forward():
-    """Two things a naive fold silently gets wrong: `artifact_read` returns at
-    most 40 000 characters per call, so the source must be paged with
-    `offset=next_offset` until `truncated` is false — publishing a partial
-    page would truncate the document; and `artifact_update` stores only what
-    it is given, so the head's summary/keywords must be re-sent or they are
-    dropped — while the design system and the live-data queries are carried
-    forward by the server when the call omits them."""
     from app.chat.profiles import get_profile
 
     p = get_profile("artifact-discuss")

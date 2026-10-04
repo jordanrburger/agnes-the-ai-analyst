@@ -1264,6 +1264,12 @@ def test_an_inherited_design_system_that_is_gone_is_a_refusal_on_the_card(monkey
     assert ap._design_system({}, None, unresolved)[1]
 
 
+def test_an_unreadable_base_is_unverified_never_an_unbranded_one():
+    view, refusals = ap._design_system({}, {"design_system_ref": "ds_a@1"}, None, base_read=False)
+    assert refusals == []
+    assert view["change"] == "inherited" and view["new"] is None and view["verified"] is False
+
+
 def test_a_changed_row_limit_or_description_is_a_change_and_is_said_per_query(readable, monkeypatch):
     """`max_rows` caps what the live-data reader returns and `description`
     is published with the query: a version that changes only those must

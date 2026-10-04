@@ -1554,6 +1554,18 @@ def test_a_late_finalize_through_the_service_never_relabels_the_head(svc, store,
     assert artifact["design_system_ref"] == f"{b}@1"
 
 
+def test_a_design_system_deleted_during_the_upload_refuses_the_publish(svc, store, monkeypatch):
+    a = _named_design_system(svc, "brand-a")
+    pub = _create(svc, design_system_ref=f"{a}@1")
+    _during_upload_of(store, monkeypatch, 2, lambda: svc.design_systems.delete(a))
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "design_system_unavailable"
+    assert [v["number"] for v in svc.repo.list_versions(pub["id"], states=("live", "reserved"))] == [1]
+    assert not [key for key in store.objects if "/v2/" in key]
+    assert svc.repo.get(pub["id"])["head_version"] == 1
+
+
 def test_overlapping_publishes_each_inherit_their_own_base(svc, store, monkeypatch):
     a = _named_design_system(svc, "brand-a")
     b = _named_design_system(svc, "brand-b")

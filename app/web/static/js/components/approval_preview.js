@@ -337,6 +337,9 @@
     var unverified = ds.verified === false ? " It could not be verified here." : "";
     if (ds.change === "inherited") {
       if (next) { return "Design system: " + next + " (kept from the base version)." + unverified; }
+      if (ds.verified === false) {
+        return "Design system: kept from the base version, which could not be read here to name it.";
+      }
       return current
         ? "Design system: none (the base version has none); the current version uses " + current + "."
         : null;

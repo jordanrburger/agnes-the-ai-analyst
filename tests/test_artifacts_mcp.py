@@ -581,7 +581,6 @@ class TestArtifactQueriesBundle:
         assert posted["queries"] == queries
 
     def test_update_sends_design_system(self):
-        """A new design system travels to the REST body like REST/CLI."""
         mod = _import_mod()
         data = {"number": 2, "state": "live"}
 

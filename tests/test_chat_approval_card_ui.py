@@ -799,6 +799,7 @@ def test_the_design_system_is_said_as_inherited_replaced_or_cleared():
             "kept": _version(design_system=ds("inherited", "acme@2", "acme@2", "acme@2", changed=False)),
             "kept_none": _version(design_system=ds("inherited", None, "acme@2", None)),
             "kept_nothing": _version(design_system=ds("inherited", None, None, None)),
+            "kept_unread": _version(design_system={**ds("inherited", None, "acme@2", None), "verified": False}),
             "unverified": _version(design_system={**ds("replaced", "acme@3", "acme@2"), "verified": False}),
             "clears": _version(design_system=ds("cleared", None, "acme@2", "acme@1")),
             "clears_head": _version(design_system=ds("cleared", None, "acme@2")),
@@ -814,6 +815,9 @@ def test_the_design_system_is_said_as_inherited_replaced_or_cleared():
         "Design system: none (the base version has none); the current version uses acme@2."
     )
     assert res["kept_nothing"]["designSystemNote"] is None
+    assert res["kept_unread"]["designSystemNote"] == (
+        "Design system: kept from the base version, which could not be read here to name it."
+    )
     assert res["unverified"]["designSystemNote"] == (
         "Design system: acme@3 (the current version uses acme@2). It could not be verified here."
     )
