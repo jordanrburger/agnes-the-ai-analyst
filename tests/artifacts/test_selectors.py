@@ -372,6 +372,14 @@ class TestAnchorableText:
         html = '<script>x("Spou\\u0161t\\u{11b}če \\x41\\n\\"q\\" \\\\ ok")</script>'
         assert 'Spouštěče A "q" \\ ok' in anchorable_text_of_html(html)
 
+    def test_surrogate_pair_escapes_combine_into_one_character(self):
+        html = '<script>x("Done \\uD83D\\uDE00 today")</script>'
+        assert "Done \U0001F600 today" in anchorable_text_of_html(html)
+
+    def test_quoted_attribute_with_closing_tag_does_not_hide_body(self):
+        html = '<script data-x="a > </script> b">x("Rendered row")</script>'
+        assert "Rendered row" in anchorable_text_of_html(html)
+
     def test_literals_are_detagged_and_unescaped(self):
         html = '<script>el.innerHTML = "<td>A &amp; B</td><td>next</td>";</script>'
         assert "A & B next" in anchorable_text_of_html(html)

@@ -374,6 +374,7 @@ def text_of_html(html: str) -> str:
 
 _JS_STRING_LITERAL_RE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`", re.DOTALL)
 _JS_ESCAPE_RE = re.compile(r"\\(u\{[0-9a-fA-F]{1,6}\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|\r\n|[\s\S])")
+_SCRIPT_OPEN_TAG_REST_RE = re.compile(r"(?:[^>\"']|\"[^\"]*\"|'[^']*')*>")
 _JS_SIMPLE_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0", "\n": "", "\r\n": ""}
 MAX_SCRIPT_TEXT_CHARS = 5_000_000
 
@@ -391,36 +392,32 @@ def _decode_js_escape(match: re.Match[str]) -> str:
     return _JS_SIMPLE_ESCAPES.get(token, token)
 
 
+def _join_surrogates(value: str) -> str:
+    return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
 def _script_bodies(html: str):
     pos = 0
     while True:
         opener = _SCRIPT_OPEN_RE.search(html, pos)
         if opener is None:
             return
-        body_start = html.find(">", opener.end())
-        if body_start == -1:
+        tag_rest = _SCRIPT_OPEN_TAG_REST_RE.match(html, opener.end())
+        if tag_rest is None:
             return
-        closer = _SCRIPT_CLOSE_RE.search(html, body_start + 1)
+        closer = _SCRIPT_CLOSE_RE.search(html, tag_rest.end())
         if closer is None:
             return
-        yield html[body_start + 1 : closer.start()]
+        yield html[tag_rest.end() : closer.start()]
         pos = closer.end()
 
 
 def script_literal_text(html: str) -> str:
-    """Text of the string literals in the inline ``<script>`` blocks of ``html``.
-
-    A page that builds its tables and cards in JavaScript shows readers text
-    that only exists as a string literal in the author's own script. Each
-    literal is escape-decoded, then tag-stripped and entity-unescaped (scripts
-    often assign ``innerHTML``). Output is capped at
-    :data:`MAX_SCRIPT_TEXT_CHARS`.
-    """
     pieces: list[str] = []
     total = 0
     for body in _script_bodies(html or ""):
         for literal in _JS_STRING_LITERAL_RE.finditer(body):
-            decoded = _JS_ESCAPE_RE.sub(_decode_js_escape, literal.group(0)[1:-1])
+            decoded = _join_surrogates(_JS_ESCAPE_RE.sub(_decode_js_escape, literal.group(0)[1:-1]))
             text = _normalize(html_lib.unescape(_replace_tags_with_space(decoded)))
             if not text:
                 continue
@@ -432,12 +429,6 @@ def script_literal_text(html: str) -> str:
 
 
 def anchorable_text_of_html(html: str) -> str:
-    """:func:`text_of_html` plus the text of inline script string literals.
-
-    What a reader can select on the rendered page, which includes content a
-    script renders from the author's own literals. Used only for the passage
-    anchor check; :func:`text_of_html` stays script-free for every other caller.
-    """
     return _normalize(text_of_html(html) + " " + script_literal_text(html))
 
 
@@ -446,16 +437,6 @@ def _squash(value: str) -> str:
 
 
 def anchor_present(selector: Selector, text: str) -> bool:
-    """Whether ``selector.exact`` still occurs in ``text``, ignoring whitespace.
-
-    The browser's flattened text joins adjacent table cells with no separator
-    where :func:`text_of_html` inserts a space, so both sides are compared
-    with all whitespace removed.
-
-    Used as the server-side check (spec §8.4) that a thread's quote is still
-    anchorable in the version's rendered text -- prefix/suffix are advisory
-    context only and are not required to match.
-    """
     needle = _squash(selector.exact)
     if not needle:
         return False
