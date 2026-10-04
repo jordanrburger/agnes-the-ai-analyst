@@ -80,6 +80,8 @@ from src.artifacts.errors import (
 )
 from src.artifacts.export_markdown import head_source
 from src.artifacts.ids import prefixed
+from src.artifacts.links import enqueue_index
+from src.artifacts.mentions import mentionable_people, validate_mentions
 from src.artifacts.queries import Manifest, validate_manifest
 from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.secrets import hash_secret, new_signing_key, password_active
@@ -146,9 +148,31 @@ DEFAULT_WEBHOOK_EVENTS = ("read", "version", "comment")
 MAX_DOCUMENT_COMMENT_BYTES = 200 * 1024
 MAX_COMMENT_TITLE_CHARS = 200
 COMMENT_KINDS = ("passage", "document")
+COMMENT_ORIGINS = ("comment", "form")
 #: The note stamped on a comment its own author withdrew (recorded as
 #: ``dismissed`` — the Editors' list keeps the history, nothing is deleted).
 WITHDRAWN_NOTE = "withdrawn by the author"
+MENTION_JOB_KIND = "artifact-mention-deliver"
+MENTION_JOB_ATTEMPTS = 5
+MENTION_STALE_SECONDS = 300
+
+
+def enqueue_mention_jobs(mention_ids: list[str]) -> None:
+    from src.repositories import jobs_repo
+
+    for mention_id in mention_ids:
+        for attempt in range(3):
+            try:
+                jobs_repo().enqueue(
+                    MENTION_JOB_KIND,
+                    {"mention_id": mention_id},
+                    max_attempts=MENTION_JOB_ATTEMPTS,
+                    idempotency_key=f"artifact-mention:{mention_id}",
+                )
+                break
+            except Exception:
+                if attempt == 2:
+                    log.warning("artifacts: could not enqueue mention %s", mention_id, exc_info=True)
 
 #: Webhook row fields that never leave the service. ``signing_key`` is the
 #: HMAC key every delivery is signed with — shown to the owner exactly once,
@@ -177,6 +201,7 @@ _SETTINGS_FIELDS = frozenset(
         "instance_audience",
         "comments_open",
         "comments_visible",
+        "form_responses",
         "readership_enabled",
         "expires_at",
         "presentation",
@@ -312,7 +337,7 @@ def reader_urls_for(artifact: dict, config: dict) -> dict:
     }
 
 
-def comment_url_for(artifact: dict, config: dict, thread_id: str) -> str | None:
+def comment_url_for(artifact: dict, config: dict, thread_id: str, reply_id: str | None = None) -> str | None:
     """The most direct link to one comment thread that actually resolves:
     the HEAD's review page, focused on the thread (``review.js`` honours the
     ``#rv-thread-<id>`` fragment once the threads have loaded; every thread
@@ -333,6 +358,8 @@ def comment_url_for(artifact: dict, config: dict, thread_id: str) -> str | None:
     base = reader_urls_for(artifact, config).get("url")
     if not base or not thread_id:
         return None
+    if reply_id:
+        return f"{base}/review#rv-reply-{reply_id}"
     return f"{base}/review#rv-thread-{thread_id}"
 
 
@@ -430,6 +457,15 @@ class ArtifactsService:
 
             self._watches = artifact_watches_repo()
         return self._watches
+
+    @property
+    def decisions(self) -> Any:
+        if getattr(self, "_decisions", None) is None:
+            from src.artifacts.decisions import Decisions
+            from src.repositories import artifact_decisions_repo
+
+            self._decisions = Decisions(self, artifact_decisions_repo())
+        return self._decisions
 
     # ------------------------------------------------------------------
     # content
@@ -716,6 +752,7 @@ class ArtifactsService:
         if not summary:
             self._enqueue_summary(artifact_id, number)
         if state == "live":
+            enqueue_index(artifact_id)
             self._request_code_review(artifact_id)
         return self.repo.get_version(artifact_id, number)  # type: ignore[return-value]
 
@@ -1019,6 +1056,7 @@ class ArtifactsService:
         updated = self.repo.set_version_summary(artifact_id, number, **patch)
         if updated is None:
             raise NotFound(f"no such version: v{number}")
+        enqueue_index(artifact_id)
         return updated
 
     def delete_live_version(self, *, actor: Any, artifact_id: str, number: int) -> None:
@@ -1078,6 +1116,7 @@ class ArtifactsService:
             )
             self.repo.recompute_head(conn, artifact_id)
         self.notify_changed(artifact_id, "version")
+        enqueue_index(artifact_id)
         self._request_code_review(artifact_id)
         headed = self._require(artifact_id)
         usage_telemetry.emit(
@@ -1117,7 +1156,7 @@ class ArtifactsService:
                 patch["reader_menu_hidden"] = normalize_reader_menu_hidden(value)
             elif name == "instance_audience":
                 patch["instance_audience"] = _one_of("instance_audience", value, ARTIFACT_AUDIENCES)
-            elif name in ("comments_open", "comments_visible"):
+            elif name in ("comments_open", "comments_visible", "form_responses"):
                 patch[name] = bool(value)
             elif name == "readership_enabled":
                 patch["readership_enabled"] = bool(value)
@@ -1245,6 +1284,8 @@ class ArtifactsService:
                 written = self._write_settings(artifact_id, patch, bump=widened, actor=actor)
         if patch.get("chat_agent_id"):
             written = self._drop_stale_chat_pin(artifact_id, patch["chat_agent_id"], written)
+        if "title" in patch:
+            enqueue_index(artifact_id)
         return self._decorated(written)
 
     def _reauthorize(self, actor: Any, artifact: dict, required: str) -> None:
@@ -1771,6 +1812,8 @@ class ArtifactsService:
         selector: dict | None = None,
         version_number: int | None = None,
         title: str | None = None,
+        mentions: list[str] | None = None,
+        origin: str = "comment",
     ) -> dict:
         """Open a comment thread — a passage comment or a document comment.
 
@@ -1789,6 +1832,10 @@ class ArtifactsService:
         on; never an anonymous caller, never on a ``final`` or trashed
         artifact. Both kinds spend the same hourly comment counter.
         """
+        if origin not in COMMENT_ORIGINS:
+            raise ArtifactError(
+                "invalid_origin", 422, f"origin must be one of {', '.join(COMMENT_ORIGINS)}, got {origin!r}"
+            )
         artifact = self._require(artifact_id)
         self._refuse_if_finalized(artifact)
         self._refuse_if_trashed(artifact)
@@ -1796,6 +1843,7 @@ class ArtifactsService:
         user_id = self._user_id(actor, required=False)
         if not user_id:
             raise InsufficientLevel("commenting needs a signed-in reader")
+        mention_ids = validate_mentions(mentions, artifact=artifact, sender_id=user_id, thread_author_id=user_id)
         checked = self.validate_comment_input(body=body, selector=selector, version_number=version_number, title=title)
         if selector is not None:
             assert version_number is not None  # the dry run refused it otherwise
@@ -1820,7 +1868,10 @@ class ArtifactsService:
             body=body,
             title=clean_title,
             author_user_id=user_id,
+            mention_user_ids=mention_ids,
+            origin=origin,
         )
+        self._enqueue_mentions(thread.get("mentions") or [])
         self.notify_changed(artifact_id, "comment", comment_author=user_id)
         usage_telemetry.emit(
             usage_telemetry.EVENT_COMMENT,
@@ -1828,7 +1879,7 @@ class ArtifactsService:
             actor=actor,
             attributes={"agnes.comment.action": "create", "agnes.artifact.version": version["number"]},
         )
-        return thread
+        return self._with_author_names([thread])[0]
 
     def list_comments(
         self,
@@ -1838,6 +1889,7 @@ class ArtifactsService:
         version_number: int | None = None,
         status: str | None = None,
         kind: str | None = None,
+        origin: str | None = None,
     ) -> dict:
         """``{"data", "scope", "counts", "may_comment", "may_moderate"}``.
 
@@ -1853,6 +1905,8 @@ class ArtifactsService:
             _one_of("status", status, COMMENT_STATUSES)
         if kind is not None:
             _one_of("kind", kind, COMMENT_KINDS)
+        if origin is not None:
+            _one_of("origin", origin, COMMENT_ORIGINS)
         level = self._level(actor, artifact)
         user_id = self._user_id(actor, required=False)
         own_id = self._comment_author_id(actor)
@@ -1860,12 +1914,14 @@ class ArtifactsService:
             bool(user_id) and may_comment(level, artifact) and artifact.get("status") not in ("final", "trashed")
         )
         if may_see_all_comments(level, artifact):
-            rows = self.comments.list_threads(artifact_id, version_number=version_number, status=status, kind=kind)
+            rows = self.comments.list_threads(
+                artifact_id, version_number=version_number, status=status, kind=kind, origin=origin
+            )
             counts = self.comments.counts(artifact_id)
             scope = "all"
         elif own_id:
             rows = self.comments.list_threads(
-                artifact_id, version_number=version_number, status=status, kind=kind, author_user_id=own_id
+                artifact_id, version_number=version_number, status=status, kind=kind, author_user_id=own_id, origin=origin
             )
             counts = self.comments.counts(artifact_id, author_user_id=own_id)
             scope = "own"
@@ -1888,7 +1944,9 @@ class ArtifactsService:
         self._require_thread_visible(actor, artifact, thread)
         return self._with_author_names([thread])[0]
 
-    def reply(self, *, actor: Any, artifact_id: str, thread_id: str, body: str) -> dict:
+    def reply(
+        self, *, actor: Any, artifact_id: str, thread_id: str, body: str, mentions: list[str] | None = None
+    ) -> dict:
         """Append to a thread, under the per-thread reply and byte caps."""
         artifact = self._require(artifact_id)
         self._refuse_if_finalized(artifact)
@@ -1900,17 +1958,49 @@ class ArtifactsService:
         thread = self._require_thread(artifact_id, thread_id)
         self._require_thread_visible(actor, artifact, thread)
         self.validate_reply_input(body=body)
+        mention_ids = validate_mentions(
+            mentions, artifact=artifact, sender_id=user_id, thread_author_id=thread.get("author_user_id")
+        )
         if len(thread.get("replies") or []) >= MAX_REPLIES_PER_THREAD:
             raise QuotaExceeded(f"this thread already has {MAX_REPLIES_PER_THREAD} replies")
         if self.comments.thread_bytes(thread_id) + len(body.encode("utf-8")) > MAX_THREAD_BYTES:
             raise TooLarge(f"this thread would exceed {MAX_THREAD_BYTES} bytes")
         self._charge_comment(artifact_id, actor)
-        added = self.comments.add_reply(thread_id, body=body, author_user_id=user_id)
+        added = self.comments.add_reply(thread_id, body=body, author_user_id=user_id, mention_user_ids=mention_ids)
+        self._enqueue_mentions(added.get("mentions") or [])
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
         usage_telemetry.emit(
             usage_telemetry.EVENT_COMMENT, artifact_id, actor=actor, attributes={"agnes.comment.action": "reply"}
         )
-        return added
+        return self._with_author_names([{"replies": [added]}])[0]["replies"][0]
+
+    def _enqueue_mentions(self, mentions: list[dict]) -> None:
+        ids = [m["id"] for m in mentions]
+        try:
+            ids += [i for i in self.comments.stale_pending_mention_ids(older_than_seconds=MENTION_STALE_SECONDS) if i not in ids]
+        except Exception:
+            log.warning("artifacts: could not look up stale mentions", exc_info=True)
+        enqueue_mention_jobs(ids)
+
+    def mentionable_people(
+        self, *, actor: Any, artifact_id: str, query: str, thread_id: str | None = None, limit: int = 8
+    ) -> list[dict]:
+        artifact = self._require(artifact_id)
+        self._require_comment_authority(actor, artifact)
+        user_id = self._user_id(actor, required=False)
+        if not user_id:
+            raise InsufficientLevel("commenting needs a signed-in reader")
+        needle = (query or "").strip()
+        if not needle or len(needle) > 64:
+            raise InvalidContent("q must be 1-64 characters")
+        author_id: str | None = user_id
+        if thread_id:
+            thread = self._require_thread(artifact_id, thread_id)
+            self._require_thread_visible(actor, artifact, thread)
+            author_id = thread.get("author_user_id")
+        return mentionable_people(
+            artifact, query=needle, sender_id=user_id, thread_author_id=author_id, limit=max(1, min(limit, 10))
+        )
 
     def set_comment_status(
         self,
@@ -2022,10 +2112,17 @@ class ArtifactsService:
                 cache[user_id] = str(row.get("name") or row.get("email") or "a reader")[:200]
             return cache[user_id]
 
+        def labelled(row: dict) -> None:
+            if "mentions" in row:
+                row["mentions"] = [{"user_id": m["user_id"], "name": name(m["user_id"])} for m in row["mentions"]]
+
         for thread in threads:
-            thread["author_name"] = name(thread.get("author_user_id"))
+            if "id" in thread:
+                thread["author_name"] = name(thread.get("author_user_id"))
+                labelled(thread)
             for reply in thread.get("replies") or []:
                 reply["author_name"] = name(reply.get("author_user_id"))
+                labelled(reply)
         return threads
 
     def _require_thread_visible(self, actor: Any, artifact: dict, thread: dict) -> None:
@@ -2178,10 +2275,10 @@ class ArtifactsService:
         :func:`reader_urls_for`."""
         return reader_urls_for(artifact, self.config)
 
-    def comment_url(self, artifact: dict, thread_id: str) -> str | None:
-        """The review-page link focused on one thread — see
-        :func:`comment_url_for`."""
-        return comment_url_for(artifact, self.config, thread_id)
+    def comment_url(self, artifact: dict, thread_id: str, reply_id: str | None = None) -> str | None:
+        """The review-page link focused on one thread, or one reply of it —
+        see :func:`comment_url_for`."""
+        return comment_url_for(artifact, self.config, thread_id, reply_id)
 
     # ------------------------------------------------------------------
     # readership (wave 2 Task 5, spec §3)

@@ -218,3 +218,83 @@ _Avoid_: Flea Market
 **Store Item**:
 One skill, agent or plugin uploaded to the Store, with its versions, review status and votes.
 _Avoid_: Entity, store entity
+
+**Held Review**:
+A Store Item's automated review that has not started because no LLM provider was ready when it was submitted or released; it waits for an admin to retry it or override it. A review that has started and not finished is **In flight**, and an admin cannot start a second one.
+_Avoid_: Stuck review, paused review
+
+## Artifacts
+
+**Artifact**:
+A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments.
+_Avoid_: Publication, page, report (as the name of the thing)
+
+**Artifact Object Store**:
+Where an instance keeps the files of every Artifact: an S3-compatible bucket, a Google Cloud Storage bucket or a directory on the server's disk. Its access keys, when it needs any, are its object store credentials: an admin sets them and Agnes never shows them again.
+_Avoid_: Store (the community marketplace), artifact storage, blob store
+
+**Decision**:
+A record on one Artifact of something decided about it: what was decided and why, its outcome (accepted, rejected or deferred), who decided and when, and the comments it came from. Editors record Decisions and every reader of the Artifact sees them; a later accepted Decision can replace an earlier one, which then reads as superseded. A Decision is a record beside the document and never changes it.
+_Avoid_: Resolution, verdict, ruling, version note (a note describes a version; a Decision is its own record)
+
+**Form response**:
+An answer a reader sends from a form built into an Artifact, after confirming it in a window Agnes controls. It is stored as a document comment marked as a form answer, so it follows the Artifact's comment rules; a person's latest answer that has not been withdrawn is their current one. Off until an Editor turns on the Artifact's form responses setting.
+_Avoid_: Submission (a Store Item is submitted for review), survey result, vote
+
+**Knowledge map**:
+What an Artifact is tied to: the artifacts it is related to (linked by an Editor), the artifacts it references, the artifacts that reference it, and its Decisions. Shown as a map or a list in the Knowledge map card and read with `agnes artifact connections`. Not the Knowledge Graph (Entities extracted from Collections), and not Links to share, which are the URLs where the Artifact itself can be opened.
+_Avoid_: Knowledge graph (that is a different thing), Links (alone), context, relations
+
+**People filter**:
+The control on an Artifact's review page that narrows the comment threads to those the chosen people wrote or replied to; a mention alone does not count. It combines with the status filter and works only over the comments the viewer may already see.
+_Avoid_: Author filter (a person who only replied also matches), user filter
+
+**Mention**:
+A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
+_Avoid_: Tag, ping
+
+## Agent Wallet
+
+**Agent Wallet**:
+The instance's operating wallet agents pay from.
+_Avoid_: Account, purse, treasury (the company's own wallet outside Agnes)
+
+**Spending Allowance**:
+A user's daily and monthly limit on what agents may spend on their behalf.
+_Avoid_: Quota, budget (alone)
+
+**Spending Mandate**:
+The amount, task, expiry and optional per-purchase cap a user gives an agent or one run; the whole authorization to spend.
+_Avoid_: Grant, approval, budget (alone)
+
+**Funding User**:
+The human whose session a Wallet Purchase runs in; their Spending Mandate and Spending Allowance pay.
+_Avoid_: Payer (that is the wallet address on chain)
+
+**Wallet Purchase**:
+One paid request, from reservation to settlement.
+_Avoid_: Payment (alone), transaction (the on-chain record)
+
+**Merchant**:
+An x402 service an agent paid, identified by origin, payee address and network.
+_Avoid_: Provider, vendor, seller
+
+**Service Discovery**:
+Searching the x402 Catalog for paid services the Agent Wallet can pay; a listing is not an endorsement.
+_Avoid_: Marketplace, store
+
+**x402 Catalog**:
+Agnes's hourly copy of the public x402 Bazaar listing that Service Discovery searches.
+_Avoid_: Registry, directory
+
+**Settlement**:
+The on-chain transfer that completes a Wallet Purchase, proven by its receipt.
+_Avoid_: Confirmation
+
+## CLI
+
+The `agnes` command-line tool an analyst runs on their own computer.
+
+**CLI profile**:
+A named pairing of an Agnes instance and a sign-in that the `agnes` command-line tool keeps side by side with others; `default` is the one a single-instance user already has. A workspace stays bound to the profile it was set up with.
+_Avoid_: Context, connection, account, configuration, instance (as the name of the profile — an instance is the server)

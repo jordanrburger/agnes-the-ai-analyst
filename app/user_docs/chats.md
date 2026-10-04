@@ -15,11 +15,16 @@ A few things on the new-chat page are worth knowing:
 
 - **Starter questions.** Under the message box you will often see suggested
   questions based on what you have access to. Click one to use it.
-- **Discussing an artifact.** A conversation opened from an artifact says
-  what it is about ("Discussing: …"), and if the artifact's Editor wrote
-  suggested questions they appear as chips there while the conversation is
-  empty. Clicking one fills the question into the message box for you to
-  edit and send — nothing is sent on its own — and the chips go away once
+- **Discussing an artifact.** **Ask {{ brand }}** and **Discuss in
+  {{ brand }}** on an artifact open its one conversation here, with the
+  document docked beside it (**Show beside chat** brings it back, or shows
+  another artifact you can read; see [Artifacts](/documentation/artifacts)).
+  Every write in it asks for your approval; it closes when the artifact's
+  chat is turned off or its pinned agent changes, and **New conversation**
+  starts over. It says what it is about ("Discussing: …"), and if the
+  artifact's Editor wrote suggested questions they appear as chips there
+  while the conversation is empty. Clicking one fills the question into the
+  message box for you to edit and send — nothing is sent on its own — and the chips go away once
   the conversation has its first message. See
   [Artifacts](/documentation/artifacts#suggested-questions).
 - **Choosing an agent.** If your instance has agents turned on and you can
@@ -102,6 +107,13 @@ are typing is also kept if you reload the page in the same browser tab, until
 the message has actually gone out; opening a link that starts the chat with a
 question puts that question in the box instead.
 
+### If you send messages very quickly
+
+Sending several messages within a few seconds trips a short burst limit.
+{{ brand }} asks you to wait, says how many seconds, and keeps the
+conversation as it was; the message you sent was not lost, send it again after
+the wait.
+
 ### If you hit your conversation limit
 
 Each instance limits how many conversations you can have running at the same
@@ -129,7 +141,10 @@ up.
 
 **Archive versus delete.** Archive puts a conversation away: it leaves the
 active list, and you can bring it back with **Restore** from the archived
-view. Delete removes it for good. When in doubt, archive.
+view. Delete removes it for good: the conversation, its messages, the
+transcript copy an administrator could open, and what was derived from it.
+Only token and cost totals stay, with nothing linking them to you or to the
+conversation. When in doubt, archive.
 
 Labels on a row tell you more about it:
 
@@ -149,7 +164,7 @@ Click **+** next to the message box to add a file:
 
 | Option | What to use it for | Limits |
 |---|---|---|
-| Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table. | 20 MB |
+| Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table; that works for CSV, Parquet and `.xlsx`, not for old `.xls` files (save those as `.xlsx` or CSV first). | 20 MB |
 | Image / Document | Screenshots, PDFs, Word, PowerPoint, text and Markdown files. | 20 MB |
 | Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to your [Library](/library), private to you unless you choose to share it. | 50 MB |
 | Previous upload | Reuse a file you already uploaded in another conversation. | — |
@@ -178,8 +193,19 @@ Good to know:
   is listed under `uploads/` in that conversation's **Files** panel. To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
+- Two conversations can each have their own file with the same name, for
+  example `data.csv`. Each conversation reads its own, and adding a file in
+  one never changes the other's. Adding a file with the same name to the
+  same conversation again replaces that conversation's file. If you pick a
+  **Previous upload** whose name a conversation already uses for a different
+  file, it is not added; upload it again under another name to keep both.
 - Some formats are not accepted — for example HEIC photos from a phone or
   Outlook `.msg` files. Save them as JPG or PDF first.
+- A document or image you attach is also saved to your [Library](/library)
+  so it outlives the conversation. Legacy Word `.doc` files and `.svg`
+  images stay with the conversation only; when that happens the upload tells
+  you, and saving as `.docx` or exporting a PNG gives you a copy that is
+  searchable too.
 - A file you attach is only for your conversation. It does not change the
   data your organization shares in the Library.
 
@@ -197,6 +223,12 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   the answers that name their files. Every file of the conversation, named or
   not, is in the **Files** panel, opened with the **Files** button at the top
   of the conversation, where you can **Preview** a file too.
+- **As pictures:** when {{ brand }} saves PNG, JPEG, WebP or GIF images,
+  they appear as a gallery of thumbnails above the file chips of that answer
+  (twelve at first, then **+N more**). Click a thumbnail to open the full
+  image. A thumbnail that fails to load says so and can be retried by clicking
+  it; an animated GIF shows **Animated** and opens in the preview instead.
+  The thumbnails are reduced copies; **Download** gives you the original.
 - **As slides:** a PowerPoint deck opens by itself in a pane next to the
   conversation, showing the slides. Click a slide to enlarge it, use the
   arrow keys to page, and **Present** for full screen; Esc steps back. If

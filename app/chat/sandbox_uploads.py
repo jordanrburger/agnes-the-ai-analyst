@@ -59,6 +59,8 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -149,7 +151,9 @@ class UploadEntry:
         return (self.size, self.mtime_ns, self.inode)
 
 
-def list_uploads(uploads_dir: Path | None, *, visible_names: frozenset[str] | None = None) -> list[UploadEntry]:
+def list_uploads(
+    uploads_dir: Path | None, *, visible_names: Collection[str] | Mapping[str, Path] | None = None
+) -> list[UploadEntry]:
     """Every deliverable file in ``uploads_dir``, newest first.
 
     Top-level regular files only. A symlink is skipped whatever it points at
@@ -175,27 +179,19 @@ def list_uploads(uploads_dir: Path | None, *, visible_names: frozenset[str] | No
     """
     if uploads_dir is None or not visible_names:
         return []
-    try:
-        children = sorted(uploads_dir.iterdir())
-    except (OSError, ValueError):
-        # No uploads dir is the common case (a workspace nobody has attached
-        # to), not an error; an unreadable one must degrade to "no uploads"
-        # rather than fail a turn.
-        return []
     entries: list[UploadEntry] = []
-    for child in children:
-        if child.name in _DERIVED_NAMES:
+    for name in sorted(visible_names):
+        if name in _DERIVED_NAMES or name != Path(name).name or name in (".", ".."):
             continue
-        if child.name not in visible_names:
-            continue
+        child = visible_names[name] if isinstance(visible_names, Mapping) else uploads_dir / name
         try:
             if child.is_symlink() or not child.is_file():
                 continue
             stat = child.stat()
-        except OSError:
+        except (OSError, ValueError):
             continue
         entries.append(
-            UploadEntry(name=child.name, path=child, size=stat.st_size, mtime_ns=stat.st_mtime_ns, inode=stat.st_ino)
+            UploadEntry(name=name, path=child, size=stat.st_size, mtime_ns=stat.st_mtime_ns, inode=stat.st_ino)
         )
     entries.sort(key=lambda e: (-e.mtime_ns, e.name))
     return entries
@@ -330,28 +326,42 @@ def archive_uploads(chat_id: str) -> dict[str, tuple[int, int, int]] | None:
         return None
 
 
-def visible_upload_names(user_email: str, chat_id: str) -> frozenset[str]:
-    """Filenames of ``user_email``'s uploads visible in ``chat_id`` (TEAG-212).
+def visible_upload_paths(user_email: str, chat_id: str) -> dict[str, Path]:
+    """Display name -> storage path of ``user_email``'s uploads visible in
+    ``chat_id`` (TEAG-212).
 
-    The one place delivery decides "which files may this chat see" — every
-    caller in this module and ``app/api/kai.py`` goes through it rather than
-    re-resolving ``chat_uploads_repo()`` itself, so a future backend or
-    caching change can never leave one delivery path scoped and another wide
-    open.
+    The one place delivery decides "which files may this chat see, and where
+    their bytes are" — every caller in this module, ``app/api/kai.py``, the
+    docker session sync and the session-files API goes through it rather than
+    re-resolving ``chat_uploads_repo()`` itself, so a future backend or caching
+    change can never leave one delivery path scoped and another wide open.
+
+    Two uploads sharing a display name can both be visible in one chat (an
+    attached file and the chat's own upload of the same name); the newest
+    whose bytes are still on disk wins, since the sandbox path
+    ``uploads/<name>`` can name only one.
 
     Fails CLOSED: the PG-only visibility table is unavailable on a DuckDB
     app-state backend (``RequiresPostgresBackend``) or any other repository
-    error, and both degrade to the empty set — no uploads delivered — rather
-    than falling back to "show everything", which is the exact leak this
-    function exists to close (a chat with a real visible upload and a chat
-    with none must never read alike as "show me the whole directory").
+    error, and both degrade to an empty mapping — no uploads delivered —
+    rather than falling back to "show everything", which is the exact leak
+    this function exists to close.
     """
     if not user_email or not chat_id:
-        return frozenset()
+        return {}
     try:
+        from app.chat.workdir import contained_upload_path
         from src.repositories import chat_uploads_repo
 
-        names = chat_uploads_repo().visible_filenames(user_email, chat_id)
+        paths: dict[str, Path] = {}
+        for row in chat_uploads_repo().visible_uploads(user_email, chat_id):
+            name = str(row["filename"])
+            if name in paths:
+                continue
+            path = contained_upload_path(user_email, row)
+            if path is not None and path.is_file():
+                paths[name] = path
+        return paths
     except Exception:
         logger.warning(
             "sandbox_uploads: could not resolve upload visibility for %s/%s; delivering none",
@@ -359,8 +369,41 @@ def visible_upload_names(user_email: str, chat_id: str) -> frozenset[str]:
             chat_id,
             exc_info=True,
         )
-        return frozenset()
-    return frozenset(names)
+        return {}
+
+
+def visible_upload_names(user_email: str, chat_id: str) -> frozenset[str]:
+    return frozenset(visible_upload_paths(user_email, chat_id))
+
+
+_REFERENCED_UPLOAD_RE = re.compile(r"(?<![\w/])uploads/([A-Za-z0-9][A-Za-z0-9._\-]{0,199})")
+
+
+def referenced_upload_names(texts: Iterable[str]) -> list[str]:
+    seen: list[str] = []
+    for text in texts:
+        for match in _REFERENCED_UPLOAD_RE.finditer(text or ""):
+            if match.group(1) not in seen:
+                seen.append(match.group(1))
+    return seen
+
+
+def rescope_referenced_uploads(owner_email: str, texts: Iterable[str], chat_id: str, *, source_chat_id: str) -> int:
+    names = referenced_upload_names(texts)
+    if not names:
+        return 0
+    from src.repositories import chat_uploads_repo
+
+    repo = chat_uploads_repo()
+    visible: dict[str, dict] = {}
+    for row in repo.visible_uploads(owner_email, source_chat_id) or ():
+        visible.setdefault(str(row["filename"]), row)
+    attached = 0
+    for name in names:
+        row = visible.get(name)
+        if row is not None and repo.attach(owner_email=owner_email, upload_id=str(row["id"]), chat_id=chat_id):
+            attached += 1
+    return attached
 
 
 def turn_upload_budget(text: str) -> int:
@@ -386,6 +429,7 @@ def pending_turn_uploads(
     *,
     budget_bytes: int = MAX_TURN_UPLOAD_BYTES,
     visible_names: frozenset[str] | None = None,
+    priority_names: frozenset[str] = frozenset(),
 ) -> tuple[list[UploadEntry], list[UploadEntry]]:
     """``(ship_now, too_big)`` for one turn, given what this sandbox already has.
 
@@ -404,6 +448,7 @@ def pending_turn_uploads(
     ``visible_names`` — see :func:`list_uploads`: the per-chat scoping gate.
     """
     fresh = [e for e in list_uploads(uploads_dir, visible_names=visible_names) if delivered.get(e.name) != e.stamp]
+    fresh.sort(key=lambda e: e.name not in priority_names)
     too_big = [e for e in fresh if e.size > MAX_TURN_UPLOAD_BYTES]
     ship, _deferred = within_budget([e for e in fresh if e.size <= MAX_TURN_UPLOAD_BYTES], budget_bytes)
     return ship, too_big

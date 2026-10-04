@@ -36,6 +36,7 @@ from __future__ import annotations
 import enum
 import logging
 import os
+from collections.abc import Mapping, Sequence
 from typing import Optional
 
 import duckdb
@@ -355,10 +356,10 @@ class SystemSecretsRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
 
-    def upsert(self, name: str, value: str) -> None:
+    def upsert(self, name: str, value: str, conn: duckdb.DuckDBPyConnection | None = None) -> None:
         """Store the encrypted secret for ``name``. Replaces any prior row."""
         token = encrypt_secret(value)
-        self.conn.execute(
+        (conn or self.conn).execute(
             """INSERT INTO system_secrets (name, secret_value_enc, updated_at)
                VALUES (?, ?, current_timestamp)
                ON CONFLICT (name) DO UPDATE SET
@@ -384,6 +385,20 @@ class SystemSecretsRepository:
             hint="Treating as unset.",
         )
 
+    def get_many(self, names: Sequence[str]) -> dict[str, Optional[str]]:
+        names = list(names)
+        if not names:
+            return {}
+        placeholders = ", ".join("?" for _ in names)
+        rows = self.conn.execute(
+            f"SELECT name, secret_value_enc FROM system_secrets WHERE name IN ({placeholders})",
+            names,
+        ).fetchall()
+        return {
+            name: decrypt_optional(token, context=f"system_secrets.secret_value_enc[{name}]", hint="Treating as unset.")
+            for name, token in rows
+        }
+
     def insert_if_absent(self, name: str, value: str) -> bool:
         """Store ``value`` under ``name`` ONLY if no row exists yet.
 
@@ -408,6 +423,38 @@ class SystemSecretsRepository:
             [name, token],
         ).fetchone()
         return row is not None
+
+    def upsert_many(self, values: Mapping[str, str]) -> set[str]:
+        tokens = [(name, encrypt_secret(value)) for name, value in values.items()]
+        self.conn.execute("BEGIN")
+        try:
+            existed = {name for name, _ in tokens if self.has(name)}
+            for name, token in tokens:
+                self.conn.execute(
+                    """INSERT INTO system_secrets (name, secret_value_enc, updated_at)
+                       VALUES (?, ?, current_timestamp)
+                       ON CONFLICT (name) DO UPDATE SET
+                         secret_value_enc = excluded.secret_value_enc,
+                         updated_at       = excluded.updated_at""",
+                    [name, token],
+                )
+            self.conn.execute("COMMIT")
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
+        return existed
+
+    def delete_many(self, names: Sequence[str]) -> set[str]:
+        self.conn.execute("BEGIN")
+        try:
+            existed = {name for name in names if self.has(name)}
+            for name in names:
+                self.conn.execute("DELETE FROM system_secrets WHERE name = ?", [name])
+            self.conn.execute("COMMIT")
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
+        return existed
 
     def delete(self, name: str) -> None:
         self.conn.execute("DELETE FROM system_secrets WHERE name = ?", [name])

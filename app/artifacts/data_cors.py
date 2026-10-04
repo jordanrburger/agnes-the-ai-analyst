@@ -65,7 +65,11 @@ def _header(scope, name: bytes) -> bytes | None:
 
 def is_sandboxed_data_request(scope) -> bool:
     """A request from a sandboxed document to the reader host's data routes."""
+    from app.artifacts.access import artifacts_enabled
+
     if scope.get("type") != "http" or not scope.get("agnes_artifacts_host"):
+        return False
+    if not artifacts_enabled():
         return False
     path = scope.get("agnes_artifacts_original_path") or ""
     if not _DATA_PATH.match(path):

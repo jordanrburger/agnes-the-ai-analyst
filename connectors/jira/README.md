@@ -363,6 +363,8 @@ jira:
   # Optional: set ONLY for a scoped API token (forces the api.atlassian.com
   # gateway). Classic tokens use the site domain URL and need nothing here.
   cloud_id: ""
+  # Optional: the project key the consistency check limits its search to.
+  project: ""
 ```
 
 ### Secrets (vault)
@@ -388,11 +390,15 @@ value for that key:
 | `JIRA_CLOUD_ID` | `jira.cloud_id` |
 | `JIRA_REFRESH_FIELDS` | `jira.refresh_fields` |
 | `JIRA_ORG_DETAIL_FIELDS` | `jira.org_detail_fields` |
+| `JIRA_PROJECT` | `jira.project` |
 | `JIRA_API_TOKEN` | vault `jira/api_token` |
 | `JIRA_WEBHOOK_SECRET` | vault `jira/webhook_secret` |
 
-`JIRA_DATA_DIR` and `JIRA_PARQUET_DIR` are deployment paths and stay
-environment variables.
+`JIRA_DATA_DIR` stays an environment variable (a deployment path). The SLA
+poll and the consistency check read and write parquets under the served
+`${DATA_DIR}/extracts/jira/data`, the same tree the webhooks write;
+`JIRA_PARQUET_DIR` only overrides that and is not needed on a standard
+deployment.
 
 ### Getting Jira API Token
 

@@ -4,6 +4,9 @@ import logging
 import math
 import os
 import re
+import threading
+import time
+from dataclasses import dataclass, field
 from typing import Any, Final
 
 from src.scheduler import parse_duration_minutes
@@ -2694,29 +2697,11 @@ def get_mcp_connector_ui_enabled() -> bool:
 
 
 def get_mcp_source_url_runtime_enforce() -> bool:
-    """Whether the DNS-free url-policy check also runs at the two credentialed
-    forward seams, not only when a source is configured (#1216).
-
-    Reads ``mcp.source_url_runtime_enforce`` (env
-    ``AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE``). **Defaults to False**: a source
-    that is enabled and was registered before ``check_source_url`` existed, or
-    before ``mcp.source_url_strict`` was turned on, keeps forwarding exactly as
-    it does today until an admin opts in — flipping this on for the first time
-    is what turns a working (if policy-violating) integration into a refused
-    one, with no prior warning to whoever calls that tool next.
-
-    Before turning this on, review the ``url_policy_verdict`` column on the
-    admin MCP source list (``GET /api/admin/mcp-sources`` /
-    ``agnes admin mcp source list``) for any ``would_refuse`` row and fix its
-    url first — this switch converts each one from a silent warning into a
-    refused call. See ``app.api.mcp_policy.enforce_source_url_runtime_policy``,
-    the one helper both forward seams share.
-    """
     return feature_enabled(
         "mcp",
         "source_url_runtime_enforce",
         env_var="AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE",
-        default=False,
+        default=True,
     )
 
 
@@ -2784,9 +2769,9 @@ def get_audit_retention_days() -> int:
     ``blocked_bundle_ttl_days``'s "0 = retain indefinitely" convention).
     ``sync_history``, ``llm_usage`` and ``agent_scope_snapshots`` now have
     their own opt-in ``retention.*_days`` knobs (Track E3 Slice 1, default
-    0 = off — see the ``get_*_retention_days`` functions below); chat
-    transcripts and CLI session JSONLs still have no retention policy — see
-    docs/observability.md.
+    0 = off — see the ``get_*_retention_days`` functions below), and so do
+    the transcript files of the session store
+    (``retention.session_transcripts_days``) — see docs/observability.md.
     """
     val = get_value("audit", "retention_days", default=365)
     try:
@@ -2833,6 +2818,14 @@ def get_chat_feedback_retention_days() -> int:
     free-text comment, so an operator who wants a clock on them has one.
     """
     val = get_value("retention", "chat_feedback_days", default=0)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 0
+
+
+def get_session_transcripts_retention_days() -> int:
+    val = get_value("retention", "session_transcripts_days", default=0)
     try:
         return max(0, int(val))
     except (TypeError, ValueError):
@@ -3209,6 +3202,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_html_bytes": 31457280,
     "max_versions_per_day": 200,
     "max_comments_per_hour": 100,
+    "form_response_max_bytes": 32768,
     "max_live_versions": 50,
     "max_concurrent_streams": 32,
     "max_exports_per_hour": 20,
@@ -3408,31 +3402,169 @@ def artifact_chat_enabled() -> bool:
     return coerce_flag_value(get_value("artifacts", "chat", "enabled", default=False), default=False)
 
 
-def artifacts_object_store_config() -> dict | None:
-    """Resolved bucket config for artifact blobs, or ``None`` when no
-    bucket is configured. Same shape and ``*_env`` indirection as
-    ``distribution_object_store_config``; a separate namespace so the
-    artifact bucket can differ from the parquet-distribution one."""
+ARTIFACT_CHAT_SELECTION_IMAGES_MAX = 3
+ARTIFACT_CHAT_SELECTION_IMAGES_DEFAULT = 3
 
+
+def artifact_chat_selection_images() -> int:
+    raw = get_value("artifacts", "chat", "selection_images", default=ARTIFACT_CHAT_SELECTION_IMAGES_DEFAULT)
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return ARTIFACT_CHAT_SELECTION_IMAGES_DEFAULT
+    return max(1, min(ARTIFACT_CHAT_SELECTION_IMAGES_MAX, raw))
+
+
+ARTIFACT_DOWNLOAD_MODES = ("redirect", "stream")
+
+
+def effective_download_mode(store: Any = None) -> str:
+    if not getattr(store, "can_presign", True):
+        return "stream"
+    raw = get_value("artifacts", "download_mode", default="redirect")
+    return raw if raw in ARTIFACT_DOWNLOAD_MODES else "redirect"
+
+
+def artifacts_object_store_config() -> dict | None:
     def _v(name: str, default=None):
         return _artifacts_env(f"OBJECT_STORE_{name.upper()}") or _artifacts_section(
             "object_store", name, default=default
         )
 
+    backend = artifacts_object_store_backend()
+    prefix = (_v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or "").strip() or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX
+    if backend == "local":
+        return {"backend": backend, "root": artifacts_local_store_root(), "prefix": prefix}
     bucket = (_v("bucket") or "").strip()
     if not bucket:
         return None
-    access_key_env = _v("access_key_env")
-    secret_key_env = _v("secret_key_env")
     return {
+        "backend": backend,
         "bucket": bucket,
         "endpoint_url": (_v("endpoint_url") or "").strip() or None,
-        "prefix": (_v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or "").strip()
-        or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX,
+        "prefix": prefix,
         "region": (_v("region") or "").strip() or None,
-        "access_key": os.environ.get(access_key_env) if access_key_env else None,
-        "secret_key": os.environ.get(secret_key_env) if secret_key_env else None,
     }
+
+
+def artifacts_object_store_backend() -> str:
+    return str(_artifacts_section("object_store", "backend", default="s3") or "").strip().lower() or "s3"
+
+
+def artifacts_local_store_root() -> str:
+    from app.utils import get_data_dir
+
+    configured = str(_artifacts_section("object_store", "root", default="") or "").strip()
+    return configured or str(get_data_dir() / "artifacts-store")
+
+
+ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME: Final = "artifacts/object_store_access_key"
+ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME: Final = "artifacts/object_store_secret_key"
+
+
+@dataclass(frozen=True)
+class ArtifactsStoreCredentials:
+    source: str
+    access_key: str | None = field(default=None, repr=False)
+    secret_key: str | None = field(default=None, repr=False)
+
+
+ARTIFACTS_STORE_CREDENTIALS_CACHE_TTL_S: Final = 5.0
+
+
+class ArtifactsStoreVaultUnreadable(RuntimeError):
+    pass
+
+
+_artifacts_store_vault_cache_lock = threading.Lock()
+_artifacts_store_vault_cache: tuple[str, float, tuple[str | None, str | None] | None] | None = None
+
+
+def _artifacts_store_vault_read() -> tuple[str | None, str | None] | None:
+    from src.repositories import system_secrets_repo
+
+    names = (ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME, ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME)
+    rows = system_secrets_repo().get_many(names)
+    unreadable = [name for name in names if name in rows and rows[name] is None]
+    for name in unreadable:
+        logger.warning("artifacts object-store credentials: vault row %s exists but cannot be decrypted", name)
+    if unreadable:
+        return None
+    return (rows.get(names[0]) or None, rows.get(names[1]) or None)
+
+
+def _artifacts_store_vault_pair() -> tuple[str | None, str | None]:
+    global _artifacts_store_vault_cache
+    from app.utils import get_data_dir
+
+    scope = str(get_data_dir())
+    cached = _artifacts_store_vault_cache
+    if (
+        cached is not None
+        and cached[0] == scope
+        and time.monotonic() - cached[1] < ARTIFACTS_STORE_CREDENTIALS_CACHE_TTL_S
+    ):
+        value = cached[2]
+    else:
+        value = _artifacts_store_vault_read()
+        with _artifacts_store_vault_cache_lock:
+            _artifacts_store_vault_cache = (scope, time.monotonic(), value)
+    if value is None:
+        raise ArtifactsStoreVaultUnreadable("an artifacts object-store vault row cannot be decrypted")
+    return value
+
+
+def reset_artifacts_object_store_credentials_cache() -> None:
+    global _artifacts_store_vault_cache
+    with _artifacts_store_vault_cache_lock:
+        _artifacts_store_vault_cache = None
+
+
+def _artifacts_store_legacy_env_pair() -> tuple[str | None, str | None]:
+    access_key_env = _artifacts_env("OBJECT_STORE_ACCESS_KEY_ENV") or _artifacts_section(
+        "object_store", "access_key_env"
+    )
+    secret_key_env = _artifacts_env("OBJECT_STORE_SECRET_KEY_ENV") or _artifacts_section(
+        "object_store", "secret_key_env"
+    )
+    return (
+        (os.environ.get(access_key_env) if access_key_env else None) or None,
+        (os.environ.get(secret_key_env) if secret_key_env else None) or None,
+    )
+
+
+def artifacts_object_store_credentials() -> ArtifactsStoreCredentials:
+    try:
+        vault_access, vault_secret = _artifacts_store_vault_pair()
+    except ArtifactsStoreVaultUnreadable:
+        return ArtifactsStoreCredentials("invalid")
+    except Exception:
+        logger.warning("artifacts object-store credentials: the vault is unreadable", exc_info=True)
+        return ArtifactsStoreCredentials("invalid")
+    if vault_access and vault_secret:
+        return ArtifactsStoreCredentials("vault", vault_access, vault_secret)
+    if vault_access or vault_secret:
+        return ArtifactsStoreCredentials("invalid")
+    env_access, env_secret = _artifacts_store_legacy_env_pair()
+    if env_access and env_secret:
+        return ArtifactsStoreCredentials("legacy_env", env_access, env_secret)
+    return ArtifactsStoreCredentials("default_chain")
+
+
+_ARTIFACTS_STORE_KEYLESS_SOURCES: Final = {"gcs": "adc", "local": "none"}
+
+
+def artifacts_object_store_credential_source() -> str:
+    from src.artifacts.store import ArtifactsStoreUnavailable, resolve_store
+
+    reset_artifacts_object_store_credentials_cache()
+    try:
+        snapshot, _ = resolve_store()
+    except ArtifactsStoreUnavailable:
+        backend = artifacts_object_store_backend()
+    else:
+        return snapshot.credentials.source
+    if backend == "s3":
+        return artifacts_object_store_credentials().source
+    return _ARTIFACTS_STORE_KEYLESS_SOURCES.get(backend, "not_configured")
 
 
 def artifacts_limits() -> dict:

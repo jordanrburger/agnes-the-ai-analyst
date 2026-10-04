@@ -121,6 +121,8 @@
   .art-title { display: block; min-width: 0; font-weight: var(--font-semibold); color: var(--ds-text-primary); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .art-title:hover, .art-title:focus-visible { color: var(--ds-primary); text-decoration: underline; text-underline-offset: 2px; }
   /* The head version's summary (wave 3): one muted line, the full text on hover. */
+  .art-snippet { margin: 2px 0 0; min-width: 0; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .art-snippet mark { background: var(--ds-warning-light, var(--ds-primary-light)); color: var(--ds-text-primary); font-weight: 600; border-radius: 2px; padding: 0 2px; }
   .art-summary { margin: 2px 0 0; min-width: 0; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* One compact meta line: status, live data, my tags, "+ tag" — inline,
      wrapping only when the row genuinely runs out of room. */
@@ -371,7 +373,7 @@
 {% macro sort_th(key, label, klass='') -%}
   {%- set _active = sort == key -%}
   <th{% if klass %} class="{{ klass }}"{% endif %}{% if _active %} aria-sort="{{ 'ascending' if key == 'title' else 'descending' }}"{% endif %}>
-    <a class="art-sort{{ ' is-active' if _active }}" href="{{ list_url(sort=(key if key != 'updated' else None), offset=None) }}">{{ label }}</a>
+    <a class="art-sort{{ ' is-active' if _active }}" href="{{ list_url(sort=(key if key != default_sort else None), offset=None) }}">{{ label }}</a>
   </th>
 {%- endmacro %}
 
@@ -412,6 +414,7 @@
         <td class="art-title-cell">
           <a class="art-title" href="/artifacts/{{ p.id }}" title="{{ p.title }}">{{ p.title }}</a>
           {% if p.head_summary %}<p class="art-summary" title="{{ p.head_summary }}">{{ p.head_summary }}</p>{% endif %}
+          {% if p.search_snippet %}<p class="art-snippet">{{ p.search_snippet }}</p>{% endif %}
           <div class="art-meta">
             {% if p.status == 'final' %}<span class="badge badge--success">final</span>
             {% elif p.status == 'trashed' %}<span class="badge badge--danger">trashed</span>
@@ -558,7 +561,7 @@
           from the scoped owner set (`#art-owner-options`) as the person
           types. Enter without an active suggestion still submits the
           normal text search. #}
-      <input type="search" name="q" value="{{ q }}" placeholder="Search artifacts or owners" aria-label="Search artifacts or owners" title="Searches title, summary, keywords, owner or your tags" autocomplete="off"
+      <input type="search" name="q" value="{{ q }}" placeholder="Search artifacts or owners" aria-label="Search artifacts or owners" title="Searches title, document text, summary, keywords, owner or your tags" autocomplete="off"
              role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="art-owner-suggest"
              data-owner-suggest data-owner-url="{{ owner_url_template }}"{% if owner_options_truncated %} data-owner-truncated{% endif %}>
       <ul id="art-owner-suggest" role="listbox" aria-label="Owners" class="art-owner-suggest" hidden></ul>

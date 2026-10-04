@@ -1,0 +1,430 @@
+from __future__ import annotations
+
+import pytest
+
+from src.artifacts.links import run_index_job
+from tests.artifacts.fakes import FakeObjectStore
+from tests.db_pg.test_artifacts_api_pg import _auth, _other_user, _skip_unless_pg
+
+
+@pytest.fixture(autouse=True)
+def _artifacts_env(monkeypatch):
+    store = FakeObjectStore()
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+
+
+def _create(c, tok, title: str, body: str = "body", **extra) -> dict:
+    r = c.post("/api/artifacts", json={"markdown": f"# {title}\n\n{body}", "title": title, **extra}, headers=tok)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _index() -> None:
+    run_index_job({})
+
+
+def _search(c, tok, q: str, **params) -> list[dict]:
+    r = c.get("/api/artifacts", params={"q": q, **params}, headers=tok)
+    assert r.status_code == 200, r.text
+    return r.json()["data"]
+
+
+def test_body_search_ranks_and_snippets(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    deep = _create(c, me, "Quarterly notes", "The zanzibar migration plan moves billing before the launch.")
+    titled = _create(c, me, "Zanzibar overview", "Short page.")
+    _create(c, me, "Unrelated", "Nothing to see.")
+
+    assert {r["id"] for r in _search(c, me, "zanzibar")} == {titled["id"]}
+    _index()
+    rows = _search(c, me, "zanzibar migration")
+    assert rows[0]["id"] == deep["id"]
+    assert "<mark>" in rows[0]["search_snippet"] and "zanzibar" in rows[0]["search_snippet"].lower()
+    ranked = _search(c, me, "zanzibar")
+    assert {r["id"] for r in ranked} == {deep["id"], titled["id"]}
+    assert ranked[0]["id"] == titled["id"]
+
+
+def test_body_search_obeys_the_access_filter(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    secret = _create(c, me, "Private", "the quokka budget is confidential")
+    shared = _create(c, me, "Shared", "the quokka roadmap is open", instance_audience="everyone")
+    _index()
+
+    assert {r["id"] for r in _search(c, other, "quokka")} == {shared["id"]}
+    assert {r["id"] for r in _search(c, me, "quokka")} == {secret["id"], shared["id"]}
+
+
+def test_head_change_reindexes_the_body(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Doc", "alpacas everywhere")
+    _index()
+    assert _search(c, me, "alpacas")
+
+    v2 = c.post(
+        f"/api/artifacts/{pub['id']}/versions", json={"markdown": "# Doc\n\nllamas now", "base_version": 1}, headers=me
+    )
+    assert v2.status_code == 201, v2.text
+    assert not _search(c, me, "llamas")
+    _index()
+    assert _search(c, me, "llamas") and not _search(c, me, "alpacas")
+
+
+def test_references_are_detected_and_backlinks_redacted(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    target = _create(c, me, "Target", "the thing", instance_audience="everyone")
+    by_id = _create(
+        c,
+        me,
+        "Cites by id",
+        f"See [target](https://hub.agnes.example.com/artifacts/{target['id']}).",
+        instance_audience="everyone",
+    )
+    hidden = _create(c, other, "Cites privately", f"See https://hub.agnes.example.com/p/{target['share_id']} for more.")
+    _index()
+
+    out = c.get(f"/api/artifacts/{by_id['id']}/links", headers=me).json()
+    assert [x["id"] for x in out["references"]] == [target["id"]]
+    assert out["references"][0]["source_version"] == 1 and out["references"][0]["kind"] == "reference"
+
+    mine = c.get(f"/api/artifacts/{target['id']}/links", headers=me).json()
+    assert {x["id"] for x in mine["referenced_by"]} == {by_id["id"]}
+    theirs = c.get(f"/api/artifacts/{target['id']}/links", headers=other).json()
+    assert {x["id"] for x in theirs["referenced_by"]} == {by_id["id"], hidden["id"]}
+    assert hidden["title"] not in c.get(f"/api/artifacts/{target['id']}/links", headers=me).text
+
+
+def test_foreign_urls_and_unknown_ids_are_not_references(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    doc = _create(
+        c, me, "Doc", "see https://example.com/page and https://hub.agnes.example.com/artifacts/nonexistent123"
+    )
+    _index()
+    out = c.get(f"/api/artifacts/{doc['id']}/links", headers=me).json()
+    assert out == {"related": [], "references": [], "referenced_by": []}
+
+
+def test_related_add_remove_permissions(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    a = _create(c, me, "A", instance_audience="everyone")
+    b = _create(c, me, "B", instance_audience="everyone")
+    private = _create(c, me, "Private")
+
+    reader_try = c.post(f"/api/artifacts/{a['id']}/related", json={"target": b["id"]}, headers=other)
+    assert reader_try.status_code == 403
+
+    reader_of_b = c.post(f"/api/artifacts/{b['id']}/related", json={"target": private["id"]}, headers=other)
+    assert reader_of_b.status_code == 403
+    hidden_target = c.post(
+        f"/api/artifacts/{other_owned(c, other)['id']}/related", json={"target": private["id"]}, headers=other
+    )
+    assert hidden_target.status_code == 404
+
+    made = c.post(f"/api/artifacts/{a['id']}/related", json={"target": b["id"]}, headers=me)
+    assert made.status_code == 201 and made.json()["created"] is True
+    again = c.post(f"/api/artifacts/{b['id']}/related", json={"target": a["id"]}, headers=me)
+    assert again.json()["created"] is False
+    selfie = c.post(f"/api/artifacts/{a['id']}/related", json={"target": a["id"]}, headers=me)
+    assert selfie.status_code == 400
+
+    assert [x["id"] for x in c.get(f"/api/artifacts/{a['id']}/links", headers=other).json()["related"]] == [b["id"]]
+    assert [x["id"] for x in c.get(f"/api/artifacts/{b['id']}/links", headers=other).json()["related"]] == [a["id"]]
+
+    assert c.delete(f"/api/artifacts/{a['id']}/related/{b['id']}", headers=other).status_code == 403
+    assert c.delete(f"/api/artifacts/{a['id']}/related/{b['id']}", headers=me).status_code == 204
+    assert c.delete(f"/api/artifacts/{a['id']}/related/{b['id']}", headers=me).status_code == 404
+
+
+def other_owned(c, tok) -> dict:
+    return _create(c, tok, "Other's own")
+
+
+def test_unreadable_related_artifact_is_omitted(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    a = _create(c, me, "A", instance_audience="everyone")
+    private = _create(c, me, "Private")
+    assert c.post(f"/api/artifacts/{a['id']}/related", json={"target": private["id"]}, headers=me).status_code == 201
+
+    assert len(c.get(f"/api/artifacts/{a['id']}/links", headers=me).json()["related"]) == 1
+    seen = c.get(f"/api/artifacts/{a['id']}/links", headers=other)
+    assert seen.json()["related"] == [] and "Private" not in seen.text
+    graph = c.get(f"/api/artifacts/{a['id']}/context", headers=other).json()
+    assert [n["id"] for n in graph["nodes"]] == [a["id"]] and graph["edges"] == []
+
+
+def test_context_graph_shape(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    a = _create(c, me, "A")
+    b = _create(c, me, "B")
+    cited = _create(c, me, "Cited")
+    d = _create(c, me, "D", f"points at https://hub.agnes.example.com/artifacts/{a['id']}")
+    c.post(f"/api/artifacts/{a['id']}/related", json={"target": b["id"]}, headers=me)
+    c.put(f"/api/artifacts/{a['id']}/head", json={"mode": "latest"}, headers=me)
+    _index()
+    assert cited["id"]
+
+    graph = c.get(f"/api/artifacts/{a['id']}/context", headers=me).json()
+    nodes = {n["id"]: n for n in graph["nodes"]}
+    assert set(nodes) == {a["id"], b["id"], d["id"]}
+    assert nodes[a["id"]]["is_center"] is True and nodes[b["id"]]["is_center"] is False
+    assert all(n["type"] == "artifact" for n in nodes.values())
+    assert {(frozenset((e["source"], e["target"])), e["kind"]) for e in graph["edges"]} == {
+        (frozenset((a["id"], b["id"])), "related"),
+        (frozenset((d["id"], a["id"])), "reference"),
+    }
+    assert [e for e in graph["edges"] if e["kind"] == "reference"][0]["source"] == d["id"]
+
+
+def test_trash_hides_and_purge_drops_links(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    a = _create(c, me, "A")
+    b = _create(c, me, "B")
+    c.post(f"/api/artifacts/{a['id']}/related", json={"target": b["id"]}, headers=me)
+    assert c.delete(f"/api/artifacts/{b['id']}", headers=me).status_code == 204
+    assert c.get(f"/api/artifacts/{a['id']}/links", headers=me).json()["related"] == []
+    assert c.delete(f"/api/artifacts/{b['id']}/purge", headers=me).status_code == 204
+    from src.repositories import artifacts_repo
+
+    assert artifacts_repo().link_rows(a["id"])["related"] == []
+
+
+def test_search_index_is_rebuilt_for_a_stale_head_by_the_sweep(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    _create(c, me, "Legacy", "wombat data")
+    from src.repositories import artifacts_repo
+
+    assert artifacts_repo().has_stale_index() is True
+    result = run_index_job({})
+    assert result["artifacts"] == 1 and result["errors"] == 0
+    assert artifacts_repo().has_stale_index() is False
+
+
+def test_list_page_shows_the_escaped_snippet_and_the_links_card(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Plan", "the <b>okapi</b> rollout & budget")
+    _index()
+
+    page = c.get("/artifacts", params={"q": "okapi"}, headers=me)
+    assert page.status_code == 200
+    assert '<p class="art-snippet">' in page.text and "<mark>okapi</mark>" in page.text
+    assert "<b>okapi</b>" not in page.text
+
+    detail = c.get(f"/artifacts/{pub['id']}", headers=me)
+    assert detail.status_code == 200
+    assert 'id="pd-links-panel"' in detail.text and 'data-can-manage="true"' in detail.text
+
+
+def test_sweep_drains_more_stale_artifacts_than_one_batch(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    for n in range(5):
+        _create(c, me, f"Doc {n}", f"marmot {n}")
+    monkeypatch.setattr("src.artifacts.links.SWEEP_BATCH", 2)
+    from src.repositories import artifacts_repo
+
+    result = run_index_job({})
+    assert result["artifacts"] == 5 and result["errors"] == 0
+    assert artifacts_repo().has_stale_index() is False
+
+
+def test_snippet_is_null_when_only_the_summary_matches(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    r = c.post(
+        "/api/artifacts",
+        json={"markdown": "# Heading\n\nShort page.", "title": "Overview", "summary": "Narwhal sightings"},
+        headers=me,
+    )
+    assert r.status_code == 201, r.text
+    _index()
+    rows = _search(c, me, "narwhal")
+    assert len(rows) == 1 and rows[0]["search_snippet"] is None
+
+
+def test_reversed_related_link_is_not_duplicated(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    a = _create(c, me, "A")
+    b = _create(c, me, "B")
+    from src.repositories import artifacts_repo
+
+    repo = artifacts_repo()
+    assert repo.add_related_link(a["id"], b["id"], None) is True
+    assert repo.add_related_link(b["id"], a["id"], None) is False
+    assert len(repo.link_rows(a["id"])["related"]) == 1
+
+
+def test_a_sweep_where_everything_fails_does_not_chain(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    for n in range(3):
+        _create(c, me, f"Doc {n}", "body")
+    monkeypatch.setattr("src.artifacts.links.SWEEP_BATCH", 1)
+    monkeypatch.setattr("src.artifacts.links.SWEEP_BATCHES_PER_RUN", 2)
+    chained = []
+    monkeypatch.setattr("src.artifacts.links.enqueue_index", lambda *a, **k: chained.append(k))
+
+    def boom(svc, artifact_id):
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr("src.artifacts.links.index_artifact", boom)
+    result = run_index_job({})
+    assert result["errors"] == 2 and chained == []
+
+
+def test_a_sweep_that_hits_its_limit_with_progress_chains(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    for n in range(3):
+        _create(c, me, f"Doc {n}", "body")
+    monkeypatch.setattr("src.artifacts.links.SWEEP_BATCH", 1)
+    monkeypatch.setattr("src.artifacts.links.SWEEP_BATCHES_PER_RUN", 2)
+    chained = []
+    monkeypatch.setattr("src.artifacts.links.enqueue_index", lambda *a, **k: chained.append(k))
+    run_index_job({})
+    assert chained == [{"continuation": True}]
+
+
+def test_html_only_and_markdown_only_links_both_become_references(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    in_html = _create(c, me, "In html")
+    in_markdown = _create(c, me, "In markdown")
+    body = {
+        "html": f'<html><body><a href="https://hub.agnes.example.com/artifacts/{in_html["id"]}">x</a></body></html>',
+        "markdown_source": f"see https://hub.agnes.example.com/artifacts/{in_markdown['id']}",
+        "title": "Both",
+    }
+    r = c.post("/api/artifacts", json=body, headers=me)
+    assert r.status_code == 201, r.text
+    _index()
+    out = c.get(f"/api/artifacts/{r.json()['id']}/links", headers=me).json()
+    assert {x["id"] for x in out["references"]} == {in_html["id"], in_markdown["id"]}
+
+
+def test_decision_text_is_searchable_and_follows_delete(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Travel policy", "Economy class.")
+    made = c.post(
+        f"/api/artifacts/{pub['id']}/decisions",
+        json={"title": "Hub choice", "statement": "Use the zanzibar hub", "rationale": "cost"},
+        headers=me,
+    )
+    assert made.status_code == 201, made.text
+    run_index_job({"artifact_id": pub["id"]})
+    rows = _search(c, me, "zanzibar")
+    assert [r["id"] for r in rows] == [pub["id"]]
+    assert "zanzibar" in rows[0]["search_snippet"].lower()
+
+    gone = c.delete(f"/api/artifacts/{pub['id']}/decisions/{made.json()['id']}", headers=me)
+    assert gone.status_code == 204, gone.text
+    run_index_job({"artifact_id": pub["id"]})
+    assert not _search(c, me, "zanzibar")
+
+
+def test_huge_decision_history_still_indexes(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Policy log", "Economy class.")
+    for n in range(30):
+        words = " ".join(f"w{n}x{i}" for i in range(2000))
+        made = c.post(
+            f"/api/artifacts/{pub['id']}/decisions",
+            json={"title": f"Decision {n}", "statement": words, "rationale": words},
+            headers=me,
+        )
+        assert made.status_code == 201, made.text
+    c.post(
+        f"/api/artifacts/{pub['id']}/decisions",
+        json={"title": "Newest quokka ruling", "statement": "s", "rationale": "r", "decided_at": "2099-01-01"},
+        headers=me,
+    )
+    assert run_index_job({"artifact_id": pub["id"]}) == {"status": "indexed"}
+    assert [r["id"] for r in _search(c, me, "quokka")] == [pub["id"]]
+
+
+def test_a_decision_edit_during_indexing_is_not_lost(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from src.repositories.artifact_decisions_pg import ArtifactDecisionsPgRepository
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Doc", "plain body")
+    made = c.post(
+        f"/api/artifacts/{pub['id']}/decisions", json={"title": "Old", "statement": "s", "rationale": "r"}, headers=me
+    )
+    assert made.status_code == 201, made.text
+    real = ArtifactDecisionsPgRepository.index_text
+    calls = {"n": 0}
+
+    def racing(self, artifact_id, **kw):
+        out = real(self, artifact_id, **kw)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            r = c.patch(
+                f"/api/artifacts/{pub['id']}/decisions/{made.json()['id']}", json={"title": "Renamed okapi"}, headers=me
+            )
+            assert r.status_code == 200, r.text
+        return out
+
+    monkeypatch.setattr(ArtifactDecisionsPgRepository, "index_text", racing)
+    run_index_job({"artifact_id": pub["id"]})
+    assert calls["n"] >= 2
+    assert [r["id"] for r in _search(c, me, "okapi")] == [pub["id"]]
+
+
+def test_a_row_marked_for_rebuild_is_still_searchable_until_the_sweep(state_backend, seeded_app_both, pg_engine):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Quarterly notes", "The narwhal migration plan.")
+    _index()
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE artifact_search_index SET indexed_at = 'epoch'::timestamptz"))
+    assert [r["id"] for r in _search(c, me, "narwhal")] == [pub["id"]]
+    _index()
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT indexed_at > 'epoch'::timestamptz FROM artifact_search_index")).scalar_one()
+    assert [r["id"] for r in _search(c, me, "narwhal")] == [pub["id"]]
+
+
+def test_decision_only_match_snippet_is_centred_and_highlighted(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    filler = " ".join(f"paragraph{n} covers routine reporting topics at length." for n in range(400))
+    art = _create(c, me, "Long report", filler, summary="Routine reporting overview")
+    made = c.post(
+        f"/api/artifacts/{art['id']}/decisions",
+        json={
+            "title": "Adopt axolotl routing",
+            "statement": "We chose axolotl routing for latency.",
+            "rationale": "cost",
+        },
+        headers=me,
+    )
+    assert made.status_code == 201, made.text
+    run_index_job({"artifact_id": art["id"]})
+    rows = _search(c, me, "axolotl")
+    assert len(rows) == 1
+    snippet = rows[0]["search_snippet"]
+    assert "<mark>axolotl</mark>" in snippet
+    assert snippet.startswith("Adopt <mark>axolotl</mark>")

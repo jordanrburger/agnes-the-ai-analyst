@@ -28,7 +28,7 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 | `references/notifications.md` | readership, change webhooks, or watching an artifact for changes |
 | `references/errors-and-limits.md` | an error code you do not recognise, or a limit you hit |
 | skill `artifact-live-data` | the numbers must update after publishing (a dashboard, a per-reader view) |
-| skill `artifact-collaboration` | reviewing someone else's artifact, or working through the comments on your own |
+| skill `artifact-collaboration` | reviewing someone else's artifact, working through the comments on your own, mentioning a person, linking to a comment, recording decisions |
 
 ## Choose the surface
 
@@ -58,8 +58,25 @@ A rerun of a report is a new version of the same artifact, not a new
 artifact. Search first:
 `artifact_list(q="q3 revenue")` / `agnes artifact list "q3 revenue"`. It
 searches every artifact you can read (title, owner, your tags, the current
-summary and keywords); narrow with `view="mine"`, `owner=`, `keyword=`,
+summary and keywords and the text of the current version: a hit in the
+body comes back ranked with a `search_snippet`); narrow with `view="mine"`, `owner=`, `keyword=`,
 `tag=`, `status=`, `has_live_data=True`, page with `limit`/`offset`.
+
+**Answering "what did we decide about X?"** Search first, then read the
+recorded decisions before the document text: `artifact_list(q="X")` finds
+the artifact by its body, `artifact_decisions(<id>)` lists what was decided
+(outcome, who, when, which version, which comment it came from; a
+`superseded` row is no longer current), and only then read the document or
+its comments for context. Cite the decision by its title and version. If
+none is recorded, say so and answer from the text, marked as reading, not as
+a decision.
+
+**Building on another artifact?** Link them:
+`artifact_link_add(<new id>, <other>)` (Editor of the new one; you must be
+able to read the other). `artifact_links(<id>)` shows *related*,
+*references* (links found in the document) and *referenced by*; read it
+when a document mentions or continues another. Links to artifacts you
+cannot read never appear.
 
 ## Publish
 
@@ -95,7 +112,7 @@ Policy blocks every external host:
   Manrope, Nunito and Source Serif 4. External font stylesheets (Google
   Fonts) do not load.
 - No `fetch()` to other hosts, no storage (`localStorage`, cookies), no
-  workers, no forms that submit, no iframes.
+  workers, no forms that submit to a server (a form only calls `Agnes.respond`, see *Feedback form*), no iframes.
 - Keep it responsive and readable in dark mode (`prefers-color-scheme`).
 
 ### Title, summary, keywords
@@ -190,7 +207,8 @@ sharing. Only the owner or an admin shares.
 
 The owner and admins are Editors. Owner-only: visibility, password, link
 rotation, purge. `comments_visible=False` makes each person see only their
-own comments (Editors see all).
+own comments (Editors see all). `form_responses=True` lets the document's
+form hand an answer to the reader's confirmation window (see *Feedback form*).
 
 **Public link with a password:** make it public, then
 `artifact_password(id, password=<the user's password>)` — never invent one
@@ -257,6 +275,67 @@ summarising a change), `artifact_version_delete(id, n)` (never the head, the
 only version, or one an open passage comment quotes). An artifact keeps at most 50 versions by default; at the
 cap a publish is refused (`retention_full`) until an old version is deleted.
 
+### Feedback form
+
+To collect answers from readers (a feedback form, a vote, a short survey),
+turn on form responses and keep other people's answers private:
+
+`artifact_settings(id, form_responses=True, comments_visible=False)`
+(CLI: `agnes artifact settings <id> --form-responses`).
+
+The document sends an answer with `Agnes.respond({title, body})`. Call it
+only from a click handler, after `DOMContentLoaded`: it opens a confirmation
+window, which a browser blocks without a user gesture. The reader sees the
+text and presses Save there; the document is never told the outcome, and it
+never writes anything itself. Check `Agnes.formResponses()` first and handle
+the rejections `popup_blocked`, `too_large`, `not_enabled` and
+`invalid_body`.
+
+With form responses on, `window.Agnes` exists even in a document without live
+data: never test `window.Agnes` to detect live data, call `Agnes.data()` and
+treat a `no_data` rejection as none (or rely on your own knowledge), and use
+`Agnes.formResponses()` to know whether the form can send.
+
+```html
+<form id="fb">
+  <label>How was it? <textarea id="answer" rows="4"></textarea></label>
+  <button type="submit">Send feedback</button>
+  <p id="note" hidden></p>
+</form>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  var form = document.getElementById("fb");
+  var note = document.getElementById("note");
+  if (!window.Agnes || !Agnes.formResponses()) { form.hidden = true; return; }
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    Agnes.respond({
+      title: "Feedback",
+      body: document.getElementById("answer").value
+    }).then(function () {
+      note.textContent = "Confirm and press Save in the window that opened.";
+      note.hidden = false;
+    }, function (error) {
+      note.textContent = error.code === "popup_blocked"
+        ? "Allow pop-ups for this page and try again."
+        : "Could not send: " + error.code;
+      note.hidden = false;
+    });
+  });
+});
+</script>
+```
+
+Tell the user that a reader who is not signed in must sign in and press the
+send button again.
+
+To read and summarise the answers, list them with
+`artifact_comments(id, origin="form")` (CLI
+`agnes artifact comments <id> --origin form`). A person may answer more than
+once: for each author keep only the latest comment that is not withdrawn;
+earlier ones are history. Summarise themes and counts, quote sparingly, and
+name people only if the user asked for it.
+
 ## Lifecycle
 
 - **Final.** `artifact_settings(id, status="final")` freezes it: no new
@@ -303,6 +382,8 @@ The full settings list and every other operation: `references/tools.md`.
   the user asked for, passwords, link rotation, final status, trash, purge,
   deleting a version, and creating or versioning a design system (its
   contents become publicly readable).
+- A decision is saved only after the user has seen and approved its
+  wording; `artifact_decision_suggest` returns drafts and saves nothing.
 - Never publish secrets or credentials; a public link is readable by anyone
   who gets it.
 

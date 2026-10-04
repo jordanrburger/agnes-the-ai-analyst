@@ -29,13 +29,17 @@ from src.models.agents import (
 from src.models.artifacts import (
     Artifact,
     ArtifactBlobDeletion,
+    ArtifactCommentMention,
     ArtifactCommentReply,
     ArtifactCommentThread,
     ArtifactCounter,
     ArtifactDataSnapshot,
+    ArtifactDecision,
     ArtifactExpiryNotice,
     ArtifactGrant,
+    ArtifactLink,
     ArtifactRead,
+    ArtifactSearchIndex,
     ArtifactUsageEvent,
     ArtifactUsageTelemetryState,
     ArtifactUserGrant,
@@ -162,9 +166,27 @@ from src.models.telemetry import (
 )
 from src.models.user_journey import UserJourneyState
 from src.models.vault import SystemSecret
+from src.models.wallet import (
+    Merchant,
+    SpendingMandate,
+    Wallet,
+    WalletAllowance,
+    WalletChainEvent,
+    WalletJournalEntry,
+    WalletNotice,
+    WalletPurchase,
+)
 from src.models.web_journeys import WebJourneySample
 
 __all__ = [
+    "Merchant",
+    "SpendingMandate",
+    "Wallet",
+    "WalletAllowance",
+    "WalletChainEvent",
+    "WalletJournalEntry",
+    "WalletNotice",
+    "WalletPurchase",
     "AccessPolicyRevision",
     "Agent",
     "AgentArtifact",
@@ -181,13 +203,17 @@ __all__ = [
     "AgentWebhook",
     "Artifact",
     "ArtifactBlobDeletion",
+    "ArtifactCommentMention",
     "ArtifactCommentReply",
     "ArtifactCommentThread",
     "ArtifactCounter",
     "ArtifactDataSnapshot",
+    "ArtifactDecision",
     "ArtifactExpiryNotice",
     "ArtifactGrant",
+    "ArtifactLink",
     "ArtifactRead",
+    "ArtifactSearchIndex",
     "ArtifactUsageEvent",
     "ArtifactUsageTelemetryState",
     "ArtifactUserGrant",

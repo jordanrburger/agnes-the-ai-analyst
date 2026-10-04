@@ -51,7 +51,7 @@ from app.logging_config import setup_logging
 
 setup_logging("app")
 
-from app.version import APP_VERSION, MIN_COMPAT_CLI_VERSION, SERVER_CAPABILITIES
+from app.version import APP_VERSION, MIN_COMPAT_CLI_VERSION, server_capabilities
 
 from fastapi import Depends, FastAPI
 from fastapi.encoders import jsonable_encoder
@@ -684,11 +684,13 @@ from app.api.metadata import router as metadata_router
 from app.api.query_hybrid import router as query_hybrid_router
 from app.api.artifacts import router as artifacts_router
 from app.api.artifact_comments import router as artifact_comments_router
+from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_gc import router as artifacts_gc_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_telemetry_admin_router
+from app.api.artifacts_store_credentials_admin import router as artifacts_store_credentials_admin_router
 from app.api.design_systems import router as design_systems_router, admin_router as design_systems_admin_router
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.llms_txt import router as llms_txt_router
@@ -726,6 +728,10 @@ from app.api.admin_graph import legacy_router as admin_graph_legacy_router
 from app.api.admin_graph import router as admin_graph_router
 from app.api.admin_jira_secrets import router as admin_jira_secrets_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
+from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
+from app.api.wallet_finance import router as wallet_finance_router
+from app.api.wallet_mandates import router as wallet_mandates_router
+from app.api.wallet_purchases import router as wallet_purchases_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_source_connections import router as source_connections_admin_router
@@ -823,7 +829,7 @@ from app.api.data_apps_git import router as data_apps_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.web.router import router as web_router
 from app.web.router import apps_web_router as data_apps_web_router
-from app.web.spa import anchor_param_routes, spa_router
+from app.web.spa import anchor_literal_routes, anchor_param_routes, spa_router
 from app.api.chat import router as chat_router
 from app.api.chat_citation import router as chat_citation_router
 from app.api.chat_session_files import router as chat_session_files_router
@@ -1260,6 +1266,13 @@ async def lifespan(app):
         log_effective_policy()
     except Exception:
         pass  # never block startup on a logging convenience
+
+    try:
+        from app.api.mcp_policy import report_refused_mcp_source_urls
+
+        report_refused_mcp_source_urls()
+    except Exception:
+        logger.exception("mcp source url policy startup report failed")
 
     # Validate auth.providers at boot so an all-unknown value (a typo in
     # instance.yaml / AGNES_AUTH_PROVIDERS) surfaces its error in the startup
@@ -2665,6 +2678,10 @@ def create_app() -> FastAPI:
         debug=False,
     )
 
+    from app.middleware.head_as_get import HeadAsGetMiddleware
+
+    app.add_middleware(HeadAsGetMiddleware)
+
     @app.middleware("http")
     async def _admin_elevation(request, call_next):
         # Admin elevation consent gate (app/auth/elevation.py): stamp the
@@ -2708,7 +2725,7 @@ def create_app() -> FastAPI:
         if request.url.path.startswith("/api/"):
             response.headers["X-Agnes-Latest-Version"] = APP_VERSION
             response.headers["X-Agnes-Min-Version"] = MIN_COMPAT_CLI_VERSION
-            response.headers["X-Agnes-Accepts"] = SERVER_CAPABILITIES
+            response.headers["X-Agnes-Accepts"] = server_capabilities()
         # Server-rendered HTML must not be heuristically cached by the browser.
         # The setup hero (/home, /setup, /install) bakes render-time values
         # into the markup — RBAC-filtered plugin grants, the live connector
@@ -3388,6 +3405,10 @@ def create_app() -> FastAPI:
     app.include_router(admin_mcp_router)
     app.include_router(admin_datasource_secrets_router)
     app.include_router(admin_slack_secrets_router)
+    app.include_router(admin_wallet_secrets_router)
+    app.include_router(wallet_mandates_router)
+    app.include_router(wallet_finance_router)
+    app.include_router(wallet_purchases_router)
     app.include_router(admin_support_secrets_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
@@ -3521,11 +3542,13 @@ def create_app() -> FastAPI:
     # PG-only repos answer the typed 501 on a DuckDB-backed instance.
     app.include_router(artifacts_router)
     app.include_router(artifact_comments_router)
+    app.include_router(artifact_decisions_router)
     app.include_router(artifact_watches_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)
     app.include_router(artifacts_admin_router)
     app.include_router(artifacts_usage_telemetry_admin_router)
+    app.include_router(artifacts_store_credentials_admin_router)
     app.include_router(admin_otlp_headers_router)
     # Inbound receiver for the external support tracker. Sits beside
     # `issues_router` because it writes the same two tables; gated by the
@@ -3651,6 +3674,7 @@ def create_app() -> FastAPI:
     # docstring in app/web/spa.py for why this reorders rather than reordering
     # the include_router calls above.
     anchor_param_routes(app)
+    anchor_literal_routes(app)
 
     # Paths served as API responses (JSON / ZIP / git smart-HTTP) — never
     # redirect a 401 here to the HTML login page; clients expect the raw 401.

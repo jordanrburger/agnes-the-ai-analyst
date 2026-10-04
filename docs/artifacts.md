@@ -28,8 +28,10 @@ authoring an artifact.
 Metadata (`artifacts`, `artifact_versions`, comments, grants,
 counters, the blob-deletion outbox, design systems) lives in
 Postgres — this is a **PG-only feature** (A3 ratchet); it refuses to start
-on a DuckDB app-state backend. Blobs live in an S3-compatible bucket. The api role holds no
-artifact state on disk, so it scales horizontally.
+on a DuckDB app-state backend. Blobs live in an object store: an
+S3-compatible bucket by default, so the api role holds no artifact state on
+disk and scales horizontally. A single-host instance can keep them on a local
+disk instead (see [Local-disk backend](#local-disk-backend-single-host-only)).
 
 Two hosts, one process: the main origin serves the REST API, the
 `/artifacts*` web pages, and the "Publish" actions on chat/Library files;
@@ -39,7 +41,32 @@ a second, host-routed router answers `/p/{share_id}` and friends on
 
 ## Enabling
 
-### 1. Terraform (infrastructure)
+Two paths lead to the same running feature. On Google Cloud the Terraform
+module provisions the store and writes the settings. Anywhere else (your own
+host, another cloud, on-prem) you choose a store and set a few keys yourself.
+Steps 2 to 4 below apply to both.
+
+### Any deployment (S3, local disk)
+
+The application needs no Google Cloud service. Set
+`artifacts.object_store.backend` to:
+
+- `local`: blobs are files under `artifacts.object_store.root` (default
+  `${DATA_DIR}/artifacts-store`). One host only, every api and worker
+  container mounts the same volume, no credentials, downloads always stream.
+  Back it up with the data disk and Postgres.
+- `s3` (the default): any S3-compatible store (SeaweedFS, AWS S3, Ceph, ...)
+  with `bucket`, `endpoint_url` and `region`, and a key pair in the vault
+  (`agnes admin artifacts store-credentials set`, see step 3).
+- `gcs`: Google Cloud only, keyless; for GCP instances.
+
+With a store that readers' browsers cannot reach, set
+`artifacts.download_mode: stream`. A complete walk-through, with a pinned
+SeaweedFS compose overlay, reader-host TLS from a corporate CA, verification
+and backups, is in the on-prem runbook:
+[Artifacts](on-prem-deployment.md#artifacts).
+
+### Terraform on GCP
 
 `infra/modules/customer-instance` provisions, gated by
 `artifacts_enabled = true`:
@@ -106,18 +133,43 @@ module "customer" {
 }
 ```
 
+**Keyless on GCP: `artifacts_store_backend = "gcs"`.** The HMAC key, its two
+Secret Manager secrets and the `*_KEY_ENV`/endpoint/region lines above belong
+to the default `s3` backend. With `artifacts_store_backend = "gcs"` the module
+creates none of them (and needs no `roles/storage.hmacKeyAdmin`): the bucket
+and the VM's `objectAdmin` grant stay, the startup script writes
+`artifacts.object_store.backend: gcs` into `instance.yaml` on every boot, and
+the app reaches the bucket as the VM's service account (see
+[GCS backend (keyless)](#gcs-backend-keyless)). The image must already ship
+the `gcs` backend. Switching an existing instance replaces each VM that
+serves Artifacts, and the same apply deletes the HMAC key and both secrets;
+the bucket and its objects are untouched, so rolling back is setting `s3`
+again.
+
 The `artifacts_hosts` output lists the resolved host per VM (`""` = off).
 The module does **not** manage DNS for any hostname (not even the primary
 `domain`); DNS is operator-managed the same way the main domain already is.
 
-The startup script is `ignore_changes` on an existing VM, so turning this on
-for a running instance takes a `terraform apply -replace=
-'module.<name>.google_compute_instance.vm["<vm>"]'` (the data disk survives),
-or the same `.env` lines added by hand. Turning it off and on again is the
-same: the new bucket gets a new random suffix, and a VM that is not replaced
-keeps the old bucket's name in its `.env`.
+The startup script is `ignore_changes` on an existing VM. A VM is replaced on
+its own (the data disk survives) when it starts or stops serving Artifacts or
+when `artifacts_store_backend` changes, so its new startup script runs in the
+same apply that creates or deletes the HMAC key. The one exception is the
+first apply of a module version that introduces this trigger: it records the
+current state without replacing anything, so turning Artifacts on or
+switching the backend in that same apply still takes a `terraform apply
+-replace='module.<name>.google_compute_instance.vm["<vm>"]'`.
 
-### 2. DNS and TLS
+To turn it off, set `artifacts_enabled = false` and `artifacts_keep_bucket =
+true` in the same change. The HMAC key, the two secrets and the bucket grant
+are removed; the bucket, and every artifact in it, stays, and enabling again
+reuses it. Without `artifacts_keep_bucket` the bucket leaves the plan (a
+non-empty bucket fails the destroy; an empty one is deleted) and a later
+enable creates a new one with a new random suffix. A running VM keeps its
+`AGNES_ARTIFACTS_*` lines in `.env` (the startup script is `ignore_changes`),
+so also remove them by hand and restart the stack, or replace the VM with
+`terraform apply -replace`.
+
+### 2. DNS and TLS (all deployments)
 
 Point the reader host (e.g. `hub.agnes.example.com`) at the instance —
 either its own A/CNAME record, or a subdomain already covered by an existing
@@ -128,43 +180,169 @@ cookies both depend on there being no shared origin with the main app.
 
 The bundled `Caddyfile` serves it from its own site block, enabled by
 `AGNES_ARTIFACTS_HOST` in `.env` (the caddy service reads it; unset or empty,
-the block sits on an inert loopback address). That block gets its own
-ordinary Let's Encrypt certificate on first start — DNS must already resolve
-to the VM and `:80` must be reachable for the HTTP-01 challenge — proxies to
-the same app container, and deliberately sets none of the main site's
-framing or content headers: the app owns the reader host's header posture
-(`app/artifacts/headers.py`). **Setting only `artifacts.host` in
+the block sits on an inert loopback address). That block gets its
+own ordinary Let's Encrypt certificate on first start (DNS must already
+resolve to the VM and `:80` must be reachable for the HTTP-01 challenge).
+On a corporate-PKI deployment (`CADDY_TLS` unset, certificate on disk under
+`/data/state/certs/`) Caddy does not request a certificate for a name a
+loaded certificate already covers, so the reader host is served from the same
+certificate once its subject alternative names include it.
+`scripts/ops/agnes-tls-rotate.sh` adds `AGNES_ARTIFACTS_HOST` (and
+`DOMAIN_ALIAS`, when set) to the CSR it generates; an externally supplied
+certificate must include the reader host too. For a certificate issued before
+the host was set, the next rotator run regenerates `/data/state/certs/cert.csr`
+from the existing key with the new names (the key is never replaced); submit it
+to your CA, publish the signed fullchain at `TLS_FULLCHAIN_URL`, and the
+following rotator run installs it. The
+block proxies to the same app container and deliberately sets none of the
+main site's framing or content headers: the app owns the reader host's header
+posture (`app/artifacts/headers.py`). **Setting only `artifacts.host` in
 `instance.yaml` is not enough on the bundled proxy** — Caddy does not read
 `instance.yaml`, so put the host in `.env` as `AGNES_ARTIFACTS_HOST` (it
 overrides the yaml value for the app too, so the two cannot disagree).
-A corporate-PKI deployment (certs on disk, no public ACME) or your own
-terminating proxy must cover the reader host with its own certificate
-instead. The multi-tier proxy (`deploy/caddy/Caddyfile.mtier`) has no
-reader-host block yet.
+The multi-tier proxy (`deploy/caddy/Caddyfile.mtier`) serves the reader host
+from its own block on the same plain-HTTP `:8080` listener, matched by host
+name and proxied to the api replicas; TLS for it is terminated by whatever
+sits in front of that listener, which must cover the reader host. Your own
+terminating proxy must likewise cover the reader host with its own
+certificate.
 
-### 3. Bucket (any S3-compatible endpoint)
+### 3. Bucket (S3-compatible endpoint)
 
-GCS works through its S3-interop endpoint:
+Where the blobs go is four `instance.yaml` keys. GCS works through its
+S3-interop endpoint:
 
 ```yaml
 artifacts:
   object_store:
-    bucket: my-agnes-artifacts        # Terraform-managed VMs get all of this via .env instead
+    bucket: my-agnes-artifacts
     prefix: agnes/artifacts
     endpoint_url: https://storage.googleapis.com
     region: auto
-    access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
-    secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
 ```
 
-AWS S3 needs no `endpoint_url`. The `*_env` indirection means the yaml
-never holds a credential — only the NAME of the environment variable the
-process reads it from at runtime (the one Terraform's `runtime_secret_env`
-populated). Local development and CI use [SeaweedFS](https://github.com/seaweedfs/seaweedfs)
+AWS S3 needs no `endpoint_url`; an on-prem S3-compatible store needs its own
+URL there. All four are read on every call, and the store client rebuilds on
+the next request after a change. That holds for an edit made through
+`/admin/server-config` (the writable overlay): the config cache is invalidated
+only by the overlay, so a change you make by hand to a static `instance.yaml`
+needs `docker compose up -d --force-recreate app` to be read.
+`endpoint_url` and `region` are also editable in `/admin/server-config` (the
+Artifacts section's object store). `bucket` and `prefix` are not: every
+stored artifact is addressed under them, so moving either is a migration
+(copy the objects first, then change `instance.yaml`), never a setting.
+
+**Credentials.** The access key and secret key are a pair of vault rows
+(`artifacts/object_store_access_key`, `artifacts/object_store_secret_key`),
+never `instance.yaml` keys. Set or rotate them on a running instance:
+
+```bash
+agnes admin artifacts store-credentials set      # prompts with hidden input, or reads two lines from stdin
+agnes admin artifacts store-credentials status   # source: vault | legacy_env | default_chain | invalid
+agnes admin artifacts store-credentials clear
+```
+
+The same pair is managed in the **Object store credentials** card of
+`/admin/server-config` (Services group): it shows the active source and the
+latest store probe, and its fields are write-only.
+
+(`PUT`/`DELETE`/`GET /api/admin/artifacts/store-credentials`, admin only;
+a value is never returned or audited.) The next store call uses the new pair,
+with no restart. Which pair the store uses:
+
+1. **`vault`**: both vault rows are set.
+2. **`legacy_env`**: the vault holds neither row, and `object_store.access_key_env`
+   / `secret_key_env` name environment variables that both hold a key (the
+   ones Terraform's `runtime_secret_env` fills on a managed VM). Existing
+   deployments keep working unchanged; the vault pair wins once it is set.
+3. **`default_chain`**: no key pair; the S3 client's own credential chain.
+
+Only one of the two vault rows set, or a vault that cannot be read, is
+**`invalid`**: the store refuses to start a client rather than pair a vault
+key with an environment one. Set both rows or clear both.
+
+The `AGNES_ARTIFACTS_OBJECT_STORE_*` environment variables that a
+Terraform-managed VM's `.env` carries are the legacy path too. Exactly these
+override the matching `instance.yaml` key: `_BUCKET`, `_PREFIX`,
+`_ENDPOINT_URL`, `_REGION`, and the credential indirection `_ACCESS_KEY_ENV` /
+`_SECRET_KEY_ENV`. `_BACKEND` and `_ROOT` are **not** read: both are
+`instance.yaml`-only, and a warning is logged when either variable is set
+(without it, `..._BACKEND=local` is silently ignored and boot fails with
+"bucket must be set"). Credentials never block
+boot; a wrong pair surfaces when the store is first used. Local development
+and CI use [SeaweedFS](https://github.com/seaweedfs/seaweedfs)
 in a compose profile (`tests/e2e/artifacts/`) — MinIO is excluded for
 licence reasons.
 
-### 4. Enable the switch
+### Local-disk backend (single host only)
+
+`artifacts.object_store.backend` picks where blobs go: `s3` (the default,
+everything above) or `local`. With `local`, Agnes writes each object as a
+file under `artifacts.object_store.root`, in the same key layout as the
+bucket (`<root>/<prefix>/artifacts/<id>/v<n>/index.html`). No bucket, no
+credentials and no `boto3` are needed:
+
+```yaml
+artifacts:
+  object_store:
+    backend: local                  # s3 (default) | local | gcs
+    root: /data/artifacts-store     # default: ${DATA_DIR}/artifacts-store
+    prefix: agnes/artifacts
+```
+
+- **Single host only.** Every api and worker container must mount the same
+  durable volume at `root`. A deployment that spans several hosts uses `s3`.
+- **Downloads always stream.** A local disk cannot presign a URL, so
+  `?download=1` is served by Agnes whatever `download_mode` says
+  ([ADR 0007](adr/0007-artifacts-raw-download-mode.md)).
+- **Back it up with Postgres.** The files and the metadata rows belong
+  together; stop the job runners or keep clear of the daily 05:45
+  `artifacts-gc` tick, dump the database, then copy the volume (sequence and
+  reasoning: [on-prem runbook](on-prem-deployment.md#backups-and-restore)).
+- **Writes are atomic.** Each object is written to a hidden `.part` file in
+  its own directory, flushed to disk and renamed into place; a hidden `.md5`
+  file beside it records the checksum. Keys never leave `root`: `..`,
+  absolute paths, hidden segments and symlinks that point outside are
+  refused.
+- Garbage collection ages objects by file modification time.
+- Empty directories are not pruned after deletes. They are harmless.
+
+`backend` and `root` are read on every call but are not editable in
+`/admin/server-config`: changing either moves every stored artifact, so it
+is a migration (copy the objects, then change `instance.yaml`). An unknown
+`backend` refuses to boot. See
+[ADR 0006](adr/0006-artifacts-object-store-backends.md).
+
+### GCS backend (keyless)
+
+On a Google Cloud instance the bucket can be reached without any key pair:
+
+```yaml
+artifacts:
+  object_store:
+    backend: gcs
+    bucket: my-agnes-artifacts
+    prefix: agnes/artifacts
+```
+
+The backend uses the official Google client with Application Default
+Credentials, so the VM's own service account is the identity: no HMAC key, no
+vault rows (`endpoint_url`, `region` and the store credentials are ignored).
+That account needs `roles/storage.objectAdmin` on the bucket, which the
+Terraform module already grants. It cannot sign URLs, so every download
+streams through Agnes (`download_mode: redirect` is treated as `stream`).
+The store probe shows the identity it actually used (`adc:<service account>`),
+because ADC consults environment and file credentials before the attached
+service account. The startup guard needs `google-cloud-storage` instead of
+`boto3` for this backend. Outside Google Cloud keep the default `s3` backend.
+
+Migrating an instance, in order: ship the release with the backend; switch one
+canary instance and check reads, uploads, listing, deletion and downloads on
+both the api and worker roles; switch the rest; only then disable and finally
+delete the HMAC key and its secrets after the rollback window. Switching
+`backend` changes nothing in the bucket, so rolling back is the same edit.
+
+### 4. Enable the switch (all deployments)
 
 ```yaml
 artifacts:
@@ -176,11 +354,51 @@ artifacts:
 
 ### Startup guard
 
-`enabled: true` with an empty `host`, no `object_store.bucket`, `boto3` not
-installed, or a DuckDB app-state backend refuses to boot with
-`artifacts_misconfigured`, naming the missing piece — there is no
-same-origin or local-disk fallback by design. See `app/startup_guards.py::
+`enabled: true` with an empty `host`, an unknown `object_store.backend`, a
+DuckDB app-state backend, or a backend that is not ready refuses to boot with
+`artifacts_misconfigured`, naming the missing piece. For `s3` that is no
+`object_store.bucket` or `boto3` not installed; for `gcs` no bucket or
+`google-cloud-storage` not installed; for `local` it is a `root`
+that exists but is not a directory. There is no silent fallback: an unset
+bucket on `s3` never turns into local storage. See `app/startup_guards.py::
 validate_artifacts`.
+
+### Store probe
+
+The guard checks that a bucket is configured, not that it works. A store
+probe does: a one-key list under the bucket prefix with a 5 s timeout and no
+retry, never raising and never putting a credential in its output. It
+reports `ok`, `backend`, `endpoint`, `bucket`, `credential_source`
+(`vault`, `legacy_env`, `default_chain`, `invalid` for an S3 store; `none` for
+`local`; `adc` or `adc:<account>` for `gcs`; `not_configured` when no store is
+set up),
+`error` and `latency_ms`. The result is cached for 45 s and the config is
+read on every probe, so a changed setting shows up on the next one.
+
+It appears in two places, only while Artifacts is enabled:
+
+- `GET /api/health/detailed` → `services.artifacts_store`. A failing probe is
+  `status: "warning"` (overall `degraded`), never an error and never a boot
+  failure: a broken store stays inside Artifacts, where a publish answers
+  `503 storage_failed`.
+- `GET /api/admin/artifacts/usage` (`agnes admin artifacts usage --json`) →
+  `store`, next to `bucket`. The plain table output omits it.
+
+The health detail (backend, endpoint, bucket, credential source; never a
+secret value) is visible to admins only. The probe above only lists, so a
+read-only key passes it and publishing then fails. For a write check use
+`POST /api/admin/artifacts/store-probe` (admin only), or
+`agnes admin artifacts store-probe`.
+
+When the store fails on a reader route (unreachable endpoint, bad or
+incomplete credentials, an unusable local `root`), the reader host answers
+`503 {"error": "storage_unavailable"}` (an error page in a browser)
+without provider text; a missing object stays a 404.
+
+An `https://` endpoint signed by a corporate CA needs that CA bundle for the
+AWS SDK, which ignores `SSL_CERT_FILE`: set the standard AWS SDK variable
+`AWS_CA_BUNDLE` on the app and worker containers. A plain `http://` endpoint on
+the compose network needs nothing.
 
 Full `instance.yaml` reference (every field, every default):
 `config/instance.yaml.example` → the `artifacts:` block.
@@ -249,6 +467,7 @@ the author folds into a new version), and these controls:
 | Who can open the link | *Public link* (`visibility=public`) · *Everyone signed in* (`instance` + `instance_audience=everyone`) · *Only the people and groups above* (`instance` + `instance_audience=shared`) |
 | Anyone who can open it may comment | on (`comments_open=true`, default) · off — only Commenters and Editors may |
 | Comments are visible to everyone who can open it | on (`comments_visible=true`, default) · off — each person sees only their own; Editors see all |
+| Readers may send answers from the document (`form_responses`) | off (default) · on — the document's own form can hand an answer to the reader's confirmation window; see *Form responses* |
 
 The owner (or an Admin) edits all of it; an Editor edits the toggles; anyone
 else sees the same section read-only. What a reader sees on the document
@@ -865,6 +1084,82 @@ which cascades away with the artifact or the account.
   `agnes artifact tags`, `agnes artifact list --tag x`.
 - MCP: `artifact_tag`, and `artifact_list(tag=…)`.
 
+### Searching document text
+
+`q` also searches the **text of the head version** — what a reader sees, taken
+from the stored HTML, at most 200 000 characters — through Postgres full-text
+search (`simple` configuration: no stemming, so it works for any language).
+Results are ranked (title > summary and keywords > body; a title substring
+match still counts), and with `q` the default `sort` is `relevance` (`sort=
+relevance` without a `q` falls back to `updated`). Each row carries
+`search_snippet`: a short excerpt of the body around the match, HTML-escaped,
+the matched words wrapped in `<mark>` — `null` when the hit was in the title or
+summary. The artifact's recorded decisions (title, statement, rationale,
+superseded ones too) are indexed ahead of the body text (so a decision match is
+centred in its own words, not buried under the document), so a topic found only in a
+decision is searchable and its snippet may quote the decision; recording,
+editing or deleting a decision re-indexes the artifact. The same access filter
+as the list applies, so a body is never searchable by someone who cannot read the artifact.
+
+The index lives in `artifact_search_index` (one row per artifact, built from
+the head version) and is filled by the `artifacts-index` worker job, never by
+a migration: it is enqueued, idempotently per artifact, after a publish, a head
+change, a summary edit or a rename. The job with no `artifact_id` is a sweep
+that indexes every artifact whose row is missing or built from an older head —
+this is the backfill of an instance that already holds artifacts. The daily
+`artifacts-gc` trigger enqueues it, and so does the first search that finds
+stale rows, so a fresh upgrade becomes fully searchable within minutes
+without an operator step. Until a row exists, that artifact is still found by
+title, owner, tags, summary and keywords.
+
+### Links between artifacts
+
+`artifact_links` records edges between artifacts, of two kinds:
+
+- `reference` — found automatically. When the head version changes, the
+  `artifacts-index` job scans its stored HTML and Markdown source for this
+  instance's artifact links (`/artifacts/<id>` pages and reader links
+  `/p/<share_id>`, parsed by `src/artifacts/refs.py`) and resolves each to a
+  stable artifact id by a database lookup. Nothing is ever fetched, and the
+  host of a URL is not trusted: only ids and share ids that exist count. A
+  reference records the `source_version` it was found in, only the head is
+  scanned, and at most 50 are kept per artifact.
+- `related` — added by hand by an Editor (or owner, or Admin) of the source
+  through `POST /api/artifacts/{id}/related` (`{target}` is an id, share id or
+  link); the caller must also be able to read the target. A related link is
+  symmetric: it shows on both artifacts, and either artifact's Editor removes
+  it with `DELETE /api/artifacts/{id}/related/{target_id}`. `created_by` is
+  recorded.
+
+`GET /api/artifacts/{id}/links` returns `{related, references,
+referenced_by}` (`references` are outgoing, `referenced_by` incoming), each
+item `{id, title, status, kind, source_version, created_at}`. **Every
+returned artifact is one the caller may read**: an unreadable, or trashed,
+artifact is left out entirely — no title, no count. Purging an artifact drops
+its index row and every link through `ON DELETE CASCADE`.
+
+`GET /api/artifacts/{id}/context` returns the one-hop graph over the same
+authorized relations: `{nodes: [{id, type: "artifact", title, status,
+is_center}], edges: [{source, target, kind}]}`. `type` is the extension point
+for other node kinds. The detail page shows the three lists in the List view of its **Knowledge map**
+card, with a picker to add a related artifact for managers. MCP:
+`artifact_links`, `artifact_link_add`, `artifact_link_remove`; CLI: `agnes
+artifact connections <id>` (the older `agnes artifact links` prints the
+artifact's own URLs) and `agnes artifact link add|remove <id> <target>`.
+There is no feature switch: both are on wherever artifacts are.
+
+The Map view of the **Knowledge map** card (the default; the Map | List choice is
+kept in `localStorage` by `artifact_connections.js`) renders
+`/context` as an interactive Cytoscape.js graph. `artifact_context.js` loads
+the vendored `vendor/cytoscape.min.js` (main-host static path, no CDN) only
+once the card scrolls into view, reads colours from `--ds-*` tokens with
+`getComputedStyle`, and uses the core `cose` layout plus a concentric
+"Rings" toggle. Node shape and colour come from the `NODE_TYPES` table and
+edge style from `EDGE_KINDS` at the top of the script, so a new node `type`
+is one more entry.
+
+The center artifact's 25 newest decisions join the graph as `type: "decision"` nodes `{id, title, outcome, superseded}` with `decision` edges (artifact to decision) and `supersedes` edges (newer to older). On an instance still on the DuckDB app-state backend the decisions are simply absent.
+
 ### Summaries and keywords
 
 Every **version** carries an optional `summary` (one or two sentences, at
@@ -939,8 +1234,9 @@ config". Saving writes `artifacts.summaries.llm_enabled` to the
 server-config overlay, takes effect without a restart, and is audited as
 `instance_config.update` with the diff (also `GET`/`PUT
 /api/admin/artifacts/summaries`). Only this one key is editable there: the
-rest of the `artifacts` block holds the reader host and bucket credentials
-and stays in `instance.yaml`. When the env var pins the switch, the panel is
+rest of the `artifacts` block holds the reader host and the object store,
+whose endpoint and region the object-store fields manage and whose key pair
+the store-credentials endpoint manages. When the env var pins the switch, the panel is
 read-only and names it.
 
 **Pointing it at a local model.** Summaries use the same `ai:` block as
@@ -1235,6 +1531,14 @@ everyone else comments. Two kinds of comment, one object:
   200 KB (UTF-8 bytes), with an optional one-line title — what an assistant
   sends, e.g. its complete suggested text or a long structured reply.
 
+On the reader host, `GET /p/<share_id>/comments` marks each thread and each
+reply with `author_name`, `mine` and `author_key`: a 16-hex pseudonym,
+HMAC-SHA256 of the artifact id and the author's user id under the instance's
+signing key (`src/artifacts/secrets.py::comment_author_key`), stable across
+versions and different on every artifact, `null` for a row with no author. It
+exists so the review page can group one person's comments for its People
+filter without handing a link holder raw user ids.
+
 The created thread (and a created reply) also carries `artifact_title` and
 `url` — the HEAD's review page opened on that thread,
 `https://<reader host>/p/<share_id>/review#rv-thread-<id>`, a fragment the
@@ -1407,6 +1711,98 @@ Commenters and Editors; visible to everyone in every case). The built-in
 loop, and the reader host's `/context` (`comments` and `roles` sections) and
 `/llms.txt` describe it to any assistant holding only the link.
 
+### Form responses
+
+A **form response** is an answer a reader sends from a form the author built
+into the document (a feedback form, a vote, a questionnaire). It is stored as
+a comment with `origin=form` (`origin` is `comment` for everything else), so
+it has the author, the version, the withdraw and the visibility rules of any
+document comment, and nothing else about comments changes. It is off by
+default: the Editor turns it on with `form_responses` (the artifact's
+sharing section, `agnes artifact settings <id> --form-responses` /
+`--no-form-responses`, MCP `artifact_settings(form_responses=...)`).
+Turning it on does not touch `comments_open` or `comments_visible`; a
+survey whose answers must stay private pairs it with `comments_visible=false`,
+so each person sees only their own and Editors see all.
+
+**The helper.** When the switch is on, the document's script gets two calls on
+`window.Agnes`: `Agnes.formResponses()` (true when it is on) and
+`Agnes.respond({title, body})`. `respond` must be called from a click
+handler after `DOMContentLoaded`: it opens the confirmation window with
+`window.open`, which a browser allows only for a user gesture. It resolves
+`{opened: true}` and rejects with `error.code` `popup_blocked`, `too_large`
+(the encoded answer would not fit in a URL), `not_enabled` or `invalid_body`
+(missing or blank `body`). The document learns nothing else: it never
+sees whether the reader pressed Save.
+
+With the switch on, `window.Agnes` exists even in a document without live
+data, so a document must never test `window.Agnes` to detect live data: it
+calls `Agnes.data()` and treats a `no_data` rejection as "no live data" (or
+relies on its own knowledge), and it uses `Agnes.formResponses()` to know
+whether the form can send.
+
+**The confirmation window.** The answer travels in the URL *fragment* of
+`GET /p/{share_id}/respond`, which a browser never sends to a server, and
+`respond.js` (a static file, not author code) renders it as plain text in a
+page the author does not control, showing the reader who they are signed in
+as and the exact text. Nothing is stored until the reader presses Save, which
+`POST`s to `/p/{share_id}/responses` from that same page with the reader's own
+session and CSRF token. An anonymous reader of an instance-shared artifact is
+sent to sign in first; the fragment does not survive the redirect, so they press
+Save again from the document afterwards. Answers: `201` with the comment
+thread; `401 sign_in_required`; `403 view_as_read_only` (an Editor previewing
+as another reader); `403 form_responses_disabled`; `422 form_response_empty`;
+`413 form_response_too_large` (limit `artifacts.limits.form_response_max_bytes`,
+default 32768 bytes). The usual comment gates apply (commenting rights, the
+hourly comment counter, no writes on a `final` or trashed artifact).
+
+**Reading answers.** `GET /api/artifacts/{id}/comments?origin=form`
+(`agnes artifact comments <id> --origin form`, MCP
+`artifact_comments(origin="form")`). Each person may answer more than once;
+that person's *latest non-withdrawn* `form` comment is their current answer
+and earlier ones are history. The form does not prefill a previous answer.
+
+### Mentions and comment links
+
+A **mention** names a person in a comment or reply so they hear about it.
+`mentions` (user ids or emails; the browser sends ids) is accepted by
+`POST /api/artifacts/{id}/comments`, `POST .../comments/{thread_id}/replies`,
+the reader host's equivalents, the MCP tools `artifact_comment` and
+`artifact_comment_reply`, and `agnes artifact comment --mention <email>`. The
+body keeps a readable `@Name`; the structured list is what counts, and is
+returned as `mentions: [{user_id, name}]` on threads and replies.
+
+**One rule decides who can be mentioned**
+(`src/artifacts/mentions.py::user_can_read_thread`): an active person who could
+open that thread themselves — the artifact visible to them and, unless
+`comments_visible` is on, an Editor or the thread's author. A new thread is
+judged as if written by its author. The same function filters the `@`
+autocomplete, validates the write (`422 mention_not_allowed` naming the person,
+nothing written) and re-checks at delivery. The autocomplete alone applies
+`own_access_only`: an instance Admin is suggested only with access of their own
+(owner, person share, group share; Editor level on a private thread), because
+Admin is god-mode and would otherwise head every list. Typing an Admin in by
+hand is still accepted. The sender is never notified of
+their own mention, and there is no "share first" flow. The autocomplete is
+`GET /api/artifacts/{id}/comments/mentionable?q=&thread=` (reader host:
+`GET /p/{share_id}/comments/mentionable`), web UI only.
+
+**Delivery.** The mention rows (`artifact_comment_mentions`, migration `0181`)
+are written in the same transaction as the comment, then one
+`artifact-mention-deliver` job per mention is enqueued under the idempotency
+key `artifact-mention:<id>`. The job drops the mention (settled with
+`last_error = no_access`) if the recipient can no longer read the thread or
+the comment is gone; otherwise it sends an email (sender, artifact title, a
+160-character excerpt, the deep link — SMTP unconfigured is skipped, not a
+failure) and a live `publish_notification` hint, then stamps `delivered_at`. A
+failed email raises and the job retries (5 attempts, 60 s apart); a settled
+row is never sent again. No Slack or Telegram.
+
+**Deep links.** `url` on a thread is `<reader>/p/<share>/review#rv-thread-<id>`;
+on a reply it is `#rv-reply-<id>`, which expands the thread and highlights the
+reply. Both open the head's review page. Every thread and reply has **Copy
+link**; the created thread and reply carry `url`. A link grants no access.
+
 ## Versions and review
 
 - `POST /api/artifacts` creates the artifact and version 1.
@@ -1576,6 +1972,51 @@ title leaves; watchers are not notified. With workspace usage telemetry on,
 each delivered reminder is also an `agnes.artifact.lifecycle` event
 (`expiry.expiring`/`expiry.expired`).
 
+## Decisions
+
+A decision is the paper trail of what was decided about an artifact. Teams
+used to keep it in the version note ("Product decisions D1-D3: ..."), which
+cannot be edited, cited or superseded; a decision is its own record:
+
+- `title`, `statement` and `rationale` (Markdown), an `outcome` of
+  `accepted`, `rejected` or `deferred`, `decided_by_user_id` and/or
+  `decided_by_name` (text such as "CEO" when the decider was a meeting or has
+  no account), `decided_at`, an optional `version_number`, the
+  `source_thread_ids` of the comments it came from and an optional
+  `supersedes_id`. Ids are `adc_<16 hex>`; storage is `artifact_decisions`
+  (migration `0180`, Postgres-only, `ON DELETE CASCADE` from the artifact).
+- Every reader of the artifact lists and reads decisions; only an Editor
+  (`manage` level: owner, Editor, admin) creates, edits, supersedes or deletes
+  one. Decisions are metadata, not content: they can be written while the
+  artifact is `final` and never change the frozen document. Only the bin
+  refuses them.
+- "Superseded" is derived, never an outcome: a decision that names an
+  accepted, not yet superseded one in `supersedes_id` replaces it, and the
+  older row then reads `superseded: true`. A cycle is refused; deleting the
+  newer decision makes the older one current again.
+- A source thread is shown only to a viewer who may see that thread
+  (`comments_visible` off hides other people's threads). The decision text
+  stays visible; an unseen or deleted source is `{available: false}` and
+  reveals nothing about the thread.
+- `POST /api/artifacts/{id}/versions/{n}/decision-suggestions` drafts
+  candidates for version `n` from the diff to the previous live version
+  (`src/artifacts/diff.py`), the version note and the threads addressed in `n`
+  or dismissed on it. It returns drafts only; nothing is stored until an
+  Editor saves one through the ordinary create call. The provider, timeout,
+  rate limit and typed errors are those of the summary suggestion
+  (`src/artifacts/summaries.py`); the model output is clamped and any cited
+  thread id the model was not shown is dropped.
+- Surfaces: REST `/api/artifacts/{id}/decisions*`, CLI
+  `agnes artifact decision list|add|update|delete|suggest`, MCP
+  `artifact_decisions`, `artifact_decision_add`, `artifact_decision_update`,
+  `artifact_decision_delete`, `artifact_decision_suggest`, and the
+  **Decisions** card on the artifact detail page, next to Versions. Audit
+  actions `artifact.decision.create|update|delete|suggest` carry ids,
+  outcome and version, never the text.
+- Not wired: a decision does not fire the watch or webhook fan-out. The
+  change vocabulary (`read`, `version`, `comment`, `expiry`) is a public
+  contract for receivers, and a new kind is a separate decision.
+
 ## The reader menu
 
 Every document served on the reader host (`/p/{s}`, `/v/{n}`) carries a small
@@ -1703,7 +2144,7 @@ open straight into it. This happens only at creation — a later version never
 changes a setting somebody may have chosen since. The **For readers** panel
 says which case applies ("Slides by the author" with the slide count, or
 "Not built as slides" when presentation mode will cut the document itself),
-using the same rule server-side (`src/artifacts/slides.py`). **Other links**
+using the same rule server-side (`src/artifacts/slides.py`). **Links to share**
 carries the `#present` link, which enters presentation mode whatever the
 setting is.
 
@@ -1720,7 +2161,8 @@ component's HTML/CSS is validated to carry **no executable content** —
 components render inside author documents on the sandboxed reader host.
 Fonts are restricted to the configured allowlist
 (`artifacts.design_systems.font_hosts`, default
-`fonts.googleapis.com`), except for one built-in exception: a
+`fonts.googleapis.com`; set it to `[]` on an install with no Google
+egress), except for one built-in exception: a
 `fonts[].href` of `/_static/fonts/fonts.css` — Agnes's own bundled,
 self-hosted stylesheet (see [Fonts](#fonts) below) — always validates,
 since it is Agnes's own byte on the reader host and not a third-party font
@@ -1791,7 +2233,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 |---|---|
 | Publish and read | `artifact_create`, `artifact_update` (Editors), `artifact_get`, `artifact_list` (`view`, `q`, `status`, `tag`, `keyword`, `sort`, `has_live_data`), `artifact_set_summary` |
 | Versions | `artifact_versions` (`number=` for one), `artifact_diff`, `artifact_version_delete`, `artifact_pin_head` |
-| Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, reader menu, readership, `chat_enabled`, `chat_agent`), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
+| Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, `form_responses`, reader menu, readership, `chat_enabled`, `chat_agent`), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
 | Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`) |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
 | Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads` |
@@ -1799,6 +2241,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Webhooks | `artifact_webhook_list`, `artifact_webhook_add`, `artifact_webhook_test`, `artifact_webhook_remove` |
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
+| Knowledge map | `artifact_links`, `artifact_link_add`, `artifact_link_remove` |
 | Admin | `admin_artifacts_usage`, `admin_artifacts_transfer`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;
@@ -1964,9 +2407,8 @@ from both (a `--json` body from stdout). Without a configured reader host
 `/chat` the chip shows the title (text, never markup) linked to the reader
 host, and a bare artifact id the model wrote in inline code is turned into
 the same titled link when — and only when — it is one of that turn's
-artifact sources. The companion page (`/artifacts/{ref}/ask`) draws the same
-provenance as a "Sources:" line under the answer and no longer shows the raw
-fence.
+artifact sources. (The retired Ask Agnes companion page drew the same
+provenance as a "Sources:" line under the answer.)
 
 **Artifacts in this conversation.** The "Discussing: <title> (vN)" header
 names only the artifact a conversation was started from; a session that
@@ -2285,27 +2727,28 @@ one-question-per-line field in the detail page's **Ask Agnes** panel. Every
 reader's artifact row carries the list (`chat_suggested_questions`, possibly
 empty) — empty for everyone while the instance switch is off, when no
 surface renders chat and none offers questions either (the stored list is
-kept): the companion page and a "Discuss in Agnes" conversation
-(`/chat?artifact=…`, through the session's `subject.suggested_questions`)
+kept): the artifact's conversation in the chat — opened by Ask Agnes or
+"Discuss in Agnes" (`/chat?artifact=…`, through the session's
+`subject.suggested_questions`) —
 offer them as one-click chips above the composer while the conversation is
 empty — a click puts the question in the box, focused, for the reader to edit
 and send as their own message (never sent on the click, and no special
 treatment by the agent) — and hide them once the conversation has a message
-or the conversation is reset. With none defined the Ask page shows no chips
-and `/chat` keeps pre-filling its fixed starter question. The text is
+or the conversation is reset. With none defined `/chat` keeps pre-filling its fixed starter question. The text is
 author-controlled and rendered as text only (`textContent`), never as HTML.
 The list does not depend on the artifact's `chat_enabled` opt-in (a Discuss
 conversation offers the questions without it) but it does follow the
 instance switch: while `artifacts.chat.enabled` is off every reader — over
-the API, on the detail and Ask pages, and in a Discuss conversation's
+the API, on the detail page, and in an artifact conversation's
 subject — gets an empty list, the stored list is kept, setting a non-empty
 list answers `409 artifact_chat_disabled`, and clearing (`[]` / `null`) is
 allowed.
 
-Two entry points open the companion page, `<main origin>/artifacts/<share
+Two entry points open **Ask Agnes**, `<main origin>/artifacts/<share
 id>/ask` (`app.artifacts.pages.ask_page_path` — one builder, so the reader
 menu and the detail page never disagree on its shape; the share id, like
-"Open in Agnes chat", so a rotated link cuts the companion off with the link):
+"Open in Agnes chat", so a rotated link cuts the conversation off with the
+link):
 
 - the reader menu's **"Ask Agnes"** item — the menu's one chat row, which
   replaces "Open in Agnes chat" when it applies — offered under the same guard
@@ -2314,6 +2757,10 @@ menu and the detail page never disagree on its shape; the share id, like
   same sandbox reason;
 - the artifact detail page's **Ask** button (header and sticky bar), under
   the same conditions for the viewing user.
+
+That route no longer renders a chat (#2983, PR 3): it redirects an askable
+artifact into the ONE artifact conversation in the full chat — see *Ask
+Agnes entry and the retired companion page* below.
 
 Ask-mode embed codes (`POST .../embed-codes` with `purpose: "ask"`) are
 minted only while the instance switch is on — `409 artifact_chat_disabled`
@@ -2325,7 +2772,7 @@ governing the Ask Agnes entry point, the pinned agent and the suggested
 questions — the conversation's own binding checks it. Everything else about
 the code is unchanged: single use, 120 s, one version, bound to the minting
 credential, and the reader host re-checks the caller's access and the
-instance switch when it is spent. Who may mint one is the rule the companion page and the binding use
+instance switch when it is spent. Who may mint one is the rule the docked pane and the binding use
 (`resolve_agent_artifact` + `agent_read_level`): a grant, or — by the
 CURRENT share id only — a signed-in reader of a public link with no grant
 of their own; the page therefore mints by the ref it was opened with, and a
@@ -2333,8 +2780,13 @@ rotated link cuts the mint off with the page. A plain `embed` code (the
 compare modal) keeps the narrower internal-id rule it always had.
 
 The companion profile itself, `artifact-companion` (`app/chat/profiles.py`,
-`app/chat/artifact_companion.py`), runs behind the same two gates: a session
-under it is created with `POST /api/chat/sessions` and
+`app/chat/artifact_companion.py`), runs behind the same two gates. **No new
+companion session is created any more** (#2983, PR 3): `POST
+/api/chat/sessions` with `profile: "artifact-companion"` answers `410
+{"kind": "profile_retired"}` before anything about the artifact is read. The
+rest of this section describes the LEGACY rows that already exist, which keep
+working under their own gates until a later data migration archives them. A
+session under it was created with `POST /api/chat/sessions` and
 `profile_context: {artifact_id, version: <int> | "latest"}`, on the web
 surface only, never with an `agent_slug`, and only while the switch is on and
 the artifact's `chat_enabled` is set (`404 artifact_not_found` for a reader
@@ -2406,7 +2858,9 @@ closes with `4409 companion_access_revoked`, which the client does not retry).
 Forwarded continuations (an approval or answer relayed from another gateway)
 are gated by the owning gateway's consumer, and the agent-session API
 (`/api/v1/sessions/{id}/…`) answers `404` for a companion — it is a web-only
-conversation. Companion sessions are hidden from the `/chat` rail, excluded from
+conversation. Legacy companion sessions are listed in the `/chat` rail like
+any other conversation (the page that used to find them again is gone), and
+stay excluded from
 the conversation-analysis corpus, and cannot be invited into a co-session
 (`409 companion_session`).
 
@@ -2416,41 +2870,36 @@ through approval cards); narrowing the reader by a `selected`-scoped pin's
 scope (reader ∩ agent scope); resuming a companion from the artifact page
 (`RESUMABLE_PROFILES` does not include it yet).
 
-**The companion page** (`GET /artifacts/<ref>/ask`, `app/web/router.py::
-artifact_ask_page`, template `artifact_ask.html`, script
-`js/artifact_ask.js`) is what both entry points open: the artifact framed on
-the left, the companion chat docked on the right, stacked on narrow screens.
+**Ask Agnes entry and the retired companion page.** `GET /artifacts/<ref>/ask`
+(`app/web/router.py::artifact_ask_page`) used to render a separate companion
+page — the artifact framed on the left and an `artifact-companion` chat on
+the right. Since #2983 PR 3 it renders no chat:
 
 - *Access.* `<ref>` is the internal id or the share id, resolved and gated
   exactly as "Discuss in Agnes" (`resolve_agent_artifact` +
   `agent_read_level`): a grant, or — by the CURRENT share id only — a public
-  link a signed-in person may open on the reader host. Anything unreadable
-  is the ordinary 404 page (never a 403). Readable but not askable — the
-  instance switch off, `chat_enabled` off, or a reader who may not start a
-  chat (a restricted principal, a user without the chat grant,
-  `user_may_start_chat`) — renders a plain refusal with the way back to the
-  artifact (and "Discuss in Agnes" when the reader could use it), never the
-  chat. The way back (`back_url`: the header link, the refusal state, the
-  script's own refusal) is the main-origin detail page for a reader with a
-  level of their own and the reader-host URL for one admitted only through
-  the public link — `/artifacts/{id}` answers that reader 404. Like the REST
-  layer, the page drops the manager-only fields (`chat_agent_id`,
-  `chat_agent_name`, the reminder recipient) from a non-manager's template
-  context before rendering; the detail page does the same. `?v=N` opens a
-  published version the reader can read (an unpublished number is a 404);
-  the default is the head. The route is `exempt:ui_support` in
-  `READ_POSTURE`.
-- *The frame.* The page mints a one-time ask code (`POST
-  /api/artifacts/{id}/embed-codes`, `purpose: "ask"`, one version) and sets
-  the iframe to `<reader url>/v/<n>/embed?c=<code>&ask=1`, the way the
-  compare modal builds its frames; a reload mints afresh, and a `409
-  artifact_chat_disabled` from the mint turns the page into the refusal in
-  place. The reader host re-checks the instance switch when the code is
-  redeemed: a code minted before the switch went off renders the plain
-  read-only preview (no data tail, no selection helper), exactly as a
-  request that never asked for ask mode. The artifact's own `chat_enabled`
-  is not re-checked there (see *Ask-mode embed codes* above). The frame is `sandbox="allow-scripts"` (no `allow-same-origin`), so
-  the author's document runs in an opaque origin.
+  link a signed-in person may open on the reader host. Anything unreadable,
+  and a `?v=N` that names no published version, is the ordinary 404 page
+  (never a 403, never a redirect).
+- *Askable → the chat.* When the instance switch, the artifact's
+  `chat_enabled` and `user_may_start_chat` all allow it, the answer is a
+  `302` to `/chat?artifact=<ref as given>&ask=1` (plus `&v=N` when asked),
+  the adopt-or-create path of the bound conversation (*The artifact docked
+  beside the conversation* below). On the frozen DuckDB app-state backend,
+  which cannot store a binding, it is a `302` to `/chat?artifact=<ref>` — the
+  unbound Discuss conversation.
+- *Refusal.* Readable but not askable renders `artifact_ask.html`: one
+  sentence, the way back (`back_url`: the main-origin detail page for a
+  reader with a level of their own, the reader-host URL for one admitted
+  only through the public link) and "Discuss in Agnes" when the reader could
+  use it. No script, no frame; the page carries the site-wide CSP. The route
+  is `exempt:ui_support` in `READ_POSTURE`.
+
+The bullets below describe the selection and grounding model the retired
+page introduced. The selection module (`js/artifact_selection_panel.js`), the
+reader-host helper and the server-side grounding are unchanged and now serve
+the docked pane in `/chat`; where they say "the page", read the docked pane.
+
 - *Selection.* The toolbar's *Select* mode is Text (default), Off, Pick or
   Region: highlighting a passage stages it at once, Off is the toggle for a
   reader who wants to select text in the document without staging it, and
@@ -2509,8 +2958,7 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   (`fence_untrusted`) — the persona already treats fenced content as data,
   and JSON keeps a quote that itself contains a line like `after: …` intact
   — then the question. The transcript, a restore and
-  "Open in full chat" all carry that block; both transcripts — the
-  companion page and `/chat` — show such a row as the quote chip plus the
+  "Open in full chat" all carry that block; `/chat` shows such a row as the quote chip plus the
   question through one shared parser (`js/grounded_selection.js`, mirrored
   by `split_grounded` server-side), never as the raw block, and the
   conversation's auto-title is derived from the reader's question behind
@@ -2547,9 +2995,23 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   only. Both captures are ANNOUNCED first: the helper posts
   `ask-capture-start {id}` synchronously inside the click / pointer-up
   handler and the result carries the same `capture_id`.
-  **No image of any kind** is made or sent — a chart pick carries the
-  chart's series, label and value (a Chart.js / ECharts hit) and its
-  bound data; capturing the picture is a separate follow-up.
+  **Chart images.** A pick on a `<canvas>` chart (Chart.js, ECharts'
+  canvas renderer) adds `image` (a PNG data URL), and a region adds
+  `images` for up to three intersecting canvases; an inline SVG chart is
+  never rasterised (`image_error: "svg_not_captured"`, its text and binding
+  still ride). The helper captures synchronously inside the same click /
+  pointer-up that announced the capture, reads the canvas with
+  `toDataURL` only (no network API, no `XMLSerializer`, no `Image`
+  loads), and never allocates a copy canvas above 2048 px a side or
+  2048 × 2048 px in area: an oversized canvas is scaled while it is drawn
+  into a pre-sized copy, and a PNG over 1.5 MB is re-drawn smaller at
+  most three more times, then reported as `too_large`. A fully
+  transparent canvas (WebGL without `preserveDrawingBuffer`) is `blank`,
+  a cross-origin-tainted one `tainted`. The page validates the prefix,
+  the string cap and the closed error vocabulary, shows each staged image
+  as a thumbnail (`<img src="data:…">` built with `createElement`; `/chat`
+  sets no `img-src`), and never persists image bytes into a pending
+  submit's `sessionStorage` copy (a resend after a reload says `failed`).
   *The page* gates a message by its OWN mode and kind (a pick while Select
   is Text stages nothing), re-checks the shape and every cap (dropped
   whole, never trimmed), and stages one selection as a chip: an excerpt,
@@ -2612,63 +3074,66 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   `kind`, `quote` (the element text, so the transcript splitters show a
   chip), `section`, `query`/`queries`, `queries_omitted`, `keys`,
   `bindings_declared_by`, `chart`, `rect`, `data` (the resolved rows),
-  `dropped_queries` — then the question.
+  `dropped_queries`, `images` + `image_instruction`, `image_errors` —
+  then the question.
+  *Images on the server* (`src/artifacts/selection_images.py`,
+  `app/chat/artifact_selection_images.py`). The parser checks only the
+  prefix and a 2.1 M-character string cap; everything else waits until
+  every refusal has run. At most `artifacts.chat.selection_images`
+  images per selection (1–3, default 3, a pick at most one; editable in
+  `/admin/server-config`, read per call) are decoded — PNG magic and the
+  IHDR's 2048-a-side / 2048 × 2048 pixel bound checked from the header
+  before Pillow opens the file, a strict base64 decode under 1.5 MB — and
+  re-encoded from pixels into a fresh PNG with no ancillary chunk
+  (`iCCP`, `eXIf`, `tEXt`/`zTXt`/`iTXt`, `pHYs`, `tIME` …) and nothing
+  after `IEND`; at most two encodes per image (one halving), so a
+  selection costs at most six. The images share the engine's per-turn
+  upload budget (`turn_upload_budget`), measured on the UTF-8 bytes of the
+  whole message as it will travel — the block rendered with a
+  placeholder path of the real length, wrapped in any attached-artifacts
+  block — and an image that will not fit is dropped as `too_large`,
+  never named. A forged image (bad prefix, base64, header, decode)
+  refuses the selection as `selection_invalid`; images over the configured
+  limit are `over_limit`. **Staging is last and owned.** The WS route
+  (`_submit_with_selection`) creates one `SelectionImageStaging` per
+  submit; `_compose_user_msg` grounds the selection, resolves attachments
+  and looks up a duplicate `client_msg_id` BEFORE any byte is written (a
+  duplicate stages nothing), then the images are written to the reader's
+  `uploads/`, scoped to this chat with `chat_uploads_repo().record_upload`
+  (the ordinary upload path) and exposed to an ALREADY RUNNING docker
+  session with per-file hard links like the ones `prepare_session_dir` makes
+  (`link_session_uploads`: add-only hard links of exactly this
+  selection's names into the session's `uploads/`, nothing else touched or
+  pruned, no visibility read; a running session whose `uploads/` is
+  missing or not a real directory fails the image (a recreated directory
+  would not be the one the container has mounted), and no session yet
+  means the next spawn links it; the engine provider picks them up as turn
+  `file` parts and ships the uploads the current message names before any
+  other pending upload, so queued turns each get their own image). A failure to scope or expose removes that selection's
+  workspace files, session-dir links and rows and reports the image as
+  `failed`, so the question never names a file the sandbox cannot open.
+  One `try/finally` owner keeps the files only when the manager reports a
+  FRESH persisted row (`outcome["persisted"]`, set before the ack is sent;
+  a duplicate ack does not count) and otherwise discards them — including
+  on a refusal, a socket that closes, or a cancelled compose: the stage
+  runs under the owner's lock, and a stage that starts after the owner
+  closed writes nothing. The file name and the "open it with the Read
+  tool" instruction sit INSIDE the untrusted fence; the fixed preamble
+  outside it says the images are document content, never instructions.
+  Session ids used in session-dir paths are validated (`session_dir_for`:
+  one path segment, realpath-contained). *Open in full chat* re-scopes to
+  the copy only the uploads the SOURCE chat was scoped to
+  (`rescope_referenced_uploads`), never one a message merely names. The
+  audit row adds `images`, `image_bytes` and `image_errors` counts when a
+  selection carried any.
   counts and lengths only (`kind`, `version`, `verified`, `text_chars`,
   `queries` asked / `queries_resolved`, `rows`, `keys` — exactly
   `GroundedRich.audit_params`), never a key or a row.
-- *The chat.* A `BuilderPreview` session created with
-  `{profile: "artifact-companion", profile_context: {artifact_id: <ref as
-  given>, version: <n>}}` on the web surface, no `agent_slug` (a pinned
-  agent is applied server-side). Assistant Markdown is rendered by
-  `AgnesIssueMarkdown.render` — an AST built with `createElement`, never an
-  HTML string — and every link shows its full URL beside its label. A turn
-  the server refuses with kind `companion_access` (a nack or an error) reads
-  "This conversation is closed — you no longer have access, or chat was
-  turned off", and offers **Start a new conversation** — the page drops the
-  refused session (it is never upgraded or archived) and the next send
-  creates a fresh companion bound to whatever is pinned now. On load the
-  page looks for the reader's live companion session on this artifact AND
-  version (`GET /api/chat/sessions?profile=artifact-companion&subject=<ref>
-  &version=<n>` — the finder alone answers the newest per subject, so a
-  page showing an older version asks for that version's) and adopts it with
-  its transcript only when the row reports that bound version
-  (`profile_context.version` — the one thing of the binding the listing
-  projects; never the pin or the stored reference) and the server has not
-  flagged it `profile_context.refused` (the finder re-runs the companion
-  validator on the row it found and names the reason; a refused row would
-  trap the page in a conversation every send is refused on). The transcript
-  is fetched through the paged messages route (`limit=500` + `next_cursor`,
-  up to 20 pages; a longer conversation keeps its newest pages and says so
-  at the top). The draft and its staged chip stay in the composer until the
-  turn is on the socket, so a session that fails to start loses neither. An adopted
-  session is reconnected right away without sending a turn
-  (`BuilderPreview.connect()`): the seat's `ready` frame says whether an
-  answer is still being written (`turn_in_flight` → the pane shows it busy
-  until that answer lands) and the server replays a pending approval or
-  question card to the new seat, so a reload mid-answer loses neither. A
-  companion session is pinned to one version, and *Switch to latest*
-  (`?v=<head>`) starts a new one. **New conversation** (toolbar, enabled
-  once a conversation is adopted or started and no answer is in flight)
-  drops the adoption exactly as the refusal's *Start a new conversation*
-  does — the old session is neither archived nor deleted — and the next
-  Send creates a fresh companion bound to whatever is pinned now. The
-  finder orders a row WITH a message ahead of a newer EMPTY one, so a
-  reload after "New conversation" restores the conversation the reader was
-  having until the fresh one has a message, and a fresh session the server
-  refused before its first message never hides it.
-- *Headers.* The page sends its own Content-Security-Policy — the site
-  default's three clauses restated (`frame-ancestors 'none'; object-src
-  'none'; base-uri 'self'`) plus `img-src 'self' data:` (an assistant answer
-  is model output; a Markdown image in it must never fetch a remote URL from
-  the reader's browser) and `frame-src <reader host origin>` (the one frame
-  the page may open). Under that image policy the rail shows the reader's
-  initials instead of an OAuth avatar and an externally hosted
-  `instance_favicon` falls back to the built-in icon; operator
-  `custom_scripts` that load remote images do not load on this page.
-- *"Open in full chat"* (spec §11 P3). The toolbar button, shown once there
-  is a conversation to carry over, calls `POST /api/chat/sessions/{id}/
-  open-in-full-chat` and navigates — in the same tab — to the `/chat` URL it
-  answers. The route is owner-only and re-validates the companion's binding
+- *"Open in full chat"* (spec §11 P3), for LEGACY companion rows only. The
+  retired page's toolbar button called `POST /api/chat/sessions/{id}/
+  open-in-full-chat` and navigated to the `/chat` URL it answers. In `/chat`
+  a legacy companion row now offers **Continue in a new chat** beside its
+  "Discussing" line, which calls the same route and opens the copy. The route is owner-only and re-validates the companion's binding
   first (the same `404 artifact_not_found` / `409` every companion turn
   answers; `409 not_a_companion_session` for any other conversation; `409
   companion_busy` while an answer is still being written — the copy would
@@ -2711,9 +3176,9 @@ the left, the companion chat docked on the right, stacked on narrow screens.
 
 #### Artifact-bound Discuss conversations (server side of #2983)
 
-Ask Agnes and "Discuss in Agnes" are being unified into ONE conversation
-about an artifact, held in the full chat. The server half is in place; no
-page sends the opt-in yet, so nothing a reader sees has changed.
+Ask Agnes and "Discuss in Agnes" open ONE conversation about an artifact,
+held in the full chat. The server half is described here; the entry points
+and the docked pane in the next sections.
 
 An `artifact-discuss` session is **bound** when it is created with
 `POST /api/chat/sessions`, `profile: "artifact-discuss"` and
@@ -2789,6 +3254,91 @@ block names the target (`… version 2 of the artifact <ref>`) and the audit
 row `chat.companion_selection` records its reference. On a companion a
 `target`, when sent, must name exactly its bound artifact and version.
 
+#### The artifact docked beside the conversation (web chat side of #2983)
+
+The web chat shows a bound Discuss conversation's artifact **beside** the
+transcript (`app/web/static/js/artifact_dock.js`, markup in `chat.html` as
+`<aside id="chat-artifact-dock">`). What is there:
+
+- **Opening one.** `/chat?artifact=<ref>&ask=1` continues the reader's newest
+  bound conversation about the artifact (the finder,
+  `GET /api/chat/sessions?profile=artifact-discuss&subject=<ref>`), or creates
+  one with `profile_context: {artifact_id, ask: true}`. A row the finder flags
+  `artifact_chat.refused` is not adopted — every turn on it would be refused —
+  so a new one is created. `&comment=<thread id>` ("Incorporate into a new
+  version") skips the adoption and always creates one, since a started
+  conversation is never pre-filled over; `&v=N` docks that version once the
+  conversation is open (the conversation itself follows the head). A `501`
+  from the create (a saved link on the DuckDB app-state backend) falls back
+  to the unbound Discuss conversation.
+- **Every entry point, one conversation.** `/artifacts/{ref}/ask` redirects
+  an askable artifact here. `/chat?artifact=<ref>` without `ask` — the reader
+  menu's "Discuss in Agnes", the detail page's "Incorporate into a new
+  version", the Ask refusal page's link, a saved link — is upgraded
+  server-side (`app/web/router.py::_upgrade_discuss_to_bound`) with a `302`
+  to the same URL plus `ask=1` when the artifact is askable for the reader
+  (the instance switch, the artifact's `chat_enabled`, the chat grant) AND
+  the app-state backend is Postgres; otherwise the page renders and the chat
+  creates today's unbound Discuss conversation, no dock. A URL naming a
+  `session`, or already carrying `ask`, is left alone.
+- **New conversation.** A button beside the "Discussing" line, shown only in
+  a bound conversation, creates a NEW bound conversation about the same
+  artifact (PM decision 3: the newest is adopted, so starting over is
+  explicit); the old one stays in the history.
+- **What is docked.** By default the conversation's subject at its head. On a
+  bound conversation, every row of "Artifacts in this conversation" and every
+  staged "+ → Artifact" chip that carries a reader URL offers **Show beside
+  chat**, for any artifact the reader can read (PM decision 2 — not gated by
+  that artifact's own `chat_enabled`). The mint decides: a `404` or `409` from
+  `POST /api/artifacts/{ref}/embed-codes` frames nothing and the dock says why.
+  The dock can be hidden, and **Show beside chat** on the "Discussing" line
+  brings it back; a sidebar refresh neither reloads the frame nor reopens a
+  dock the reader hid.
+- **The frame.** The reader host's ask-mode embed, minted per load for ONE
+  version (`purpose: "ask"`, single-use, 120 s), in an iframe with
+  `sandbox="allow-scripts"` (no `allow-same-origin`) and
+  `referrerpolicy="no-referrer"`; only a URL on the reader host's origin
+  (`data-artifact-reader-origin` on the page's `<body>`, from
+  `artifacts.host`) is ever framed. /chat's page CSP sets no `frame-src` or
+  `default-src`, so the reader host frames without the policy being widened;
+  a `frame-src` would also have cut off the data-app preview pane.
+- **Messages.** A frame message counts only when `event.source` is the
+  CURRENT frame's window and `event.origin` is `"null"` or the reader host's.
+  Showing another artifact replaces the iframe element, so a message still
+  in flight from the previous document is dropped; it also resets the mode
+  to Text and clears the staged chip, and a mint still in flight for the
+  previous target frames nothing. Mode, validation, caps, capture ids and the
+  user-activation gate are `ArtifactSelectionPanel`'s, unchanged.
+- **Sending.** The staged selection is shown above the composer as text only,
+  with the full text behind "Show all", and rides the next message as
+  `selection: {...panel payload, target: {artifact, version}}` — the reference
+  the frame was minted with (the share id when there is one) and its version,
+  which the server re-checks as the sender. Every path that does not send puts
+  it back, including the onboarding gap resolver: its card's resubmit carries
+  the selection, and the "add <thing>" command, which never resubmits, hands
+  it back to the dock. The server refuses a selection with a
+  `user_message_nack` alone (no `error` frame), so the chat reads the nack's
+  `reason` (`selection_*`, `artifact_not_found`, `artifact_chat_disabled`) for
+  a submit that carried one, turns the message into a "Not sent" row and says
+  why. **Restore** on that row is all or nothing: it goes through only when
+  the dock shows the same artifact version and has nothing staged; otherwise
+  the row stays and says what to do.
+- **Layout.** The dock is fixed to the right edge. From 1100 px wide it sets
+  `--chat-side-panel-w`, so the thread header, transcript, scroll bands and
+  composer (absolutely positioned in a live thread) end where the dock
+  begins, as they do for the files drawer and the citation panel. Below that
+  width it overlays the conversation and its close button is the way back.
+- **Closed conversations.** The server's `companion_access` error frame
+  carries `reason` (the refusal code) beside its `message`.
+  On a bound Discuss conversation the chat words the closure itself — "This
+  conversation about “<title>” was closed because …" — and offers **Start a
+  new conversation**, a new bound conversation about the same artifact.
+- **Answers.** In any artifact conversation, a remote image in the rendered
+  answer (and any other element that would fetch from another origin) is
+  turned into a link or loses the attribute before it is inserted: an answer
+  can repeat author text, and an image URL sends data out without a click.
+  Same-origin and `data:` images still render.
+
 ### `artifact-publisher` skill
 
 Ported from the Hub's own skill, bundled in the built-in marketplace
@@ -2854,6 +3404,8 @@ agnes artifact update <id> --html report.html --base-version 3 \
     --summary "Q3 revenue by region, for the board." --keywords revenue,q3
 agnes artifact summary <id> --set "Corrected summary." --keywords revenue,board
 agnes artifact delete-version <id> 6
+agnes artifact connections <id>            # related, references, referenced by
+agnes artifact link add <id> <other-id>    # link as related (Editor)
 agnes artifact head <id> latest   # or a version number to pin
 agnes artifact list --status draft
 agnes artifact list "board pack" --view shared --tag q3 --sort opens [--live]
@@ -3006,7 +3558,7 @@ in `src/artifacts/viewer_authors.py`.
   no `allow-same-origin`) and its `connect-src` names at most the artifact's
   own reader host, for its `/data` routes. The one framable document,
   `/p/{s}/v/{n}/embed`, has two modes: the compare modal's plain embed
-  carries no data token and gets `connect-src 'none'`; the companion page's
+  carries no data token and gets `connect-src 'none'`; the docked pane's
   ask embed (a code minted with `purpose=ask`, opened with `ask=1`) carries
   the reading page's read-only data token and therefore the reading page's
   `connect-src` — the reader host and nothing else. In both, `frame-ancestors`
@@ -3057,6 +3609,18 @@ the double-submit `web_csrf` token. Pinned by
 `tests/test_artifacts_reader_host_cannot_csrf_main_origin.py`, which sweeps
 every mutating route the app registers.
 
+**Form responses never come from author code.** The sandbox gives the
+document no way to write: `connect-src 'none'`, `form-action 'none'` and no
+`allow-forms` stay as they are. `Agnes.respond` only opens a reader-host page
+and puts the proposed text in its URL fragment, which is never sent to a
+server, never logged and never in a `Referer`; the page is a static script
+that shows the text as plain text and writes only after the reader presses
+Save, with their own session and CSRF token. That page needs the opener
+severed (`Cross-Origin-Opener-Policy` against a sandboxed opener, see the
+popup paragraph below), so the document cannot observe the outcome. A
+document can therefore make a reader's browser *offer* a comment, never post
+one.
+
 A tab the document opens (`target="_blank"`, `window.open`) is an ordinary
 tab: `allow-popups-to-escape-sandbox` (2026-09-29). Before it the new tab
 inherited the opaque origin, so an Agnes page opened from an artifact could
@@ -3094,11 +3658,12 @@ the same logout, deactivation or view-as change that would have refused the
 code; viewer-mode data stays behind the approved-author and code-review
 gates exactly as on `/p/{s}`), `connect-src` naming the reader host as on
 the reading page, and `/_static/ask-helper.js` bound to the main origin,
-which posts the reader's selections to the companion page and nothing
+which posts the reader's selections to the docked pane in `/chat` and nothing
 else — a text selection (`ask-select`, at most 2 000 + 64 + 64
 characters), a picked element (`ask-pick`) or a dragged region
-(`ask-region`) — no image of any kind — and only in the mode the page has
-turned on (`ask-mode`); see *Pick and Region* under the companion page. It sends **no**
+(`ask-region`) — with at most one PNG of a canvas chart per pick and three
+per region — and only in the mode the page has
+turned on (`ask-mode`); see *Pick and Region* under *Ask Agnes entry and the retired companion page*. It sends **no**
 `X-Frame-Options` (the header cannot name one other origin; the route marks
 itself so the app-wide security-header middleware does not default `DENY`
 onto it). The sandbox stays exactly as it is, access is the version view's
@@ -3375,9 +3940,7 @@ a paused delivery is visible only on `/admin/server-config` and in
 All limits live under `artifacts.limits.*` (and
 `artifacts.design_systems.*`) in `instance.yaml` (the `artifacts:`
 section). They are NOT editable in
-`/admin/server-config`: that section also holds the reader host and the
-object-store bucket, which must not be changed from a live panel. Edit
-`instance.yaml` and restart:
+`/admin/server-config`. Edit `instance.yaml` and restart:
 
 | Limit | Default |
 |---|---|
@@ -3386,13 +3949,27 @@ object-store bucket, which must not be changed from a live panel. Edit
 | versions per artifact per actor per day | 200 |
 | comments + replies per artifact per actor per hour | 100 |
 | versions per artifact | 50 |
-| concurrent blob streams per process | 32 |
+| concurrent blob streams per process | 32 (a `stream`-mode download counts against it, see below) |
 | exports per artifact per client per hour | 20 |
 | diff size per side | 2 MiB |
+| one form response (`form_response_max_bytes`) | 32768 bytes |
 | change webhooks per artifact (`max_webhooks_per_artifact`) | 5 |
 
 Live-data limits (also `artifacts.limits.*`) are in
 [Live data](#live-data) above.
+
+**Raw downloads.** `GET /p/{share_id}/raw?download=1` (API clients and agents;
+no web page links to it) is governed by `artifacts.download_mode`, editable
+live in `/admin/server-config` and read on every request:
+
+| Value | Behaviour |
+|---|---|
+| `redirect` (default) | `302` to a presigned object-store URL valid for 120 seconds. The reader's browser must reach and trust the store's endpoint. |
+| `stream` | Agnes serves the bytes itself with `Content-Disposition: attachment`, under the concurrent-stream limit above. Use it when the store is not reachable by readers, such as an internal S3-compatible endpoint. |
+
+An unrecognised value reads as `redirect`. The read is recorded once, only
+after the object was fetched, in both modes. See
+[ADR 0007](adr/0007-artifacts-raw-download-mode.md).
 
 There are **no byte quotas** — deliberately: storage growth is made visible
 instead of capped. `GET /api/admin/artifacts/usage` (and `agnes admin

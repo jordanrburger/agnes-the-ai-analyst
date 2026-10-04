@@ -466,16 +466,16 @@ directly. Three older, independent writers remain outside that model and
 write straight to `metric_definitions`:
 
 - `POST /api/admin/metrics` (generic REST create/update)
-- `POST /api/admin/metrics/import` (ad-hoc YAML upload, its own parser)
+- `POST /api/admin/metrics/import` (YAML upload; stamps `web_upload`, or `yaml_import` with `mode=directory`)
 - `agnes admin metrics import docs/metrics/` (the CLI "starter pack",
-  direct repository write). It is upsert-only by default, so the registry
-  grows but never shrinks. When the directory is the source of truth (a
-  generated export), `--prune` also deletes the metrics this importer wrote
-  earlier that the directory no longer contains. The scope is the writer,
-  `source='yaml_import'`, narrowed by `--source-ref <label>` when several
-  exports share one instance, so a metric authored in the UI or created by a
-  connector is out of reach. Run `--dry-run` first: at the id level a rename
-  is a delete plus a create.
+  through the API or, with `--scope local`, a direct repository write). It is
+  upsert-only by default, so the registry grows but never shrinks. When the
+  directory is the source of truth (a generated export), `--prune` also deletes
+  the metrics this importer wrote earlier that the directory no longer
+  contains. The scope is the writer, `source='yaml_import'`, narrowed by
+  `--source-ref <label>` when several exports share one instance, so a metric
+  authored in the UI or created by a connector is out of reach. Run
+  `--dry-run` first: at the id level a rename is a delete plus a create.
 
 These are accepted as permanent, intentional parallel paths, not a
 migration backlog — a decision, not an oversight. A metrics-catalog-as-code

@@ -144,6 +144,7 @@ Read the linked file before changing the area.
 | Run for hours, or coordinate several agents | [`agnes-autonomous-runs`](.claude/skills/agnes-autonomous-runs/SKILL.md) |
 | Name, rename or redefine a user-visible concept | [`agnes-domain-language`](.claude/skills/agnes-domain-language/SKILL.md) (`GLOSSARY.md`, `docs/adr/`) |
 | Triage user reports | [`agnes-feedback-triage`](.claude/skills/agnes-feedback-triage/SKILL.md) |
+| Regression-test a release candidate on a test instance (explicit invocation only) | [`agnes-rc-regression`](.claude/skills/agnes-rc-regression/SKILL.md) |
 | Find out why PRs are stuck | [`stale-pr-sweep`](.claude/skills/stale-pr-sweep/SKILL.md) |
 
 Agents live in `.claude/agents/`, commands in `.claude/commands/`, skills in

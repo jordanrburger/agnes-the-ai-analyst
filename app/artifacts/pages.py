@@ -34,10 +34,13 @@ Deviations from the Hub, and why:
 
 from __future__ import annotations
 
+import base64
 import html
+import mimetypes
 import re
 from collections.abc import Sequence
-from urllib.parse import quote
+from pathlib import Path
+from urllib.parse import quote, unquote
 
 #: The design system, as one inline block. Colours are declared as custom
 #: properties (never as a raw hex in a ``background:``), so the dark block only
@@ -173,6 +176,8 @@ _CONTROLS_CSS = """
 .err { font-family: var(--font-mono); font-size: .78rem; color: var(--danger);
   margin: .7rem 0 0; overflow-wrap: anywhere; }
 .err::before { content: "! "; font-weight: 700; }
+.err.wait { color: var(--muted); }
+.err.wait::before { content: none; }
 .empty { font-family: var(--font-mono); font-size: .84rem; color: var(--muted);
   padding: .8rem 0; }
 """
@@ -247,6 +252,8 @@ html { background-image: none; }
 .vd-added { color: var(--live); font-weight: 700; }
 .vd-removed { color: var(--danger); font-weight: 700; }
 .vd-stat { font-family: var(--font-mono); font-size: .76rem; color: var(--muted); }
+.vd-sync { display: inline-flex; align-items: center; gap: .35rem; font-size: .78rem;
+  color: var(--muted); cursor: pointer; }
 .vd-body { flex: 1; display: flex; min-height: 0; }
 .vd-pane { flex: 1 1 50%; min-width: 0; display: flex; flex-direction: column;
   background: var(--panel); }
@@ -286,6 +293,53 @@ _AI_SECTION_CSS = """
 READER_MENU_LABEL = "What can I do with this document?"
 
 
+_STATIC_ROOT = Path(__file__).resolve().parent.parent / "web" / "static"
+DEFAULT_FAVICON = "img/agnes-orb.png"
+_INLINE_FAVICON = "img/agnes-orb-32.png"
+_INLINE_FAVICON_MAX_BYTES = 16 * 1024
+
+
+def favicon_file(href: str) -> Path | None:
+    relative = href.split("?", 1)[0]
+    if not relative.startswith("/static/"):
+        return None
+    try:
+        root = _STATIC_ROOT.resolve(strict=True)
+        resolved = (root / unquote(relative[len("/static/") :])).resolve(strict=True)
+    except OSError:
+        return None
+    if root not in resolved.parents or not resolved.is_file():
+        return None
+    return resolved
+
+
+def _data_uri(path: Path) -> str | None:
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(_INLINE_FAVICON_MAX_BYTES + 1)
+    except OSError:
+        return None
+    if len(raw) > _INLINE_FAVICON_MAX_BYTES:
+        return None
+    media_type = mimetypes.guess_type(path.name)[0] or "image/png"
+    return f"data:{media_type};base64,{base64.b64encode(raw).decode('ascii')}"
+
+
+def favicon_link() -> str:
+    from app.instance_config import get_instance_favicon
+
+    href = get_instance_favicon()
+    if href.startswith("data:image/"):
+        uri: str | None = href
+    else:
+        custom = favicon_file(href)
+        uri = _data_uri(custom) if custom and custom != (_STATIC_ROOT / DEFAULT_FAVICON).resolve() else None
+    uri = uri or _data_uri(_STATIC_ROOT / _INLINE_FAVICON)
+    if not uri:
+        return ""
+    return f'<link rel="icon" href="{html.escape(uri, quote=True)}">\n'
+
+
 def _page(title: str, extra_css: str, body: str, *, head_prefix: str = "") -> str:
     """Wrap a body fragment in the shared, self-contained HTML skeleton.
 
@@ -299,6 +353,7 @@ def _page(title: str, extra_css: str, body: str, *, head_prefix: str = "") -> st
         '<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{html.escape(title)}</title>\n"
+        f"{favicon_link()}"
         f"<style>{_CSS}{extra_css}</style>\n"
         "</head>\n<body>\n"
         f"{body}\n"
@@ -915,7 +970,15 @@ def read_notice_script_tag() -> str:
     return '<script src="/_static/read-notice.js"></script>'
 
 
-def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = False, ttl_s: int | None = None) -> str:
+def live_data_script_tag(
+    share_id: str,
+    token: str,
+    *,
+    public_snapshot: bool = False,
+    ttl_s: int | None = None,
+    form_responses: bool = False,
+    version: int | None = None,
+) -> str:
     """The live-data helper tag (wave 2 §2.3), appended like the menu above.
 
     The token rides on the ELEMENT, not in a cookie and not in the URL: it is
@@ -932,12 +995,15 @@ def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = F
     reader's clock agreeing with the server's.
     """
     ttl_text = str(int(ttl_s)) if ttl_s else ""
+    version_text = str(int(version)) if version is not None else ""
     return (
         '<script src="/_static/agnes-artifact.js"'
         f' data-share="{html.escape(share_id, quote=True)}"'
         f' data-token="{html.escape(token, quote=True)}"'
         + (f' data-token-ttl="{html.escape(ttl_text, quote=True)}"' if ttl_s else "")
         + (' data-public-snapshot="1"' if public_snapshot else "")
+        + (' data-form-responses="1"' if form_responses else "")
+        + (f' data-version="{html.escape(version_text, quote=True)}"' if form_responses and version is not None else "")
         + "></script>"
     )
 
@@ -1162,7 +1228,7 @@ def review_page(
     frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
     who = "You are signed in on this host." if signed_in else "Sign in to this Agnes instance to comment."
 
-    body = f"""<div class="rv">
+    body = f"""<div class="rv" id="rv-root">
 <header class="rv-top">
 <span class="rv-brand">Agnes &middot; Review</span>
 <span class="badge" id="rv-head">loading&hellip;</span>
@@ -1177,11 +1243,17 @@ def review_page(
 <iframe id="rv-frame" title="{html.escape(title, quote=True)}"
   sandbox="{REVIEW_FRAME_SANDBOX}" src="{frame_src}"></iframe>
 </div>
-<aside class="rv-side" id="rv-side">
+<aside class="rv-side" id="rv-side" aria-label="Comments">
+<div class="rv-mhead">
+<strong id="rv-mtitle">Comments</strong>
+<button type="button" class="btn btn-sm" id="rv-mclose">Close</button>
+</div>
+<div class="rv-info">
 <h2>who you are</h2>
 <p class="rv-hint" id="rv-identity">{who}</p>
 <h2>comment</h2>
 <p class="rv-hint" id="rv-closed"{"" if not comments_open else " hidden"}>{html.escape(closed_note)}</p>
+</div>
 <div id="rv-composer" hidden>
 <div class="rv-quote" id="rv-quote"></div>
 <label for="rv-comment">Your comment</label>
@@ -1206,12 +1278,45 @@ older version may no longer match this text.</p>
 </div>
 <p class="err" id="rv-doc-error" hidden></p>
 </div>
+<div class="rv-threadsec">
 <h2>threads</h2>
-<div class="rv-thread-top"><span class="rv-when" id="rv-count"></span></div>
+<div class="rv-filterbar">
+<span class="rv-when" id="rv-count"></span>
+<div class="rv-filters" id="rv-filters" hidden>
+<label class="rv-sr" for="rv-status-filter">Filter by status</label>
+<select class="rv-field rv-select" id="rv-status-filter">
+<option value="all">All statuses</option>
+<option value="open">Open</option>
+<option value="addressed">Addressed</option>
+<option value="dismissed">Dismissed</option>
+</select>
+<div class="rv-people" id="rv-people">
+<button type="button" class="btn btn-sm" id="rv-people-btn" aria-haspopup="true"
+  aria-expanded="false" aria-controls="rv-people-pop" hidden>People</button>
+<div class="rv-people-pop" id="rv-people-pop" role="group" aria-label="Filter by person" hidden>
+<label class="rv-sr" for="rv-people-search">Search people</label>
+<input class="rv-field" id="rv-people-search" type="search" autocomplete="off"
+  placeholder="Search people">
+<ul class="rv-people-list" id="rv-people-list"></ul>
+</div>
+</div>
+<button type="button" class="btn btn-sm" id="rv-clear-filters" hidden>Clear filters</button>
+</div>
+</div>
+<ul class="rv-chips" id="rv-chips" aria-label="Active people filters"></ul>
 <p class="err" id="rv-error" hidden></p>
 <p class="empty" id="rv-empty" hidden>No comments yet.</p>
+<p class="empty" id="rv-nomatch" hidden>No threads match these filters.</p>
 <ul class="rv-threads" id="rv-threads"></ul>
+</div>
 </aside>
+</div>
+<div class="rv-backdrop" id="rv-backdrop"></div>
+<div class="rv-mbar" id="rv-mbar">
+<button type="button" class="btn btn-sm" id="rv-mcount">No comments yet</button>
+<span class="spacer"></span>
+<button type="button" class="btn btn-sm" id="rv-mback" hidden>Back to thread</button>
+<button type="button" class="btn btn-primary btn-sm" id="rv-maction"{"" if comments_open else " hidden"}>Add comment</button>
 </div>
 <div class="rv-live" id="rv-live" hidden>
 <span id="rv-live-text">A newer version of this artifact has been
@@ -1221,10 +1326,68 @@ it</button>
 </div>
 </div>
 <link rel="stylesheet" href="/_static/review.css">
+<script src="/_static/marked.min.js"></script>
+<script src="/_static/markdown-safe.js"></script>
 <script src="/_static/review.js" data-share="{safe_id}"
   data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>
 {agent_note(base_url, share_id) if base_url else ""}"""
     return _page(f"Review — {title}", _CONTROLS_CSS + _AGENT_NOTE_CSS, body)
+
+
+_RESPOND_CSS = """
+.rs{max-width:44rem;margin:2rem auto;padding:0 1rem}
+.rs h1{font-size:1.4rem;margin:.2rem 0 .8rem}
+.rs-preview{border:1px solid var(--line,#d0d7de);border-radius:6px;padding:.8rem 1rem;margin:1rem 0;overflow-wrap:anywhere}
+.rs-actions{display:flex;gap:.6rem;margin-top:1rem}
+.rs-title{font-weight:600;margin:0 0 .5rem}
+"""
+
+_RESPOND_NOTES = {
+    "anonymous": "Sign in to this Agnes instance to send an answer, then use the document's save button again.",
+    "read_only": "You are viewing as another person, read-only: answers cannot be sent.",
+    "disabled": "This document does not accept answers.",
+    "closed": "Answers are closed for you on this artifact.",
+}
+
+
+def render_respond_page(
+    share_id: str,
+    title: str,
+    *,
+    state: str,
+    reader_name: str,
+    audience: str,
+    max_bytes: int,
+) -> str:
+    safe_id = html.escape(share_id, quote=True)
+    if state == "ready":
+        lead = (
+            f"This answer will be saved as a comment under your name, <strong>{html.escape(reader_name)}</strong>. "
+            f"Visible to: {html.escape(audience)}."
+        )
+        actions = (
+            '<button type="button" class="btn btn-primary" id="rs-send" hidden>Send</button>'
+            '<button type="button" class="btn" id="rs-cancel">Cancel</button>'
+        )
+    else:
+        lead = html.escape(_RESPOND_NOTES.get(state, _RESPOND_NOTES["closed"]))
+        actions = '<button type="button" class="btn" id="rs-cancel">Close</button>'
+    max_bytes_text = str(int(max_bytes))
+    body = f"""<div class="rs" id="rs-root" data-state="{html.escape(state, quote=True)}" data-share="{safe_id}"
+  data-max-bytes="{html.escape(max_bytes_text, quote=True)}">
+<div class="rule">answer to {html.escape(title)}</div>
+<h1>Send your answer</h1>
+<p id="rs-lead">{lead}</p>
+<p id="rs-error" role="alert" hidden>This answer could not be read.</p>
+<div id="rs-preview" class="rs-preview" hidden></div>
+<p id="rs-status" role="status" hidden></p>
+<div class="rs-actions">{actions}</div>
+<p id="rs-done" hidden>Saved. <a href="/p/{safe_id}/review">Open the review page</a></p>
+</div>
+<script src="/_static/marked.min.js"></script>
+<script src="/_static/markdown-safe.js"></script>
+<script src="/_static/respond.js"></script>"""
+    return _page(f"Send your answer — {title}", _CONTROLS_CSS + _RESPOND_CSS, body)
 
 
 # ---------------------------------------------------------------------------
@@ -1247,9 +1410,6 @@ def visual_diff_page(
     Each side is the sandboxed ``/review/frame`` route rather than the Hub's
     ``srcdoc``: author HTML never enters this document's bytes, and the §8.1
     header set (which a ``srcdoc`` string cannot carry) governs both frames.
-    Scroll sync is therefore gone as well — the Hub injected a reporter into
-    the ``srcdoc`` string, and injecting into a server-streamed document is
-    the router's business, not a chrome page's.
     """
     safe_id = html.escape(share_id, quote=True)
     if added is None or removed is None:
@@ -1261,14 +1421,14 @@ def visual_diff_page(
             f'<span class="vd-removed">-{int(removed)}</span></span>'
         )
 
-    def pane(side: str, number: int, title: str) -> str:
+    def pane(side: str, number: int, other: int, title: str) -> str:
         return (
             '<section class="vd-pane">'
             f'<div class="vd-head">{_badge(f"v{number}", "version")}'
             f'<span class="vd-title">{html.escape(title or "untitled")}</span></div>'
             f'<iframe id="vd-{side}" name="{side}" sandbox="{REVIEW_FRAME_SANDBOX}" '
             f'title="{html.escape(f"v{number} — {title}", quote=True)}" '
-            f'src="/p/{safe_id}/review/frame?v={int(number)}"></iframe>'
+            f'src="/p/{safe_id}/review/frame?v={int(number)}&amp;vs={int(other)}"></iframe>'
             "</section>"
         )
 
@@ -1278,11 +1438,13 @@ def visual_diff_page(
 {_badge(f"v{older} → v{newer}")}
 {stats}
 <span class="spacer"></span>
+<label class="vd-sync"><input type="checkbox" id="vd-scroll-sync" checked> Scroll both versions together</label>
 <a class="btn btn-sm" href="/p/{safe_id}/versions?format=html">Versions</a>
 <a class="btn btn-sm" href="/p/{safe_id}/diff/{int(older)}..{int(newer)}?format=html">Text diff</a>
 </header>
-<div class="vd-body">{pane("older", older, older_title)}{pane("newer", newer, newer_title)}</div>
-</div>"""
+<div class="vd-body">{pane("older", older, newer, older_title)}{pane("newer", newer, older, newer_title)}</div>
+</div>
+<script src="/_static/visual-diff.js"></script>"""
     return _page(f"Visual diff — v{older} vs v{newer}", _CONTROLS_CSS + _VISUAL_DIFF_CSS, body)
 
 
@@ -1422,6 +1584,9 @@ def design_system_page(meta: dict, version_numbers: list[int], selected: int, sr
 
 
 __all__ = [
+    "DEFAULT_FAVICON",
+    "favicon_file",
+    "favicon_link",
     "DOCUMENT_HELP",
     "HELP_DOCUMENTS",
     "READER_MENU_LABEL",
@@ -1436,6 +1601,7 @@ __all__ = [
     "present_script_tag",
     "read_notice_script_tag",
     "reader_menu_script_tag",
+    "render_respond_page",
     "review_page",
     "sign_in_page",
     "unlock_page",

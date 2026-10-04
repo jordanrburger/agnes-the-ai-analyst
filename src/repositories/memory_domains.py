@@ -302,7 +302,7 @@ class MemoryDomainsRepository:
             for r in rows
         ]
 
-    def count_items_by_domain(self) -> Dict[str, tuple]:
+    def count_items_by_domain(self, *, privileged: bool = True, viewer_email: str | None = None) -> Dict[str, tuple]:
         """Per-domain ``(items, required)`` counts in ONE grouped query.
 
         The cheap sibling of ``list_items_of_domain`` for callers that only
@@ -317,7 +317,9 @@ class MemoryDomainsRepository:
             "COALESCE(SUM(CASE WHEN ki.is_required THEN 1 ELSE 0 END), 0) "
             "FROM knowledge_item_domains kid "
             "JOIN knowledge_items ki ON ki.id = kid.item_id "
-            "GROUP BY kid.domain_id"
+            "WHERE ? OR NOT COALESCE(ki.is_personal, FALSE) OR ki.source_user = ? "
+            "GROUP BY kid.domain_id",
+            [privileged, viewer_email],
         ).fetchall()
         return {r[0]: (int(r[1]), int(r[2])) for r in rows}
 

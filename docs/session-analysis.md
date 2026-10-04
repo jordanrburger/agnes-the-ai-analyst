@@ -479,11 +479,12 @@ the only way to pick up accumulated feedback.
   timeout times its three retries) across at most `max_concurrent` calls that
   started just under the wire. The LIGHT lane's lease is heartbeat-protected,
   so this extends a tick rather than losing the lease.
-- **The scheduler reads its config once, at start.** `build_jobs()` runs at
-  scheduler startup, so turning `session_analysis` on (or adding a corpus to
-  `corpora`) takes effect on the next scheduler restart — same as every other
-  conditionally-registered row. Until it restarts, "Run now" (above) is the
-  way to process a batch — it needs no restart, which is the point of it.
+- **The scheduler follows the config within a minute.** It re-derives its job
+  rows every minute (`reconcile_tick`), so turning `session_analysis` on, adding
+  a corpus to `corpora` or changing `interval_minutes` registers or re-times the
+  rows without a restart. "Run now" (above) processes a batch at once. An
+  `AGNES_SESSION_ANALYSIS_*` or `SCHEDULER_SESSION_*` environment override still
+  needs a restart.
 - **No bounded backfill control.** `/admin/session-analysis` can start a
   run ("Run now") and report the state of the feature, but neither it nor the
   API can scope a backfill to a date range or a subset of conversations: a

@@ -844,7 +844,7 @@ def _attachable_world(monkeypatch, readable: bool):
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Artifacts())
     monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
     monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read" if readable else None)
-    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "allow"})
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True, "external_access": "allow"})
 
 
 def test_ws_stream_attaches_artifacts_on_a_plain_session(fake_provider_client: TestClient, monkeypatch):
@@ -934,6 +934,7 @@ def test_ws_stream_answers_a_typed_501_frame_for_artifacts_on_the_duckdb_backend
     closed the conversation. Answered instead as an `error` naming the
     submit (`requires_postgres_backend`, `persisted: false`) plus a nack;
     the socket stays, a plain frame still goes through."""
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     app = fake_provider_client.app
     mgr = app.state.chat_manager
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
@@ -1067,6 +1068,7 @@ def test_compose_user_msg_answers_a_lost_reader_as_a_companion_refusal(monkeypat
     assert out is None
     assert [f["type"] for f in ws.sent] == ["error", "user_message_nack"]
     assert ws.sent[0]["kind"] == "companion_access"
+    assert ws.sent[0]["reason"] == "artifact_not_found"
     assert ws.sent[1] == {"type": "user_message_nack", "client_msg_id": "s3", "reason": "companion_access"}
 
 
@@ -2356,6 +2358,7 @@ def test_ws_stream_closes_4409_when_a_companion_cannot_be_made_live(fake_provide
         frame = ws.receive_json()
         assert frame["type"] == "error" and frame["kind"] == "companion_access"
         assert frame["message"]
+        assert frame["reason"] == "artifact_chat_disabled"
         ws.receive_json()
     assert excinfo.value.code == 4409
     assert excinfo.value.reason == "companion_access_revoked"
@@ -2386,7 +2389,7 @@ def test_ws_stream_nacks_a_companion_refusal_raised_by_the_send_path_spawn(
         ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-life"})
         frames = [ws.receive_json(), ws.receive_json()]
         kinds = {(f.get("type"), f.get("kind"), f.get("reason")) for f in frames}
-        assert ("error", "companion_access", None) in kinds
+        assert ("error", "companion_access", "companion_pin_changed") in kinds
         assert ("user_message_nack", None, "companion_access") in kinds
         assert not any(f.get("kind") == "delivery_failed" for f in frames)
         nack = next(f for f in frames if f["type"] == "user_message_nack")

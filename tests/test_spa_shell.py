@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 from pathlib import Path
@@ -75,8 +76,11 @@ def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
         ({"path": "/x", "spa": True, "stylesheets": "a.css"}, "stylesheets must be list"),
         ({"path": "/x", "spa": True, "stylesheets": [7]}, "stylesheets must be a list of str"),
         ({"path": "/x", "spa": True, "section_tabs": "yes"}, "section_tabs must be bool"),
+        ({"path": "/x", "spa": True, "detail_back": 1}, "detail_back must be str or null"),
         ({"path": "/x", "spa": True, "stylesheet": "a.css"}, r"unknown field\(s\) \['stylesheet'\]"),
         ({"path": "/x", "spa": True, "legacy": "no"}, "legacy must be bool"),
+        ({"path": "/x", "spa": True, "access": 7}, "access must be str or null"),
+        ({"path": "/x", "spa": True, "access": "nope"}, "unknown access"),
     ],
 )
 def test_load_spa_routes_rejects_bad_entries(tmp_path: Path, entry: object, needle: str) -> None:
@@ -84,6 +88,38 @@ def test_load_spa_routes_rejects_bad_entries(tmp_path: Path, entry: object, need
     p.write_text(json.dumps({"routes": [entry]}))
     with pytest.raises(ValueError, match=needle):
         spa.load_spa_routes(p)
+
+
+def test_access_names_a_registered_check(tmp_path: Path) -> None:
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"routes": [{"path": "/w", "spa": True, "access": "wallet", "admin": False}]}))
+    assert spa.load_spa_routes(p)[0].access == "wallet"
+
+
+@pytest.mark.parametrize("allowed, status", [(True, 200), (False, 403)])
+def test_access_check_decides_who_gets_the_shell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allowed: bool, status: int
+) -> None:
+    seen: list[object] = []
+
+    def check(user: dict) -> bool:
+        seen.append(user)
+        return allowed
+
+    monkeypatch.setitem(spa.ACCESS, "probe", check)
+    route = spa.SpaRoute(path="/probe", spa=True, title="Probe", chrome="app", admin=False, access="probe")
+    r = _shell_client(tmp_path, monkeypatch, [route]).get("/probe")
+    assert r.status_code == status
+    assert seen == [PLAIN_USER]
+    if not allowed:
+        assert "APP|" not in r.text
+
+
+def test_switch_guard_runs_before_the_access_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(spa.ACCESS, "probe", lambda user: pytest.fail("access checked behind a closed guard"))
+    route = spa.SpaRoute(path="/probe", spa=True, chrome="app", admin=False, guard="always_off", access="probe")
+    r = _shell_client(tmp_path, monkeypatch, [route]).get("/probe", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "/"
 
 
 def test_legacy_defaults_to_true_and_accepts_false(tmp_path: Path) -> None:
@@ -162,18 +198,29 @@ def test_anchor_puts_param_route_after_literal_siblings() -> None:
 
 
 def test_missing_id_answers_the_same_404_as_jinja(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id: True, "x_not_found"))
-    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id: False, "thing_not_found"))
+    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id, _user: True, "x_not_found"))
+    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id, _user: False, "thing_not_found"))
     r = shell_app.get("/admin/other-things/gone")
     assert r.status_code == 404
     assert r.json()["detail"] == "thing_not_found"
 
 
 def test_existing_id_renders_the_shell(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id: True, "x_not_found"))
-    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id: False, "thing_not_found"))
+    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id, _user: True, "x_not_found"))
+    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id, _user: False, "thing_not_found"))
     r = shell_app.get("/admin/things/pkg_1")
     assert r.status_code == 200
+
+
+def test_mcp_source_exists_is_scoped_to_the_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.api import mcp_passthrough
+
+    user = {"id": "analyst1", "email": "analyst1@example.com"}
+    monkeypatch.setattr(mcp_passthrough, "source_detail_payload", lambda source_id, u: {"id": source_id})
+    assert spa._mcp_source_exists("src_visible", user) is True
+
+    monkeypatch.setattr(mcp_passthrough, "source_detail_payload", lambda source_id, u: None)
+    assert spa._mcp_source_exists("src_hidden", user) is False
 
 
 # ---------------------------------------------------------------- brand tokens
@@ -423,11 +470,18 @@ def test_bootstrap_json_escapes_script_close() -> None:
 def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
     monkeypatch.setattr(spa, "get_instance_brand", lambda: "Agnes")
+    monkeypatch.setattr(spa, "get_instance_brand_short", lambda: "Agnes")
     data = spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
     assert data == {
-        "user": {"id": "8", "email": "user@example.com", "name": "user@example.com", "is_admin": False},
+        "user": {
+            "id": "8",
+            "email": "user@example.com",
+            "name": "user@example.com",
+            "is_admin": False,
+            "can_chat": False,
+        },
         "csrf_token": "tok",
-        "instance": {"name": "Acme Analyst", "brand": "Agnes"},
+        "instance": {"name": "Acme Analyst", "brand": "Agnes", "brand_short": "Agnes"},
         "route": "/me",
         "routes": [
             {"path": "/admin/widgets", "spa": True},
@@ -494,6 +548,10 @@ def test_route_entry_carries_section_tabs_only_when_opted_in() -> None:
 
 @pytest.fixture
 def shell_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    return _shell_client(tmp_path, monkeypatch, list(ROUTES))
+
+
+def _shell_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, routes: list[SpaRoute]) -> TestClient:
     tdir = tmp_path / "templates"
     tdir.mkdir()
     (tdir / "spa_shell_admin.html").write_text(
@@ -511,7 +569,7 @@ def shell_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.delenv(spa.DEV_SERVER_ENV, raising=False)
 
     app = FastAPI()
-    app.include_router(spa.build_spa_router(list(ROUTES)))
+    app.include_router(spa.build_spa_router(routes))
     app.dependency_overrides[spa.require_admin] = lambda: ADMIN_USER
     app.dependency_overrides[spa.get_current_user] = lambda: PLAIN_USER
     return TestClient(app)
@@ -547,6 +605,15 @@ def test_app_chrome_uses_plain_shell_and_plain_user(shell_app: TestClient) -> No
     assert r.status_code == 200
     assert r.text.startswith("APP|Me|")
     assert '"name":"user@example.com"' in r.text
+
+
+@pytest.mark.parametrize("can_chat", [True, False])
+def test_shell_bootstrap_carries_the_chrome_can_chat(
+    shell_app: TestClient, monkeypatch: pytest.MonkeyPatch, can_chat: bool
+) -> None:
+    monkeypatch.setattr(spa, "_build_context", lambda request, user=None, **extra: {"user": user, "can_chat": can_chat})
+    body = shell_app.get("/me").text
+    assert f'"can_chat":{str(can_chat).lower()}' in body
 
 
 def test_gated_off_route_redirects_home(shell_app: TestClient) -> None:
@@ -694,6 +761,51 @@ class TestFlippedPackageDetailOnTheRealApp:
         assert "/admin/data-packages/new" in entry["literal_siblings"]
 
 
+@pytest.fixture
+def _apps_flipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.main
+
+    flipped = [
+        SpaRoute(path=r.path, spa=True, title=r.title, chrome=r.chrome, admin=r.admin) if r.path == "/apps" else r
+        for r in load_spa_routes()
+    ]
+    monkeypatch.setattr(app.main, "spa_router", build_spa_router(flipped))
+
+
+class TestFlippedAppsIndexOnAFreshApp:
+    @pytest.fixture
+    def client(self, _apps_flipped, seeded_app_fresh, monkeypatch: pytest.MonkeyPatch):
+        from src.repositories import data_apps_repo
+
+        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
+        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+        data_apps_repo().create(slug="flip-app", name="flip-app", owner_user_id="analyst1", description="")
+        token = seeded_app_fresh["analyst_token"]
+
+        def get(path: str):
+            return seeded_app_fresh["client"].get(
+                path, headers={"Authorization": f"Bearer {token}"}, follow_redirects=False
+            )
+
+        return get
+
+    def test_apps_serves_the_shell(self, client) -> None:
+        r = client("/apps")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' in r.text
+
+    def test_the_mirror_still_serves_the_jinja_list(self, client) -> None:
+        r = client("/_legacy/apps")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' not in r.text
+        assert "/apps/detail/flip-app" in r.text
+
+    def test_detail_still_beats_the_proxy_catch_all(self, client) -> None:
+        r = client("/apps/detail/flip-app")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' not in r.text
+
+
 def test_dev_server_is_ignored_outside_local_dev_mode(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """The variable names the origin the page loads its scripts from. A deployed
     instance has no Vite server to point at, so the value is not read there at
@@ -741,3 +853,41 @@ def test_the_image_builds_the_bundle_the_islands_load() -> None:
             f"{dockerfile}: the final stage does not copy the built bundle, so the image "
             "serves pages whose island script 404s"
         )
+
+
+def _forced_mcp_tool_grants_route() -> SpaRoute:
+    route = next(r for r in load_spa_routes() if r.path == "/admin/mcp-tools/{tool_id}/grants")
+    return dataclasses.replace(route, spa=True)
+
+
+def test_mcp_tool_grants_route_looks_up_the_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    route = _forced_mcp_tool_grants_route()
+    assert route.entity == "mcp_tool"
+    monkeypatch.setitem(ENTITIES, "mcp_tool", EntityLookup(lambda tool_id, user: tool_id == "tool1", "mcp_tool_not_found"))
+    client = _shell_client(tmp_path, monkeypatch, [route])
+    found = client.get("/admin/mcp-tools/tool1/grants")
+    assert found.status_code == 200
+    assert found.text.startswith("ADMIN|Tool grants|")
+    missing = client.get("/admin/mcp-tools/gone/grants")
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == "mcp_tool_not_found"
+
+
+@pytest.mark.parametrize(
+    ("named", "expected"),
+    [
+        (False, {"href": "/library?section=data_package", "label": "All data packages"}),
+        (True, {"href": "/data-packages", "label": "All data packages"}),
+    ],
+)
+def test_route_entry_carries_the_resolved_detail_back(
+    monkeypatch: pytest.MonkeyPatch, named: bool, expected: dict[str, str]
+) -> None:
+    import app.web.router as web_router
+
+    monkeypatch.setattr(web_router, "get_named_browse_destinations_enabled", lambda: named)
+    detail = spa.SpaRoute(path="/catalog/p/{slug}", spa=False, detail_back="data_package")
+    plain = spa.SpaRoute(path="/me", spa=True)
+    by_path = {e["path"]: e for e in spa.build_bootstrap(PLAIN_USER, "tok", plain, [detail, plain])["routes"]}
+    assert by_path["/catalog/p/{slug}"]["detail_back"] == expected
+    assert "detail_back" not in by_path["/me"]

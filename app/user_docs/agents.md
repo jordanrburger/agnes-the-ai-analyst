@@ -56,7 +56,7 @@ The configuration panel's sections:
 |---|---|
 | **Identity** | Role (one line), Instructions, Tone, Greeting and Name |
 | **Data & resources** | The data, memory and files it may reach |
-| **Capabilities** | The plugins and skills it may use |
+| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups, and the agent uses the agent owner's login for that system |
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Schedules** | Unattended runs on a cadence (see below) |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run |
@@ -138,6 +138,10 @@ with one next step:
 - **Raise the run budget** / **See its monthly token cap** open the part of
   the agent that sets them; a cause only an admin can fix says so.
 
+A run that reaches its run budget stops there: the conversation says the
+run budget was reached, and the run is recorded as failed for that reason, so
+it is never filed as a generic engine error. Raising the budget is the fix.
+
 A later successful run clears a schedule's earlier failures on its own.
 **Dismiss** (or **Dismiss all**) stops the rest asking once you have dealt
 with them; the runs stay in the schedule's history.
@@ -207,6 +211,14 @@ needs an interactive sign-in: the server refuses those for a personal access
 token. If one of these answers with a 403, that is why; make the change at
 [Agents](/agents) where you can, or ask your admin.
 
+**Scheduled structured output.** A schedule can be given a JSON Schema to check and store
+each run's answer against (`response_format`, set through the API — there is no UI or CLI
+control for it yet), so a later run — or you, via `agnes agent runs <slug>` — can read back
+what a previous one found. Unlike a direct API call below, which asks for JSON only, a
+scheduled run still writes its answer like an ordinary chat message, prose and all, ending
+with the JSON in a ```json block: the run's conversation stays readable, and only the JSON
+is checked and stored. See [API documentation](/documentation/api) for the schema contract.
+
 **Calling an agent as an API.** An automation (a cron job, a workflow tool,
 another system) can call an agent with
 `POST {{ server_url }}/api/v1/agents/<slug>/responses` and a Bearer token.
@@ -215,6 +227,16 @@ only as that agent. Tokens can be issued only for an agent whose scope is
 fully selected — never for the default agent or one that mirrors your whole
 stack — and the token is shown once. The full reference is at
 [API documentation](/documentation/api).
+
+**Fetching a run's generated files.** A one-shot run (`agent_ask` /
+`POST /responses`) that writes a file — a report, a spreadsheet, a generated
+deck — used to leave it reachable only from the web chat UI. From Desktop or
+an MCP client, list a job's files with the `agent_job_files` tool and fetch
+one with `agent_job_file_download`, both keyed on the job id `agent_ask`
+returned. A small file (under 256 KB) comes back inline in the tool's
+response; a larger one comes back as a `download_url` you fetch yourself with
+the same bearer token. Same REST routes: `GET /api/v1/jobs/<job_id>/files` and
+`GET /api/v1/jobs/<job_id>/files/download`.
 
 ## Handing a request to another agent
 

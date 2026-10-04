@@ -119,8 +119,9 @@ override `SCHEDULER_INITIAL_WORKSPACE_SCHEDULE` takes precedence.
 When configured, every nightly run clones/fast-forwards the repo, drops the
 connector-manifest cache, re-runs the render dry-run, probes prompt
 divergence, and writes one `initial_workspace.sync` audit row. The
-scheduler reads `sync_schedule` **once at container start** (`build_jobs()`),
-so a UI edit takes effect only on the next scheduler restart. On instances
+scheduler re-reads `sync_schedule` every minute (`reconcile_tick`), so an edit
+takes effect within about a minute; `SCHEDULER_INITIAL_WORKSPACE_SCHEDULE`, if
+set, wins and needs a restart. On instances
 with no IWT registered the nightly job is a silent no-op (the
 `/sync-if-configured` endpoint short-circuits with `{"skipped": true}`).
 

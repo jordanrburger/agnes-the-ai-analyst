@@ -1,0 +1,671 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+
+from app.instance_config import get_value
+from src.net.ssrf_safe_client import SSRFRejected, build_async_client
+from src.wallet.chain import ChainUnavailable
+from src.wallet.limits import ReservationSettings, month_bounds
+from src.wallet.merchants import canonical_origin, check_payee, manifest_facts
+from src.wallet.networks import Network, network_for
+from src.wallet.refusals import Refusal, WalletRefused
+from src.wallet.signer import SignerMismatch
+from src.wallet.units import atomic_to_usd, usd_to_atomic
+from src.wallet.x402 import (
+    PaymentRequirement,
+    new_authorization,
+    parse_merchant_claim,
+    parse_payment_required,
+    payment_header,
+    select_requirement,
+)
+
+MAX_REQUEST_BODY = 1024 * 1024
+MAX_RESPONSE_BODY = 10 * 1024 * 1024
+MAX_PAYMENT_HEADER = 16 * 1024
+MAX_SEND_ATTEMPTS = 3
+MANIFEST_MAX_AGE = timedelta(days=1)
+RECENT_PURCHASES = 10
+STRIPPED_HEADERS = frozenset(
+    {
+        "authorization",
+        "cookie",
+        "payment-signature",
+        "x-payment",
+        "x-payment-response",
+        "payment-response",
+        "host",
+        "content-length",
+        "transfer-encoding",
+        "connection",
+    }
+)
+MERCHANT_NOTICE_RECIPIENTS = {"grant": "wallet"}
+SIGNING_UNAVAILABLE = "signing_unavailable"
+
+
+class MerchantUnreachable(Exception):
+    pass
+
+
+class InvalidPurchaseRequest(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Spender:
+    agent_id: str
+    session_id: str | None
+    funding_user_id: str
+
+
+@dataclass(frozen=True)
+class PurchaseRequest:
+    url: str
+    method: str
+    body: bytes | None
+    headers: dict[str, str]
+    max_amount_usd: str
+    purpose: str
+    expected_deliverable: str
+    idempotency_key: str
+    quote_only: bool = False
+
+
+@dataclass(frozen=True)
+class PurchaseQuote:
+    amount_usd: str
+    merchant: dict[str, Any]
+    pay_to: str
+    network: str
+    asset: str
+    resource: str
+
+
+@dataclass(frozen=True)
+class PurchaseOutcome:
+    paid: bool
+    purchase_id: str | None
+    amount_usd: str | None
+    merchant: dict[str, Any] | None
+    status: int | None
+    headers: dict[str, str]
+    body: bytes | None
+    truncated: bool
+    state: str | None
+    response_available: bool = True
+    refusal: Refusal | None = None
+
+
+@dataclass(frozen=True)
+class _Prepared:
+    method: str
+    url: str
+    headers: dict[str, str]
+    body: bytes | None
+    sha256: str
+
+
+@dataclass(frozen=True)
+class _Response:
+    status: int | None
+    headers: dict[str, str]
+    body: bytes | None
+    truncated: bool
+
+
+_NO_RESPONSE = _Response(None, {}, None, False)
+
+
+def _fingerprint(method: str, url: str, headers: dict[str, str], body: bytes | None) -> str:
+    doc = {
+        "method": method,
+        "url": url,
+        "headers": sorted([k, v] for k, v in headers.items()),
+        "body": base64.b64encode(body or b"").decode(),
+    }
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def validate_purchase_request(req: PurchaseRequest) -> int:
+    method = req.method.strip().upper()
+    if not method.isalpha():
+        raise InvalidPurchaseRequest("method must be an HTTP method name")
+    try:
+        canonical_origin(req.url)
+        return usd_to_atomic(req.max_amount_usd)
+    except ValueError as exc:
+        raise InvalidPurchaseRequest(str(exc)) from None
+
+
+def _prepare(req: PurchaseRequest) -> _Prepared:
+    validate_purchase_request(req)
+    method = req.method.strip().upper()
+    body = req.body or None
+    if body is not None and len(body) > MAX_REQUEST_BODY:
+        raise WalletRefused(Refusal.request_too_large, "request body exceeds 1 MB")
+    headers = {k.strip().lower(): str(v) for k, v in (req.headers or {}).items()}
+    headers = {k: v for k, v in headers.items() if k and k not in STRIPPED_HEADERS}
+    return _Prepared(method, req.url, headers, body, _fingerprint(method, req.url, headers, body))
+
+
+def _stored_request(row: dict[str, Any]) -> _Prepared:
+    body = row["request_body"]
+    return _Prepared(
+        row["method"],
+        row["url"],
+        dict(row["request_headers"] or {}),
+        bytes(body) if body is not None else None,
+        row["request_sha256"],
+    )
+
+
+def _retryable(status: int) -> bool:
+    return status == 402 or status >= 500
+
+
+def _delivered(status: int | None) -> bool:
+    return status is not None and 200 <= status < 300
+
+
+def _refusal_of(row: dict[str, Any] | None) -> Refusal:
+    if row is None:
+        return Refusal.purchase_in_flight
+    try:
+        return Refusal(row["refusal"])
+    except ValueError:
+        return Refusal.purchase_released if row["state"] == "released" else Refusal.purchase_in_flight
+
+
+def _released_unsigned(row: dict[str, Any]) -> WalletRefused:
+    reason = f" ({row['refusal']})" if row.get("refusal") else ""
+    return WalletRefused(
+        Refusal.purchase_released,
+        f"this purchase was released before payment{reason}; retry with a new idempotency key",
+    )
+
+
+def _merchant_view(merchant: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": merchant["id"],
+        "origin": merchant["origin"],
+        "pay_to": merchant["pay_to"],
+        "display_name": merchant.get("display_name"),
+        "status": merchant.get("status"),
+    }
+
+
+def _reservation_settings() -> ReservationSettings:
+    return ReservationSettings(
+        duplicate_window_s=int(get_value("wallet", "duplicate_window_seconds", default=600)),
+        max_purchase_atomic=usd_to_atomic(str(get_value("wallet", "max_purchase_usd", default="5"))),
+        reserved_lease_s=int(get_value("wallet", "reserved_lease_seconds", default=60)),
+    )
+
+
+def _request_timeout() -> float:
+    return float(get_value("wallet", "request_timeout_seconds", default=30))
+
+
+async def _send(client: httpx.AsyncClient, prepared: _Prepared, payment: tuple[str, str] | None) -> _Response:
+    headers = dict(prepared.headers)
+    if payment is not None:
+        headers[payment[0]] = payment[1]
+    async with client.stream(prepared.method, prepared.url, headers=headers, content=prepared.body) as response:
+        body = bytearray()
+        truncated = False
+        async for chunk in response.aiter_bytes():
+            room = MAX_RESPONSE_BODY - len(body)
+            if len(chunk) > room:
+                body.extend(chunk[:room])
+                truncated = True
+                break
+            body.extend(chunk)
+        return _Response(
+            response.status_code,
+            {k.lower(): v for k, v in response.headers.items()},
+            bytes(body),
+            truncated,
+        )
+
+
+def _default_http_client(timeout: float) -> httpx.AsyncClient:
+    return build_async_client(https_only=True, follow_redirects=False, timeout=timeout)
+
+
+def _default_spending_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("wallet"))
+
+
+def _default_turn_reader(session_id: str) -> Any:
+    from app.chat.turn_context import read_turn
+
+    return read_turn(session_id)
+
+
+class WalletService:
+    def __init__(
+        self,
+        *,
+        repo: Any = None,
+        http_client_factory: Callable[[float], httpx.AsyncClient] | None = None,
+        chain: Any = None,
+        signer: Any = None,
+        manifest_fetcher: Callable[[str], dict | None] | None = None,
+        intent_check: Callable[..., None] | None = None,
+        spending_enabled: Callable[[], bool] | None = None,
+        turn_reader: Callable[[str], Any] | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ):
+        self._repo_override = repo
+        self._http = http_client_factory or _default_http_client
+        self._chain_override = chain
+        self._signer_override = signer
+        self._manifest_fetcher = manifest_fetcher
+        self._intent_check = intent_check
+        self._spending_enabled = spending_enabled or _default_spending_enabled
+        self._turn_reader = turn_reader or _default_turn_reader
+        self._clock = clock or (lambda: datetime.now(UTC))
+
+    def _repo(self) -> Any:
+        if self._repo_override is not None:
+            return self._repo_override
+        from src.repositories import wallet_repo
+
+        return wallet_repo()
+
+    def _chain(self, network: Network) -> Any:
+        if self._chain_override is not None:
+            return self._chain_override
+        from src.wallet import chain
+
+        return chain.chain_client(network.key)
+
+    def _signer(self) -> Any:
+        if self._signer_override is not None:
+            return self._signer_override
+        from src.wallet.signer import operating_signer
+
+        return operating_signer()
+
+    def _fetch_manifest(self, origin: str) -> dict | None:
+        if self._manifest_fetcher is not None:
+            return self._manifest_fetcher(origin)
+        from src.wallet.merchants import fetch_manifest
+
+        return fetch_manifest(origin)
+
+    def _check_intent(self, *args: Any, **kwargs: Any) -> None:
+        if self._intent_check is not None:
+            self._intent_check(*args, **kwargs)
+            return
+        from src.wallet.intent import check_intent
+
+        check_intent(*args, **kwargs)
+
+    def _turn_id(self, spender: Spender, started: datetime) -> str | None:
+        if not spender.session_id:
+            return None
+        from app.chat.turn_context import started_no_later_than
+
+        turn = self._turn_reader(spender.session_id)
+        if turn is None or not started_no_later_than(turn, started):
+            return None
+        return turn.turn_id
+
+    async def purchase(self, spender: Spender, req: PurchaseRequest) -> PurchaseOutcome | PurchaseQuote:
+        started = self._clock()
+        prepared = _prepare(req)
+        repo = self._repo()
+        if not req.quote_only:
+            existing = await asyncio.to_thread(repo.get_purchase_by_key, spender.funding_user_id, req.idempotency_key)
+            if existing is not None:
+                return await self._replay(repo, spender, existing, prepared)
+        if not self._spending_enabled():
+            raise WalletRefused(Refusal.wallet_disabled)
+        wallet = await asyncio.to_thread(repo.get_active_wallet)
+        if wallet is None:
+            raise WalletRefused(Refusal.wallet_not_configured)
+        if wallet["status"] != "active":
+            raise WalletRefused(Refusal.wallet_frozen)
+        if wallet["scan_halted_reason"]:
+            raise WalletRefused(Refusal.wallet_halted)
+        mandate = await asyncio.to_thread(
+            repo.find_active_mandate, spender.agent_id, spender.session_id, spender.funding_user_id, started
+        )
+        if mandate is None:
+            raise WalletRefused(Refusal.no_active_mandate)
+        max_atomic = validate_purchase_request(req)
+        network = network_for(wallet["network"])
+        async with self._http(_request_timeout()) as client:
+            try:
+                first = await _send(client, prepared, None)
+            except (httpx.TransportError, SSRFRejected) as exc:
+                raise MerchantUnreachable(type(exc).__name__) from None
+            if first.status != 402:
+                return PurchaseOutcome(
+                    paid=False,
+                    purchase_id=None,
+                    amount_usd=None,
+                    merchant=None,
+                    status=first.status,
+                    headers=first.headers,
+                    body=first.body,
+                    truncated=first.truncated,
+                    state=None,
+                )
+            requirement = self._requirement(first, network, max_atomic)
+            merchant = await self._known_merchant(repo, spender, requirement, prepared.url, network, started)
+            if req.quote_only:
+                return PurchaseQuote(
+                    amount_usd=atomic_to_usd(requirement.amount),
+                    merchant=_merchant_view(merchant),
+                    pay_to=requirement.pay_to,
+                    network=requirement.network,
+                    asset=requirement.asset,
+                    resource=requirement.resource or prepared.url,
+                )
+            turn_id = self._turn_id(spender, started)
+            await asyncio.to_thread(
+                self._check_intent,
+                mandate["task"],
+                req.purpose,
+                req.expected_deliverable,
+                merchant,
+                requirement,
+                prepared.url,
+                context={
+                    "agent_id": spender.agent_id,
+                    "user_id": spender.funding_user_id,
+                    "session_id": spender.session_id,
+                    "turn_id": turn_id,
+                },
+            )
+            row, created = await asyncio.to_thread(
+                repo.reserve_purchase,
+                wallet_id=wallet["id"],
+                mandate_id=mandate["id"],
+                merchant_id=merchant["id"],
+                funding_user_id=spender.funding_user_id,
+                idempotency_key=req.idempotency_key,
+                amount=requirement.amount,
+                fields={
+                    "method": prepared.method,
+                    "url": prepared.url,
+                    "request_headers": prepared.headers,
+                    "request_body": prepared.body,
+                    "request_sha256": prepared.sha256,
+                    "purpose": req.purpose,
+                    "expected_deliverable": req.expected_deliverable,
+                    "agent_id": spender.agent_id,
+                    "session_id": spender.session_id,
+                    "turn_id": turn_id,
+                    "wallet_id": wallet["id"],
+                },
+                now=self._clock(),
+                settings=_reservation_settings(),
+            )
+            if not created:
+                return await self._replay(repo, spender, row, prepared)
+            signed = await self._sign(repo, row, requirement, network)
+            if signed is None:
+                current = await asyncio.to_thread(repo.get_purchase, row["id"])
+                if current is not None and current["state"] == "signed":
+                    return await self._replay(repo, spender, current, prepared)
+                refusal = _refusal_of(current)
+                if current is not None and refusal is Refusal.purchase_released:
+                    raise _released_unsigned(current)
+                raise WalletRefused(refusal)
+            header, valid_before = signed
+            return await self._deliver(repo, client, row, prepared, header, valid_before, _merchant_view(merchant))
+
+    def _requirement(self, first: _Response, network: Network, max_atomic: int) -> PaymentRequirement:
+        if len(first.headers.get("payment-required", "")) > MAX_PAYMENT_HEADER:
+            raise WalletRefused(Refusal.unsupported_terms, "payment terms header is too large")
+        if first.truncated:
+            raise WalletRefused(Refusal.unsupported_terms, "payment terms body is too large")
+        requirement = select_requirement(parse_payment_required(first.headers, first.body or b""), network)
+        if requirement.amount > max_atomic:
+            raise WalletRefused(Refusal.over_max_amount, f"the merchant asks {atomic_to_usd(requirement.amount)} USD")
+        return requirement
+
+    async def _known_merchant(
+        self,
+        repo: Any,
+        spender: Spender,
+        requirement: PaymentRequirement,
+        url: str,
+        network: Network,
+        now: datetime,
+    ) -> dict[str, Any]:
+        origin = canonical_origin(url)
+        merchant, new = await asyncio.to_thread(
+            repo.upsert_merchant, origin, requirement.pay_to, network.key, spender.agent_id
+        )
+        if new:
+            await asyncio.to_thread(
+                repo.enqueue_notice,
+                f"merchant.new:{merchant['id']}",
+                "merchant.new",
+                MERCHANT_NOTICE_RECIPIENTS,
+                {
+                    "merchant_id": merchant["id"],
+                    "origin": origin,
+                    "pay_to": requirement.pay_to,
+                    "agent_id": spender.agent_id,
+                },
+            )
+        if merchant["status"] == "blocked" or await asyncio.to_thread(repo.origin_blocked, origin):
+            raise WalletRefused(Refusal.merchant_blocked)
+        fetched_at = merchant.get("manifest_fetched_at")
+        if new or fetched_at is None or fetched_at < now - MANIFEST_MAX_AGE:
+            manifest = await asyncio.to_thread(self._fetch_manifest, origin)
+            if manifest is not None or merchant.get("manifest") is None:
+                facts = manifest_facts(manifest, network) if manifest is not None else None
+                refreshed = await asyncio.to_thread(repo.record_manifest, merchant["id"], manifest, facts, now)
+                merchant = refreshed or merchant
+        stored = merchant.get("manifest")
+        if isinstance(stored, dict):
+            check_payee(requirement, manifest_facts(stored, network))
+        return merchant
+
+    async def _sign(
+        self, repo: Any, row: dict[str, Any], requirement: PaymentRequirement, network: Network
+    ) -> tuple[tuple[str, str], datetime] | None:
+        try:
+            chain = self._chain(network)
+            on_chain = await asyncio.to_thread(chain.chain_id)
+            if on_chain != network.chain_id:
+                raise WalletRefused(Refusal.chain_unavailable, f"the {network.key} RPC points at chain {on_chain}")
+            signer = self._signer()
+            token_name, token_version = await asyncio.to_thread(chain.token_domain, requirement.asset)
+            validity = int(get_value("wallet", "authorization_validity_seconds", default=120))
+            auth = new_authorization(requirement, signer.address, int(self._clock().timestamp()), validity)
+            signature = await asyncio.to_thread(signer.sign_authorization, auth, token_name, token_version, network)
+        except WalletRefused as exc:
+            if exc.code is Refusal.chain_unavailable:
+                await asyncio.to_thread(repo.mark_released, row["id"], exc.code.value)
+            else:
+                await asyncio.to_thread(repo.mark_refused, row["id"], exc.code)
+            raise
+        except (ChainUnavailable, SignerMismatch):
+            await asyncio.to_thread(repo.mark_released, row["id"], SIGNING_UNAVAILABLE)
+            raise
+        header = payment_header(requirement, auth, signature)
+        if len(header[1]) > MAX_PAYMENT_HEADER:
+            await asyncio.to_thread(repo.mark_refused, row["id"], Refusal.unsupported_terms)
+            raise WalletRefused(Refusal.unsupported_terms, "payment header would be too large")
+        valid_before = datetime.fromtimestamp(auth.valid_before, UTC)
+        authorization = {
+            "from": auth.from_addr,
+            "to": auth.to,
+            "value": str(auth.value),
+            "valid_after": auth.valid_after,
+            "valid_before": auth.valid_before,
+            "nonce": auth.nonce,
+            "signature": signature,
+            "header_name": header[0],
+            "header_value": header[1],
+        }
+        ok = await asyncio.to_thread(
+            lambda: repo.mark_signed(
+                row["id"], signer.address, authorization, auth.nonce, valid_before, now=self._clock()
+            )
+        )
+        if not ok:
+            return None
+        return header, valid_before
+
+    async def _deliver(
+        self,
+        repo: Any,
+        client: httpx.AsyncClient,
+        row: dict[str, Any],
+        prepared: _Prepared,
+        header: tuple[str, str],
+        valid_before: datetime,
+        merchant: dict[str, Any],
+    ) -> PurchaseOutcome:
+        last = _NO_RESPONSE
+        attempts = 0
+        halted: Refusal | None = None
+        while attempts < MAX_SEND_ATTEMPTS and self._clock() < valid_before:
+            if attempts > 0:
+                halted = await asyncio.to_thread(self._resend_halted, repo, row)
+                if halted is not None:
+                    break
+            attempts += 1
+            try:
+                last = await _send(client, prepared, header)
+            except (httpx.TransportError, SSRFRejected):
+                last = _NO_RESPONSE
+            await asyncio.to_thread(self._record, repo, row["id"], last)
+            if last.status is not None and not _retryable(last.status):
+                break
+        return PurchaseOutcome(
+            paid=True,
+            purchase_id=row["id"],
+            amount_usd=atomic_to_usd(row["amount_atomic"]),
+            merchant=merchant,
+            status=last.status,
+            headers=last.headers,
+            body=last.body,
+            truncated=last.truncated,
+            state="signed",
+            refusal=halted,
+        )
+
+    @staticmethod
+    def _record(repo: Any, purchase_id: str, response: _Response) -> None:
+        claim = parse_merchant_claim(response.headers) if response.headers else None
+        repo.record_send(
+            purchase_id,
+            response.status,
+            response.headers or None,
+            response.body,
+            hashlib.sha256(response.body).hexdigest() if response.body is not None else None,
+            response.truncated,
+            asdict(claim) if claim is not None else None,
+        )
+
+    async def _replay(self, repo: Any, spender: Spender, row: dict[str, Any], prepared: _Prepared) -> PurchaseOutcome:
+        if row["request_sha256"] != prepared.sha256 or row["agent_id"] != spender.agent_id:
+            raise WalletRefused(Refusal.idempotency_conflict)
+        state = row["state"]
+        if state == "reserved":
+            raise WalletRefused(Refusal.purchase_in_flight)
+        if state == "refused":
+            raise WalletRefused(_refusal_of(row))
+        if state == "released" and row["authorization"] is None:
+            raise _released_unsigned(row)
+        merchant = {"id": row["merchant_id"], "origin": canonical_origin(row["url"])}
+        authorization = row["authorization"] or {}
+        if (
+            state == "signed"
+            and not _delivered(row["response_status"])
+            and row["valid_before"] is not None
+            and self._clock() < row["valid_before"]
+        ):
+            halted = await asyncio.to_thread(self._resend_halted, repo, row)
+            if halted is not None:
+                return replace(self._stored_outcome(row, merchant), refusal=halted)
+            header = (authorization["header_name"], authorization["header_value"])
+            async with self._http(_request_timeout()) as client:
+                return await self._deliver(
+                    repo, client, row, _stored_request(row), header, row["valid_before"], merchant
+                )
+        return self._stored_outcome(row, merchant)
+
+    def _resend_halted(self, repo: Any, row: dict[str, Any]) -> Refusal | None:
+        if not self._spending_enabled():
+            return Refusal.wallet_disabled
+        wallet = repo.get_wallet(row["wallet_id"])
+        if wallet is None or wallet["status"] != "active":
+            return Refusal.wallet_frozen
+        if wallet["scan_halted_reason"]:
+            return Refusal.wallet_halted
+        allowance = repo.get_allowance(row["funding_user_id"])
+        if allowance is None:
+            return Refusal.allowance_missing
+        if allowance["frozen"]:
+            return Refusal.user_frozen
+        return None
+
+    @staticmethod
+    def _stored_outcome(row: dict[str, Any], merchant: dict[str, Any]) -> PurchaseOutcome:
+        body = row["response_body"]
+        available = body is not None
+        return PurchaseOutcome(
+            paid=row["state"] in ("signed", "settled"),
+            purchase_id=row["id"],
+            amount_usd=atomic_to_usd(row["amount_atomic"]),
+            merchant=merchant,
+            status=row["response_status"] if available else None,
+            headers=dict(row["response_headers"] or {}) if available else {},
+            body=bytes(body) if available else None,
+            truncated=bool(row["response_truncated"]) if available else False,
+            state=row["state"],
+            response_available=available,
+        )
+
+    async def status(self, spender: Spender) -> dict[str, Any]:
+        return await asyncio.to_thread(self._status, spender)
+
+    def _status(self, spender: Spender) -> dict[str, Any]:
+        repo = self._repo()
+        now = self._clock()
+        mandate = repo.find_active_mandate(spender.agent_id, spender.session_id, spender.funding_user_id, now)
+        if mandate is None:
+            return {"mandate_id": None, "task": None, "remaining_usd": "0", "outstanding_usd": "0", "recent": []}
+        since, until = month_bounds(now) if mandate["period"] == "monthly" else (None, None)
+        usage = repo.usage_for(mandate_id=mandate["id"], since=since, until=until)
+        remaining = max(mandate["amount_atomic"] - usage.settled - usage.outstanding, 0)
+        return {
+            "mandate_id": mandate["id"],
+            "task": mandate["task"],
+            "remaining_usd": atomic_to_usd(remaining),
+            "outstanding_usd": atomic_to_usd(usage.outstanding),
+            "recent": [
+                {
+                    "purchase_id": r["id"],
+                    "state": r["state"],
+                    "amount_usd": atomic_to_usd(r["amount_atomic"]),
+                    "url": r["url"],
+                    "merchant_id": r["merchant_id"],
+                    "reserved_at": r["reserved_at"].isoformat(),
+                    "refusal": r["refusal"],
+                }
+                for r in repo.recent_purchases(mandate["id"], RECENT_PURCHASES)
+            ],
+        }

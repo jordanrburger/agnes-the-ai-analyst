@@ -32,11 +32,13 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from src.artifacts.grants import GrantDiff
+from src.artifacts.ids import prefixed
+from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
 
 _PUB_COLS = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
     "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, comments_open, "
-    "comments_visible, reader_menu, reader_menu_hidden, design_system_ref, data_mode, data_identity_user_id, "
+    "comments_visible, reader_menu, form_responses, reader_menu_hidden, design_system_ref, data_mode, data_identity_user_id, "
     "refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
@@ -77,6 +79,7 @@ _SETTINGS_WHITELIST = frozenset(
         "comments_open",
         "comments_visible",
         "reader_menu",
+        "form_responses",
         "reader_menu_hidden",
         "visibility",
         "instance_audience",
@@ -123,6 +126,7 @@ _LIST_SORTS = {
     "created": "p.created_at DESC",
     "title": "lower(p.title) ASC",
     "opens": "opens_total DESC NULLS LAST, p.updated_at DESC",
+    "relevance": "search_rank DESC, p.updated_at DESC",
 }
 
 #: Who may see an artifact's open counts in the list: readership must be on,
@@ -473,6 +477,11 @@ class ArtifactsPgRepository:
         if owner:
             where += " AND p.owner_user_id = :owner"
             params["owner"] = owner
+        search_join = ""
+        rank_col = ""
+        searching = bool(q and q.strip())
+        if sort == "relevance" and not searching:
+            sort = "updated"
         if q and q.strip():
             tag_match = (
                 "OR EXISTS (SELECT 1 FROM artifact_user_tags ut "
@@ -485,9 +494,18 @@ class ArtifactsPgRepository:
                 f"OR u.email ILIKE :q ESCAPE '\\' {tag_match}"
                 "OR hv.summary ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
                 "jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) AS kw(k) "
-                "WHERE kw.k ILIKE :q ESCAPE '\\'))"
+                "WHERE kw.k ILIKE :q ESCAPE '\\') "
+                "OR si.tsv @@ websearch_to_tsquery('simple', :qraw))"
             )
             params["q"] = f"%{_escape_like(q.strip())}%"
+            params["qraw"] = q.strip()
+            search_join = (
+                "LEFT JOIN artifact_search_index si ON si.artifact_id = p.id AND si.version_number = p.head_version"
+            )
+            rank_col = (
+                "COALESCE(ts_rank(si.tsv, websearch_to_tsquery('simple', :qraw)), 0) "
+                "+ CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN 1 ELSE 0 END AS search_rank,"
+            )
         sql = f"""
             SELECT {_PUB_COLS_P},
                    u.name AS owner_name, u.email AS owner_email,
@@ -534,10 +552,12 @@ class ArtifactsPgRepository:
                    hv.summary_source AS head_summary_source,
                    {_I_WATCH} AS i_watch,
                    (SELECT COUNT(*) FROM artifact_webhooks wh WHERE wh.artifact_id = p.id AND wh.active) AS webhook_count,
+                   {rank_col}
                    COUNT(*) OVER () AS total_count
               FROM artifacts p
               LEFT JOIN users u ON u.id = p.owner_user_id
               {_HEAD_VERSION_JOIN}
+              {search_join}
               LEFT JOIN LATERAL (
                 SELECT COUNT(*) AS opens_total,
                        COUNT(DISTINCT r.user_id) FILTER (WHERE NOT r.anonymous) AS opens_unique
@@ -566,7 +586,12 @@ class ArtifactsPgRepository:
             row["role_group_ids"] = list(row.get("role_group_ids") or [])
             row["my_tags"] = list(row["my_tags"] or [])
             row["head_keywords"] = _keywords(row["head_keywords"])
+            row.pop("search_rank", None)
             out.append(row)
+        if searching and out:
+            snippets = self.search_snippets([r["id"] for r in out], q.strip())  # type: ignore[union-attr]
+            for row in out:
+                row["search_snippet"] = snippets.get(row["id"])
         if not out and params["offset"]:
             # Past the end of the set: the window function had no row to ride
             # on, so ask for the size directly rather than reporting 0.
@@ -575,7 +600,7 @@ class ArtifactsPgRepository:
                     conn.execute(
                         sa.text(
                             "SELECT COUNT(*) FROM artifacts p LEFT JOIN users u ON u.id = p.owner_user_id "
-                            f"{_HEAD_VERSION_JOIN} WHERE {where}"
+                            f"{_HEAD_VERSION_JOIN} {search_join} WHERE {where}"
                         ),
                         {k: v for k, v in params.items() if k not in ("limit", "offset")},
                     ).scalar_one()
@@ -1319,6 +1344,13 @@ class ArtifactsPgRepository:
 
     def delete_version(self, conn: Connection, artifact_id: str, number: int) -> dict[str, Any]:
         """Delete one version, RETURNING the row so the caller keeps its keys."""
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_decisions SET version_number = NULL, updated_at = current_timestamp "
+                "WHERE artifact_id = :pid AND version_number = :n"
+            ),
+            {"pid": artifact_id, "n": number},
+        )
         row = (
             conn.execute(
                 sa.text("DELETE FROM artifact_versions WHERE artifact_id = :pid AND number = :n RETURNING *"),
@@ -2515,6 +2547,135 @@ class ArtifactsPgRepository:
                 .all()
             )
         return [_row(r) for r in rows]  # type: ignore[misc]
+
+    def upsert_search_index(self, artifact_id: str, number: int, *, title: str, meta: str, body: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO artifact_search_index (artifact_id, version_number, body, tsv, indexed_at)
+                    VALUES (:id, :n, :body,
+                            setweight(to_tsvector('simple', :title), 'A')
+                            || setweight(to_tsvector('simple', :meta), 'B')
+                            || setweight(to_tsvector('simple', :body), 'C'),
+                            now())
+                    ON CONFLICT (artifact_id) DO UPDATE
+                       SET version_number = EXCLUDED.version_number, body = EXCLUDED.body,
+                           tsv = EXCLUDED.tsv, indexed_at = EXCLUDED.indexed_at
+                    """
+                ),
+                {"id": artifact_id, "n": number, "title": title, "meta": meta, "body": body},
+            )
+
+    def delete_search_index(self, artifact_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM artifact_search_index WHERE artifact_id = :id"), {"id": artifact_id})
+
+    _STALE_INDEX_WHERE = "p.head_version IS NOT NULL AND (s.artifact_id IS NULL OR s.version_number <> p.head_version OR s.indexed_at = 'epoch'::timestamptz)"
+
+    def stale_index_ids(self, limit: int, exclude: Collection[str] = ()) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT p.id FROM artifacts p LEFT JOIN artifact_search_index s ON s.artifact_id = p.id "
+                    f"WHERE {self._STALE_INDEX_WHERE} AND p.id <> ALL(:exclude) "
+                    "ORDER BY p.updated_at DESC, p.id LIMIT :limit"
+                ),
+                {"limit": int(limit), "exclude": list(exclude)},
+            ).all()
+        return [r[0] for r in rows]
+
+    def has_stale_index(self) -> bool:
+        return bool(self.stale_index_ids(1))
+
+    def search_snippets(self, artifact_ids: list[str], query: str) -> dict[str, str]:
+        if not artifact_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT artifact_id, ts_headline('simple', body, websearch_to_tsquery('simple', :q), "
+                    "'StartSel=' || :start || ', StopSel=' || :stop || "
+                    "', MaxFragments=1, MaxWords=30, MinWords=10, ShortWord=2') "
+                    "FROM artifact_search_index "
+                    "WHERE artifact_id = ANY(:ids) "
+                    "AND to_tsvector('simple', body) @@ websearch_to_tsquery('simple', :q)"
+                ),
+                {"ids": list(artifact_ids), "q": query, "start": SNIPPET_START, "stop": SNIPPET_STOP},
+            ).all()
+        return {r[0]: r[1] for r in rows}
+
+    def replace_reference_links(self, source_id: str, source_version: int | None, target_ids: list[str]) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("DELETE FROM artifact_links WHERE source_artifact_id = :s AND kind = 'reference'"),
+                {"s": source_id},
+            )
+            for target in target_ids:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO artifact_links (id, source_artifact_id, target_artifact_id, kind, source_version) "
+                        "SELECT CAST(:id AS varchar), CAST(:s AS varchar), a.id, 'reference', CAST(:v AS integer) "
+                        "FROM artifacts a WHERE a.id = :t AND a.id <> CAST(:s AS varchar) "
+                        "ON CONFLICT DO NOTHING"
+                    ),
+                    {"id": prefixed("alk"), "s": source_id, "t": target, "v": source_version},
+                )
+
+    def add_related_link(self, source_id: str, target_id: str, created_by: str | None) -> bool:
+        first, second = sorted((source_id, target_id))
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_links (id, source_artifact_id, target_artifact_id, kind, created_by) "
+                    "VALUES (:id, :a, :b, 'related', :by) ON CONFLICT DO NOTHING"
+                ),
+                {"id": prefixed("alk"), "a": first, "b": second, "by": created_by},
+            )
+        return bool(result.rowcount)
+
+    def remove_related_links(self, artifact_id: str, other_id: str) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "DELETE FROM artifact_links WHERE kind = 'related' AND "
+                    "((source_artifact_id = :a AND target_artifact_id = :b) "
+                    "OR (source_artifact_id = :b AND target_artifact_id = :a))"
+                ),
+                {"a": artifact_id, "b": other_id},
+            )
+        return int(result.rowcount)
+
+    def link_rows(self, artifact_id: str, *, limit: int = 200) -> dict[str, list[dict[str, Any]]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """
+                    SELECT CASE WHEN source_artifact_id = :id THEN target_artifact_id ELSE source_artifact_id END
+                               AS other_id,
+                           CASE WHEN kind = 'related' THEN 'related'
+                                WHEN source_artifact_id = :id THEN 'references' ELSE 'referenced_by' END AS direction,
+                           source_artifact_id AS source_id, target_artifact_id AS target_id,
+                           kind, source_version, created_at
+                      FROM artifact_links
+                     WHERE source_artifact_id = :id OR target_artifact_id = :id
+                     ORDER BY created_at DESC, id
+                    """
+                    ),
+                    {"id": artifact_id},
+                )
+                .mappings()
+                .all()
+            )
+        out: dict[str, list[dict[str, Any]]] = {"related": [], "references": [], "referenced_by": []}
+        for r in rows:
+            bucket = out[r["direction"]]
+            if len(bucket) < limit:
+                bucket.append(
+                    {k: r[k] for k in ("other_id", "source_id", "target_id", "kind", "source_version", "created_at")}
+                )
+        return out
 
     def _version_keys(self, conn: Connection, artifact_id: str) -> list[str]:
         rows = conn.execute(

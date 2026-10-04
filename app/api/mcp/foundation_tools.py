@@ -19,6 +19,7 @@ transports.
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import hashlib
 import json
@@ -26,12 +27,13 @@ from collections.abc import Callable
 from datetime import UTC
 from pathlib import Path
 from typing import Annotated, Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import httpx
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
+from app.auth.public_url import pinned_public_base_url
 from src.mcp_tooling import (
     compact_graph_result,
     compact_listing,
@@ -42,6 +44,13 @@ from src.mcp_tooling import (
     progressive_tool,
 )
 from src.models.issue_reports import ISSUE_STATUS_ACTIVE
+
+
+def _with_paid_fetch_guidance(fn):
+    from app.chat.runner import PAID_FETCH_GUIDANCE
+
+    fn.__doc__ = (fn.__doc__ or "").replace("{PAID_FETCH_GUIDANCE}", PAID_FETCH_GUIDANCE)
+    return fn
 
 
 def _path_segment(value: object) -> str:
@@ -114,6 +123,13 @@ def _raise_for_status_with_detail(r: httpx.Response) -> None:
         request=r.request,
         response=r,
     )
+
+
+#: Cap on a file `agent_job_file_download` inlines as base64 in its JSON
+#: response, rather than handing back a `download_url` for the caller to
+#: fetch separately. Conservative on purpose: base64 grows bytes by roughly a
+#: third, and every inlined byte lands in the calling model's context window.
+_MCP_INLINE_MAX_BYTES = 256 * 1024
 
 
 def _split_marketplace_id(item_id: str) -> tuple[str, str, str]:
@@ -537,6 +553,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "collection_update",
     "knowledge_search",
     "glossary_search",
+    "glossary_get",
     # The metric REGISTRY (`metric_definitions`) — canonical SQL and business
     # rules for a named business metric. Triple-surface with GET /api/metrics
     # + GET /api/metrics/{id} + `agnes catalog --metrics [--show <id>]`.
@@ -553,6 +570,11 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # never to invent.
     "metrics_list",
     "metric_get",
+    "wallet_overview",
+    "wallet_purchases",
+    "wallet_paid_fetch",
+    "wallet_status",
+    "wallet_discover",
     # Open semantic-layer contract (Task 12) — read-only search + get over
     # canonical Ossie semantic models. Triple-surface with
     # GET /api/semantic-models/search + GET /api/semantic-models/{slug}.yaml
@@ -796,6 +818,14 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # actual gap behind a Slack bug report (a non-admin agent-profile caller
     # had no non-admin way to poll a job they started).
     "agent_job_get",
+    # An `agent_ask` job's generated output files (TEAG-234) — mirrors
+    # `agent_job_get`'s job_id-scoped, owner-only posture. `agent_job_files`
+    # lists them (GET /api/v1/jobs/{job_id}/files); `agent_job_file_download`
+    # fetches one, inlining small files as base64 and handing back a
+    # `download_url` (authenticated by the caller's own bearer token, never
+    # a secret in the URL) for anything over the inline size cap.
+    "agent_job_files",
+    "agent_job_file_download",
     # Agent-as-API monthly usage (agent-api V1b, Task 8) — triple-surface
     # with GET /api/v1/agents/{slug}/usage + `agnes agent usage`.
     "agent_usage",
@@ -914,6 +944,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_read",
     "artifact_query",
     "artifact_reads",
+    "artifact_links",
+    "artifact_link_add",
+    "artifact_link_remove",
     "artifact_webhook_add",
     "artifact_webhook_test",
     "design_system_list",
@@ -936,6 +969,11 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_pin_head",
     "artifact_comment_reply",
     "artifact_comment_delete",
+    "artifact_decisions",
+    "artifact_decision_add",
+    "artifact_decision_update",
+    "artifact_decision_delete",
+    "artifact_decision_suggest",
     "artifact_webhook_list",
     "artifact_webhook_remove",
     "artifact_tag_list",
@@ -1092,7 +1130,9 @@ GRAPH_TOOL_NAMES: frozenset[str] = frozenset(
 #: — the same shape as the fact tools above, found by the issue-#2475 audit of
 #: which groups still describe a surface their instance does not have.
 #: ``agent_job_get`` self-calls ``GET /api/v1/jobs/{job_id}`` on that same
-#: router, so it is gated exactly like its six siblings.
+#: router, so it is gated exactly like its six siblings — as are
+#: ``agent_job_files``/``agent_job_file_download`` (TEAG-234), which self-call
+#: ``GET /api/v1/jobs/{job_id}/files``/``.../download`` on the same router.
 AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "agent_list",
@@ -1104,6 +1144,8 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_schedules",
         "agent_run_report_outcome",
         "agent_job_get",
+        "agent_job_files",
+        "agent_job_file_download",
         # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
         "agent_builder_propose",
     }
@@ -1143,6 +1185,10 @@ RETIRED_TOOL_NAMES: frozenset[str] = frozenset(RETIRED_TOOL_ALIASES)
 
 ADMIN_TOOL_NAMES: frozenset[str] = frozenset(n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_"))
 
+ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
+    n for n in FOUNDATION_TOOL_NAMES if n.startswith(("artifact_", "design_system_", "admin_artifacts_"))
+)
+
 #: What `metrics_list` keeps from a registry row. `GET /api/metrics` returns
 #: the FULL record — `sql`, every `sql_variants` entry, `validation`,
 #: `expression`, `filters` — which is the wrong payload for a discovery call:
@@ -1178,8 +1224,21 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: mentions the flag — the common case.
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", False),
-    (frozenset(DATA_APP_TOOL_NAMES), "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
+    (frozenset(DATA_APP_TOOL_NAMES) | {"data_app_link"}, "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
+    (ARTIFACT_TOOL_NAMES, "artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
+    (
+        frozenset({"wallet_overview", "wallet_purchases", "wallet_paid_fetch", "wallet_status", "wallet_discover"}),
+        "wallet",
+        "enabled",
+        "",
+        False,
+    ),
+)
+
+
+_WALLET_DISCOVER_NOTE = (
+    "Listed services are not an endorsement; quote one with wallet_paid_fetch quote_only before buying."
 )
 
 
@@ -1264,7 +1323,14 @@ def _artifact_content_payload(html: str | None, markdown: str | None, markdown_s
 
 
 def _artifact_comment_payload(
-    *, body: str, quote: str | None, version: int | None, title: str | None, prefix: str, suffix: str
+    *,
+    body: str,
+    quote: str | None,
+    version: int | None,
+    title: str | None,
+    prefix: str,
+    suffix: str,
+    mentions: list[str] | None = None,
 ) -> dict:
     """The ``POST …/comments`` body ``artifact_comment`` sends. A quote makes
     a passage comment (``selector`` = exact + context); without one the
@@ -1278,6 +1344,8 @@ def _artifact_comment_payload(
         payload["version"] = version
     if title is not None:
         payload["title"] = title
+    if mentions:
+        payload["mentions"] = mentions
     return payload
 
 
@@ -1693,6 +1761,30 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
+    async def glossary_get(term_id: str) -> dict:
+        """Read one business-term definition (glossary) by its id.
+
+        Use the `id` a `glossary_search` hit carries. Same RBAC tier as
+        `glossary_search` (any authenticated user). Mirrors
+        `GET /api/glossary/{id}` and `agnes glossary show`.
+
+        Args:
+            term_id: The glossary term id from `glossary_search`.
+        """
+        from urllib.parse import quote
+
+        if not term_id or any(segment in ("", ".", "..") for segment in term_id.split("/")):
+            raise ValueError("term_id must be a glossary term id, without empty or dot path segments")
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/glossary/{quote(term_id, safe='/')}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
     async def metrics_list(category: str = "", offset: int = 0) -> dict:
         """List the registered business metrics you can see (RBAC-filtered).
 
@@ -1820,6 +1912,196 @@ def register_foundation_tools(
             r = await c.get(f"{base_url}/api/metrics/{quoted}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True)
+    async def wallet_overview() -> dict:
+        """Read the Agent Wallet's finance overview. For finance: an Admin or a holder of the Agent Wallet grant.
+
+        An agent checks its own budget with `wallet_status`, not here: a 403
+        from this tool means the caller is not finance, which is expected and
+        not a fault.
+
+        Returns `address`, `network`, `status` (`active` or `frozen`),
+        `balance_usd` (null with a `balance_error` of `not_configured` or
+        `chain_unavailable` when the chain cannot be read), `outstanding_usd`
+        (reserved plus signed, not yet settled), `settled_today_usd`,
+        `settled_month_usd`, `signed_count`, `scan_cursor_block` and
+        `scan_halted_reason`. Read-only: freezing the wallet or blocking a
+        Merchant is a human action and has no tool.
+
+        Mirrors ``GET /api/v1/wallet/overview`` and ``agnes admin wallet overview``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/v1/wallet/overview", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def wallet_purchases(
+        user_id: str = "",
+        agent_id: str = "",
+        merchant_id: str = "",
+        mandate_id: str = "",
+        state: str = "",
+        since: str = "",
+        limit: int = 100,
+    ) -> dict:
+        """List Wallet Purchases across every user, newest first. For finance: an Admin or a holder of the Agent Wallet grant.
+
+        An agent checks its own purchases and remaining budget with
+        `wallet_status`, not here: a 403 from this tool means the caller is
+        not finance, which is expected and not a fault.
+
+        Each entry carries `id`, `reserved_at`, `funding_user_id`, `agent_id`,
+        `session_id`, `turn_id`, `merchant_origin`, `url`, `purpose`,
+        `amount_usd`, `state` (`reserved`, `signed`, `settled`, `released` or
+        `refused`), `refusal`, `tx_hash` and `response_status`.
+
+        Args:
+            user_id: Only purchases funded by this Funding User.
+            agent_id: Only purchases made by this agent.
+            merchant_id: Only purchases from this Merchant.
+            mandate_id: Only purchases under this Spending Mandate.
+            state: Only purchases in this state.
+            since: ISO-8601 timestamp; only purchases reserved at or after it.
+            limit: Max rows (default 100, at most 1000).
+
+        Mirrors ``GET /api/v1/wallet/finance/purchases`` and ``agnes admin wallet purchases``.
+        """
+        params = {
+            k: v
+            for k, v in {
+                "user_id": user_id,
+                "agent_id": agent_id,
+                "merchant_id": merchant_id,
+                "mandate_id": mandate_id,
+                "state": state,
+                "since": since,
+                "limit": limit,
+            }.items()
+            if v != ""
+        }
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/wallet/finance/purchases", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            rows = r.json()
+        return {"purchases": rows, "count": len(rows)}
+
+    @tool(read_only=False, destructive=True, open_world=True)
+    @_with_paid_fetch_guidance
+    async def wallet_paid_fetch(
+        url: str,
+        max_amount_usd: str,
+        purpose: str,
+        expected_deliverable: str,
+        method: str = "GET",
+        body: str = "",
+        headers: dict[str, str] | None = None,
+        idempotency_key: str = "",
+        quote_only: bool = False,
+    ) -> dict:
+        """Fetch an HTTPS URL and pay its x402 price (HTTP 402) in USDC from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. Quote first with quote_only true. A refusal code means pick another path. Retry with the same idempotency_key, never re-buy.
+
+        {PAID_FETCH_GUIDANCE}
+
+        Set max_amount_usd to the most you will pay for this one request, and
+        state purpose and expected_deliverable truthfully: they are checked
+        against the mandate's task. Refusal reasons include no mandate,
+        mandate or allowance exhausted, merchant blocked and over your max
+        amount.
+
+        Works only inside an agent run that holds a Spending Mandate; any
+        other caller is refused with `wallet_requires_agent`. `delivered`
+        false with `paid` true means the merchant took the authorization but
+        sent no content yet. A UTF-8 response body comes back as text in
+        `body` (cut at 200 KB, flagged `body_truncated_for_model`); any other
+        body stays base64 and is flagged `body_is_base64`.
+
+        Args:
+            url: HTTPS URL to fetch.
+            max_amount_usd: Most you will pay for this request, e.g. "0.25".
+            purpose: Why this purchase serves the mandate's task.
+            expected_deliverable: What the response should contain.
+            method: HTTP method, default GET.
+            body: Request body as UTF-8 text.
+            headers: Request headers.
+            idempotency_key: Key of an earlier call to retry; minted when empty.
+            quote_only: true returns the merchant's price and terms without paying.
+
+        Mirrors ``POST /api/v1/wallet/purchases`` and ``agnes wallet buy``.
+        """
+        import uuid
+
+        from app.chat import runner as chat_runner
+
+        key = idempotency_key or uuid.uuid4().hex
+        if not url:
+            return {"error": "invalid_request", "detail": "url is required", "idempotency_key": key}
+        payload: dict[str, Any] = {
+            "url": url,
+            "method": method or "GET",
+            "max_amount_usd": max_amount_usd,
+            "purpose": purpose,
+            "expected_deliverable": expected_deliverable,
+            "headers": {str(k): str(v) for k, v in (headers or {}).items()},
+            "idempotency_key": key,
+            "quote_only": bool(quote_only),
+        }
+        if body:
+            payload["body_base64"] = base64.b64encode(body.encode("utf-8")).decode()
+        status, data = await _wallet_call("POST", "/api/v1/wallet/purchases", json_body=payload)
+        return chat_runner.present_purchase(status, data, key)
+
+    @tool(read_only=True)
+    async def wallet_status() -> dict:
+        """Show this agent run's Spending Mandate: its task, remaining and outstanding USD, and recent Wallet Purchases with their states. Free; call it before buying to check what you can still spend.
+
+        Works only inside an agent run; any other caller is refused with
+        `wallet_requires_agent`.
+
+        Mirrors ``GET /api/v1/wallet/status`` and ``agnes wallet status``.
+        """
+        from app.chat import runner as chat_runner
+
+        status, data = await _wallet_call("GET", "/api/v1/wallet/status")
+        return data if status == 200 else chat_runner.wallet_error(status, data)
+
+    @tool(read_only=True)
+    async def wallet_discover(query: str, max_price_usd: str = "", limit: int = 20) -> dict:
+        """Search the public x402 discovery catalog for paid HTTP services the Agent Wallet can pay (its network, USDC, exact scheme), cheapest first. Every word of the query must appear in the service's description or URL. The catalog lists services others have paid; it is not an endorsement. Free and read-only; quote a service with wallet_paid_fetch quote_only true before buying it.
+
+        Args:
+            query: Words to look for, e.g. "weather forecast".
+            max_price_usd: Highest price per call in USD, e.g. "0.05".
+            limit: Maximum services returned (1-100, default 20).
+
+        Mirrors ``GET /api/v1/wallet/services`` and ``agnes wallet discover``.
+        """
+        from app.chat import runner as chat_runner
+
+        params: dict[str, Any] = {"query": query, "limit": max(1, min(100, int(limit)))}
+        if max_price_usd.strip():
+            params["max_price_usd"] = max_price_usd.strip()
+        status, data = await _wallet_call("GET", "/api/v1/wallet/services", params=params)
+        if status != 200:
+            return chat_runner.wallet_error(status, data)
+        return {**data, "note": _WALLET_DISCOVER_NOTE}
+
+    async def _wallet_call(
+        method: str, path: str, *, json_body: dict | None = None, params: dict | None = None
+    ) -> tuple[int | None, dict]:
+        timeout = httpx.Timeout(connect=15.0, read=180.0, write=30.0, pool=15.0)
+        try:
+            async with httpx.AsyncClient() as c:
+                r = await c.request(
+                    method, f"{base_url}{path}", headers=headers_fn(), json=json_body, params=params, timeout=timeout
+                )
+            data = r.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            return None, {"error": "wallet_request_failed", "detail": type(exc).__name__}
+        return r.status_code, data if isinstance(data, dict) else {"error": "bad_response"}
 
     @tool(read_only=True)
     async def semantic_model_search(query: str, k: int = 10) -> dict:
@@ -5491,8 +5773,10 @@ def register_foundation_tools(
         One chronological feed folding in ``audit_log`` (admin/API actions),
         ``sync_history`` (table syncs), ``llm_usage`` (per-call agent token
         accounting), and ``agent_scope_snapshots`` (agent-runtime effective
-        scope at spawn). ``chat_messages`` is never included — privacy
-        decision, no admin viewer for chat transcripts by design.
+        scope at spawn). ``chat_messages`` is never part of this feed.
+        Chat transcripts are a separate surface: while
+        ``sessions.include_chat`` is on (the default) an admin reads them at
+        ``/admin/sessions``.
 
         Args:
             since_minutes: How far back to look (default 1440 = 24h, max 43200 = 30d).
@@ -5839,6 +6123,117 @@ def register_foundation_tools(
             r = await c.get(f"{base_url}/api/v1/jobs/{_path_segment(job_id)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True)
+    async def agent_job_files(job_id: str) -> dict:
+        """List the files a background `agent_ask` job's run produced.
+
+        Files an agent writes under `outputs/` in its sandbox are harvested
+        into a durable store at turn-end, so they are listed here whether or
+        not the sandbox that produced them still exists. Same ownership rule
+        as ``agent_job_get``: 404 if the job doesn't exist, belongs to a
+        different owner, or (agent PAT) a different agent than your own
+        scope — never distinguished in the response.
+
+        Args:
+            job_id: The job id from a prior ``agent_ask`` / ``POST
+                    /responses`` ``202`` response.
+
+        Returns ``{"files": [{"path", "name", "size_bytes", "modified_at"}],
+        "truncated", "source", "supported"}``. A job that has not reached a
+        session yet (still queued/running) returns an empty ``files`` list,
+        not an error — there is nothing written yet. Use ``path`` from an
+        entry here as the ``path`` argument to ``agent_job_file_download``.
+        Mirrors ``GET /api/v1/jobs/{job_id}/files``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/v1/jobs/{_path_segment(job_id)}/files", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_job_file_download(job_id: str, path: str) -> dict:
+        """Fetch one file a background `agent_ask` job's run produced.
+
+        Small files come back inline so a single call is enough: bytes are
+        base64-encoded under ``_MCP_INLINE_MAX_BYTES`` (256 KiB, chosen to
+        keep a base64 blob from bloating the calling model's context — over
+        it every time, base64 grows content by roughly a third). A file over
+        that cap comes back as metadata plus a ``download_url`` pointing at
+        the underlying REST route instead — no secret rides in that URL; it
+        is authenticated by the SAME PAT/agent-PAT bearer token this tool
+        call used, sent as an ``Authorization`` header when you fetch it.
+
+        Args:
+            job_id: The job id from a prior ``agent_ask`` / ``POST
+                    /responses`` ``202`` response.
+            path:   A session-relative file path from ``agent_job_files``'s
+                    listing (its ``path`` field, e.g. ``outputs/report.csv``).
+
+        Returns ``{"name", "size_bytes", "inline"}`` plus either
+        ``"content_base64"`` (when ``inline`` is ``true``) or
+        ``"download_url"`` + ``"note"`` (when it is ``false``). ``download_url``
+        is ``null`` (with an explanatory ``note``) if this instance has no
+        ``AGNES_BASE_URL``/``SERVER_URL`` pinned — there is no way to build a
+        URL a remote client could actually reach. 404 if the job doesn't
+        exist, belongs to someone else, has no session yet, or ``path``
+        doesn't resolve inside it.
+        """
+        name = path.rsplit("/", 1)[-1] or path
+        download_path = f"{base_url}/api/v1/jobs/{_path_segment(job_id)}/files/download"
+
+        def _too_large(size_bytes: int) -> dict:
+            query = urlencode({"path": path})
+            origin = pinned_public_base_url()
+            if origin is None:
+                # No AGNES_BASE_URL / SERVER_URL pinned: `public_base_url()`
+                # would silently fall back to `http://localhost:8000`, which
+                # a remote Desktop/MCP client can never reach (Devin Review
+                # on #3082) — an honest "we don't know the public URL" beats
+                # a download_url that looks valid and always fails.
+                return {
+                    "name": name,
+                    "size_bytes": size_bytes,
+                    "inline": False,
+                    "download_url": None,
+                    "note": (
+                        "File exceeds the inline size cap and this instance has no public URL pinned "
+                        "(AGNES_BASE_URL or SERVER_URL), so a working download_url cannot be built for "
+                        "a remote client. Ask an admin to set one, or fetch the file from the web chat UI."
+                    ),
+                }
+            return {
+                "name": name,
+                "size_bytes": size_bytes,
+                "inline": False,
+                "download_url": f"{origin}/api/v1/jobs/{_path_segment(job_id)}/files/download?{query}",
+                "note": (
+                    "File exceeds the inline size cap — fetch download_url yourself, authenticated with "
+                    "the same PAT/agent-PAT bearer token you used for this tool call "
+                    "(Authorization: Bearer <token>). Never share that token in the URL itself."
+                ),
+            }
+
+        async with (
+            httpx.AsyncClient() as c,
+            c.stream("GET", download_path, params={"path": path}, headers=headers_fn(), timeout=60) as r,
+        ):
+            if r.status_code >= 400:
+                await r.aread()
+                _raise_for_status_with_detail(r)
+            content_length = r.headers.get("content-length")
+            if content_length is not None and int(content_length) > _MCP_INLINE_MAX_BYTES:
+                return _too_large(int(content_length))
+            data = await r.aread()
+
+        if len(data) > _MCP_INLINE_MAX_BYTES:
+            return _too_large(len(data))
+        return {
+            "name": name,
+            "size_bytes": len(data),
+            "inline": True,
+            "content_base64": base64.b64encode(data).decode("ascii"),
+        }
 
     @tool(read_only=True)
     async def agent_usage(slug: str, period: str = "") -> dict:
@@ -7101,7 +7496,7 @@ def register_foundation_tools(
                              (``https://<reader host>/p/<share_id>``).
 
         Returns ``{"id", "share_id", "title", "status", "visibility",
-        "head_version", "comments_open", "comments_visible",
+        "head_version", "comments_open", "comments_visible", "form_responses",
         "reader_menu", "reader_menu_hidden", "url", "raw_url", "meta_url", "versions_url",
         "review_url", "head_summary", "head_keywords", ...}``. ``status`` is the DOCUMENT's ``"draft"`` /
         ``"final"`` / ``"trashed"`` — read it before calling
@@ -7127,7 +7522,7 @@ def register_foundation_tools(
         offset: int = 0,
         keyword: str | None = None,
         owner: str | None = None,
-        sort: Literal["updated", "created", "opens", "title"] = "updated",
+        sort: Literal["updated", "created", "opens", "title", "relevance"] | None = None,
         has_live_data: bool | None = None,
     ) -> dict:
         """List artifacts you can read — yours, and those shared with you.
@@ -7140,9 +7535,11 @@ def register_foundation_tools(
                     reachable through one of your groups, a Commenter/Editor
                     role or instance-wide visibility), ``"all"`` (both,
                     default), ``"instance"`` (every artifact — admins only).
-            q:      Search title, owner name/email, your own tags and the
-                    current version's summary and keywords
-                    (case-insensitive substring).
+            q:      Search title, owner name/email, your own tags, the
+                    current version's summary and keywords and the text of
+                    the current document. Ranked by relevance; each row then
+                    carries ``search_snippet`` (an HTML-escaped excerpt with
+                    the matches in ``<mark>``).
             tag:    Only artifacts carrying this one of your private tags
                     (see ``artifact_tag``).
             offset: Skip this many rows — page with ``limit``/``offset``
@@ -7152,8 +7549,9 @@ def register_foundation_tools(
             owner:  Only artifacts owned by exactly this user id
                     (``owner_user_id`` from a row) — unlike ``q``, an exact
                     match, not a substring search of the owner's name/email.
-            sort:   ``"updated"`` (default, newest change first),
-                    ``"created"``, ``"opens"`` (most-read first) or ``"title"``.
+            sort:   ``"updated"`` (default without ``q``, newest change first),
+                    ``"relevance"`` (default with ``q``), ``"created"``,
+                    ``"opens"`` (most-read first) or ``"title"``.
             has_live_data: ``True`` for only artifacts that carry live-data
                     queries (the list page's "Live data" filter), ``False``
                     for only those without. Omit for both.
@@ -7181,7 +7579,7 @@ def register_foundation_tools(
             params["keyword"] = keyword
         if owner:
             params["owner"] = owner
-        if sort != "updated":
+        if sort is not None:
             params["sort"] = sort
         if has_live_data is not None:
             params["has_live_data"] = has_live_data
@@ -7413,6 +7811,7 @@ def register_foundation_tools(
         artifact_id: str,
         status: Literal["open", "addressed", "dismissed"] | None = None,
         kind: Literal["passage", "document"] | None = None,
+        origin: Literal["comment", "form"] | None = None,
         version: int | None = None,
     ) -> dict:
         """List an artifact's comments — both kinds — read them before writing one.
@@ -7429,6 +7828,9 @@ def register_foundation_tools(
             status:         ``"open"`` | ``"addressed"`` | ``"dismissed"``;
                              omit for every status.
             kind:           ``"passage"`` | ``"document"``; omit for both.
+            origin:         ``"comment"`` (written by a reader) | ``"form"``
+                             (an answer sent through the document's own form);
+                             omit for both.
             version:        Only threads about this version number.
 
         Returns ``{"data": [{"id", "kind", "version_number", "selector",
@@ -7445,6 +7847,8 @@ def register_foundation_tools(
             params["status"] = status
         if kind is not None:
             params["kind"] = kind
+        if origin is not None:
+            params["origin"] = origin
         if version is not None:
             params["version"] = version
         async with httpx.AsyncClient() as c:
@@ -7484,6 +7888,7 @@ def register_foundation_tools(
         title: str | None = None,
         prefix: str = "",
         suffix: str = "",
+        mentions: list[str] | None = None,
     ) -> dict:
         """Comment on an artifact — ONE document comment, or a comment on one quoted passage.
 
@@ -7512,6 +7917,11 @@ def register_foundation_tools(
                              (max 200 characters).
             prefix:         A few dozen characters immediately before the quote.
             suffix:         A few dozen characters immediately after the quote.
+            mentions:       Emails (or user ids) of people to notify. Each
+                             must be able to read the new thread, else the
+                             call fails with ``mention_not_allowed`` naming
+                             them; you are never notified of your own.
+                             Write ``@Name`` in the body too.
 
         Returns the created thread — ``{"id", "kind", "version_number",
         "status": "open", "artifact_title", "url", ...}``. Confirm it to
@@ -7522,7 +7932,7 @@ def register_foundation_tools(
         """
         artifact_id = await _artifact_id(artifact_id)
         payload = _artifact_comment_payload(
-            body=body, quote=quote, version=version, title=title, prefix=prefix, suffix=suffix
+            body=body, quote=quote, version=version, title=title, prefix=prefix, suffix=suffix, mentions=mentions
         )
         async with httpx.AsyncClient() as c:
             r = await c.post(
@@ -7875,6 +8285,76 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True, title="Get Artifact Links")
+    async def artifact_links(artifact_id: str) -> dict:
+        """List what an artifact is connected to: related artifacts, those it references and those that reference it.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+
+        Returns ``{"related": [...], "references": [...], "referenced_by":
+        [...]}``, each item ``{"id", "title", "status", "kind",
+        "source_version", "created_at"}``. A reference is found in the
+        document's own links; a related link is added by an Editor. Artifacts
+        you cannot read are left out entirely. Mirrors
+        ``GET /api/artifacts/{id}/links`` and ``agnes artifact connections``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/links", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Link Related Artifact")
+    async def artifact_link_add(artifact_id: str, target: str) -> dict:
+        """Link another artifact as related — Editor of ``artifact_id``, and you must be able to read ``target``.
+
+        Args:
+            artifact_id: The artifact to add the link on (id, share id or link).
+            target:      The artifact to relate it to (id, share id or link).
+
+        Returns ``{"id", "title", "status", "created"}`` for the target;
+        ``created`` is ``false`` when they were already linked. The link
+        shows on both artifacts. Mirrors ``POST /api/artifacts/{id}/related``
+        and ``agnes artifact link add``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/related",
+                json={"target": target},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Unlink Related Artifact")
+    async def artifact_link_remove(artifact_id: str, target: str) -> dict:
+        """Remove a related link between two artifacts — Editor of ``artifact_id``.
+
+        Args:
+            artifact_id: The artifact to remove the link from (id, share id or link).
+            target:      The linked artifact (id, share id or link).
+
+        Returns ``{"artifact_id", "target", "removed": true}``. A reference
+        found in a document cannot be removed here; edit the document.
+        Mirrors ``DELETE /api/artifacts/{id}/related/{target}`` and
+        ``agnes artifact link remove``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        target_id = await _artifact_id(target)
+        async with httpx.AsyncClient() as c:
+            r = await c.delete(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/related/{_path_segment(target_id)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return {"artifact_id": artifact_id, "target": target_id, "removed": True}
 
     @tool(read_only=False)
     async def artifact_webhook_add(
@@ -8337,6 +8817,7 @@ def register_foundation_tools(
         instance_audience: Literal["everyone", "shared"] | None = None,
         comments_open: bool | None = None,
         comments_visible: bool | None = None,
+        form_responses: bool | None = None,
         reader_menu: bool | None = None,
         reader_menu_hidden: list[str] | None = None,
         readership_enabled: bool | None = None,
@@ -8371,6 +8852,9 @@ def register_foundation_tools(
             comments_visible:     "Comments are visible to everyone who can open
                                    it" — off: each person sees only their own,
                                    Editors see all.
+            form_responses:       The document may ask readers to send answers;
+                                   each is confirmed by the reader and stored as
+                                   a comment with ``origin="form"``.
             reader_menu:          Show the reader-host menu on the page.
             reader_menu_hidden:   Item keys to hide from the reader menu, e.g.
                                    ``["versions", "markdown"]`` — ``[]`` shows
@@ -8444,6 +8928,7 @@ def register_foundation_tools(
                 "instance_audience": instance_audience,
                 "comments_open": comments_open,
                 "comments_visible": comments_visible,
+                "form_responses": form_responses,
                 "reader_menu": reader_menu,
                 "reader_menu_hidden": reader_menu_hidden,
                 "readership_enabled": readership_enabled,
@@ -8689,7 +9174,9 @@ def register_foundation_tools(
         return await _artifact_call("put", f"/api/artifacts/{_path_segment(artifact_id)}/head", json=body)
 
     @tool(read_only=False, title="Add Artifact Comment Reply")
-    async def artifact_comment_reply(artifact_id: str, thread_id: str, body: str) -> dict:
+    async def artifact_comment_reply(
+        artifact_id: str, thread_id: str, body: str, mentions: list[str] | None = None
+    ) -> dict:
         """Reply to an existing comment thread (passage or document).
 
         Read the thread first (``artifact_comments``). Refused once the
@@ -8699,9 +9186,12 @@ def register_foundation_tools(
             artifact_id: The artifact's id, share id, or reader link.
             thread_id:      The thread's ``id`` (from ``artifact_comments``).
             body:           The reply text (max 10000 characters).
+            mentions:       Emails (or user ids) of people to notify; each
+                             must be able to read this thread, else the call
+                             fails with ``mention_not_allowed`` naming them.
 
         Returns the created reply, with ``artifact_title`` and ``url`` (the
-        review page opened on the thread) to confirm it by title and link.
+        review page opened on the reply) to confirm it by title and link.
         Mirrors ``POST /api/artifacts/{id}/comments/{thread_id}/replies`` and
         ``agnes artifact comment --thread <id> --body``.
         """
@@ -8709,7 +9199,7 @@ def register_foundation_tools(
         return await _artifact_call(
             "post",
             f"/api/artifacts/{_path_segment(artifact_id)}/comments/{_path_segment(thread_id)}/replies",
-            json={"body": body},
+            json={"body": body, **({"mentions": mentions} if mentions else {})},
         )
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Comment Status")
@@ -8766,6 +9256,173 @@ def register_foundation_tools(
         return await _artifact_call(
             "delete", f"/api/artifacts/{_path_segment(artifact_id)}/comments/{_path_segment(thread_id)}"
         )
+
+    @tool(read_only=True, title="List Artifact Decisions")
+    async def artifact_decisions(artifact_id: str) -> dict:
+        """List the decisions recorded on an artifact — the paper trail of what was decided.
+
+        Read it before proposing a change: a decision says what was accepted,
+        rejected or deferred, who decided, when and why. Every reader of the
+        artifact may list them.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+
+        Returns ``{"data": [{"id", "title", "statement", "rationale",
+        "outcome", "decided_by_name", "decided_at", "version_number",
+        "superseded", "superseded_by_id", "supersedes_id", "source_threads":
+        [{"available", "id", "label", "url"}], ...}], "may_manage"}``. A source
+        comment you may not see is ``{"available": false}``. Mirrors
+        ``GET /api/artifacts/{id}/decisions`` and ``agnes artifact decision list``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}/decisions")
+
+    @tool(read_only=False, title="Add Artifact Decision")
+    async def artifact_decision_add(
+        artifact_id: str,
+        title: str,
+        statement: str = "",
+        rationale: str = "",
+        outcome: Literal["accepted", "rejected", "deferred"] = "accepted",
+        decided_by_name: str | None = None,
+        decided_by_user_id: str | None = None,
+        decided_at: str | None = None,
+        version_number: int | None = None,
+        source_thread_ids: list[str] | None = None,
+        supersedes_id: str | None = None,
+    ) -> dict:
+        """Record a decision on an artifact — Editors only, also while it is final.
+
+        Args:
+            artifact_id:        The artifact's id, share id, or reader link.
+            title:              One line: what was decided.
+            statement:          Markdown: the decision itself.
+            rationale:          Markdown: why.
+            outcome:            ``"accepted"`` | ``"rejected"`` | ``"deferred"``.
+            decided_by_name:    Who decided, as text (e.g. ``"CEO"``).
+            decided_by_user_id: The deciding account, when there is one.
+            decided_at:         ISO 8601 date or timestamp; now when omitted.
+            version_number:     The version it belongs to.
+            source_thread_ids:  Comment threads it came from (``artifact_comments``).
+            supersedes_id:      The accepted decision this one replaces.
+
+        Returns the created decision. Mirrors ``POST /api/artifacts/{id}/decisions``
+        and ``agnes artifact decision add``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        payload: dict[str, Any] = {"title": title, "statement": statement, "rationale": rationale, "outcome": outcome}
+        optional = {
+            "decided_by_name": decided_by_name,
+            "decided_by_user_id": decided_by_user_id,
+            "decided_at": decided_at,
+            "version_number": version_number,
+            "source_thread_ids": source_thread_ids,
+            "supersedes_id": supersedes_id,
+        }
+        payload.update({k: v for k, v in optional.items() if v is not None})
+        return await _artifact_call("post", f"/api/artifacts/{_path_segment(artifact_id)}/decisions", json=payload)
+
+    @tool(read_only=False, idempotent=True, title="Update Artifact Decision")
+    async def artifact_decision_update(
+        artifact_id: str,
+        decision_id: str,
+        title: str | None = None,
+        statement: str | None = None,
+        rationale: str | None = None,
+        outcome: Literal["accepted", "rejected", "deferred"] | None = None,
+        decided_by_name: str | None = None,
+        decided_by_user_id: str | None = None,
+        decided_at: str | None = None,
+        version_number: int | None = None,
+        source_thread_ids: list[str] | None = None,
+        supersedes_id: str | None = None,
+    ) -> dict:
+        """Edit a decision, or supersede an older one by setting ``supersedes_id`` — Editors only.
+
+        Only the fields you pass change. Superseding marks the older accepted
+        decision as superseded; it stays on the record.
+
+        Args:
+            artifact_id:  The artifact's id, share id, or reader link.
+            decision_id:  The decision's ``id`` (from ``artifact_decisions``).
+            Other fields: as in ``artifact_decision_add``.
+
+        Returns the updated decision. Mirrors
+        ``PATCH /api/artifacts/{id}/decisions/{decision_id}`` and
+        ``agnes artifact decision update``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        given = {
+            "title": title,
+            "statement": statement,
+            "rationale": rationale,
+            "outcome": outcome,
+            "decided_by_name": decided_by_name,
+            "decided_by_user_id": decided_by_user_id,
+            "decided_at": decided_at,
+            "version_number": version_number,
+            "source_thread_ids": source_thread_ids,
+            "supersedes_id": supersedes_id,
+        }
+        return await _artifact_call(
+            "patch",
+            f"/api/artifacts/{_path_segment(artifact_id)}/decisions/{_path_segment(decision_id)}",
+            json={k: v for k, v in given.items() if v is not None},
+        )
+
+    @tool(read_only=False, destructive=True, idempotent=True, title="Delete Artifact Decision")
+    async def artifact_decision_delete(artifact_id: str, decision_id: str) -> dict:
+        """Delete a decision — Editors only. A decision it superseded becomes current again.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            decision_id: The decision's ``id``.
+
+        Returns ``{"ok": true}``. Mirrors
+        ``DELETE /api/artifacts/{id}/decisions/{decision_id}`` and
+        ``agnes artifact decision delete``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call(
+            "delete", f"/api/artifacts/{_path_segment(artifact_id)}/decisions/{_path_segment(decision_id)}"
+        )
+
+    @tool(read_only=False, title="Get Artifact Decision Suggestions")
+    async def artifact_decision_suggest(artifact_id: str, number: int | None = None) -> dict:
+        """Ask the server-side model to draft decisions for a version — Editors only.
+
+        Reads the diff to the previous version, the version note and the
+        comments resolved in it. Returns ``{version, drafts: [{title,
+        statement, rationale, outcome, source_thread_ids}]}`` and saves
+        NOTHING: show the drafts to the user, then record the ones they accept
+        with ``artifact_decision_add``. Errors: ``llm_not_configured``,
+        ``nothing_to_suggest``, ``llm_failed``, ``rate_limited``. Mirrors
+        ``POST /api/artifacts/{id}/versions/{n}/decision-suggestions`` and
+        ``agnes artifact decision suggest``.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            number:      The version; omit for the current head.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with httpx.AsyncClient() as c:
+            if number is None:
+                head = await c.get(
+                    f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
+                )
+                _raise_for_status_with_detail(head)
+                number = head.json().get("head_version")
+                if number is None:
+                    raise ValueError("this artifact has no live version yet — pass `number` explicitly")
+            r = await c.post(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/versions/{_path_segment(number)}/decision-suggestions",
+                json={},
+                headers=headers_fn(),
+                timeout=120,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
 
     @tool(read_only=True, title="List Artifact Webhooks")
     async def artifact_webhook_list(artifact_id: str) -> dict:

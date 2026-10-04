@@ -110,6 +110,25 @@ def test_rest_passthrough_agent_of_an_admin_is_gated_on_grants(seeded_app):
     assert ok.status_code == 200, ok.text
 
 
+
+def test_source_detail_for_a_passthrough_agent_of_an_admin_is_gated_on_grants(seeded_app):
+    from app.auth.access import mint_session_jwt
+    from app.auth.jwt import create_access_token
+
+    tag = uuid.uuid4().hex[:8]
+    owner_id, email, _ = _seed(tag)
+    _, session_id = _passthrough_agent_session(owner_id, email)
+    client = seeded_app["client"]
+    path = f"/api/mcp/passthrough/sources/src_{tag}"
+
+    agent = client.get(path, headers={"Authorization": f"Bearer {mint_session_jwt(email, session_id)}"})
+    assert agent.status_code == 404, agent.text
+    assert agent.json()["detail"] == "connection_not_found"
+
+    own = client.get(path, headers={"Authorization": f"Bearer {create_access_token(owner_id, email)}"})
+    assert own.status_code == 200, own.text
+    assert {t["name"] for t in own.json()["tools"]} == {f"ping_{tag}"}
+
 def test_kai_transport_agent_of_an_admin_is_gated_on_grants(seeded_app):
     from app.api.mcp.tools_generator import _allowed_passthrough_names, _forward_with_gates
 
