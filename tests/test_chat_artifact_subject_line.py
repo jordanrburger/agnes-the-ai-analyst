@@ -118,7 +118,7 @@ def test_css_uses_design_tokens_only():
 
 def test_the_version_reads_as_a_dot_separated_suffix():
     body = _fn("_syncSubjectLine")
-    assert "`\\u00b7 v${subject.version}`" in body
+    assert "`\\u00b7 v${shownVersion}`" in body
     assert "(v${" not in body
 
 
