@@ -113,14 +113,16 @@ def _starter(slug: str, version: int) -> ResolvedContentSystem:
 
 
 def _visible(entity: dict, viewer: str) -> bool:
-    from app.auth.access import can_access, is_user_admin
+    from app.auth.access import can_access, granted_store_entity_ids, is_user_admin
     from app.resource_types import ResourceType
 
     if entity.get("visibility_status") == "approved":
         return True
     if entity.get("owner_user_id") == viewer:
         return True
-    if not getattr(viewer, "restricted", False) and is_user_admin(viewer):
+    if getattr(viewer, "restricted", False):
+        return str(entity["id"]) in granted_store_entity_ids(str(viewer))
+    if is_user_admin(viewer):
         return True
     return can_access(viewer, ResourceType.STORE_ENTITY.value, str(entity["id"]))
 
@@ -209,23 +211,38 @@ def live_version(entity: dict) -> int | None:
 
 def is_content_system_entity(entity: dict) -> bool:
     version = live_version(entity)
-    return entity.get("type") == "skill" and version is not None and _payload_path(str(entity["id"]), version) is not None
+    return (
+        entity.get("type") == "skill" and version is not None and _payload_path(str(entity["id"]), version) is not None
+    )
+
+
+LIST_PAGE = 500
+
+
+def _visible_skills(viewer: str, granted: set[str]):
+    from src.repositories import store_entities_repo
+
+    skip = 0
+    while True:
+        rows, total = store_entities_repo().list(
+            skip=skip,
+            limit=LIST_PAGE,
+            type="skill",
+            visibility_status=["approved"],
+            include_owner_id=viewer,
+            include_ids=sorted(granted),
+        )
+        yield from rows
+        skip += len(rows)
+        if not rows or skip >= total:
+            return
 
 
 def list_available(viewer: str, *, limit: int = 50, offset: int = 0) -> list[dict]:
     from app.auth.access import granted_store_entity_ids
-    from src.repositories import store_entities_repo
 
     items = [_starter(s.slug, s.version).summary() for s in starters.latest_versions()]
-    rows, _total = store_entities_repo().list(
-        skip=0,
-        limit=500,
-        type="skill",
-        visibility_status=["approved"],
-        include_owner_id=viewer,
-        include_ids=sorted(granted_store_entity_ids(viewer)),
-    )
-    for entity in rows:
+    for entity in _visible_skills(viewer, granted_store_entity_ids(str(viewer))):
         if not is_content_system_entity(entity):
             continue
         try:

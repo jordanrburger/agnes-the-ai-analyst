@@ -165,3 +165,9 @@ def test_findings_are_capped():
     result = check(payload, draft, ref="r", digest="d", has_earlier_version=False)
     assert len(result["findings"]) == 200
     assert result["truncated"] is True
+
+
+def test_a_banned_phrase_in_a_heading_is_reported():
+    draft = GOOD.replace("## Cause", "## Cause going forward")
+    banned = [f for f in _check(draft, has_earlier_version=False)["findings"] if f["code"] == "banned_phrase"]
+    assert banned and banned[0]["line"] == 9

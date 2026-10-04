@@ -50,6 +50,7 @@ class _Draft:
     units: list[tuple[int, _Unit]] = field(default_factory=list)
     headings: list[_Heading] = field(default_factory=list)
     markers: list[tuple[int, int, str]] = field(default_factory=list)
+    heading_units: list[_Unit] = field(default_factory=list)
 
 
 def fold(text: str) -> str:
@@ -96,7 +97,11 @@ def _parse(markdown: str) -> _Draft:
             if match:
                 draft.markers.append((position, last_line, match[1]))
         elif token.type == "heading_open" and quote_depth == 0 and i + 1 < len(tokens):
-            draft.headings.append(_Heading(position, last_line, _inline_text(tokens[i + 1])))
+            text = _inline_text(tokens[i + 1])
+            draft.headings.append(_Heading(position, last_line, text))
+            words = _words(text)
+            if words:
+                draft.heading_units.append(_Unit(last_line, words))
             i += 3
             continue
         elif token.type == "inline":
@@ -303,7 +308,7 @@ def check(
                 max_words=lead_budget,
             )
         )
-    all_units = [u for _, u in draft.units]
+    all_units = sorted([u for _, u in draft.units] + draft.heading_units, key=lambda u: u.line)
     for phrase in (payload.get("voice") or {}).get("banned_phrases") or []:
         hits, first = _phrase_hits(phrase, all_units)
         if hits:

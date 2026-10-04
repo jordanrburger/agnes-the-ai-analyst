@@ -463,27 +463,22 @@ def import_example_design_systems(
     upgraded: list[str] = []
     conflicts: list[str] = []
     shipped = load_shipped_digests()
+    to_upgrade: list[tuple[dict, dict]] = []
     for example in (e for e in examples if e not in pending):
         try:
             bundle, _warnings = validate_bundle(example["bundle"], limits=limits)
         except BundleError as exc:
             raise _bundle_error(exc) from exc
         outcome = _upgrade_outcome(repo, example["slug"], bundle_digest(bundle), shipped)
+        if outcome == "upgrade" and len(repo.list_versions(repo.get(example["slug"])["id"])) >= limits.max_versions:
+            outcome = "conflict"
         if outcome == "upgrade":
-            store = store or _store_or_503()
-            ds = repo.get(example["slug"])
-            _add_bundle_version(repo, store, ds["id"], bundle, uid)
-            log_safe(user_id=uid, action="design_system.version", resource=ds["id"], params={"slug": example["slug"]})
-            upgraded.append(example["slug"])
+            to_upgrade.append((repo.get(example["slug"]), bundle))
         elif outcome == "conflict":
             conflicts.append(example["slug"])
         else:
             skipped.append(example["slug"])
-    if not pending:
-        return ImportExamplesResponse(
-            imported=[], skipped=sorted(skipped), upgraded=sorted(upgraded), conflicts=sorted(conflicts)
-        )
-    if repo.count_for_owner(uid) + len(pending) > limits.max_per_owner:
+    if pending and repo.count_for_owner(uid) + len(pending) > limits.max_per_owner:
         raise HTTPException(
             status_code=429,
             detail={
@@ -493,6 +488,16 @@ def import_example_design_systems(
                     f"{limits.max_per_owner}, the per-owner limit"
                 ),
             },
+        )
+    if to_upgrade:
+        store = _store_or_503()
+    for ds, bundle in to_upgrade:
+        _add_bundle_version(repo, store, ds["id"], bundle, uid)
+        log_safe(user_id=uid, action="design_system.version", resource=ds["id"], params={"slug": ds["slug"]})
+        upgraded.append(ds["slug"])
+    if not pending:
+        return ImportExamplesResponse(
+            imported=[], skipped=sorted(skipped), upgraded=sorted(upgraded), conflicts=sorted(conflicts)
         )
 
     store = store or _store_or_503()

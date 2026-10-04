@@ -12,7 +12,7 @@ PAYLOAD_FILE = "content-system.json"
 SKILL_FILE = "SKILL.md"
 SYNTH_MANIFEST = Path(".claude-plugin") / "plugin.json"
 JUNK_NAMES = {".DS_Store"}
-_NAME_LINE_RE = re.compile(r"^name:.*$", re.MULTILINE)
+_NAME_LINE_RE = re.compile(r'^name: "?[a-z0-9][a-z0-9-]{0,99}"?$', re.MULTILINE)
 
 
 def _issue(file: str, code: str, hint: str) -> dict[str, Any]:
@@ -49,12 +49,13 @@ def _payload_issues(path: Path, rel: str) -> tuple[dict | None, list[dict[str, A
         return None, [_issue(rel, "content_system_invalid", f"{PAYLOAD_FILE} is not a valid content system: {hint}")]
 
 
-def _skill_md_issues(skill_md: Path, payload: dict, rel: str) -> list[dict[str, Any]]:
+def _skill_md_issues(skill_md: Path, payload: dict, rel: str, *, baked: bool) -> list[dict[str, Any]]:
     text = skill_md.read_text(encoding="utf-8", errors="replace")
     if len(text.encode("utf-8")) > MAX_SKILL_MD_BYTES:
         return [_issue(rel, "content_system_too_large", f"SKILL.md must be at most {MAX_SKILL_MD_BYTES} bytes.")]
     expected = render_skill_md(payload, STORE_SKILL_HEADER)
-    if _normalise_name(text) != _normalise_name(expected):
+    matches = _normalise_name(text) == _normalise_name(expected) if baked else text == expected
+    if not matches:
         return [
             _issue(
                 rel,
@@ -92,7 +93,7 @@ def inspect_upload(extracted_root: Path) -> list[dict[str, Any]]:
     payload, issues = _payload_issues(extracted_root / payloads[0], str(payloads[0]))
     if payload is None:
         return issues
-    return _skill_md_issues(extracted_root / skill_mds[0], payload, str(skill_mds[0]))
+    return _skill_md_issues(extracted_root / skill_mds[0], payload, str(skill_mds[0]), baked=False)
 
 
 def check(plugin_dir: Path, type_: str) -> dict[str, Any]:
@@ -120,10 +121,18 @@ def check(plugin_dir: Path, type_: str) -> dict[str, Any]:
                 "A content system carries only SKILL.md and content-system.json.",
             )
         )
-    if issues:
+    base = plugin_dir / "skills" / skill_dirs[0] if len(skill_dirs) == 1 else None
+    if base is not None and not ((base / SKILL_FILE).is_file() and (base / PAYLOAD_FILE).is_file()):
+        issues.append(
+            _issue(
+                f"skills/{skill_dirs[0]}/",
+                "content_system_layout",
+                "A content system is exactly one SKILL.md next to one content-system.json.",
+            )
+        )
+    if issues or base is None:
         return {"status": "fail", "issues": issues}
-    base = plugin_dir / "skills" / skill_dirs[0]
     payload, issues = _payload_issues(base / PAYLOAD_FILE, f"skills/{skill_dirs[0]}/{PAYLOAD_FILE}")
     if payload is not None:
-        issues = _skill_md_issues(base / SKILL_FILE, payload, f"skills/{skill_dirs[0]}/{SKILL_FILE}")
+        issues = _skill_md_issues(base / SKILL_FILE, payload, f"skills/{skill_dirs[0]}/{SKILL_FILE}", baked=True)
     return {"status": "fail" if issues else "pass", "issues": issues}

@@ -47,7 +47,7 @@ Community content systems are Store skills; list every one you may use with
    Sections marked "only when an earlier version exists" or "only when there
    is a real decision" are left out otherwise.
 5. **Check the structure** with `content_system_check` (MCP) or
-   `agnes content-system check <ref> page.md` on the Markdown source, fix what
+   `agnes content-system check <ref> --markdown page.md` on the Markdown source, fix what
    it reports, then walk the checklist yourself. A clean check means the
    skeleton holds, not that the writing is good.
 6. **Publish** with `content_system="<ref>"` alongside any `design_system`.

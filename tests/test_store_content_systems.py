@@ -291,3 +291,29 @@ def test_an_ordinary_skill_cannot_be_overwritten_as_a_content_system(client):
     )
     assert resp.status_code == 409, resp.text
     assert resp.json()["detail"]["code"] == "not_a_content_system"
+
+
+def test_an_upload_must_carry_the_generated_name_line_exactly(client):
+    _, headers = _login(client)
+    skill_md, payload = _generated(_payload())
+    renamed = skill_md.replace('name: "incident-review"', 'name: "something-else"')
+    assert renamed != skill_md
+    resp = _upload(
+        client, headers, {"incident-review/SKILL.md": renamed, "incident-review/content-system.json": payload}
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["issues"][0]["code"] == "content_system_skill_md_mismatch"
+
+
+def test_an_imported_tree_missing_its_skill_md_is_refused_not_crashed(tmp_path):
+    from fastapi import HTTPException
+
+    from app.api.store import _require_valid_imported_content_systems
+
+    _, payload = _generated(_payload())
+    skill = tmp_path / "plugin" / "skills" / "incident-review-by-author"
+    skill.mkdir(parents=True)
+    (skill / "content-system.json").write_bytes(payload)
+    with pytest.raises(HTTPException) as refused:
+        _require_valid_imported_content_systems("e1", tmp_path, "skill")
+    assert refused.value.detail["issues"][0]["code"] == "content_system_layout"

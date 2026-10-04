@@ -119,6 +119,9 @@ def test_a_restricted_agent_never_inherits_its_owners_admin_reach(client, monkey
     )
     with pytest.raises(resolve.ContentSystemNotFound):
         resolve.resolve(f"{entity_id}@1", resolve.viewer_user_id(principal))
+    monkeypatch.setattr("app.auth.access.can_access", lambda *a, **k: True)
+    with pytest.raises(resolve.ContentSystemNotFound):
+        resolve.resolve(f"{entity_id}@1", resolve.viewer_user_id(principal))
 
 
 def test_an_archived_private_content_system_is_not_public(client):  # noqa: F811
@@ -127,3 +130,23 @@ def test_an_archived_private_content_system_is_not_public(client):  # noqa: F811
     entity = store_entities_repo().get(entity_id)
     entity["visibility_status"] = "archived"
     assert not resolve._visible(entity, "someone-else")
+
+
+def test_listing_pages_past_the_first_store_page(client, monkeypatch):  # noqa: F811
+    user_id, headers = _login(client)
+    entity_id = _publish(client, headers)
+    _set_status(entity_id, 1, "approved")
+    store_entities_repo().set_visibility(entity_id, "approved")
+    monkeypatch.setattr(resolve, "LIST_PAGE", 1)
+    for name in ("filler-one", "filler-two"):
+        made = client.post(
+            "/api/store/entities/from-markdown",
+            json={
+                "name": name,
+                "description": "Use when padding the Store listing so paging past one page is exercised",
+                "skill_md": "Body line explaining the skill. " * 12,
+            },
+            headers=headers,
+        )
+        assert made.status_code == 201, made.text
+    assert f"{entity_id}@1" in [item["ref"] for item in resolve.list_available(user_id)]
