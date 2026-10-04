@@ -52,3 +52,5 @@ export interface ArtifactPatch {
 }
 
 export type AccessLabel = NonNullable<ArtifactRowData['access_label']>
+
+export type ArtifactCapabilitiesData = components['schemas']['ArtifactCapabilities']
