@@ -54,8 +54,18 @@ def test_highlight_terms_escapes_before_wrapping_and_ignores_case():
     assert "<b>" not in out
 
 
-def test_highlight_terms_without_usable_terms_only_escapes():
+def test_highlight_terms_matches_raw_text_not_entities():
     from src.artifacts.links import highlight_terms
 
-    assert highlight_terms("a <i>", "-x") == "a &lt;i&gt;"
+    assert highlight_terms("R&D", "&") == "R<mark>&amp;</mark>D"
+    assert "<mark>" not in highlight_terms("R&D", "amp")
+
+
+def test_highlight_terms_keeps_operator_words_and_whole_query():
+    from src.artifacts.links import highlight_terms
+
+    assert highlight_terms("Handbook", "and") == "H<mark>and</mark>book"
+    assert highlight_terms("a -x b", "-x") == "a <mark>-x</mark> b"
+    assert highlight_terms("big cats", "big cats") == "<mark>big cats</mark>"
+    assert highlight_terms("a <i>", "") == "a &lt;i&gt;"
     assert highlight_terms("", "x") is None

@@ -82,7 +82,9 @@
     var bar = document.querySelector(".pd-stickybar__inner");
     var offset = bar ? bar.offsetHeight + 8 : 0;
     var rect = card.getBoundingClientRect();
-    if (rect.top >= offset && rect.bottom <= window.innerHeight) return;
+    var fullyVisible = rect.top >= offset && rect.bottom <= window.innerHeight;
+    var topInView = rect.top >= offset && rect.top <= window.innerHeight;
+    if (fullyVisible || (rect.height > window.innerHeight - offset && topInView)) return;
     card.style.scrollMarginTop = offset + "px";
     card.scrollIntoView({ block: "start", behavior: "smooth" });
   }

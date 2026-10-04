@@ -126,4 +126,4 @@ def test_knowledge_map_remembers_the_layout_and_uses_distinct_node_looks():
 
 def test_decision_saves_scroll_the_card_into_view_only_when_needed():
     js = Path("app/web/static/js/artifact_decisions.js").read_text(encoding="utf-8")
-    assert "keepCardInView" in js and 'block: "start"' in js and "rect.bottom <= window.innerHeight" in js
+    assert "keepCardInView" in js and 'block: "start"' in js and "rect.bottom <= window.innerHeight" in js and "topInView" in js
