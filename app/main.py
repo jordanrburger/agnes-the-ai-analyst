@@ -51,6 +51,10 @@ from app.logging_config import setup_logging
 
 setup_logging("app")
 
+from src.wallet.access_network import install_log_containment
+
+install_log_containment()
+
 from app.version import APP_VERSION, MIN_COMPAT_CLI_VERSION, server_capabilities
 
 from fastapi import Depends, FastAPI

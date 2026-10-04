@@ -1,0 +1,51 @@
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+
+import httpx
+
+
+class _GeneratedStream(httpx.AsyncByteStream):
+    def __init__(self, owner: StreamingTransport) -> None:
+        self._owner = owner
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        owner = self._owner
+        if owner.prefix:
+            owner.pulled += len(owner.prefix)
+            yield owner.prefix
+        sent = 0
+        while sent < owner.total_bytes:
+            chunk = b"x" * min(owner.chunk_bytes, owner.total_bytes - sent)
+            sent += len(chunk)
+            owner.pulled += len(chunk)
+            yield chunk
+
+    async def aclose(self) -> None:
+        self._owner.closed = True
+
+
+class StreamingTransport(httpx.AsyncBaseTransport):
+    def __init__(
+        self,
+        *,
+        total_bytes: int,
+        chunk_bytes: int = 64 * 1024,
+        content_type: str = "application/json",
+        prefix: bytes = b"",
+    ) -> None:
+        self.total_bytes = total_bytes
+        self.chunk_bytes = chunk_bytes
+        self.content_type = content_type
+        self.prefix = prefix
+        self.pulled = 0
+        self.closed = False
+        self.requests: list[httpx.Request] = []
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return httpx.Response(
+            200,
+            headers={"content-type": self.content_type, "mcp-session-id": "stream-session"},
+            stream=_GeneratedStream(self),
+        )
