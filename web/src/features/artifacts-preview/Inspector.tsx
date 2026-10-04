@@ -106,7 +106,7 @@ export function Inspector({ id, row, api, currentUserId, onClose, onTag }: Inspe
         <StateView state="not_found" message="This artifact is not available to you." />
       )}
       {model && (
-        <div className="tw:flex tw:flex-col tw:gap-5">
+        <div className="tw:flex tw:flex-col tw:gap-4">
           <FactList facts={facts} />
           <section aria-label="Topics">
             <h3 className="tw:mb-1 tw:text-xs tw:font-semibold tw:uppercase" style={MUTED}>

@@ -134,7 +134,7 @@ export function Sidebar({
               type="button"
               variant="invisible"
               size="small"
-              block
+
               onClick={() => setAllTopics((v) => !v)}
             >
               {allTopics ? 'Show fewer topics' : 'Browse all topics'}

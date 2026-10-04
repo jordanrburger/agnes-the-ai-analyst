@@ -18,7 +18,7 @@ import {
   artifactsPreviewApi,
   type PreviewApi,
 } from './api'
-import { ArtifactRow, ROW_GRID } from './ArtifactRow'
+import { ArtifactRow, ROW_COLUMNS, ROW_GRID } from './ArtifactRow'
 import { FeedbackButton } from './FeedbackButton'
 import { plural } from './format'
 import { Inspector } from './Inspector'
@@ -294,8 +294,8 @@ export function ArtifactsPreviewPage({
           state="empty"
           message="No artifacts yet. Publish your first one."
           action={
-            <Button asChild size="small">
-              <a href="/artifacts?new=1">New artifact</a>
+            <Button size="small" onClick={() => window.location.assign('/artifacts?new=1')}>
+              New artifact
             </Button>
           }
         />
@@ -385,8 +385,8 @@ export function ArtifactsPreviewPage({
               initial={state.data?.my_feedback}
               onSend={(body) => feedback.mutateAsync(body)}
             />
-            <Button asChild size="small">
-              <a href="/artifacts?new=1">New artifact</a>
+            <Button size="small" onClick={() => window.location.assign('/artifacts?new=1')}>
+              New artifact
             </Button>
           </>
         }
@@ -395,7 +395,7 @@ export function ArtifactsPreviewPage({
         You are trying the new Artifacts page ·{' '}
         <a href={currentPageLink(search)}>Back to the current page</a>
       </p>
-      <div className="tw:grid tw:grid-cols-[220px_minmax(0,1fr)] tw:gap-8">
+      <div className="tw:grid tw:gap-8" style={{ gridTemplateColumns: '220px minmax(0,1fr)' }}>
         <aside>
           <Sidebar
             collection={collection}
@@ -437,7 +437,7 @@ export function ArtifactsPreviewPage({
           <div
             aria-hidden="true"
             className={`${ROW_GRID} tw:border-b tw:px-3 tw:py-2 tw:text-xs tw:font-semibold tw:uppercase`}
-            style={{ ...MUTED, borderColor: 'var(--ds-border)' }}
+            style={{ ...MUTED, ...ROW_COLUMNS, borderColor: 'var(--ds-border)' }}
           >
             <span>Name</span>
             <span>Owner</span>

@@ -3,8 +3,8 @@ import { Fragment } from 'react'
 import { accessCopy, editedText, plural } from './format'
 import type { ArtifactRowData } from './types'
 
-export const ROW_GRID =
-  'tw:grid tw:grid-cols-[minmax(0,1fr)_140px_130px_90px] tw:items-start tw:gap-x-4'
+export const ROW_GRID = 'tw:grid tw:items-start tw:gap-x-4'
+export const ROW_COLUMNS = { gridTemplateColumns: 'minmax(0,1fr) 140px 130px 90px' }
 const MUTED = { color: 'var(--ds-text-secondary)' }
 
 const ENTITIES: Record<string, string> = {
@@ -60,11 +60,18 @@ export function ArtifactRow({
   const title = row.title || 'Untitled'
   const open = row.open_comments ?? 0
   const url = row.url ?? undefined
+  const hasMeta =
+    topics.length > 0 ||
+    (row.data_mode && row.data_mode !== 'none') ||
+    open > 0 ||
+    Boolean(row.created_by_agent_name) ||
+    row.access_label === 'public'
 
   return (
     <li
-      className={`tw:group ${ROW_GRID} tw:border-b tw:px-3 tw:py-3`}
+      className={`tw:group tw:relative ${ROW_GRID} tw:border-b tw:px-3 tw:py-3`}
       style={{
+        ...ROW_COLUMNS,
         borderColor: 'var(--ds-border-light)',
         background: selected ? 'var(--ds-surface-hover)' : undefined,
       }}
@@ -74,6 +81,7 @@ export function ArtifactRow({
         <ButtonInline
           type="button"
           className="tw:line-clamp-2 tw:text-left tw:font-semibold"
+          style={{ color: 'var(--ds-text)', textDecoration: 'none' }}
           onClick={() => onSelect(row.id)}
         >
           {title}
@@ -88,41 +96,46 @@ export function ArtifactRow({
             <Snippet html={row.search_snippet} />
           </p>
         )}
-        <div className="tw:mt-1.5 tw:flex tw:flex-wrap tw:items-center tw:gap-1.5">
-          {topics.map((topic) => (
-            <Button
-              key={topic}
-              type="button"
-              variant="invisible"
-              size="small"
-              aria-label={`Filter by topic ${topic}`}
-              onClick={() => onTopic(topic)}
-            >
-              #{topic}
-            </Button>
-          ))}
-          {row.data_mode && row.data_mode !== 'none' && (
-            <Badge color="gray-inverse" variant="pill">
-              Live data
-            </Badge>
-          )}
-          {open > 0 && (
-            <Badge color="gray-inverse" variant="pill">
-              {plural(open, 'open comment')}
-            </Badge>
-          )}
-          {row.created_by_agent_name && (
-            <Badge color="gray-inverse" variant="pill">
-              by {row.created_by_agent_name}
-            </Badge>
-          )}
-          {row.access_label === 'public' && (
-            <Badge color="orange-inverse" variant="pill">
-              Public link
-            </Badge>
-          )}
-        </div>
-        <div className="tw:mt-1.5 tw:flex tw:gap-1 tw:opacity-0 tw:group-hover:opacity-100 tw:group-focus-within:opacity-100">
+        {hasMeta && (
+          <div className="tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-1.5">
+            {topics.map((topic) => (
+              <Button
+                key={topic}
+                type="button"
+                variant="invisible"
+                size="small"
+                aria-label={`Filter by topic ${topic}`}
+                onClick={() => onTopic(topic)}
+              >
+                #{topic}
+              </Button>
+            ))}
+            {row.data_mode && row.data_mode !== 'none' && (
+              <Badge color="gray-inverse" variant="pill">
+                Live data
+              </Badge>
+            )}
+            {open > 0 && (
+              <Badge color="gray-inverse" variant="pill">
+                {plural(open, 'open comment')}
+              </Badge>
+            )}
+            {row.created_by_agent_name && (
+              <Badge color="gray-inverse" variant="pill">
+                by {row.created_by_agent_name}
+              </Badge>
+            )}
+            {row.access_label === 'public' && (
+              <Badge color="orange-inverse" variant="pill">
+                Public link
+              </Badge>
+            )}
+          </div>
+        )}
+        <div
+          className="tw:absolute tw:top-2 tw:right-2 tw:flex tw:gap-1 tw:opacity-0 tw:group-hover:opacity-100 tw:group-focus-within:opacity-100"
+          style={{ background: 'var(--ds-surface)' }}
+        >
           <Button
             type="button"
             size="small"

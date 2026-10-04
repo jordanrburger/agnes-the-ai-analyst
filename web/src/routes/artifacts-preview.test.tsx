@@ -343,9 +343,14 @@ describe('ArtifactsPreviewPage', () => {
       total: 0,
     })
     expect(await screen.findByText('No artifacts yet. Publish your first one.')).toBeInTheDocument()
-    const links = screen.getAllByRole('link', { name: 'New artifact' })
-    expect(links).toHaveLength(2)
-    for (const link of links) expect(link).toHaveAttribute('href', '/artifacts?new=1')
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+    const buttons = screen.getAllByRole('button', { name: 'New artifact' })
+    expect(buttons).toHaveLength(2)
+    for (const button of buttons) fireEvent.click(button)
+    expect(assign).toHaveBeenCalledTimes(2)
+    expect(assign).toHaveBeenCalledWith('/artifacts?new=1')
+    vi.unstubAllGlobals()
   })
 
   it('shows nothing-found for a search with a clear action', async () => {
