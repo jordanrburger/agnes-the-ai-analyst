@@ -1,6 +1,8 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from pydantic import TypeAdapter, ValidationError
+
 from app.api.wallet_refs import (
     AttentionView,
     LiveConditionView,
@@ -12,7 +14,6 @@ from app.api.wallet_refs import (
     notice_item_view,
     person_ref,
 )
-from pydantic import TypeAdapter, ValidationError
 from src.wallet.attention import (
     LiveCondition,
     group_attention,
@@ -124,9 +125,20 @@ def test_notice_incident_keys_match_live_conditions():
     )
     halted = _conditions(halted_reason="gap")[0]
     assert notice_incident_key("wallet.scan_halted", {"wallet_id": "w1", "reason": "gap"}) == halted.incident_key
-    assert notice_incident_key("merchant.new", {"merchant_id": "m1"}) == "notice:merchant.new:m1"
-    assert notice_incident_key("wallet.topup", {"wallet_id": "w1", "tx_hash": "0xb"}) == "notice:wallet.topup:0xb"
-    assert notice_incident_key("allowance.80", {"user_id": "u1", "window": "2026-10"}) == "notice:allowance.80:u1"
+    assert notice_incident_key("merchant.new", {"merchant_id": "m1"}) == "notice:merchant.new:merchant:m1"
+    assert notice_incident_key("wallet.topup", {"wallet_id": "w1", "tx_hash": "0xb"}) == "notice:wallet.topup:tx:0xb"
+    assert (
+        notice_incident_key("purchase.canceled", {"purchase_id": "p1", "amount_atomic": 1})
+        == "notice:purchase.canceled:purchase:p1"
+    )
+    month = notice_incident_key("allowance.80", {"user_id": "u1", "window": "2026-10"})
+    day = notice_incident_key("allowance.80", {"user_id": "u1", "window": "2026-10-04"})
+    assert month == "notice:allowance.80:user:u1:2026-10"
+    assert day == "notice:allowance.80:user:u1:2026-10-04"
+    assert notice_incident_key("allowance.100", {"user_id": "u1"}) is None
+    rpc = {"network": "base", "chain_id": 1, "expected_chain_id": 8453}
+    assert notice_incident_key("wallet.rpc_mismatch", rpc) == "notice:wallet.rpc_mismatch:network:base:1"
+    assert notice_incident_key("wallet.rpc_mismatch", {}) is None
     assert notice_incident_key("purchase.unresolved", {"purchase_id": "p1"}) is None
     assert notice_incident_key("unknown.kind", {}) is None
 
@@ -171,7 +183,7 @@ def test_group_attention_dedups_by_incident():
     assert by_key["low_balance:wallet:w1"].live is not None
     assert by_key["overdue_settlement:wallet:w1"].notices == []
     assert by_key["low_balance:wallet:w2"].live is None
-    assert by_key["notice:merchant.new:m1"].live is None
+    assert by_key["notice:merchant.new:merchant:m1"].live is None
     assert groups[0].live is not None
     assert all(g.live is None for g in groups[2:])
 
@@ -244,3 +256,18 @@ def test_exposure_view_exact_usd():
         "count": 2,
         "as_of": NOW,
     }
+
+
+def test_acknowledged_or_resolved_notice_keeps_live_condition():
+    live = _conditions(balance_atomic=1)
+    notices = [
+        _notice("n1", "wallet.low_balance", {"wallet_id": "w1"}, status="acknowledged"),
+        _notice("n2", "wallet.low_balance", {"wallet_id": "w1"}, status="resolved"),
+        _notice("n3", "merchant.new", {"merchant_id": "m1"}),
+    ]
+    groups = {g.incident_key: g for g in group_attention(live, notices)}
+    assert groups["low_balance:wallet:w1"].live is not None
+    assert groups["low_balance:wallet:w1"].live.kind == "low_balance"
+    assert [n.status for n in groups["low_balance:wallet:w1"].notices] == ["acknowledged", "resolved"]
+    assert [n.notice_id for n in groups["notice:merchant.new:merchant:m1"].notices] == ["n3"]
+    assert groups["notice:merchant.new:merchant:m1"].notices[0].status == "open"

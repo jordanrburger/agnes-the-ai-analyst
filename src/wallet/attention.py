@@ -32,7 +32,19 @@ _NOTICE_TO_LIVE: dict[str, LiveKind] = {
     "wallet.outflow_unexplained": "unexplained_outflow",
     "purchase.unresolved": "overdue_settlement",
 }
-_NOTICE_ENTITY_KEYS = ("purchase_id", "merchant_id", "mandate_id", "tx_hash", "user_id", "wallet_id")
+_NOTICE_ENTITY_KEYS = (
+    ("purchase_id", "purchase"),
+    ("merchant_id", "merchant"),
+    ("mandate_id", "mandate"),
+    ("tx_hash", "tx"),
+    ("user_id", "user"),
+    ("wallet_id", "wallet"),
+)
+_NOTICE_COMPOUND_KEYS = {
+    "allowance.80": ("user", "user_id", "window"),
+    "allowance.100": ("user", "user_id", "window"),
+    "wallet.rpc_mismatch": ("network", "network", "chain_id"),
+}
 _KIND_ORDER: tuple[LiveKind, ...] = (
     "reconciliation_halted",
     "unexplained_outflow",
@@ -204,10 +216,27 @@ def notice_incident_key(kind: str, payload: dict[str, Any], *, wallet_id: str | 
     if live is not None:
         target = payload.get("wallet_id") or wallet_id
         return f"{live}:wallet:{target}" if isinstance(target, str) and target else None
-    for name in _NOTICE_ENTITY_KEYS:
-        value = payload.get(name)
-        if isinstance(value, str) and value:
-            return f"notice:{kind}:{value}"
+    compound = _NOTICE_COMPOUND_KEYS.get(kind)
+    if compound is not None:
+        entity_type, *fields = compound
+        parts = [_key_part(payload.get(name)) for name in fields]
+        if any(part is None for part in parts):
+            return None
+        return f"notice:{kind}:{entity_type}:" + ":".join(str(part) for part in parts)
+    for name, entity_type in _NOTICE_ENTITY_KEYS:
+        value = _key_part(payload.get(name))
+        if value is not None:
+            return f"notice:{kind}:{entity_type}:{value}"
+    return None
+
+
+def _key_part(value: Any) -> str | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str) and value:
+        return value
     return None
 
 

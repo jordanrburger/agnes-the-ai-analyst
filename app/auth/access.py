@@ -745,6 +745,8 @@ WALLET_READ_IDS: tuple[str, ...] = ("default", "finance-read")
 def wallet_can_control(user) -> bool:
     from src.wallet.notices import WALLET_GRANT_ID
 
+    if isinstance(user, PRINCIPAL_TYPES):
+        return False
     return has_resource_access(user, ResourceType.WALLET, WALLET_GRANT_ID)
 
 
@@ -824,7 +826,7 @@ def access_denied_detail(resource_type: ResourceType, resource_id: str) -> str:
     # whose id differs from its type name still gets it. (Devin Review on
     # #1263.)
     id_format = (getattr(spec, "id_format", "") or "").strip()
-    if id_format and "<" not in id_format and resource_id == id_format:
+    if id_format and "<" not in id_format and resource_id in {part.strip() for part in id_format.split("|")}:
         label = getattr(spec, "display_name", None) or resource_type.value
         return f"Access denied to {label} — it is not enabled for your account."
     return f"Access denied to {resource_type.value} {resource_id!r}"

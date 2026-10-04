@@ -3,6 +3,7 @@ import json
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
+
 from src.wallet.cursor import InvalidCursor, decode_cursor, encode_cursor, filters_hash
 
 AT = datetime(2026, 10, 4, 12, 30, 1, 123456, tzinfo=UTC)
@@ -63,12 +64,35 @@ def _raw(payload) -> str:
         _raw([1, "reserved_at", "desc", "FH", ["dt", AT.isoformat()], 7]),
         _raw([1, "reserved_at", "desc", "FH", ["dt", AT.isoformat()], "p" * 300]),
         _raw([1, "reserved_at", "desc", "FH", ["dt", AT.isoformat()], "p", "extra"]),
+        _raw([1, "reserved_at", "desc", "FH", ["int", 5], "p"]),
     ],
 )
 def test_malformed_cursor_rejected(token):
     with pytest.raises(InvalidCursor) as exc:
         decode_cursor(token, sort="reserved_at", order="desc", filters_hash="FH")
     assert exc.value.code == "invalid_cursor"
+
+
+def test_amount_cursor_with_time_value_rejected():
+    token = _raw([1, "amount", "desc", "FH", ["dt", AT.isoformat()], "p"])
+    with pytest.raises(InvalidCursor) as exc:
+        decode_cursor(token, sort="amount", order="desc", filters_hash="FH")
+    assert exc.value.code == "invalid_cursor"
+
+
+def test_unknown_sort_rejected():
+    token = _raw([1, "name", "desc", "FH", ["int", 5], "p"])
+    with pytest.raises(InvalidCursor):
+        decode_cursor(token, sort="name", order="desc", filters_hash="FH")
+    with pytest.raises(TypeError):
+        encode_cursor("name", "desc", "FH", 5, "p")
+
+
+def test_occurred_at_and_created_at_sort_on_time():
+    token = encode_cursor("occurred_at", "asc", "FH", AT, "j")
+    assert decode_cursor(token, sort="occurred_at", order="asc", filters_hash="FH") == (AT, "j")
+    token = encode_cursor("created_at", "desc", "FH", AT, "m")
+    assert decode_cursor(token, sort="created_at", order="desc", filters_hash="FH") == (AT, "m")
 
 
 def test_valid_raw_cursor_accepted():
@@ -79,6 +103,10 @@ def test_valid_raw_cursor_accepted():
 def test_encode_rejects_unsupported_value():
     with pytest.raises(TypeError):
         encode_cursor("amount", "desc", "FH", 1.5, "p")
+    with pytest.raises(TypeError):
+        encode_cursor("amount", "desc", "FH", AT, "p")
+    with pytest.raises(TypeError):
+        encode_cursor("reserved_at", "desc", "FH", 5, "p")
     with pytest.raises(TypeError):
         encode_cursor("reserved_at", "desc", "FH", AT.replace(tzinfo=None), "p")
 

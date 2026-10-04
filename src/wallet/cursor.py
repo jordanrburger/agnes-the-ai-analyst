@@ -10,6 +10,7 @@ CURSOR_VERSION = 1
 MAX_TOKEN_LENGTH = 1024
 MAX_ID_LENGTH = 200
 _TOKEN = re.compile(r"[A-Za-z0-9_-]+")
+_SORT_VALUE_TAG = {"reserved_at": "dt", "occurred_at": "dt", "created_at": "dt", "amount": "int"}
 
 
 class InvalidCursor(ValueError):
@@ -44,7 +45,10 @@ def _decode_value(raw: Any) -> datetime | int:
 
 
 def encode_cursor(sort: str, order: str, filters_hash: str, value: Any, id: str) -> str:
-    payload = [CURSOR_VERSION, sort, order, filters_hash, _encode_value(value), id]
+    encoded = _encode_value(value)
+    if encoded[0] != _SORT_VALUE_TAG.get(sort):
+        raise TypeError(f"cursor value does not match sort {sort!r}")
+    payload = [CURSOR_VERSION, sort, order, filters_hash, encoded, id]
     raw = json.dumps(payload, separators=(",", ":")).encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
@@ -65,6 +69,8 @@ def decode_cursor(token: str, *, sort: str, order: str, filters_hash: str) -> tu
     if not isinstance(c_id, str) or not c_id or len(c_id) > MAX_ID_LENGTH:
         raise InvalidCursor("malformed cursor id")
     value = _decode_value(c_value)
+    if c_value[0] != _SORT_VALUE_TAG.get(sort):
+        raise InvalidCursor("cursor value does not match its sort")
     if c_sort != sort or c_order != order or c_hash != filters_hash:
         raise InvalidCursor("cursor belongs to another sort, order or filter")
     return value, c_id

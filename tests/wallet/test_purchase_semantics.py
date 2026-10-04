@@ -1,4 +1,5 @@
 import pytest
+
 from src.wallet.purchase_semantics import (
     DELIVERY_OUTCOMES,
     PAYMENT_STATES,
@@ -48,3 +49,8 @@ def test_pending_states():
 def test_unknown_state_rejected():
     with pytest.raises(ValueError):
         payment_effect("refunded")
+
+
+def test_settled_payment_with_merchant_error_keeps_both():
+    assert payment_effect("settled") == "paid"
+    assert delivery_outcome(1, 500) == "merchant_error"

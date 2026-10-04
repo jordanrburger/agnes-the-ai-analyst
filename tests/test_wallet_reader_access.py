@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from app.auth.access import (
     WALLET_READ_IDS,
+    access_denied_detail,
     has_resource_access,
     require_any_resource_access,
     wallet_can_control,
@@ -107,7 +108,7 @@ def test_restricted_agent_principal_bounded_by_scope(grants):
         assert wallet_can_control(denied) is False
     manager_scoped = _agent({"wallet": frozenset({"default"})})
     assert _read(manager_scoped) is manager_scoped
-    assert wallet_can_control(manager_scoped) is True
+    assert wallet_can_control(manager_scoped) is False
 
 
 def test_other_resource_type_keeps_generic_detail(seeded_app):
@@ -135,3 +136,13 @@ def test_reader_is_not_a_grant_notice_recipient(grants):
     assert MANAGER["id"] in holders
     assert ADMIN["id"] in holders
     assert READER["id"] not in holders
+
+
+def test_manager_routes_keep_friendly_denial():
+    assert access_denied_detail(ResourceType.WALLET, "default") == (
+        "Access denied to Agent Wallet — it is not enabled for your account."
+    )
+    assert access_denied_detail(ResourceType.WALLET, "finance-read") == (
+        "Access denied to Agent Wallet — it is not enabled for your account."
+    )
+    assert access_denied_detail(ResourceType.WALLET, "other") == "Access denied to wallet 'other'"
