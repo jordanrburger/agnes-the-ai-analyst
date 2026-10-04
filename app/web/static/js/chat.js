@@ -6194,7 +6194,11 @@ async function newChat(agentSlug, artifactId, { ask = false, beforeOpen = null }
   });
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
-  if (beforeOpen) await beforeOpen(created.id);
+  if (beforeOpen) {
+    const beforeGen = _openGeneration;
+    await beforeOpen(created.id);
+    if (beforeGen !== _openGeneration) return;
+  }
   openSession(created.id, created.ws_url);
   // `openSession` claimed `chat_new` for this generation before its first await.
   const openGen = _openGeneration;

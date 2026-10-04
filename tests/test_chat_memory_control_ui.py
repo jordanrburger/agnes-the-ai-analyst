@@ -731,3 +731,13 @@ const openSession = async () => { events.push("reopen"); };
     assert proc.returncode == 0, proc.stderr
     events = json.loads(proc.stdout.strip().splitlines()[-1])
     assert events == ["release", ["carry", ["big.csv"], "new"], ["open", "new"]]
+
+
+def test_a_conversation_opened_while_the_before_open_step_waits_is_not_replaced():
+    out = _run(
+        """
+await newChat(undefined, undefined, { beforeOpen: async () => { _openGeneration += 1; } });
+out.opened = opened;
+"""
+    )
+    assert out["opened"] == []
