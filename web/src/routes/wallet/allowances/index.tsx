@@ -19,7 +19,13 @@ function WalletAllowancesRoute() {
       header={shell.header}
       tabs={shell.tabs}
       notice={shell.notice}
-      sections={<AllowancesPanel client={client} toast={shell.toast} />}
+      sections={
+        <AllowancesPanel
+          client={client}
+          toast={shell.toast}
+          canControl={shell.overview.data?.can_control === true}
+        />
+      }
     >
       {shell.toasts}
     </IndexPage>

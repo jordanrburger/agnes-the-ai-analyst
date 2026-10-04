@@ -1,11 +1,18 @@
-import { fireEvent, screen } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { ALLOWANCE } from '../../../features/wallet/testing/fixtures'
+import {
+  ADA,
+  ALLOWANCE,
+  DELETED_USER,
+  EXPOSURE,
+  GRACE,
+  OVERVIEW_READER,
+} from '../../../features/wallet/testing/fixtures'
 import {
   bodyOf,
-  handle,
   json,
   renderAt,
+  requestsTo,
   rowWith,
   stubFetch,
 } from '../../../features/wallet/testing/harness'
@@ -13,46 +20,260 @@ import {
 stubFetch()
 
 const PAGE = '/wallet/allowances'
+const FROZEN_LABEL = 'Frozen — stop this person’s agents from spending'
 
-describe('WalletPage allowances', () => {
-  it('edits a user allowance', async () => {
-    renderAt(PAGE, {
-      'PUT /api/v1/wallet/allowances/user-ada': () => json({ ...ALLOWANCE, frozen: true }),
-    })
-    await screen.findByText('$50.00')
-    fireEvent.click(rowWith('$50.00').getByRole('button', { name: 'Edit' }))
-    fireEvent.change(await screen.findByLabelText(/Daily limit/), { target: { value: '7' } })
-    fireEvent.click(screen.getByRole('checkbox', { name: /Frozen/ }))
+const GRACE_STATE = {
+  user: GRACE,
+  daily_usd: '1',
+  monthly_usd: '5',
+  frozen: false,
+  frozen_reason: null,
+  frozen_by: null,
+  frozen_at: null,
+  set_by: ADA,
+  updated_at: '2026-10-04T00:00:00Z',
+}
+
+const FROZEN_STATE = {
+  ...GRACE_STATE,
+  user: ADA,
+  daily_usd: '5.00',
+  monthly_usd: '50.00',
+  frozen: true,
+  frozen_reason: 'Runaway agent',
+  frozen_by: GRACE,
+  frozen_at: '2026-10-04T08:00:00Z',
+}
+
+const USER_EXPOSURE = { ...EXPOSURE, scope: 'user', id: 'user-ada', signed_usd: '0.40' }
+
+function ok(user: typeof ADA) {
+  return () => json({ before: null, after: { ...GRACE_STATE, user }, exposure: USER_EXPOSURE })
+}
+
+async function openSetAllowance() {
+  await screen.findByText('Ada Lovelace')
+  fireEvent.click(screen.getByRole('button', { name: 'Set allowance' }))
+  return screen.findByRole('combobox', { name: /Person/ })
+}
+
+function fillLimits(daily: string, monthly: string) {
+  fireEvent.change(screen.getByLabelText(/Daily limit/), { target: { value: daily } })
+  fireEvent.change(screen.getByLabelText(/Monthly limit/), { target: { value: monthly } })
+}
+
+describe('Wallet allowances', () => {
+  it('picks a person from the directory', async () => {
+    renderAt(PAGE, { 'PUT /api/v1/wallet/allowances/user-grace': ok(GRACE) })
+    const picker = await openSetAllowance()
+    fireEvent.change(picker, { target: { value: 'gr' } })
+    const option = await screen.findByRole('option', { name: /Grace Hopper/ })
+    expect(within(option).getByText('grace@example.com')).toBeInTheDocument()
+    fireEvent.click(option)
+    expect(screen.getByText('Selected: Grace Hopper (grace@example.com)')).toBeInTheDocument()
+    fillLimits('1', '5')
     fireEvent.click(screen.getByRole('button', { name: 'Save allowance' }))
     await screen.findByText('Allowance saved')
+    expect(await bodyOf('PUT', '/api/v1/wallet/allowances/user-grace')).toEqual({
+      daily_usd: '1',
+      monthly_usd: '5',
+      frozen: false,
+    })
+    expect(new URL(requestsTo('GET', '/api/v1/wallet/people')[0]!.url).searchParams.get('q')).toBe(
+      'gr',
+    )
+  })
+
+  it('asks for two characters before searching', async () => {
+    renderAt(PAGE)
+    const picker = await openSetAllowance()
+    fireEvent.change(picker, { target: { value: 'g' } })
+    expect(screen.getByText('Type at least 2 characters of a name or email.')).toBeInTheDocument()
+    expect(requestsTo('GET', '/api/v1/wallet/people')).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'Save allowance' })).toBeDisabled()
+  })
+
+  it('says when nobody matches', async () => {
+    renderAt(PAGE, { 'GET /api/v1/wallet/people': () => json([]) })
+    const picker = await openSetAllowance()
+    fireEvent.change(picker, { target: { value: 'zz' } })
+    expect(await screen.findByText('No active person matches “zz”.')).toBeInTheDocument()
+  })
+
+  it('a manager can assign their own allowance', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/people': () => json([ADA]),
+      'PUT /api/v1/wallet/allowances/user-ada': ok(ADA),
+    })
+    const picker = await openSetAllowance()
+    fireEvent.change(picker, { target: { value: 'ada' } })
+    fireEvent.click(await screen.findByRole('option', { name: /Ada Lovelace/ }))
+    fillLimits('2', '20')
+    fireEvent.click(screen.getByRole('button', { name: 'Save allowance' }))
+    await screen.findByText('Allowance saved')
+    expect(await bodyOf('PUT', '/api/v1/wallet/allowances/user-ada')).toMatchObject({
+      daily_usd: '2',
+      monthly_usd: '20',
+    })
+  })
+
+  it('picker works by keyboard', async () => {
+    renderAt(PAGE, { 'PUT /api/v1/wallet/allowances/user-grace': ok(GRACE) })
+    const picker = await openSetAllowance()
+    fireEvent.change(picker, { target: { value: 'ex' } })
+    await screen.findByRole('option', { name: /Grace Hopper/ })
+    expect(picker).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.keyDown(picker, { key: 'ArrowDown' })
+    const first = screen.getByRole('option', { name: /Ada Lovelace/ })
+    expect(picker).toHaveAttribute('aria-activedescendant', first.id)
+    expect(first).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(picker, { key: 'ArrowDown' })
+    const second = screen.getByRole('option', { name: /Grace Hopper/ })
+    expect(picker).toHaveAttribute('aria-activedescendant', second.id)
+    fireEvent.keyDown(picker, { key: 'Enter' })
+    expect(picker).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('Selected: Grace Hopper (grace@example.com)')).toBeInTheDocument()
+    fillLimits('1', '5')
+    fireEvent.click(screen.getByRole('button', { name: 'Save allowance' }))
+    await screen.findByText('Allowance saved')
+    expect(requestsTo('PUT', '/api/v1/wallet/allowances/user-grace')).toHaveLength(1)
+  })
+
+  it('escape closes the suggestions', async () => {
+    renderAt(PAGE)
+    const picker = await openSetAllowance()
+    fireEvent.change(picker, { target: { value: 'ex' } })
+    await screen.findByRole('option', { name: /Grace Hopper/ })
+    fireEvent.keyDown(picker, { key: 'Escape' })
+    expect(picker).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('option')).not.toBeInTheDocument()
+  })
+
+  it('frozen checkbox has a visible label', async () => {
+    renderAt(PAGE)
+    await openSetAllowance()
+    const box = screen.getByRole('checkbox', { name: FROZEN_LABEL })
+    expect(box).toBeInTheDocument()
+    expect(screen.getByText(FROZEN_LABEL).tagName).toBe('LABEL')
+  })
+
+  it('freezing asks for a reason and shows exposure after', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/finance/exposure': () => json(USER_EXPOSURE),
+      'PUT /api/v1/wallet/allowances/user-ada': () =>
+        json({
+          before: { ...FROZEN_STATE, frozen: false, frozen_reason: null, frozen_by: null },
+          after: FROZEN_STATE,
+          exposure: { ...USER_EXPOSURE, signed_usd: '0.30' },
+        }),
+    })
+    await screen.findByText('Ada Lovelace')
+    fireEvent.click(rowWith('Ada Lovelace').getByRole('button', { name: 'Freeze' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Freeze a Spending Allowance' })
+    expect(await within(dialog).findByText('$0.40')).toBeInTheDocument()
+    const exposureCall = new URL(requestsTo('GET', '/api/v1/wallet/finance/exposure')[0]!.url)
+    expect(exposureCall.searchParams.get('scope')).toBe('user')
+    expect(exposureCall.searchParams.get('id')).toBe('user-ada')
+    const confirm = within(dialog).getByRole('button', { name: 'Freeze allowance' })
+    expect(confirm).toBeDisabled()
+    fireEvent.change(within(dialog).getByLabelText('Reason (required)'), {
+      target: { value: 'Runaway agent' },
+    })
+    fireEvent.click(confirm)
+    const result = await screen.findByRole('dialog', { name: 'Allowance frozen' })
+    expect(within(result).getByText('Remaining Exposure after the action')).toBeInTheDocument()
+    expect(within(result).getByText('$0.30')).toBeInTheDocument()
     expect(await bodyOf('PUT', '/api/v1/wallet/allowances/user-ada')).toEqual({
-      daily_usd: '7',
+      daily_usd: '5.00',
       monthly_usd: '50.00',
       frozen: true,
+      frozen_reason: 'Runaway agent',
     })
   })
 
-  it('lists each allowance by email and name', async () => {
-    renderAt(PAGE)
-    await screen.findByText('$50.00')
-    const row = rowWith('$50.00')
-    expect(row.getByText('ada@example.com')).toBeInTheDocument()
-    expect(row.getByText('Ada Lovelace')).toBeInTheDocument()
-  })
-
-  it('sets a new allowance by email', async () => {
-    renderAt(PAGE)
-    handle('PUT', '/api/v1/wallet/allowances/bob%40example.com', () =>
-      json({ ...ALLOWANCE, user_id: 'user-bob', email: 'bob@example.com' }),
-    )
-    await screen.findByText('$50.00')
-    fireEvent.click(screen.getByRole('button', { name: 'Set allowance' }))
-    fireEvent.change(await screen.findByLabelText(/Email/), {
-      target: { value: 'bob@example.com' },
+  it('ticking frozen in the form asks for a reason too', async () => {
+    renderAt(PAGE, {
+      'PUT /api/v1/wallet/allowances/user-ada': () =>
+        json({ before: ALLOWANCE, after: FROZEN_STATE, exposure: USER_EXPOSURE }),
     })
-    fireEvent.change(screen.getByLabelText(/Daily limit/), { target: { value: '1' } })
-    fireEvent.change(screen.getByLabelText(/Monthly limit/), { target: { value: '5' } })
+    await screen.findByText('Ada Lovelace')
+    fireEvent.click(rowWith('Ada Lovelace').getByRole('button', { name: 'Edit' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: FROZEN_LABEL }))
     fireEvent.click(screen.getByRole('button', { name: 'Save allowance' }))
-    await screen.findByText('Allowance saved')
+    const dialog = await screen.findByRole('dialog', { name: 'Freeze a Spending Allowance' })
+    expect(requestsTo('PUT', '/api/v1/wallet/allowances/user-ada')).toHaveLength(0)
+    fireEvent.change(within(dialog).getByLabelText('Reason (required)'), {
+      target: { value: 'Audit' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Freeze allowance' }))
+    await screen.findByRole('dialog', { name: 'Allowance frozen' })
+    expect(await bodyOf('PUT', '/api/v1/wallet/allowances/user-ada')).toMatchObject({
+      frozen: true,
+      frozen_reason: 'Audit',
+    })
+  })
+
+  it('shows usage with pending against limits', async () => {
+    renderAt(PAGE)
+    await screen.findByText('Ada Lovelace')
+    const row = rowWith('Ada Lovelace')
+    expect(row.getByText('$0.50 used + $0.25 pending of $5.00')).toBeInTheDocument()
+    expect(row.getByText('$4.25 left')).toBeInTheDocument()
+    expect(row.getByText('$4.00 used + $0.25 pending of $50.00')).toBeInTheDocument()
+    expect(row.getByText('$45.75 left')).toBeInTheDocument()
+    expect(screen.getByText(/What is left is not guaranteed/)).toBeInTheDocument()
+    expect(screen.getByText(/by purchase date, UTC/)).toBeInTheDocument()
+  })
+
+  it('shows usage over the limit as nothing left', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/allowances': () =>
+        json([{ ...ALLOWANCE, used_today_usd: '4.999999', pending_today_usd: '0.5' }]),
+    })
+    await screen.findByText('Ada Lovelace')
+    expect(rowWith('Ada Lovelace').getByText('Nothing left today')).toBeInTheDocument()
+  })
+
+  it('set by shows a person', async () => {
+    renderAt(PAGE)
+    await screen.findByText('Ada Lovelace')
+    const row = rowWith('Ada Lovelace')
+    expect(row.getByText('Grace Hopper')).toBeInTheDocument()
+    expect(row.queryByText('user-grace')).not.toBeInTheDocument()
+    expect(row.getByText('2026-10-01 00:00:00 UTC')).toBeInTheDocument()
+  })
+
+  it('shows who froze a person, when and why', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/allowances': () =>
+        json([{ ...ALLOWANCE, ...FROZEN_STATE, set_by: GRACE }]),
+    })
+    await screen.findByText('Runaway agent')
+    const row = rowWith('Runaway agent')
+    expect(row.getByText('Frozen')).toBeInTheDocument()
+    expect(row.getByText('2026-10-04 08:00:00 UTC')).toBeInTheDocument()
+    expect(row.queryByRole('button', { name: 'Freeze' })).not.toBeInTheDocument()
+  })
+
+  it('shows a deleted person by id', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/allowances': () => json([{ ...ALLOWANCE, user: DELETED_USER }]),
+    })
+    expect(await screen.findByText('Deleted user · user-gone')).toBeInTheDocument()
+  })
+
+  it('explains an empty list', async () => {
+    renderAt(PAGE, { 'GET /api/v1/wallet/allowances': () => json([]) })
+    expect(
+      await screen.findByText(/Nobody has a Spending Allowance yet\. Agents buy only/),
+    ).toBeInTheDocument()
+  })
+
+  it('reader sees no edit actions', async () => {
+    renderAt(PAGE, { 'GET /api/v1/wallet/overview': () => json(OVERVIEW_READER) })
+    await screen.findByText('Ada Lovelace')
+    expect(screen.queryByRole('button', { name: 'Set allowance' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Freeze' })).not.toBeInTheDocument()
   })
 })

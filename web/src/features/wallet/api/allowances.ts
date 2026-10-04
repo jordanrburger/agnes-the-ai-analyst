@@ -2,6 +2,7 @@ import type { components } from '../../../api/schema'
 import { call, type ApiClient } from './client'
 
 export type Allowance = components['schemas']['AllowanceView']
+export type AllowanceState = components['schemas']['AllowanceState']
 export type AllowanceBody = components['schemas']['AllowanceBody']
 export type AllowanceControlResult = components['schemas']['AllowanceControlResult']
 
