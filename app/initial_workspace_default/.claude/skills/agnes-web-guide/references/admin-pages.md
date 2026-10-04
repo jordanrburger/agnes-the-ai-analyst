@@ -115,9 +115,11 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
   the repo and the prompts that read it are the same job.
 - `/admin/datasource-credentials` — instance secrets for data sources.
 - `/wallet` — the Agent Wallet for finance (Admins and Agent Wallet grant
-  holders, `wallet` switch on): balance and spend, Wallet Purchases with CSV
-  export, Merchants to block or promote, Spending Allowances, the notice
-  history, and freeze/unfreeze.
+  holders, `wallet` switch on). Each section has its own address under
+  /wallet, linked from the section bar at the top: Overview (balance and
+  spend), Purchases (Wallet Purchases with CSV export), Allowances (Spending
+  Allowances), Merchants (block or promote), Notices (the notice history) and
+  Settings (freeze/unfreeze). Send the user straight to the section they need.
 - `/admin/mcp-sources` — external MCP servers offered to users, and
   per-tool grants. "+ Add MCP source" walks the connection, reads the server's
   tool list, and grants it in one pass. A saved source with `auth_method=oauth`

@@ -1,11 +1,16 @@
 import { Button, Checkbox, FormGroup, Label } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { IndexSection, RowActions, SidePanel } from '../../patterns'
-import { WALLET_KEYS, type WalletApi } from './api'
+import { IndexSection, RowActions, SidePanel } from '../../../patterns'
+import {
+  allowancesKeys,
+  type Allowance,
+  type AllowanceBody,
+  type AllowancesApi,
+} from '../api/allowances'
+import { errorText } from '../format'
+import type { Toast } from '../shell/toast'
 import { ALLOWANCE_COLUMNS, matchesAllowance } from './columns'
-import { errorText } from './format'
-import type { Allowance, AllowanceBody, Toast } from './types'
 
 interface Editing {
   allowance: Allowance | null
@@ -97,20 +102,20 @@ function AllowanceForm({
   )
 }
 
-export function AllowancesPanel({ client, toast }: { client: WalletApi; toast: Toast }) {
+export function AllowancesPanel({ client, toast }: { client: AllowancesApi; toast: Toast }) {
   const queryClient = useQueryClient()
   const [filter, setFilter] = useState('')
   const [editing, setEditing] = useState<Editing | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
-  const allowances = useQuery({ queryKey: WALLET_KEYS.allowances, queryFn: client.allowances })
+  const allowances = useQuery({ queryKey: allowancesKeys.all, queryFn: client.list })
 
   const save = useMutation({
     mutationFn: ({ userId, body }: { userId: string; body: AllowanceBody }) =>
-      client.setAllowance(userId, body),
+      client.set(userId, body),
     onSuccess: () => {
       toast('Allowance saved', 'success')
       setEditing(null)
-      return queryClient.invalidateQueries({ queryKey: WALLET_KEYS.allowances })
+      return queryClient.invalidateQueries({ queryKey: allowancesKeys.all })
     },
     onError: (e: Error) => setFormError(e.message),
   })

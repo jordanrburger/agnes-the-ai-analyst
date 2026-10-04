@@ -1257,6 +1257,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/wallet/merchants": "wallet.merchant.read",
     "GET /api/v1/wallet/notices": "wallet.notices.read",
     "GET /wallet": "exempt:ui_support",
+    "GET /wallet/purchases": "exempt:ui_support",
+    "GET /wallet/merchants": "exempt:ui_support",
+    "GET /wallet/allowances": "exempt:ui_support",
+    "GET /wallet/notices": "exempt:ui_support",
+    "GET /wallet/settings": "exempt:ui_support",
     # -- app.api.admin_jira_secrets --
     "GET /api/admin/jira-secrets": "jira.secret.read",
     # -- app.api.admin_support_secrets --

@@ -1,11 +1,18 @@
 import { Button, FormGroup, Label, Select, type SelectItem } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { IndexSection, Note } from '../../patterns'
-import { CSV_LIMIT, PURCHASE_LIMIT, WALLET_KEYS, purchasesCsvUrl, type WalletApi } from './api'
+import { IndexSection, Note } from '../../../patterns'
+import {
+  CSV_LIMIT,
+  EMPTY_FILTERS,
+  PURCHASE_LIMIT,
+  purchasesCsvUrl,
+  purchasesKeys,
+  type PurchaseFilters,
+  type PurchasesApi,
+} from '../api/purchases'
+import { errorText } from '../format'
 import { PURCHASE_COLUMNS } from './columns'
-import { errorText } from './format'
-import { EMPTY_FILTERS, type PurchaseFilters } from './types'
 
 const ANY_STATE = 'any'
 
@@ -25,12 +32,12 @@ const TEXT_FILTERS: { key: keyof PurchaseFilters; label: string }[] = [
   { key: 'mandate_id', label: 'Mandate' },
 ]
 
-export function PurchasesPanel({ client }: { client: WalletApi }) {
+export function PurchasesPanel({ client }: { client: PurchasesApi }) {
   const [draft, setDraft] = useState<PurchaseFilters>(EMPTY_FILTERS)
   const [applied, setApplied] = useState<PurchaseFilters>(EMPTY_FILTERS)
   const purchases = useQuery({
-    queryKey: WALLET_KEYS.purchases(applied),
-    queryFn: () => client.purchases(applied),
+    queryKey: purchasesKeys.list(applied),
+    queryFn: () => client.list(applied),
   })
   const capped = purchases.data?.length === PURCHASE_LIMIT
   const set = (key: keyof PurchaseFilters) => (value: string) =>

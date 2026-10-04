@@ -1,10 +1,10 @@
 import { Button, Select, type SelectItem } from '@keboola/design'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { IndexSection } from '../../patterns'
-import { NOTICE_LIMIT, WALLET_KEYS, type NoticeCursor, type WalletApi } from './api'
+import { IndexSection } from '../../../patterns'
+import { NOTICE_LIMIT, noticesKeys, type NoticeCursor, type NoticesApi } from '../api/notices'
+import { errorText } from '../format'
 import { NOTICE_COLUMNS } from './columns'
-import { errorText } from './format'
 
 const ANY_KIND = 'any'
 
@@ -22,11 +22,11 @@ const KIND_ITEMS: SelectItem[] = [
   { value: 'merchant.new', label: 'New merchant' },
 ]
 
-export function NoticesPanel({ client }: { client: WalletApi }) {
+export function NoticesPanel({ client }: { client: NoticesApi }) {
   const [kind, setKind] = useState('')
   const notices = useInfiniteQuery({
-    queryKey: WALLET_KEYS.notices(kind),
-    queryFn: ({ pageParam }) => client.notices(kind, pageParam),
+    queryKey: noticesKeys.list(kind),
+    queryFn: ({ pageParam }) => client.list(kind, pageParam),
     initialPageParam: undefined as NoticeCursor | undefined,
     getNextPageParam: (last) => {
       const oldest = last[last.length - 1]

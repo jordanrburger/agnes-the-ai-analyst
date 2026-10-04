@@ -1,11 +1,22 @@
 import { Button, FormGroup, Label } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { ConfirmAction, IndexSection, RowActions, SidePanel, type RowAction } from '../../patterns'
-import { WALLET_KEYS, type WalletApi } from './api'
+import {
+  ConfirmAction,
+  IndexSection,
+  RowActions,
+  SidePanel,
+  type RowAction,
+} from '../../../patterns'
+import {
+  merchantsKeys,
+  type Merchant,
+  type MerchantStatusBody,
+  type MerchantsApi,
+} from '../api/merchants'
+import { errorText } from '../format'
+import type { Toast } from '../shell/toast'
 import { matchesMerchant, merchantColumns } from './columns'
-import { errorText } from './format'
-import type { Merchant, MerchantStatusBody, Toast } from './types'
 
 type Mode = 'block' | 'promote'
 
@@ -160,22 +171,22 @@ function MerchantForm({
   )
 }
 
-export function MerchantsPanel({ client, toast }: { client: WalletApi; toast: Toast }) {
+export function MerchantsPanel({ client, toast }: { client: MerchantsApi; toast: Toast }) {
   const queryClient = useQueryClient()
   const [filter, setFilter] = useState('')
   const [editing, setEditing] = useState<Editing | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [resetting, setResetting] = useState<Resetting | null>(null)
-  const merchants = useQuery({ queryKey: WALLET_KEYS.merchants, queryFn: client.merchants })
+  const merchants = useQuery({ queryKey: merchantsKeys.all, queryFn: client.list })
 
   const update = useMutation({
     mutationFn: ({ id, body }: { id: string; body: MerchantStatusBody; inForm: boolean }) =>
-      client.setMerchantStatus(id, body),
+      client.setStatus(id, body),
     onSuccess: (_result, { body }) => {
       toast(DONE[body.status], 'success')
       setEditing(null)
       setResetting(null)
-      return queryClient.invalidateQueries({ queryKey: WALLET_KEYS.merchants })
+      return queryClient.invalidateQueries({ queryKey: merchantsKeys.all })
     },
     onError: (e: Error, { inForm }) => {
       if (inForm) setFormError(e.message)
