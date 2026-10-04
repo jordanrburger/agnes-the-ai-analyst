@@ -51,9 +51,20 @@ interface InspectorProps {
   currentUserId: string | null
   onClose: () => void
   onTag: (id: string, body: { add?: string[]; remove?: string[] }) => void
+  onWatch: (row: ArtifactRowData) => void
+  onCopyLink: (row: ArtifactRowData) => void
 }
 
-export function Inspector({ id, row, api, currentUserId, onClose, onTag }: InspectorProps) {
+export function Inspector({
+  id,
+  row,
+  api,
+  currentUserId,
+  onClose,
+  onTag,
+  onWatch,
+  onCopyLink,
+}: InspectorProps) {
   const [label, setLabel] = useState('')
   const fetched = useQuery({
     queryKey: KEYS.detail(id),
@@ -94,10 +105,20 @@ export function Inspector({ id, row, api, currentUserId, onClose, onTag }: Inspe
       title={model?.title ?? 'Artifact'}
       subtitle={model?.summary ?? undefined}
       footer={
-        model?.url ? (
-          <Button asChild>
-            <a href={model.url}>Open</a>
-          </Button>
+        source ? (
+          <div className="tw:flex tw:gap-2">
+            <Button type="button" variant="outline" onClick={() => onWatch(source)}>
+              {source.i_watch ? 'Unwatch' : 'Watch'}
+            </Button>
+            <Button type="button" variant="outline" onClick={() => onCopyLink(source)}>
+              Copy link
+            </Button>
+            {model?.url && (
+              <Button asChild>
+                <a href={model.url}>Open</a>
+              </Button>
+            )}
+          </div>
         ) : undefined
       }
     >

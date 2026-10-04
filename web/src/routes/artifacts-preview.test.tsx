@@ -147,6 +147,10 @@ describe('ArtifactsPreviewPage', () => {
     await screen.findByText('Rough notes')
     expect(screen.queryByText('Grace Hopper')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Copy link to/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Rough notes' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: 'Watch' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Copy link' })).toBeInTheDocument()
     vi.unstubAllGlobals()
   })
 

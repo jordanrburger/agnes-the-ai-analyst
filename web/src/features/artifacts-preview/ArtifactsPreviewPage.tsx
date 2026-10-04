@@ -483,6 +483,8 @@ export function ArtifactsPreviewPage({
           currentUserId={currentUserId}
           onClose={() => onSearch({ ...search, sel: undefined })}
           onTag={(id, tagBody) => tags.mutate({ id, body: tagBody })}
+          onWatch={(r) => watch.mutate(r)}
+          onCopyLink={copyLink}
         />
       )}
       <ToastStack toasts={toasts} />
