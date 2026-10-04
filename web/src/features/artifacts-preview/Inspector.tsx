@@ -17,30 +17,12 @@ import { accessCopy, editedText, plural } from './format'
 import { RADIUS, SPACE, T, TYPE } from './styles'
 import type { AccessLabel, ArtifactPatch, ArtifactRowData, InspectorPresentation } from './types'
 
-const TOPIC_STOPLIST = new Set([
-  'draft',
-  'final',
-  'artifact',
-  'artifacts',
-  'agnes',
-  'document',
-  'within',
-])
 const SHEET_WIDTH = 360
 const FACT_GRID: CSSProperties = {
   display: 'grid',
   gridTemplateColumns: '80px minmax(0,1fr)',
   columnGap: SPACE.sm,
   rowGap: SPACE.sm,
-}
-
-export function normalizeTopics(keywords: readonly string[] | null | undefined): string[] {
-  const out: string[] = []
-  for (const raw of keywords ?? []) {
-    const topic = raw.toLowerCase().split(/\s+/).filter(Boolean).join(' ')
-    if (topic && !TOPIC_STOPLIST.has(topic) && !out.includes(topic)) out.push(topic)
-  }
-  return out
 }
 
 interface Model {
@@ -71,7 +53,7 @@ export function modelFromRow(row: ArtifactRowData, userId: string | null): Model
     version: row.head_version ?? null,
     opens: row.opens_total ?? null,
     openComments: row.open_comments ?? null,
-    topics: normalizeTopics(row.head_keywords),
+    topics: row.all_topics ?? [],
     url: row.url ?? null,
     updatedAt: row.updated_at ?? null,
     mine: userId !== null && row.owner_user_id === userId,

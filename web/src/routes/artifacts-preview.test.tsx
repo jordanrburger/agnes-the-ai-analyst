@@ -706,12 +706,13 @@ describe('ArtifactsPreviewPage', () => {
     }
   })
 
-  it('inspector topics are every normalized keyword', () => {
+  it('inspector topics are every topic the server lists', () => {
     const row = artifact('f1', 'Quarterly review', 'final', {
-      head_topics: undefined,
-      head_keywords: ['Raw  Keyword'],
+      head_topics: ['raw keyword', 'second'],
+      all_topics: ['raw keyword', 'second', 'third'],
     })
-    expect(modelFromRow(row as never, null).topics).toEqual(['raw keyword'])
+    expect(modelFromRow(row as never, null).topics).toEqual(['raw keyword', 'second', 'third'])
+    expect(modelFromRow(artifact('f2', 'Other', 'final') as never, null).topics).toEqual([])
   })
 })
 
@@ -869,10 +870,8 @@ describe('Inspector', () => {
     expect(screen.getByRole('link', { name: 'History →' })).toBeInTheDocument()
   })
 
-  it('lists every keyword except the stoplist as a topic', () => {
-    renderInspector({
-      head_keywords: ['Security', 'draft', 'pricing', ' Pricing ', 'Q4  plan', 'x'],
-    })
+  it('lists every topic of the row', () => {
+    renderInspector({ all_topics: ['security', 'pricing', 'q4 plan', 'x'] })
     const topics = within(screen.getByRole('region', { name: 'Topics' }))
       .getAllByRole('listitem')
       .map((li) => li.textContent)
