@@ -35,7 +35,10 @@
   access list|usage|revoke|narrow|unlock|reprovision|test`, MCP
   `wallet_access_overview`). A test call of a tool that spends credit is
   refused `access_tool_not_testable`. Notices cover expiry, low balance,
-  failed provisioning and a paid response that was lost.
+  failed provisioning and a paid response that was lost. The `/wallet`
+  page has an **Access** tab listing each access by merchant, buying agent and
+  funding person with its status explained, balance (or "unknown") and calls,
+  and offers revoke, narrow, unlock and reprovision behind a confirmation.
 - **Settings for Purchased Access.** `/admin/server-config` lists the
   `wallet.access_*` settings: call and provisioning timeouts, result and
   receive size limits, a per-access call rate, when expiry and low-balance

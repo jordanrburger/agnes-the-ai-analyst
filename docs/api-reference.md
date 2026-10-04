@@ -3285,8 +3285,11 @@ detail?}`.
 `{accesses: [...], next_offset}` (`limit` 1-500, default 100). Each entry is
 the access view above plus `created_at`, `sharing_locked_by`,
 `sharing_locked_at`, `revoked_by`, `revoked_at`, `revoked_reason`, `usage`
-(its Access Usage counted per outcome), `generations` and `reprovisionable`.
-`status` includes `failed` (the purchase was refused or released, nothing was
+(its Access Usage counted per outcome), `generations` and `reprovisionable`,
+and the readable names `merchant_name`, `buying_agent_name`,
+`funding_user_email`, `funding_user_name` (each `null` when the agent or person
+no longer exists) and `group_names` (`{group_id: name}` for the groups it is
+shared with). `status` includes `failed` (the purchase was refused or released, nothing was
 paid). Each generation is `{generation, status, outcome, failure_reason, paid,
 amount_usd, purchase_id, purchase_state, expires_at, activated_at,
 created_at}`; `outcome` is `active`, `pending`, `superseded`,

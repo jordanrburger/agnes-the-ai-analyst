@@ -2,8 +2,10 @@ import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { refusalText } from './format'
 import type {
+  AccessView,
   Allowance,
   AllowanceBody,
+  FinanceAccessList,
   FinancePurchase,
   Merchant,
   MerchantStatusBody,
@@ -19,6 +21,7 @@ export const NOTICE_LIMIT = 200
 
 export type NoticeCursor = { before: string; id: string }
 const PURCHASES_PATH = '/api/v1/wallet/finance/purchases'
+export const ACCESS_LIMIT = 100
 
 type Result<T> = Promise<{ data?: T; error?: unknown; response: Response }>
 
@@ -86,6 +89,36 @@ export function walletApi(api: ApiClient) {
       const body = await call(api.GET('/api/v1/wallet/notices', { params: { query } }))
       return body.notices
     },
+    accesses: (): Promise<FinanceAccessList> =>
+      call(
+        api.GET('/api/v1/wallet/finance/access', { params: { query: { limit: ACCESS_LIMIT } } }),
+      ),
+    revokeAccess: (access_id: string, reason: string): Promise<AccessView> =>
+      call(
+        api.PUT('/api/v1/wallet/finance/access/{access_id}/revocation', {
+          params: { path: { access_id } },
+          body: { reason },
+        }),
+      ),
+    narrowAccess: (access_id: string, sharing: string[]): Promise<AccessView> =>
+      call(
+        api.PUT('/api/v1/wallet/finance/access/{access_id}/sharing', {
+          params: { path: { access_id } },
+          body: { sharing },
+        }),
+      ),
+    unlockAccess: (access_id: string): Promise<void> =>
+      call(
+        api.DELETE('/api/v1/wallet/finance/access/{access_id}/sharing-lock', {
+          params: { path: { access_id } },
+        }),
+      ),
+    reprovisionAccess: (access_id: string): Promise<AccessView> =>
+      call(
+        api.POST('/api/v1/wallet/finance/access/{access_id}/provisioning', {
+          params: { path: { access_id } },
+        }),
+      ),
     freeze: (): Promise<WalletState> => call(api.POST('/api/v1/wallet/freeze')),
     unfreeze: (): Promise<WalletState> => call(api.POST('/api/v1/wallet/unfreeze')),
     resumeScan: (): Promise<WalletState> =>
@@ -101,4 +134,5 @@ export const WALLET_KEYS = {
   merchants: ['wallet', 'merchants'] as const,
   allowances: ['wallet', 'allowances'] as const,
   notices: (kind: string) => ['wallet', 'notices', kind] as const,
+  accesses: ['wallet', 'accesses'] as const,
 }
