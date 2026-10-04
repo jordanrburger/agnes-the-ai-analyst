@@ -1,0 +1,33 @@
+evidence-status:
+  voice_rules:
+    - Label the evidence status of a consequential claim (verified, inferred or unverified) and say what it rests on; ordinary statements need no label.
+  checklist:
+    - Every consequential claim says whether it is verified, inferred or unverified.
+cite-inspected:
+  voice_rules:
+    - Cite what you actually inspected (a query, a file, a page, a person); never cite what you only expect to exist.
+  checklist:
+    - Every source named was actually inspected.
+conditional-sections:
+  voice_rules:
+    - Write a `changes` section only when an earlier version exists, and a `decisions` section only when you need a real decision from the reader.
+    - Omit a section that does not apply; say why in one line when the omission matters.
+no-filler:
+  voice_rules:
+    - No empty sections and no filler. Every sentence must change what the reader knows or does.
+    - Keep justified uncertainty; remove only empty hedging.
+    - Numbers over adjectives.
+  banned_phrases:
+    - delve
+    - it is important to note
+    - in today's fast-paced world
+    - game-changer
+    - seamlessly
+    - cutting-edge
+    - unlock the power
+    - leverage synergies
+  checklist:
+    - No section is empty and no sentence is filler.
+bilingual-on-request:
+  voice_rules:
+    - Write in one language. Add a second language only when the user asks for it.

@@ -3521,10 +3521,12 @@ export interface paths {
          * Import Example Design Systems
          * @description Create the starter design systems an instance ships with (spec §12).
          *
-         *     Idempotent by slug: a slug that already exists is reported under
-         *     ``skipped`` and is never touched — re-running this after adding an
-         *     eleventh example imports only the new one, and it can never overwrite a
-         *     design system somebody has since edited or pushed versions onto.
+         *     Idempotent by slug. A slug whose head already carries the current
+         *     bundle is ``skipped``. A slug whose head is a bundle Agnes shipped
+         *     earlier, unchanged (its digest is in ``design_system_shipped_digests.json``),
+         *     gets the current bundle as a new version and is reported as
+         *     ``upgraded``. Any other existing slug — edited since, or someone's own
+         *     design system under that name — is a ``conflict`` and is never touched.
          *
          *     Each created row also gets its bundle as version 1, which is what makes
          *     it usable from the "New artifact" dialog immediately (a design system
@@ -15707,6 +15709,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/content-systems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Content Systems
+         * @description The content systems the caller can use: the built-in starters plus the
+         *     Store content systems the caller may install, newest version each.
+         */
+        get: operations["list_content_systems_api_content_systems_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/content-systems/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Draft
+         * @description Lint a Markdown draft against a content system's structure.
+         *
+         *     Deterministic, no model. The result describes the Markdown source, never
+         *     the published artifact, and nothing about the draft is stored.
+         */
+        post: operations["check_draft_api_content_systems_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/content-systems/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Content System
+         * @description One content system: its metadata, its payload, and its brief as the
+         *     writing agent reads it (fenced as untrusted unless ``raw=true``).
+         */
+        get: operations["get_content_system_api_content_systems__ref__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps": {
         parameters: {
             query?: never;
@@ -21154,6 +21221,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/store/entities/content-system": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Content System
+         * @description Publish a content system as a Store skill.
+         *
+         *     The caller sends the ``content-system.json`` payload; the server renders
+         *     the skill's ``SKILL.md`` from it and runs the same Store pipeline as any
+         *     other skill. Refused from inside an agent session.
+         */
+        post: operations["create_content_system_api_store_entities_content_system_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/store/entities/dryrun": {
         parameters: {
             query?: never;
@@ -21345,6 +21436,29 @@ export interface paths {
          *     ``is_own_unflagged_private``.
          */
         delete: operations["delete_entity_api_store_entities__entity_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/store/entities/{entity_id}/content-system": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Content System
+         * @description Publish a new version of a content system from its payload.
+         *
+         *     The skill name stays the one it was published with. Refused from inside
+         *     an agent session.
+         */
+        put: operations["update_content_system_api_store_entities__entity_id__content_system_put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -28702,6 +28816,11 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /**
+             * Content System
+             * @description The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest.
+             */
+            content_system?: string | null;
             /** Design System */
             design_system?: string | null;
             /** Html */
@@ -28829,6 +28948,8 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /** Content System Ref */
+            content_system_ref?: string | null;
             /** Created At */
             created_at?: string | null;
             /** Created By Agent Id */
@@ -29014,6 +29135,8 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /** Content System Ref */
+            content_system_ref?: string | null;
             /** Created At */
             created_at?: string | null;
             /** Created By Agent Id */
@@ -29189,6 +29312,8 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /** Content System Ref */
+            content_system_ref?: string | null;
             /** Created At */
             created_at?: string | null;
             /** Created By Agent Id */
@@ -29552,6 +29677,10 @@ export interface components {
             code_review_run?: string | null;
             /** Code Review State */
             code_review_state?: string | null;
+            /** Content System Digest */
+            content_system_digest?: string | null;
+            /** Content System Ref */
+            content_system_ref?: string | null;
             /** Design System Ref */
             design_system_ref?: string | null;
             /** Finalized At */
@@ -29622,6 +29751,10 @@ export interface components {
             code_review_run?: string | null;
             /** Code Review State */
             code_review_state?: string | null;
+            /** Content System Digest */
+            content_system_digest?: string | null;
+            /** Content System Ref */
+            content_system_ref?: string | null;
             /** Design System Ref */
             design_system_ref?: string | null;
             /** Finalized At */
@@ -30631,6 +30764,75 @@ export interface components {
             /** Workspace Path */
             workspace_path: string;
         };
+        /** CheckFinding */
+        CheckFinding: {
+            /** Code */
+            code: string;
+            /** Count */
+            count?: number | null;
+            /** Line */
+            line?: number | null;
+            /** Max Words */
+            max_words?: number | null;
+            /** Message */
+            message: string;
+            /** Phrase */
+            phrase?: string | null;
+            /** Section */
+            section?: string | null;
+            /** Severity */
+            severity: string;
+            /** Words */
+            words?: number | null;
+        };
+        /** CheckRequest */
+        CheckRequest: {
+            /**
+             * Content System
+             * @description 'agnes/<slug>@<n>' or '<store item id>@<version>'.
+             */
+            content_system: string;
+            /**
+             * Has Earlier Version
+             * @description Whether an earlier version of the document exists, when known.
+             */
+            has_earlier_version?: boolean | null;
+            /**
+             * Markdown
+             * @description The Markdown source of the draft.
+             */
+            markdown: string;
+            /**
+             * Variant
+             * @description The variant the author chose, when any.
+             */
+            variant?: string | null;
+        };
+        /** CheckResult */
+        CheckResult: {
+            /** Checker Version */
+            checker_version: number;
+            /** Checklist */
+            checklist: string;
+            /** Content System */
+            content_system: string;
+            /** Digest */
+            digest: string;
+            /** Draft Sha256 */
+            draft_sha256: string;
+            /** Findings */
+            findings: components["schemas"]["CheckFinding"][];
+            /** Note */
+            note: string;
+            /** Notice */
+            notice: string;
+            /** Source */
+            source: string;
+            /** Status */
+            status: string;
+            /** Truncated */
+            truncated: boolean;
+        };
         /** ClaudeMdResponse */
         ClaudeMdResponse: {
             /** Content */
@@ -31024,6 +31226,129 @@ export interface components {
             warnings: string[];
             /** Workloads */
             workloads: string[];
+        };
+        /**
+         * ContentSystemCreateBody
+         * @description Publish a content system: the payload only, never a SKILL.md.
+         */
+        ContentSystemCreateBody: {
+            /**
+             * Access
+             * @default everyone
+             * @enum {string}
+             */
+            access: "private" | "everyone";
+            /** Category */
+            category?: string | null;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /**
+             * Publisher Kind
+             * @default user
+             * @enum {string}
+             */
+            publisher_kind: "user" | "organization";
+        };
+        /** ContentSystemDetail */
+        ContentSystemDetail: {
+            /** Brief */
+            brief: string;
+            /** Digest */
+            digest: string;
+            /** Kind */
+            kind: string;
+            /** Notice */
+            notice: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Provenance */
+            provenance: string;
+            /** Publisher */
+            publisher: string;
+            /** Purpose */
+            purpose: string;
+            /** Ref */
+            ref: string;
+            /** Sections */
+            sections: components["schemas"]["ContentSystemSection"][];
+            /** Title */
+            title: string;
+            /** When To Use */
+            when_to_use?: string | null;
+        };
+        /** ContentSystemEntry */
+        ContentSystemEntry: {
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "built_in" | "added";
+            /**
+             * Outline
+             * @default []
+             */
+            outline: string[];
+            /** Provenance */
+            provenance: string;
+            /** Purpose */
+            purpose: string;
+            /** Ref */
+            ref: string;
+            /** Title */
+            title: string;
+            /** When To Use */
+            when_to_use?: string | null;
+        };
+        /** ContentSystemList */
+        ContentSystemList: {
+            /** Content Systems */
+            content_systems: components["schemas"]["ContentSystemSummary"][];
+        };
+        /** ContentSystemSection */
+        ContentSystemSection: {
+            /** Id */
+            id: string;
+            /** Presence */
+            presence: string;
+            /** Title */
+            title: string;
+        };
+        /** ContentSystemSummary */
+        ContentSystemSummary: {
+            /** Digest */
+            digest: string;
+            /** Kind */
+            kind: string;
+            /** Provenance */
+            provenance: string;
+            /** Publisher */
+            publisher: string;
+            /** Purpose */
+            purpose: string;
+            /** Ref */
+            ref: string;
+            /** Sections */
+            sections: components["schemas"]["ContentSystemSection"][];
+            /** Title */
+            title: string;
+            /** When To Use */
+            when_to_use?: string | null;
+        };
+        /**
+         * ContentSystemUpdateBody
+         * @description Publish a new version of a content system from its payload.
+         */
+        ContentSystemUpdateBody: {
+            /** Category */
+            category?: string | null;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
         };
         /** CoverageTagCreate */
         CoverageTagCreate: {
@@ -33797,6 +34122,11 @@ export interface components {
         /** ImportExamplesResponse */
         ImportExamplesResponse: {
             /**
+             * Conflicts
+             * @description Slugs that exist but were changed since they shipped (or are someone else's); left untouched.
+             */
+            conflicts?: string[];
+            /**
              * Imported
              * @description Slugs created by this call.
              */
@@ -33806,6 +34136,11 @@ export interface components {
              * @description Slugs that already existed and were left untouched.
              */
             skipped: string[];
+            /**
+             * Upgraded
+             * @description Slugs whose head was an unchanged shipped bundle and got the current one as a new version.
+             */
+            upgraded?: string[];
         };
         /** InitialWorkspaceSummary */
         InitialWorkspaceSummary: {
@@ -36194,6 +36529,11 @@ export interface components {
              * @default []
              */
             commands: components["schemas"]["CommandEntry"][];
+            /**
+             * Content Systems
+             * @default []
+             */
+            content_systems: components["schemas"]["ContentSystemEntry"][];
             /** Cover Photo Url */
             cover_photo_url?: string | null;
             /** Curator Email */
@@ -36611,6 +36951,8 @@ export interface components {
         };
         /** PublishFileBody */
         PublishFileBody: {
+            /** Content System */
+            content_system?: string | null;
             /** Design System */
             design_system?: string | null;
             /** Title */
@@ -36620,6 +36962,8 @@ export interface components {
         };
         /** PublishSessionFileBody */
         PublishSessionFileBody: {
+            /** Content System */
+            content_system?: string | null;
             /** Design System */
             design_system?: string | null;
             /** Path */
@@ -40118,6 +40462,11 @@ export interface components {
         VersionSubmit: {
             /** Base Version */
             base_version: number;
+            /**
+             * Content System
+             * @description The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's content system (re-verified against its pinned digest); null removes it; a value replaces it.
+             */
+            content_system?: string | null;
             /**
              * Design System
              * @description The design system this version follows, as '<id-or-slug>@<n>' (stored as 'ds_<id>@<n>'). Omitted keeps the base version's design system; null removes it; a value replaces it.
@@ -69497,6 +69846,152 @@ export interface operations {
             };
         };
     };
+    list_content_systems_api_content_systems_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentSystemList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_draft_api_content_systems_check_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_content_system_api_content_systems__ref__get: {
+        parameters: {
+            query?: {
+                raw?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentSystemDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_data_apps_api_data_apps_get: {
         parameters: {
             query?: {
@@ -79963,6 +80458,55 @@ export interface operations {
             };
         };
     };
+    create_content_system_api_store_entities_content_system_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentSystemCreateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreEntityResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     dryrun_entity_api_store_entities_dryrun_post: {
         parameters: {
             query?: never;
@@ -80278,6 +80822,57 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_content_system_api_store_entities__entity_id__content_system_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentSystemUpdateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreEntityResponse"];
+                };
             };
             /** @description Not authenticated */
             401: {
