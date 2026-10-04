@@ -2350,7 +2350,7 @@ def register_foundation_tools(
         Args:
             notice_id: The notice's `id`, for example from the `attention` of `wallet_overview`.
 
-        Mirrors ``GET /api/v1/wallet/notices/{notice_id}`` and ``agnes admin wallet notice``.
+        Mirrors ``GET /api/v1/wallet/notices/{notice_id}`` and ``agnes admin wallet notice show``.
         """
         return await _finance_get(f"/api/v1/wallet/notices/{_path_segment(notice_id)}")
 
