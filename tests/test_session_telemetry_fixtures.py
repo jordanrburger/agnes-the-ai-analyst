@@ -37,7 +37,13 @@ def test_fixture_holds_no_personal_data(path):
 
 
 def test_every_fixture_set_is_present():
-    assert {p.name for p in FIXTURES.iterdir() if p.is_dir()} == {"claude_rich", "claude_slash", "codex_basic"}
+    assert {p.name for p in FIXTURES.iterdir() if p.is_dir()} == {
+        "claude_rich",
+        "claude_slash",
+        "claude_subagent_tool",
+        "codex_basic",
+        "codex_multi",
+    }
 
 
 @pytest.mark.parametrize("path", [p for p in ALL_FILES if p.name.endswith(".logs.bin")], ids=lambda p: str(p.relative_to(FIXTURES)))

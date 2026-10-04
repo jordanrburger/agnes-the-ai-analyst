@@ -1,0 +1,57 @@
+
+É
+Ò
+!
+telemetry.sdk.version
+0.31.0
+
+service.version	
+0.160.0
+
+env
+dev
+
+service.name
+
+codex_exec
+ 
+telemetry.sdk.language
+rust
+%
+telemetry.sdk.name
+opentelemetry
+
+	host.name
+workstationñ
+
+codex_otel.log_only×	INFO2
+
+event.name
+codex.turn_ttft2
+duration_ms
+38512-
+event.timestamp
+2026-10-04T09:56:56.337Z29
+conversation.id&
+$01a10658-489e-73b3-956b-31dded9340052
+app.version	
+0.160.02
+	auth_mode	
+Chatgpt2
+
+originator
+
+codex_exec29
+user.account_id&
+$00000000-0000-4000-8000-0000000000012#
+
+user.email
+analyst@example.com2
+terminal.type
+dumb2
+model
+
+gpt-6-luna2
+slug
+
+gpt-6-lunaY°!;»KÛb.event otel/src/events/session_telemetry.rs:356
