@@ -23,6 +23,7 @@ afterEach(() => {
     target.removeEventListener(type, listener)
   }
   vi.restoreAllMocks()
+  document.head.innerHTML = ''
   document.body.innerHTML = ''
 })
 
