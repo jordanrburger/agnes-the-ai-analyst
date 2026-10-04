@@ -154,8 +154,8 @@
     function probe() {
       if (typeof o.readerActing === "function") return o.readerActing();
       var nav = typeof navigator !== "undefined" ? navigator : null;
-      if (!nav || !nav.userActivation || typeof nav.userActivation.isActive !== "boolean") return null;
       if (!frame || typeof document === "undefined" || document.activeElement !== frame) return false;
+      if (!nav || !nav.userActivation || typeof nav.userActivation.isActive !== "boolean") return true;
       return nav.userActivation.isActive;
     }
 

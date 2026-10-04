@@ -372,9 +372,10 @@ can read there instead. The pane has its own **Select** control:
   label and value). **Region** stages what you drag a box around: the text
   inside it and the data the charts and cards it covers are bound to.
   Nothing is staged unless you are clicking or dragging yourself — the
-  document's own code cannot stage or swap a chip for you.
+  document's own code cannot stage or swap a chip for you. A new selection
+  never replaces a chip you already staged: remove the chip first.
 - **What a chip shows** is exactly what will go with your question: the
-  text (an excerpt, with **Show all** when it is long), the chart's series
+  text (an excerpt; a long one has **Show all** and **Show less**), the chart's series
   and value when you picked one, and the name of each data query the
   element is bound to, plus a thumbnail of each chart picture that goes
   with it. The numbers
@@ -390,6 +391,9 @@ can read there instead. The pane has its own **Select** control:
   chip says the image is unavailable. A chart that cannot be copied (blank,
   or drawn from another site's images) is sent without a picture the same
   way. Your administrator can lower how many pictures a selection sends.
+- In a conversation about an artifact the agent picker is hidden, because the
+  artifact's own setup decides how {{ brand }} answers, and the header reads
+  **About this artifact**.
 - A question {{ brand }} refuses because of its selection (the version is
   gone, or you can no longer read that artifact) stays in the conversation
   marked **Not sent**, with the reason. **Restore** puts the question back

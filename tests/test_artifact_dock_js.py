@@ -455,3 +455,21 @@ console.log(JSON.stringify(r));
     assert out["more"] is False and out["label1"] == "Show all" and out["fullHidden"] is True
     assert out["label2"] == "Show less" and out["fullShown"] is True and out["fullLen"] >= 299
     assert out["label3"] == "Show all" and out["shortMore"] is True
+
+
+def test_without_the_activation_api_a_frame_message_stages_only_while_the_frame_is_focused():
+    out = _node(
+        r"""
+await dock.show(A);
+const w = dock.frame().contentWindow;
+Object.defineProperty(globalThis, 'navigator', { value: undefined, configurable: true, writable: true });
+const sel = { type: 'ask-select', exact: 'forged' };
+FOCUS = 'composer';
+post(w, 'null', sel);
+const unfocused = !!dock.staged();
+FOCUS = 'frame';
+post(w, 'null', sel);
+console.log(JSON.stringify({ unfocused, focused: !!dock.staged() }));
+"""
+    )
+    assert out == {"unfocused": False, "focused": True}
