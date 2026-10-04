@@ -54,7 +54,7 @@ def _hold_block() -> str:
 def _submit_head() -> str:
     js = _read()
     start = js.index("async function submitUserMessage")
-    catch = js.index("} catch (err) {", js.index("const ready = await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);", start))
+    catch = js.index("} catch (err) {", js.index("await ensureWsReady(swapAgent, releaseLeaving);", start))
     return js[start : js.index("ChatAttachments.restore(pendingAttachments);", catch)]
 
 
@@ -253,7 +253,7 @@ def test_submit_holds_only_a_conversation_with_turns_whose_socket_is_not_open():
 
 def test_submit_releases_the_hold_on_both_outcomes():
     head = _submit_head()
-    ready = head.index("const ready = await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);")
+    ready = head.index("await ensureWsReady(swapAgent, releaseLeaving);")
     assert head.index("if (holdComposer) _releaseComposer(ta, text);") > ready
     catch = head.index("} catch (err) {", ready)
     assert head.index("if (holdComposer) _releaseComposer(ta, null);") > catch
@@ -263,7 +263,7 @@ def test_submit_releases_the_hold_on_both_outcomes():
 
 def test_a_cleared_first_message_keeps_its_draft_until_the_socket_settles():
     head = _submit_head()
-    clear = head.index('    ta.value = "";\n    clearedAt = ++_composerClears;\n    autosizeComposer();\n    // The box is empty but')
+    clear = head.index('    ta.value = "";\n    autosizeComposer();\n    // The box is empty but')
     assert head.index("_saveComposerDraft(text);", clear) > clear
     # Once the socket is up the draft still holds the typed text — unless the
     # reader has typed something new meanwhile — because the runner may be
@@ -297,8 +297,8 @@ def test_the_draft_is_dropped_only_once_the_message_is_taken_over():
 def test_a_conversation_switch_during_the_hold_sends_nothing_and_unlocks():
     head = _submit_head()
     assert "const heldChatId = currentChatId;" in head
-    ready = head.index("const ready = await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);")
-    bail = head.index("if (!ready || (holdComposer && submitChatId !== heldChatId)) {")
+    ready = head.index("await ensureWsReady(swapAgent, releaseLeaving);")
+    bail = head.index("if (holdComposer && submitChatId !== heldChatId) {")
     assert ready < head.index("submitChatId = currentChatId;") < bail
     assert bail < head.index("if (holdComposer) _releaseComposer(ta, text);")
     branch = head[bail : head.index("return;", bail)]
@@ -338,14 +338,3 @@ def test_enter_on_a_held_composer_does_not_send_twice():
 def test_a_held_composer_reads_as_busy():
     css = CHAT_CSS.read_text(encoding="utf-8")
     assert '.cloud-chat-input[aria-busy="true"]' in css
-
-
-def test_a_superseded_swap_gives_the_cleared_text_back_before_returning():
-    head = _submit_head()
-    bail = head.index("if (!ready || (holdComposer && submitChatId !== heldChatId)) {")
-    branch = head[bail : head.index("return;", bail)]
-    restore = branch.index("if (!ready && clearedAt === _composerClears && ta && !ta.value) {")
-    assert branch.index("ta.value = text;", restore) - restore < 90
-    clear = head.index('    ta.value = "";\n')
-    assert head.index("clearedAt = ++_composerClears;", clear) - clear < 40
-    assert "let _composerClears = 0;" in _read()

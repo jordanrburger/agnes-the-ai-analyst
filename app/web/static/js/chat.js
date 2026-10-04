@@ -3370,8 +3370,6 @@ let _composerHeld = false;
  *  socket. Clearing it up front read as "sent" and, when the reconnect then
  *  failed seconds later, as "your message was thrown away" — even though the
  *  catch refilled it. */
-let _composerClears = 0;
-
 function _holdComposer(ta) {
   _composerHeld = true;
   ta.readOnly = true;
@@ -6145,7 +6143,7 @@ async function _releaseEmptyCurrentSession() {
   }
 }
 
-async function newChat(agentSlug, artifactId, { ask = false, beforeOpen = null } = {}) {
+async function newChat(agentSlug, artifactId, { ask = false } = {}) {
   _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
   const body = { surface: "web" };
@@ -6196,11 +6194,6 @@ async function newChat(agentSlug, artifactId, { ask = false, beforeOpen = null }
   });
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
-  if (beforeOpen) {
-    const beforeGen = _openGeneration;
-    await beforeOpen(created.id);
-    if (beforeGen !== _openGeneration) return null;
-  }
   openSession(created.id, created.ws_url);
   // `openSession` claimed `chat_new` for this generation before its first await.
   const openGen = _openGeneration;
@@ -12048,7 +12041,7 @@ async function _releaseSwappedEmptySession(confirmedEmpty) {
   }
 }
 
-async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachments = []) {
+async function ensureWsReady(swapAgent = false, releaseLeaving = false) {
   // A pick made on the landing beats an EMPTY session sitting under it.
   //
   // `swapAgent` is DECIDED BY THE CALLER, and it has to be. The condition is
@@ -12083,12 +12076,9 @@ async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachme
     // `newChat` would try, but its own helper reads `_sessionHasTurns`,
     // which the caller has already set (see `_releaseSwappedEmptySession`).
     await _releaseSwappedEmptySession(releaseLeaving);
-    const opened = await newChat(_pendingAgentSlug || undefined, undefined, {
-      beforeOpen: (chatId) => _carryUploadsToChat(attachments, chatId),
-    });
-    if (opened === null) return false;
+    await newChat(_pendingAgentSlug || undefined);
   } else if (ws && ws.readyState === 1) {
-    return true;
+    return;
   } else if (currentChatId) {
     await openSession(currentChatId);
   } else if (_pendingUploadChatId) {
@@ -12106,7 +12096,7 @@ async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachme
     await newChat(_pendingAgentSlug || undefined);
   }
   for (let i = 0; i < 60; i++) {
-    if (ws && ws.readyState === 1) return true;
+    if (ws && ws.readyState === 1) return;
     await new Promise(r => setTimeout(r, 100));
   }
   throw new Error("WebSocket did not open within 6 s");
@@ -12262,12 +12252,10 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // session, an agent swap — still clears at once: its wait is the runner
   // booting, and the cleared box is the feedback that the send registered.
   const holdComposer = !!(ta && !keepComposer && currentChatId && hadTurns && !(ws && ws.readyState === 1));
-  let clearedAt = -1;
   if (holdComposer) {
     _holdComposer(ta);
   } else if (ta && !keepComposer) {
     ta.value = "";
-    clearedAt = ++_composerClears;
     autosizeComposer();
     // The box is empty but the message has not left the tab yet: keep the
     // draft until the socket settles, so a reload in that window loses nothing.
@@ -12312,18 +12300,14 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   const heldChatId = currentChatId;
   try {
     _resetWsReconnect();
-    const ready = await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);
+    await ensureWsReady(swapAgent, releaseLeaving);
     submitChatId = currentChatId;
     afterMessageId = _lastPersistedMessageId();
-    if (!ready || (holdComposer && submitChatId !== heldChatId)) {
+    if (holdComposer && submitChatId !== heldChatId) {
       // The reader opened another conversation while this one reconnected:
       // the text was not written for it, so nothing is sent — it stays in the
       // composer, unlocked, with what was attached, for the reader to decide.
       _releaseComposer(ta, null);
-      if (!ready && clearedAt === _composerClears && ta && !ta.value) {
-        ta.value = text;
-        autosizeComposer();
-      }
       // Only what was TAKEN from the composer goes back: a resend's files and
       // chips came from its not-sent row, which still owns them.
       if (!keepComposer) ChatAttachments.restore(pendingAttachments);
