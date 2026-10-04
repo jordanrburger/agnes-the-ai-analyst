@@ -337,10 +337,13 @@ a `[tN]` turn marker (`src/session_analysis/prompt.py::render_marked_transcript`
 so a signal can cite which turn it came from. With the switch off, extraction
 keeps prompt version 1, unchanged, with no `knowledge_signals` and no turn
 markers. The version is part of the facet cache key, so turning the switch on
-re-analyses both corpora once (the chat walk restarts under its
+re-analyzes both corpora once (the chat walk restarts under its
 `session_facets:v2` watermark; the analyst processor's `version` moves to 2 and
-the runner re-offers every file), and turning it off re-analyses nothing,
-because a version 2 row counts as current for version 1. Each
+the runner re-offers every file), and turning it off re-analyzes nothing,
+because a version 2 row counts as current for version 1. The analyst processor
+declares `accepts_newer_versions`, so the runner's state check
+(`scan_unprocessed_for`/`is_processed` with `accept_newer=True`) also treats a
+file processed at version 2 as done for version 1 and does not re-offer it. Each
 `knowledge_signals` entry of an excerptable kind gets one further LLM call
 (`src/corporate_memory/signal_pass.py`) that re-reads just the cited turns and
 produces a verbatim `evidence_quote` — checked against the excerpt text, never

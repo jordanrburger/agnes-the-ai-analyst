@@ -446,9 +446,9 @@ read on every call via the `corporate_memory_v2` switch, so a save needs no
 restart.
 
 Turning it on moves session analysis to facet prompt version 2, which asks
-for `knowledge_signals`, so both corpora (chat and analyst) re-analyse their
+for `knowledge_signals`, so both corpora (chat and analyst) re-analyze their
 history once — that is how signals are captured from existing conversations.
-Turning it off again returns to version 1 and re-analyses nothing: rows
+Turning it off again returns to version 1 and re-analyzes nothing: rows
 already at version 2 count as current. An instance that never turns it on
 keeps the version 1 prompt and pays for no re-analysis.
 

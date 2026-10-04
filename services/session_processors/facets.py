@@ -271,6 +271,7 @@ class FacetsProcessor:
     #: default (3600s) mirrors this value.
     cadence_minutes = 60
     version = PROMPT_VERSION
+    accepts_newer_versions = True
 
     def __init__(
         self,

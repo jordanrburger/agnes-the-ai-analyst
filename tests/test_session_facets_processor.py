@@ -638,6 +638,7 @@ def test_the_processor_version_follows_the_memory_switch():
     signals = FacetsProcessor(extractor=FakeExtractor(), model="m1", repo_factory=FakeRepo, knowledge_signals=True)
     assert base.version == PROMPT_VERSION
     assert signals.version == SIGNALS_PROMPT_VERSION
+    assert FacetsProcessor.accepts_newer_versions is True
 
 
 def test_a_base_version_row_is_re_extracted_once_memory_is_on(tmp_path, monkeypatch):
