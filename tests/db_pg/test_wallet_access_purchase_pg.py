@@ -843,6 +843,8 @@ def test_redeliver_settled_at_most_once_per_purchase(repo, access_repo, world, a
         "https://agi.apify.com/protocols/x402/prepaid-tokens?amount=1&currency=usd&x=1",
         "https://AGI.apify.com/protocols/x402/prepaid-tokens?amount=1&currency=usd",
         "https://agi.apify.com/protocols/x402/prepaid-tokens",
+        "https://agi.apify.com/protocols/x402/prepaid-tokens?amount=%C2%B2&currency=usd",
+        "https://agi.apify.com/protocols/x402/prepaid-tokens?amount=\u0661&currency=usd",
     ],
 )
 def test_access_purchase_needs_the_exact_purchase_url(repo, access_repo, world, account, url):

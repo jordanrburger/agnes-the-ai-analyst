@@ -217,7 +217,7 @@ def _check_access_fields(req: PurchaseRequest, capture: AccessCapture | None) ->
 
 def _is_exact_purchase_url(url: str) -> bool:
     amounts = parse_qs(urlsplit(url).query).get("amount", [])
-    if len(amounts) != 1 or not amounts[0].isdigit():
+    if len(amounts) != 1 or not (amounts[0].isascii() and amounts[0].isdigit()):
         return False
     atomic = int(amounts[0]) * access_adapters.ATOMIC_PER_USD
     for adapter in access_adapters.ADAPTERS.values():
