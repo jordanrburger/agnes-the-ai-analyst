@@ -2,6 +2,8 @@ import { Badge } from '@keboola/design'
 import { Link } from '@tanstack/react-router'
 import type { Column } from '../../../patterns'
 import type { WalletNotice } from '../api/notices'
+import { explainNoticePrompt } from '../assist/askAgent'
+import { AskAgentLink } from '../assist/AskAgentLink'
 import { isWalletHref } from '../shell/network'
 import { MUTED } from '../shell/StatusBadge'
 import { utcText } from '../ui'
@@ -20,8 +22,8 @@ function Related({ related }: { related: WalletNotice['related'] }) {
   return isWalletHref(related.href) ? <Link to={related.href}>{label}</Link> : <span>{label}</span>
 }
 
-export function noticeColumns(network?: string | null): Column<WalletNotice>[] {
-  return [
+export function noticeColumns(network?: string | null, canChat = false): Column<WalletNotice>[] {
+  const columns: Column<WalletNotice>[] = [
     {
       id: 'severity',
       header: 'Severity',
@@ -83,6 +85,22 @@ export function noticeColumns(network?: string | null): Column<WalletNotice>[] {
             {n.delivered_at ? `Sent ${utcText(n.delivered_at)}` : 'Not sent yet'}
           </span>
         </div>
+      ),
+    },
+  ]
+  if (!canChat) return columns
+  return [
+    ...columns,
+    {
+      id: 'assist',
+      header: 'Ask an agent',
+      cell: (n) => (
+        <AskAgentLink
+          prompt={explainNoticePrompt(n)}
+          label="Explain this"
+          canChat={canChat}
+          size="small"
+        />
       ),
     },
   ]
