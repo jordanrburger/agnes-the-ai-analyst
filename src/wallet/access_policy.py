@@ -12,6 +12,7 @@ from src.wallet.refusals import Refusal, WalletRefused
 if TYPE_CHECKING:
     from app.api.wallet_caller import WalletCaller
     from src.repositories.wallet_access_pg import SharingResult
+    from src.wallet.control_audit import ControlAudit
 
 logger = logging.getLogger(__name__)
 
@@ -135,10 +136,10 @@ def finance_unlock(access_id: str) -> bool:
     return bool(_repo().unlock_sharing(access_id))
 
 
-def finance_revoke(access_id: str, by: str, reason: str) -> bool:
+def finance_revoke(access_id: str, by: str, reason: str, *, audit: ControlAudit | None = None) -> bool:
     from src.wallet import access_provision
 
-    revoked = bool(_repo().revoke(access_id, by, reason))
+    revoked = bool(_repo().revoke(access_id, by, reason, audit=audit))
     try:
         access_provision.sync_projection(access_id)
     except Exception as exc:  # noqa: BLE001

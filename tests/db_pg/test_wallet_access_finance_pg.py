@@ -534,3 +534,18 @@ def test_finance_list_names_people_agents_groups_and_merchant(env):
     assert entry["funding_user_name"] == "ua"
     assert entry["group_names"] == {env["g1"]: "g1"}
     assert entry["merchant_name"] == "Apify"
+
+
+def test_revoke_is_rolled_back_when_its_audit_record_fails(env, monkeypatch):
+    from src.repositories import wallet_access_repo
+    from src.wallet import control_audit
+
+    access = _access()
+
+    def broken(*_a, **_k):
+        raise RuntimeError("audit store down")
+
+    monkeypatch.setattr(control_audit, "insert_audit_row", broken)
+    r = env["client"].put(f"{_FIN}/{access['id']}/revocation", headers=env["admin"], json={"reason": "r"})
+    assert r.status_code == 503 and r.json()["error"] == "control_audit_failed"
+    assert wallet_access_repo().get_access(access["id"])["status"] == access["status"]

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import functools
 import io
 import logging
 from dataclasses import replace
@@ -37,7 +38,7 @@ from src.wallet.access import ReprovisionFailed, access_view, finance_views, rep
 from src.wallet.access_adapters import adapter_for, adapter_tool
 from src.wallet.access_executor import execute
 from src.wallet.access_policy import finance_narrow, finance_revoke, finance_unlock, parse_sharing
-from src.wallet.control_audit import control_state, log_control_change
+from src.wallet.control_audit import ControlAudit, ControlAuditFailed
 from src.wallet.refusals import Refusal, WalletRefused
 
 logger = logging.getLogger(__name__)
@@ -214,19 +215,11 @@ async def put_access_revocation(
     if not await asyncio.to_thread(_exists, access_id):
         await _audit(actor, "wallet.access.revoke", access_id, {"refusal": Refusal.access_not_found.value})
         return _error(404, Refusal.access_not_found.value)
-    repo = wallet_access_repo()
-    before = await asyncio.to_thread(repo.get_access, access_id)
-    await asyncio.to_thread(finance_revoke, access_id, actor["id"], reason)
-    after = await asyncio.to_thread(repo.get_access, access_id)
-    await asyncio.to_thread(
-        log_control_change,
-        actor["id"],
-        "wallet.access.revoke",
-        f"purchased_access:{access_id}",
-        control_state("access", before),
-        control_state("access", after),
-        reason,
-    )
+    audit = ControlAudit(actor["id"], "wallet.access.revoke", "access", reason, resource=f"purchased_access:{access_id}")
+    try:
+        await asyncio.to_thread(functools.partial(finance_revoke, access_id, actor["id"], reason, audit=audit))
+    except ControlAuditFailed:
+        return _error(503, "control_audit_failed")
     return await asyncio.to_thread(access_view, access_id, caller)
 
 

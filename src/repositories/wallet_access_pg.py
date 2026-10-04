@@ -7,7 +7,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
@@ -16,6 +16,9 @@ from sqlalchemy.exc import IntegrityError
 from app.instance_config import get_value
 from src.models.wallet_access import UNPAID_FAILURE_REASONS
 from src.repositories import system_secrets_repo
+
+if TYPE_CHECKING:
+    from src.wallet.control_audit import ControlAudit
 
 CREDENTIAL_SECRET_PREFIX = "wallet_access/credential/"
 RECOVERY_SECRET_PREFIX = "wallet_access/recovery/"
@@ -125,6 +128,18 @@ def _now() -> datetime:
 
 def _row(row: Any) -> dict[str, Any] | None:
     return dict(row._mapping) if row is not None else None
+
+
+def _control_row(conn: Connection, access_id: str) -> dict[str, Any] | None:
+    return _row(
+        conn.execute(
+            sa.text(
+                "SELECT id, status, revoked_by, revoked_at, revoked_reason FROM purchased_access"
+                " WHERE id = :id FOR UPDATE"
+            ),
+            {"id": access_id},
+        ).first()
+    )
 
 
 def _rows(rows: Iterable[Any]) -> list[dict[str, Any]]:
@@ -651,8 +666,9 @@ class WalletAccessPgRepository:
             )
         return result.rowcount > 0
 
-    def revoke(self, access_id: str, by: str, reason: str) -> bool:
+    def revoke(self, access_id: str, by: str, reason: str, *, audit: ControlAudit | None = None) -> bool:
         with self._engine.begin() as conn:
+            before = _control_row(conn, access_id) if audit is not None else None
             result = conn.execute(
                 sa.text(
                     "UPDATE purchased_access SET status = 'revoked', revoked_by = :by, revoked_at = CURRENT_TIMESTAMP,"
@@ -670,6 +686,8 @@ class WalletAccessPgRepository:
                     ),
                     {"id": access_id},
                 )
+            if audit is not None:
+                audit.write(conn, before, _control_row(conn, access_id))
         return result.rowcount > 0
 
     def get_access(self, access_id: str) -> dict[str, Any] | None:

@@ -5,7 +5,7 @@ import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
@@ -23,6 +23,9 @@ from src.wallet.merchants import ManifestFacts, canonical_origin
 from src.wallet.networks import network_for
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.storable import storable_json, storable_text
+
+if TYPE_CHECKING:
+    from src.wallet.control_audit import ControlAudit
 
 _MANDATE_FIELDS = frozenset(
     {
@@ -461,6 +464,7 @@ class WalletPgRepository:
         *,
         frozen_reason: str | None = None,
         require_freeze_reason: bool = False,
+        audit: ControlAudit | None = None,
     ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
         with self._engine.begin() as conn:
             conn.execute(
@@ -497,7 +501,10 @@ class WalletPgRepository:
                     "reason": frozen_reason,
                 },
             ).one()
-        return before, dict(row._mapping)
+            after = dict(row._mapping)
+            if audit is not None:
+                audit.write(conn, before, after)
+        return before, after
 
     def get_allowance(self, user_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -623,7 +630,7 @@ class WalletPgRepository:
         return [dict(r._mapping) for r in rows]
 
     def revoke_mandate(
-        self, mandate_id: str, by: str, reason: str | None = None
+        self, mandate_id: str, by: str, reason: str | None = None, *, audit: ControlAudit | None = None
     ) -> tuple[dict[str, Any], dict[str, Any]] | None:
         with self._engine.begin() as conn:
             before = _lock(conn, "spending_mandates", "id", mandate_id)
@@ -636,7 +643,10 @@ class WalletPgRepository:
                 ),
                 {"by": by, "reason": reason, "id": mandate_id},
             ).one()
-        return before, dict(row._mapping)
+            after = dict(row._mapping)
+            if audit is not None:
+                audit.write(conn, before, after)
+        return before, after
 
     def origin_blocked(self, origin: str) -> bool:
         origin = canonical_origin(origin)
@@ -702,6 +712,7 @@ class WalletPgRepository:
         monthly_atomic: int | None,
         *,
         by: str | None = None,
+        audit: ControlAudit | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]] | None:
         with self._engine.begin() as conn:
             conn.execute(sa.text("SELECT id FROM wallets WHERE status IN ('active', 'frozen') FOR UPDATE"))
@@ -727,10 +738,19 @@ class WalletPgRepository:
                     "id": merchant_id,
                 },
             ).one()
-        return before, dict(row._mapping)
+            after = dict(row._mapping)
+            if audit is not None:
+                audit.write(conn, before, after)
+        return before, after
 
     def transition_live_wallet(
-        self, from_status: str, to_status: str, *, by: str | None = None, reason: str | None = None
+        self,
+        from_status: str,
+        to_status: str,
+        *,
+        by: str | None = None,
+        reason: str | None = None,
+        audit: ControlAudit | None = None,
     ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, bool]:
         with self._engine.begin() as conn:
             live = conn.execute(
@@ -749,7 +769,10 @@ class WalletPgRepository:
                 ),
                 {"to": to_status, "from": from_status, "by": by, "reason": reason, "id": live.id},
             ).one()
-        return before, dict(row._mapping), True
+            after = dict(row._mapping)
+            if audit is not None:
+                audit.write(conn, before, after)
+        return before, after, True
 
     def wallet_totals(self, wallet_id: str, now: datetime) -> dict[str, int]:
         day_start, day_end = day_bounds(now)
@@ -1333,7 +1356,9 @@ class WalletPgRepository:
             _insert_notice(conn, notice)
         return True
 
-    def resume_scan(self, wallet_id: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    def resume_scan(
+        self, wallet_id: str, *, audit: ControlAudit | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
         with self._engine.begin() as conn:
             before = _lock(conn, "wallets", "id", wallet_id)
             if before is None or not before["scan_halted_reason"]:
@@ -1345,7 +1370,10 @@ class WalletPgRepository:
                 ),
                 {"id": wallet_id},
             ).one()
-        return before, dict(row._mapping)
+            after = dict(row._mapping)
+            if audit is not None:
+                audit.write(conn, before, after)
+        return before, after
 
     def mark_scan_checked(self, wallet_id: str, block_number: int, block_hash: str, now: datetime) -> bool:
         with self._engine.begin() as conn:

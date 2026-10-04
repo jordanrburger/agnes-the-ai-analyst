@@ -2781,3 +2781,5 @@ studio:
 #   access_recovery_retention_days: 15
 #   access_usage_unknown_after_seconds: 300
 #   access_operation_lease_seconds: 120
+#   export_max_concurrent: 4
+#   export_timeout_seconds: 120

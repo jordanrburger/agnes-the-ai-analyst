@@ -3,8 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
-from collections.abc import AsyncIterator, Iterator
-from contextlib import ExitStack
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -12,8 +11,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
-from starlette.concurrency import iterate_in_threadpool
 
+from app.api.wallet_export import CsvExport, open_export, stream_export
 from app.api.wallet_finance import _balance
 from app.api.wallet_refs import ExposureView, exposure_view
 from app.auth.access import WALLET_READ_IDS, require_any_resource_access
@@ -337,14 +336,6 @@ def _ledger_csv(rows: Iterator[dict[str, Any]], network: str, filters: str, as_o
     yield out.getvalue()
 
 
-async def _closing(chunks: Iterator[str], stack: ExitStack) -> AsyncIterator[str]:
-    try:
-        async for chunk in iterate_in_threadpool(chunks):
-            yield chunk
-    finally:
-        stack.close()
-
-
 def _file_stamp(value: datetime | None, fallback: str) -> str:
     return fallback if value is None else value.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
@@ -375,17 +366,21 @@ def wallet_ledger(
     applied = {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in filters.items() if v is not None}
     finance = wallet_finance_repo()
     if format == "csv":
-        stack = ExitStack()
-        as_of, rows = stack.enter_context(finance.export_ledger(wallet["id"], since=start, until=end, kind=kind))
+        stack, (as_of, rows) = open_export(
+            lambda timeout_ms: finance.export_ledger(
+                wallet["id"], since=start, until=end, kind=kind, timeout_ms=timeout_ms
+            )
+        )
+        export = CsvExport(stack, _ledger_csv(rows, network, json.dumps(applied, sort_keys=True), as_of))
         filename = f"wallet-ledger_{_file_stamp(start, 'all')}_{_file_stamp(end, 'now')}.csv"
         return StreamingResponse(
-            _closing(_ledger_csv(rows, network, json.dumps(applied, sort_keys=True), as_of), stack),
+            stream_export(export),
             media_type="text/csv; charset=utf-8",
             headers={
                 "Content-Disposition": f'attachment; filename="{filename}"',
                 "X-Export-As-Of": as_of.isoformat(),
             },
-            background=BackgroundTask(stack.close),
+            background=BackgroundTask(export.close),
         )
     digest = filters_hash(filters)
     after = None

@@ -164,6 +164,18 @@ def _repeatable(conn: Connection) -> Connection:
     return conn.execution_options(isolation_level="REPEATABLE READ")
 
 
+def _bound_export(conn: Connection, timeout_ms: int | None) -> None:
+    if timeout_ms is None:
+        return
+    conn.execute(
+        sa.text(
+            "SELECT set_config('statement_timeout', :t, true),"
+            " set_config('idle_in_transaction_session_timeout', :t, true)"
+        ),
+        {"t": f"{int(timeout_ms)}ms"},
+    )
+
+
 def _as_of(conn: Connection) -> datetime:
     return conn.execute(sa.text("SELECT transaction_timestamp()")).scalar_one()
 
@@ -442,13 +454,14 @@ class WalletFinancePgRepository:
 
     @contextmanager
     def export_purchases(
-        self, f: PurchaseFilter, *, sort: PurchaseSort, order: SortOrder
+        self, f: PurchaseFilter, *, sort: PurchaseSort, order: SortOrder, timeout_ms: int | None = None
     ) -> Iterator[tuple[datetime, Iterator[dict[str, Any]]]]:
         _check_sort(sort, order)
         clauses, params = _purchase_where(f)
         column = _SORT_COLUMNS[sort]
         sql = f"SELECT {_PURCHASE_COLUMNS}{_PURCHASE_FROM}{_where_sql(clauses)}{_order_sql(column, 'p.id', order)}"
         with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
+            _bound_export(conn, timeout_ms)
             as_of = _as_of(conn)
             result = conn.execution_options(stream_results=True, yield_per=_EXPORT_BATCH).execute(
                 _bind(sql, params), params
@@ -668,11 +681,13 @@ class WalletFinancePgRepository:
         until: datetime | None,
         kind: LedgerKind | None,
         order: SortOrder = "desc",
+        timeout_ms: int | None = None,
     ) -> Iterator[tuple[datetime, Iterator[dict[str, Any]]]]:
         _check_sort("reserved_at", order)
         clauses, params = _ledger_where(wallet_id, since, until, kind)
         sql = f"SELECT {_LEDGER_COLUMNS}{_LEDGER_FROM}{_where_sql(clauses)}{_order_sql('j.occurred_at', 'j.id', order)}"
         with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
+            _bound_export(conn, timeout_ms)
             as_of = _as_of(conn)
             result = conn.execution_options(stream_results=True, yield_per=_EXPORT_BATCH).execute(sa.text(sql), params)
             try:

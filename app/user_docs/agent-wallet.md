@@ -256,6 +256,12 @@ carries the filters that were applied and the `as_of` time of that snapshot,
 also sent as the `X-Export-As-Of` header. The same export is available as
 `agnes admin wallet purchases --csv`.
 
+A server streams only a few exports at once (`wallet.export_max_concurrent`,
+four by default); one more is refused with `429 export_busy` and can be
+retried shortly. An export whose download stalls, or whose database read takes
+longer than `wallet.export_timeout_seconds` (two minutes by default), is cut
+off. Both are set on [Server configuration](/admin/server-config).
+
 ### From the terminal
 
 `agnes admin wallet` mirrors the page: `overview`, `purchases`, `purchase
@@ -286,6 +292,10 @@ An agent run by a finance member can read `wallet_overview`,
 `wallet_exposure`, `wallet_mandates` and `wallet_funding_users` over MCP, summarise the wallet every day, and propose that
 a merchant be blocked or the wallet frozen. It cannot do either, and no agent credential can reach a control: every write
 stays with a person on [Wallet](/wallet).
+
+This split is deliberate: reads need no human credential, so the agent reads
+with its owner's grant (Agent Wallet or Finance Reader) through MCP or an
+agent token, while every control needs a person signed in.
 
 ## Mainnet
 
