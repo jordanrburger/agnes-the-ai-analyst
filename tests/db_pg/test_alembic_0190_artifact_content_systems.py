@@ -7,8 +7,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0188_artifact_ds_ref_contract"
-_THIS = "0189_artifact_content_systems"
+_PREV = "0189_wallet_purchased_access"
+_THIS = "0190_artifact_content_systems"
 
 
 def _cfg(db_url: str):

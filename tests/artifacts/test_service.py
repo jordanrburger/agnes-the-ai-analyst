@@ -238,6 +238,28 @@ def test_a_passage_comment_requires_its_anchor_in_the_version_text(svc):
     assert thread["id"].startswith("pct_") and thread["kind"] == "passage" and thread["status"] == "open"
 
 
+def test_a_passage_comment_accepts_text_a_script_renders(svc):
+    html = (
+        "<table id=t></table><script>"
+        'const rows=[{cs:"Spou\\u0161t\\u011bče bez člověka",en:"Non-human triggers"}];'
+        "</script>"
+    )
+    pub = _create(svc, content={"html": html})
+    thread = svc.create_comment(
+        actor={"user_id": "u1"},
+        artifact_id=pub["id"],
+        version_number=1,
+        selector={"exact": "Spouštěče bez člověka"},
+        body="why?",
+    )
+    assert thread["kind"] == "passage"
+    with pytest.raises(ArtifactError) as exc:
+        svc.create_comment(
+            actor={"user_id": "u1"}, artifact_id=pub["id"], version_number=1, selector={"exact": "absent"}, body="?"
+        )
+    assert exc.value.code == "anchor_not_found"
+
+
 def test_final_freezes_versions_and_comments(svc):
     pub = _create(svc)
     svc.update_settings(actor=U1, artifact_id=pub["id"], status="final")

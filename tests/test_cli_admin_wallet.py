@@ -369,3 +369,164 @@ def test_key_generate_draws_a_valid_secp256k1_scalar_and_redraws_out_of_range(mo
     assert result.exit_code == 0, result.output
     assert put.call_args.kwargs["json"]["private_key"] == "0x" + "00" * 31 + "05"
     assert ADDR in result.output
+
+
+_ACCESS = "/api/v1/wallet/finance/access"
+_USAGE_ROW = {
+    "key": "acc1",
+    "total": 3,
+    "started": 0,
+    "ok": 2,
+    "denied": 1,
+    "upstream_error": 0,
+    "timeout": 0,
+    "cancelled": 0,
+    "unknown": 0,
+}
+_FIN_VIEW = {
+    "access_id": "acc1",
+    "mcp_source_id": "src1",
+    "adapter": "apify",
+    "status": "active",
+    "expires_at": "2026-10-14T00:00:00+00:00",
+    "balance_usd": None,
+    "balance_status": "unknown",
+    "balance_observed_at": None,
+    "sharing": {"everyone": False, "group_ids": ["g1"], "locked": True},
+    "buying_agent_id": "ag1",
+    "funding_user_id": "u1",
+    "is_manager": False,
+    "revoked_reason": None,
+    "usage": _USAGE_ROW,
+    "generations": [
+        {"generation": 1, "status": "active", "outcome": "active", "failure_reason": None, "paid": True},
+        {
+            "generation": 2,
+            "status": "failed",
+            "outcome": "paid_lost_activation",
+            "failure_reason": "operation_lost",
+            "paid": True,
+        },
+    ],
+    "reprovisionable": True,
+}
+
+
+def test_access_list_passes_filters_and_labels_rows():
+    body = {"accesses": [_FIN_VIEW], "next_offset": 1}
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, body)) as get:
+        result = runner.invoke(
+            app, ["admin", "wallet", "access", "list", "--status", "active", "--user", "u1", "--limit", "1"]
+        )
+    assert result.exit_code == 0, result.output
+    get.assert_called_once_with(_ACCESS, params={"status": "active", "funding_user_id": "u1", "limit": 1, "offset": 0})
+    assert "acc1" in result.output and "balance=unknown" in result.output
+    assert "locked by finance" in result.output and "calls: 3 (ok 2, denied 1" in result.output
+    assert "generation 2: failed, paid but a newer generation became active first" in result.output
+    assert "reprovision available" in result.output and "--offset 1" in result.output
+
+
+def test_access_usage_csv_and_group_note():
+    resp = _resp(200)
+    resp.text = "note,overlap\nkey,total\n"
+    with patch("cli.commands.admin_wallet.api_get", return_value=resp) as get:
+        result = runner.invoke(app, ["admin", "wallet", "access", "usage", "--group-by", "group", "--csv"])
+    assert result.exit_code == 0, result.output
+    get.assert_called_once_with(f"{_ACCESS}/usage", params={"group_by": "group", "format": "csv"})
+    assert result.output.startswith("note,overlap")
+    rows = {"group_by": "group", "note": "group totals overlap", "rows": [{**_USAGE_ROW, "key": "g1"}]}
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, rows)):
+        printed = runner.invoke(
+            app, ["admin", "wallet", "access", "usage", "--group-by", "group", "--since", "2026-10-01"]
+        )
+    assert "g1" in printed.output and "group totals overlap" in printed.output
+
+
+def test_access_revoke_narrow_unlock_reprovision():
+    view = {**_FIN_VIEW, "status": "revoked"}
+    with patch("cli.commands.admin_wallet.api_put", return_value=_resp(200, view)) as put:
+        revoked = runner.invoke(app, ["admin", "wallet", "access", "revoke", "acc1", "--reason", "left", "--yes"])
+        narrowed = runner.invoke(app, ["admin", "wallet", "access", "narrow", "acc1", "--share", "group:g1"])
+    assert revoked.exit_code == 0 and narrowed.exit_code == 0, revoked.output + narrowed.output
+    assert put.call_args_list[0].args[0] == f"{_ACCESS}/acc1/revocation"
+    assert put.call_args_list[0].kwargs["json"] == {"reason": "left"}
+    assert put.call_args_list[1].kwargs["json"] == {"sharing": ["group:g1"]}
+    with patch("cli.commands.admin_wallet.api_delete", return_value=_resp(204)) as delete:
+        unlocked = runner.invoke(app, ["admin", "wallet", "access", "unlock", "acc1"])
+    delete.assert_called_once_with(f"{_ACCESS}/acc1/sharing-lock")
+    assert unlocked.exit_code == 0 and "unlocked" in unlocked.output
+    with patch("cli.commands.admin_wallet.api_post", return_value=_resp(200, _FIN_VIEW)) as post:
+        again = runner.invoke(app, ["admin", "wallet", "access", "reprovision", "acc1"])
+    post.assert_called_once_with(f"{_ACCESS}/acc1/provisioning")
+    assert again.exit_code == 0 and "acc1" in again.output
+
+
+def test_access_narrow_without_share_means_self():
+    with patch("cli.commands.admin_wallet.api_put", return_value=_resp(200, _FIN_VIEW)) as put:
+        result = runner.invoke(app, ["admin", "wallet", "access", "narrow", "acc1"])
+    assert result.exit_code == 0, result.output
+    assert put.call_args.kwargs["json"] == {"sharing": ["self"]}
+
+
+def test_access_revoke_asks_first():
+    with patch("cli.commands.admin_wallet.api_put") as put:
+        result = runner.invoke(app, ["admin", "wallet", "access", "revoke", "acc1", "--reason", "r"], input="n\n")
+    assert result.exit_code != 0 and not put.called
+
+
+def test_access_test_call_sends_arguments_and_prints_result():
+    out = {
+        "ok": True,
+        "access_id": "acc1",
+        "usage_id": "u9",
+        "result": {"text": "found 3 actors", "data": None},
+        "truncated": False,
+    }
+    with patch("cli.commands.admin_wallet.api_post", return_value=_resp(200, out)) as post:
+        result = runner.invoke(
+            app, ["admin", "wallet", "access", "test", "acc1", "apify_search_actors", "--args", '{"keywords": "maps"}']
+        )
+    assert result.exit_code == 0, result.output
+    post.assert_called_once_with(
+        f"{_ACCESS}/acc1/test-calls", json={"tool": "apify_search_actors", "arguments": {"keywords": "maps"}}
+    )
+    assert "found 3 actors" in result.output and "u9" in result.output
+
+
+def test_access_test_call_rejects_non_object_arguments():
+    with patch("cli.commands.admin_wallet.api_post") as post:
+        result = runner.invoke(app, ["admin", "wallet", "access", "test", "acc1", "t", "--args", "[1]"])
+    assert result.exit_code == 2 and not post.called
+
+
+def test_access_refusal_prints_code_and_exits_nonzero():
+    resp = _resp(409, {"error": "nothing_to_reprovision"})
+    with patch("cli.commands.admin_wallet.api_post", return_value=resp):
+        result = runner.invoke(app, ["admin", "wallet", "access", "reprovision", "acc1"])
+    assert result.exit_code == 2
+    assert "nothing_to_reprovision" in result.output
+
+
+def test_failed_reprovision_exits_nonzero():
+    resp = _resp(503, {"error": "reprovision_failed", "detail": "The retry did not activate the access."})
+    with patch("cli.commands.admin_wallet.api_post", return_value=resp):
+        result = runner.invoke(app, ["admin", "wallet", "access", "reprovision", "acc1"])
+    assert result.exit_code != 0
+    assert "reprovision_failed" in result.output
+    assert "active" not in result.output.replace("activate", "")
+
+
+def test_access_writes_offer_json():
+    with patch("cli.commands.admin_wallet.api_put", return_value=_resp(200, _FIN_VIEW)):
+        revoked = runner.invoke(
+            app, ["admin", "wallet", "access", "revoke", "acc1", "--reason", "r", "--yes", "--json"]
+        )
+        narrowed = runner.invoke(app, ["admin", "wallet", "access", "narrow", "acc1", "--json"])
+    with patch("cli.commands.admin_wallet.api_post", return_value=_resp(200, _FIN_VIEW)):
+        again = runner.invoke(app, ["admin", "wallet", "access", "reprovision", "acc1", "--json"])
+    with patch("cli.commands.admin_wallet.api_delete", return_value=_resp(204)):
+        unlocked = runner.invoke(app, ["admin", "wallet", "access", "unlock", "acc1", "--json"])
+    for result in (revoked, narrowed, again):
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["access_id"] == "acc1"
+    assert json.loads(unlocked.output) == {"access_id": "acc1", "locked": False}

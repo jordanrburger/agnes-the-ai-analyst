@@ -95,8 +95,8 @@ from src.artifacts.selectors import (
     MAX_THREAD_BYTES,
     Selector,
     anchor_present,
+    anchorable_text_of_html,
     parse_selector,
-    text_of_html,
     validate_body,
 )
 from src.artifacts.slides import author_slide_count
@@ -1933,7 +1933,7 @@ class ArtifactsService:
             assert version_number is not None  # the dry run refused it otherwise
             version = self._require_version(artifact_id, int(version_number), servable=True)
             anchor = self._parse_selector_or_refuse(selector)
-            if not anchor_present(anchor, text_of_html(self.read_html_text(artifact_id, version["number"]))):
+            if not anchor_present(anchor, anchorable_text_of_html(self.read_html_text(artifact_id, version["number"]))):
                 raise AnchorNotFound(
                     "that quote does not occur in this version's text",
                     hint="re-select the passage on the version you are reading",
