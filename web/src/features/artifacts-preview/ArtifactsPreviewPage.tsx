@@ -548,7 +548,7 @@ export function ArtifactsPreviewPage({
   const madeByAgents = allFacets.data?.made_by_my_agents ?? 0
   const sortValue: string = search.sort ?? (search.q ? RELEVANCE : 'updated')
   const sortItems = [
-    ...(search.q && !search.sort ? [{ value: RELEVANCE, label: 'Best match' }] : []),
+    ...(search.q ? [{ value: RELEVANCE, label: 'Best match' }] : []),
     ...(Object.keys(SORT_LABELS) as SortKey[]).map((value) => ({
       value,
       label: SORT_LABELS[value],
@@ -767,9 +767,8 @@ export function ArtifactsPreviewPage({
             items={sortItems}
             value={sortValue}
             onValueChange={(next) => {
-              patch({
-                sort: next === RELEVANCE || next === 'updated' ? undefined : (next as SortKey),
-              })
+              const isDefault = next === RELEVANCE || (next === 'updated' && !search.q)
+              patch({ sort: isDefault ? undefined : (next as SortKey) })
             }}
           />
         </span>

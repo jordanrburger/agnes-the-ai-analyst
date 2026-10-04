@@ -515,6 +515,21 @@ describe('ArtifactsPreviewPage', () => {
     expect(screen.getByRole('switch', { name: 'Live data' })).toBeChecked()
   })
 
+  it('keeps Last edited as an explicit sort while searching', async () => {
+    mount({}, '/artifacts-preview?q=budget')
+    await waitFor(() => expect(listRequests('final').length).toBeGreaterThan(0))
+    expect(new URL(listRequests('final')[0]!.url).searchParams.get('sort')).toBe('relevance')
+    fireEvent.keyDown(screen.getByLabelText('Sort by'), { key: 'Enter' })
+    const options = Array.from(document.querySelectorAll('[role=option]'))
+    fireEvent.click(options.find((o) => o.textContent === 'Last edited')!)
+    await waitFor(() =>
+      expect(
+        listRequests('final').some((r) => new URL(r.url).searchParams.get('sort') === 'updated'),
+      ).toBe(true),
+    )
+    expect(screen.getByLabelText('Sort by')).toHaveTextContent('Last edited')
+  })
+
   it('the live data switch refetches with has_live_data', async () => {
     mount()
     await screen.findByText('Quarterly review')

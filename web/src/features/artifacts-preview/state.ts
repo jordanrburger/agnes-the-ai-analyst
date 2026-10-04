@@ -35,7 +35,7 @@ export function validateSearch(raw: Record<string, unknown>): PreviewSearch {
     if (value !== undefined) out[key] = value
   }
   const sort = SORTS.find((k) => k === raw.sort)
-  if (sort && sort !== 'updated') out.sort = sort
+  if (sort) out.sort = sort
   if (raw.live === true || raw.live === 'true') out.live = true
   return out
 }
