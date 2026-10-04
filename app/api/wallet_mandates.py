@@ -11,6 +11,7 @@ from app.auth.dependencies import require_human_credential
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.repositories import users_repo, wallet_repo
+from src.wallet.control_audit import control_state, log_control_change
 from src.wallet.mandates import MandateRefused, MandateSpec, create_mandate_for, mandate_view, parse_usd
 from src.wallet.units import atomic_to_usd
 
@@ -101,18 +102,15 @@ def set_allowance(
     except MandateRefused as exc:
         raise _refusal(exc) from None
     target = _resolve_user(user_id)
-    row = repo.upsert_allowance(target["id"], daily, monthly, body.frozen, actor["id"])
+    before, row = repo.upsert_allowance(target["id"], daily, monthly, body.frozen, actor["id"])
     view = _allowance_view({**row, "email": target.get("email"), "name": target.get("name")})
-    log_safe(
-        user_id=actor["id"],
-        action="wallet.allowance.set",
-        resource=f"user:{target['id']}",
-        params={
-            "user_id": target["id"],
-            "daily_usd": view["daily_usd"],
-            "monthly_usd": view["monthly_usd"],
-            "frozen": view["frozen"],
-        },
+    log_control_change(
+        actor["id"],
+        "wallet.allowance.set",
+        f"user:{target['id']}",
+        control_state("allowance", before),
+        control_state("allowance", row),
+        None,
     )
     return view
 
@@ -185,7 +183,11 @@ def list_mandates(
 
 
 @router.delete("/mandates/{mandate_id}", status_code=204)
-def revoke_mandate(mandate_id: str, user: dict = Depends(require_human_credential)):
+def revoke_mandate(
+    mandate_id: str,
+    reason: str | None = Query(None, max_length=500, description="Why the mandate is revoked; kept in the audit"),
+    user: dict = Depends(require_human_credential),
+):
     """Revoke a Spending Mandate. The Funding User or an Agent Wallet manager may."""
     repo = wallet_repo()
     row = repo.get_mandate(mandate_id)
@@ -193,15 +195,19 @@ def revoke_mandate(mandate_id: str, user: dict = Depends(require_human_credentia
         raise HTTPException(status_code=404, detail={"code": "mandate_not_found"})
     if row["funding_user_id"] != user["id"] and not can_access(user["id"], ResourceType.WALLET.value, "default"):
         raise HTTPException(status_code=403, detail={"code": "not_mandate_owner"})
-    if not repo.revoke_mandate(mandate_id, user["id"]):
+    note = (reason or "").strip() or None
+    revoked = repo.revoke_mandate(mandate_id, user["id"], note)
+    if revoked is None:
         current = repo.get_mandate(mandate_id)
         if current is None or current["status"] != "revoked":
             raise HTTPException(status_code=409, detail={"code": "mandate_not_active"})
     else:
-        log_safe(
-            user_id=user["id"],
-            action="wallet.mandate.revoke",
-            resource=f"mandate:{mandate_id}",
-            params={"mandate_id": mandate_id},
+        log_control_change(
+            user["id"],
+            "wallet.mandate.revoke",
+            f"mandate:{mandate_id}",
+            control_state("mandate", revoked[0]),
+            control_state("mandate", revoked[1]),
+            note,
         )
     return Response(status_code=204)

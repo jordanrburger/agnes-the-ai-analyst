@@ -11,9 +11,9 @@ from pydantic import BaseModel, Field
 from app.auth.access import require_resource_access
 from app.auth.dependencies import require_human_credential
 from app.resource_types import ResourceType
-from src.audit_helpers import log_safe
 from src.repositories import wallet_repo
 from src.wallet.chain import ChainUnavailable, chain_client
+from src.wallet.control_audit import control_state, log_control_change
 from src.wallet.mandates import MandateRefused, parse_usd
 from src.wallet.notices import render_notice
 from src.wallet.refusals import WalletRefused
@@ -226,16 +226,18 @@ def _balance(wallet: dict[str, Any]) -> tuple[str | None, str | None]:
 
 def _transition(from_status: str, to_status: str, action: str, actor: dict) -> dict[str, Any]:
     repo = wallet_repo()
-    wallet, changed = repo.transition_live_wallet(from_status, to_status)
-    if wallet is None:
+    before, wallet, changed = repo.transition_live_wallet(from_status, to_status, by=actor["id"], reason=None)
+    if before is None:
         raise HTTPException(status_code=404, detail={"code": "wallet_not_provisioned"})
-    if not changed:
+    if not changed or wallet is None:
         raise HTTPException(status_code=409, detail={"code": f"wallet_not_{from_status}"})
-    log_safe(
-        user_id=actor["id"],
-        action=action,
-        resource=f"wallet:{wallet['id']}",
-        params={"wallet_id": wallet["id"]},
+    log_control_change(
+        actor["id"],
+        action,
+        f"wallet:{wallet['id']}",
+        control_state("wallet", before),
+        control_state("wallet", wallet),
+        None,
     )
     return wallet
 
@@ -363,20 +365,18 @@ def set_merchant_status(
             monthly = parse_usd(body.monthly_usd, "monthly_usd")
         except MandateRefused as exc:
             raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)}) from None
-    row = repo.update_merchant(merchant_id, body.status, reason, daily, monthly)
-    if row is None:
+    changed = repo.update_merchant(merchant_id, body.status, reason, daily, monthly, by=actor["id"])
+    if changed is None:
         raise HTTPException(status_code=404, detail={"code": "merchant_not_found"})
+    before, row = changed
     view = _merchant_view(row, repo.merchant_totals(datetime.now(UTC)))
-    log_safe(
-        user_id=actor["id"],
-        action="wallet.merchant.update",
-        resource=f"merchant:{merchant_id}",
-        params={
-            "merchant_id": merchant_id,
-            "status": view["status"],
-            "daily_usd": view["daily_usd"],
-            "monthly_usd": view["monthly_usd"],
-        },
+    log_control_change(
+        actor["id"],
+        "wallet.merchant.update",
+        f"merchant:{merchant_id}",
+        control_state("merchant", before),
+        control_state("merchant", row),
+        reason,
     )
     return view
 
@@ -410,13 +410,16 @@ def resume_wallet_scan(
         wallet_id = _live_wallet(repo)["id"]
     elif repo.get_wallet(wallet_id) is None:
         raise HTTPException(status_code=404, detail={"code": "wallet_not_found"})
-    wallet = repo.resume_scan(wallet_id)
-    if wallet is None:
+    resumed = repo.resume_scan(wallet_id)
+    if resumed is None:
         raise HTTPException(status_code=409, detail={"code": "scan_not_halted"})
-    log_safe(
-        user_id=actor["id"],
-        action="wallet.scan.resume",
-        resource=f"wallet:{wallet_id}",
-        params={"wallet_id": wallet_id},
+    before, wallet = resumed
+    log_control_change(
+        actor["id"],
+        "wallet.scan.resume",
+        f"wallet:{wallet_id}",
+        control_state("wallet", before),
+        control_state("wallet", wallet),
+        None,
     )
     return wallet

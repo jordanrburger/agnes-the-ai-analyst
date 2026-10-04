@@ -450,7 +450,7 @@ def test_writes_are_audited_without_content(env):
 
 def test_merchant_update_takes_wallet_lock_first(env):
     mid = env["merchant"]["id"]
-    row = env["repo"].update_merchant(mid, "blocked", "r", None, None)
+    _, row = env["repo"].update_merchant(mid, "blocked", "r", None, None)
     assert row["status"] == "blocked"
     assert env["repo"].update_merchant("missing", "blocked", "r", None, None) is None
 
@@ -526,7 +526,7 @@ def test_resume_scan_is_audited(env):
     env["client"].post(f"{API}/resume-scan", headers=env["fin"])
     rows = audit_repo().query(action_prefix="wallet.scan.resume", limit=10)[0]
     assert [r["action"] for r in rows] == ["wallet.scan.resume"]
-    assert env["wallet"]["id"] in str(rows[0]["params"])
+    assert rows[0]["resource"] == f"wallet:{env['wallet']['id']}"
 
 
 def _notice(env, key, kind, payload, *, created_at=None, delivered=False):

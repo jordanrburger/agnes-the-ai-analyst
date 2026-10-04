@@ -404,12 +404,16 @@ def test_mutation_audit_rows_carry_grant_params(env, enabled):
         return json.loads(raw) if isinstance(raw, str) else raw
 
     allowance = params(by_action["wallet.allowance.set"][0])
-    assert allowance == {"user_id": "owner1", "daily_usd": "2", "monthly_usd": "10", "frozen": False}
+    assert allowance["before"] is None and allowance["reason"] is None
+    assert allowance["after"]["daily_usd"] == "2" and allowance["after"]["monthly_usd"] == "10"
+    assert allowance["after"]["frozen"] is False and allowance["after"]["set_by"] == "admin1"
     created = params(by_action["wallet.mandate.create"][0])
     assert created["mandate_id"] == m["id"] and created["agent_id"] == env["agent_id"]
     assert created["amount_usd"] == "5" and created["per_purchase_cap_usd"] == "1.5"
     assert created["period"] == "none" and "expires_at" in created and "task" not in created
-    assert params(by_action["wallet.mandate.revoke"][0]) == {"mandate_id": m["id"]}
+    revoked = params(by_action["wallet.mandate.revoke"][0])
+    assert revoked["before"]["status"] == "active" and revoked["after"]["status"] == "revoked"
+    assert revoked["after"]["revoked_by"] == "owner1" and revoked["reason"] is None
 
 
 def test_mandate_audit_params_carry_no_task(env, enabled):
