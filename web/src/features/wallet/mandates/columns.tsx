@@ -1,0 +1,163 @@
+import { Badge, Button, ButtonInline } from '@keboola/design'
+import type { ComponentProps } from 'react'
+import type { Column } from '../../../patterns'
+import type { FinanceMandate, MandateStatus } from '../api/mandates'
+import { AgentName, PersonName, agentLabel, money, utcText } from '../ui'
+import { LimitsPopover } from './LimitsPopover'
+
+const MUTED = 'tw:text-muted-foreground tw:text-sm'
+
+export const MANDATE_STATUS_TEXT: Record<MandateStatus, string> = {
+  active: 'Active',
+  revoked: 'Revoked',
+  expired: 'Expired',
+}
+
+const STATUS_COLOR: Record<MandateStatus, ComponentProps<typeof Badge>['color']> = {
+  active: 'green-inverse',
+  revoked: 'red',
+  expired: 'gray-inverse',
+}
+
+function dayBefore(iso: string): string | null {
+  const time = new Date(iso).getTime()
+  if (Number.isNaN(time)) return null
+  return new Date(time - 1).toISOString().slice(0, 10)
+}
+
+function windowBounds(mandate: FinanceMandate): string | null {
+  const { start, end } = mandate.usage_window
+  if (!start || !end) return null
+  const last = dayBefore(end)
+  return last ? `${start.slice(0, 10)} – ${last} UTC` : null
+}
+
+function UsageWindow({ mandate }: { mandate: FinanceMandate }) {
+  if (mandate.usage_window.kind === 'lifetime')
+    return (
+      <span className="tw:flex tw:flex-col">
+        <span>Lifetime</span>
+        <span className={MUTED}>Since the mandate was created</span>
+      </span>
+    )
+  const bounds = windowBounds(mandate)
+  return (
+    <span className="tw:flex tw:flex-col">
+      <span>This month</span>
+      {bounds && <span className={MUTED}>{bounds}</span>}
+    </span>
+  )
+}
+
+function Remaining({ mandate }: { mandate: FinanceMandate }) {
+  if (mandate.mandate_remaining_usd === null)
+    return (
+      <span className={MUTED}>
+        {mandate.status === 'expired'
+          ? 'None, the mandate expired'
+          : 'None, the mandate is revoked'}
+      </span>
+    )
+  return (
+    <span className="tw:flex tw:flex-col tw:items-start">
+      <span>{money(mandate.mandate_remaining_usd)}</span>
+      <LimitsPopover task={mandate.task} limits={mandate.effective_limits} />
+    </span>
+  )
+}
+
+function Status({ mandate }: { mandate: FinanceMandate }) {
+  return (
+    <span className="tw:flex tw:flex-col tw:items-start tw:gap-1">
+      <Badge color={STATUS_COLOR[mandate.status]}>{MANDATE_STATUS_TEXT[mandate.status]}</Badge>
+      {mandate.status === 'revoked' && (
+        <>
+          <span className={MUTED}>
+            By <PersonName person={mandate.revoked_by} />
+            {mandate.revoked_at ? ` on ${utcText(mandate.revoked_at) ?? ''}` : ''}
+          </span>
+          {mandate.revoke_reason && (
+            <span className="tw:whitespace-pre-wrap tw:break-words">{mandate.revoke_reason}</span>
+          )}
+        </>
+      )}
+    </span>
+  )
+}
+
+export interface MandateColumnOptions {
+  canControl: boolean
+  onAgent: (agentId: string) => void
+  onRevoke: (mandate: FinanceMandate) => void
+}
+
+export function mandateColumns({
+  canControl,
+  onAgent,
+  onRevoke,
+}: MandateColumnOptions): Column<FinanceMandate>[] {
+  const columns: Column<FinanceMandate>[] = [
+    {
+      id: 'funding_user',
+      header: 'Funding User',
+      cell: (m) => <PersonName person={m.funding_user} />,
+    },
+    {
+      id: 'agent',
+      header: 'Agent',
+      cell: (m) => (
+        <span className="tw:flex tw:flex-col tw:items-start">
+          <AgentName agent={m.agent} />
+          <ButtonInline
+            type="button"
+            className={MUTED}
+            aria-label={`Show only mandates of ${agentLabel(m.agent)}`}
+            onClick={() => onAgent(m.agent.id)}
+          >
+            Show only
+          </ButtonInline>
+        </span>
+      ),
+    },
+    {
+      id: 'task',
+      header: 'Task',
+      cell: (m) => (
+        <span className="tw:flex tw:flex-col">
+          <span className="tw:whitespace-pre-wrap tw:break-words">{m.task}</span>
+          <span className={MUTED}>Stated by the agent</span>
+        </span>
+      ),
+    },
+    {
+      id: 'amount',
+      header: 'Amount',
+      cell: (m) => (
+        <span className="tw:flex tw:flex-col">
+          <span>{money(m.amount_usd)}</span>
+          {m.per_purchase_cap_usd !== null && (
+            <span className={MUTED}>up to {money(m.per_purchase_cap_usd)} per purchase</span>
+          )}
+        </span>
+      ),
+    },
+    { id: 'window', header: 'Usage window', cell: (m) => <UsageWindow mandate={m} /> },
+    { id: 'settled', header: 'Settled', cell: (m) => money(m.settled_usd) },
+    { id: 'pending', header: 'Pending', cell: (m) => money(m.pending_usd) },
+    { id: 'remaining', header: 'Mandate remaining', cell: (m) => <Remaining mandate={m} /> },
+    { id: 'expires', header: 'Expires', cell: (m) => utcText(m.expires_at) ?? 'Unknown' },
+    { id: 'status', header: 'Status', cell: (m) => <Status mandate={m} /> },
+  ]
+  if (canControl)
+    columns.push({
+      id: 'actions',
+      header: <span className="tw:sr-only">Actions</span>,
+      cell: (m) =>
+        m.status === 'active' ? (
+          <Button type="button" variant="danger" size="small" onClick={() => onRevoke(m)}>
+            Revoke
+          </Button>
+        ) : null,
+    })
+  return columns
+}

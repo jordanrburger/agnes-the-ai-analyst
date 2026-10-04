@@ -12,12 +12,12 @@ def normalize_topic(raw: str) -> str | None:
     return value
 
 
-def row_topics(keywords: list[str] | None, limit: int = 2) -> list[str]:
+def row_topics(keywords: list[str] | None, limit: int | None = 2) -> list[str]:
     out: list[str] = []
     for raw in keywords or []:
         topic = normalize_topic(raw)
         if topic and topic not in out:
             out.append(topic)
-            if len(out) >= limit:
+            if limit is not None and len(out) >= limit:
                 break
     return out

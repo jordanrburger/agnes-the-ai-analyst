@@ -83,7 +83,7 @@ def test_wallet_resource_type_registered():
     spec = RESOURCE_TYPES[ResourceType.WALLET]
     assert spec.family == ResourceFamily.SURFACE
     blocks = spec.list_blocks()
-    assert [i["resource_id"] for b in blocks for i in b["items"]] == ["default"]
+    assert [i["resource_id"] for b in blocks for i in b["items"]] == ["default", "finance-read"]
 
 
 ACCESS_SETTINGS = {
@@ -144,3 +144,22 @@ def test_wallet_access_settings_read_per_call(monkeypatch):
     assert access_adapters.access_setting("access_low_balance_usd") == "0.5"
     with pytest.raises(KeyError):
         access_adapters.access_setting("not_a_setting")
+
+
+def test_wallet_export_settings_declared_and_read_per_call(monkeypatch):
+    from pathlib import Path
+
+    from app.api import wallet_export
+    from app.api.admin import _KNOWN_FIELDS
+
+    example = (Path(__file__).resolve().parents[1] / "config" / "instance.yaml.example").read_text()
+    for key, default in (("export_max_concurrent", 4), ("export_timeout_seconds", 120)):
+        field = _KNOWN_FIELDS["wallet"][key]
+        assert (field["kind"], field["default"]) == ("int", default)
+        assert field["hint"]
+        assert f"#   {key}: {default}" in example
+    values = {"export_timeout_seconds": 9}
+    monkeypatch.setattr(wallet_export, "get_value", lambda s, k, default=None: values.get(k, default))
+    assert wallet_export.export_timeout_ms() == 9000
+    values["export_timeout_seconds"] = 0
+    assert wallet_export.export_timeout_ms() == 120_000
