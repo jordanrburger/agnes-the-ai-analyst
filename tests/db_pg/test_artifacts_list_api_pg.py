@@ -190,6 +190,7 @@ def test_facets_and_rows_agree_end_to_end(state_backend, seeded_app_both):
     assert listed["total"] == 2
     row = next(r for r in listed["data"] if r["title"] == "Plan")
     assert row["head_topics"] == ["security", "sandbox"]
+    assert row["all_topics"] == ["security", "sandbox", "csp"]
     assert row["access_label"] == "only_owner" and row["created_by_agent_name"] is None
 
 

@@ -491,7 +491,7 @@ def list_artifacts(
     ``open_comments``, ``opens_total``/``opens_unique``
     (``null`` unless readership is on and the caller may see it),
     ``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,
-    ``head_topics`` (up to two normalized topics), ``access_label`` and
+    ``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and
     ``created_by_agent_name``. ``keyword`` matches the normalized topic;
     ``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the
     caller's own artifacts made by an agent, ``watching`` the ones the
@@ -526,6 +526,7 @@ def list_artifacts(
     ask_agnes = artifact_chat_enabled()
     for row in rows:
         row["head_topics"] = row_topics(row.get("head_keywords"))
+        row["all_topics"] = row_topics(row.get("head_keywords"), limit=None)
         row["search_snippet"] = snippet_html(row.get("search_snippet"))
         # ``caller_edits`` is the PERSON's Editor-or-better on the row (the
         # repository's ``_EDITS``); a restricted principal is narrowed again

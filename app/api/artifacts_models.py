@@ -189,6 +189,10 @@ class ArtifactListItem(ArtifactDetail):
     head_topics: list[str] | None = Field(
         default=None, description="Up to two normalized topics of the head version's keywords."
     )
+    all_topics: list[str] | None = Field(
+        default=None,
+        description="Every normalized topic of the head version's keywords, stoplist removed, no limit.",
+    )
     access_label: Literal["only_owner", "selected", "everyone", "public"] | None = Field(
         default=None,
         description=(
