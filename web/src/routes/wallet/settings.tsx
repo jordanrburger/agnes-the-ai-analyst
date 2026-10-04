@@ -7,7 +7,18 @@ import { NotificationSettings } from '../../features/wallet/settings/Notificatio
 import { ReconciliationSettings } from '../../features/wallet/settings/ReconciliationSettings'
 import { SecurityPanel } from '../../features/wallet/settings/SecurityPanel'
 import { useWalletShell } from '../../features/wallet/shell/useWalletShell'
-import { IndexPage, StateView } from '../../patterns'
+import { IndexPage, StateView, type PageHeaderProps } from '../../patterns'
+
+const LOADING_HEADER: PageHeaderProps = {
+  eyebrow: 'Agent Wallet',
+  title: 'Wallet settings',
+}
+
+const PERSONAL_HEADER: PageHeaderProps = {
+  eyebrow: 'Agent Wallet',
+  title: 'Wallet notifications',
+  subtitle: 'Your own email preference for the Agent Wallet notices addressed to you.',
+}
 
 export const Route = createFileRoute('/wallet/settings')({
   component: WalletSettingsRoute,
@@ -19,17 +30,17 @@ function WalletSettingsRoute() {
   const personalOnly =
     shell.overview.error instanceof ApiError && shell.overview.error.status === 403
 
-  if (shell.overview.isPending) return <StateView state="loading" message="Loading…" />
-
-  if (personalOnly)
+  if (shell.overview.isPending || personalOnly)
     return (
       <IndexPage
-        header={{
-          eyebrow: 'Agent Wallet',
-          title: 'Wallet notifications',
-          subtitle: 'Your own email preference for the Agent Wallet notices addressed to you.',
-        }}
-        sections={<NotificationSettings />}
+        header={shell.overview.isPending ? LOADING_HEADER : PERSONAL_HEADER}
+        sections={
+          shell.overview.isPending ? (
+            <StateView state="loading" message="Loading…" />
+          ) : (
+            <NotificationSettings />
+          )
+        }
       />
     )
 

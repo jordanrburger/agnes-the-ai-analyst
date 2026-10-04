@@ -238,7 +238,8 @@ describe('WalletPage settings', () => {
     })
     expect(await screen.findByText('Loading…')).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Purchases' })).toBeNull()
-    expect(screen.queryByRole('heading', { level: 1 })).toBeNull()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Wallet settings')
+    expect(screen.queryByRole('heading', { name: 'Agent Wallet' })).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Notifications' })).toBeNull()
   })
 
