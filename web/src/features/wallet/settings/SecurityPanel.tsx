@@ -1,12 +1,13 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
-import { ConfirmAction, FactList, type QueryLike } from '../../patterns'
-import { SectionCard } from '../../patterns/SectionCard'
-import { WALLET_KEYS, type WalletApi } from './api'
-import { StatusBadge } from './columns'
-import { OverviewState } from './OverviewPanel'
-import type { Toast, WalletOverview } from './types'
+import { ConfirmAction, FactList, type QueryLike } from '../../../patterns'
+import { SectionCard } from '../../../patterns/SectionCard'
+import type { ControlsApi } from '../api/controls'
+import { overviewKeys, type WalletOverview } from '../api/overview'
+import { OverviewState } from '../overview/OverviewPanel'
+import { StatusBadge } from '../shell/StatusBadge'
+import type { Toast } from '../shell/toast'
 
 const FREEZE_EFFECT =
   'While the wallet is frozen, every new Wallet Purchase is refused for every user and agent. Purchases already signed still settle on chain. You can unfreeze at any time.'
@@ -19,7 +20,7 @@ export function SecurityPanel({
   overview,
   toast,
 }: {
-  client: WalletApi
+  client: ControlsApi
   overview: QueryLike<WalletOverview>
   toast: Toast
 }) {
@@ -33,7 +34,7 @@ export function SecurityPanel({
     onSuccess: (state) => {
       toast(state.status === 'frozen' ? 'Wallet frozen' : 'Wallet unfrozen', 'success')
       setConfirming(false)
-      return queryClient.invalidateQueries({ queryKey: WALLET_KEYS.overview })
+      return queryClient.invalidateQueries({ queryKey: overviewKeys.all })
     },
     onError: (e: Error) => setError(e.message),
   })

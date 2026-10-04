@@ -1,11 +1,10 @@
 import { Button } from '@keboola/design'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { FactList, Note, StateView, type QueryLike } from '../../patterns'
-import { SectionCard } from '../../patterns/SectionCard'
-import { WALLET_KEYS, type WalletApi } from './api'
-import { StatusBadge } from './columns'
-import { balanceText, errorText, explorerUrl, isNotFound, usd } from './format'
-import type { Toast, WalletOverview } from './types'
+import { FactList, StateView, type QueryLike } from '../../../patterns'
+import { SectionCard } from '../../../patterns/SectionCard'
+import type { WalletOverview } from '../api/overview'
+import { balanceText, errorText, explorerUrl, isNotFound, usd } from '../format'
+import { StatusBadge } from '../shell/StatusBadge'
+import type { Toast } from '../shell/toast'
 
 export function OverviewState({ overview }: { overview: QueryLike<WalletOverview> }) {
   if (overview.isPending) return <StateView state="loading" message="Loading wallet…" />
@@ -78,45 +77,5 @@ export function OverviewPanel({
         />
       </SectionCard>
     </div>
-  )
-}
-
-export function HaltedNotice({
-  client,
-  overview,
-  toast,
-}: {
-  client: WalletApi
-  overview: WalletOverview | undefined
-  toast: Toast
-}) {
-  const queryClient = useQueryClient()
-  const resume = useMutation({
-    mutationFn: client.resumeScan,
-    onSuccess: () => {
-      toast('Reconciliation resumed', 'success')
-      return queryClient.invalidateQueries({ queryKey: WALLET_KEYS.overview })
-    },
-    onError: (e: Error) => toast('Resume failed: ' + e.message, 'error'),
-  })
-  if (!overview?.scan_halted_reason) return null
-  return (
-    <Note tone="warn">
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3" role="status">
-        <span>
-          Reconciliation is halted: {overview.scan_halted_reason}. New Wallet Purchases are refused
-          until someone checks the chain and resumes the scan.
-        </span>
-        <Button
-          type="button"
-          size="small"
-          variant="primary"
-          disabled={resume.isPending}
-          onClick={() => resume.mutate()}
-        >
-          {resume.isPending ? 'Resuming…' : 'Resume scan'}
-        </Button>
-      </div>
-    </Note>
   )
 }

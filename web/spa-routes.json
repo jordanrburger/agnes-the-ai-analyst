@@ -192,6 +192,51 @@
       "access": "wallet",
       "admin": false,
       "legacy": false
+    },
+    {
+      "path": "/wallet/purchases",
+      "spa": true,
+      "title": "Wallet purchases",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/merchants",
+      "spa": true,
+      "title": "Wallet merchants",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/allowances",
+      "spa": true,
+      "title": "Wallet allowances",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/notices",
+      "spa": true,
+      "title": "Wallet notices",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/settings",
+      "spa": true,
+      "title": "Wallet settings",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
     }
   ]
 }
