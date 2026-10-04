@@ -21,6 +21,7 @@ export interface NoticesPanelProps {
   onSearch: (next: NoticeSearch) => void
   network?: string | null
   liveCount?: number
+  canChat?: boolean
 }
 
 function LiveNote({ liveCount }: { liveCount?: number }) {
@@ -42,9 +43,16 @@ function LiveNote({ liveCount }: { liveCount?: number }) {
   )
 }
 
-export function NoticesPanel({ client, search, onSearch, network, liveCount }: NoticesPanelProps) {
+export function NoticesPanel({
+  client,
+  search,
+  onSearch,
+  network,
+  liveCount,
+  canChat = false,
+}: NoticesPanelProps) {
   const kind = search.kind ?? ''
-  const columns = useMemo(() => noticeColumns(network), [network])
+  const columns = useMemo(() => noticeColumns(network, canChat), [network, canChat])
   const notices = useInfiniteQuery({
     queryKey: noticesKeys.list(kind),
     queryFn: ({ pageParam }) => client.list(kind, pageParam),
