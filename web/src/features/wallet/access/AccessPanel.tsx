@@ -1,7 +1,6 @@
 import { Button } from '@keboola/design'
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
-import { ApiError } from '../../../api/errors'
 import { IndexSection, Note, RowActions, type RowAction } from '../../../patterns'
 import {
   accessKeys,
@@ -10,14 +9,11 @@ import {
   type FinanceAccess,
   type FinanceAccessList,
 } from '../api/access'
-import { exposureApi } from '../api/exposure'
 import { errorText } from '../format'
-import { ControlResultDialog } from '../shell/ControlResultDialog'
+import { AccessResultDialog } from './AccessResultDialog'
 import { useInvalidateWallet } from '../shell/WalletHeaderActions'
-import { useWalletApi } from '../shell/useWalletOverview'
-import type { ExposureView } from '../ui'
 import { ACCESS_COLUMNS } from './columns'
-import { accessControlState, accessName, mergeAccessPages } from './model'
+import { accessName, mergeAccessPages } from './model'
 import { ConfirmAccessAction, type SharingAction } from './ConfirmAccessAction'
 import { RevokeAccess } from './RevokeAccess'
 
@@ -37,7 +33,6 @@ export interface AccessOutcome {
   title: string
   access: FinanceAccess
   after: AccessView
-  exposure: ExposureView | null
 }
 
 const LABEL: Record<Action, string> = {
@@ -64,14 +59,7 @@ function rowActions(a: FinanceAccess, start: (action: Action) => void): RowActio
   ]
 }
 
-function loadError(error: unknown): string {
-  if (error instanceof ApiError && error.status === 403)
-    return 'Purchased access is visible to holders of the Agent Wallet grant (Admins and finance). Finance Readers cannot see it yet.'
-  return 'Failed to load purchased access: ' + errorText(error)
-}
-
 export function AccessPanel({ client, canControl }: AccessPanelProps) {
-  const api = useWalletApi()
   const queryClient = useQueryClient()
   const invalidateWallet = useInvalidateWallet()
   const [pending, setPending] = useState<Pending | null>(null)
@@ -110,14 +98,11 @@ export function AccessPanel({ client, canControl }: AccessPanelProps) {
   const finish = useCallback(
     async (title: string, access: FinanceAccess, view: AccessView | null) => {
       const after = await refreshed(access, view)
-      const exposure = await exposureApi(api)
-        .get('user', access.funding_user_id)
-        .catch(() => null)
       setPending(null)
       setFailure(null)
-      setOutcome({ title, access, after, exposure })
+      setOutcome({ title, access, after })
     },
-    [api, refreshed],
+    [refreshed],
   )
 
   const close = useCallback(() => setPending(null), [])
@@ -157,7 +142,9 @@ export function AccessPanel({ client, canControl }: AccessPanelProps) {
           messages: {
             loading: 'Loading purchased access…',
             empty: 'No agent has bought access from a merchant yet.',
-            failed: accesses.error ? loadError(accesses.error) : undefined,
+            failed: accesses.error
+              ? 'Failed to load purchased access: ' + errorText(accesses.error)
+              : undefined,
           },
           footer:
             rows && rows.length > 0 ? (
@@ -208,11 +195,10 @@ export function AccessPanel({ client, canControl }: AccessPanelProps) {
         />
       )}
       {outcome && (
-        <ControlResultDialog
+        <AccessResultDialog
           title={outcome.title}
-          before={accessControlState(outcome.access, outcome.access.group_names)}
-          after={accessControlState(outcome.after, outcome.access.group_names)}
-          exposure={outcome.exposure}
+          before={outcome.access}
+          after={outcome.after}
           onClose={closeOutcome}
         />
       )}

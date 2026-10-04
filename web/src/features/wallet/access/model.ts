@@ -91,14 +91,19 @@ export interface BalanceFacts {
   observedAt: string | null
 }
 
-function unknownReason(a: FinanceAccess): string {
+type BalanceSource = Pick<
+  AccessView,
+  'status' | 'balance_status' | 'balance_usd' | 'balance_observed_at'
+>
+
+function unknownReason(a: BalanceSource): string {
   if (a.status !== 'active' && a.status !== 'provisioning')
     return 'no active credential at the merchant'
   if (a.balance_observed_at === null) return 'not read from the merchant yet'
   return 'the last read at the merchant failed'
 }
 
-export function balanceFacts(a: FinanceAccess): BalanceFacts {
+export function balanceFacts(a: BalanceSource): BalanceFacts {
   if (a.balance_status === 'ok' && a.balance_usd !== null)
     return { text: money(a.balance_usd), observedAt: a.balance_observed_at }
   return { text: `Unknown (${unknownReason(a)})`, observedAt: a.balance_observed_at }
@@ -117,5 +122,6 @@ export function accessControlState(
     who_may_call: sharingSummary(a.sharing, groupNames),
     sharing_locked: a.sharing.locked ? 'Yes' : 'No',
     expires: a.expires_at ? utcText(a.expires_at) : null,
+    prepaid_credit: balanceFacts(a).text,
   }
 }

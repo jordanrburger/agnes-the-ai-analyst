@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { ConfirmAction } from '../../../patterns'
 import type { AccessApi, AccessView, FinanceAccess } from '../api/access'
 import { errorText } from '../format'
+import { AtStake } from './AtStake'
 import { accessName, sharingChoices } from './model'
 
 export type SharingAction = 'narrow' | 'unlock' | 'reprovision'
@@ -98,11 +99,14 @@ export function ConfirmAccessAction({
       open
       title={`${copy.title} ${accessName(access)}?`}
       body={
-        action === 'narrow' ? (
-          <NarrowChoices access={access} kept={kept} onChange={setKept} />
-        ) : (
-          copy.effect
-        )
+        <span className="tw:flex tw:flex-col tw:gap-3">
+          {action === 'narrow' ? (
+            <NarrowChoices access={access} kept={kept} onChange={setKept} />
+          ) : (
+            <span>{copy.effect}</span>
+          )}
+          <AtStake access={access} />
+        </span>
       }
       confirmLabel={copy.label}
       busy={run.isPending}

@@ -2235,7 +2235,7 @@ def register_foundation_tools(
         limit: int = 100,
         offset: int = 0,
     ) -> dict:
-        """Review every Purchased Access and its Access Usage. For finance: an Admin or a holder of the Agent Wallet grant.
+        """Review every Purchased Access and its Access Usage. For finance: an Admin, a holder of the Agent Wallet grant, or a Finance Reader.
 
         An agent sees the accesses it may use with `wallet_access_list`, not
         here: a 403 from this tool means the caller is not finance, which is

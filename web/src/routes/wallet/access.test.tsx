@@ -2,7 +2,7 @@ import { fireEvent, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { ACCESS, ACCESS_PATH, accessPage, accessView } from '../../features/wallet/access/fixtures'
 import type { FinanceAccess } from '../../features/wallet/api/access'
-import { EXPOSURE, OVERVIEW_READER } from '../../features/wallet/testing/fixtures'
+import { OVERVIEW_READER } from '../../features/wallet/testing/fixtures'
 import {
   bodyOf,
   json,
@@ -17,12 +17,10 @@ stubFetch()
 
 const PAGE = '/wallet/access'
 const EXPOSURE_PATH = '/api/v1/wallet/finance/exposure'
-const USER_EXPOSURE = { ...EXPOSURE, scope: 'user', id: 'user-ada', signed_usd: '0.40' }
 
 function mount(access: FinanceAccess, overrides: Record<string, Handler> = {}) {
   return renderAt(PAGE, {
     [`GET ${ACCESS_PATH}`]: () => json(accessPage([access])),
-    [`GET ${EXPOSURE_PATH}`]: () => json(USER_EXPOSURE),
     ...overrides,
   })
 }
@@ -93,29 +91,41 @@ describe('Wallet purchased access', () => {
     expect(r.queryByRole('button', { name: 'Revoke' })).toBeNull()
   })
 
-  it('revoke asks for a reason and states what continues', async () => {
-    mount(ACCESS, {
-      [`PUT ${ACCESS_PATH}/acc1/revocation`]: () => json(accessView(ACCESS, { status: 'revoked' })),
-    })
+  it('revoke asks for a reason and states what continues and what is at stake', async () => {
+    mount(
+      {
+        ...ACCESS,
+        balance_status: 'ok',
+        balance_usd: '0.75',
+        balance_observed_at: '2026-10-03T09:00:00Z',
+      },
+      {
+        [`PUT ${ACCESS_PATH}/acc1/revocation`]: () =>
+          json(accessView(ACCESS, { status: 'revoked' })),
+      },
+    )
     fireEvent.click((await row()).getByRole('button', { name: 'Revoke' }))
     const dialog = dialogNamed('Revoke purchased access')
     expect(
       within(within(dialog).getByRole('region', { name: 'What stops' })).getByText(
-        'Research bot and everyone it shares the Apify access with can no longer use this purchased access.',
+        'Every call to the Apify access through Agnes is refused, for Research bot and everyone it is shared with. No sharing change or renewal undoes it.',
       ),
     ).toBeInTheDocument()
     expect(
       within(within(dialog).getByRole('region', { name: 'What keeps running' })).getByText(
-        'Signed payments can still settle',
+        'Other purchased access and new purchases keep working',
       ),
     ).toBeInTheDocument()
+    const stake = within(within(dialog).getByRole('group', { name: 'What is at stake' }))
+    expect(stake.getByText('$0.75')).toBeInTheDocument()
+    expect(stake.getByText('As of 2026-10-03 09:00:00 UTC')).toBeInTheDocument()
     expect(
-      await within(dialog).findByText('$0.40', undefined, { timeout: 2000 }),
+      stake.getByText(
+        'Already paid; revoking stops all calls through Agnes, the credit is not refunded.',
+      ),
     ).toBeInTheDocument()
-    const exposureCall = requestsTo('GET', EXPOSURE_PATH).map((q) => new URL(q.url).searchParams)
-    expect(exposureCall.some((p) => p.get('scope') === 'user' && p.get('id') === 'user-ada')).toBe(
-      true,
-    )
+    expect(within(dialog).queryByText(/Remaining Exposure/)).toBeNull()
+    expect(requestsTo('GET', EXPOSURE_PATH)).toHaveLength(0)
     const confirm = within(dialog).getByRole('button', { name: 'Revoke access' })
     expect(confirm).toBeDisabled()
     fireEvent.change(within(dialog).getByLabelText('Reason (required)'), {
@@ -125,8 +135,24 @@ describe('Wallet purchased access', () => {
     const result = await screen.findByRole('dialog', { name: 'Access revoked' })
     expect(within(result).getByText('Active')).toBeInTheDocument()
     expect(within(result).getByText('Revoked')).toBeInTheDocument()
-    expect(within(result).getByText('Remaining Exposure after the action')).toBeInTheDocument()
+    expect(within(result).queryByText(/Remaining Exposure/)).toBeNull()
+    expect(
+      within(within(result).getByRole('group', { name: 'What is at stake' })).getByText(
+        'Unknown (no active credential at the merchant)',
+      ),
+    ).toBeInTheDocument()
     expect(await bodyOf('PUT', `${ACCESS_PATH}/acc1/revocation`)).toEqual({ reason: 'left team' })
+  })
+
+  it('an unread credit is unknown with the reason in the revoke dialog', async () => {
+    mount(ACCESS)
+    fireEvent.click((await row()).getByRole('button', { name: 'Revoke' }))
+    const stake = within(
+      within(dialogNamed('Revoke purchased access')).getByRole('group', {
+        name: 'What is at stake',
+      }),
+    )
+    expect(stake.getByText('Unknown (not read from the merchant yet)')).toBeInTheDocument()
   })
 
   it('shows a refused revocation readably and keeps the dialog open', async () => {
@@ -257,14 +283,5 @@ describe('Wallet purchased access', () => {
     expect(await screen.findAllByText('Test funds')).not.toHaveLength(0)
     for (const name of ['Revoke', 'Narrow', 'Unlock', 'Reprovision'])
       expect(r.queryByRole('button', { name })).toBeNull()
-  })
-
-  it('explains that purchased access needs the Agent Wallet grant', async () => {
-    mount(ACCESS, {
-      [`GET ${ACCESS_PATH}`]: () => json({ detail: 'Forbidden' }, 403),
-    })
-    expect(
-      await screen.findByText(/Purchased access is visible to holders of the Agent Wallet grant/),
-    ).toBeInTheDocument()
   })
 })
