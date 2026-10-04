@@ -15,7 +15,8 @@ export type FacetQuery = NonNullable<
   operations['list_facets_api_artifacts_facets_get']['parameters']['query']
 >
 
-export type Collection = 'all' | 'mine' | 'shared' | 'watching' | 'agents' | 'trash'
+export type Collection = 'all' | 'mine' | 'shared' | 'watching' | 'agents' | 'trash' | 'instance'
+export type SortKey = 'updated' | 'created' | 'title' | 'opens'
 export type StatusFilter = 'all' | 'final' | 'draft'
 
 export interface PreviewSearch {
@@ -27,6 +28,27 @@ export interface PreviewSearch {
   agent?: string
   label?: string
   sel?: string
+  sort?: SortKey
+  live?: boolean
+}
+
+export type LayoutMode = 'wide' | 'medium' | 'narrow'
+export type InspectorPresentation = 'inline' | 'sheet' | 'fullscreen'
+
+export interface RowActions {
+  onSelect: (id: string) => void
+  onOpen: (row: ArtifactRowData) => void
+  onWatch: (row: ArtifactRowData) => void
+  onCopyLink: (row: ArtifactRowData) => void
+  onTopic: (topic: string) => void
+}
+
+export interface ArtifactPatch {
+  status?: 'draft' | 'final'
+  chat_enabled?: boolean
+  readership_enabled?: boolean
+  comments_open?: boolean
+  comments_visible?: boolean
 }
 
 export type AccessLabel = NonNullable<ArtifactRowData['access_label']>
