@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection, Engine
 
 from src.session_telemetry.events import SessionEvent
+from src.sql_ident import quote_ident
 
 _EVENT_COLUMNS = (
     "occurred_at",
@@ -124,7 +125,7 @@ class ClientSessionsPgRepository:
         conn.execute(sa.text("select pg_advisory_xact_lock(hashtext(:n))"), {"n": name})
         conn.execute(
             sa.text(
-                f'create table if not exists "{name}" partition of "{table}" '
+                f"create table if not exists {quote_ident(name)} partition of {quote_ident(table)} "
                 f"for values from ('{lower.isoformat()}') to ('{upper.isoformat()}')"
             )
         )
