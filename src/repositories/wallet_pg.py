@@ -93,6 +93,12 @@ _NOTICE_CLAIMABLE = (
     " AND (claimed_at IS NULL OR claimed_at < CURRENT_TIMESTAMP - make_interval(mins => :lease_minutes))"
 )
 _NOTICE_CLAIM_PARAMS = {"max_attempts": NOTICE_MAX_ATTEMPTS, "lease_minutes": NOTICE_LEASE_MINUTES}
+NOTICE_STATUS_SQL = {
+    "open": "(acknowledged_at IS NULL AND resolved_at IS NULL)",
+    "acknowledged": "(acknowledged_at IS NOT NULL AND resolved_at IS NULL)",
+    "resolved": "(resolved_at IS NOT NULL)",
+}
+NOTICE_EMAIL_MODES = ("all", "urgent", "none")
 
 
 @dataclass(frozen=True)
@@ -1471,6 +1477,8 @@ class WalletPgRepository:
         kind: str | None = None,
         before: datetime | None = None,
         before_id: str | None = None,
+        status: str | Sequence[str] | None = None,
+        since: datetime | None = None,
     ) -> list[dict[str, Any]]:
         clauses = []
         if kind:
@@ -1479,13 +1487,85 @@ class WalletPgRepository:
             clauses.append("(created_at, id) < (:before, :before_id)")
         elif before is not None:
             clauses.append("created_at < :before")
+        if since is not None:
+            clauses.append("created_at >= :since")
+        statuses = (status,) if isinstance(status, str) else tuple(status or ())
+        unknown = set(statuses) - set(NOTICE_STATUS_SQL)
+        if unknown:
+            raise ValueError(f"unknown notice status: {sorted(unknown)}")
+        if statuses:
+            clauses.append("(" + " OR ".join(NOTICE_STATUS_SQL[s] for s in statuses) + ")")
         where = f"WHERE {' AND '.join(clauses)} " if clauses else ""
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(f"SELECT * FROM wallet_notices {where}ORDER BY created_at DESC, id DESC LIMIT :n"),
-                {"n": limit, "kind": kind, "before": before, "before_id": before_id},
+                {"n": limit, "kind": kind, "before": before, "before_id": before_id, "since": since},
             ).all()
         return [dict(r._mapping) for r in rows]
+
+    def get_notice(self, notice_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(conn.execute(sa.text("SELECT * FROM wallet_notices WHERE id = :id"), {"id": notice_id}).first())
+
+    def acknowledge_notice(self, notice_id: str, by: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        with self._engine.begin() as conn:
+            before = _lock(conn, "wallet_notices", "id", notice_id)
+            if before is None:
+                return None
+            if before["acknowledged_at"] is not None or before["resolved_at"] is not None:
+                return before, before
+            after = _row(
+                conn.execute(
+                    sa.text(
+                        "UPDATE wallet_notices SET acknowledged_by = :by, acknowledged_at = CURRENT_TIMESTAMP,"
+                        " updated_at = CURRENT_TIMESTAMP WHERE id = :id RETURNING *"
+                    ),
+                    {"id": notice_id, "by": by},
+                ).first()
+            )
+        return before, after or before
+
+    def resolve_notice(self, notice_id: str, by: str, note: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        with self._engine.begin() as conn:
+            before = _lock(conn, "wallet_notices", "id", notice_id)
+            if before is None:
+                return None
+            if before["resolved_at"] is not None:
+                return before, before
+            after = _row(
+                conn.execute(
+                    sa.text(
+                        "UPDATE wallet_notices SET resolved_by = :by, resolved_at = CURRENT_TIMESTAMP,"
+                        " resolution_note = :note, updated_at = CURRENT_TIMESTAMP WHERE id = :id RETURNING *"
+                    ),
+                    {"id": notice_id, "by": by, "note": note},
+                ).first()
+            )
+        return before, after or before
+
+    def get_notice_settings(self, user_id: str) -> str:
+        with self._engine.connect() as conn:
+            mode = conn.execute(
+                sa.text("SELECT email_mode FROM wallet_notice_settings WHERE user_id = :u"), {"u": user_id}
+            ).scalar()
+        return str(mode) if mode else "all"
+
+    def set_notice_settings(self, user_id: str, mode: str) -> tuple[str, str]:
+        if mode not in NOTICE_EMAIL_MODES:
+            raise ValueError(f"unknown email mode: {mode}")
+        with self._engine.begin() as conn:
+            before = conn.execute(
+                sa.text("SELECT email_mode FROM wallet_notice_settings WHERE user_id = :u FOR UPDATE"), {"u": user_id}
+            ).scalar()
+            conn.execute(
+                sa.text(
+                    "INSERT INTO wallet_notice_settings (user_id, email_mode) VALUES (:u, :m)"
+                    " ON CONFLICT (user_id) DO UPDATE SET email_mode = EXCLUDED.email_mode,"
+                    " updated_at = CURRENT_TIMESTAMP"
+                ),
+                {"u": user_id, "m": mode},
+            )
+        return str(before) if before else "all", mode
 
     def claim_notice(self, notice_id: str) -> bool:
         with self._engine.begin() as conn:

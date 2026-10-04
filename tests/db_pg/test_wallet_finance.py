@@ -600,6 +600,12 @@ def test_notices_list_every_notice_newest_first_rendered(env):
         "related",
         "created_at",
         "delivered_at",
+        "status",
+        "acknowledged_by",
+        "acknowledged_at",
+        "resolved_by",
+        "resolved_at",
+        "resolution_note",
     }
 
 
