@@ -1801,9 +1801,9 @@ class KaiEngineHandle:
                     "type": "tool_result",
                     "id": tool_call_id,
                     "tool_use_id": tool_call_id,
-                    # Runner parity: the frame's `tool` slot carries the
-                    # pairing id (the manager's envelope overwrites `id`).
-                    "tool": tool_call_id,
+                    # The tool NAME, same as the paired tool_call's `tool`
+                    # (the pairing id is `tool_use_id`, above). Runner parity.
+                    "tool": state.tool_names.get(tool_call_id, "tool"),
                     "result": result,
                     # The event type IS the verdict — forward it instead of
                     # making the client sniff the payload for a leading

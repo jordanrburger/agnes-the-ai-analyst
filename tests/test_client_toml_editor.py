@@ -158,3 +158,42 @@ def test_crlf_lines_outside_our_table_are_kept(tmp_path):
     raw = p.read_bytes()
     assert raw.startswith(b"[a]\r\nx = 1\r\n")
     assert tomllib.loads(raw.decode())["mcp_servers"]["agnes"] == {"command": "/a"}
+
+
+def test_set_top_level_value_lands_above_the_first_table_and_replaces_in_place(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text(BASE)
+    T.set_top_level_value(p, "project_doc_max_bytes", 65536)
+    first = p.read_text()
+    assert tomllib.loads(first)["project_doc_max_bytes"] == 65536
+    assert first.index("project_doc_max_bytes") < first.index("[mcp_servers.other]")
+    assert first.endswith(BASE[BASE.index("[mcp_servers.other]") :])
+    T.set_top_level_value(p, "project_doc_max_bytes", 98304)
+    second = p.read_text()
+    assert second.count("project_doc_max_bytes") == 1
+    assert tomllib.loads(second) == {**tomllib.loads(BASE), "project_doc_max_bytes": 98304}
+
+
+def test_set_top_level_value_creates_the_file(tmp_path):
+    p = tmp_path / "config.toml"
+    T.set_top_level_value(p, "project_doc_max_bytes", 65536)
+    assert p.read_text() == "project_doc_max_bytes = 65536\n"
+
+
+def test_remove_top_level_key_restores_the_file_it_was_added_to(tmp_path):
+    p = tmp_path / "config.toml"
+    for original in (BASE, "", '[only.table]\nk = "v"\n', 'model = "x"\n'):
+        p.write_text(original)
+        T.set_top_level_value(p, "project_doc_max_bytes", 65536)
+        assert T.remove_top_level_key(p, "project_doc_max_bytes") is True
+        assert p.read_text() == original
+    assert T.remove_top_level_key(p, "project_doc_max_bytes") is False
+
+
+def test_a_key_of_the_same_name_inside_a_table_is_not_the_top_level_one(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text("[profiles.x]\nproject_doc_max_bytes = 1\n")
+    assert T.remove_top_level_key(p, "project_doc_max_bytes") is False
+    T.set_top_level_value(p, "project_doc_max_bytes", 65536)
+    data = tomllib.loads(p.read_text())
+    assert data["project_doc_max_bytes"] == 65536 and data["profiles"]["x"]["project_doc_max_bytes"] == 1
