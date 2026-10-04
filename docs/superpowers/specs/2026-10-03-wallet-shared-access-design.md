@@ -78,12 +78,27 @@ avoid).
   finance purchase views and CSV show an access purchase's metadata only. A
   second identical access purchase on one mandate within ten minutes is
   refused as a duplicate intent, like any purchase.
+- Fencing: the pending operation carries a token and a lease. Reserving and
+  signing an access purchase check, in the same transaction as the money
+  transition, that the operation is still pending with that token and an
+  unexpired lease; a holder whose lease expired cannot pay. A live lease is
+  never claimed by a retry, a poll or the reconciler.
 - Crash safety: the process may die after any persisted step (operation
   opened, reserved, signed, response captured, response recorded, credential
-  stored, activated). The reconciler resumes each: an abandoned operation
-  releases its slot; a signed, undelivered purchase is re-sent with its stored
-  authorization; a captured response is provisioned; an activated generation
-  gets its MCP projection. A retry with the same key never pays again.
+  stored, activated). One recovery table decides what happens next from the
+  linked purchase's state and the kept recovery copy: no purchase and an
+  expired lease, or a refused or released purchase, ends the operation and
+  frees the slot with no money moved; a signed purchase with no delivered
+  response is re-sent with its stored authorization while it is valid; a
+  captured successful response is provisioned; a settled purchase whose
+  response was never captured is re-requested only when the adapter has
+  verified that the merchant replays the same credential for a used
+  authorization, and otherwise ends visibly as `delivery_unrecoverable` with
+  a finance notice and no further payment. A retry with the same key never
+  pays again.
+- The first successful recovery copy is kept: the comparison and the write
+  happen in one transaction under the access lock and the operation fence.
+  The stored credential is written once and never overwritten.
 - Payment, provisioning and usability are separate states. The Wallet
   Purchase settles or releases from the chain as today. Provisioning extracts
   the credential into a vault row per **credential generation** and validates
@@ -98,7 +113,8 @@ avoid).
   current operation token, newer than the active one, on an access that is
   not revoked. Activation is separate from the retryable MCP projection and
   cleanup, whose failures never mark a credential failed. Expiry is the
-  adapter's returned `expiresAt`, capped at the purchase's reservation time
+  adapter's returned `expiresAt`, capped at the linked purchase's immutable
+  reservation time (read from the purchase on every run, including recovery)
   plus the adapter's maximum lifetime (14 days for Apify); an already-expired
   token is rejected. Every credential gets a cleanup deadline when its
   operation opens, whatever state it ends in.
@@ -112,8 +128,13 @@ avoid).
   and `access_usage`.
 - `mcp_sources` holds one row per Purchased Access as the execution and
   connection-scope projection (so an agent with `connections_mode='selected'`
-  can have it in scope). The link runs from `purchased_access.mcp_source_id`;
-  `mcp_sources` (a frozen DuckDB↔PG pair) gets no new column.
+  can have it in scope). The link runs from `purchased_access.mcp_source_id`,
+  a deterministic id assigned when the access opens, before the projection
+  row exists, so the source is classified as purchased from the start;
+  `mcp_sources` (a frozen DuckDB↔PG pair) gets no new column. One writer
+  maintains the projection under the access row lock, the same lock revoke
+  and expiry take, and derives `enabled` from the access's current state, so
+  a delayed write can never re-enable a revoked or expired access.
 - A purchased source is outside every generic MCP path: it has no
   `tool_registry` rows, is never visible through `ResourceType.MCP_SOURCE`
   grants or the "no grant means visible" default, is skipped by the
@@ -190,8 +211,9 @@ avoid).
   credential, forwards and records usage. Admin test calls use the same
   executor. Materialization of purchased sources is not offered.
 - An agent with `connections_mode='selected'` may use a Purchased Access only
-  when its MCP source is in the agent's connection scope, except the owner
-  pair's agent. The agents page offers usable Purchased Access as
+  when its MCP source is in the agent's connection scope, unless the caller
+  is a manager of the access (the owner pair's agent acting for the owner
+  pair's Funding User). The agents page offers usable Purchased Access as
   connections, and the scope write check accepts them for a writer who can
   use them.
 - Immediately before `tools/call` is sent (after the MCP session has
@@ -210,10 +232,12 @@ avoid).
 - Results: the tokens of the access's current and recent generations,
   snapshotted before dispatch, are scrubbed from results and errors (raw,
   URL-encoded, JSON-escaped and base64 forms, dictionary keys included);
-  errors reach the caller as typed codes. Every code path holding a token
-  runs inside a credential scope whose logging filter scrubs records of the
-  MCP SDK, httpx, httpcore, anyio and Agnes loggers emitted in that context
-  and drops MCP SDK debug records, without touching logging elsewhere.
+  errors reach the caller as typed codes. Every code path that may see a
+  token, starting before the first network request of an access purchase
+  when no token is known yet, runs inside a credential scope whose logging
+  filter drops all transport diagnostics (httpx, httpcore, h11, h2, hpack)
+  and MCP SDK debug records, scrubs every other record, removes structured
+  extra fields and stack text, and leaves logging elsewhere untouched.
 - A purchased source is classified from Postgres before any generic MCP
   dispatch resolves a credential; when classification is unavailable the
   dispatch is refused. Only the typed DuckDB-backend condition counts as "no

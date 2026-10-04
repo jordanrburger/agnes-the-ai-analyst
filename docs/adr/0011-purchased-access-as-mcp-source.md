@@ -9,8 +9,12 @@ buys it only through a reviewed **Access Adapter** that pins the purchase URL,
 where the credential is in the response, the MCP endpoint and balance
 endpoint it works on and the tools exposed for it. A pending credential
 operation holding the access's single provisioning slot is recorded before
-any money moves, so renewals are serialized and every crash point can be
-resumed without paying again. The response is contained before anything is
+any money moves; its token and lease are checked inside the same
+transactions that reserve and sign the payment, so renewals are serialized
+even when a holder stalls, and one recovery table resumes every crash point
+without paying again (a settled purchase whose response was lost is
+re-requested only from a merchant verified to replay the same credential,
+otherwise it ends visibly as `delivery_unrecoverable`). The response is contained before anything is
 persisted: the credential goes to the vault, the Wallet Purchase row keeps a
 typed metadata projection only, and nothing returns it to the agent. The commercial record (`purchased_access`, credential generations,
 owner pair, sharing, lifecycle, usage) lives in its own Postgres tables; an
@@ -69,7 +73,12 @@ back.
   validation, never undoing a revocation.
 - Generic MCP code consults Postgres to classify a source before resolving a
   credential and refuses when it cannot; DuckDB instances, which cannot hold
-  purchased access, are unaffected.
+  purchased access, are unaffected. The source id is fixed when the access
+  opens, and the projection's `enabled` is derived under the access lock
+  shared with revoke and expiry.
+- The first successful recovery copy and the stored credential are written
+  atomically under the access lock and the operation fence and never
+  overwritten.
 - A merchant that encodes its credential into tool output in some unforeseen
   form can still leak it; Agnes scrubs known forms and says so.
 - Calls through an access already bought keep working when the `wallet`
