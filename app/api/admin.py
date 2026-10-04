@@ -6400,6 +6400,8 @@ async def update_server_config(
         #      ${SMTP_PASSWORD}` into `smtp_password: hunter2` in the overlay.
         # By writing only the sections in `request.sections` we keep both the
         # static-evolution and the env-var-placeholder properties intact.
+        reset_cache()
+        _validate_group_sources_section(scrubbed_sections)
         _write_overlay_sections(
             config_path,
             {section: patch for section, patch in scrubbed_sections.items() if section in _EDITABLE_SECTIONS},

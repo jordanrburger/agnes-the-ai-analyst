@@ -35,16 +35,22 @@ class ProbeResult:
     groups: tuple[ProbeGroup, ...]
 
 
+def _discard_clients() -> None:
+    for client in _clients.values():
+        client.close()
+    _clients.clear()
+
+
 def set_client_factory(factory: Callable[[str, str, str], OktaClient] | None) -> None:
     global _factory
     with _lock:
         _factory = factory
-        _clients.clear()
+        _discard_clients()
 
 
 def reset_clients() -> None:
     with _lock:
-        _clients.clear()
+        _discard_clients()
 
 
 def _client(cfg: OktaConfig, signing_key: str) -> OktaClient:
@@ -54,7 +60,7 @@ def _client(cfg: OktaConfig, signing_key: str) -> OktaClient:
     with _lock:
         client = _clients.get(key)
         if client is None:
-            _clients.clear()
+            _discard_clients()
             build = _factory or OktaClient
             client = build(cfg.domain, cfg.client_id, signing_key)
             _clients[key] = client

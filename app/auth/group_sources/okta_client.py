@@ -72,6 +72,7 @@ class OktaClient:
         self._signing_key = signing_key_pem
         self._kid = okta_keys.public_jwk(signing_key_pem)["kid"]
         self._http = http
+        self._owns_http = False
         self._dpop_key = ec.generate_private_key(ec.SECP256R1())
         jwk = json.loads(ECAlgorithm.to_jwk(self._dpop_key.public_key()))
         self._dpop_jwk = {"kty": jwk["kty"], "crv": jwk["crv"], "x": jwk["x"], "y": jwk["y"]}
@@ -86,7 +87,14 @@ class OktaClient:
             from src.net.ssrf_safe_client import build_client
 
             self._http = build_client(timeout=10, https_only=True, follow_redirects=False)
+            self._owns_http = True
         return self._http
+
+    def close(self) -> None:
+        if self._owns_http and self._http is not None:
+            self._http.close()
+            self._http = None
+            self._owns_http = False
 
     def _send(self, method: str, url: str, **kwargs) -> httpx.Response:
         try:

@@ -108,3 +108,25 @@ def test_a_section_that_is_not_a_mapping_is_refused(seeded_app, section):
 def test_an_okta_entry_that_is_not_a_mapping_is_refused(seeded_app, okta):
     resp = _post(seeded_app, okta)
     assert resp.status_code == 422, resp.text
+
+
+def test_a_save_validated_before_a_turn_off_and_written_after_it_is_refused(seeded_app, monkeypatch):
+    from app.api import admin
+
+    _enable_in_overlay()
+    validate = admin._validate_group_sources_section
+    calls = []
+
+    def turned_off_after_first_check(sections):
+        validate(sections)
+        calls.append(1)
+        if len(calls) == 1:
+            _enable_in_overlay(enabled=False)
+
+    monkeypatch.setattr(admin, "_validate_group_sources_section", turned_off_after_first_check)
+    resp = _post(
+        seeded_app, {"domain": "acme.okta.com", "client_id": "0oa1", "group_prefix": "agnes-", "enabled": True}
+    )
+    assert resp.status_code == 422, resp.text
+    assert "group-source okta enable" in str(resp.json()["detail"])
+    assert _stored().enabled is False

@@ -253,7 +253,8 @@ def _turn_on(user: dict) -> OktaStateResult:
         params={"ok": result.ok, "error_code": result.error_code},
         result="success" if result.ok else "error:test_failed",
     )
-    return OktaStateResult(enabled=result.ok, removed_memberships=0, test=_probe_result(result, enabled=result.ok))
+    enabled = okta_config.load().enabled
+    return OktaStateResult(enabled=enabled, removed_memberships=0, test=_probe_result(result, enabled=enabled))
 
 
 def _turn_off(user: dict) -> OktaStateResult:

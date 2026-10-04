@@ -171,6 +171,22 @@ def test_enable_requires_a_passing_test(env):
     assert "group_source.enable" in _actions(pg_engine)
 
 
+def test_a_failed_retest_of_an_enabled_source_reports_it_still_on(env):
+    from app.auth.group_sources import okta_config
+
+    client, admin_token, _, _ = env
+    _configure(client, admin_token)
+    fake = _connect_fake(client, admin_token)
+    fake.add_user("00u1", ADMIN_EMAIL)
+    assert client.put(f"{BASE}/state", json={"enabled": True}, headers=_h(admin_token)).json()["enabled"] is True
+
+    fake.fail_with = 500
+    body = client.put(f"{BASE}/state", json={"enabled": True}, headers=_h(admin_token)).json()
+    assert body["enabled"] is True
+    assert (body["test"]["ok"], body["test"]["enabled"]) == (False, True)
+    assert okta_config.load().enabled is True
+
+
 def test_changing_domain_disables_the_source(env):
     from app.auth.group_sources import okta_config
 

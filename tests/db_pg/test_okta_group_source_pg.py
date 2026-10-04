@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import UTC
+
 import pytest
 from cryptography.fernet import Fernet
 
@@ -245,6 +247,20 @@ def test_renamed_okta_group_keeps_its_key_and_updates_its_label(okta_org, alice)
     okta_org.set_groups("00u1", [("00g1", "agnes-finance-emea", "OKTA_GROUP")])
     _refresh(alice)
     assert _groups(alice["id"]) == {"okta:00g1": "agnes-finance-emea"}
+
+
+def test_a_superseded_refresh_leaves_the_group_label_unchanged(okta_org, alice):
+    from datetime import datetime
+
+    from app.auth.group_sources import okta
+    from app.auth.group_sources.apply import apply_fetch
+
+    _refresh(alice)
+    okta_org.set_groups("00u1", [("00g1", "agnes-finance-emea", "OKTA_GROUP")])
+    stale = okta.fetch(alice["id"], alice["email"])
+    outcome = apply_fetch(SOURCE, okta.ADDED_BY, alice["id"], stale, datetime(2000, 1, 1, tzinfo=UTC))
+    assert outcome == "superseded"
+    assert _groups(alice["id"]) == {"okta:00g1": "agnes-finance"}
 
 
 def test_password_account_gets_nothing(okta_org, pg_instance):

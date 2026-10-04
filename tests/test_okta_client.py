@@ -187,3 +187,57 @@ def test_can_see_users_when_the_app_has_a_role(okta, signing_key):
 def test_cannot_see_users_when_okta_answers_an_empty_list(okta, signing_key):
     okta.sees_users = False
     assert _client(okta, signing_key).can_see_users() is False
+
+
+class _Recorder:
+    def __init__(self):
+        self.closed = 0
+
+    def close(self):
+        self.closed += 1
+
+
+def test_close_closes_only_a_client_it_built_itself(okta, signing_key, monkeypatch):
+    from app.auth.group_sources.okta_client import OktaClient
+
+    built = _Recorder()
+    monkeypatch.setattr("src.net.ssrf_safe_client.build_client", lambda **kwargs: built)
+    own = OktaClient(okta.domain, okta.client_id, signing_key)
+    own._client()
+    own.close()
+    assert built.closed == 1
+
+    injected = _Recorder()
+    OktaClient(okta.domain, okta.client_id, signing_key, http=injected).close()
+    assert injected.closed == 0
+
+
+def test_discarded_cached_clients_are_closed(okta, signing_key, monkeypatch):
+    from app.auth.group_sources import okta as source
+    from app.auth.group_sources.okta_client import OktaClient
+    from app.auth.group_sources.okta_config import OktaConfig
+
+    built: list[_Recorder] = []
+
+    def build_client(**kwargs):
+        built.append(_Recorder())
+        return built[-1]
+
+    monkeypatch.setattr("src.net.ssrf_safe_client.build_client", build_client)
+    injected = _Recorder()
+    source.set_client_factory(None)
+    try:
+        first = source._client(OktaConfig(True, okta.domain, "0oaA", ""), signing_key)
+        first._client()
+        second = source._client(OktaConfig(True, okta.domain, "0oaB", ""), signing_key)
+        second._client()
+        assert [r.closed for r in built] == [1, 0]
+        source.reset_clients()
+        assert [r.closed for r in built] == [1, 1]
+
+        source.set_client_factory(lambda domain, client_id, key: OktaClient(domain, client_id, key, http=injected))
+        source._client(OktaConfig(True, okta.domain, "0oaC", ""), signing_key)
+        source.reset_clients()
+        assert injected.closed == 0
+    finally:
+        source.set_client_factory(None)
