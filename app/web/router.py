@@ -8603,8 +8603,10 @@ async def admin_mcp_builder_edit(
     connections, OAuth registration, classification, materialize); what moved
     here is the part the builder created, so it is edited where it was made.
     """
+    from app.api.mcp_policy import refuse_purchased_access_source
     from src.repositories import mcp_sources_repo
 
+    refuse_purchased_access_source(source_id)
     if mcp_sources_repo().get(source_id) is None:
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
     ctx = _build_context(request, user=user)

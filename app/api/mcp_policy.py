@@ -331,9 +331,26 @@ def visible_mcp_source_ids(user_id: Optional[str], source_ids: Iterable[str]) ->
     from app.auth.access import _allowed_ids_for_user
     from app.resource_types import ResourceType
 
+    from src.wallet.access_classify import purchased_source_ids
+
     granted = _allowed_ids_for_user(user_id, ResourceType.MCP_SOURCE.value)
     ungated = _mcp_source_ids_without_any_grant(ids)
-    return frozenset((granted | ungated) & ids)
+    return frozenset((granted | ungated) & ids) - purchased_source_ids()
+
+
+def refuse_purchased_access_source(source_id: str | None) -> None:
+    from fastapi import HTTPException
+
+    from src.wallet.access_classify import is_purchased_source
+
+    if is_purchased_source(source_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "purchased_access_managed",
+                "message": "This MCP source belongs to a Purchased Access and is managed through the wallet.",
+            },
+        )
 
 
 def mcp_source_is_visible_to(user_id: Optional[str], source_id: Optional[str]) -> bool:

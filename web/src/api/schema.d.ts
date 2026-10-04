@@ -33923,6 +33923,11 @@ export interface components {
             /** Created At */
             created_at?: string | null;
             /**
+             * Editable
+             * @default true
+             */
+            editable: boolean;
+            /**
              * Enabled
              * @default true
              */
@@ -33943,6 +33948,8 @@ export interface components {
             id: string;
             /** Name */
             name?: string | null;
+            /** Purchased Access Id */
+            purchased_access_id?: string | null;
             /**
              * Scope
              * @default shared
