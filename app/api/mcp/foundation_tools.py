@@ -572,6 +572,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "metric_get",
     "wallet_overview",
     "wallet_purchases",
+    "wallet_access_overview",
     "wallet_paid_fetch",
     "wallet_status",
     "wallet_discover",
@@ -2044,6 +2045,76 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             rows = r.json()
         return {"purchases": rows, "count": len(rows)}
+
+    @tool(read_only=True)
+    async def wallet_access_overview(
+        status: str = "",
+        adapter: str = "",
+        funding_user_id: str = "",
+        usage_group_by: str = "user",
+        since: str = "",
+        until: str = "",
+        limit: int = 100,
+        offset: int = 0,
+    ) -> dict:
+        """Review every Purchased Access and its Access Usage. For finance: an Admin or a holder of the Agent Wallet grant.
+
+        An agent sees the accesses it may use with `wallet_access_list`, not
+        here: a 403 from this tool means the caller is not finance, which is
+        expected and not a fault.
+
+        Returns `accesses` (newest first) and `usage`. Each access carries
+        `access_id`, `adapter`, `buying_agent_id`, `funding_user_id`,
+        `status` (`provisioning`, `active`, `provisioning_failed`, `failed`,
+        `expired` or `revoked`), `expires_at`, `balance_usd` with
+        `balance_status` (`unknown` when the balance could not be read, never
+        zero), `sharing` with its finance `locked` flag, its Access Usage
+        counted per outcome, every credential `generations` entry with an
+        `outcome` (`failed_unpaid`, `failed_paid`, or `paid_lost_activation`
+        when a paid generation lost to a newer one), and `reprovisionable`.
+        `usage.rows` count calls per outcome grouped by `usage_group_by`; a
+        call allowed through several groups counts in each, so `group`
+        totals overlap. Never a credential, argument or result. Read-only:
+        revoking, narrowing and re-provisioning are human actions with no
+        tool.
+
+        Args:
+            status: Only accesses in this status.
+            adapter: Only this Access Adapter, e.g. apify.
+            funding_user_id: Only accesses of this Funding User.
+            usage_group_by: user (default), agent, group, access or tool.
+            since: ISO-8601 timestamp; only usage started at or after it.
+            until: ISO-8601 timestamp; only usage started before it.
+            limit: Max accesses (default 100, at most 500).
+            offset: Accesses to skip; pass the previous answer's `next_offset` for the next page.
+
+        Mirrors ``GET /api/v1/wallet/finance/access``, ``GET /api/v1/wallet/finance/access/usage``
+        and ``agnes admin wallet access list|usage``.
+        """
+        filters = {
+            "status": status,
+            "adapter": adapter,
+            "funding_user_id": funding_user_id,
+            "limit": limit,
+            "offset": offset,
+        }
+        usage_params = {"group_by": usage_group_by, "since": since, "until": until}
+        async with httpx.AsyncClient() as c:
+            listed = await c.get(
+                f"{base_url}/api/v1/wallet/finance/access",
+                headers=headers_fn(),
+                params={k: v for k, v in filters.items() if v != ""},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(listed)
+            usage = await c.get(
+                f"{base_url}/api/v1/wallet/finance/access/usage",
+                headers=headers_fn(),
+                params={k: v for k, v in usage_params.items() if v != ""},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(usage)
+        return {**listed.json(), "usage": usage.json()}
 
     @tool(read_only=False, destructive=True, open_world=True)
     @_with_paid_fetch_guidance

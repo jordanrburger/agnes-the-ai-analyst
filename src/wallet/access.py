@@ -5,7 +5,7 @@ import logging
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from src.models.wallet_access import UNPAID_FAILURE_REASONS
 from src.repositories import wallet_access_repo, wallet_repo
@@ -23,12 +23,13 @@ from src.wallet.service import PurchaseQuote, PurchaseRequest, Spender, access_f
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 
 if TYPE_CHECKING:
-    from app.api.wallet_access_models import AccessView
+    from app.api.wallet_access_models import AccessGenerationView, AccessView, FinanceAccessView, GenerationOutcome
     from app.api.wallet_caller import WalletCaller
 
 logger = logging.getLogger(__name__)
 
 _UNPAID_PURCHASE_STATES = frozenset({"refused", "released"})
+_USAGE_COUNTS = ("total", "started", "ok", "denied", "upstream_error", "timeout", "cancelled", "unknown")
 
 
 @dataclass(frozen=True)
@@ -306,11 +307,6 @@ def _newest(credential: dict[str, Any], active: dict[str, Any] | None) -> bool:
     return active is None or active["generation"] < credential["generation"]
 
 
-def _paid(credential_id: str) -> bool:
-    purchase = wallet_repo().purchase_for_credential(credential_id)
-    return purchase is not None and purchase["state"] in PAID_PURCHASE_STATES
-
-
 def _reprovision_target(access_id: str) -> dict[str, Any]:
     repo = wallet_access_repo()
     access = repo.get_access(access_id)
@@ -322,16 +318,100 @@ def _reprovision_target(access_id: str) -> dict[str, Any]:
     latest = credentials[-1] if credentials else None
     if latest is not None and latest["status"] == "pending":
         raise WalletRefused(Refusal.renewal_in_flight)
-    if (
-        latest is None
-        or latest["status"] != "failed"
-        or latest["failure_reason"] in UNPAID_FAILURE_REASONS
-        or not _copy_usable(latest, datetime.now(UTC))
-        or not _newest(latest, repo.active_credential(access_id))
-        or not _paid(latest["id"])
+    purchase = wallet_repo().purchase_for_credential(latest["id"]) if latest is not None else None
+    if latest is None or not reprovision_eligible(
+        access, latest, repo.active_credential(access_id), purchase, datetime.now(UTC)
     ):
         raise WalletRefused(Refusal.nothing_to_reprovision)
     return latest
+
+
+def reprovision_eligible(
+    access: dict[str, Any],
+    latest: dict[str, Any] | None,
+    active: dict[str, Any] | None,
+    purchase: dict[str, Any] | None,
+    now: datetime,
+) -> bool:
+    return (
+        access["status"] != "revoked"
+        and latest is not None
+        and latest["status"] == "failed"
+        and latest["failure_reason"] not in UNPAID_FAILURE_REASONS
+        and _copy_usable(latest, now)
+        and _newest(latest, active)
+        and purchase is not None
+        and purchase["state"] in PAID_PURCHASE_STATES
+    )
+
+
+def _generation_outcome(credential: dict[str, Any], paid: bool) -> GenerationOutcome:
+    status = credential["status"]
+    if status in ("active", "pending", "superseded"):
+        return cast("GenerationOutcome", status)
+    if not paid or credential["failure_reason"] in UNPAID_FAILURE_REASONS:
+        return "failed_unpaid"
+    if credential["failure_reason"] == "operation_lost":
+        return "paid_lost_activation"
+    return "failed_paid"
+
+
+def _generation(credential: dict[str, Any], purchase: dict[str, Any] | None) -> AccessGenerationView:
+    from app.api.wallet_access_models import AccessGenerationView
+
+    paid = purchase is not None and purchase["state"] in PAID_PURCHASE_STATES
+    return AccessGenerationView(
+        generation=credential["generation"],
+        status=credential["status"],
+        outcome=_generation_outcome(credential, paid),
+        failure_reason=credential["failure_reason"],
+        paid=paid,
+        amount_usd=atomic_to_usd(credential["amount_atomic"]),
+        purchase_id=purchase["id"] if purchase else None,
+        purchase_state=purchase["state"] if purchase else None,
+        expires_at=credential["expires_at"],
+        activated_at=credential["activated_at"],
+        created_at=credential["created_at"],
+    )
+
+
+def finance_views(
+    accesses: list[dict[str, Any]], caller: WalletCaller, usage: dict[str, dict[str, Any]]
+) -> list[FinanceAccessView]:
+    from app.api.wallet_access_models import AccessUsageRow, FinanceAccessView
+
+    if not accesses:
+        return []
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for credential in wallet_access_repo().credentials_for([access["id"] for access in accesses]):
+        grouped[credential["access_id"]].append(credential)
+    purchases = wallet_repo().purchases_for_credentials(c["id"] for cs in grouped.values() for c in cs)
+    now = datetime.now(UTC)
+    views = []
+    for access in accesses:
+        credentials = grouped.get(access["id"], [])
+        active = next((c for c in credentials if c["status"] == "active"), None)
+        latest = credentials[-1] if credentials else None
+        chosen = active or latest
+        base = _build_view(access, active, purchases.get(chosen["id"]) if chosen else None, caller)
+        counts = usage.get(access["id"]) or {"key": access["id"], **dict.fromkeys(_USAGE_COUNTS, 0)}
+        views.append(
+            FinanceAccessView(
+                **base.model_dump(),
+                created_at=access["created_at"],
+                sharing_locked_by=access["sharing_locked_by"],
+                sharing_locked_at=access["sharing_locked_at"],
+                revoked_by=access["revoked_by"],
+                revoked_at=access["revoked_at"],
+                revoked_reason=access["revoked_reason"],
+                usage=AccessUsageRow(**counts),
+                generations=[_generation(c, purchases.get(c["id"])) for c in credentials],
+                reprovisionable=latest is not None
+                and latest["status"] != "pending"
+                and reprovision_eligible(access, latest, active, purchases.get(latest["id"]), now),
+            )
+        )
+    return views
 
 
 def _claim_reprovision(access_id: str) -> tuple[dict[str, Any], str]:

@@ -142,6 +142,7 @@ def _prepare(
     caller: WalletCaller,
     access_id: str | None,
     reported_transport: str | None,
+    finance_test: bool = False,
 ) -> _Prepared:
     from app.api.mcp_policy import RateLimited, check_rate_limit
     from src.repositories.wallet_access_pg import credential_secret_name
@@ -154,10 +155,10 @@ def _prepare(
         return _Refused(code, access["id"], usage_id)
 
     try:
-        basis = authorize_call(access, caller, datetime.now(UTC))
+        basis = authorize_call(access, caller, datetime.now(UTC), finance_test=finance_test)
     except AccessDenied as exc:
         refused = deny(exc.code)
-        if access_id is not None and not within_reach(access, caller):
+        if access_id is not None and not finance_test and not within_reach(access, caller):
             raise _Refused("access_not_found") from None
         raise refused from None
     try:
@@ -191,12 +192,12 @@ def _prepare(
     return _Prepared(access, credential["id"], token, tuple(secrets), usage_id)
 
 
-def _revalidate(access_id: str, credential_id: str, caller: WalletCaller) -> None:
+def _revalidate(access_id: str, credential_id: str, caller: WalletCaller, finance_test: bool = False) -> None:
     repo = _repo()
     access = repo.get_access(access_id)
     if access is None:
         raise AccessDenied("access_not_found")
-    authorize_call(access, caller, datetime.now(UTC))
+    authorize_call(access, caller, datetime.now(UTC), finance_test=finance_test)
     active = repo.active_credential(access_id)
     if active is None or active["id"] != credential_id:
         raise AccessDenied("credential_unavailable")
@@ -280,6 +281,7 @@ async def execute(
     access_id: str | None = None,
     reported_transport: str | None = None,
     inner: httpx.AsyncBaseTransport | None = None,
+    finance_test: bool = False,
 ) -> AccessCallResult:
     from connectors.mcp.client import call_tool_async
 
@@ -293,11 +295,15 @@ async def execute(
     embedded_id = args.pop("access_id", None)
     if access_id is None and isinstance(embedded_id, str) and embedded_id:
         access_id = embedded_id
+    if finance_test and access_id is None:
+        return _refused("access_not_found")
     try:
         jsonschema.validate(args, tool.input_schema)
     except jsonschema.ValidationError:
         return _refused("invalid_arguments")
-    preparing = asyncio.ensure_future(asyncio.to_thread(_prepare, adapter, tool, caller, access_id, reported_transport))
+    preparing = asyncio.ensure_future(
+        asyncio.to_thread(_prepare, adapter, tool, caller, access_id, reported_transport, finance_test)
+    )
     try:
         prepared = await asyncio.shield(preparing)
     except _Refused as refused:
@@ -311,7 +317,7 @@ async def execute(
     access_key = prepared.access["id"]
 
     async def before_call() -> None:
-        await asyncio.to_thread(_revalidate, access_key, prepared.credential_id, caller)
+        await asyncio.to_thread(_revalidate, access_key, prepared.credential_id, caller, finance_test)
 
     timeout_s = _call_timeout()
     pinned = PinnedConnection(

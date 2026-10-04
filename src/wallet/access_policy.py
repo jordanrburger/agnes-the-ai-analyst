@@ -131,19 +131,18 @@ def finance_narrow(access_id: str, spec: SharingSpec, by: str) -> SharingResult:
     )
 
 
-def finance_unlock(access_id: str, by: str) -> bool:
-    return bool(_repo().unlock_sharing(access_id, by))
+def finance_unlock(access_id: str) -> bool:
+    return bool(_repo().unlock_sharing(access_id))
 
 
 def finance_revoke(access_id: str, by: str, reason: str) -> bool:
-    revoked = bool(_repo().revoke(access_id, by, reason))
-    if revoked:
-        from src.wallet.access_provision import sync_projection
+    from src.wallet import access_provision
 
-        try:
-            sync_projection(access_id)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("purchased access projection sync after revoke failed (%s)", type(exc).__name__)
+    revoked = bool(_repo().revoke(access_id, by, reason))
+    try:
+        access_provision.sync_projection(access_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("purchased access projection sync after revoke failed (%s)", type(exc).__name__)
     return revoked
 
 
@@ -234,8 +233,14 @@ def within_reach(access: dict, caller: WalletCaller) -> bool:
     return True
 
 
-def authorize_call(access: dict, caller: WalletCaller, now: datetime) -> AuthorizationBasis:
+def authorize_call(
+    access: dict, caller: WalletCaller, now: datetime, *, finance_test: bool = False
+) -> AuthorizationBasis:
     _check_state(access, now)
+    if finance_test:
+        if caller.agent_id is not None or not caller.human:
+            raise AccessDenied("caller_unresolved")
+        return AuthorizationBasis("finance", frozenset())
     return _reach_basis(access, caller)
 
 

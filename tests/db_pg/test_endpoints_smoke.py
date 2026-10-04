@@ -3533,6 +3533,40 @@ class TestWalletAccess:
         assert call.json()["error"] == "no_purchased_access"
 
 
+class TestWalletFinanceAccess:
+    COVERED_ROUTES: ClassVar[set[str]] = {
+        "GET /api/v1/wallet/finance/access",
+        "GET /api/v1/wallet/finance/access/usage",
+        "PUT /api/v1/wallet/finance/access/{access_id}/revocation",
+        "PUT /api/v1/wallet/finance/access/{access_id}/sharing",
+        "DELETE /api/v1/wallet/finance/access/{access_id}/sharing-lock",
+        "POST /api/v1/wallet/finance/access/{access_id}/provisioning",
+        "POST /api/v1/wallet/finance/access/{access_id}/test-calls",
+    }
+
+    def test_round_trip_or_typed_501(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        base = "/api/v1/wallet/finance/access"
+        listed = c.get(base, headers=h)
+        usage = c.get(f"{base}/usage", headers=h)
+        writes = (
+            c.put(f"{base}/missing/revocation", headers=h, json={"reason": "r"}),
+            c.put(f"{base}/missing/sharing", headers=h, json={"sharing": ["self"]}),
+            c.delete(f"{base}/missing/sharing-lock", headers=h),
+            c.post(f"{base}/missing/provisioning", headers=h),
+            c.post(f"{base}/missing/test-calls", headers=h, json={"tool": "apify_search_actors", "arguments": {}}),
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            for r in (listed, usage, *writes):
+                assert r.status_code == 501, r.text
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert listed.status_code == 200 and listed.json() == {"accesses": [], "next_offset": None}
+        assert usage.status_code == 200 and usage.json()["rows"] == []
+        for r in writes:
+            assert r.status_code == 404, r.text
+
+
 class TestWalletPurchases:
     COVERED_ROUTES: ClassVar[set[str]] = {
         "POST /api/v1/wallet/purchases",

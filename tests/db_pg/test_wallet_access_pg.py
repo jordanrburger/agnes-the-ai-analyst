@@ -353,7 +353,7 @@ def test_manager_may_narrow_while_locked(repo):
         reach_group_ids=frozenset({"g1", "g2"}),
     )
     assert narrow.ok and narrow.group_ids == frozenset({"g2"}) and narrow.locked
-    assert repo.unlock_sharing(access_id, "fin")
+    assert repo.unlock_sharing(access_id)
     assert repo.get_access(access_id)["sharing_locked_by"] is None
 
 

@@ -309,7 +309,7 @@ def test_finance_narrow_lock_unlock_and_revoke(env):
     assert result.ok and result.locked and result.group_ids == frozenset()
     manager = _caller("ua", "ag_x")
     assert _refusal(set_sharing, access["id"], parse_sharing(["everyone"]), manager) == "sharing_locked"
-    assert finance_unlock(access["id"], "fin") is True
+    assert finance_unlock(access["id"]) is True
     assert set_sharing(access["id"], parse_sharing(["everyone"]), manager).ok
     assert finance_revoke(access["id"], "fin", "abuse") is True
     assert finance_revoke(access["id"], "fin", "abuse") is False
