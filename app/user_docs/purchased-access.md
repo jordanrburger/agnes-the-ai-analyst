@@ -107,7 +107,7 @@ was read. When the service cannot be reached the balance is shown as
 
 ## For finance
 
-Finance sees every access on the Access page of [Wallet](/wallet):
+Finance sees every access on the [Access](/wallet/access) page of the Wallet:
 who bought it, whose allowance paid, its status, the balance at the merchant,
 expiry, who may call it and its calls. Admins and members of a group with the
 Agent Wallet grant can act on it; Finance Readers can read and export it.

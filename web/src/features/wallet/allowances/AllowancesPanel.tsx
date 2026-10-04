@@ -16,7 +16,7 @@ import { MUTED } from '../shell/StatusBadge'
 import type { Toast } from '../shell/toast'
 import { useInvalidateWallet } from '../shell/WalletHeaderActions'
 import { useWalletApi } from '../shell/useWalletOverview'
-import { ContainmentDialog, personLabel, type ExposureView } from '../ui'
+import { ContainmentDialog, personLabel } from '../ui'
 import { AllowanceForm, type AllowanceDraft } from './AllowanceForm'
 import { ALLOWANCE_COLUMNS, matchesAllowance } from './columns'
 import { allowanceControlState } from './controlState'
@@ -29,13 +29,11 @@ interface Saving {
   draft: AllowanceDraft
   reason?: string
   wasFrozen: boolean
-  exposureBefore?: ExposureView | null
 }
 
 interface Shown {
   title: string
   result: AllowanceControlResult
-  exposureBefore?: ExposureView | null
 }
 
 const USAGE_NOTE =
@@ -74,10 +72,10 @@ export function AllowancesPanel({
         frozen: draft.frozen,
         ...(reason ? { frozen_reason: reason } : {}),
       }),
-    onSuccess: (result, { reason, wasFrozen, exposureBefore }) => {
+    onSuccess: (result, { reason, wasFrozen }) => {
       setEditing(null)
       setFreezing(null)
-      if (reason) setShown({ title: 'Allowance frozen', result, exposureBefore })
+      if (reason) setShown({ title: 'Allowance frozen', result })
       else if (wasFrozen && !result.after.frozen) setShown({ title: 'Allowance unfrozen', result })
       else toast('Allowance saved', 'success')
       return Promise.all([
@@ -216,14 +214,7 @@ export function AllowancesPanel({
           busy={save.isPending}
           error={save.isError ? errorText(save.error) : null}
           onCancel={cancelFreeze}
-          onConfirm={(reason) =>
-            save.mutate({
-              draft: freezing,
-              reason,
-              wasFrozen: false,
-              exposureBefore: exposure.data ?? null,
-            })
-          }
+          onConfirm={(reason) => save.mutate({ draft: freezing, reason, wasFrozen: false })}
         />
       )}
       {shown && (
@@ -231,7 +222,7 @@ export function AllowancesPanel({
           title={shown.title}
           before={allowanceControlState(shown.result.before)}
           after={allowanceControlState(shown.result.after)}
-          exposureBefore={shown.exposureBefore}
+          exposureBefore={shown.result.exposure_before}
           exposure={shown.result.exposure}
           onClose={closeResult}
         />

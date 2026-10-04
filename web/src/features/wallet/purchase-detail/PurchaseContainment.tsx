@@ -35,7 +35,7 @@ interface Shown {
   title: string
   before: ControlState
   after: ControlState
-  exposureBefore: ExposureView | null
+  exposureBefore: ExposureView
   exposure: ExposureView
   afterIsCurrent: boolean
 }
@@ -110,15 +110,7 @@ function PurchaseContainment({ purchase }: { purchase: PurchaseDetail }) {
   })
 
   const run = useMutation({
-    mutationFn: async ({
-      kind,
-      reason,
-      exposureBefore,
-    }: {
-      kind: Control
-      reason: string
-      exposureBefore: ExposureView | null
-    }): Promise<Shown> => {
+    mutationFn: async ({ kind, reason }: { kind: Control; reason: string }): Promise<Shown> => {
       if (kind === 'revoke_mandate') {
         const r: MandateControlResult = await purchaseDetailApi(api).revokeMandate(
           purchase.mandate_id,
@@ -128,7 +120,7 @@ function PurchaseContainment({ purchase }: { purchase: PurchaseDetail }) {
           title: 'Mandate revoked',
           before: mandateState(r.before),
           after: mandateState(r.after),
-          exposureBefore,
+          exposureBefore: r.exposure_before,
           exposure: r.exposure,
           afterIsCurrent: true,
         }
@@ -158,7 +150,7 @@ function PurchaseContainment({ purchase }: { purchase: PurchaseDetail }) {
         title: 'Funding User frozen',
         before: allowanceState(r.before),
         after: allowanceState(r.after),
-        exposureBefore,
+        exposureBefore: r.exposure_before,
         exposure: r.exposure,
         afterIsCurrent: true,
       }
@@ -235,9 +227,7 @@ function PurchaseContainment({ purchase }: { purchase: PurchaseDetail }) {
           busy={run.isPending}
           error={run.isError ? errorText(run.error) : null}
           onCancel={cancel}
-          onConfirm={(reason) =>
-            run.mutate({ kind: control, reason, exposureBefore: exposure.data ?? null })
-          }
+          onConfirm={(reason) => run.mutate({ kind: control, reason })}
         />
       )}
       {shown && (

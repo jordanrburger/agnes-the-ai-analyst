@@ -53,6 +53,12 @@ describe('Wallet purchased access', () => {
     expect(r.getByText(/Paid, but a newer one became active first/)).toBeInTheDocument()
   })
 
+  it('keeps the row actions pinned while the table scrolls', async () => {
+    mount(ACCESS)
+    await row()
+    expect(screen.getByRole('table')).toHaveClass('data-table--pinned-actions')
+  })
+
   it('links each generation to its purchase permalink', async () => {
     mount(ACCESS)
     const r = await row()
@@ -283,5 +289,6 @@ describe('Wallet purchased access', () => {
     expect(await screen.findAllByText('Test funds')).not.toHaveLength(0)
     for (const name of ['Revoke', 'Narrow', 'Unlock', 'Reprovision'])
       expect(r.queryByRole('button', { name })).toBeNull()
+    expect(screen.getByRole('table')).not.toHaveClass('data-table--pinned-actions')
   })
 })

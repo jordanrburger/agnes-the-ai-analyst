@@ -65,6 +65,7 @@ class AllowanceView(AllowanceState):
 class AllowanceControlResult(BaseModel):
     before: AllowanceState | None
     after: AllowanceState
+    exposure_before: ExposureView
     exposure: ExposureView
 
 
@@ -152,6 +153,7 @@ class MandateState(BaseModel):
 class MandateControlResult(BaseModel):
     before: MandateState
     after: MandateState
+    exposure_before: ExposureView
     exposure: ExposureView
 
 
@@ -246,7 +248,8 @@ def set_allowance(
 
     `user_id` is a user id or an email; an unknown one answers `404 user_not_found`. Freezing a
     person who is not frozen needs `frozen_reason` (`422 reason_required`). Answers the allowance
-    before and after the change and the person's Remaining Exposure.
+    before and after the change and the person's Remaining Exposure before and after it, each with its
+    own `as_of`.
     """
     repo = wallet_repo()
     wallet_finance_repo()
@@ -257,6 +260,7 @@ def set_allowance(
         raise _refusal(exc) from None
     target = _resolve_user(user_id)
     reason = (body.frozen_reason or "").strip() or None
+    exposure_before = _exposure("user", target["id"])
     try:
         before, row = repo.upsert_allowance(
             target["id"],
@@ -282,6 +286,7 @@ def set_allowance(
     return AllowanceControlResult(
         before=_allowance_state(before, user) if before else None,
         after=_allowance_state(row, user),
+        exposure_before=exposure_before,
         exposure=_exposure("user", target["id"]),
     )
 
@@ -574,9 +579,9 @@ def revoke_finance_mandate(
 ):
     """Revoke an active Spending Mandate as an Agent Wallet manager; `reason` is required.
 
-    Answers the mandate before and after and its Remaining Exposure: purchases already reserved or
-    signed under it still settle or release. `404 mandate_not_found`, `409 mandate_not_active`,
-    `422 reason_required`.
+    Answers the mandate before and after and its Remaining Exposure before and after, each with its
+    own `as_of`: purchases already reserved or signed under it still settle or release.
+    `404 mandate_not_found`, `409 mandate_not_active`, `422 reason_required`.
     """
     repo = wallet_repo()
     wallet_finance_repo()
@@ -588,6 +593,7 @@ def revoke_finance_mandate(
         raise HTTPException(status_code=404, detail={"code": "mandate_not_found"})
     if _effective_status(current) != "active":
         raise _not_active(current)
+    exposure_before = _exposure("mandate", mandate_id)
     revoked = repo.revoke_mandate(mandate_id, actor["id"], reason)
     if revoked is None:
         latest = repo.get_mandate(mandate_id)
@@ -602,7 +608,10 @@ def revoke_finance_mandate(
         reason,
     )
     return MandateControlResult(
-        before=_mandate_state(before), after=_mandate_state(after), exposure=_exposure("mandate", mandate_id)
+        before=_mandate_state(before),
+        after=_mandate_state(after),
+        exposure_before=exposure_before,
+        exposure=_exposure("mandate", mandate_id),
     )
 
 

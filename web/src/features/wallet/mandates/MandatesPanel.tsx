@@ -16,15 +16,7 @@ import { errorText } from '../format'
 import { ControlResultDialog } from '../shell/ControlResultDialog'
 import { useInvalidateWallet } from '../shell/WalletHeaderActions'
 import { useWalletApi } from '../shell/useWalletOverview'
-import {
-  AsOf,
-  ContainmentDialog,
-  agentLabel,
-  personLabel,
-  utcText,
-  type ControlState,
-  type ExposureView,
-} from '../ui'
+import { AsOf, ContainmentDialog, agentLabel, personLabel, utcText, type ControlState } from '../ui'
 import { mandateColumns } from './columns'
 import { MandateFilters, type MandateFilterNames } from './MandateFilters'
 import type { MandateIdKey, MandateSearch } from './search'
@@ -82,7 +74,6 @@ function RevokeMandate({
   const queryClient = useQueryClient()
   const invalidateWallet = useInvalidateWallet()
   const [result, setResult] = useState<MandateControlResult | null>(null)
-  const [exposureBefore, setExposureBefore] = useState<ExposureView | null>(null)
   const exposure = useQuery({
     queryKey: exposureKeys.get('mandate', mandate.id),
     queryFn: () => exposureApi(api).get('mandate', mandate.id),
@@ -90,7 +81,6 @@ function RevokeMandate({
   })
   const revoke = useMutation({
     mutationFn: (reason: string) => client.revoke(mandate.id, reason),
-    onMutate: () => setExposureBefore(exposure.data ?? null),
     onSuccess: (r) => {
       setResult(r)
       return Promise.all([
@@ -106,7 +96,7 @@ function RevokeMandate({
         title="Mandate revoked"
         before={mandateState(result.before)}
         after={mandateState(result.after)}
-        exposureBefore={exposureBefore}
+        exposureBefore={result.exposure_before}
         exposure={result.exposure}
         onClose={onClose}
       />

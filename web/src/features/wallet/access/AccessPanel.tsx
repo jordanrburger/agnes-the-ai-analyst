@@ -139,6 +139,7 @@ export function AccessPanel({ client, canControl }: AccessPanelProps) {
           rowActions: canControl
             ? (a) => <RowActions actions={rowActions(a, (action) => start(a, action))} />
             : undefined,
+          pinnedActions: canControl,
           messages: {
             loading: 'Loading purchased access…',
             empty: 'No agent has bought access from a merchant yet.',

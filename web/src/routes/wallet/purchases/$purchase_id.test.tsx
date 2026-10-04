@@ -237,6 +237,7 @@ describe('Wallet purchase detail', () => {
             revoked_at: '2026-10-04T10:02:00Z',
             revoked_by: ADA,
           },
+          exposure_before: { ...EXPOSURE, scope: 'mandate', id: 'm1', signed_usd: '0.45' },
           exposure: { ...EXPOSURE, scope: 'mandate', id: 'm1', signed_usd: '0.40' },
         }),
     })
@@ -259,6 +260,11 @@ describe('Wallet purchase detail', () => {
     const detailReads = requestsTo('GET', DETAIL_PATH).length
     fireEvent.click(dialog.getByRole('button', { name: 'Revoke mandate' }))
     const result = within(await screen.findByRole('dialog', { name: 'Mandate revoked' }))
+    const before = within(
+      result.getByRole('region', { name: 'Remaining Exposure before the action' }),
+    )
+    expect(before.getByText('$0.45')).toBeInTheDocument()
+    expect(before.queryByText('$1.50')).not.toBeInTheDocument()
     expect(result.getByText('Remaining Exposure after the action')).toBeInTheDocument()
     expect(result.getByText('$0.40')).toBeInTheDocument()
     expect(result.getByText('revoked')).toBeInTheDocument()
@@ -307,6 +313,7 @@ describe('Wallet purchase detail', () => {
         json({
           before: state,
           after: { ...state, frozen: true, frozen_reason: 'Leaked token' },
+          exposure_before: { ...EXPOSURE, scope: 'user', id: 'user-ada' },
           exposure: { ...EXPOSURE, scope: 'user', id: 'user-ada' },
         }),
     })

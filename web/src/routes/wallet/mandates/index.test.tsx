@@ -53,6 +53,7 @@ const REVOCATION = {
     revoked_at: '2026-10-04T10:02:00Z',
     revoked_by: ADA,
   },
+  exposure_before: { ...EXPOSURE, scope: 'mandate', id: 'm1', signed_usd: '0.45' },
   exposure: { ...EXPOSURE, scope: 'mandate', id: 'm1', signed_usd: '0.40' },
 }
 
@@ -132,7 +133,7 @@ describe('Wallet mandates', () => {
     expect(within(panel).getByText(/Unknown/)).toBeInTheDocument()
   })
 
-  it('revoke asks for a reason and shows exposure after', async () => {
+  it('revoke asks for a reason and shows the server exposure before and after', async () => {
     renderAt(PAGE, {
       [`PUT ${LIST}/m1/revocation`]: () => json(REVOCATION),
     })
@@ -156,7 +157,11 @@ describe('Wallet mandates', () => {
     })
     fireEvent.click(confirm)
     const result = within(await screen.findByRole('dialog', { name: 'Mandate revoked' }))
-    expect(result.getByText('Remaining Exposure before the action')).toBeInTheDocument()
+    const before = within(
+      result.getByRole('region', { name: 'Remaining Exposure before the action' }),
+    )
+    expect(before.getByText('$0.45')).toBeInTheDocument()
+    expect(before.queryByText('$1.50')).not.toBeInTheDocument()
     expect(result.getByText('Remaining Exposure after the action')).toBeInTheDocument()
     expect(result.getAllByText('$0.40').length).toBeGreaterThan(0)
     expect(result.getByText('Runaway spending')).toBeInTheDocument()

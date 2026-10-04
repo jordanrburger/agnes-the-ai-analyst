@@ -2118,11 +2118,15 @@
           },
           "exposure": {
             "$ref": "#/components/schemas/ExposureView"
+          },
+          "exposure_before": {
+            "$ref": "#/components/schemas/ExposureView"
           }
         },
         "required": [
           "before",
           "after",
+          "exposure_before",
           "exposure"
         ],
         "title": "AllowanceControlResult",
@@ -22932,11 +22936,15 @@
           },
           "exposure": {
             "$ref": "#/components/schemas/ExposureView"
+          },
+          "exposure_before": {
+            "$ref": "#/components/schemas/ExposureView"
           }
         },
         "required": [
           "before",
           "after",
+          "exposure_before",
           "exposure"
         ],
         "title": "MandateControlResult",
@@ -106610,7 +106618,7 @@
     },
     "/api/v1/wallet/allowances/{user_id}": {
       "put": {
-        "description": "Set a user's Spending Allowance: daily and monthly USD ceilings and the freeze flag.\n\n`user_id` is a user id or an email; an unknown one answers `404 user_not_found`. Freezing a\nperson who is not frozen needs `frozen_reason` (`422 reason_required`). Answers the allowance\nbefore and after the change and the person's Remaining Exposure.",
+        "description": "Set a user's Spending Allowance: daily and monthly USD ceilings and the freeze flag.\n\n`user_id` is a user id or an email; an unknown one answers `404 user_not_found`. Freezing a\nperson who is not frozen needs `frozen_reason` (`422 reason_required`). Answers the allowance\nbefore and after the change and the person's Remaining Exposure before and after it, each with its\nown `as_of`.",
         "operationId": "set_allowance_api_v1_wallet_allowances__user_id__put",
         "parameters": [
           {
@@ -107925,7 +107933,7 @@
     },
     "/api/v1/wallet/finance/mandates/{mandate_id}/revocation": {
       "put": {
-        "description": "Revoke an active Spending Mandate as an Agent Wallet manager; `reason` is required.\n\nAnswers the mandate before and after and its Remaining Exposure: purchases already reserved or\nsigned under it still settle or release. `404 mandate_not_found`, `409 mandate_not_active`,\n`422 reason_required`.",
+        "description": "Revoke an active Spending Mandate as an Agent Wallet manager; `reason` is required.\n\nAnswers the mandate before and after and its Remaining Exposure before and after, each with its\nown `as_of`: purchases already reserved or signed under it still settle or release.\n`404 mandate_not_found`, `409 mandate_not_active`, `422 reason_required`.",
         "operationId": "revoke_finance_mandate_api_v1_wallet_finance_mandates__mandate_id__revocation_put",
         "parameters": [
           {

@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from app import documentation
+from app.web.spa import load_spa_routes
 from tests.test_web_guide_skill_sync import ALLOWED_EXTRA_PATHS, _admin_nav_paths
 from tests.test_web_nav_user_parity import _user_facing_page_routes
 
@@ -64,9 +65,15 @@ def test_the_docs_directory_ships_in_the_image():
     assert not any(line.strip().rstrip("/") in ("app", "app/user_docs") for line in ignore)
 
 
+def _spa_pages() -> set[str]:
+    return {r.path for r in load_spa_routes() if r.spa and "{" not in r.path}
+
+
 @pytest.mark.parametrize("page", documentation.all_pages(), ids=lambda p: p.slug)
 def test_in_app_links_point_at_live_pages(page):
-    live = _user_facing_page_routes() | _admin_nav_paths() | set(ALLOWED_EXTRA_PATHS) | set(_PUBLIC_PAGES)
+    live = (
+        _user_facing_page_routes() | _admin_nav_paths() | _spa_pages() | set(ALLOWED_EXTRA_PATHS) | set(_PUBLIC_PAGES)
+    )
     slugs = {p.slug: p for p in documentation.all_pages()}
     for target in _LINK_RE.findall(page.prose()):
         path, _, anchor = target.partition("#")

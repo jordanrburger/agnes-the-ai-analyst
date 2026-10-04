@@ -48,7 +48,13 @@ const FROZEN_STATE = {
 const USER_EXPOSURE = { ...EXPOSURE, scope: 'user', id: 'user-ada', signed_usd: '0.40' }
 
 function ok(user: typeof ADA) {
-  return () => json({ before: null, after: { ...GRACE_STATE, user }, exposure: USER_EXPOSURE })
+  return () =>
+    json({
+      before: null,
+      after: { ...GRACE_STATE, user },
+      exposure_before: USER_EXPOSURE,
+      exposure: USER_EXPOSURE,
+    })
 }
 
 async function openSetAllowance() {
@@ -157,13 +163,14 @@ describe('Wallet allowances', () => {
     expect(screen.getByText(FROZEN_LABEL).tagName).toBe('LABEL')
   })
 
-  it('freezing asks for a reason and shows exposure after', async () => {
+  it('freezing asks for a reason and shows the server exposure before and after', async () => {
     renderAt(PAGE, {
       'GET /api/v1/wallet/finance/exposure': () => json(USER_EXPOSURE),
       'PUT /api/v1/wallet/allowances/user-ada': () =>
         json({
           before: { ...FROZEN_STATE, frozen: false, frozen_reason: null, frozen_by: null },
           after: FROZEN_STATE,
+          exposure_before: { ...USER_EXPOSURE, signed_usd: '0.45' },
           exposure: { ...USER_EXPOSURE, signed_usd: '0.30' },
         }),
     })
@@ -181,6 +188,11 @@ describe('Wallet allowances', () => {
     })
     fireEvent.click(confirm)
     const result = await screen.findByRole('dialog', { name: 'Allowance frozen' })
+    const before = within(
+      within(result).getByRole('region', { name: 'Remaining Exposure before the action' }),
+    )
+    expect(before.getByText('$0.45')).toBeInTheDocument()
+    expect(before.queryByText('$0.40')).not.toBeInTheDocument()
     expect(within(result).getByText('Remaining Exposure after the action')).toBeInTheDocument()
     expect(within(result).getByText('$0.30')).toBeInTheDocument()
     expect(await bodyOf('PUT', '/api/v1/wallet/allowances/user-ada')).toEqual({
@@ -194,7 +206,12 @@ describe('Wallet allowances', () => {
   it('ticking frozen in the form asks for a reason too', async () => {
     renderAt(PAGE, {
       'PUT /api/v1/wallet/allowances/user-ada': () =>
-        json({ before: ALLOWANCE, after: FROZEN_STATE, exposure: USER_EXPOSURE }),
+        json({
+          before: ALLOWANCE,
+          after: FROZEN_STATE,
+          exposure_before: USER_EXPOSURE,
+          exposure: USER_EXPOSURE,
+        }),
     })
     await screen.findByText('Ada Lovelace')
     fireEvent.click(rowWith('Ada Lovelace').getByRole('button', { name: 'Edit' }))

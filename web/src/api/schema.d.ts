@@ -23507,7 +23507,8 @@ export interface paths {
          *
          *     `user_id` is a user id or an email; an unknown one answers `404 user_not_found`. Freezing a
          *     person who is not frozen needs `frozen_reason` (`422 reason_required`). Answers the allowance
-         *     before and after the change and the person's Remaining Exposure.
+         *     before and after the change and the person's Remaining Exposure before and after it, each with its
+         *     own `as_of`.
          */
         put: operations["set_allowance_api_v1_wallet_allowances__user_id__put"];
         post?: never;
@@ -23799,9 +23800,9 @@ export interface paths {
          * Revoke Finance Mandate
          * @description Revoke an active Spending Mandate as an Agent Wallet manager; `reason` is required.
          *
-         *     Answers the mandate before and after and its Remaining Exposure: purchases already reserved or
-         *     signed under it still settle or release. `404 mandate_not_found`, `409 mandate_not_active`,
-         *     `422 reason_required`.
+         *     Answers the mandate before and after and its Remaining Exposure before and after, each with its
+         *     own `as_of`: purchases already reserved or signed under it still settle or release.
+         *     `404 mandate_not_found`, `409 mandate_not_active`, `422 reason_required`.
          */
         put: operations["revoke_finance_mandate_api_v1_wallet_finance_mandates__mandate_id__revocation_put"];
         post?: never;
@@ -28422,6 +28423,7 @@ export interface components {
             after: components["schemas"]["AllowanceState"];
             before: components["schemas"]["AllowanceState"] | null;
             exposure: components["schemas"]["ExposureView"];
+            exposure_before: components["schemas"]["ExposureView"];
         };
         /** AllowanceState */
         AllowanceState: {
@@ -35300,6 +35302,7 @@ export interface components {
             after: components["schemas"]["MandateState"];
             before: components["schemas"]["MandateState"];
             exposure: components["schemas"]["ExposureView"];
+            exposure_before: components["schemas"]["ExposureView"];
         };
         /** MandateCreateBody */
         MandateCreateBody: {

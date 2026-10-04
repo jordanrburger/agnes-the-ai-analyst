@@ -3076,9 +3076,10 @@ the `wallet` switch is off; listing and revoking keep working. Never MCP-exposed
 `PUT /allowances/{user_id}` takes a user id or an email (`404 user_not_found`
 when neither matches) and `{daily_usd, monthly_usd, frozen, frozen_reason?}`;
 freezing a person who is not frozen yet needs `frozen_reason` (`422
-reason_required`). It returns `{before, after, exposure}`, where `before` and
-`after` carry the person as `{id, name, email, deleted}`, who froze them and
-why. `GET /allowances` (manager or Finance Reader) adds `used_today_usd`,
+reason_required`). It returns `{before, after, exposure_before, exposure}`, where
+`before` and `after` carry the person as `{id, name, email, deleted}`, who froze
+them and why, and the two exposures are the person's Remaining Exposure just
+before and after the change, each with its own `as_of`. `GET /allowances` (manager or Finance Reader) adds `used_today_usd`,
 `pending_today_usd`, `used_month_usd` and `pending_month_usd`, counted by
 reservation date in UTC. `DELETE /mandates/{mandate_id}` (optional `reason`
 query parameter) is for the mandate's own Funding User; a manager revoking
@@ -3093,7 +3094,8 @@ monthly mandate, its lifetime otherwise) and its `effective_limits` (allowance
 remainders, per-purchase cap, wallet availability). A cursor used under other
 filters is `422 invalid_cursor`. `PUT /finance/mandates/{mandate_id}/revocation`
 (manager, human credential) takes `{reason}` (`422 reason_required`), returns
-`{before, after, exposure}`, and answers `404 mandate_not_found` or `409
+`{before, after, exposure_before, exposure}` (the mandate's Remaining Exposure
+before and after, each with its own `as_of`), and answers `404 mandate_not_found` or `409
 mandate_not_active`. `GET /people` (manager, human credential; `q` of at least 2
 characters, `limit` 1..10) searches active people to assign an allowance to;
 `GET /finance/funding-users` (manager or Finance Reader, same parameters) finds
