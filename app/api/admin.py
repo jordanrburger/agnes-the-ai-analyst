@@ -1363,6 +1363,28 @@ def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None
         )
 
 
+def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("data_apps")
+    if patch is None:
+        return
+    if not isinstance(patch, dict):
+        raise HTTPException(status_code=422, detail="data_apps must be an object")
+    unknown = sorted(k for k in patch if k != "deploy_wait_seconds")
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"data_apps.{unknown[0]} cannot be changed here; only data_apps.deploy_wait_seconds is. "
+                "The rest of data_apps is set in instance.yaml."
+            ),
+        )
+    value = patch.get("deploy_wait_seconds")
+    if value is None:
+        return
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 120:
+        raise HTTPException(status_code=422, detail="data_apps.deploy_wait_seconds must be a number from 0 to 120")
+
+
 def _validate_wallet_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("wallet")
     if not isinstance(patch, dict) or "network" not in patch:
@@ -2117,6 +2139,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # Only `otlp.endpoint` (`_PARTIAL_SECTION_LEAVES`); `_validate_observability_section`
     # refuses the rest, `content_export` included.
     "observability",
+    "data_apps",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -2139,6 +2162,10 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "store is reached; its key pair is a separate vault secret) and "
         "artifacts.limits.form_response_max_bytes (form answer size cap); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
+    ),
+    "data_apps": (
+        "only data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
+        "switches stay locked and _validate_data_apps_section refuses everything else"
     ),
 }
 
@@ -2167,6 +2194,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "form_response_max_bytes"),
     ),
     "observability": (("otlp", "endpoint"),),
+    "data_apps": (("deploy_wait_seconds",),),
 }
 
 
@@ -2326,6 +2354,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "mcp": "live",  # matches all five switches under it
     "access_policies": "live",  # matches its switch
     "wallet": "live",
+    "data_apps": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
@@ -2845,6 +2874,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     ),
                 },
             },
+        },
+    },
+    "data_apps": {
+        "deploy_wait_seconds": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Seconds a hosted-app deploy waits for the new container's health check before "
+                "answering (0-120; 0 = do not wait). Serving in time answers running; still "
+                "starting answers 202 deploying; a container that exits answers 502. Read fresh "
+                "on every deploy, so a save applies without a restart."
+            ),
         },
     },
     "retention": {
@@ -3776,6 +3817,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rest of the CLI loads, as it always does on macOS and Linux. OFF "
                 "by default until verified on Windows: the fast path skips the "
                 "console UTF-8 setup the full CLI performs."
+            ),
+        },
+        "artifacts_list_preview": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifacts_list_preview", False),
+            "hint": (
+                "Offers every user the new artifacts list at /artifacts-preview: a "
+                "banner on /artifacts invites them and the preview collects visits and "
+                "a thumbs vote with an optional, admin-visible comment. OFF hides the "
+                "banner, the page and the feedback API. Requires artifacts and the "
+                "Postgres app-state backend."
             ),
         },
         "issue_reports_enabled": {
@@ -6257,6 +6309,7 @@ async def update_server_config(
     _validate_jira_section(scrubbed_sections)
     _validate_artifacts_section(scrubbed_sections)
     _validate_observability_section(scrubbed_sections)
+    _validate_data_apps_section(scrubbed_sections)
     _validate_wallet_section(scrubbed_sections)
     # A network call with a 30 s budget: off the event loop.
     from starlette.concurrency import run_in_threadpool

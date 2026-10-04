@@ -40,6 +40,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
 from starlette.routing import compile_path
 
+from app.api.ui_previews import preview_enabled
 from app.auth.access import require_admin, wallet_page_visible
 from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
@@ -87,6 +88,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "studio": get_studio_enabled,
     "issue_reports": _issue_reporting_available,
     "store_moderation": get_store_moderation_enabled,
+    "artifacts_list_preview": lambda: preview_enabled("artifacts-list"),
 }
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,

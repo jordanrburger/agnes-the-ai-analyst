@@ -67,6 +67,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.legacy_cli import upgrade_required_response
 from app.middleware.request_id import RequestIdMiddleware
 
 
@@ -696,6 +697,7 @@ from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_telemetry_admin_router
 from app.api.artifacts_store_credentials_admin import router as artifacts_store_credentials_admin_router
 from app.api.design_systems import router as design_systems_router, admin_router as design_systems_admin_router
+from app.api.content_systems import router as content_systems_router
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.llms_txt import router as llms_txt_router
 from app.api.cli_auth import router as cli_auth_router
@@ -812,6 +814,7 @@ from app.api.semantic_sources_refresh import router as semantic_sources_refresh_
 from app.api.semantic_layer_coverage import router as semantic_layer_coverage_router
 from app.api.semantic_feedback import router as semantic_feedback_router
 from app.api.issues import router as issues_router
+from app.api.ui_previews import router as ui_previews_router
 from app.api.support import router as support_router
 from app.api.activity import router as activity_router
 from app.api.observability import router as observability_router
@@ -2750,6 +2753,14 @@ def create_app() -> FastAPI:
             response.headers["Cache-Control"] = "no-store"
         return response
 
+    @app.middleware("http")
+    async def _refuse_cli_that_cannot_self_upgrade(request, call_next):
+        if request.url.path.startswith("/api/"):
+            refusal = upgrade_required_response(request)
+            if refusal is not None:
+                return refusal
+        return await call_next(request)
+
     # FastAPI debug toolbar — only when DEBUG=1 in env. Injects per-request
     # HTML overlay (headers, routes, timer, profiling, logs) on any HTML
     # response; harmless on JSON. Inner try/except is for the import only:
@@ -3545,6 +3556,7 @@ def create_app() -> FastAPI:
     # is open to any signed-in caller, only the queue and resolve are admin.
     app.include_router(semantic_feedback_router)
     app.include_router(issues_router)
+    app.include_router(ui_previews_router)
     # Artifacts (spec 2026-09-15, plan Task 6) -- PG-only, same
     # registration shape as issues_router just above: unconditional, the
     # PG-only repos answer the typed 501 on a DuckDB-backed instance.
@@ -3554,6 +3566,7 @@ def create_app() -> FastAPI:
     app.include_router(artifact_watches_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)
+    app.include_router(content_systems_router)
     app.include_router(artifacts_admin_router)
     app.include_router(artifacts_usage_telemetry_admin_router)
     app.include_router(artifacts_store_credentials_admin_router)

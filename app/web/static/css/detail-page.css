@@ -384,13 +384,13 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .detail-ask {
     background: var(--ds-assistant-soft);
     border: 1px solid color-mix(in srgb, var(--ds-assistant) 34%, transparent);
-    color: var(--ds-assistant-dark);
+    color: var(--ds-assistant-ink);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .detail-ask:hover {
     background: color-mix(in srgb, var(--ds-assistant) 18%, var(--ds-surface));
     border-color: color-mix(in srgb, var(--ds-assistant) 55%, transparent);
-    color: var(--ds-assistant-dark);
+    color: var(--ds-assistant-ink);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .detail-ask:only-child {

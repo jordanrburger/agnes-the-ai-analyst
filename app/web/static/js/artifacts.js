@@ -126,6 +126,7 @@
     const titleInput = $("pub-new-title-input");
     const visibilitySelect = $("pub-new-visibility");
     const designSystemSelect = $("pub-new-design-system");
+    const contentSystemSelect = $("pub-new-content-system");
 
     // The mode switch is `ds.tabs(kind='button')` — the design system's own
     // tab strip, so "which half of this form am I filling in" looks the same
@@ -158,6 +159,11 @@
     }
 
     if (openBtn) openBtn.addEventListener("click", function () { reset(); openModal(modal); fileInput.focus(); });
+    if (new URLSearchParams(window.location.search).get("new") === "1") {
+      reset();
+      openModal(modal);
+      fileInput.focus();
+    }
     if (cancelBtn) cancelBtn.addEventListener("click", function () { closeModal(modal); });
     modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(modal); });
     if (uploadModeBtn) uploadModeBtn.addEventListener("click", function () { setMode("upload"); });
@@ -187,6 +193,7 @@
         visibility: visibilitySelect.value,
         design_system: designSystemSelect.value || null,
       };
+      if (contentSystemSelect && contentSystemSelect.value) payload.content_system = contentSystemSelect.value;
       try {
         const uploading = uploadModeBtn.getAttribute("aria-selected") === "true";
         if (uploading) {
@@ -284,9 +291,15 @@
         }
         const body = await res.json();
         const added = (body.imported || []).length;
-        toast("success", added
-          ? "Imported " + added + " design system" + (added === 1 ? "" : "s")
-          : "Every starter design system was already here");
+        const upgraded = (body.upgraded || []).length;
+        const conflicts = (body.conflicts || []).length;
+        const parts = [];
+        if (added) parts.push("imported " + added);
+        if (upgraded) parts.push("updated " + upgraded);
+        if (conflicts) parts.push(conflicts + " left alone because they were changed");
+        toast("success", parts.length
+          ? "Starter design systems: " + parts.join(", ")
+          : "Every starter design system was already current");
         window.location.reload();
       } catch (e) {
         await window.alertModal("Could not import the starter design systems: " + (e && e.message ? e.message : e));

@@ -131,7 +131,8 @@ def create(
 def import_examples(as_json: bool = typer.Option(False, "--json")):
     """Admin: install the starter design systems Agnes ships with.
 
-    Idempotent by slug: a starter that already exists is skipped, never overwritten.
+    Idempotent by slug: an unchanged earlier starter gets the current one as a new version;
+    one that was edited since is reported as a conflict and never overwritten.
     """
     resp = api_post("/api/admin/design-systems/import-examples", json={})
     if resp.status_code != 200:
@@ -141,7 +142,9 @@ def import_examples(as_json: bool = typer.Option(False, "--json")):
         typer.echo(json.dumps(row, indent=2, default=str))
         return
     typer.echo(f"imported: {', '.join(row.get('imported') or []) or '(none)'}")
-    typer.echo(f"skipped (already present): {', '.join(row.get('skipped') or []) or '(none)'}")
+    typer.echo(f"skipped (already current): {', '.join(row.get('skipped') or []) or '(none)'}")
+    typer.echo(f"upgraded (new version added): {', '.join(row.get('upgraded') or []) or '(none)'}")
+    typer.echo(f"conflicts (changed since shipped, untouched): {', '.join(row.get('conflicts') or []) or '(none)'}")
 
 
 @design_system_app.command("register")

@@ -3992,6 +3992,27 @@ submit` vs `admin semantic feedback`); `agnes admin issue list|show|reply
 (admin, HTTP transport only). UI: rail-foot button + user-menu item, every
 page.
 
+### `/api/ui-previews` — opt-in UI previews (visits and thumbs feedback)
+
+- /api/ui-previews/{key}
+- /api/ui-previews/{key}/feedback
+- /api/ui-previews/{key}/visit
+- /api/admin/ui-previews/{key}/feedback
+
+Postgres-only (typed `501 requires_postgres_backend` on DuckDB), person-only
+(`403 person_required` for an agent or co-session credential), gated by the
+`features.artifacts_list_preview` switch (`404 preview_disabled`; an unknown
+key is `404 unknown_preview` and wins). The only key today is `artifacts-list`.
+
+`GET /api/ui-previews/{key}` is read-only and returns
+`{key, enabled, my_feedback}`. `POST /api/ui-previews/{key}/visit` records the
+caller's visit (one more `visit_days` only when the UTC date changed) and
+returns the same shape. `PUT /api/ui-previews/{key}/feedback`
+`{vote: -1|1, comment?: ≤ 2000 chars}` stores the caller's single vote for the
+key (a second PUT replaces it). `GET /api/admin/ui-previews/{key}/feedback?limit=`
+(admin) returns `{visitors, returning, up, down, comments[]}`. CLI:
+`agnes admin ui-preview feedback <key> [--json]`.
+
 ### `/api/support/changes` — external support-tracker receiver
 
 - /api/support/changes
@@ -4101,7 +4122,8 @@ from MCP (`artifact_*`, `design_system_*`, `admin_artifacts_*`) — see the
 CLI cheat sheet and MCP tool table in `docs/artifacts.md`. The
 browser-only routes are `embed-codes` (the compare modal's visual side-by-side and the chat's docked artifact frame) and `people` (the "Add person" sharing picker's type-ahead).
 
-- /api/artifacts — `GET` lists one page for the caller: `view=mine|shared|all|instance` (default `all`; `instance` is admin-only, `403 admin_required` otherwise), `q` (title, owner name/email, the caller's own tags, the head version's summary and keywords, the text of the head document and the artifact's recorded decisions (title, statement, rationale); ranked, with a `search_snippet` per row), `tag` (one of the caller's tags), `keyword` (one keyword of the head version, exact; `400 invalid_content` when over 40 characters), `owner` (exact `owner_user_id` — unlike `q`, never a name/email substring; an unknown id or one with nothing visible to the caller returns the same empty page, never `404`), `status`, `has_live_data`, `include_trashed`, `sort=updated|created|opens|title|relevance` (default `relevance` with `q`), `limit`/`offset`. Returns `{data, total, limit, offset, view}`; each row adds `owner_name`, `owner_email`, `via_group_ids` (the caller's groups it is reachable through, `everyone` for everyone-scoped/instance-wide), `open_comments`, `open_proposals`, `opens_total`/`opens_unique` (`null` unless readership is on and the caller is owner, manager or admin), `my_tags` and `head_summary`/`head_keywords`/`head_summary_source` (the head version's summary). `POST` creates; it and the version submit below accept optional `summary` (≤2000 characters) and `keywords` (≤20, each ≤40; trimmed, lower-cased, de-duplicated) for the new version — `400 invalid_content` over a bound. `GET /api/artifacts/{artifact_id}` adds the same three `head_*` fields.
+- /api/artifacts — `GET` lists one page for the caller: `view=mine|shared|all|instance` (default `all`; `instance` is admin-only, `403 admin_required` otherwise), `q` (title, owner name/email, the caller's own tags, the head version's summary and keywords, the text of the head document and the artifact's recorded decisions (title, statement, rationale); ranked, with a `search_snippet` per row), `tag` (one of the caller's tags), `keyword` (one keyword of the head version, exact; `400 invalid_content` when over 40 characters), `owner` (exact `owner_user_id` — unlike `q`, never a name/email substring; an unknown id or one with nothing visible to the caller returns the same empty page, never `404`), `status`, `has_live_data`, `include_trashed`, `sort=updated|created|opens|title|relevance` (default `relevance` with `q`), `limit`/`offset`. Returns `{data, total, limit, offset, view}`; each row adds `owner_name`, `owner_email`, `via_group_ids` (the caller's groups it is reachable through, `everyone` for everyone-scoped/instance-wide), `open_comments`, `open_proposals`, `opens_total`/`opens_unique` (`null` unless readership is on and the caller is owner, manager or admin), `my_tags` and `head_summary`/`head_keywords`/`head_summary_source` (the head version's summary). `POST` creates; it and the version submit below accept optional `summary` (≤2000 characters) and `keywords` (≤20, each ≤40; trimmed, lower-cased, de-duplicated) for the new version — `400 invalid_content` over a bound. `GET /api/artifacts/{artifact_id}` adds the same three `head_*` fields. Also `id` (one exact artifact id, still subject to the caller's visibility), `agent` (exact creating-agent id), `made_by_agents` (the caller's own artifacts made by an agent) and `watching` (artifacts the caller watches); `keyword` matches the normalized topic. Each row adds `head_topics` (up to two), `access_label` (`only_owner`, `selected`, `everyone`, `public`) and `created_by_agent_name`. An agent or shared-session credential gets `400 person_only_filter` for `tag`, `watching` and `made_by_agents`.
+- /api/artifacts/facets — `GET` the counts behind the list sidebar, under the same filters as `GET /api/artifacts` (`view=instance` stays admin-only, `403 admin_required`): `{status: {draft, final, trashed}, topics: [{topic, count}] (top 20, per distinct artifact), owners: [{user_id, name, count}], agents: [{agent_id, name, count}], made_by_my_agents, my_labels: [{tag, count}] | null, total}`. The `status` counts ignore `status` and `include_trashed`; every other count honours all filters, so a count equals the total paging returns with that value added as a filter. `my_labels` is the caller's private labels over the visible, filtered rows and is `null` for an agent or shared-session credential. CLI `agnes artifact facets [--json]`, MCP `artifact_facets`.
 - /api/artifacts/tags — `GET` the caller's own private tags with artifact counts.
 - /api/artifacts/people — `GET` type-ahead search for the "Add person" sharing picker: `q` (2-64 characters, trimmed, else `422 invalid_query`), `limit` (default and cap 10). Any signed-in human; 30 requests/minute/user (`429 rate_limited`). Returns `{data: [{user_id, email, name}]}`, restricted to active, non-service users and excluding the caller. Browser-only alongside `embed-codes` above — CLI/MCP grant flows take an email directly.
 - /api/artifacts/by-share/{share_id} — `GET` the artifact behind a reader link (`https://<reader host>/p/{share_id}`): `{id, share_id, title, status, head_version, url}`, read-gated like `GET /api/artifacts/{id}` (`404 artifact_not_found` for an unknown share id and for one the caller cannot read alike). What the CLI and MCP tools call to accept a link wherever they take an artifact id.
@@ -4201,7 +4223,14 @@ head's), `null` removes it (the document is unchanged), a
 longer exists — or a legacy slug reference the 0188 backfill could not prove
 — refuses the publish with `409 design_system_unavailable`; nothing is
 substituted. The artifact's `design_system_ref` always mirrors the version
-readers are served (HEAD), including while HEAD is pinned. `require_head: true`
+readers are served (HEAD), including while HEAD is pinned. `content_system`
+follows the same contract (`agnes/<slug>@<n>` or `<store item id>@<version>`,
+stored with its digest; MCP `clear_content_system=true`, CLI
+`--no-content-system`); an inherited one whose digest changed or that is gone
+refuses with `409 content_system_unavailable`, and an unknown or unauthorised
+ref is `422 content_system_invalid` — see
+[`artifacts.md` → Content systems](artifacts.md#content-systems).
+`require_head: true`
 (opt-in, also `agnes artifact update --require-head` and MCP
 `artifact_update(require_head=True)`) refuses the publish with `409
 base_not_head` when `base_version` is no longer the latest version, for
@@ -4239,7 +4268,8 @@ translation every surface (REST, reader host, CLI, MCP) shares:
 `quota_exceeded` 429, `too_large` 413, `anchor_not_found` 422,
 `invalid_state` 409, `external_access_denied` 403, `password_required` 401,
 `password_wrong` 403, `design_system_invalid` 422,
-`design_system_unavailable` 409, `invalid_content` 400,
+`design_system_unavailable` 409, `content_system_invalid` 422,
+`content_system_unavailable` 409, `invalid_content` 400,
 `build_failed` 422, `base_not_head` 409 (`POST …/versions` with
 `require_head: true` and a `base_version` that is no longer the latest;
 the body's `head_version` names the current head), `storage_failed` 503,
@@ -4390,13 +4420,47 @@ versions, tokens and font hosts per spec §17; exceeding `max_per_owner` or
 that seeds an instance with the starter systems shipped under
 `docs/examples/design-systems/*.json` — each becomes a design system owned
 by the importing admin with its bundle as version 1. Idempotent by slug:
-the response is `{imported: [slug...], skipped: [slug...]}` and a slug that
-already exists is never touched, so re-running it after a new starter file
-lands imports only that one. It is the Import-starter-systems button on
+the response is `{imported, skipped, upgraded, conflicts}`. A slug already on
+the current starter is `skipped`; one whose head is an earlier, unchanged
+shipped starter (digest listed in
+`src/artifacts/design_system_shipped_digests.json`) gets the current starter
+as a new version (`upgraded`); any other existing slug is a `conflict` and is
+never touched, so re-running it after a new starter file lands imports only
+that one. It is the Import-starter-systems button on
 `/artifacts/design-systems` and has no CLI or MCP sibling (`agnes
 design-system version` already covers pushing any single bundle).
 
 **Postgres-only** (A3 ratchet), same posture as `/api/artifacts` above.
+
+### `/api/content-systems` — Content systems
+
+Read and check content systems — versioned guides to a document's structure
+and wording ([`artifacts.md` → Content systems](artifacts.md#content-systems)).
+Any signed-in user; Store content systems are listed and resolved only when
+the caller may use that exact version (a restricted agent resolves as its
+owner). Requires Artifacts to be enabled and the Postgres app-state backend
+(typed `501` on DuckDB).
+
+- /api/content-systems
+- /api/content-systems/{ref}
+- /api/content-systems/check
+
+`GET /api/content-systems?limit=&offset=` returns `{content_systems: [{ref,
+kind, title, purpose, when_to_use, publisher, provenance, digest,
+sections}]}`. `GET /api/content-systems/{ref}` adds `payload`, `brief` (fenced
+as untrusted content unless `raw=true`) and `notice`; `404
+content_system_not_found`, `422 content_system_invalid`. `POST
+/api/content-systems/check` takes `{content_system, markdown, variant?,
+has_earlier_version?}` and returns `{content_system, digest,
+checker_version, draft_sha256, source: "markdown", note, status: checked |
+partial, findings, truncated, checklist}`; a draft over 200,000 characters is
+`413 content_system_too_large`. Nothing about the draft is stored.
+
+**CLI** `agnes content-system list | show REF [--raw] | check REF --markdown
+FILE [--variant V] [--earlier-version/--no-earlier-version] | publish
+--payload FILE [--private] | update ID --payload FILE`. **MCP** (read-only)
+`content_system_list`, `content_system_get`, `content_system_check`;
+publishing has no MCP tool.
 
 **CLI** (`cli/commands/design_system.py`, plan Task 9): `agnes design-system
 list [--mine] | show REF | register FILE.json | version REF FILE.json |
@@ -5512,6 +5576,20 @@ the previous one), decrypts the app's stored secrets, builds the runtime
 `config.json` + container spec, and hands both to the `apps-runner` sidecar.
 A failed runner call sets the app's state to `error` (with the runner's own
 message in `state_detail`, which the detail response carries) and returns 502.
+`runner.up()` only starts the container, so the deploy then waits for the
+container's own healthcheck for up to `data_apps.deploy_wait_seconds`
+(default 30, clamped to 0–120, 0 = do not wait) and reports the outcome:
+`200 {"state": "running", "ready": true}` when it serves; `202 {"state":
+"deploying", "state_label": "deploying", "ready": false}` when it is still starting (the row is left in
+`deploying`; `GET /{slug}/readiness` flips it to `running`, and `reap-idle`
+marks it `error` if it never does); `502 {"detail": {"error":
+"app_failed_to_start"}}` with the app in `error` when the container exited
+during the wait. A status probe that cannot be answered counts as still
+starting, never as failed. The data-app detail, list and deploy responses also carry `state_label`,
+the wording a person should read: `created` -> `not deployed`, every
+other state unchanged (`running` appears only once the container is healthy) (the stored `state` is untouched).
+CLI: `agnes app deploy <slug> [--wait]` — `--wait`
+polls `/readiness` after a 202 and exits non-zero if the app never serves.
 The two causes are reported apart, because they send an operator to different
 places: `runner_unavailable` means the sidecar never answered — it is down,
 unreachable, or slower than the client timeout — while `runner_error: <code>`
@@ -6379,11 +6457,13 @@ a stored vault secret is never borrowed.
 - /api/store/entities
 - /api/store/entities/builder/turn
 - /api/store/entities/builder/preview-agent
+- /api/store/entities/content-system
 - /api/store/entities/dryrun
 - /api/store/entities/from-components
 - /api/store/entities/from-markdown
 - /api/store/entities/preview
 - /api/store/entities/{entity_id}
+- /api/store/entities/{entity_id}/content-system
 - /api/store/entities/{entity_id}/docs/{filename}
 - /api/store/entities/{entity_id}/files
 - /api/store/entities/{entity_id}/from-markdown
@@ -6398,6 +6478,21 @@ a stored vault secret is never borrowed.
 - /api/store/entities/{entity_id}/versions/{version_no}/restore
 - /api/store/import-bundle
 - /api/store/owners
+
+#### Content systems in the Store
+
+`POST /api/store/entities/content-system` (`{payload, category?, access?,
+publisher_kind?}`) and `PUT /api/store/entities/{id}/content-system`
+(`{payload, category?}`) publish a content system as a skill from its
+`content-system.json` payload alone; the server renders `SKILL.md` and runs
+the ordinary Store pipeline. `422 content_system_invalid` carries schema
+`findings` (or `issues` from the integrity check), `413
+content_system_too_large` an oversized render, `409
+content_system_rename_refused` a changed `skill.name`. Every Store write that
+carries a content system — these two, the zip upload and update, the
+from-markdown paths and restore — is refused from an agent session (`403
+not_available_to_agent_session`); a personal access token may publish. See
+[`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) for the integrity check.
 
 #### Publisher & verification (the card's trust line)
 
@@ -6638,7 +6733,7 @@ Event vocabulary on this stream:
 | `TEXT_MESSAGE_CONTENT` | `delta` | no |
 | `TEXT_MESSAGE_END` | `content` | no |
 | `TOOL_CALL_START` | `name`, `args`, `tool_use_id?` | no |
-| `TOOL_CALL_END` | `result`, `tool_use_id?` | no |
+| `TOOL_CALL_END` | `result`, `name?` (the tool name, as in `TOOL_CALL_START`), `tool_use_id?` | no |
 | `APPROVAL_REQUEST` | `request_id`, `tool`, `command`, `reason`, `timeout_seconds`, `plan?`, `tool_use_id?` | no |
 | `APPROVAL_RESOLVED` | `request_id`, `decision` (`allow`\|`allow_session`\|`deny`\|`timeout`\|`cancelled`\|`unattended`), `reason?`, `remembered?`, `tool_use_id?` | no |
 | `QUESTION_REQUEST` | `request_id`, `questions[]`, `timeout_seconds` | no |

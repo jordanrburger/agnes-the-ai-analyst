@@ -3243,6 +3243,18 @@
             ],
             "title": "Comments Visible"
           },
+          "content_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest.",
+            "title": "Content System"
+          },
           "design_system": {
             "anyOf": [
               {
@@ -3808,6 +3820,17 @@
               }
             ],
             "title": "Comments Visible"
+          },
+          "content_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Ref"
           },
           "created_at": {
             "anyOf": [
@@ -4427,6 +4450,184 @@
         "title": "ArtifactEmbedCodesResponse",
         "type": "object"
       },
+      "ArtifactFacetAgent": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "agent_id",
+          "count"
+        ],
+        "title": "ArtifactFacetAgent",
+        "type": "object"
+      },
+      "ArtifactFacetLabel": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "tag": {
+            "title": "Tag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag",
+          "count"
+        ],
+        "title": "ArtifactFacetLabel",
+        "type": "object"
+      },
+      "ArtifactFacetOwner": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "count"
+        ],
+        "title": "ArtifactFacetOwner",
+        "type": "object"
+      },
+      "ArtifactFacetStatus": {
+        "properties": {
+          "draft": {
+            "title": "Draft",
+            "type": "integer"
+          },
+          "final": {
+            "title": "Final",
+            "type": "integer"
+          },
+          "trashed": {
+            "title": "Trashed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "draft",
+          "final",
+          "trashed"
+        ],
+        "title": "ArtifactFacetStatus",
+        "type": "object"
+      },
+      "ArtifactFacetTopic": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic",
+          "count"
+        ],
+        "title": "ArtifactFacetTopic",
+        "type": "object"
+      },
+      "ArtifactFacetsResponse": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactFacetAgent"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "made_by_my_agents": {
+            "title": "Made By My Agents",
+            "type": "integer"
+          },
+          "my_labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactFacetLabel"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's private labels over the filtered rows; null for an agent credential.",
+            "title": "My Labels"
+          },
+          "owners": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactFacetOwner"
+            },
+            "title": "Owners",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ArtifactFacetStatus"
+          },
+          "topics": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactFacetTopic"
+            },
+            "title": "Topics",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "topics",
+          "owners",
+          "agents",
+          "made_by_my_agents",
+          "total"
+        ],
+        "title": "ArtifactFacetsResponse",
+        "type": "object"
+      },
       "ArtifactLinkItem": {
         "properties": {
           "created_at": {
@@ -4518,6 +4719,24 @@
       "ArtifactListItem": {
         "description": "One row of ``GET /api/artifacts`` \u2014 the artifact plus the caller's\nper-row projections (``null``/empty where the caller may not see them).",
         "properties": {
+          "access_label": {
+            "anyOf": [
+              {
+                "enum": [
+                  "only_owner",
+                  "selected",
+                  "everyone",
+                  "public"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who can reach the artifact, derived server-side: public link, everyone on the instance, only the owner (no group, role or person grant), or selected people.",
+            "title": "Access Label"
+          },
           "chat_agent_id": {
             "anyOf": [
               {
@@ -4598,6 +4817,17 @@
             ],
             "title": "Comments Visible"
           },
+          "content_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Ref"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -4623,6 +4853,18 @@
               }
             ],
             "title": "Created By Agent Id"
+          },
+          "created_by_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name of the agent that created it, if any.",
+            "title": "Created By Agent Name"
           },
           "created_by_context": {
             "anyOf": [
@@ -4829,6 +5071,21 @@
               }
             ],
             "title": "Head Summary Source"
+          },
+          "head_topics": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Up to two normalized topics of the head version's keywords.",
+            "title": "Head Topics"
           },
           "head_version": {
             "anyOf": [
@@ -5447,6 +5704,17 @@
               }
             ],
             "title": "Comments Visible"
+          },
+          "content_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Ref"
           },
           "created_at": {
             "anyOf": [
@@ -6934,6 +7202,28 @@
             ],
             "title": "Code Review State"
           },
+          "content_system_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Digest"
+          },
+          "content_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Ref"
+          },
           "design_system_ref": {
             "anyOf": [
               {
@@ -7300,6 +7590,28 @@
               }
             ],
             "title": "Code Review State"
+          },
+          "content_system_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Digest"
+          },
+          "content_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Ref"
           },
           "design_system_ref": {
             "anyOf": [
@@ -10156,6 +10468,205 @@
         "title": "ChatUploadResponse",
         "type": "object"
       },
+      "CheckFinding": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "max_words": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Words"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "phrase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phrase"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "words": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Words"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "message"
+        ],
+        "title": "CheckFinding",
+        "type": "object"
+      },
+      "CheckRequest": {
+        "properties": {
+          "content_system": {
+            "description": "'agnes/<slug>@<n>' or '<store item id>@<version>'.",
+            "title": "Content System",
+            "type": "string"
+          },
+          "has_earlier_version": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether an earlier version of the document exists, when known.",
+            "title": "Has Earlier Version"
+          },
+          "markdown": {
+            "description": "The Markdown source of the draft.",
+            "title": "Markdown",
+            "type": "string"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The variant the author chose, when any.",
+            "title": "Variant"
+          }
+        },
+        "required": [
+          "content_system",
+          "markdown"
+        ],
+        "title": "CheckRequest",
+        "type": "object"
+      },
+      "CheckResult": {
+        "properties": {
+          "checker_version": {
+            "title": "Checker Version",
+            "type": "integer"
+          },
+          "checklist": {
+            "title": "Checklist",
+            "type": "string"
+          },
+          "content_system": {
+            "title": "Content System",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "draft_sha256": {
+            "title": "Draft Sha256",
+            "type": "string"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/CheckFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "content_system",
+          "digest",
+          "checker_version",
+          "draft_sha256",
+          "source",
+          "note",
+          "status",
+          "findings",
+          "truncated",
+          "checklist",
+          "notice"
+        ],
+        "title": "CheckResult",
+        "type": "object"
+      },
       "ClaudeMdResponse": {
         "properties": {
           "content": {
@@ -11070,6 +11581,311 @@
           "warnings"
         ],
         "title": "ContentExportSummary",
+        "type": "object"
+      },
+      "ContentSystemCreateBody": {
+        "description": "Publish a content system: the payload only, never a SKILL.md.",
+        "properties": {
+          "access": {
+            "default": "everyone",
+            "enum": [
+              "private",
+              "everyone"
+            ],
+            "title": "Access",
+            "type": "string"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "publisher_kind": {
+            "default": "user",
+            "enum": [
+              "user",
+              "organization"
+            ],
+            "title": "Publisher Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payload"
+        ],
+        "title": "ContentSystemCreateBody",
+        "type": "object"
+      },
+      "ContentSystemDetail": {
+        "properties": {
+          "brief": {
+            "title": "Brief",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          },
+          "publisher": {
+            "title": "Publisher",
+            "type": "string"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/ContentSystemSection"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "when_to_use": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "When To Use"
+          }
+        },
+        "required": [
+          "ref",
+          "kind",
+          "title",
+          "purpose",
+          "publisher",
+          "provenance",
+          "digest",
+          "sections",
+          "payload",
+          "brief",
+          "notice"
+        ],
+        "title": "ContentSystemDetail",
+        "type": "object"
+      },
+      "ContentSystemEntry": {
+        "properties": {
+          "origin": {
+            "enum": [
+              "built_in",
+              "added"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "outline": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Outline",
+            "type": "array"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "when_to_use": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "When To Use"
+          }
+        },
+        "required": [
+          "ref",
+          "title",
+          "purpose",
+          "provenance",
+          "origin"
+        ],
+        "title": "ContentSystemEntry",
+        "type": "object"
+      },
+      "ContentSystemList": {
+        "properties": {
+          "content_systems": {
+            "items": {
+              "$ref": "#/components/schemas/ContentSystemSummary"
+            },
+            "title": "Content Systems",
+            "type": "array"
+          }
+        },
+        "required": [
+          "content_systems"
+        ],
+        "title": "ContentSystemList",
+        "type": "object"
+      },
+      "ContentSystemSection": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "presence": {
+            "title": "Presence",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "presence"
+        ],
+        "title": "ContentSystemSection",
+        "type": "object"
+      },
+      "ContentSystemSummary": {
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          },
+          "publisher": {
+            "title": "Publisher",
+            "type": "string"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/ContentSystemSection"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "when_to_use": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "When To Use"
+          }
+        },
+        "required": [
+          "ref",
+          "kind",
+          "title",
+          "purpose",
+          "publisher",
+          "provenance",
+          "digest",
+          "sections"
+        ],
+        "title": "ContentSystemSummary",
+        "type": "object"
+      },
+      "ContentSystemUpdateBody": {
+        "description": "Publish a new version of a content system from its payload.",
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          }
+        },
+        "required": [
+          "payload"
+        ],
+        "title": "ContentSystemUpdateBody",
         "type": "object"
       },
       "CoverageTagCreate": {
@@ -13068,9 +13884,20 @@
             "title": "Deployed Sha",
             "type": "string"
           },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
           "state": {
-            "const": "running",
+            "enum": [
+              "running",
+              "deploying"
+            ],
             "title": "State",
+            "type": "string"
+          },
+          "state_label": {
+            "title": "State Label",
             "type": "string"
           },
           "tables": {
@@ -13081,6 +13908,8 @@
         },
         "required": [
           "state",
+          "state_label",
+          "ready",
           "deployed_sha",
           "tables"
         ],
@@ -13391,6 +14220,10 @@
             ],
             "title": "State Detail"
           },
+          "state_label": {
+            "title": "State Label",
+            "type": "string"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -13430,6 +14263,7 @@
           "url",
           "effective_description",
           "reachable",
+          "state_label",
           "owner_email",
           "visibility"
         ],
@@ -13780,6 +14614,10 @@
             ],
             "title": "State Detail"
           },
+          "state_label": {
+            "title": "State Label",
+            "type": "string"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -13810,6 +14648,7 @@
           "url",
           "effective_description",
           "reachable",
+          "state_label",
           "owner_email"
         ],
         "title": "DataAppOut",
@@ -14113,6 +14952,10 @@
             ],
             "title": "State Detail"
           },
+          "state_label": {
+            "title": "State Label",
+            "type": "string"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -14142,7 +14985,8 @@
           "kind",
           "url",
           "effective_description",
-          "reachable"
+          "reachable",
+          "state_label"
         ],
         "title": "DataAppPatchOut",
         "type": "object"
@@ -17479,6 +18323,57 @@
         "title": "FeedbackBody",
         "type": "object"
       },
+      "FeedbackComment": {
+        "properties": {
+          "comment": {
+            "title": "Comment",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "vote": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vote"
+          },
+          "voted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voted At"
+          }
+        },
+        "required": [
+          "user_id",
+          "comment"
+        ],
+        "title": "FeedbackComment",
+        "type": "object"
+      },
       "FeedbackCreate": {
         "description": "One report. Only the question is required.\n\nThe caps are the point of declaring these at all: the columns are ``TEXT``,\nthe submitter is any signed-in caller, and an uncapped field is an\ninvitation to store a megabyte of paste per row. They are generous enough\nthat no genuine report hits them.",
         "properties": {
@@ -17540,6 +18435,35 @@
           "question"
         ],
         "title": "FeedbackCreate",
+        "type": "object"
+      },
+      "FeedbackRequest": {
+        "properties": {
+          "comment": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "vote": {
+            "enum": [
+              -1,
+              1
+            ],
+            "title": "Vote",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "vote"
+        ],
+        "title": "FeedbackRequest",
         "type": "object"
       },
       "FeedbackResolve": {
@@ -18971,6 +19895,14 @@
       },
       "ImportExamplesResponse": {
         "properties": {
+          "conflicts": {
+            "description": "Slugs that exist but were changed since they shipped (or are someone else's); left untouched.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Conflicts",
+            "type": "array"
+          },
           "imported": {
             "description": "Slugs created by this call.",
             "items": {
@@ -18985,6 +19917,14 @@
               "type": "string"
             },
             "title": "Skipped",
+            "type": "array"
+          },
+          "upgraded": {
+            "description": "Slugs whose head was an unchanged shipped bundle and got the current one as a new version.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Upgraded",
             "type": "array"
           }
         },
@@ -23577,6 +24517,34 @@
         "title": "MuteCreate",
         "type": "object"
       },
+      "MyFeedback": {
+        "properties": {
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "vote": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vote"
+          }
+        },
+        "title": "MyFeedback",
+        "type": "object"
+      },
       "MySecretBody": {
         "properties": {
           "value": {
@@ -25037,6 +26005,14 @@
             "title": "Commands",
             "type": "array"
           },
+          "content_systems": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ContentSystemEntry"
+            },
+            "title": "Content Systems",
+            "type": "array"
+          },
           "cover_photo_url": {
             "anyOf": [
               {
@@ -26038,6 +27014,17 @@
       },
       "PublishFileBody": {
         "properties": {
+          "content_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System"
+          },
           "design_system": {
             "anyOf": [
               {
@@ -26077,6 +27064,17 @@
       },
       "PublishSessionFileBody": {
         "properties": {
+          "content_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System"
+          },
           "design_system": {
             "anyOf": [
               {
@@ -34480,6 +35478,148 @@
         "title": "TriggerWithSecretOut",
         "type": "object"
       },
+      "UiPreviewFeedbackRow": {
+        "properties": {
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "first_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen At"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "preview_key": {
+            "title": "Preview Key",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "visit_days": {
+            "title": "Visit Days",
+            "type": "integer"
+          },
+          "vote": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vote"
+          },
+          "voted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voted At"
+          }
+        },
+        "required": [
+          "preview_key",
+          "user_id",
+          "visit_days"
+        ],
+        "title": "UiPreviewFeedbackRow",
+        "type": "object"
+      },
+      "UiPreviewState": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "my_feedback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MyFeedback"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "enabled"
+        ],
+        "title": "UiPreviewState",
+        "type": "object"
+      },
+      "UiPreviewSummary": {
+        "properties": {
+          "comments": {
+            "items": {
+              "$ref": "#/components/schemas/FeedbackComment"
+            },
+            "title": "Comments",
+            "type": "array"
+          },
+          "down": {
+            "title": "Down",
+            "type": "integer"
+          },
+          "returning": {
+            "title": "Returning",
+            "type": "integer"
+          },
+          "up": {
+            "title": "Up",
+            "type": "integer"
+          },
+          "visitors": {
+            "title": "Visitors",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "visitors",
+          "returning",
+          "up",
+          "down",
+          "comments"
+        ],
+        "title": "UiPreviewSummary",
+        "type": "object"
+      },
       "UpdateAgentRequest": {
         "properties": {
           "connections": {
@@ -36430,6 +37570,18 @@
             "title": "Base Version",
             "type": "integer"
           },
+          "content_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's content system (re-verified against its pinned digest); null removes it; a value replaces it.",
+            "title": "Content System"
+          },
           "design_system": {
             "anyOf": [
               {
@@ -38372,7 +39524,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "1.4.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -47315,7 +48467,7 @@
     },
     "/api/admin/design-systems/import-examples": {
       "post": {
-        "description": "Create the starter design systems an instance ships with (spec \u00a712).\n\nIdempotent by slug: a slug that already exists is reported under\n``skipped`` and is never touched \u2014 re-running this after adding an\neleventh example imports only the new one, and it can never overwrite a\ndesign system somebody has since edited or pushed versions onto.\n\nEach created row also gets its bundle as version 1, which is what makes\nit usable from the \"New artifact\" dialog immediately (a design system\nwith no version has nothing to render against).",
+        "description": "Create the starter design systems an instance ships with (spec \u00a712).\n\nIdempotent by slug. A slug whose head already carries the current\nbundle is ``skipped``. A slug whose head is a bundle Agnes shipped\nearlier, unchanged (its digest is in ``design_system_shipped_digests.json``),\ngets the current bundle as a new version and is reported as\n``upgraded``. Any other existing slug \u2014 edited since, or someone's own\ndesign system under that name \u2014 is a ``conflict`` and is never touched.\n\nEach created row also gets its bundle as version 1, which is what makes\nit usable from the \"New artifact\" dialog immediately (a design system\nwith no version has nothing to render against).",
         "operationId": "import_example_design_systems_api_admin_design_systems_import_examples_post",
         "parameters": [
           {
@@ -69462,6 +70614,83 @@
         ]
       }
     },
+    "/api/admin/ui-previews/{key}/feedback": {
+      "get": {
+        "description": "Visitors, returning visitors, votes and comments for one preview.",
+        "operationId": "get_ui_preview_feedback_summary_api_admin_ui_previews__key__feedback_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiPreviewSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Ui Preview Feedback Summary",
+        "tags": [
+          "ui-previews"
+        ]
+      }
+    },
     "/api/admin/upgrade-freeze": {
       "delete": {
         "description": "Lift the freeze immediately (idempotent). 204 per the API design\nrules \u2014 the post-delete state is a GET away and always \"no freeze\".",
@@ -71299,7 +72528,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``.",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``.",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -71405,6 +72634,60 @@
                 }
               ],
               "title": "Owner"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent"
+            }
+          },
+          {
+            "in": "query",
+            "name": "id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "made_by_agents",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Made By Agents",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "watching",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Watching",
+              "type": "boolean"
             }
           },
           {
@@ -71653,6 +72936,230 @@
           }
         },
         "summary": "Resolve Share Id",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/facets": {
+      "get": {
+        "description": "Counts for the list's sidebar, over exactly the rows ``GET /api/artifacts`` would page.\n\nTakes the same filters as the list. Every count (topics, owners, agents,\n``made_by_my_agents``, ``my_labels``, ``total``) honours all of them; the\n``status`` counts ignore ``status`` and ``include_trashed`` so every state\nshows at once. Topics are the head version's keywords, normalized, top 20,\ncounted per distinct artifact. ``my_labels`` is the caller's private labels\nand is ``null`` for an agent or shared-session credential.",
+        "operationId": "list_facets_api_artifacts_facets_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "mine",
+                "shared",
+                "all",
+                "instance"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "draft",
+                    "final",
+                    "trashed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tag"
+            }
+          },
+          {
+            "in": "query",
+            "name": "keyword",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Keyword"
+            }
+          },
+          {
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Owner"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent"
+            }
+          },
+          {
+            "in": "query",
+            "name": "made_by_agents",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Made By Agents",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "watching",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Watching",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "has_live_data",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Has Live Data"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_trashed",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include Trashed",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactFacetsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Facets",
         "tags": [
           "artifacts"
         ]
@@ -80232,6 +81739,226 @@
         ]
       }
     },
+    "/api/content-systems": {
+      "get": {
+        "description": "The content systems the caller can use: the built-in starters plus the\nStore content systems the caller may install, newest version each.",
+        "operationId": "list_content_systems_api_content_systems_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentSystemList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Content Systems",
+        "tags": [
+          "content-systems"
+        ]
+      }
+    },
+    "/api/content-systems/check": {
+      "post": {
+        "description": "Lint a Markdown draft against a content system's structure.\n\nDeterministic, no model. The result describes the Markdown source, never\nthe published artifact, and nothing about the draft is stored.",
+        "operationId": "check_draft_api_content_systems_check_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Draft",
+        "tags": [
+          "content-systems"
+        ]
+      }
+    },
+    "/api/content-systems/{ref}": {
+      "get": {
+        "description": "One content system: its metadata, its payload, and its brief as the\nwriting agent reads it (fenced as untrusted unless ``raw=true``).",
+        "operationId": "get_content_system_api_content_systems__ref__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "raw",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Raw",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentSystemDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Content System",
+        "tags": [
+          "content-systems"
+        ]
+      }
+    },
     "/api/data-apps": {
       "get": {
         "operationId": "list_data_apps_api_data_apps_get",
@@ -80795,6 +82522,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppDeployOut"
+                }
+              }
+            },
+            "description": "Accepted"
           },
           "401": {
             "description": "Not authenticated"
@@ -95639,6 +97376,72 @@
         ]
       }
     },
+    "/api/store/entities/content-system": {
+      "post": {
+        "description": "Publish a content system as a Store skill.\n\nThe caller sends the ``content-system.json`` payload; the server renders\nthe skill's ``SKILL.md`` from it and runs the same Store pipeline as any\nother skill. Refused from inside an agent session.",
+        "operationId": "create_content_system_api_store_entities_content_system_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContentSystemCreateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreEntityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Content System",
+        "tags": [
+          "store"
+        ]
+      }
+    },
     "/api/store/entities/dryrun": {
       "post": {
         "description": "Run the full guardrail pipeline against a candidate bundle WITHOUT\npersisting anything.\n\nSame multipart payload as ``POST /entities`` (``file``, ``type``,\n``description``). The submitter sees exactly what would block the\nreal upload \u2014 inline checks plus the LLM verdict \u2014 and can iterate\nbefore spending an LLM token budget / admin-queue slot on a real\nsubmission (#317).\n\nNO DB writes: no ``store_entities``, no ``store_submissions``, no\n``audit_log``. The bundle bytes are extracted to a scratch dir,\nbaked into a throwaway plugin tree, checked, and wiped in ``finally``\nexactly like :func:`preview_entity`.\n\nPer-submitter dry-run quota + identical-bundle verdict caching are\ndeferred (tracked on #317) \u2014 the auth gate plus HTTP-level rate\nlimiting bound abuse until they land.\n\n``lint_only=true`` returns ``inline`` + ``lint`` and SKIPS the LLM\nsecurity review entirely (no ``verdict``, and ``would_publish`` is not\nmeaningful). The advisory-lint panels use it so previewing findings never\nbills a security-review round-trip the caller would discard.",
@@ -96098,6 +97901,81 @@
           }
         },
         "summary": "Update Entity",
+        "tags": [
+          "store"
+        ]
+      }
+    },
+    "/api/store/entities/{entity_id}/content-system": {
+      "put": {
+        "description": "Publish a new version of a content system from its payload.\n\nThe skill name stays the one it was published with. Refused from inside\nan agent session.",
+        "operationId": "update_content_system_api_store_entities__entity_id__content_system_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity_id",
+            "required": true,
+            "schema": {
+              "title": "Entity Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContentSystemUpdateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreEntityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Content System",
         "tags": [
           "store"
         ]
@@ -98144,6 +100022,211 @@
         "summary": "Ingest Web Journeys",
         "tags": [
           "telemetry"
+        ]
+      }
+    },
+    "/api/ui-previews/{key}": {
+      "get": {
+        "description": "Return this person's own feedback for the preview, if any. Read-only.",
+        "operationId": "get_ui_preview_api_ui_previews__key__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiPreviewState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Ui Preview",
+        "tags": [
+          "ui-previews"
+        ]
+      }
+    },
+    "/api/ui-previews/{key}/feedback": {
+      "put": {
+        "description": "Store this person's thumbs vote and optional comment.",
+        "operationId": "put_ui_preview_feedback_api_ui_previews__key__feedback_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiPreviewFeedbackRow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Ui Preview Feedback",
+        "tags": [
+          "ui-previews"
+        ]
+      }
+    },
+    "/api/ui-previews/{key}/visit": {
+      "post": {
+        "description": "Record this person's visit (one more day only when the UTC date changed).",
+        "operationId": "post_ui_preview_visit_api_ui_previews__key__visit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiPreviewState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Ui Preview Visit",
+        "tags": [
+          "ui-previews"
         ]
       }
     },

@@ -5,6 +5,7 @@ import pytest
 _OFF_GET_ROUTES = (
     "/api/artifacts",
     "/api/artifacts/tags",
+    "/api/artifacts/facets",
     "/api/artifacts/people?q=ab",
     "/api/artifacts/by-share/some-share",
     "/api/artifacts/art_1",
