@@ -15,7 +15,7 @@ function WalletOverviewRoute() {
       header={shell.header}
       tabs={shell.tabs}
       notice={shell.notice}
-      sections={<OverviewPanel overview={shell.overview} toast={shell.toast} />}
+      sections={<OverviewPanel overview={shell.overview} />}
     >
       {shell.toasts}
     </IndexPage>
