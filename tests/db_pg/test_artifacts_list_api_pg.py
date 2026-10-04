@@ -191,3 +191,11 @@ def test_facets_and_rows_agree_end_to_end(state_backend, seeded_app_both):
     row = next(r for r in listed["data"] if r["title"] == "Plan")
     assert row["head_topics"] == ["security", "sandbox"]
     assert row["access_label"] == "only_owner" and row["created_by_agent_name"] is None
+
+
+def test_stoplisted_keyword_matches_nothing_instead_of_everything(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    _create(c, me, "Plan", keywords=["Security"])
+    for word in ("draft", "final", "artifact"):
+        assert c.get("/api/artifacts", params={"keyword": word}, headers=me).json()["total"] == 0

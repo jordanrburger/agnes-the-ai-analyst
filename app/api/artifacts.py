@@ -340,7 +340,7 @@ def _normalized_tag_or_400(tag: str) -> str:
         raise HTTPException(status_code=400, detail={"error": "invalid_tag", "message": str(exc)}) from exc
 
 
-def _normalized_keyword_or_400(keyword: str) -> str | None:
+def _normalized_keyword_or_400(keyword: str) -> str:
     from src.artifacts.summaries import normalize_keywords
     from src.artifacts.topics import normalize_topic
 
@@ -348,7 +348,8 @@ def _normalized_keyword_or_400(keyword: str) -> str | None:
         normalized = normalize_keywords([keyword]) or []
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return normalize_topic(normalized[0]) if normalized else None
+    topic = normalize_topic(normalized[0]) if normalized else None
+    return topic or keyword
 
 
 def _list_filters(
