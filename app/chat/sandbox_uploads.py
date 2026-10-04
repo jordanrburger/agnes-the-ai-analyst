@@ -540,19 +540,20 @@ def _extraction_future(path: Path) -> Future:
         if future is None:
             future = _extraction_pool.submit(extract_text, str(path))
             _extractions[key] = future
-            while len(_extractions) > _FINISHED_EXTRACTIONS_KEPT:
-                oldest = next(iter(_extractions))
-                if not _extractions[oldest].done():
-                    break
-                del _extractions[oldest]
+            finished = [k for k, f in _extractions.items() if f.done()]
+            for k in finished[: max(0, len(finished) - _FINISHED_EXTRACTIONS_KEPT)]:
+                del _extractions[k]
         return future
 
 
-def _document_text(path: Path) -> str:
+def _document_text(path: Path) -> str | None:
     future = _extraction_future(path)
     try:
         return future.result(timeout=EXTRACTION_TIMEOUT_S).full_text.strip()
     except FuturesTimeout:
+        if not future.running():
+            logger.info("sandbox_uploads: text extraction of %s is still queued; retrying later", path.name)
+            return None
         logger.warning(
             "sandbox_uploads: text extraction of %s exceeded %ss; delivering none", path.name, EXTRACTION_TIMEOUT_S
         )
@@ -583,6 +584,9 @@ def text_sidecars(
             deferred.append(entry)
             continue
         text = _document_text(entry.path)
+        if text is None:
+            deferred.append(entry)
+            continue
         if not text:
             failed.append(entry)
             continue

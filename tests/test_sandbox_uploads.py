@@ -529,3 +529,54 @@ def test_a_sidecar_never_replaces_a_visible_file_stored_elsewhere(uploads, monke
     plan = text_sidecars([entry], _room(100_000), frozenset({"cim.pdf", "cim.pdf.txt"}))
 
     assert plan.failed == [entry] and plan.sidecars == []
+
+
+def test_a_document_still_queued_for_extraction_is_deferred_not_failed(uploads, monkeypatch, fresh_extractions):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    release = threading.Event()
+    pool = ThreadPoolExecutor(max_workers=1)
+    pool.submit(release.wait, 5)
+    monkeypatch.setattr(sandbox_uploads, "_extraction_pool", pool)
+    monkeypatch.setattr(sandbox_uploads, "EXTRACTION_TIMEOUT_S", 0.05)
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    plan = text_sidecars([entry], _room(100_000))
+
+    release.set()
+    pool.shutdown(wait=True)
+    assert plan.deferred == [entry] and plan.failed == [] and plan.sidecars == []
+
+
+def test_a_stalled_extraction_does_not_stop_finished_ones_being_evicted(uploads, monkeypatch, fresh_extractions):
+    import threading
+    from concurrent.futures import Future
+
+    from app.chat import sandbox_uploads
+
+    stalled = Future()
+    stalled.set_running_or_notify_cancel()
+    sandbox_uploads._extractions[("stalled", 0, 0)] = stalled
+    release = threading.Event()
+    monkeypatch.setattr(
+        sandbox_uploads._extraction_pool, "submit", lambda fn, path: _finished_future(path), raising=False
+    )
+    for i in range(30):
+        sandbox_uploads._extraction_future(uploads / f"doc{i}.pdf")
+
+    finished = [f for f in sandbox_uploads._extractions.values() if f.done()]
+    release.set()
+    stalled.cancel()
+    assert len(finished) <= sandbox_uploads._FINISHED_EXTRACTIONS_KEPT
+
+
+def _finished_future(path):
+    from concurrent.futures import Future
+
+    future = Future()
+    future.set_result(path)
+    return future
