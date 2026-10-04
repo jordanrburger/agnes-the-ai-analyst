@@ -472,6 +472,8 @@ TEXT_SIDECAR_EXTENSIONS = frozenset({".pdf", ".docx", ".pptx"})
 
 _MIN_SIDECAR_BYTES = 1024
 
+EXTRACTION_TIMEOUT_S = 120
+
 
 @dataclass(frozen=True)
 class TextSidecar:
@@ -490,13 +492,25 @@ def sidecar_name(entry: UploadEntry) -> str:
 
 
 def _document_text(path: Path) -> str:
+    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import TimeoutError as ExtractionTimeout
+
     from src.ingest.text_extract import extract_text
 
+    executor = ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(extract_text, str(path))
     try:
-        return extract_text(str(path)).full_text.strip()
+        return future.result(timeout=EXTRACTION_TIMEOUT_S).full_text.strip()
+    except ExtractionTimeout:
+        logger.warning(
+            "sandbox_uploads: text extraction of %s exceeded %ss; delivering none", path.name, EXTRACTION_TIMEOUT_S
+        )
+        return ""
     except Exception:
         logger.info("sandbox_uploads: no text could be extracted from %s", path.name, exc_info=True)
         return ""
+    finally:
+        executor.shutdown(wait=False)
 
 
 def text_sidecars(too_big: list[UploadEntry], budget_bytes: int) -> list[TextSidecar]:

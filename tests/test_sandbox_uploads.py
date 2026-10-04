@@ -434,3 +434,17 @@ def test_a_document_with_no_readable_text_gets_no_sidecar(uploads):
     entry = _entry(uploads, "scan.pdf", 5000)
 
     assert text_sidecars([entry], 100_000) == []
+
+
+def test_a_text_extraction_that_runs_too_long_yields_no_sidecar(uploads, monkeypatch):
+    import time
+
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+    from src.ingest import text_extract
+
+    monkeypatch.setattr(sandbox_uploads, "EXTRACTION_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(text_extract, "extract_text", lambda path: time.sleep(1))
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    assert text_sidecars([entry], 100_000) == []
