@@ -437,11 +437,10 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
         return
     from src.data_apps.identity import data_identity_of
     from src.data_apps.packages import (
+        broad_share_confirmation_detail,
         broad_share_risk,
         declared_package_ids_of,
         missing_package_grants,
-        packages_with_row_policy,
-        row_policy_hint,
     )
     from src.grant_scopes import EVERYONE_TARGET_ID
     from src.repositories import data_apps_repo
@@ -475,22 +474,15 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
     else:
         newly_added_group_ids = [g for g in group_ids if g not in current_group_ids]
     if newly_added_group_ids and broad_share_risk(package_ids, data_identity_of(row), newly_added_group_ids):
-        rls_package_ids = packages_with_row_policy(package_ids)
         raise HTTPException(
             status_code=409,
-            detail={
-                "error": "broad_share_needs_confirmation",
-                "data_package_ids": package_ids,
-                "rls_package_ids": rls_package_ids,
-                "hint": (
-                    "This app is shared broadly while still in 'owner' data identity: every "
-                    f"viewer will see the OWNER's own row-level slice of {', '.join(package_ids)}, "
-                    "not their own."
-                    + row_policy_hint(rls_package_ids)
-                    + " Resend with confirm_broad_share=true to share anyway, or "
-                    "switch to data_identity='viewer' first."
-                ),
-            },
+            detail=broad_share_confirmation_detail(
+                package_ids,
+                "This app is shared broadly while still in 'owner' data identity: every "
+                f"viewer will see the OWNER's own row-level slice of {', '.join(package_ids)}, "
+                "not their own.",
+                " Resend with confirm_broad_share=true to share anyway, or switch to data_identity='viewer' first.",
+            ),
         )
 
     missing = missing_package_grants(package_ids, newly_added_group_ids)

@@ -114,3 +114,28 @@ def test_row_policy_hint_names_the_packages_and_is_empty_without_any():
     assert "pkg_detail" in text
     assert "pkg_orders" in text
     assert "viewer" in text
+
+
+def test_broad_share_confirmation_detail_leads_with_the_policy_packages():
+    import json
+
+    from src.data_apps.packages import broad_share_confirmation_detail
+
+    package_ids = [f"pkg_{i:032d}" for i in range(30)]
+    flagged = package_ids[-2:]
+    packages, registry = _fake_repos(
+        {p: [f"t_{p}"] for p in package_ids},
+        {f"t_{p}": ("SELECT 1" if p in flagged else None) for p in package_ids},
+    )
+    with (
+        patch("src.repositories.data_packages_repo", return_value=packages),
+        patch("src.repositories.table_registry_repo", return_value=registry),
+    ):
+        detail = broad_share_confirmation_detail(package_ids, "Lead.", " Tail.")
+
+    assert detail["error"] == "broad_share_needs_confirmation"
+    assert detail["rls_package_ids"] == flagged
+    assert detail["data_package_ids"] == package_ids
+    assert list(detail).index("rls_package_ids") < list(detail).index("hint") < list(detail).index("data_package_ids")
+    visible = json.dumps(detail, ensure_ascii=False)[:500]
+    assert all(p in visible for p in flagged)

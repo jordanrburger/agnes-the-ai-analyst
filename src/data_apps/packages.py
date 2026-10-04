@@ -138,6 +138,16 @@ def row_policy_hint(rls_package_ids: list[str]) -> str:
     )
 
 
+def broad_share_confirmation_detail(package_ids: list[str], hint_lead: str, hint_tail: str) -> dict[str, Any]:
+    rls_package_ids = packages_with_row_policy(package_ids)
+    return {
+        "error": "broad_share_needs_confirmation",
+        "rls_package_ids": rls_package_ids,
+        "hint": hint_lead + row_policy_hint(rls_package_ids) + hint_tail,
+        "data_package_ids": package_ids,
+    }
+
+
 def declared_package_ids_of(row: Mapping[str, Any] | None) -> list[str]:
     """The list of ``data_packages.id`` values a data app declares it is
     built on — ``[]`` for an absent key (DuckDB backend, or a row dict built
