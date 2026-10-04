@@ -20,6 +20,7 @@ from src.artifacts.selectors import (
     MAX_THREAD_BYTES,
     Selector,
     anchor_present,
+    anchorable_text_of_html,
     text_of_html,
     validate_body,
 )
@@ -358,3 +359,40 @@ class TestTextOfHtmlMatchesTheOldRegex:
             nonempty += bool(expected)
             assert text_of_html(html) == expected, repr(html)
         assert nonempty > 500, "the generator stopped producing non-empty text; the comparison proves little"
+
+
+class TestAnchorableText:
+    def test_includes_script_string_literals(self):
+        html = '<p>Hi</p><script>var a = {en: "Non-human triggers", cs: \'Ahoj\'}; var t = `Tpl text`;</script>'
+        text = anchorable_text_of_html(html)
+        for part in ("Hi", "Non-human triggers", "Ahoj", "Tpl text"):
+            assert part in text
+
+    def test_decodes_js_escapes(self):
+        html = '<script>x("Spou\\u0161t\\u{11b}če \\x41\\n\\"q\\" \\\\ ok")</script>'
+        assert 'Spouštěče A "q" \\ ok' in anchorable_text_of_html(html)
+
+    def test_literals_are_detagged_and_unescaped(self):
+        html = '<script>el.innerHTML = "<td>A &amp; B</td><td>next</td>";</script>'
+        assert "A & B next" in anchorable_text_of_html(html)
+
+    def test_text_of_html_is_unchanged(self):
+        html = '<p>Hello</p><script>x("secret literal")</script>'
+        assert text_of_html(html) == "Hello"
+        assert "secret literal" not in text_of_html(html)
+
+    def test_absent_quote_is_still_refused(self):
+        html = '<p>Hello</p><script>x("literal")</script>'
+        assert not anchor_present(Selector(exact="nowhere"), anchorable_text_of_html(html))
+        assert anchor_present(Selector(exact="literal"), anchorable_text_of_html(html))
+
+    def test_quote_across_cells_without_a_space_is_present(self):
+        text = text_of_html("<table><tr><td>člověka</td><td>plán</td></tr></table>")
+        assert anchor_present(Selector(exact="člověkaplán"), text)
+        assert anchor_present(Selector(exact="člověka plán"), text)
+
+    def test_unterminated_script_and_quotes_are_linear(self):
+        html = "<script>" + '"a\\' * 20000 + "'" * 20000
+        start = time.perf_counter()
+        anchorable_text_of_html(html)
+        assert time.perf_counter() - start < 2
