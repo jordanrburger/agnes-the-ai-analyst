@@ -356,6 +356,12 @@
   .al-dialog__links a { color: var(--ds-primary); }
   .fbar-link { align-self: center; margin-left: 4px; font-size: 13px; color: var(--ds-primary); text-decoration: none; white-space: nowrap; }
   .fbar-link:hover { text-decoration: underline; }
+  .preview-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; padding: 10px 14px; background: var(--ds-primary-light); color: var(--ds-primary-dark); border: 1px solid var(--ds-info-line); border-radius: var(--ds-radius-md); font-size: 14px; }
+  .preview-banner[hidden] { display: none; }
+  .preview-banner__text { flex: 1 1 280px; min-width: 0; }
+  .preview-banner__actions { display: flex; align-items: center; gap: 8px; }
+  .preview-banner__link { display: inline-block; padding: 6px 12px; background: var(--ds-primary); color: var(--ds-text-inverse); border-radius: var(--ds-radius-md); text-decoration: none; font-weight: var(--font-semibold); }
+  .preview-banner__dismiss { padding: 6px 12px; background: transparent; color: var(--ds-primary-dark); border: 1px solid var(--ds-info-line); border-radius: var(--ds-radius-md); cursor: pointer; font: inherit; }
 </style>
 {% endblock %}
 
@@ -511,6 +517,15 @@
 
 {% block page %}
 <div class="artifacts-page art-list" data-art-view="{{ view }}" data-art-group="{{ group_by }}">
+  {% if preview_banner %}
+  <div class="preview-banner" id="preview-banner" data-preview-key="artifacts-list" role="region" aria-label="New Artifacts page preview">
+    <span class="preview-banner__text"><strong>Try the new Artifacts page.</strong> Topics, people and agents in one sidebar, final documents on top.</span>
+    <span class="preview-banner__actions">
+      <a class="preview-banner__link" href="{{ preview_url }}">Open the new page</a>
+      <button type="button" class="preview-banner__dismiss" id="preview-banner-dismiss">Not now</button>
+    </span>
+  </div>
+  {% endif %}
   {# ── What can artifacts do? ── the life-situations strip above a list
      that has rows; the full landing replaces an empty, unfiltered view
      further down. See _artifacts_landing.html. #}

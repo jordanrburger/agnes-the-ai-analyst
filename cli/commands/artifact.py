@@ -450,6 +450,11 @@ def list_artifacts(
     ),
     status: str | None = typer.Option(None, "--status", help="draft | final | trashed"),
     live: bool = typer.Option(False, "--live", help="Only artifacts that carry live-data queries"),
+    agent: str | None = typer.Option(None, "--agent", help="Only artifacts created by this agent id"),
+    made_by_agents: bool = typer.Option(
+        False, "--made-by-agents", help="Only your own artifacts that one of your agents created"
+    ),
+    watching: bool = typer.Option(False, "--watching", help="Only artifacts you watch"),
     sort: str | None = typer.Option(
         None, "--sort", help="updated | created | opens | title | relevance (default: relevance with a search term)"
     ),
@@ -482,6 +487,12 @@ def list_artifacts(
         params["status"] = status
     if live:
         params["has_live_data"] = True
+    if agent:
+        params["agent"] = agent
+    if made_by_agents:
+        params["made_by_agents"] = True
+    if watching:
+        params["watching"] = True
     resp = api_get(_BASE, params=params)
     if resp.status_code != 200:
         _fail(resp)
@@ -491,9 +502,10 @@ def list_artifacts(
         typer.echo(json.dumps(rows, indent=2, default=str))
         return
     if not rows:
-        if query or tag or keyword or owner or status or live:
+        if query or tag or keyword or owner or status or live or agent or made_by_agents or watching:
             typer.echo(
-                "No artifacts match. Drop the search term, --tag, --keyword, --owner, --status or --live to see more."
+                "No artifacts match. Drop the search term or a filter (--tag, --keyword, --owner, --status, "
+                "--live, --agent, --made-by-agents, --watching) to see more."
             )
         elif view == "shared":
             typer.echo("Nothing shared with you yet.")
@@ -523,6 +535,66 @@ def list_artifacts(
     total = body.get("total")
     if isinstance(total, int) and offset + len(rows) < total:
         typer.echo(f"… showing {offset + 1}-{offset + len(rows)} of {total} — use --offset {offset + len(rows)}")
+    typer.echo("source: server")
+
+
+@artifact_app.command("facets")
+def facets(
+    query: str | None = typer.Argument(None, help="Same search term as `artifact list`"),
+    view: str = typer.Option("all", "--view", help="mine | shared | all | instance (instance = admins only)"),
+    tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your tags"),
+    keyword: str | None = typer.Option(None, "--keyword", help="Only artifacts whose current version has this keyword"),
+    owner: str | None = typer.Option(None, "--owner", help="Only artifacts owned by exactly this user id"),
+    status: str | None = typer.Option(None, "--status", help="draft | final | trashed"),
+    live: bool = typer.Option(False, "--live", help="Only artifacts that carry live-data queries"),
+    agent: str | None = typer.Option(None, "--agent", help="Only artifacts created by this agent id"),
+    made_by_agents: bool = typer.Option(False, "--made-by-agents", help="Only your artifacts made by your agents"),
+    watching: bool = typer.Option(False, "--watching", help="Only artifacts you watch"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Counts behind the artifacts list sidebar: statuses, topics, people,
+    agents and your labels, over the rows `artifact list` would return with
+    the same filters. Server-only, so there is no --scope."""
+    if view not in _VIEWS:
+        typer.echo(f"Error: --view must be one of {', '.join(_VIEWS)}", err=True)
+        raise typer.Exit(2)
+    params: dict = {}
+    if view != "all":
+        params["view"] = view
+    for key, value in (("q", query), ("tag", tag), ("keyword", keyword), ("owner", owner), ("agent", agent)):
+        if value:
+            params[key] = value
+    if status is not None:
+        params["status"] = status
+    if live:
+        params["has_live_data"] = True
+    if made_by_agents:
+        params["made_by_agents"] = True
+    if watching:
+        params["watching"] = True
+    resp = api_get(f"{_BASE}/facets", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"{body.get('total', 0)} artifacts")
+    states = body.get("status") or {}
+    typer.echo("Status: " + ", ".join(f"{k} {states.get(k, 0)}" for k in ("draft", "final", "trashed")))
+    groups = (
+        ("Topics", body.get("topics") or [], "topic"),
+        ("People", body.get("owners") or [], "name"),
+        ("Agents", body.get("agents") or [], "name"),
+        ("My labels", body.get("my_labels") or [], "tag"),
+    )
+    for title, rows, key in groups:
+        if rows:
+            typer.echo(f"{title}:")
+            for r in rows:
+                typer.echo(f"  {r.get('count', 0):>4}  {r.get(key) or r.get('user_id') or r.get('agent_id')}")
+    if body.get("made_by_my_agents"):
+        typer.echo(f"Made by my agents: {body['made_by_my_agents']}")
     typer.echo("source: server")
 
 

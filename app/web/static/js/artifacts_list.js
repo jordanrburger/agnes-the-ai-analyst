@@ -268,3 +268,18 @@
     }
   });
 })();
+
+(function previewBanner() {
+  const banner = document.getElementById("preview-banner");
+  if (!banner) return;
+  const key = "agnes.preview_banner." + banner.dataset.previewKey + ".v1";
+  try {
+    if (window.localStorage.getItem(key)) { banner.hidden = true; return; }
+  } catch (e) {}
+  const btn = document.getElementById("preview-banner-dismiss");
+  if (!btn) return;
+  btn.addEventListener("click", function () {
+    try { window.localStorage.setItem(key, "1"); } catch (e) {}
+    banner.hidden = true;
+  });
+})();

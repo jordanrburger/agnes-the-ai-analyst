@@ -18,6 +18,7 @@ from cli.commands.admin_digest import admin_digest_app
 from cli.commands.admin_doctor import doctor_app as admin_doctor_app
 from cli.commands.admin_graph import admin_graph_app
 from cli.commands.admin_issue import admin_issue_app
+from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_jira import admin_jira_secret_app
 from cli.commands.admin_jobs import admin_jobs_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
@@ -115,6 +116,7 @@ admin_app.add_typer(admin_graph_app, name="graph", help="Node-graph maintenance 
 # Retired `agnes admin facts …` verb — see cli/main.py for the rationale.
 admin_app.add_typer(admin_graph_app, name="facts", hidden=True)
 admin_app.add_typer(admin_issue_app, name="issue", help="Issue reports from users: the queue, replies, resolution")
+admin_app.add_typer(admin_ui_preview_app, name="ui-preview", help="Opt-in UI previews: visits, votes and comments")
 admin_app.add_typer(
     admin_conversations_app,
     name="conversations",
