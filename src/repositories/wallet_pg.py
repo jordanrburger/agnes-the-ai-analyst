@@ -1602,6 +1602,22 @@ class WalletPgRepository:
             )
         return {r.id: r.wallet_id for r in wallets}, {r.id: {"name": r.name, "email": r.email} for r in people}
 
+    def wallet_person(self, user_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT id, name, email FROM users WHERE id = :u AND ("
+                    " EXISTS (SELECT 1 FROM wallet_allowances WHERE :u IN (user_id, set_by, frozen_by))"
+                    " OR EXISTS (SELECT 1 FROM spending_mandates WHERE :u IN (funding_user_id, revoked_by))"
+                    " OR EXISTS (SELECT 1 FROM wallet_purchases WHERE funding_user_id = :u)"
+                    " OR EXISTS (SELECT 1 FROM wallets WHERE status_changed_by = :u)"
+                    " OR EXISTS (SELECT 1 FROM merchants WHERE status_changed_by = :u)"
+                    " OR EXISTS (SELECT 1 FROM wallet_notices WHERE :u IN (acknowledged_by, resolved_by)))"
+                ),
+                {"u": user_id},
+            ).first()
+        return dict(row._mapping) if row else None
+
     def get_notice(self, notice_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             return _row(conn.execute(sa.text("SELECT * FROM wallet_notices WHERE id = :id"), {"id": notice_id}).first())

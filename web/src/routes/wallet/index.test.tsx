@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import type { Bootstrap } from '../../bootstrap'
@@ -27,6 +27,13 @@ import {
 import { createAppRouter } from '../../router'
 
 type S = components['schemas']
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-10-04T12:00:00Z'))
+})
+
+afterEach(() => vi.useRealTimers())
 
 stubFetch()
 

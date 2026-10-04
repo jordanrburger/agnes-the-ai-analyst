@@ -1110,12 +1110,12 @@ def list_merchants(_actor: dict = Depends(_wallet_reader)):
 
 @router.get("/finance/people/{user_id}", response_model=PersonRef)
 def get_wallet_person(user_id: str, _actor: dict = Depends(_wallet_reader)):
-    """One person by id, whether or not they hold a Spending Allowance, a Spending Mandate or a purchase.
+    """One person by id who appears on Agent Wallet records.
 
-    Answers `404 user_not_found` for an id no account has.
+    That is a Spending Allowance holder, a mandate's or purchase's Funding User, or a person recorded as acting on
+    an allowance, mandate, wallet, Merchant or notice. Anyone else answers `404 user_not_found`.
     """
-    _wallets, people = wallet_repo().notice_references([], [user_id])
-    user = people.get(user_id)
+    user = wallet_repo().wallet_person(user_id)
     if user is None:
         raise HTTPException(status_code=404, detail={"code": "user_not_found"})
     return PersonRef(id=user_id, name=user["name"], email=user["email"], deleted=False)

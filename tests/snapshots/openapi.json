@@ -111087,7 +111087,7 @@
     },
     "/api/v1/wallet/finance/people/{user_id}": {
       "get": {
-        "description": "One person by id, whether or not they hold a Spending Allowance, a Spending Mandate or a purchase.\n\nAnswers `404 user_not_found` for an id no account has.",
+        "description": "One person by id who appears on Agent Wallet records.\n\nThat is a Spending Allowance holder, a mandate's or purchase's Funding User, or a person recorded as acting on\nan allowance, mandate, wallet, Merchant or notice. Anyone else answers `404 user_not_found`.",
         "operationId": "get_wallet_person_api_v1_wallet_finance_people__user_id__get",
         "parameters": [
           {

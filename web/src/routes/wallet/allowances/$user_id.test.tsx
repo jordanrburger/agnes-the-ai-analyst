@@ -22,6 +22,7 @@ describe('/wallet/allowances/$user_id', () => {
   it('renders from its id', async () => {
     renderDetail('/wallet/allowances/user-ada')
     expect(await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' })).toBeTruthy()
+    expect(document.querySelector('.page-header__eyebrow')?.textContent).toBe('Funding User')
     const allowance = section('allowance')
     expect(allowance.getByText('$0.50 used + $0.25 pending of $5.00')).toBeTruthy()
     expect(allowance.getByText('$4.00 used + $0.25 pending of $50.00')).toBeTruthy()
@@ -144,6 +145,7 @@ describe('/wallet/allowances/$user_id', () => {
       'GET /api/v1/wallet/finance/people/user-grace': () => json(GRACE),
     })
     expect(await screen.findByRole('heading', { level: 1, name: 'Grace Hopper' })).toBeTruthy()
+    expect(document.querySelector('.page-header__eyebrow')?.textContent).toBe('Person')
     expect(section('allowance').getByText(/No Spending Allowance is set/)).toBeTruthy()
     expect(
       await section('mandates').findByText('This person has given no agent a Spending Mandate.'),

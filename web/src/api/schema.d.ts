@@ -24133,9 +24133,10 @@ export interface paths {
         };
         /**
          * Get Wallet Person
-         * @description One person by id, whether or not they hold a Spending Allowance, a Spending Mandate or a purchase.
+         * @description One person by id who appears on Agent Wallet records.
          *
-         *     Answers `404 user_not_found` for an id no account has.
+         *     That is a Spending Allowance holder, a mandate's or purchase's Funding User, or a person recorded as acting on
+         *     an allowance, mandate, wallet, Merchant or notice. Anyone else answers `404 user_not_found`.
          */
         get: operations["get_wallet_person_api_v1_wallet_finance_people__user_id__get"];
         put?: never;

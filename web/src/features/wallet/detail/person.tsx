@@ -45,6 +45,7 @@ import { RecordPurchases } from './RecordPurchases'
 export interface PersonRecord {
   person: PersonRef
   allowance: Allowance | null
+  funding: boolean
 }
 
 export const PERSON_NOT_FOUND = 'No person has this id'
@@ -82,26 +83,32 @@ export function usePersonRecord(userId: string): QueryLike<PersonRecord> {
   const allowance = allowances.data?.find((a) => a.user.id === userId) ?? null
   if (allowance)
     return {
-      data: { person: allowance.user, allowance },
+      data: { person: allowance.user, allowance, funding: true },
       isPending: false,
       isError: false,
       error: null,
     }
   if (allowances.isError)
     return { data: undefined, isPending: false, isError: true, error: allowances.error }
-  const known =
-    directory.data ??
-    mandates.data?.mandates[0]?.funding_user ??
-    purchases.data?.purchases[0]?.funding_user
-  if (known)
+  const funder =
+    mandates.data?.mandates[0]?.funding_user ?? purchases.data?.purchases[0]?.funding_user
+  if (funder)
     return {
-      data: { person: known, allowance: null },
+      data: { person: funder, allowance: null, funding: true },
       isPending: false,
       isError: false,
       error: null,
     }
-  if (directory.isPending || mandates.isPending || purchases.isPending)
+  if (mandates.isPending || purchases.isPending)
     return { data: undefined, isPending: true, isError: false, error: null }
+  if (directory.data)
+    return {
+      data: { person: directory.data, allowance: null, funding: false },
+      isPending: false,
+      isError: false,
+      error: null,
+    }
+  if (directory.isPending) return { data: undefined, isPending: true, isError: false, error: null }
   const missing = directory.error instanceof ApiError && directory.error.status === 404
   const failed = (missing ? null : directory.error) ?? mandates.error ?? purchases.error
   if (failed) return { data: undefined, isPending: false, isError: true, error: failed }

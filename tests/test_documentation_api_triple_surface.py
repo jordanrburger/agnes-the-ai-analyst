@@ -1509,8 +1509,8 @@ _EXEMPT: dict[str, str] = {
         "CONTRIBUTING.md"
     ),
     "/api/v1/wallet/finance/people/{user_id}": (
-        "Identity lookup behind the /wallet person page, so a person with "
-        "no allowance, mandate or purchase still resolves — no CLI command "
+        "Identity lookup behind the /wallet person page, so a person who "
+        "only acted on a wallet control or notice still resolves — no CLI command "
         "or MCP tool: every Agent Wallet record the CLI and MCP return "
         "already carries each person's name and email"
     ),

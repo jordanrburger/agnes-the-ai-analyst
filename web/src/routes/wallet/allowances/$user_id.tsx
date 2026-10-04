@@ -32,7 +32,7 @@ function WalletPersonRoute() {
       query={query}
       header={(record) => ({
         ...shell.header,
-        eyebrow: 'Funding User',
+        eyebrow: record.funding ? 'Funding User' : 'Person',
         title: personLabel(record.person),
         back: { href: '/wallet/allowances', label: 'Spending Allowances' },
       })}

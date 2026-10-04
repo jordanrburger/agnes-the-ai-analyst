@@ -720,11 +720,21 @@ def test_notice_of_an_old_wallet_keeps_that_wallets_incident(env):
     assert orphan["incident_key"] == f"notice:{orphan['id']}"
 
 
-def test_person_lookup_resolves_any_user(env):
+def test_person_lookup_only_for_people_on_wallet_records(env):
     reader = _reader(env)
-    r = env["client"].get(f"{API}/finance/people/fin1", headers=reader)
-    assert r.status_code == 200, r.text
-    assert r.json() == {"id": "fin1", "name": "Fin", "email": "fin@test.com", "deleted": False}
-    missing = env["client"].get(f"{API}/finance/people/nobody", headers=reader)
-    assert missing.status_code == 404 and missing.json()["detail"]["code"] == "user_not_found"
-    assert env["client"].get(f"{API}/finance/people/fin1", headers=env["owner"]).status_code == 403
+
+    def lookup(user_id):
+        return env["client"].get(f"{API}/finance/people/{user_id}", headers=reader)
+
+    holder = lookup("owner1")
+    assert holder.status_code == 200, holder.text
+    assert holder.json() == {"id": "owner1", "name": "Owner", "email": "owner@test.com", "deleted": False}
+    assert lookup("admin1").status_code == 200
+    unrelated = lookup("fin1")
+    assert unrelated.status_code == 404 and unrelated.json()["detail"]["code"] == "user_not_found"
+    assert lookup("nobody").status_code == 404
+    env["repo"].enqueue_notice("p1", "wallet.topup", {"grant": "wallet"}, {"amount_atomic": USD})
+    notice_id = env["client"].get(f"{API}/notices", headers=env["fin"]).json()["notices"][0]["id"]
+    assert env["client"].put(f"{API}/notices/{notice_id}/acknowledgement", headers=env["fin"]).status_code == 200
+    assert lookup("fin1").status_code == 200
+    assert env["client"].get(f"{API}/finance/people/owner1", headers=env["owner"]).status_code == 403
