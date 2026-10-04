@@ -61,7 +61,8 @@ def test_live_tools_list_carries_injected_tools_the_allowlist_drops():
     assert len(names) == 7
     allowed = [n for n in names if APIFY.allows_upstream(n)]
     assert sorted(allowed) == sorted(APIFY.upstream_names)
-    assert sorted(set(names) - set(allowed)) == ["abort-actor-run", "get-actor-run", "get-key-value-store-record"]
+    assert "get-actor-run" in allowed
+    assert sorted(set(names) - set(allowed)) == ["abort-actor-run", "get-key-value-store-record"]
 
 
 def test_extract_balance_missing_is_unknown_not_zero():
@@ -189,14 +190,15 @@ def test_tool_set_is_bounded_and_pinned():
         "apify_search_actors": "search-actors",
         "apify_fetch_actor_details": "fetch-actor-details",
         "apify_call_actor": "call-actor",
+        "apify_get_actor_run": "get-actor-run",
         "apify_get_dataset_items": "get-dataset-items",
     }
     assert APIFY.mcp_endpoint == (
         "https://mcp.apify.com/?tools=search-actors,fetch-actor-details,call-actor,get-dataset-items"
     )
     assert APIFY.upstream_names == frozenset(exposed.values())
-    for injected in ("get-actor-run", "abort-actor-run", "get-key-value-store-record"):
-        assert not APIFY.allows_upstream(injected)
+    for blocked in ("abort-actor-run", "get-key-value-store-record"):
+        assert not APIFY.allows_upstream(blocked)
     for name in exposed.values():
         assert APIFY.allows_upstream(name)
     assert [t.exposed_name for t in APIFY.tools if t.mutating] == ["apify_call_actor"]
@@ -207,7 +209,12 @@ def test_tool_set_is_bounded_and_pinned():
         assert "Purchased Access" in tool.description
         assert "access_id" in tool.description
         assert "untrusted" in tool.description
-    assert adapter_tool("apify_get_actor_run") is None
+    assert adapter_tool("apify_abort_actor_run") is None
+    assert adapter_tool("apify_get_key_value_store_record") is None
+    run = adapter_tool("apify_get_actor_run")
+    assert run is not None and run[1].mutating is False
+    assert run[1].input_schema["required"] == ["runId"]
+    assert run[1].input_schema["properties"]["waitSecs"]["maximum"] == 45
     found = adapter_tool("apify_get_dataset_items")
     assert found is not None and found[0] is APIFY
     get_items = found[1].input_schema

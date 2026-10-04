@@ -301,6 +301,29 @@ _APIFY_TOOLS = (
         mutating=True,
     ),
     AdapterTool(
+        exposed_name="apify_get_actor_run",
+        upstream_name="get-actor-run",
+        description=(
+            "Check an Apify Actor run that apify_call_actor returned before it finished, waiting up to"
+            " `waitSecs` for it to end; a finished run names its `datasetId`."
+        )
+        + _APIFY_NOTE,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "runId": {"type": "string", "minLength": 1, "description": "The ID of the Actor run."},
+                "waitSecs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 45,
+                    "description": "Seconds to wait for the run to finish; 0 returns the current status.",
+                },
+            },
+            "required": ["runId"],
+            "additionalProperties": False,
+        },
+    ),
+    AdapterTool(
         exposed_name="apify_get_dataset_items",
         upstream_name="get-dataset-items",
         description="Read items from an Apify dataset, such as the `datasetId` an Actor run returned." + _APIFY_NOTE,
