@@ -33,6 +33,19 @@ def test_spending_data_present_when_switch_on(page, monkeypatch):
     assert "js/agents_spending.js" in resp.text
 
 
+def test_connection_picker_offers_usable_purchased_access(page, monkeypatch):
+    _switch(monkeypatch, False)
+    resp = page()
+    assert resp.status_code == 200
+    assert "fetch('/api/v1/wallet/access'" in resp.text
+    assert "'Purchased access: ' + a.adapter + ' (expires '" in resp.text
+    assert "a.status === 'active'" in resp.text
+    assert "id: a.mcp_source_id" in resp.text
+    assert "(a.mutating_tools || []).indexOf(n) >= 0" in resp.text
+    assert "Spends prepaid credit" in resp.text
+    assert "use up the access’s prepaid credit" in resp.text
+
+
 def test_wallet_spending_context_reports_missing_allowance(monkeypatch):
     from app.web import router
 
@@ -85,6 +98,9 @@ _WALLET_MUTATIONS = [
     ("post", "/api/v1/agents/some-agent/tokens"),
     ("post", "/api/v1/wallet/mandates"),
     ("delete", "/api/v1/wallet/mandates/some-mandate"),
+    ("post", "/api/v1/wallet/access"),
+    ("put", "/api/v1/wallet/access/some-access/sharing"),
+    ("post", "/api/v1/wallet/access/tools/apify_search_actors/call"),
 ]
 
 

@@ -536,20 +536,41 @@
   function conns(a) { return a.connections || (a.connections = []); }
   function loadConnections() {
     if (connSources !== null && !connErr) return Promise.resolve();
-    return fetch('/api/mcp/passthrough/tools', { credentials: 'same-origin' })
-      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then(function (tools) {
+    return Promise.all([
+      fetch('/api/mcp/passthrough/tools', { credentials: 'same-origin' })
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }),
+      loadPurchasedAccess()
+    ])
+      .then(function (res) {
         var by = {}, out = [];
-        (tools || []).forEach(function (t) {
+        (res[0] || []).forEach(function (t) {
           var g = by[t.source_id];
           if (!g) { g = by[t.source_id] = { id: t.source_id, name: t.source_name || t.source_id, tools: [] }; out.push(g); }
           g.tools.push({ name: t.exposed_name, mutating: !!t.mutating });
         });
+        res[1].forEach(function (g) { if (!by[g.id]) { by[g.id] = g; out.push(g); } });
         out.sort(function (x, y) { return String(x.name).localeCompare(String(y.name)); });
         connSources = out;
         connErr = false;
       })
       .catch(function () { connSources = []; connErr = true; });
+  }
+
+  function loadPurchasedAccess() {
+    return fetch('/api/v1/wallet/access', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : { accesses: [] }; })
+      .then(function (d) {
+        return (d.accesses || []).filter(function (a) { return a.status === 'active'; }).map(function (a) {
+          var until = a.expires_at ? String(a.expires_at).slice(0, 10) : '?';
+          return {
+            id: a.mcp_source_id,
+            name: 'Purchased access: ' + a.adapter + ' (expires ' + until + ')',
+            purchased: true,
+            tools: (a.tools || []).map(function (n) { return { name: n, mutating: (a.mutating_tools || []).indexOf(n) >= 0 }; })
+          };
+        });
+      })
+      .catch(function () { return []; });
   }
 
   function loadMarketplace() {
@@ -1451,9 +1472,13 @@
       '<div class="ag-row-body">' +
         '<div class="ag-row-name">' + esc(c.name) +
           '<span class="ag-kind ag-kind--plugin">Connection</span>' +
-          (writes ? '<span class="ag-row-meta">Can change data</span>' : '<span class="ag-row-meta">Read-only</span>') + '</div>' +
+          (c.purchased ? '<span class="ag-row-meta">' + (writes ? 'Spends prepaid credit' : 'Prepaid') + '</span>' :
+            (writes ? '<span class="ag-row-meta">Can change data</span>' : '<span class="ag-row-meta">Read-only</span>')) + '</div>' +
         '<div class="ag-row-desc">' + esc(shown) + '</div>' +
-        (writes ? '<div class="ag-row-desc">Some tools change data in the connected system — your admin has to allow writes for your groups, otherwise the agent gets the read-only ones. It uses the agent owner’s login for the system.</div>' : '') +
+        (c.purchased ? '<div class="ag-row-desc">Prepaid access bought with the Agent Wallet. ' +
+          (writes ? 'Some tools run paid actions at the Merchant and use up the access’s prepaid credit, without asking first. ' : '') +
+          'It uses the access’s own credential, never yours.</div>' :
+          (writes ? '<div class="ag-row-desc">Some tools change data in the connected system — your admin has to allow writes for your groups, otherwise the agent gets the read-only ones. It uses the agent owner’s login for the system.</div>' : '')) +
       '</div>' +
       '<button type="button" class="ag-tglbtn' + (mode === 'pick' && on ? ' on' : '') +
         (mode === 'attached' ? ' ag-tglbtn--rm' : '') + '" data-ag-conn="' + esc(c.id) + '">' + label + '</button>' +

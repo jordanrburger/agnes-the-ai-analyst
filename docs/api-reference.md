@@ -3145,7 +3145,8 @@ owner's MCP token carrying the server-minted `chat_session_id` claim; the
 spender is that session's agent and the funding user its owner, and a token
 whose session belongs to someone else, or has no agent, is refused. An agent PAT (`agnes
 wallet buy`, `agnes wallet status`) may call exactly `POST /purchases`,
-`GET /status` and `GET /services` and nothing else under `/api/v1/wallet`; it spends the standing
+`GET /status`, `GET /services` and the Purchased Access routes below, and
+nothing else under `/api/v1/wallet`; it spends the standing
 Spending Mandate the agent's current owner gave it, with no session, and a PAT
 of a system-owned agent gets `403 wallet_system_agent`. Any other credential (a
 person's own PAT, a browser session, an MCP connector token with no chat
@@ -3179,6 +3180,97 @@ purchases. Answers `501 requires_postgres_backend` on DuckDB.
 
 - /api/v1/wallet/purchases
 - /api/v1/wallet/status
+
+### `/api/v1/wallet/access` - Purchased Access
+
+A Purchased Access is prepaid access an agent bought from a Merchant through a
+reviewed Access Adapter (release one: `apify`), shared within its Funding
+User's reach and called through Agnes. The credential stays in the vault: no
+route returns it, and it never appears in an audit record. Every route
+resolves its caller once (an agent PAT, an agent run's session, the MCP
+bridge, or a person) and answers `501 requires_postgres_backend` on DuckDB.
+An agent PAT may call exactly these six routes. A manager is the buying agent
+acting for its Funding User, or that Funding User with a human credential.
+
+`POST /access` (`agnes wallet access buy`) takes `{adapter, amount_usd,
+purpose, sharing?, renew_access_id?, idempotency_key, quote_only?}` and buys
+with the calling agent's Spending Mandate, under the same rules and refusals as
+`POST /purchases`. Only an agent can buy (`403 wallet_requires_agent`), and the
+`wallet` switch gates it (`404` when off). `sharing` lists `self`, `everyone`
+or `group:<id>` for groups the Funding User belongs to; `renew_access_id`
+buys the next generation of an access the caller manages and keeps its
+sharing. A `renew_access_id` the caller can neither manage nor use is refused
+`access_not_found`, the same as an unknown id. It returns the access view (below), `201` when created and `200` for
+a replay of the same key. With `quote_only` it returns the Merchant's terms
+(`{quoted: true, ...}`) and creates nothing. A refusal is `402 {error,
+detail}` (`no_active_mandate`, `invalid_sharing`, `renewal_in_flight`,
+`access_revoked`, `sharing_beyond_reach`, ...), an unreachable Merchant is
+`502 merchant_unreachable`, and an unreachable chain or a failed purchase is
+`503`.
+
+`GET /access?adapter=&limit=&offset=` (`agnes wallet access list`) lists the
+accesses the caller manages or that are shared with it, in any status, newest
+first, as `{accesses: [...], next_offset}`. `limit` is 1-200 (default 50), and
+`next_offset` is the `offset` of the next page, or `null` on the last one. Each access view is `{access_id, mcp_source_id, adapter, status,
+expires_at, balance_usd, balance_status, balance_observed_at, sharing:
+{everyone, group_ids, locked}, buying_agent_id, funding_user_id, purchase_id,
+purchase_state, tools, mutating_tools, is_manager}`. `mutating_tools` names
+the tools that run paid actions at the Merchant (`apify_call_actor`). An unknown adapter is `422
+access_adapter_unknown`. The `/agents` page offers each active one as a
+connection labelled "Purchased access: <adapter> (expires …)" and says which
+tools spend its prepaid credit.
+`GET /access/{access_id}` (`agnes wallet access show`) returns one view. It
+answers `404 access_not_found` unless the caller manages the access or it is
+shared with the caller (in any status), whether or not the access exists. Listing, reading and calling are
+not gated by the `wallet` switch.
+
+`PUT /access/{access_id}/sharing` (`agnes wallet access share`) takes
+`{sharing: [...]}` and replaces the sharing. An access the caller can neither
+manage nor use is `404 access_not_found`, a recipient gets `403
+not_access_manager` (before the values are checked), a group outside the Funding User's groups `403
+sharing_beyond_reach`, widening while finance has locked it `403
+sharing_locked`, a revoked access `403 access_revoked`, and a malformed value
+`422 invalid_sharing`.
+
+`GET /access/{access_id}/usage?since=&group_by=user|agent|group|tool`
+(`agnes wallet access usage`) returns `{access_id, group_by, since, rows:
+[{key, total, started, ok, denied, upstream_error, timeout, cancelled,
+unknown}]}` to the access's managers and to finance (the Agent Wallet grant
+with a human credential). A recipient gets `403 not_access_manager`; anyone
+else gets `404 access_not_found`. Rows
+never carry arguments, results or credentials.
+
+`POST /access/tools/{tool}/call` (`agnes wallet access call`) takes
+`{arguments, access_id?}` and calls one adapter tool (`apify_search_actors`,
+`apify_fetch_actor_details`, `apify_call_actor`, `apify_get_actor_run`,
+`apify_get_dataset_items`). Without `access_id` it uses the caller's own
+usable access first, then the shared one that expires last. It returns
+`{ok, access_id, usage_id, result: {text, data}, truncated}`. The result is
+untrusted Merchant data, scrubbed of credentials and capped at
+`wallet.access_max_result_bytes`. Errors are `{error, detail?, access_id?,
+usage_id?, result?}`:
+
+- `404` for `access_tool_unknown`, `no_purchased_access` and `access_not_found`.
+- `422` for `invalid_arguments`.
+- `403` for a denial: `access_revoked`, `access_expired`, `access_not_active`,
+  `access_not_shared_with_you`, `connection_not_in_scope` or
+  `caller_unresolved`.
+- `429 rate_limited` with `Retry-After: 60`.
+- `503` for `credential_unavailable`.
+- `502` for `upstream_error` (with the Merchant's scrubbed message in
+  `detail`, or its error result in `result`), `destination_refused` and
+  `response_too_large`.
+- `504` for `timeout`.
+
+Every call, including a refused one, is recorded as Access Usage. The usage
+row takes its credential kind from the server and stores the
+`X-Agnes-Transport` header only as the client reported it.
+
+- /api/v1/wallet/access
+- /api/v1/wallet/access/{access_id}
+- /api/v1/wallet/access/{access_id}/sharing
+- /api/v1/wallet/access/{access_id}/usage
+- /api/v1/wallet/access/tools/{tool}/call
 
 ### `/api/v1/wallet/services` - x402 service discovery
 

@@ -947,6 +947,17 @@ class WalletPgRepository:
             ).first()
         return _row(row)
 
+    def purchases_for_credentials(self, credential_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+        ids = sorted(set(credential_ids))
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT * FROM wallet_purchases WHERE access_credential_id = ANY(:ids)"), {"ids": ids}
+            ).all()
+        found = [_row(row) for row in rows]
+        return {row["access_credential_id"]: row for row in found if row is not None}
+
     def recent_purchases(self, mandate_id: str, limit: int = 10) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
