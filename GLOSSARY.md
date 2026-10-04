@@ -291,6 +291,38 @@ _Avoid_: Registry, directory
 The on-chain transfer that completes a Wallet Purchase, proven by its receipt.
 _Avoid_: Confirmation
 
+**Payment State**:
+Where a Wallet Purchase's money stands: reserved, signed, settled or released. Released returns the reservation and is not a refund.
+_Avoid_: Status (alone), payment result
+
+**Pending Purchases**:
+Wallet Purchases that are reserved or signed but neither settled nor released; the signed ones are a subset that can still settle.
+_Avoid_: Outstanding, open payments
+
+**Delivery Outcome**:
+What the Merchant answered a Wallet Purchase's request — a response, an error, no response, or not sent — independent of its Payment State and of whether Agnes kept the response body.
+_Avoid_: Success, result, delivery status
+
+**Wallet Reconciliation**:
+Proving the Agent Wallet's ledger against the chain for a period: opening balance plus deposits, minus settled and unexplained outflows, plus or minus adjustments, gives the closing balance, dated by the chain and compared with the balance the chain reports.
+_Avoid_: Balance check, audit
+
+**Wallet Notice**:
+A recorded alert about the Agent Wallet that a person acknowledges and resolves; it stays until someone resolves it.
+_Avoid_: Alert (alone), notification (the delivery of a notice)
+
+**Live Condition**:
+An ongoing state of the Agent Wallet detected now — low balance, a halted scan, an overdue settlement — that ends by itself when the state ends and cannot be acknowledged.
+_Avoid_: Alert, incident, Wallet Notice
+
+**Finance Reader**:
+A person who may read and export Agent Wallet records but cannot use any control.
+_Avoid_: Auditor, viewer, controller (as a role name)
+
+**Remaining Exposure**:
+The pending money a control does not stop — signed Wallet Purchases that can still settle after a freeze, block or revocation.
+_Avoid_: Risk, outstanding amount
+
 ## CLI
 
 The `agnes` command-line tool an analyst runs on their own computer.
