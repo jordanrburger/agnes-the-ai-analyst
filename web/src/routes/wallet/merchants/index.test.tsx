@@ -86,6 +86,12 @@ describe('Wallet merchants', () => {
     expect(within(menu).getByRole('menuitem', { name: 'Set merchant limits' })).toBeVisible()
   })
 
+  it('keeps the row actions pinned while the table scrolls', async () => {
+    renderAt(PAGE)
+    await screen.findByText('Example API')
+    expect(screen.getByRole('table')).toHaveClass('data-table--pinned-actions')
+  })
+
   it('shows purchase count', async () => {
     renderAt(PAGE)
     await screen.findByText('Example API')

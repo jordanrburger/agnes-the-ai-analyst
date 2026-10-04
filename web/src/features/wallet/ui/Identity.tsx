@@ -2,7 +2,7 @@ import { Badge } from '@keboola/design'
 import { CopyButton } from './CopyButton'
 import type { AgentRef, PersonRef } from './types'
 
-const ROW = 'tw:inline-flex tw:items-center tw:gap-2'
+const ROW = 'tw:inline-flex tw:flex-wrap tw:items-center tw:gap-2'
 const MUTED = 'tw:text-muted-foreground'
 
 export function personLabel(person: PersonRef): string {
@@ -24,7 +24,7 @@ export function PersonName({ person }: PersonNameProps) {
   return (
     <span className={ROW} data-person-id={person.id}>
       {person.deleted ? (
-        <Badge color="gray">{personLabel(person)}</Badge>
+        <Badge color="gray-inverse">{personLabel(person)}</Badge>
       ) : (
         <span title={person.email ?? undefined}>{personLabel(person)}</span>
       )}
@@ -42,7 +42,7 @@ export function AgentName({ agent }: AgentNameProps) {
   return (
     <span className={ROW} data-agent-id={agent.id}>
       {agent.deleted ? (
-        <Badge color="gray">{agentLabel(agent)}</Badge>
+        <Badge color="gray-inverse">{agentLabel(agent)}</Badge>
       ) : (
         <span>{agentLabel(agent)}</span>
       )}

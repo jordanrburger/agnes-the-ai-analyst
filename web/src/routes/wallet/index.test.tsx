@@ -8,6 +8,14 @@ stubFetch()
 const PAGE = '/wallet'
 
 describe('wallet sections', () => {
+  it('the current section reads in body text, not the ink meant for a filled button', async () => {
+    renderAt(PAGE)
+    const nav = await screen.findByRole('navigation', { name: 'Wallet sections' })
+    const current = within(nav).getByRole('link', { name: 'Overview' })
+    expect(current).toHaveAttribute('aria-current', 'page')
+    expect(current.style.color).toBe('var(--ds-text-primary)')
+  })
+
   it('each section has its own URL', async () => {
     renderAt(PAGE)
     const nav = await screen.findByRole('navigation', { name: 'Wallet sections' })

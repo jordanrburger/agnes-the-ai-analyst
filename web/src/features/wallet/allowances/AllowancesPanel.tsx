@@ -147,6 +147,7 @@ export function AllowancesPanel({
         body={{
           columns: ALLOWANCE_COLUMNS,
           rowKey: (a) => a.user.id,
+          pinnedActions: canControl,
           rowActions: canControl
             ? (a) => (
                 <RowActions

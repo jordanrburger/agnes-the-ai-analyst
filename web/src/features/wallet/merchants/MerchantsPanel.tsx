@@ -165,6 +165,7 @@ export function MerchantsPanel({ client, canControl, search, onSearch }: Merchan
         body={{
           columns: MERCHANT_COLUMNS,
           rowKey: (m) => m.id,
+          pinnedActions: true,
           rowActions: (m) => (
             <MerchantMenu
               merchant={m}
