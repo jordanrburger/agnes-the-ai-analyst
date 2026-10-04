@@ -254,7 +254,7 @@ def test_a_superseded_decision_must_stay_accepted(svc):
     new = _add(svc, pub, title="Business", supersedes_id=old["id"])
     with pytest.raises(InvalidState) as raised:
         svc.decisions.update_decision(actor=_editor(), artifact_id=pub["id"], decision_id=old["id"], outcome="rejected")
-    assert '"Business"' in raised.value.hint and new["id"] not in raised.value.hint
+    assert "“Business”" in raised.value.hint and new["id"] not in raised.value.hint
     assert raised.value.extra == {"superseded_by_id": new["id"]}
     svc.decisions.delete_decision(actor=_editor(), artifact_id=pub["id"], decision_id=new["id"])
     freed = svc.decisions.update_decision(

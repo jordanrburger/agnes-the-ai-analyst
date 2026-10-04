@@ -144,7 +144,7 @@ class Decisions:
             fields["outcome"] = _outcome(given["outcome"])
             if fields["outcome"] != "accepted" and current.get("superseded_by_id"):
                 successor = self.repo.get(artifact_id, current["superseded_by_id"])
-                replacement = f"\"{successor['title']}\"" if successor else "the decision that replaces it"
+                replacement = f"“{successor['title']}”" if successor else "the decision that replaces it"
                 refusal = InvalidState(
                     "a superseded decision must stay accepted", hint=f"delete or edit {replacement} first"
                 )
