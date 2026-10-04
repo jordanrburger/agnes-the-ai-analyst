@@ -327,4 +327,4 @@ def test_list_rows_keep_counts_on_the_agents_own_publication(api):
     (row,) = api.as_(_agent()).get("/api/artifacts").json()["data"]
     assert row["open_comments"] == 3 and row["opens_total"] == 10
     assert row["my_tags"] == [] and row["i_watch"] is False
-    assert row["capabilities"]["edit"] is True and row["capabilities"]["share"] is True
+    assert row["capabilities"]["edit"] is True and row["capabilities"]["share"] is False

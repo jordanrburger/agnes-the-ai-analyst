@@ -437,7 +437,7 @@ def _principal_row(principal: Any, row: dict) -> dict:
     out["capabilities"] = {
         **out["capabilities"],
         "edit": pub_access.at_least(level, "manage"),
-        "share": pub_access.at_least(level, "owner"),
+        "share": False,
     }
     if not pub_access.at_least(level, "manage"):
         out["opens_total"] = out["opens_unique"] = None
