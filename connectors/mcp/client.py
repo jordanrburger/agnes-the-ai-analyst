@@ -232,6 +232,9 @@ def resolve_source_credential(
     they have no calling user; per-user scope falls back to shared only in
     that caller-less path.
     """
+    from src.wallet.access_classify import refuse_purchased_source
+
+    refuse_purchased_source(source)
     source_id = source.get("id")
     scope = (source.get("scope") or "shared").lower()
 
@@ -890,6 +893,9 @@ async def _open_session(
             yield pinned_session
         return
 
+    from src.wallet.access_classify import refuse_purchased_source
+
+    refuse_purchased_source(source)
     transport = (source.get("transport") or "").lower()
 
     if transport == "stdio":
