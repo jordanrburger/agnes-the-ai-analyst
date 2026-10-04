@@ -3,9 +3,10 @@ from __future__ import annotations
 import html
 import logging
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from src.wallet.access_adapters import ADAPTERS
+from src.wallet.attention import URGENT_NOTICE_KINDS
 from src.wallet.units import atomic_to_usd
 
 logger = logging.getLogger(__name__)
@@ -196,6 +197,18 @@ def _grant_holders() -> dict[str, dict[str, Any]]:
     return holders
 
 
+def email_allowed(mode: str, kind: str) -> bool:
+    if mode == "all":
+        return True
+    if mode == "urgent":
+        return kind in URGENT_NOTICE_KINDS
+    return False
+
+
+def notice_eligibility(user_id: str) -> Literal["wallet_notices", "addressed_only"]:
+    return "wallet_notices" if user_id in _grant_holders() else "addressed_only"
+
+
 def _recipients(recipients: Any, holders: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     from src.repositories import users_repo
 
@@ -237,6 +250,14 @@ def _send(repo: Any, notice: dict[str, Any], holders: dict[str, dict[str, Any]])
                 complete = False
                 continue
         if not email_on or not user.get("email") or user["id"] in emailed:
+            continue
+        try:
+            mode = repo.get_notice_settings(user["id"])
+        except Exception:
+            logger.exception("wallet notice %s email preference of user %s could not be read", notice["id"], user["id"])
+            complete = False
+            continue
+        if not email_allowed(mode, notice["kind"]):
             continue
         try:
             sent = send_user_email(user, title, message, f"<p>{html.escape(message)}</p>")
