@@ -26,7 +26,11 @@
   one. These controls and `PATCH /api/v1/wallet/merchants/{merchant_id}` now
   return the state before and after the change and the Remaining Exposure
   (reserved and signed, not yet settled) before and after, instead of the
-  bare wallet or Merchant.
+  bare wallet or Merchant. Each exposure figure carries its own `as_of`, and
+  `after_is_current` is false when the wallet or Merchant changed again
+  before the answer was assembled. A reason longer than 500 characters is
+  refused with `422 reason_too_long`; a reason given when setting or resetting
+  a Merchant's limits is kept in the audit record.
 - `GET /api/v1/wallet/merchants` adds purchase counts, the first agent that
   met the Merchant and who last changed its status; `GET /api/v1/wallet/notices`
   adds each notice's severity, the incident it belongs to and a link to the

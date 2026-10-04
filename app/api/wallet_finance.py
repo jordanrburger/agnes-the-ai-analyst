@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 from collections.abc import Iterator
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
@@ -10,7 +11,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from app.api.wallet_refs import (
     AgentRef,
@@ -42,6 +43,8 @@ from src.wallet.notices import render_notice
 from src.wallet.purchase_semantics import DeliveryOutcome, PaymentState, delivery_outcome
 from src.wallet.refusals import WalletRefused
 from src.wallet.units import atomic_to_usd, usd_to_atomic
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/wallet", tags=["wallet-finance"])
 
@@ -144,19 +147,20 @@ class WalletControlResult(BaseModel):
     after: WalletState
     exposure_before: ExposureView
     exposure: ExposureView
+    after_is_current: bool
 
 
 class FreezeBody(BaseModel):
-    reason: str | None = Field(default=None, max_length=500)
+    reason: str | None = None
 
 
 class UnfreezeBody(BaseModel):
-    reason: str | None = Field(default=None, max_length=500)
+    reason: str | None = None
 
 
 class ResumeScanBody(BaseModel):
     wallet_id: str | None = None
-    reason: str | None = Field(default=None, max_length=500)
+    reason: str | None = None
 
 
 class FinancePurchaseView(BaseModel):
@@ -278,6 +282,7 @@ class MerchantControlResult(BaseModel):
     after: MerchantView
     exposure_before: ExposureView
     exposure: ExposureView
+    after_is_current: bool
 
 
 class WalletNoticeView(BaseModel):
@@ -298,7 +303,7 @@ class WalletNotices(BaseModel):
 
 class MerchantStatusBody(BaseModel):
     status: Literal["observed", "blocked", "promoted"]
-    reason: str | None = Field(default=None, max_length=500)
+    reason: str | None = None
     daily_usd: str | None = None
     monthly_usd: str | None = None
 
@@ -347,15 +352,33 @@ def _timeline(row: dict[str, Any]) -> list[dict[str, Any]]:
     if attempts > 0:
         events.append({"event": "sent", "at": row["first_sent_at"], "detail": f"{attempts} attempt(s)"})
     if row["state"] == "settled":
-        events.append({"event": "settled", "at": row["block_time"], "detail": None})
+        events.append({"event": "settled", "at": _settlement_block(row)[1], "detail": None})
     elif row["state"] in ("released", "refused"):
         events.append({"event": row["state"], "at": row["resolved_at"], "detail": row["refusal"]})
     return events
 
 
+def _settlement_block(row: dict[str, Any]) -> tuple[int | None, datetime | None]:
+    block_number, block_time = row["block_number"], row["block_time"]
+    if block_time is None and row["tx_hash"]:
+        event = next(
+            (
+                e
+                for e in row.get("chain_events") or []
+                if e.get("tx_hash") == row["tx_hash"] and e.get("block_time") is not None
+            ),
+            None,
+        )
+        if event is not None:
+            block_time = event["block_time"]
+            block_number = block_number if block_number is not None else event["block_number"]
+    return block_number, block_time
+
+
 def _purchase_detail(row: dict[str, Any]) -> dict[str, Any]:
     mandate = row["mandate"]
     tx_hash = row["tx_hash"]
+    block_number, block_time = _settlement_block(row)
     return {
         **_purchase_view(row),
         "expected_deliverable": row["expected_deliverable"],
@@ -374,8 +397,8 @@ def _purchase_detail(row: dict[str, Any]) -> dict[str, Any]:
         if row["state"] != "settled" or not tx_hash
         else {
             "tx_hash": tx_hash,
-            "block_number": row["block_number"],
-            "block_time": row["block_time"],
+            "block_number": block_number,
+            "block_time": block_time,
             "explorer_url": _explorer_url(row["network"], tx_hash),
         },
         "delivery": {
@@ -412,8 +435,31 @@ def _agent(agent_id: str | None) -> AgentRef | None:
     )
 
 
+class _Identities:
+    def __init__(self) -> None:
+        self._people: dict[str, PersonRef | None] = {}
+        self._agents: dict[str, AgentRef | None] = {}
+
+    def person(self, user_id: str | None) -> PersonRef | None:
+        if not user_id:
+            return None
+        if user_id not in self._people:
+            self._people[user_id] = _person(user_id)
+        return self._people[user_id]
+
+    def agent(self, agent_id: str | None) -> AgentRef | None:
+        if not agent_id:
+            return None
+        if agent_id not in self._agents:
+            self._agents[agent_id] = _agent(agent_id)
+        return self._agents[agent_id]
+
+
 def _merchant_view(
-    row: dict[str, Any], totals: dict[str, dict[str, int]], counts: dict[str, dict[str, int]]
+    row: dict[str, Any],
+    totals: dict[str, dict[str, int]],
+    counts: dict[str, dict[str, int]],
+    identities: _Identities,
 ) -> dict[str, Any]:
     spend = totals.get(row["id"], _NO_SPEND)
     count = counts.get(row["id"], {})
@@ -432,10 +478,10 @@ def _merchant_view(
         "spent_month_usd": atomic_to_usd(spend["settled_month"]),
         "outstanding_usd": atomic_to_usd(spend["outstanding"]),
         "first_seen_agent_id": row["first_seen_agent_id"],
-        "first_seen_agent": _agent(row["first_seen_agent_id"]),
+        "first_seen_agent": identities.agent(row["first_seen_agent_id"]),
         "purchase_count": int(count.get("total", 0)),
         "settled_count": int(count.get("settled", 0)),
-        "status_changed_by": _person(row.get("status_changed_by")),
+        "status_changed_by": identities.person(row.get("status_changed_by")),
         "status_changed_at": row.get("status_changed_at"),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -602,13 +648,43 @@ def _low_balance_threshold() -> int | None:
         return None
 
 
+def _setting_int(key: str, default: int) -> int:
+    raw = get_value("wallet", key, default=default)
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        value = 0
+    if value > 0:
+        return value
+    logger.warning("wallet.%s is not a positive whole number (%r); using %s", key, raw, default)
+    return default
+
+
 def _minutes(key: str, default: int) -> timedelta:
-    return timedelta(minutes=int(get_value("wallet", key, default=default)))
+    return timedelta(minutes=_setting_int(key, default))
+
+
+_MAX_REASON = 500
+_WALLET_CONTROL_FIELDS = ("status", "status_changed_by", "status_changed_at", "status_reason", "scan_halted_reason")
+_MERCHANT_CONTROL_FIELDS = (
+    "status",
+    "status_reason",
+    "daily_atomic",
+    "monthly_atomic",
+    "status_changed_by",
+    "status_changed_at",
+)
 
 
 def _reason(value: str | None) -> str | None:
     text = (value or "").strip()
+    if len(text) > _MAX_REASON:
+        raise HTTPException(status_code=422, detail={"code": "reason_too_long", "max_length": _MAX_REASON})
     return text or None
+
+
+def _unchanged(current: dict[str, Any] | None, after: dict[str, Any], fields: tuple[str, ...]) -> bool:
+    return current is not None and all(current.get(f) == after.get(f) for f in fields)
 
 
 def _exposure(scope: Literal["wallet", "user", "mandate", "merchant"], scope_id: str) -> ExposureView:
@@ -639,6 +715,8 @@ def _transition(
         raise HTTPException(status_code=404, detail={"code": "wallet_not_provisioned"})
     if not changed or wallet is None:
         raise HTTPException(status_code=409, detail={"code": f"wallet_not_{from_status}"})
+    if exposure_before.id != before["id"]:
+        exposure_before = _exposure("wallet", before["id"])
     log_control_change(
         actor["id"],
         action,
@@ -647,11 +725,13 @@ def _transition(
         control_state("wallet", wallet),
         reason,
     )
+    exposure = _exposure("wallet", wallet["id"])
     return {
         "before": _wallet_state(before),
         "after": _wallet_state(wallet),
         "exposure_before": exposure_before,
-        "exposure": _exposure("wallet", wallet["id"]),
+        "exposure": exposure,
+        "after_is_current": _unchanged(repo.get_wallet(wallet["id"]), wallet, _WALLET_CONTROL_FIELDS),
     }
 
 
@@ -683,7 +763,7 @@ def wallet_overview(actor: dict = Depends(_wallet_reader)):
         stale_after=stale_after,
         overdue=finance.overdue_signed(wallet["id"], now - _minutes("unresolved_alert_minutes", 15)),
         unexplained=finance.unexplained_since(
-            wallet["id"], now - timedelta(days=int(get_value("wallet", "attention_window_days", default=7)))
+            wallet["id"], now - timedelta(days=_setting_int("attention_window_days", 7))
         ),
         now=now,
     )
@@ -821,7 +901,8 @@ def list_merchants(_actor: dict = Depends(_wallet_reader)):
     repo = wallet_repo()
     totals = repo.merchant_totals(datetime.now(UTC))
     counts = wallet_finance_repo().merchant_counts()
-    return [_merchant_view(r, totals, counts) for r in repo.list_merchants()]
+    identities = _Identities()
+    return [_merchant_view(r, totals, counts, identities) for r in repo.list_merchants()]
 
 
 @router.get("/notices", response_model=WalletNotices)
@@ -842,11 +923,17 @@ def list_wallet_notices(
     """
     repo = wallet_repo()
     rows = repo.list_notices(limit=limit, kind=kind, before=before, before_id=before_id)
-    live = repo.get_active_wallet()
-    wallet_id = live["id"] if live is not None else None
+    purchase_wallets: dict[str, str | None] = {}
     notices = []
     for row in rows:
         payload = row["payload"] if isinstance(row["payload"], dict) else {}
+        wallet_id = None
+        purchase_id = payload.get("purchase_id")
+        if isinstance(purchase_id, str) and purchase_id:
+            if purchase_id not in purchase_wallets:
+                purchase = repo.get_purchase(purchase_id)
+                purchase_wallets[purchase_id] = purchase["wallet_id"] if purchase else None
+            wallet_id = purchase_wallets[purchase_id]
         title, message = render_notice(row["kind"], row["payload"])
         notices.append(
             {
@@ -874,14 +961,16 @@ def set_merchant_status(
     """Block (with a reason), set limits for (daily and monthly USD ceilings) or reset a Merchant.
 
     Returns the Merchant before and after the change and its Remaining Exposure (reserved and signed, not yet
-    settled) before and after.
+    settled) before and after, each read on its own with its `as_of`. `after_is_current` is false when the
+    Merchant changed again before the response was assembled.
     """
     repo = wallet_repo()
+    audit_reason = _reason(body.reason)
     reason: str | None = None
     daily: int | None = None
     monthly: int | None = None
     if body.status == "blocked":
-        reason = _reason(body.reason)
+        reason = audit_reason
         if not reason:
             raise HTTPException(status_code=422, detail={"code": "reason_required"})
     elif body.status == "promoted":
@@ -903,15 +992,19 @@ def set_merchant_status(
         f"merchant:{merchant_id}",
         control_state("merchant", before),
         control_state("merchant", row),
-        reason,
+        audit_reason,
     )
+    exposure = _exposure("merchant", merchant_id)
+    current = next((m for m in repo.list_merchants() if m["id"] == merchant_id), None)
     totals = repo.merchant_totals(datetime.now(UTC))
     counts = wallet_finance_repo().merchant_counts()
+    identities = _Identities()
     return {
-        "before": _merchant_view(before, totals, counts),
-        "after": _merchant_view(row, totals, counts),
+        "before": _merchant_view(before, totals, counts, identities),
+        "after": _merchant_view(row, totals, counts, identities),
         "exposure_before": exposure_before,
-        "exposure": _exposure("merchant", merchant_id),
+        "exposure": exposure,
+        "after_is_current": _unchanged(current, row, _MERCHANT_CONTROL_FIELDS),
     }
 
 
@@ -975,9 +1068,11 @@ def resume_wallet_scan(
         control_state("wallet", wallet),
         reason,
     )
+    exposure = _exposure("wallet", wallet_id)
     return {
         "before": _wallet_state(before),
         "after": _wallet_state(wallet),
         "exposure_before": exposure_before,
-        "exposure": _exposure("wallet", wallet_id),
+        "exposure": exposure,
+        "after_is_current": _unchanged(repo.get_wallet(wallet_id), wallet, _WALLET_CONTROL_FIELDS),
     }

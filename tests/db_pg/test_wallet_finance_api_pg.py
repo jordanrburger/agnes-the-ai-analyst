@@ -5,7 +5,6 @@ import csv
 import io
 import json
 import uuid
-from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import sqlalchemy as sa
@@ -315,31 +314,43 @@ def test_csv_carries_export_filters_and_as_of(env):
     assert rows[0]["export_as_of"] == as_of
 
 
+def _commit_after_as_of(monkeypatch, action):
+    import src.repositories.wallet_finance_pg as finance_pg
+
+    real = finance_pg._as_of
+    pending = [action]
+
+    def as_of_then_commit(conn):
+        stamp = real(conn)
+        while pending:
+            pending.pop()()
+        return stamp
+
+    monkeypatch.setattr(finance_pg, "_as_of", as_of_then_commit)
+
+
 def test_csv_snapshot_ignores_settlement_during_export(env, monkeypatch):
-    from src.repositories import wallet_finance_repo
-
-    signed = _reserve(env, amount=2 * USD)
-    _sign(env, signed)
-    _reserve(env, amount=1 * USD)
-    cls = type(wallet_finance_repo())
-    real = cls.export_purchases
-
-    @contextmanager
-    def racing(self, f, *, sort, order):
-        with real(self, f, sort=sort, order=order) as (as_of, rows):
-
-            def gen():
-                for i, row in enumerate(rows):
-                    if i == 0:
-                        env["repo"].mark_settled(signed["id"], uuid.uuid4().hex, "0x" + uuid.uuid4().hex, 100)
-                    yield row
-
-            yield as_of, gen()
-
-    monkeypatch.setattr(cls, "export_purchases", racing)
-    rows = {row["purchase_id"]: row for row in _csv_rows(_page_csv(env, sort="amount", order="asc").text)}
+    signed = _signed(env, amount=2 * USD)
+    _signed(env, amount=1 * USD)
+    _commit_after_as_of(
+        monkeypatch,
+        lambda: env["repo"].mark_settled(signed["id"], uuid.uuid4().hex, "0x" + uuid.uuid4().hex, 100),
+    )
+    r = _page_csv(env, sort="amount", order="asc")
+    rows = {row["purchase_id"]: row for row in _csv_rows(r.text)}
     assert rows[signed["id"]]["payment_state"] == "signed"
-    assert env["repo"].get_purchase(signed["id"])["state"] == "settled"
+    settled = env["repo"].get_purchase(signed["id"])
+    assert settled["state"] == "settled"
+    assert settled["resolved_at"] > datetime.fromisoformat(r.headers["x-export-as-of"])
+
+
+def test_page_total_and_rows_from_one_snapshot(env, monkeypatch):
+    _signed(env)
+    _signed(env)
+    _commit_after_as_of(monkeypatch, lambda: _signed(env))
+    page = _page(env)
+    assert page["total"] == 2 and len(page["purchases"]) == 2
+    assert _page(env)["total"] == 3
 
 
 def test_csv_requires_reader(env):
@@ -514,7 +525,8 @@ def test_resume_scan_audited(env):
 def test_notice_related_record_and_incident_key(env):
     wid = env["wallet"]["id"]
     env["repo"].enqueue_notice("n1", "wallet.scan_halted", {"grant": "wallet"}, {"wallet_id": wid, "reason": "gap"})
-    env["repo"].enqueue_notice("n2", "purchase.unresolved", {"grant": "wallet"}, {"purchase_id": "p_1"})
+    purchase = _signed(env)
+    env["repo"].enqueue_notice("n2", "purchase.unresolved", {"grant": "wallet"}, {"purchase_id": purchase["id"]})
     env["repo"].enqueue_notice("n3", "wallet.topup", {"grant": "wallet"}, {"amount_atomic": USD})
     r = env["client"].get(f"{API}/notices", headers=_reader(env))
     assert r.status_code == 200, r.text
@@ -524,5 +536,161 @@ def test_notice_related_record_and_incident_key(env):
     assert halted["related"] is None
     unresolved = notices["purchase.unresolved"]
     assert unresolved["incident_key"] == f"overdue_settlement:wallet:{wid}"
-    assert unresolved["related"] == {"type": "purchase", "id": "p_1", "href": "/wallet/purchases/p_1"}
+    pid = purchase["id"]
+    assert unresolved["related"] == {"type": "purchase", "id": pid, "href": f"/wallet/purchases/{pid}"}
     assert notices["wallet.topup"]["severity"] == "info"
+
+
+def _settings(monkeypatch, values):
+    from app import instance_config
+
+    real = instance_config.get_value
+
+    def fake(*keys, default=None):
+        if len(keys) == 2 and keys[0] == "wallet" and keys[1] in values:
+            return values[keys[1]]
+        return real(*keys, default=default)
+
+    monkeypatch.setattr("app.api.wallet_finance.get_value", fake)
+
+
+def test_overview_bad_settings_fall_back_to_defaults(env, chain, monkeypatch, caplog):
+    import logging
+
+    overdue = _signed(env)
+    _set(env, overdue, signed_at=datetime.now(UTC) - timedelta(minutes=20))
+    for bad in ("abc", "-5", "0", None):
+        _settings(
+            monkeypatch,
+            {"reconciliation_stale_minutes": bad, "unresolved_alert_minutes": bad, "attention_window_days": bad},
+        )
+        with caplog.at_level(logging.WARNING):
+            r = env["client"].get(f"{API}/overview", headers=env["fin"])
+        assert r.status_code == 200, r.text
+        assert "overdue_settlement" in [a["kind"] for a in r.json()["attention"]]
+    assert "unresolved_alert_minutes" in caplog.text
+
+
+def test_wallet_control_flags_a_change_after_the_control(env, monkeypatch):
+    from src.repositories import wallet_finance_repo
+
+    cls = type(wallet_finance_repo())
+    real = cls.exposure
+    calls = []
+
+    def racing(self, scope, scope_id):
+        calls.append(scope_id)
+        if len(calls) == 2:
+            with env["repo"]._engine.begin() as conn:
+                conn.execute(sa.text("UPDATE wallets SET status_reason = 'changed' WHERE id = :i"), {"i": scope_id})
+        return real(self, scope, scope_id)
+
+    r = env["client"].post(f"{API}/freeze", headers=env["fin"], json={"reason": "first"})
+    assert r.status_code == 200 and r.json()["after_is_current"] is True
+    monkeypatch.setattr(cls, "exposure", racing)
+    r = env["client"].post(f"{API}/unfreeze", headers=env["fin"], json={"reason": "second"})
+    assert r.status_code == 200, r.text
+    assert r.json()["after_is_current"] is False
+
+
+def test_wallet_control_exposure_before_belongs_to_the_controlled_wallet(env, monkeypatch):
+    real_wallet = env["wallet"]["id"]
+    cls = type(env["repo"])
+    real = cls.get_active_wallet
+    seen = []
+
+    def rotated(self):
+        row = real(self)
+        if not seen:
+            seen.append(1)
+            return {**row, "id": "older-wallet"}
+        return row
+
+    monkeypatch.setattr(cls, "get_active_wallet", rotated)
+    r = env["client"].post(f"{API}/freeze", headers=env["fin"], json={"reason": "x"})
+    assert r.status_code == 200, r.text
+    assert r.json()["exposure_before"]["id"] == real_wallet
+
+
+def test_merchant_reason_kept_for_limits_and_reset(env):
+    mid = env["merchant"]["id"]
+    body = {"status": "promoted", "daily_usd": "2", "monthly_usd": "9", "reason": "contract signed"}
+    r = env["client"].patch(f"{API}/merchants/{mid}", headers=env["fin"], json=body)
+    assert r.status_code == 200, r.text
+    assert _audits("wallet.merchant.update")[0]["reason"] == "contract signed"
+    r = env["client"].patch(
+        f"{API}/merchants/{mid}", headers=env["fin"], json={"status": "observed", "reason": "ended"}
+    )
+    assert r.status_code == 200
+    assert [a["reason"] for a in _audits("wallet.merchant.update")][:2] in (
+        ["ended", "contract signed"],
+        ["contract signed", "ended"],
+    )
+
+
+def test_merchant_identities_are_looked_up_once_per_request(env, monkeypatch):
+    from src.repositories import users_repo
+
+    for i in range(3):
+        merchant, _ = env["repo"].upsert_merchant(f"https://m{i}.example", "0x" + f"{i:02d}" * 20, "base-sepolia", "a1")
+        env["repo"].update_merchant(merchant["id"], "blocked", "r", None, None, by="owner1")
+    cls = type(users_repo())
+    real = cls.get_by_id
+    asked = []
+
+    def counting(self, user_id):
+        asked.append(user_id)
+        return real(self, user_id)
+
+    monkeypatch.setattr(cls, "get_by_id", counting)
+    rows = env["client"].get(f"{API}/merchants", headers=env["fin"]).json()
+    assert sum(1 for r in rows if r["status_changed_by"]) == 3
+    assert asked.count("owner1") == 1
+
+
+def test_purchase_detail_block_time_falls_back_to_the_chain_event(env):
+    purchase = _settled_purchase(env)
+    tx = env["repo"].get_purchase(purchase["id"])["tx_hash"]
+    when = datetime(2026, 3, 4, 5, 6, tzinfo=UTC)
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO wallet_chain_events (id, wallet_id, chain_id, tx_hash, log_index, block_number,"
+                " block_hash, kind, purchase_id, block_time) VALUES (:i, :w, 84532, :t, 0, 77, '0xb',"
+                " 'transfer_out', :p, :bt)"
+            ),
+            {"i": uuid.uuid4().hex, "w": env["wallet"]["id"], "t": tx, "p": purchase["id"], "bt": when},
+        )
+    body = _detail(env, purchase)
+    assert datetime.fromisoformat(body["settlement"]["block_time"]) == when
+    events = {e["event"]: e for e in body["timeline"]}
+    assert datetime.fromisoformat(events["settled"]["at"]) == when
+
+
+def test_long_reasons_are_a_typed_422(env):
+    _halt(env)
+    long = "x" * 501
+    c, h = env["client"], env["fin"]
+    mid = env["merchant"]["id"]
+    for r in (
+        c.post(f"{API}/freeze", headers=h, json={"reason": long}),
+        c.post(f"{API}/unfreeze", headers=h, json={"reason": long}),
+        c.post(f"{API}/resume-scan", headers=h, json={"reason": long}),
+        c.patch(f"{API}/merchants/{mid}", headers=h, json={"status": "blocked", "reason": long}),
+    ):
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["code"] == "reason_too_long"
+    assert env["repo"].get_active_wallet()["status"] == "active"
+
+
+def test_notice_of_an_old_wallet_keeps_that_wallets_incident(env):
+    old = env["wallet"]["id"]
+    purchase = _signed(env)
+    env["repo"].create_wallet("0x" + "ef" * 20, "base-sepolia", "0x036CbD53842c5426634e7929541eC2318f3dCF7e")
+    env["repo"].enqueue_notice("u1", "purchase.unresolved", {"grant": "wallet"}, {"purchase_id": purchase["id"]})
+    env["repo"].enqueue_notice("u2", "purchase.unresolved", {"grant": "wallet"}, {})
+    notices = {n["id"]: n for n in env["client"].get(f"{API}/notices", headers=env["fin"]).json()["notices"]}
+    keys = sorted(n["incident_key"] for n in notices.values())
+    assert f"overdue_settlement:wallet:{old}" in keys
+    orphan = next(n for n in notices.values() if n["related"] is None)
+    assert orphan["incident_key"] == f"notice:{orphan['id']}"
