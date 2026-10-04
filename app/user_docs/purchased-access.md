@@ -107,8 +107,11 @@ was read. When the service cannot be reached the balance is shown as
 
 ## For finance
 
-Finance (an admin or a member of a group with the Agent Wallet grant) sees
-every access on the finance list: `agnes admin wallet access list`. With a
+Finance sees every access on the Access page of [Wallet](/wallet):
+who bought it, whose allowance paid, its status, the balance at the merchant,
+expiry, who may call it and its calls. Admins and members of a group with the
+Agent Wallet grant can act on it; Finance Readers can read and export it.
+From the terminal, `agnes admin wallet access list` shows the same list. With a
 person's own login, not an agent token, finance can:
 
 - **revoke** an access: `agnes admin wallet access revoke <id> --reason ...`;
