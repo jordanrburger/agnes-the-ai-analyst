@@ -1,6 +1,6 @@
 # Session telemetry client setup — design
 
-Status: proposed. Second of three specs for session telemetry:
+Status: decision 1 (minting route) approved 2026-10-04; the rest proposed. Second of three specs for session telemetry:
 
 1. [Session telemetry ingest](2026-10-03-session-telemetry-ingest-design.md): the endpoint, the store, the projection.
 2. **Client setup** (this document): how a person's Claude Code and Codex start sending to it.
