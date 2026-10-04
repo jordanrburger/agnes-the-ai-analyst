@@ -184,7 +184,7 @@ describe('ArtifactsPreviewPage', () => {
     expect(pane('list')).not.toBeNull()
     expect(pane('inspector')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Rough notes' }))
-    await screen.findByRole('dialog')
+    await screen.findByRole('complementary', { name: 'Artifact details' })
     expect(pane('inspector')).not.toBeNull()
   })
 
@@ -356,7 +356,7 @@ describe('ArtifactsPreviewPage', () => {
     )
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Quarterly review' }))
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('complementary', { name: 'Artifact details' })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Watch' }))
     expect(
       await within(dialog).findByRole('link', { name: 'Set up a watch channel' }),
@@ -484,22 +484,28 @@ describe('ArtifactsPreviewPage', () => {
     mount()
     await screen.findByText('Quarterly review')
     fireEvent.keyDown(document.body, { key: 'ArrowDown' })
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('complementary', { name: 'Artifact details' })
     expect(within(dialog).getAllByText('Quarterly review').length).toBeGreaterThan(0)
     fireEvent.keyDown(document.body, { key: 'ArrowDown' })
     await waitFor(() =>
-      expect(within(screen.getByRole('dialog')).getAllByText('Rough notes').length).toBeGreaterThan(
-        0,
-      ),
+      expect(
+        within(screen.getByRole('complementary', { name: 'Artifact details' })).getAllByText(
+          'Rough notes',
+        ).length,
+      ).toBeGreaterThan(0),
     )
     fireEvent.keyDown(document.body, { key: 'ArrowUp' })
     await waitFor(() =>
       expect(
-        within(screen.getByRole('dialog')).getAllByText('Quarterly review').length,
+        within(screen.getByRole('complementary', { name: 'Artifact details' })).getAllByText(
+          'Quarterly review',
+        ).length,
       ).toBeGreaterThan(0),
     )
     fireEvent.keyDown(document.body, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() =>
+      expect(screen.queryByRole('complementary', { name: 'Artifact details' })).toBeNull(),
+    )
   })
 
   it('the slash key focuses the search field', async () => {

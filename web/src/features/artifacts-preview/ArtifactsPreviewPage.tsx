@@ -28,7 +28,7 @@ import {
   type PreviewApi,
 } from './api'
 import { ArtifactRow } from './ArtifactRow'
-import { Inspector } from './adapters'
+import { Inspector } from './Inspector'
 import { ListHeader } from './ListHeader'
 import { Explainer, NEW_ARTIFACT_PATH } from './Explainer'
 import { FeedbackButton } from './FeedbackButton'
