@@ -881,6 +881,7 @@ class WalletAccessPgRepository:
                 sa.text(
                     "SELECT id AS credential_id, access_id, 'credential' AS kind, CAST(:cred_prefix AS text) || id AS name"
                     " FROM access_credentials WHERE cleanup_after <= :now AND credential_cleaned_at IS NULL"
+                    " AND (scrub_until IS NULL OR scrub_until <= :now)"
                     " UNION ALL SELECT id, access_id, 'recovery', CAST(:rec_prefix AS text) || id FROM access_credentials"
                     " WHERE recovery_status IS NOT NULL AND recovery_expires_at <= :now ORDER BY 3, 1"
                 ),
@@ -898,6 +899,51 @@ class WalletAccessPgRepository:
                 {"id": credential_id},
             )
         return result.rowcount > 0
+
+    def balance_poll_due(self, older_than: datetime) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT c.*, a.adapter, a.funding_user_id AS access_funding_user_id FROM access_credentials c"
+                    " JOIN purchased_access a ON a.id = c.access_id WHERE c.status = 'active' AND a.status = 'active'"
+                    " AND c.credential_cleaned_at IS NULL"
+                    " AND (c.balance_observed_at IS NULL OR c.balance_observed_at < :older)"
+                    " ORDER BY c.balance_observed_at NULLS FIRST"
+                ),
+                {"older": older_than},
+            ).all()
+        return _rows(rows)
+
+    def stale_projections(self) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.id FROM purchased_access a LEFT JOIN mcp_sources s ON s.id = a.mcp_source_id"
+                    " WHERE a.status <> 'active' AND (a.projection_enabled OR COALESCE(s.enabled, false))"
+                    " ORDER BY a.id"
+                )
+            ).all()
+        return [r.id for r in rows]
+
+    def orphan_secret_names(self, older_than: datetime) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT s.name FROM system_secrets s WHERE s.updated_at < :older AND ("
+                    " (position(:cred IN s.name) = 1 AND NOT EXISTS (SELECT 1 FROM access_credentials c"
+                    " WHERE c.id = substr(s.name, :cred_len + 1)))"
+                    " OR (position(:rec IN s.name) = 1 AND NOT EXISTS (SELECT 1 FROM access_credentials c"
+                    " WHERE c.id = substr(s.name, :rec_len + 1)))) ORDER BY s.name"
+                ),
+                {
+                    "older": older_than,
+                    "cred": CREDENTIAL_SECRET_PREFIX,
+                    "cred_len": len(CREDENTIAL_SECRET_PREFIX),
+                    "rec": RECOVERY_SECRET_PREFIX,
+                    "rec_len": len(RECOVERY_SECRET_PREFIX),
+                },
+            ).all()
+        return [r.name for r in rows]
 
     def projection_pending(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
