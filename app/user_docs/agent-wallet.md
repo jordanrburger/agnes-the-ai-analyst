@@ -59,8 +59,9 @@ surface can never set a key, an allowance or a limit.
    promote <id> --daily-usd ... --monthly-usd ...` sets ceilings for it, and
    `merchant unblock <id>` undoes a block.
 7. **Freeze.** `agnes admin wallet freeze` stops all new spending at once,
-   and signed payments are no longer re-sent to the merchant when an agent
-   retries; `unfreeze` resumes both. Turning the `wallet` switch off does the
+   and signed payments are no longer re-sent to the merchant, neither when an
+   agent retries nor by a purchase that is still retrying its own delivery
+   (the attempt already on its way finishes); `unfreeze` resumes both. Turning the `wallet` switch off does the
    same. A payment the merchant already received can still settle on the
    chain, and one that never settles is released when it expires.
 
