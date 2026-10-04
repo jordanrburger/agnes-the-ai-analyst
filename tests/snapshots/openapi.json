@@ -16925,6 +16925,10 @@
             "type": "string"
           },
           "kind": {
+            "enum": [
+              "fetch",
+              "access"
+            ],
             "title": "Kind",
             "type": "string"
           },

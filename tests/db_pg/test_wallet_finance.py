@@ -745,3 +745,8 @@ def test_wallet_page_and_rail_hidden_on_the_duckdb_backend_even_with_the_switch_
     headers = {"Authorization": f"Bearer {admin_token}"}
     assert client.get("/wallet", headers=headers, follow_redirects=False).status_code == 403
     assert 'id="nav-wallet"' not in client.get("/library", headers=headers).text
+
+
+def test_finance_purchase_kind_is_a_closed_set(env):
+    schema = env["client"].app.openapi()["components"]["schemas"]["FinancePurchaseView"]
+    assert schema["properties"]["kind"]["enum"] == ["fetch", "access"]

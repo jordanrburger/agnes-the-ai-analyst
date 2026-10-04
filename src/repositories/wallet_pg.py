@@ -117,9 +117,8 @@ def _row(row: Any) -> dict[str, Any] | None:
     return dict(row._mapping) if row is not None else None
 
 
-def _fence_access_operation(
-    conn: Connection, credential_id: str | None, operation_token: str | None, now: datetime
-) -> Refusal | None:
+def _fence_access_operation(conn: Connection, credential_id: str | None, operation_token: str | None) -> Refusal | None:
+    now = datetime.now(UTC)
     row = conn.execute(sa.text(_LOCKED_OPERATION), {"id": credential_id}).first() if credential_id else None
     if row is None:
         return Refusal.access_operation_lost
@@ -141,6 +140,13 @@ def _fence_access_operation(
         {"lease": lease, "id": credential_id},
     )
     return None
+
+
+def _credential_has_purchase(conn: Connection, credential_id: str) -> bool:
+    found = conn.execute(
+        sa.text("SELECT 1 FROM wallet_purchases WHERE access_credential_id = :c LIMIT 1"), {"c": credential_id}
+    ).first()
+    return found is not None
 
 
 def _check_kind(fields: dict[str, Any]) -> None:
@@ -857,7 +863,9 @@ class WalletPgRepository:
             if existing is not None:
                 return existing, False
             if fields.get("kind") == "access":
-                lost = _fence_access_operation(conn, fields["access_credential_id"], access_operation_token, now)
+                lost = _fence_access_operation(conn, fields["access_credential_id"], access_operation_token)
+                if lost is None and _credential_has_purchase(conn, fields["access_credential_id"]):
+                    lost = Refusal.access_operation_lost
                 if lost is not None:
                     raise WalletRefused(lost)
             refusal = _authority_refusal(
@@ -919,6 +927,18 @@ class WalletPgRepository:
                 {"u": funding_user_id, "k": idempotency_key},
             ).first()
         return _row(row)
+
+    def claim_settled_resend(self, purchase_id: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE wallet_purchases SET updated_at = clock_timestamp() WHERE id = :id AND kind = 'access'"
+                    " AND state = 'settled' AND resolved_at IS NOT NULL AND updated_at <= resolved_at"
+                    " AND (response_status IS NULL OR response_status NOT BETWEEN 200 AND 299)"
+                ),
+                {"id": purchase_id},
+            )
+        return result.rowcount == 1
 
     def purchase_for_credential(self, credential_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -1069,7 +1089,7 @@ class WalletPgRepository:
             if refusal is None and wallet is not None and wallet["address"].lower() != signer_address.lower():
                 refusal = Refusal.wallet_frozen
             if refusal is None and purchase["kind"] == "access":
-                refusal = _fence_access_operation(conn, purchase["access_credential_id"], access_operation_token, now)
+                refusal = _fence_access_operation(conn, purchase["access_credential_id"], access_operation_token)
             if refusal is not None:
                 self._transition(conn, purchase_id, ("reserved",), "released", refusal=refusal.value)
                 return False

@@ -5,9 +5,10 @@ import base64
 import hashlib
 import json
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
@@ -99,6 +100,13 @@ class AccessResponseMeta:
 
 class AccessCapture(Protocol):
     def capture(self, purchase_id: str, status: int | None, body: bytes | None) -> None: ...
+
+
+@dataclass(frozen=True)
+class _Access:
+    capture: AccessCapture
+    credential_id: str
+    operation_token: str = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -194,7 +202,7 @@ def _access_meta(response: _Response) -> AccessResponseMeta:
 def _check_access_fields(req: PurchaseRequest, capture: AccessCapture | None) -> None:
     linked = (req.access_fingerprint, req.access_credential_id, req.access_operation_token)
     if req.kind == "access":
-        if not access_adapters.is_adapter_purchase_url(req.url):
+        if not _is_exact_purchase_url(req.url):
             raise InvalidPurchaseRequest("an access purchase goes to an Access Adapter purchase URL")
         if req.quote_only:
             return
@@ -205,6 +213,20 @@ def _check_access_fields(req: PurchaseRequest, capture: AccessCapture | None) ->
         return
     if req.kind != "fetch" or any(linked) or capture is not None:
         raise InvalidPurchaseRequest("only an access purchase carries access fields or a capture")
+
+
+def _is_exact_purchase_url(url: str) -> bool:
+    amounts = parse_qs(urlsplit(url).query).get("amount", [])
+    if len(amounts) != 1 or not amounts[0].isdigit():
+        return False
+    atomic = int(amounts[0]) * access_adapters.ATOMIC_PER_USD
+    for adapter in access_adapters.ADAPTERS.values():
+        try:
+            if adapter.purchase_url(atomic) == url:
+                return True
+        except WalletRefused:
+            continue
+    return False
 
 
 def _adapter_for_url(url: str) -> access_adapters.AccessAdapter | None:
@@ -342,8 +364,10 @@ class WalletService:
         spending_enabled: Callable[[], bool] | None = None,
         turn_reader: Callable[[str], Any] | None = None,
         clock: Callable[[], datetime] | None = None,
+        access_repo: Any = None,
     ):
         self._repo_override = repo
+        self._access_repo_override = access_repo
         self._http = http_client_factory or _default_http_client
         self._chain_override = chain
         self._signer_override = signer
@@ -359,6 +383,21 @@ class WalletService:
         from src.repositories import wallet_repo
 
         return wallet_repo()
+
+    def _access_repo(self) -> Any:
+        if self._access_repo_override is not None:
+            return self._access_repo_override
+        from src.repositories import wallet_access_repo
+
+        return wallet_access_repo()
+
+    async def _hold(self, access: _Access) -> None:
+        lease_s = int(access_adapters.access_setting("access_operation_lease_seconds"))
+        held = await asyncio.to_thread(
+            self._access_repo().renew_lease, access.credential_id, access.operation_token, lease_s
+        )
+        if not held:
+            raise WalletRefused(Refusal.access_operation_lost)
 
     def _chain(self, network: Network) -> Any:
         if self._chain_override is not None:
@@ -404,14 +443,17 @@ class WalletService:
     ) -> PurchaseOutcome | PurchaseQuote:
         _check_access_fields(req, capture)
         if req.kind == "access":
+            access = None
+            if capture is not None and req.access_credential_id and req.access_operation_token:
+                access = _Access(capture, req.access_credential_id, req.access_operation_token)
             with credential_scope():
-                return await self._purchase(spender, req, capture)
+                return await self._purchase(spender, req, access)
         if access_adapters.is_adapter_purchase_url(req.url):
             raise WalletRefused(Refusal.use_buy_access)
         return await self._purchase(spender, req, None)
 
     async def _purchase(
-        self, spender: Spender, req: PurchaseRequest, capture: AccessCapture | None
+        self, spender: Spender, req: PurchaseRequest, access: _Access | None
     ) -> PurchaseOutcome | PurchaseQuote:
         started = self._clock()
         prepared = _prepare(req)
@@ -421,7 +463,7 @@ class WalletService:
         if not req.quote_only:
             existing = await asyncio.to_thread(repo.get_purchase_by_key, spender.funding_user_id, req.idempotency_key)
             if existing is not None:
-                return await self._replay(repo, spender, existing, prepared, req.kind, capture)
+                return await self._replay(repo, spender, existing, prepared, req.kind, access)
         if not self._spending_enabled():
             raise WalletRefused(Refusal.wallet_disabled)
         wallet = await asyncio.to_thread(repo.get_active_wallet)
@@ -458,6 +500,8 @@ class WalletService:
                     state=None,
                 )
             requirement = self._requirement(first, network, max_atomic)
+            if req.quote_only and req.kind == "access":
+                return await self._access_quote(repo, requirement, prepared.url)
             merchant = await self._known_merchant(repo, spender, requirement, prepared.url, network, started)
             if req.quote_only:
                 return PurchaseQuote(
@@ -516,20 +560,33 @@ class WalletService:
                 **access_fence,
             )
             if not created:
-                return await self._replay(repo, spender, row, prepared, req.kind, capture)
+                return await self._replay(repo, spender, row, prepared, req.kind, access)
             signed = await self._sign(repo, row, requirement, network, access_fence)
             if signed is None:
                 current = await asyncio.to_thread(repo.get_purchase, row["id"])
                 if current is not None and current["state"] == "signed":
-                    return await self._replay(repo, spender, current, prepared, req.kind, capture)
+                    return await self._replay(repo, spender, current, prepared, req.kind, access)
                 refusal = _refusal_of(current)
                 if current is not None and refusal is Refusal.purchase_released:
                     raise _released_unsigned(current)
                 raise WalletRefused(refusal)
             header, valid_before = signed
             return await self._deliver(
-                repo, client, row, prepared, header, valid_before, _merchant_view(merchant), capture
+                repo, client, row, prepared, header, valid_before, _merchant_view(merchant), access
             )
+
+    async def _access_quote(self, repo: Any, requirement: PaymentRequirement, url: str) -> PurchaseQuote:
+        origin = canonical_origin(url)
+        if await asyncio.to_thread(repo.origin_blocked, origin):
+            raise WalletRefused(Refusal.merchant_blocked)
+        return PurchaseQuote(
+            amount_usd=atomic_to_usd(requirement.amount),
+            merchant={"id": None, "origin": origin, "pay_to": requirement.pay_to, "display_name": None, "status": None},
+            pay_to=requirement.pay_to,
+            network=requirement.network,
+            asset=requirement.asset,
+            resource=requirement.resource or url,
+        )
 
     def _requirement(self, first: _Response, network: Network, max_atomic: int) -> PaymentRequirement:
         if len(first.headers.get("payment-required", "")) > MAX_PAYMENT_HEADER:
@@ -642,7 +699,7 @@ class WalletService:
         header: tuple[str, str],
         valid_before: datetime,
         merchant: dict[str, Any],
-        capture: AccessCapture | None = None,
+        access: _Access | None = None,
     ) -> PurchaseOutcome:
         last = _NO_RESPONSE
         attempts = 0
@@ -653,14 +710,16 @@ class WalletService:
                 if halted is not None:
                     break
             attempts += 1
+            if access is not None:
+                await self._hold(access)
             try:
                 last = await _send(client, prepared, header)
             except (httpx.TransportError, SSRFRejected):
                 last = _NO_RESPONSE
-            await self._persist(repo, row["id"], last, capture)
+            await self._persist(repo, row["id"], last, access)
             if last.status is not None and not _retryable(last.status):
                 break
-        if capture is not None:
+        if access is not None:
             return self._access_outcome(row, merchant, last, "signed", halted)
         return PurchaseOutcome(
             paid=True,
@@ -675,11 +734,12 @@ class WalletService:
             refusal=halted,
         )
 
-    async def _persist(self, repo: Any, purchase_id: str, response: _Response, capture: AccessCapture | None) -> None:
-        if capture is None:
+    async def _persist(self, repo: Any, purchase_id: str, response: _Response, access: _Access | None) -> None:
+        if access is None:
             await asyncio.to_thread(self._record, repo, purchase_id, response)
             return
-        await asyncio.to_thread(capture.capture, purchase_id, response.status, response.body)
+        await asyncio.to_thread(access.capture.capture, purchase_id, response.status, response.body)
+        await self._hold(access)
         await asyncio.to_thread(self._record_access, repo, purchase_id, response)
 
     @staticmethod
@@ -740,9 +800,11 @@ class WalletService:
         row: dict[str, Any],
         prepared: _Prepared,
         kind: str = "fetch",
-        capture: AccessCapture | None = None,
+        access: _Access | None = None,
     ) -> PurchaseOutcome:
         if row["kind"] != kind:
+            raise WalletRefused(Refusal.idempotency_conflict)
+        if access is not None and row["access_credential_id"] != access.credential_id:
             raise WalletRefused(Refusal.idempotency_conflict)
         if row["request_sha256"] != prepared.sha256 or row["agent_id"] != spender.agent_id:
             raise WalletRefused(Refusal.idempotency_conflict)
@@ -767,14 +829,15 @@ class WalletService:
             header = (authorization["header_name"], authorization["header_value"])
             async with self._http(_request_timeout()) as client:
                 return await self._deliver(
-                    repo, client, row, _stored_request(row), header, row["valid_before"], merchant, capture
+                    repo, client, row, _stored_request(row), header, row["valid_before"], merchant, access
                 )
         return self._stored_outcome(row, merchant)
 
-    async def redeliver(self, purchase_id: str, capture: AccessCapture) -> PurchaseOutcome:
+    async def redeliver(self, purchase_id: str, capture: AccessCapture, *, operation_token: str) -> PurchaseOutcome:
         with credential_scope():
             repo = self._repo()
             row = await self._access_row(repo, purchase_id)
+            access = _Access(capture, row["access_credential_id"], operation_token)
             merchant = {"id": row["merchant_id"], "origin": canonical_origin(row["url"])}
             if (
                 row["state"] != "signed"
@@ -790,13 +853,16 @@ class WalletService:
             header = (authorization["header_name"], authorization["header_value"])
             async with self._http(_request_timeout()) as client:
                 return await self._deliver(
-                    repo, client, row, _stored_request(row), header, row["valid_before"], merchant, capture
+                    repo, client, row, _stored_request(row), header, row["valid_before"], merchant, access
                 )
 
-    async def redeliver_settled(self, purchase_id: str, capture: AccessCapture) -> PurchaseOutcome:
+    async def redeliver_settled(
+        self, purchase_id: str, capture: AccessCapture, *, operation_token: str
+    ) -> PurchaseOutcome:
         with credential_scope():
             repo = self._repo()
             row = await self._access_row(repo, purchase_id)
+            access = _Access(capture, row["access_credential_id"], operation_token)
             merchant = {"id": row["merchant_id"], "origin": canonical_origin(row["url"])}
             adapter = _adapter_for_url(row["url"])
             authorization = row["authorization"] or {}
@@ -808,13 +874,19 @@ class WalletService:
                 or not authorization.get("header_name")
             ):
                 return self._stored_outcome(row, merchant)
+            halted = await asyncio.to_thread(self._resend_halted, repo, row)
+            if halted is not None:
+                return replace(self._stored_outcome(row, merchant), refusal=halted)
+            await self._hold(access)
+            if not await asyncio.to_thread(repo.claim_settled_resend, row["id"]):
+                return self._stored_outcome(row, merchant)
             header = (authorization["header_name"], authorization["header_value"])
             async with self._http(_request_timeout()) as client:
                 try:
                     response = await _send(client, _stored_request(row), header)
                 except (httpx.TransportError, SSRFRejected):
                     response = _NO_RESPONSE
-                await self._persist(repo, row["id"], response, capture)
+                await self._persist(repo, row["id"], response, access)
             return self._access_outcome(row, merchant, response, "settled", None)
 
     async def _access_row(self, repo: Any, purchase_id: str) -> dict[str, Any]:

@@ -86,7 +86,7 @@ class FinancePurchaseView(BaseModel):
     tx_hash: str | None
     response_status: int | None
     network: str
-    kind: str
+    kind: Literal["fetch", "access"]
     response_size: int | None
     response_sha256: str | None
 

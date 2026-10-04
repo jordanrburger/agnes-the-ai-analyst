@@ -32641,8 +32641,11 @@ export interface components {
             funding_user_id: string;
             /** Id */
             id: string;
-            /** Kind */
-            kind: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "fetch" | "access";
             /** Mandate Id */
             mandate_id: string;
             /** Merchant Id */

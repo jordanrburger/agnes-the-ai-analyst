@@ -414,18 +414,19 @@ def test_access_purchase_requires_capture(repo, access_repo, world, account):
 def test_redeliver_never_signs_or_reserves(repo, access_repo, world, account):
     merchant = AccessMerchant()
     signer = CountingSigner(account)
-    outcome, _, _, _ = _undelivered(repo, access_repo, account, merchant, signer)
+    outcome, cred, _, _ = _undelivered(repo, access_repo, account, merchant, signer)
+    token = cred["operation_token"]
     nonce = merchant.paid[0].nonce
     capture = Capture(repo)
     service = _service(repo, merchant, account, signer=signer)
-    again = _run(service.redeliver(outcome.purchase_id, capture))
+    again = _run(service.redeliver(outcome.purchase_id, capture, operation_token=token))
     assert again.status == 201 and again.body is None and again.meta.status == 201
     assert signer.calls == 1
     assert _count(repo, "wallet_purchases") == 1
     assert {p.nonce for p in merchant.paid} == {nonce}
     assert [c[1] for c in capture.calls] == [201]
     sent = len(merchant.requests)
-    assert _run(service.redeliver(outcome.purchase_id, capture)).status == 201
+    assert _run(service.redeliver(outcome.purchase_id, capture, operation_token=token)).status == 201
     assert len(merchant.requests) == sent
 
 
@@ -436,21 +437,22 @@ def test_redeliver_settled_only_with_settled_replay(repo, access_repo, world, ac
 
     merchant = AccessMerchant()
     signer = CountingSigner(account)
-    outcome, _, _, _ = _undelivered(repo, access_repo, account, merchant, signer)
+    outcome, cred, _, _ = _undelivered(repo, access_repo, account, merchant, signer)
+    token = cred["operation_token"]
     assert repo.mark_settled(outcome.purchase_id, uuid.uuid4().hex, SETTLE_TX, 100)
     service = _service(repo, merchant, account, signer=signer)
     sent = len(merchant.requests)
     capture = Capture(repo)
-    refused = _run(service.redeliver_settled(outcome.purchase_id, capture))
+    refused = _run(service.redeliver_settled(outcome.purchase_id, capture, operation_token=token))
     assert refused.status == 500 and len(merchant.requests) == sent and capture.calls == []
     replayable = dataclasses.replace(access_adapters.APIFY, settled_replay=True)
     monkeypatch.setattr(access_adapters, "ADAPTERS", MappingProxyType({"apify": replayable}))
-    again = _run(service.redeliver_settled(outcome.purchase_id, capture))
+    again = _run(service.redeliver_settled(outcome.purchase_id, capture, operation_token=token))
     assert again.status == 201 and again.body is None
     assert len(merchant.requests) == sent + 1
     assert [c[1] for c in capture.calls] == [201]
     assert signer.calls == 1
-    assert _run(service.redeliver_settled(outcome.purchase_id, capture)).status == 201
+    assert _run(service.redeliver_settled(outcome.purchase_id, capture, operation_token=token)).status == 201
     assert len(merchant.requests) == sent + 1
 
 
@@ -460,8 +462,12 @@ def test_access_purchase_runs_inside_containment(repo, access_repo, world, accou
         caplog.set_level(logging.DEBUG, logger=name)
     merchant = AccessMerchant()
     signer = CountingSigner(account)
-    outcome, _cred, _, _ = _undelivered(repo, access_repo, account, merchant, signer)
-    _run(_service(repo, merchant, account, signer=signer).redeliver(outcome.purchase_id, Capture(repo, extract=True)))
+    outcome, cred, _, _ = _undelivered(repo, access_repo, account, merchant, signer)
+    _run(
+        _service(repo, merchant, account, signer=signer).redeliver(
+            outcome.purchase_id, Capture(repo, extract=True), operation_token=cred["operation_token"]
+        )
+    )
     bad = AccessMerchant(access_body=json.dumps({"tok": TOKEN}).encode())
     key = uuid.uuid4().hex
     bad_cred = _open_second(access_repo, key)
@@ -571,7 +577,7 @@ def test_access_quote_records_nothing(repo, access_repo, world, account):
     quote = _run(service.purchase(_spender(), request))
     assert isinstance(quote, PurchaseQuote) and quote.amount_usd == "1"
     assert merchant.paid == []
-    for table in ("wallet_purchases", "purchased_access", "access_credentials", "system_secrets"):
+    for table in ("wallet_purchases", "purchased_access", "access_credentials", "system_secrets", "merchants"):
         assert _count(repo, table) == 0
     key = uuid.uuid4().hex
     cred = _open(access_repo, key)
@@ -720,3 +726,135 @@ def test_sign_with_live_operation_extends_lease(repo, access_repo, world, accoun
     assert _lease(access_repo, cred["id"]) > now + timedelta(seconds=60)
     assert repo.purchase_for_credential(cred["id"])["id"] == row["id"]
     assert repo.purchase_for_credential("nope") is None
+
+
+def _take_over(access_repo, credential_id):
+    _expire_lease(access_repo, credential_id)
+    token = access_repo.claim_operation(credential_id, from_statuses={"pending"})
+    assert token is not None
+    return token
+
+
+def test_stale_holder_replay_never_resends(repo, access_repo, world, account):
+    merchant = AccessMerchant(paid_script=["timeout", "timeout", "timeout"])
+    signer = CountingSigner(account)
+    service = _service(repo, merchant, account, signer=signer)
+    outcome, cred, _, key = _buy(service, repo, access_repo)
+    assert outcome.status is None and outcome.state == "signed"
+    _take_over(access_repo, cred["id"])
+    sent = len(merchant.requests)
+    stale = Capture(repo)
+    code = _refusal(lambda: _run(service.purchase(_spender(), _access_request(cred, key), capture=stale)))
+    assert code is Refusal.access_operation_lost
+    code = _refusal(
+        lambda: _run(service.redeliver(outcome.purchase_id, stale, operation_token=cred["operation_token"]))
+    )
+    assert code is Refusal.access_operation_lost
+    assert len(merchant.requests) == sent and stale.calls == []
+    assert _row(repo, outcome.purchase_id)["response_status"] is None
+    assert signer.calls == 1
+
+
+def test_replay_for_another_credential_conflicts(repo, access_repo, world, account):
+    merchant = AccessMerchant(paid_script=["timeout", "timeout", "timeout"])
+    service = _service(repo, merchant, account)
+    _, cred, _, key = _buy(service, repo, access_repo)
+    other = _open_second(access_repo, uuid.uuid4().hex)
+    sent = len(merchant.requests)
+    forged = {**cred, "id": other["id"], "operation_token": other["operation_token"]}
+    code = _refusal(lambda: _run(service.purchase(_spender(), _access_request(forged, key), capture=Capture(repo))))
+    assert code is Refusal.idempotency_conflict
+    assert len(merchant.requests) == sent
+
+
+class TakeoverCapture(Capture):
+    def capture(self, purchase_id, status, body):
+        self.calls.append((purchase_id, status))
+        _take_over(self.access_repo, self.cred["id"])
+
+
+def test_lost_fence_during_capture_never_marks_delivered(repo, access_repo, world, account):
+    merchant = AccessMerchant()
+    service = _service(repo, merchant, account)
+    key = uuid.uuid4().hex
+    cred = _open(access_repo, key)
+    capture = TakeoverCapture(repo, access_repo, cred)
+    code = _refusal(lambda: _run(service.purchase(_spender(), _access_request(cred, key), capture=capture)))
+    assert code is Refusal.access_operation_lost
+    assert [c[1] for c in capture.calls] == [201]
+    row = repo.purchase_for_credential(cred["id"])
+    assert row["state"] == "signed" and row["response_status"] is None and row["send_attempts"] == 0
+
+
+def test_second_reservation_for_credential_refused(repo, access_repo, world, account):
+    cred = _open(access_repo, uuid.uuid4().hex)
+    _reserve_access(repo, world, cred, token=cred["operation_token"])
+    code = _refusal(lambda: _reserve_access(repo, world, cred, token=cred["operation_token"]))
+    assert code is Refusal.access_operation_lost
+    assert _count(repo, "wallet_purchases") == 1
+
+
+def test_fence_reads_one_clock(repo, access_repo, world, account):
+    cred = _open(access_repo, uuid.uuid4().hex)
+    _expire_lease(access_repo, cred["id"])
+    skewed = datetime.now(UTC) - timedelta(hours=1)
+    code = _refusal(lambda: _reserve_access(repo, world, cred, token=cred["operation_token"], now=skewed))
+    assert code is Refusal.access_operation_lost
+
+
+def test_redeliver_settled_at_most_once_per_purchase(repo, access_repo, world, account, monkeypatch):
+    from types import MappingProxyType
+
+    from src.wallet import access_adapters
+    from src.wallet.service import WalletService
+
+    merchant = AccessMerchant()
+    signer = CountingSigner(account)
+    outcome, cred, _, _ = _undelivered(repo, access_repo, account, merchant, signer)
+    token = cred["operation_token"]
+    assert repo.mark_settled(outcome.purchase_id, uuid.uuid4().hex, SETTLE_TX, 100)
+    replayable = dataclasses.replace(access_adapters.APIFY, settled_replay=True)
+    monkeypatch.setattr(access_adapters, "ADAPTERS", MappingProxyType({"apify": replayable}))
+    frozen = WalletService(
+        repo=repo,
+        http_client_factory=merchant.client,
+        chain=FakeChain(),
+        signer=signer,
+        manifest_fetcher=lambda origin: None,
+        intent_check=lambda *a, **k: None,
+        spending_enabled=lambda: False,
+        turn_reader=lambda session_id: None,
+    )
+    sent = len(merchant.requests)
+    halted = _run(frozen.redeliver_settled(outcome.purchase_id, Capture(repo), operation_token=token))
+    assert halted.refusal is Refusal.wallet_disabled and len(merchant.requests) == sent
+    service = _service(repo, merchant, account, signer=signer)
+    merchant.paid_script = ["error500"]
+    first = _run(service.redeliver_settled(outcome.purchase_id, Capture(repo), operation_token=token))
+    assert first.status == 500 and len(merchant.requests) == sent + 1
+    second = _run(service.redeliver_settled(outcome.purchase_id, Capture(repo), operation_token=token))
+    assert second.status == 500 and len(merchant.requests) == sent + 1
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://agi.apify.com/protocols/x402/prepaid-tokens/extra?amount=1&currency=usd",
+        "https://agi.apify.com/protocols/x402/prepaid-tokens?amount=1&currency=usd&x=1",
+        "https://AGI.apify.com/protocols/x402/prepaid-tokens?amount=1&currency=usd",
+        "https://agi.apify.com/protocols/x402/prepaid-tokens",
+    ],
+)
+def test_access_purchase_needs_the_exact_purchase_url(repo, access_repo, world, account, url):
+    from src.wallet.service import InvalidPurchaseRequest
+
+    merchant = AccessMerchant()
+    key = uuid.uuid4().hex
+    cred = _open(access_repo, key)
+    with pytest.raises(InvalidPurchaseRequest):
+        _run(
+            _service(repo, merchant, account).purchase(
+                _spender(), _access_request(cred, key, url=url), capture=Capture(repo)
+            )
+        )
+    assert merchant.requests == []
