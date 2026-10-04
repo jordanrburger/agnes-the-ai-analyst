@@ -285,6 +285,10 @@ class AllowanceMissing(Exception):
     pass
 
 
+class FreezeReasonRequired(Exception):
+    pass
+
+
 class AllowanceFrozen(Exception):
     pass
 
@@ -407,6 +411,7 @@ class WalletPgRepository:
         set_by: str,
         *,
         frozen_reason: str | None = None,
+        require_freeze_reason: bool = False,
     ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
         with self._engine.begin() as conn:
             conn.execute(
@@ -414,6 +419,9 @@ class WalletPgRepository:
                 {"u": user_id},
             )
             before = _lock(conn, "wallet_allowances", "user_id", user_id)
+            already_frozen = before is not None and bool(before["frozen"])
+            if require_freeze_reason and frozen and frozen_reason is None and not already_frozen:
+                raise FreezeReasonRequired(user_id)
             row = conn.execute(
                 sa.text(
                     "INSERT INTO wallet_allowances (id, user_id, daily_atomic, monthly_atomic, frozen, set_by,"
@@ -523,7 +531,8 @@ class WalletPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT a.*, u.email, u.name, s.email AS set_by_email, s.name AS set_by_name,"
+                    "SELECT a.*, u.email, u.name, u.id IS NOT NULL AS user_exists,"
+                    " s.email AS set_by_email, s.name AS set_by_name,"
                     " s.id IS NOT NULL AS set_by_exists, f.email AS frozen_by_email, f.name AS frozen_by_name,"
                     " f.id IS NOT NULL AS frozen_by_exists FROM wallet_allowances a"
                     " LEFT JOIN users u ON u.id = a.user_id LEFT JOIN users s ON s.id = a.set_by"

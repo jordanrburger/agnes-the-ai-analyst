@@ -1,40 +1,71 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app.auth.access import can_access, require_resource_access, require_wallet_spending_enabled
+from app.api.wallet_refs import AgentRef, ExposureView, PersonRef, agent_ref, exposure_view, person_ref
+from app.auth.access import (
+    WALLET_READ_IDS,
+    can_access,
+    require_any_resource_access,
+    require_resource_access,
+    require_wallet_spending_enabled,
+)
 from app.auth.dependencies import require_human_credential
+from app.instance_config import get_value
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
-from src.repositories import users_repo, wallet_repo
+from src.repositories import users_repo, wallet_finance_repo, wallet_repo
+from src.repositories.wallet_finance_pg import InvalidFinanceQuery, MandateFilter
+from src.repositories.wallet_pg import FreezeReasonRequired
 from src.wallet.control_audit import control_state, log_control_change
+from src.wallet.cursor import InvalidCursor, decode_cursor, encode_cursor, filters_hash
 from src.wallet.mandates import MandateRefused, MandateSpec, create_mandate_for, mandate_view, parse_usd
-from src.wallet.units import atomic_to_usd
+from src.wallet.units import atomic_to_usd, usd_to_atomic
 
 router = APIRouter(prefix="/api/v1/wallet", tags=["wallet-mandates"])
 
 _wallet_manager = require_resource_access(ResourceType.WALLET, "default")
+_wallet_reader = require_any_resource_access(ResourceType.WALLET, WALLET_READ_IDS)
+
+_MIN_QUERY = 2
 
 
 class AllowanceBody(BaseModel):
     daily_usd: str
     monthly_usd: str
     frozen: bool = False
+    frozen_reason: str | None = Field(None, max_length=500)
 
 
-class AllowanceView(BaseModel):
-    user_id: str
-    email: str | None
-    name: str | None
+class AllowanceState(BaseModel):
+    user: PersonRef
     daily_usd: str
     monthly_usd: str
     frozen: bool
-    set_by: str
+    frozen_reason: str | None
+    frozen_by: PersonRef | None
+    frozen_at: datetime | None
+    set_by: PersonRef
     updated_at: datetime
+
+
+class AllowanceView(AllowanceState):
+    used_today_usd: str
+    pending_today_usd: str
+    used_month_usd: str
+    pending_month_usd: str
+    period_basis: Literal["reservation_date"]
+    timezone: Literal["UTC"]
+
+
+class AllowanceControlResult(BaseModel):
+    before: AllowanceState | None
+    after: AllowanceState
+    exposure: ExposureView
 
 
 class MandateCreateBody(MandateSpec):
@@ -59,21 +90,141 @@ class MandateView(BaseModel):
     created_at: datetime
 
 
+class UsageWindow(BaseModel):
+    kind: Literal["monthly", "lifetime"]
+    start: datetime | None
+    end: datetime | None
+
+
+class EffectiveLimits(BaseModel):
+    allowance_remaining_today_usd: str | None
+    allowance_remaining_month_usd: str | None
+    allowance_frozen: bool
+    per_purchase_cap_usd: str | None
+    wallet_max_purchase_usd: str
+    merchant_limits_apply: Literal[True]
+    wallet_available_usd: str | None
+    wallet_status: str | None
+
+
+class FinanceMandateView(BaseModel):
+    id: str
+    funding_user: PersonRef
+    agent: AgentRef
+    session_id: str | None
+    task: str
+    amount_usd: str
+    period: str
+    per_purchase_cap_usd: str | None
+    usage_window: UsageWindow
+    settled_usd: str
+    pending_usd: str
+    mandate_remaining_usd: str | None
+    effective_limits: EffectiveLimits
+    expires_at: datetime
+    status: Literal["active", "revoked", "expired"]
+    revoked_by: PersonRef | None
+    revoked_at: datetime | None
+    revoke_reason: str | None
+    created_at: datetime
+
+
+class FinanceMandatePage(BaseModel):
+    mandates: list[FinanceMandateView]
+    next_cursor: str | None
+    last_page: bool
+    total: int
+    as_of: datetime
+
+
+class RevocationBody(BaseModel):
+    reason: str = Field("", max_length=500)
+
+
+class MandateState(BaseModel):
+    id: str
+    status: str
+    revoked_by: PersonRef | None
+    revoked_at: datetime | None
+    revoke_reason: str | None
+
+
+class MandateControlResult(BaseModel):
+    before: MandateState
+    after: MandateState
+    exposure: ExposureView
+
+
 def _refusal(exc: MandateRefused) -> HTTPException:
     return HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})
 
 
-def _allowance_view(row: dict) -> dict:
-    return {
-        "user_id": row["user_id"],
-        "email": row.get("email"),
-        "name": row.get("name"),
-        "daily_usd": atomic_to_usd(row["daily_atomic"]),
-        "monthly_usd": atomic_to_usd(row["monthly_atomic"]),
-        "frozen": row["frozen"],
-        "set_by": row["set_by"],
-        "updated_at": row["updated_at"],
-    }
+def _reason_required() -> HTTPException:
+    return HTTPException(status_code=422, detail={"code": "reason_required"})
+
+
+def _person(user_id: str | None) -> PersonRef | None:
+    if not user_id:
+        return None
+    found = users_repo().get_by_id(user_id)
+    return person_ref(
+        user_id,
+        name=found.get("name") if found else None,
+        email=found.get("email") if found else None,
+        exists=found is not None,
+    )
+
+
+def _allowance_state(row: dict, user: PersonRef) -> AllowanceState:
+    set_by = _person(row["set_by"])
+    assert set_by is not None
+    return AllowanceState(
+        user=user,
+        daily_usd=atomic_to_usd(row["daily_atomic"]),
+        monthly_usd=atomic_to_usd(row["monthly_atomic"]),
+        frozen=row["frozen"],
+        frozen_reason=row.get("frozen_reason"),
+        frozen_by=_person(row.get("frozen_by")),
+        frozen_at=row.get("frozen_at"),
+        set_by=set_by,
+        updated_at=row["updated_at"],
+    )
+
+
+def _allowance_view(row: dict, usage: dict[str, int]) -> AllowanceView:
+    def ref(prefix: str) -> PersonRef | None:
+        return person_ref(
+            row.get(prefix),
+            name=row.get(f"{prefix}_name"),
+            email=row.get(f"{prefix}_email"),
+            exists=row.get(f"{prefix}_exists"),
+        )
+
+    user = person_ref(row["user_id"], name=row.get("name"), email=row.get("email"), exists=row.get("user_exists"))
+    set_by = ref("set_by")
+    assert user is not None and set_by is not None
+    return AllowanceView(
+        user=user,
+        daily_usd=atomic_to_usd(row["daily_atomic"]),
+        monthly_usd=atomic_to_usd(row["monthly_atomic"]),
+        frozen=row["frozen"],
+        frozen_reason=row.get("frozen_reason"),
+        frozen_by=ref("frozen_by"),
+        frozen_at=row.get("frozen_at"),
+        set_by=set_by,
+        updated_at=row["updated_at"],
+        used_today_usd=atomic_to_usd(usage.get("today_settled", 0)),
+        pending_today_usd=atomic_to_usd(usage.get("today_pending", 0)),
+        used_month_usd=atomic_to_usd(usage.get("month_settled", 0)),
+        pending_month_usd=atomic_to_usd(usage.get("month_pending", 0)),
+        period_basis="reservation_date",
+        timezone="UTC",
+    )
+
+
+def _exposure(scope: Literal["user", "mandate"], scope_id: str) -> ExposureView:
+    figures = wallet_finance_repo().exposure(scope, scope_id)
+    return exposure_view(scope, scope_id, figures, as_of=figures["as_of"])
 
 
 def _resolve_user(ref: str) -> dict:
@@ -84,7 +235,7 @@ def _resolve_user(ref: str) -> dict:
     return found
 
 
-@router.put("/allowances/{user_id}", response_model=AllowanceView)
+@router.put("/allowances/{user_id}", response_model=AllowanceControlResult)
 def set_allowance(
     user_id: str,
     body: AllowanceBody,
@@ -93,32 +244,53 @@ def set_allowance(
 ):
     """Set a user's Spending Allowance: daily and monthly USD ceilings and the freeze flag.
 
-    `user_id` is a user id or an email; an unknown one answers `404 user_not_found`.
+    `user_id` is a user id or an email; an unknown one answers `404 user_not_found`. Freezing a
+    person who is not frozen needs `frozen_reason` (`422 reason_required`). Answers the allowance
+    before and after the change and the person's Remaining Exposure.
     """
     repo = wallet_repo()
+    wallet_finance_repo()
     try:
         daily = parse_usd(body.daily_usd, "daily_usd", allow_zero=True)
         monthly = parse_usd(body.monthly_usd, "monthly_usd", allow_zero=True)
     except MandateRefused as exc:
         raise _refusal(exc) from None
     target = _resolve_user(user_id)
-    before, row = repo.upsert_allowance(target["id"], daily, monthly, body.frozen, actor["id"])
-    view = _allowance_view({**row, "email": target.get("email"), "name": target.get("name")})
+    reason = (body.frozen_reason or "").strip() or None
+    try:
+        before, row = repo.upsert_allowance(
+            target["id"],
+            daily,
+            monthly,
+            body.frozen,
+            actor["id"],
+            frozen_reason=reason if body.frozen else None,
+            require_freeze_reason=True,
+        )
+    except FreezeReasonRequired:
+        raise _reason_required() from None
     log_control_change(
         actor["id"],
         "wallet.allowance.set",
         f"user:{target['id']}",
         control_state("allowance", before),
         control_state("allowance", row),
-        None,
+        reason,
     )
-    return view
+    user = person_ref(target["id"], name=target.get("name"), email=target.get("email"), exists=True)
+    assert user is not None
+    return AllowanceControlResult(
+        before=_allowance_state(before, user) if before else None,
+        after=_allowance_state(row, user),
+        exposure=_exposure("user", target["id"]),
+    )
 
 
 @router.get("/allowances", response_model=list[AllowanceView])
-def list_allowances(_actor: dict = Depends(_wallet_manager)):
-    """Every user's Spending Allowance, with the person's email and name."""
-    return [_allowance_view(r) for r in wallet_repo().list_allowances()]
+def list_allowances(_actor: dict = Depends(_wallet_reader)):
+    """Every user's Spending Allowance with usage this UTC day and month by reservation date."""
+    usage = wallet_finance_repo().allowance_usage(datetime.now(UTC))
+    return [_allowance_view(r, usage.get(r["user_id"], {})) for r in wallet_repo().list_allowances()]
 
 
 @router.post(
@@ -188,12 +360,26 @@ def revoke_mandate(
     reason: str | None = Query(None, max_length=500, description="Why the mandate is revoked; kept in the audit"),
     user: dict = Depends(require_human_credential),
 ):
-    """Revoke a Spending Mandate. The Funding User or an Agent Wallet manager may."""
+    """Revoke your own Spending Mandate as its Funding User; `reason` is optional.
+
+    An Agent Wallet manager revoking another person's mandate uses
+    `PUT /api/v1/wallet/finance/mandates/{mandate_id}/revocation`, which needs a reason; this route
+    answers `403 finance_revocation_required` to them.
+    """
     repo = wallet_repo()
     row = repo.get_mandate(mandate_id)
     if row is None:
         raise HTTPException(status_code=404, detail={"code": "mandate_not_found"})
-    if row["funding_user_id"] != user["id"] and not can_access(user["id"], ResourceType.WALLET.value, "default"):
+    if row["funding_user_id"] != user["id"]:
+        if can_access(user["id"], ResourceType.WALLET.value, "default"):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "finance_revocation_required",
+                    "message": "Revoke another person's mandate with PUT "
+                    f"/api/v1/wallet/finance/mandates/{mandate_id}/revocation and a reason.",
+                },
+            )
         raise HTTPException(status_code=403, detail={"code": "not_mandate_owner"})
     note = (reason or "").strip() or None
     revoked = repo.revoke_mandate(mandate_id, user["id"], note)
@@ -211,3 +397,261 @@ def revoke_mandate(
             note,
         )
     return Response(status_code=204)
+
+
+def _usd(value: int | None) -> str | None:
+    return None if value is None else atomic_to_usd(value)
+
+
+def _remaining(limit: int, used: int, frozen: bool) -> int:
+    return 0 if frozen else max(limit - used, 0)
+
+
+def _effective_limits(
+    row: dict, allowances: dict[str, dict], usage: dict[str, dict[str, int]], wallets: dict[str, dict], ceiling: str
+) -> EffectiveLimits:
+    allowance = allowances.get(row["funding_user_id"])
+    used = usage.get(row["funding_user_id"], {})
+    wallet = wallets.get(row["wallet_id"], {})
+    frozen = bool(allowance and allowance["frozen"])
+    today = month = None
+    if allowance is not None:
+        today = _remaining(
+            allowance["daily_atomic"], used.get("today_settled", 0) + used.get("today_pending", 0), frozen
+        )
+        month = _remaining(
+            allowance["monthly_atomic"], used.get("month_settled", 0) + used.get("month_pending", 0), frozen
+        )
+    return EffectiveLimits(
+        allowance_remaining_today_usd=_usd(today),
+        allowance_remaining_month_usd=_usd(month),
+        allowance_frozen=frozen,
+        per_purchase_cap_usd=_usd(row["per_purchase_cap_atomic"]),
+        wallet_max_purchase_usd=ceiling,
+        merchant_limits_apply=True,
+        wallet_available_usd=_usd(wallet.get("available")),
+        wallet_status=wallet.get("status"),
+    )
+
+
+def _finance_mandate_view(row: dict, limits: EffectiveLimits) -> FinanceMandateView:
+    funding_user = person_ref(
+        row["funding_user_id"],
+        name=row.get("funding_user_name"),
+        email=row.get("funding_user_email"),
+        exists=row.get("funding_user_exists"),
+    )
+    agent = agent_ref(row["agent_id"], name=row.get("agent_name"), exists=row.get("agent_exists"))
+    assert funding_user is not None and agent is not None
+    return FinanceMandateView(
+        id=row["id"],
+        funding_user=funding_user,
+        agent=agent,
+        session_id=row.get("session_id"),
+        task=row["task"],
+        amount_usd=atomic_to_usd(row["amount_atomic"]),
+        period=row["period"],
+        per_purchase_cap_usd=_usd(row["per_purchase_cap_atomic"]),
+        usage_window=UsageWindow(
+            kind="monthly" if row["period"] == "monthly" else "lifetime",
+            start=row.get("usage_window_start"),
+            end=row.get("usage_window_end"),
+        ),
+        settled_usd=atomic_to_usd(row["settled_atomic"]),
+        pending_usd=atomic_to_usd(row["pending_atomic"]),
+        mandate_remaining_usd=_usd(row.get("remaining_atomic")),
+        effective_limits=limits,
+        expires_at=row["expires_at"],
+        status=row["effective_status"],
+        revoked_by=person_ref(
+            row.get("revoked_by"),
+            name=row.get("revoked_by_name"),
+            email=row.get("revoked_by_email"),
+            exists=row.get("revoked_by_exists"),
+        ),
+        revoked_at=row.get("revoked_at"),
+        revoke_reason=row.get("revoke_reason"),
+        created_at=row["created_at"],
+    )
+
+
+def _wallet_figures(wallet_ids: set[str], now: datetime) -> dict[str, dict]:
+    figures: dict[str, dict] = {}
+    for wallet_id in wallet_ids:
+        snapshot = wallet_finance_repo().finance_snapshot(wallet_id, now)
+        wallet = wallet_repo().get_wallet(wallet_id)
+        figures[wallet_id] = {
+            "available": snapshot.available if snapshot else None,
+            "status": wallet["status"] if wallet else None,
+        }
+    return figures
+
+
+@router.get("/finance/mandates", response_model=FinanceMandatePage)
+def list_finance_mandates(
+    status: Literal["active", "revoked", "expired"] | None = None,
+    user_id: str | None = None,
+    agent_id: str | None = None,
+    cursor: str | None = None,
+    limit: int = Query(50, ge=1, le=200),
+    _actor: dict = Depends(_wallet_reader),
+):
+    """Every Spending Mandate with its usage in the enforcement window and the limits that bind it.
+
+    A `monthly` mandate reports the current UTC month by reservation date, a lifetime one every
+    purchase. `effective_limits` adds the Funding User's remaining allowance, the instance ceiling,
+    the wallet's available balance, and notes that per-merchant limits apply at purchase time.
+    `mandate_remaining_usd` is the mandate's own headroom, not guaranteed spending power: a
+    purchase within it can still be refused by the allowance, a merchant limit, the per-purchase
+    cap, the instance ceiling or the wallet's available balance. A malformed instance ceiling
+    answers `422 invalid_wallet_setting`.
+    A cursor reused with other filters answers `422 invalid_cursor`.
+    """
+    finance = wallet_finance_repo()
+    now = datetime.now(UTC)
+    bound = filters_hash({"status": status, "user_id": user_id, "agent_id": agent_id})
+    after = None
+    if cursor:
+        try:
+            after = decode_cursor(cursor, sort="created_at", order="desc", filters_hash=bound)
+        except InvalidCursor:
+            raise HTTPException(status_code=422, detail={"code": "invalid_cursor"}) from None
+    try:
+        page = finance.mandate_page(
+            MandateFilter(status=status, user_id=user_id, agent_id=agent_id), now=now, after=after, limit=limit
+        )
+    except InvalidFinanceQuery:
+        raise HTTPException(status_code=422, detail={"code": "invalid_cursor"}) from None
+    allowances = {a["user_id"]: a for a in wallet_repo().list_allowances()}
+    usage = finance.allowance_usage(now)
+    wallets = _wallet_figures({r["wallet_id"] for r in page.rows}, now)
+    ceiling = _ceiling_usd()
+    next_cursor = None
+    if page.next_after is not None:
+        next_cursor = encode_cursor("created_at", "desc", bound, page.next_after[0], page.next_after[1])
+    return FinanceMandatePage(
+        mandates=[
+            _finance_mandate_view(r, _effective_limits(r, allowances, usage, wallets, ceiling)) for r in page.rows
+        ],
+        next_cursor=next_cursor,
+        last_page=next_cursor is None,
+        total=page.total,
+        as_of=page.as_of,
+    )
+
+
+def _ceiling_usd() -> str:
+    try:
+        return atomic_to_usd(usd_to_atomic(str(get_value("wallet", "max_purchase_usd", default="5"))))
+    except ValueError:
+        raise HTTPException(
+            status_code=422, detail={"code": "invalid_wallet_setting", "setting": "max_purchase_usd"}
+        ) from None
+
+
+def _effective_status(row: dict) -> str:
+    if row["status"] == "active" and row["expires_at"] <= datetime.now(UTC):
+        return "expired"
+    return row["status"]
+
+
+def _mandate_state(row: dict) -> MandateState:
+    return MandateState(
+        id=row["id"],
+        status=_effective_status(row),
+        revoked_by=_person(row.get("revoked_by")),
+        revoked_at=row.get("revoked_at"),
+        revoke_reason=row.get("revoke_reason"),
+    )
+
+
+@router.put("/finance/mandates/{mandate_id}/revocation", response_model=MandateControlResult)
+def revoke_finance_mandate(
+    mandate_id: str,
+    body: RevocationBody,
+    _human: dict = Depends(require_human_credential),
+    actor: dict = Depends(_wallet_manager),
+):
+    """Revoke an active Spending Mandate as an Agent Wallet manager; `reason` is required.
+
+    Answers the mandate before and after and its Remaining Exposure: purchases already reserved or
+    signed under it still settle or release. `404 mandate_not_found`, `409 mandate_not_active`,
+    `422 reason_required`.
+    """
+    repo = wallet_repo()
+    wallet_finance_repo()
+    reason = body.reason.strip()
+    if not reason:
+        raise _reason_required()
+    current = repo.get_mandate(mandate_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail={"code": "mandate_not_found"})
+    if _effective_status(current) != "active":
+        raise _not_active(current)
+    revoked = repo.revoke_mandate(mandate_id, actor["id"], reason)
+    if revoked is None:
+        latest = repo.get_mandate(mandate_id)
+        raise _not_active(latest or current)
+    before, after = revoked
+    log_control_change(
+        actor["id"],
+        "wallet.mandate.revoke",
+        f"mandate:{mandate_id}",
+        control_state("mandate", before),
+        control_state("mandate", after),
+        reason,
+    )
+    return MandateControlResult(
+        before=_mandate_state(before), after=_mandate_state(after), exposure=_exposure("mandate", mandate_id)
+    )
+
+
+def _not_active(row: dict) -> HTTPException:
+    return HTTPException(status_code=409, detail={"code": "mandate_not_active", "status": _effective_status(row)})
+
+
+def _search_term(q: str) -> str | None:
+    term = q.strip()
+    return term if len(term) >= _MIN_QUERY else None
+
+
+@router.get("/people", response_model=list[PersonRef])
+def search_people(
+    q: str = Query("", max_length=200),
+    limit: int = Query(10, ge=1, le=10),
+    _human: dict = Depends(require_human_credential),
+    _actor: dict = Depends(_wallet_manager),
+):
+    """Active people in the directory, the caller included, to assign a Spending Allowance to.
+
+    Matches name or email; a query under two characters answers an empty list.
+    """
+    finance = wallet_finance_repo()
+    term = _search_term(q)
+    if term is None:
+        return []
+    return [
+        PersonRef(id=r["id"], name=r.get("name"), email=r.get("email"), deleted=False)
+        for r in finance.search_directory(term, limit)
+    ]
+
+
+@router.get("/finance/funding-users", response_model=list[PersonRef])
+def search_funding_users(
+    q: str = Query("", max_length=200),
+    limit: int = Query(10, ge=1, le=10),
+    _actor: dict = Depends(_wallet_reader),
+):
+    """People who hold a Spending Allowance or funded a purchase, to filter records by.
+
+    Matches id, name or email; a deleted person keeps the id and shows `deleted: true`. A query
+    under two characters answers an empty list.
+    """
+    finance = wallet_finance_repo()
+    term = _search_term(q)
+    if term is None:
+        return []
+    return [
+        PersonRef(id=r["id"], name=r.get("name"), email=r.get("email"), deleted=not r.get("exists"))
+        for r in finance.search_funding_users(term, limit)
+    ]
