@@ -10,4 +10,9 @@
   snapshot, and available is unknown rather than zero for a wallet without
   ledger entries. Period cash is dated by the chain, discloses entries dated
   only by recording time, never subtracts current pending, and bridges
-  reservation-date usage to chain-date cash. No behaviour changes yet.
+  reservation-date usage to chain-date cash. Mandate usage follows
+  enforcement: a monthly mandate reports the current UTC month with its
+  bounds, any other its lifetime, and a mandate's effective limits list the
+  allowance, merchant limits and wallet availability beside it. Signals for
+  overdue settlements, unexplained outflows and per-merchant counts are read
+  from the same repository. No behaviour changes yet.

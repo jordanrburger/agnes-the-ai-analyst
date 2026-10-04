@@ -253,6 +253,95 @@ def _ledger_where(
     return clauses, params
 
 
+MandateStatus = Literal["active", "revoked", "expired"]
+
+_EFFECTIVE_STATUS = "CASE WHEN sm.status = 'active' AND sm.expires_at <= :now THEN 'expired' ELSE sm.status END"
+_MANDATE_USAGE = (
+    " LEFT JOIN LATERAL (SELECT"
+    " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state = 'settled'), 0) AS settled_atomic,"
+    f" COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state IN {_PENDING_STATES}), 0) AS pending_atomic"
+    " FROM wallet_purchases p WHERE p.mandate_id = sm.id"
+    " AND (sm.period <> 'monthly' OR (p.reserved_at >= :ms AND p.reserved_at < :me))) us ON TRUE"
+)
+_MANDATE_COLUMNS = (
+    "sm.id, sm.wallet_id, sm.funding_user_id, u.email AS funding_user_email, u.name AS funding_user_name,"
+    " (u.id IS NOT NULL) AS funding_user_exists, sm.agent_id, ag.name AS agent_name,"
+    " (ag.id IS NOT NULL AND ag.deleted_at IS NULL) AS agent_exists, sm.session_id, sm.task, sm.amount_atomic,"
+    " sm.period, sm.per_purchase_cap_atomic, sm.expires_at, sm.status,"
+    f" {_EFFECTIVE_STATUS} AS effective_status, sm.revoked_by, sm.revoked_at, sm.revoke_reason,"
+    " sm.created_at, sm.updated_at,"
+    " CASE WHEN sm.period = 'monthly' THEN CAST(:ms AS timestamptz) END AS usage_window_start,"
+    " CASE WHEN sm.period = 'monthly' THEN CAST(:me AS timestamptz) END AS usage_window_end,"
+    " us.settled_atomic, us.pending_atomic,"
+    " GREATEST(sm.amount_atomic - us.settled_atomic - us.pending_atomic, 0) AS remaining_atomic"
+)
+_MANDATE_FROM = (
+    " FROM spending_mandates sm LEFT JOIN users u ON u.id = sm.funding_user_id"
+    " LEFT JOIN agents ag ON ag.id = sm.agent_id"
+)
+
+
+@dataclass(frozen=True)
+class MandateFilter:
+    status: MandateStatus | None = None
+    user_id: str | None = None
+    agent_id: str | None = None
+    mandate_id: str | None = None
+
+
+@dataclass(frozen=True)
+class MandatePage:
+    rows: list[dict[str, Any]]
+    next_after: tuple[Any, str] | None
+    total: int
+    as_of: datetime
+
+
+def _mandate_where(f: MandateFilter) -> tuple[list[str], dict[str, Any]]:
+    clauses: list[str] = []
+    params: dict[str, Any] = {}
+    for column, name, value in (
+        ("sm.funding_user_id", "user_id", f.user_id),
+        ("sm.agent_id", "agent_id", f.agent_id),
+        ("sm.id", "mandate_id", f.mandate_id),
+    ):
+        if value is not None:
+            clauses.append(f"{column} = :{name}")
+            params[name] = value
+    if f.status is not None:
+        clauses.append(f"{_EFFECTIVE_STATUS} = :status")
+        params["status"] = f.status
+    return clauses, params
+
+
+def _window_params(now: datetime) -> dict[str, Any]:
+    month_start, month_end = month_bounds(now)
+    return {"now": now, "ms": month_start, "me": month_end}
+
+
+def _usage_by_user(conn: Connection, now: datetime, user_id: str | None = None) -> dict[str, dict[str, int]]:
+    day_start, day_end = day_bounds(now)
+    month_start, month_end = month_bounds(now)
+    scope = "" if user_id is None else " WHERE ids.id = :user"
+    rows = conn.execute(
+        sa.text(
+            "SELECT ids.id,"
+            " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state = 'settled'"
+            " AND p.reserved_at >= :ds AND p.reserved_at < :de), 0) AS today_settled,"
+            f" COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state IN {_PENDING_STATES}"
+            " AND p.reserved_at >= :ds AND p.reserved_at < :de), 0) AS today_pending,"
+            " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state = 'settled'), 0) AS month_settled,"
+            f" COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state IN {_PENDING_STATES}), 0) AS month_pending"
+            " FROM (SELECT user_id AS id FROM wallet_allowances UNION SELECT funding_user_id FROM wallet_purchases"
+            " WHERE reserved_at >= :ms AND reserved_at < :me) ids"
+            " LEFT JOIN wallet_purchases p ON p.funding_user_id = ids.id AND p.reserved_at >= :ms AND p.reserved_at < :me"
+            f"{scope} GROUP BY ids.id"
+        ),
+        {"ds": day_start, "de": day_end, "ms": month_start, "me": month_end, "user": user_id},
+    ).all()
+    return {r.id: {k: int(v) for k, v in r._mapping.items() if k != "id"} for r in rows}
+
+
 class WalletFinancePgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -541,3 +630,146 @@ class WalletFinancePgRepository:
                 {"i": scope_id},
             ).one()
         return {k: int(v) for k, v in row._mapping.items()}
+
+    def mandate_page(
+        self,
+        f: MandateFilter,
+        *,
+        now: datetime,
+        after: tuple[Any, str] | None,
+        limit: int,
+    ) -> MandatePage:
+        _check_limit(limit)
+        clauses, params = _mandate_where(f)
+        params.update(_window_params(now))
+        page_clauses, page_params = _keyset("sm.created_at", "sm.id", "desc", after)
+        query_params = {**params, **page_params, "limit": limit + 1}
+        with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
+            as_of = _as_of(conn)
+            total = conn.execute(
+                sa.text(f"SELECT COUNT(*) FROM spending_mandates sm{_where_sql(clauses)}"), params
+            ).scalar_one()
+            rows = [
+                dict(r._mapping)
+                for r in conn.execute(
+                    sa.text(
+                        f"SELECT {_MANDATE_COLUMNS}{_MANDATE_FROM}{_MANDATE_USAGE}"
+                        f"{_where_sql(clauses + page_clauses)}{_order_sql('sm.created_at', 'sm.id', 'desc')}"
+                        " LIMIT :limit"
+                    ),
+                    query_params,
+                ).all()
+            ]
+        next_after = None
+        if len(rows) > limit:
+            rows = rows[:limit]
+            next_after = (rows[-1]["created_at"], rows[-1]["id"])
+        return MandatePage(rows=rows, next_after=next_after, total=int(total), as_of=as_of)
+
+    def mandate_limits(self, mandate_id: str, now: datetime) -> dict[str, Any] | None:
+        params = {**_window_params(now), "mandate_id": mandate_id}
+        day_start, day_end = day_bounds(now)
+        with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
+            as_of = _as_of(conn)
+            mandate = conn.execute(
+                sa.text(f"SELECT {_MANDATE_COLUMNS}{_MANDATE_FROM}{_MANDATE_USAGE} WHERE sm.id = :mandate_id"),
+                params,
+            ).first()
+            if mandate is None:
+                return None
+            m = dict(mandate._mapping)
+            allowance_row = conn.execute(
+                sa.text("SELECT daily_atomic, monthly_atomic, frozen FROM wallet_allowances WHERE user_id = :u"),
+                {"u": m["funding_user_id"]},
+            ).first()
+            allowance: dict[str, Any] | None = None
+            if allowance_row is not None:
+                used = _usage_by_user(conn, now, m["funding_user_id"]).get(
+                    m["funding_user_id"],
+                    {"today_settled": 0, "today_pending": 0, "month_settled": 0, "month_pending": 0},
+                )
+                allowance = {
+                    **dict(allowance_row._mapping),
+                    **used,
+                    "daily_remaining": max(
+                        allowance_row.daily_atomic - used["today_settled"] - used["today_pending"], 0
+                    ),
+                    "monthly_remaining": max(
+                        allowance_row.monthly_atomic - used["month_settled"] - used["month_pending"], 0
+                    ),
+                }
+            merchants = conn.execute(
+                sa.text(
+                    "SELECT m.id AS merchant_id, m.origin, m.display_name, m.status, m.daily_atomic,"
+                    " m.monthly_atomic, m.published_max_atomic,"
+                    " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.reserved_at >= :ds AND p.reserved_at < :de), 0)"
+                    " AS today_used,"
+                    " COALESCE(SUM(p.amount_atomic), 0) AS month_used"
+                    " FROM merchants m LEFT JOIN wallet_purchases p ON p.merchant_id = m.id"
+                    " AND p.state IN ('settled', 'reserved', 'signed') AND p.reserved_at >= :ms AND p.reserved_at < :me"
+                    " WHERE m.status = 'blocked' OR m.published_max_atomic IS NOT NULL"
+                    " OR (m.status = 'promoted' AND (m.daily_atomic IS NOT NULL OR m.monthly_atomic IS NOT NULL))"
+                    " GROUP BY m.id ORDER BY m.origin, m.id"
+                ),
+                {**params, "ds": day_start, "de": day_end},
+            ).all()
+            ledger_balance, _ = _ledger_figures(conn, m["wallet_id"])
+            pending = _pending_figures(conn, m["wallet_id"], now)["pending"]
+            wallet_status = conn.execute(
+                sa.text("SELECT status FROM wallets WHERE id = :w"), {"w": m["wallet_id"]}
+            ).scalar_one_or_none()
+        return {
+            "as_of": as_of,
+            "mandate": m,
+            "allowance": allowance,
+            "merchant_limits": [dict(r._mapping) for r in merchants],
+            "wallet": {
+                "id": m["wallet_id"],
+                "status": wallet_status,
+                "ledger_balance": ledger_balance,
+                "pending": pending,
+                "available": None if ledger_balance is None else ledger_balance - pending,
+            },
+        }
+
+    def allowance_usage(self, now: datetime) -> dict[str, dict[str, int]]:
+        with self._engine.connect() as conn:
+            return _usage_by_user(conn, now)
+
+    def overdue_signed(self, wallet_id: str, older_than: datetime) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT COUNT(*) AS count, COALESCE(SUM(amount_atomic), 0) AS amount,"
+                    " MIN(COALESCE(signed_at, reserved_at)) AS oldest_at FROM wallet_purchases"
+                    " WHERE wallet_id = :w AND state = 'signed' AND COALESCE(signed_at, reserved_at) < :cutoff"
+                ),
+                {"w": wallet_id, "cutoff": older_than},
+            ).one()
+        return {"count": int(row._mapping["count"]), "amount": int(row.amount), "oldest_at": row.oldest_at}
+
+    def unexplained_since(self, wallet_id: str, since: datetime) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT COUNT(*) AS count, COALESCE(-SUM(amount_atomic), 0) AS amount,"
+                    " MAX(occurred_at) AS latest_at FROM wallet_journal"
+                    " WHERE account = :a AND kind = 'outflow_unexplained' AND occurred_at >= :since"
+                ),
+                {"a": _account(wallet_id), "since": since},
+            ).one()
+        return {"count": int(row._mapping["count"]), "amount": int(row.amount), "latest_at": row.latest_at}
+
+    def merchant_counts(self) -> dict[str, dict[str, int]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT merchant_id, COUNT(*) AS total,"
+                    " COUNT(*) FILTER (WHERE state = 'settled') AS settled,"
+                    f" COUNT(*) FILTER (WHERE state IN {_PENDING_STATES}) AS pending,"
+                    " COUNT(*) FILTER (WHERE state = 'released') AS released,"
+                    " COUNT(*) FILTER (WHERE state = 'refused') AS refused"
+                    " FROM wallet_purchases WHERE merchant_id IS NOT NULL GROUP BY merchant_id"
+                )
+            ).all()
+        return {r.merchant_id: {k: int(v) for k, v in r._mapping.items() if k != "merchant_id"} for r in rows}

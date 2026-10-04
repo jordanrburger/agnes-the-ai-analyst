@@ -64,7 +64,9 @@ def seeded(engine):
     return engine
 
 
-def _mandate(engine, mid, user, agent, *, period="none", amount=50_000_000, status="active", created_at=None):
+def _mandate(
+    engine, mid, user, agent, *, period="none", amount=50_000_000, status="active", created_at=None, expires_at=None
+):
     with engine.begin() as conn:
         conn.execute(
             sa.text(
@@ -81,7 +83,7 @@ def _mandate(engine, mid, user, agent, *, period="none", amount=50_000_000, stat
                 "t": f"task {mid}",
                 "amt": amount,
                 "p": period,
-                "exp": NOW + timedelta(days=30),
+                "exp": expires_at or NOW + timedelta(days=30),
                 "st": status,
                 "c": created_at or NOW,
             },
@@ -603,3 +605,187 @@ def test_ledger_page_keyset_and_kind_filter(repo, seeded):
         exported = list(rows)
     assert as_of is not None
     assert len(exported) == 5
+
+
+OCT = datetime(2026, 10, 1, tzinfo=UTC)
+NOV = datetime(2026, 11, 1, tzinfo=UTC)
+
+
+def _mandate_rows(repo, f, limit=50):
+    return {r["id"]: r for r in repo.mandate_page(f, now=NOW, after=None, limit=limit).rows}
+
+
+def test_monthly_mandate_usage_resets_at_month_boundary(repo, seeded):
+    from src.repositories.wallet_finance_pg import MandateFilter
+
+    _mandate(seeded, "md3", "u1", "a2", period="monthly", amount=10_000)
+    last_month = _purchase(seeded, amount=500, state="signed", mandate="md3", reserved_at=OCT - timedelta(seconds=1))
+    _settle(seeded, last_month, OCT + timedelta(minutes=5))
+    _purchase(seeded, amount=300, state="signed", mandate="md3", reserved_at=OCT - timedelta(minutes=1))
+    this_month = _purchase(seeded, amount=200, state="signed", mandate="md3", reserved_at=OCT)
+    _settle(seeded, this_month, OCT + timedelta(minutes=1))
+    _purchase(seeded, amount=100, state="reserved", mandate="md3", reserved_at=NOW)
+    row = _mandate_rows(repo, MandateFilter(mandate_id="md3"))["md3"]
+    assert row["settled_atomic"] == 200
+    assert row["pending_atomic"] == 100
+    assert row["remaining_atomic"] == 10_000 - 300
+    assert row["usage_window_start"] == OCT
+    assert row["usage_window_end"] == NOV
+    assert row["funding_user_name"] == "Ann"
+    assert row["agent_name"] == "Clerk"
+
+
+def test_lifetime_mandate_usage(repo, seeded):
+    from src.repositories.wallet_finance_pg import MandateFilter
+
+    old = _purchase(seeded, amount=500, state="signed", reserved_at=OCT - timedelta(days=40))
+    _settle(seeded, old, OCT - timedelta(days=39))
+    _purchase(seeded, amount=70, state="signed", reserved_at=OCT - timedelta(days=3))
+    _purchase(seeded, amount=999, state="released", reserved_at=NOW)
+    row = _mandate_rows(repo, MandateFilter(mandate_id="md1"))["md1"]
+    assert row["settled_atomic"] == 500
+    assert row["pending_atomic"] == 70
+    assert row["usage_window_start"] is None
+    assert row["usage_window_end"] is None
+
+
+def test_expired_and_revoked_mandates_listed_with_usage(repo, seeded):
+    from src.repositories.wallet_finance_pg import MandateFilter
+
+    _mandate(seeded, "md_rev", "u1", "a2", status="revoked")
+    _mandate(seeded, "md_old", "u2", "a1", expires_at=NOW - timedelta(days=1))
+    paid = _purchase(seeded, amount=40, state="signed", mandate="md_rev")
+    _settle(seeded, paid, NOW)
+    _purchase(seeded, amount=60, state="signed", mandate="md_old", user="u2")
+    every = _mandate_rows(repo, MandateFilter())
+    assert set(every) == {"md1", "md2", "md_rev", "md_old"}
+    assert every["md_rev"]["effective_status"] == "revoked"
+    assert every["md_rev"]["settled_atomic"] == 40
+    assert every["md_old"]["status"] == "active"
+    assert every["md_old"]["effective_status"] == "expired"
+    assert every["md_old"]["pending_atomic"] == 60
+    assert set(_mandate_rows(repo, MandateFilter(status="expired"))) == {"md_old"}
+    assert set(_mandate_rows(repo, MandateFilter(status="active"))) == {"md1", "md2"}
+    assert set(_mandate_rows(repo, MandateFilter(user_id="u2"))) == {"md2", "md_old"}
+    assert set(_mandate_rows(repo, MandateFilter(agent_id="a2", status="revoked"))) == {"md_rev"}
+
+
+def test_mandate_page_keyset(repo, seeded):
+    from src.repositories.wallet_finance_pg import MandateFilter
+
+    for n in range(5):
+        _mandate(seeded, f"mx{n}", "u1", "a1", status="revoked", created_at=NOW)
+    seen = []
+    after = None
+    while True:
+        page = repo.mandate_page(MandateFilter(), now=NOW, after=after, limit=2)
+        seen.extend(r["id"] for r in page.rows)
+        if page.next_after is None:
+            break
+        after = page.next_after
+    assert len(seen) == 7
+    assert len(set(seen)) == 7
+    assert page.total == 7
+
+
+def test_mandate_limits_list_allowance_merchants_and_wallet(repo, seeded):
+    _mandate(seeded, "md3", "u1", "a2", period="monthly", amount=10_000)
+    with seeded.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO wallet_allowances (id, user_id, daily_atomic, monthly_atomic, set_by)"
+                " VALUES ('al1', 'u1', 1000, 20000, 'u2')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "UPDATE merchants SET status = 'promoted', daily_atomic = 400, monthly_atomic = NULL WHERE id = 'm1'"
+            )
+        )
+    _topup(seeded, 5_000, NOW - timedelta(days=1))
+    _purchase(seeded, amount=150, state="signed", mandate="md3")
+    limits = repo.mandate_limits("md3", NOW)
+    assert limits["mandate"]["usage_window_start"] == OCT
+    assert limits["mandate"]["pending_atomic"] == 150
+    assert limits["mandate"]["remaining_atomic"] == 10_000 - 150
+    assert limits["allowance"]["daily_atomic"] == 1000
+    assert limits["allowance"]["today_pending"] == 150
+    assert limits["allowance"]["daily_remaining"] == 850
+    assert limits["allowance"]["monthly_remaining"] == 20_000 - 150
+    merchants = {m["merchant_id"]: m for m in limits["merchant_limits"]}
+    assert set(merchants) == {"m1"}
+    assert merchants["m1"]["daily_atomic"] == 400
+    assert merchants["m1"]["today_used"] == 150
+    assert limits["wallet"]["ledger_balance"] == 5_000
+    assert limits["wallet"]["pending"] == 150
+    assert limits["wallet"]["available"] == 4_850
+    assert limits["wallet"]["status"] == "active"
+    assert limits["as_of"] is not None
+    assert repo.mandate_limits("missing", NOW) is None
+
+
+def test_mandate_limits_without_allowance_or_ledger(repo, seeded):
+    limits = repo.mandate_limits("md2", NOW)
+    assert limits["allowance"] is None
+    assert limits["wallet"]["available"] is None
+    assert limits["merchant_limits"] == []
+
+
+def test_allowance_usage_reservation_basis(repo, seeded):
+    yesterday = _purchase(seeded, amount=400, state="signed", reserved_at=NOW - timedelta(days=1))
+    _settle(seeded, yesterday, NOW)
+    _purchase(seeded, amount=50, state="reserved", reserved_at=NOW - timedelta(hours=1))
+    today = _purchase(seeded, amount=20, state="signed", reserved_at=NOW - timedelta(hours=2))
+    _settle(seeded, today, NOW)
+    _purchase(seeded, amount=9, state="signed", reserved_at=OCT - timedelta(minutes=1))
+    _purchase(seeded, amount=7, state="signed", reserved_at=NOW, user="u2", agent="a2", mandate="md2")
+    with seeded.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO wallet_allowances (id, user_id, daily_atomic, monthly_atomic, set_by)"
+                " VALUES ('al3', 'u3', 1, 1, 'u1')"
+            )
+        )
+    usage = repo.allowance_usage(NOW)
+    assert usage["u1"] == {"today_settled": 20, "today_pending": 50, "month_settled": 420, "month_pending": 50}
+    assert usage["u2"] == {"today_settled": 0, "today_pending": 7, "month_settled": 0, "month_pending": 7}
+    assert usage["u3"] == {"today_settled": 0, "today_pending": 0, "month_settled": 0, "month_pending": 0}
+
+
+def test_overdue_signed_threshold(repo, seeded):
+    cutoff = NOW - timedelta(minutes=15)
+    _purchase(seeded, amount=10, state="signed", signed_at=NOW - timedelta(minutes=20))
+    _purchase(seeded, amount=30, state="signed", signed_at=NOW - timedelta(hours=2))
+    _purchase(seeded, amount=99, state="signed", signed_at=NOW - timedelta(minutes=5))
+    _purchase(seeded, amount=5, state="signed", reserved_at=NOW - timedelta(hours=3))
+    _purchase(seeded, amount=77, state="reserved", reserved_at=NOW - timedelta(hours=3))
+    overdue = repo.overdue_signed(WALLET, cutoff)
+    assert overdue == {"count": 3, "amount": 45, "oldest_at": NOW - timedelta(hours=3)}
+    assert repo.overdue_signed(WALLET, NOW - timedelta(days=1)) == {"count": 0, "amount": 0, "oldest_at": None}
+
+
+def test_unexplained_since(repo, seeded):
+    with seeded.begin() as conn:
+        _journal(conn, "outflow_unexplained", -100, NOW - timedelta(days=10))
+        _journal(conn, "outflow_unexplained", -200, NOW - timedelta(days=2))
+        _journal(conn, "outflow_unexplained", -300, NOW - timedelta(hours=1))
+    _topup(seeded, 1_000, NOW)
+    assert repo.unexplained_since(WALLET, NOW - timedelta(days=7)) == {
+        "count": 2,
+        "amount": 500,
+        "latest_at": NOW - timedelta(hours=1),
+    }
+    assert repo.unexplained_since(WALLET, NOW) == {"count": 0, "amount": 0, "latest_at": None}
+
+
+def test_merchant_counts(repo, seeded):
+    for state in ("reserved", "signed", "released", "refused", "signed"):
+        _purchase(seeded, state=state)
+    settled = _purchase(seeded, state="signed", merchant="m2", user="u2", agent="a2", mandate="md2")
+    _settle(seeded, settled, NOW)
+    _purchase(seeded, state="refused", merchant=None)
+    counts = repo.merchant_counts()
+    assert counts == {
+        "m1": {"total": 5, "settled": 0, "pending": 3, "released": 1, "refused": 1},
+        "m2": {"total": 1, "settled": 1, "pending": 0, "released": 0, "refused": 0},
+    }
