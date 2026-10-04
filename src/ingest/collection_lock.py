@@ -5,7 +5,7 @@ import logging
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
@@ -119,13 +119,18 @@ def master_view_answers(table_id: str) -> bool:
             conn.close()
 
 
-def ensure_master_view(corpus_id: str, table_id: str) -> bool:
+def ensure_master_views(corpus_id: str, table_ids: Sequence[str]) -> list[str]:
     from src.orchestrator import SyncOrchestrator
 
-    if master_view_answers(table_id):
-        return True
+    missing = [table_id for table_id in table_ids if not master_view_answers(table_id)]
+    if not missing:
+        return []
     try:
         SyncOrchestrator().rebuild_source(f"collection_{corpus_id}")
     except Exception as exc:  # noqa: BLE001
         logger.warning("retry rebuild_source for collection %s failed: %s", corpus_id, exc)
-    return master_view_answers(table_id)
+    return [table_id for table_id in missing if not master_view_answers(table_id)]
+
+
+def ensure_master_view(corpus_id: str, table_id: str) -> bool:
+    return not ensure_master_views(corpus_id, [table_id])

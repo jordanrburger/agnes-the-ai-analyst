@@ -72,6 +72,8 @@ class FakeHandle:
 
 
 class FakeObjectStore:
+    can_presign = True
+
     def __init__(self) -> None:
         self.objects: dict[str, tuple[bytes, str]] = {}
 
@@ -84,6 +86,9 @@ class FakeObjectStore:
 
     def presign_get(self, key: str, ttl_s: int = 900) -> str:
         return f"https://fake-object-store.example/{key}?ttl={ttl_s}"
+
+    def last_modified(self, key: str):
+        return None
 
 
 class FakeArtifactsRepo:

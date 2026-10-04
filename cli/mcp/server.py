@@ -113,8 +113,7 @@ def _post_query(sql: str, *, limit: int) -> dict:
 
 def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> dict:
     from src.duckdb_conn import _open_duckdb
-    from src.remote_engines import strip_one_trailing_semicolon
-    from src.sql_masking import terminate_subquery_body
+    from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
 
     db_path = workspace / "user" / "duckdb" / "analytics.duckdb"
     if not db_path.exists():
@@ -1817,6 +1816,9 @@ def run() -> None:
     a server outage or pre-Phase-2 image leaves the static tools above
     untouched (the dynamic helper logs to stderr and returns []).
     """
+    from cli import maintenance
+
+    maintenance.disable_wait()
     try:
         # Local import keeps the module's top-level import surface light
         # for callers that only need the static tools (or import this

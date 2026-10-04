@@ -662,6 +662,21 @@ class TestToolRegistration:
             # /api/v1/agents/{slug}/runs/{run_id}/outcome and
             # `agnes agent run outcome`.
             "agent_run_report_outcome",
+            "wallet_overview",
+            "wallet_purchases",
+            "wallet_access_overview",
+            "wallet_paid_fetch",
+            "wallet_status",
+            "wallet_discover",
+            "wallet_buy_access",
+            "wallet_access_list",
+            "wallet_access_share",
+            "wallet_access_usage",
+            "apify_search_actors",
+            "apify_fetch_actor_details",
+            "apify_call_actor",
+            "apify_get_actor_run",
+            "apify_get_dataset_items",
             # Hosted data apps (data-apps platform plan, Task 11) — list/get
             # for any authenticated user with view access, deploy/logs for
             # app owner or Admin. Triple-surface with /api/data-apps* +
@@ -752,6 +767,9 @@ class TestToolRegistration:
             "artifact_webhook_test",
             "design_system_list",
             "design_system_get",
+            "content_system_list",
+            "content_system_get",
+            "content_system_check",
             "admin_artifacts_gc",
             "admin_artifacts_audience",
             "artifact_code_review",

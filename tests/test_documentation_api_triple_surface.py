@@ -51,6 +51,16 @@ _COHORT: dict[str, tuple[str, str]] = {
     # of the Library's Knowledge tab, and an agent's way to learn which
     # types exist before spending a `graph_search` call. Joins its
     # search/neighbors/claims siblings on all three surfaces.
+    "/api/v1/wallet/overview": ("admin wallet overview", "wallet_overview"),
+    "/api/v1/wallet/finance/purchases": ("admin wallet purchases", "wallet_purchases"),
+    "/api/v1/wallet/finance/access": ("admin wallet access list", "wallet_access_overview"),
+    "/api/v1/wallet/finance/access/usage": ("admin wallet access usage", "wallet_access_overview"),
+    "/api/v1/wallet/purchases": ("wallet buy", "wallet_paid_fetch"),
+    "/api/v1/wallet/status": ("wallet status", "wallet_status"),
+    "/api/v1/wallet/services": ("wallet discover", "wallet_discover"),
+    "/api/v1/wallet/access": ("wallet access list", "wallet_access_list"),
+    "/api/v1/wallet/access/{access_id}/sharing": ("wallet access share", "wallet_access_share"),
+    "/api/v1/wallet/access/{access_id}/usage": ("wallet access usage", "wallet_access_usage"),
     "/api/graph/type-map": ("facts type-map", "graph_type_map"),
     # Entity facets for the Library's filter menu (TCRD-250 piece 4). Same
     # three surfaces as its type-map sibling above.
@@ -87,6 +97,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     # The composed sibling of from-markdown: same JSON-create shape, so it takes
     # the same three surfaces. The .zip upload path stays _EXEMPT (binary).
     "/api/store/entities/from-components": ("store compose", "store_compose_plugin"),
+    "/api/content-systems": ("content-system list", "content_system_list"),
+    "/api/content-systems/{ref}": ("content-system show", "content_system_get"),
+    "/api/content-systems/check": ("content-system check", "content_system_check"),
     # Full agent/skill lifecycle parity — an agent can discover, inspect,
     # install/remove marketplace items and edit/delete its own store entities
     # over any of the three surfaces. Binary siblings (ZIP upload/replace,
@@ -1148,6 +1161,14 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/store/entities/content-system": (
+        "publishing a content system is refused from agent sessions (deny_non_human), so it has no MCP tool; "
+        "`agnes content-system publish` is the scripted surface"
+    ),
+    "/api/store/entities/{entity_id}/content-system": (
+        "publishing a content-system version is refused from agent sessions (deny_non_human), so it has no MCP "
+        "tool; `agnes content-system update` is the scripted surface"
+    ),
     "/api/admin/design-systems/examples": (
         "read-only preview for the admin design-systems page; CLI and MCP callers run import-examples, "
         "which is idempotent and reports already-installed slugs under skipped"
@@ -1434,6 +1455,124 @@ _EXEMPT: dict[str, str] = {
         "/admin before a demo — an `agnes admin` verb would be a third way "
         "to write one file, with no analyst workflow behind it"
     ),
+    "/api/admin/wallet/key": (
+        "Agent Wallet operating key provisioning — CLI-reachable via "
+        "`agnes admin wallet key set|generate|delete`, deliberately never "
+        "MCP-exposed per the 'admin credential-provisioning writes' standing "
+        "exemption in CONTRIBUTING.md: an agent-invokable tool that can set "
+        "the key that signs payments is the privilege-provisioning seam that "
+        "paragraph names"
+    ),
+    "/api/admin/wallet/rpc-url": (
+        "Agent Wallet chain RPC URL provisioning — CLI-reachable via "
+        "`agnes admin wallet rpc set`, never MCP-exposed per the 'admin "
+        "credential-provisioning writes' standing exemption in "
+        "CONTRIBUTING.md (the URL usually embeds a provider key)"
+    ),
+    "/api/v1/wallet/allowances": (
+        "Spending Allowance list and set — CLI-reachable via `agnes admin "
+        "wallet allowance list|set`, never MCP-exposed: spending authority; "
+        "never MCP, per the standing 'spending-authority writes are "
+        "human-only' exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/allowances/{user_id}": (
+        "Spending Allowance write — CLI-reachable via `agnes admin wallet "
+        "allowance set`, never MCP-exposed: spending authority; never MCP, "
+        "per the standing 'spending-authority writes are human-only' "
+        "exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/mandates": (
+        "Spending Mandate create and list — CLI-reachable via `agnes wallet "
+        "mandate create|list`, never MCP-exposed: spending authority; never "
+        "MCP, per the standing 'spending-authority writes are human-only' "
+        "exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/mandates/{mandate_id}": (
+        "Spending Mandate revoke — CLI-reachable via `agnes wallet mandate "
+        "revoke`, never MCP-exposed: spending authority; never MCP, per the "
+        "standing 'spending-authority writes are human-only' exemption in "
+        "CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/merchants": (
+        "Merchant list — CLI-reachable via `agnes admin wallet merchants`, "
+        "no MCP tool: it is read next to the Merchant status writes, which "
+        "are spending authority and never MCP, per the standing "
+        "'spending-authority writes are human-only' exemption in "
+        "CONTRIBUTING.md; finance reads the Merchants only to decide one"
+    ),
+    "/api/v1/wallet/notices": (
+        "Agent Wallet notice list — CLI-reachable via `agnes admin wallet "
+        "notices` and shown on the /wallet page, no MCP tool: it is the "
+        "finance people's lasting record of alerts the wallet already "
+        "pushed to them in-app and by email; an agent reads its own budget "
+        "through `wallet_status`"
+    ),
+    "/api/v1/wallet/merchants/{merchant_id}": (
+        "Merchant block, promote and reset — CLI-reachable via `agnes admin "
+        "wallet merchant block|promote|unblock`, never MCP-exposed: spending "
+        "authority; never MCP, per the standing 'spending-authority writes "
+        "are human-only' exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/freeze": (
+        "Agent Wallet freeze — CLI-reachable via `agnes admin wallet "
+        "freeze`, never MCP-exposed: spending authority; never MCP, per the "
+        "standing 'spending-authority writes are human-only' exemption in "
+        "CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/unfreeze": (
+        "Agent Wallet unfreeze — CLI-reachable via `agnes admin wallet "
+        "unfreeze`, never MCP-exposed: spending authority; never MCP, per "
+        "the standing 'spending-authority writes are human-only' exemption "
+        "in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/resume-scan": (
+        "Agent Wallet reconciliation resume — CLI-reachable via `agnes admin "
+        "wallet resume-scan`, never MCP-exposed: it lifts the halt that "
+        "stops spending; never MCP, per the standing 'spending-authority "
+        "writes are human-only' exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/access/{access_id}": (
+        "one Purchased Access — CLI-reachable via `agnes wallet access "
+        "show`; no MCP tool of its own: `wallet_access_list` returns the "
+        "same view for every access the caller may see"
+    ),
+    "/api/v1/wallet/access/tools/{tool}/call": (
+        "Purchased Access tool call — CLI-reachable via `agnes wallet access "
+        "call`; no generic MCP tool: each adapter tool is its own agent tool "
+        "(`apify_search_actors`, …) that reaches this one executor route"
+    ),
+    "/api/v1/wallet/finance/access/{access_id}/revocation": (
+        "Purchased Access revocation by finance — CLI-reachable via `agnes "
+        "admin wallet access revoke`, never MCP-exposed per the standing "
+        "'spending-authority writes are human-only' exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/finance/access/{access_id}/sharing": (
+        "finance narrow-and-lock of a Purchased Access — CLI-reachable via "
+        "`agnes admin wallet access narrow`, never MCP-exposed: a human-only "
+        "finance control over what agents may share"
+    ),
+    "/api/v1/wallet/finance/access/{access_id}/sharing-lock": (
+        "finance unlock of a Purchased Access's sharing — CLI-reachable via "
+        "`agnes admin wallet access unlock`, never MCP-exposed: unlocking lets "
+        "agents widen sharing again, a human-only finance decision"
+    ),
+    "/api/v1/wallet/finance/access/{access_id}/provisioning": (
+        "finance re-run of Purchased Access provisioning — CLI-reachable via "
+        "`agnes admin wallet access reprovision`, never MCP-exposed: a "
+        "human-only recovery of paid credential delivery"
+    ),
+    "/api/v1/wallet/finance/access/{access_id}/test-calls": (
+        "finance test call to a Purchased Access tool — CLI-reachable via "
+        "`agnes admin wallet access test`, never MCP-exposed: it spends prepaid "
+        "credit under the finance person's own human credential; agents call "
+        "the same executor through the `apify_*` tools"
+    ),
+    "/api/admin/wallet/secrets": (
+        "presence-only status of the Agent Wallet key and RPC URL — "
+        "CLI-reachable via `agnes admin wallet secrets`, never MCP-exposed "
+        "alongside the credential-provisioning writes it reports on "
+        "(CONTRIBUTING.md standing exemption)"
+    ),
     "/api/admin/service-accounts": (
         "service-account identity CRUD (issue #1534) — CLI-reachable via "
         "`agnes admin service-account create|list`, deliberately never "
@@ -1596,6 +1735,24 @@ _EXEMPT: dict[str, str] = {
         "the collector comes from); PUT/DELETE are the 'admin "
         "credential-provisioning writes' standing exemption (same reasoning "
         "as `/api/admin/support-secrets/{name}`)"
+    ),
+    "/api/admin/artifacts/store-credentials": (
+        "the artifact object store's S3 key pair presence/set/clear (ADR 0008) — "
+        "write-only vault write; CLI-reachable via `agnes admin artifacts "
+        "store-credentials set|clear|status`, deliberately never MCP-exposed. GET "
+        "(presence and source only) is the 'operator security-posture diagnostics' "
+        "standing exemption in CONTRIBUTING.md (same reasoning as "
+        "`/api/admin/artifacts/usage-telemetry/headers`); PUT/DELETE are the 'admin "
+        "credential-provisioning writes' standing exemption"
+    ),
+    "/api/admin/artifacts/store-probe": (
+        "a live test of the artifact object store that writes, reads back and "
+        "deletes one probe object — CLI-reachable via `agnes admin artifacts "
+        "store-probe`, deliberately never MCP-exposed per the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md "
+        "(same reasoning as `/api/admin/artifacts/usage-telemetry/test`: it "
+        "validates the key pair the store-credentials writes provision, against "
+        "the live store)"
     ),
     "/api/admin/observability/otlp-headers": (
         "the OTLP trace collector's auth headers presence/set/clear (TEAG-230) — "
@@ -2842,6 +2999,11 @@ _EXEMPT: dict[str, str] = {
     "/api/chat/sessions/{chat_id}/files/raw": (
         "web chat affordance — streams image/PDF bytes INLINE for the preview "
         "modal to draw; there is no JSON or MCP analogue of a byte stream, and "
+        "CLI sessions already have the files locally"
+    ),
+    "/api/chat/sessions/{chat_id}/files/thumb": (
+        "web chat affordance — a downscaled WebP of one session image for the "
+        "chat gallery; there is no JSON or MCP analogue of a byte stream, and "
         "CLI sessions already have the files locally"
     ),
     "/api/chat/sessions/{chat_id}/files/deck": (

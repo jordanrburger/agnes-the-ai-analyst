@@ -77,6 +77,7 @@ from src.scheduler import (
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
 from src.store_guardrails import review_marker
 from src.store_versions import safe_to_remove_whole_item
+from src.wallet.networks import NETWORK_KEYS as WALLET_NETWORK_KEYS
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -144,6 +145,7 @@ def _session_processor_max_per_run() -> int | None:
 import ipaddress as _ipaddress
 import socket as _socket
 from urllib.parse import urlparse as _urlparse
+from urllib.parse import urlsplit as _urlsplit
 
 
 def _validate_url_not_private(url: str, field_name: str = "url") -> None:
@@ -941,6 +943,7 @@ _JIRA_VALUE_SHAPES: dict[str, tuple[re.Pattern[str], str]] = {
         "a bare host name such as your-org.atlassian.net",
     ),
     "cloud_id": (re.compile(r"^[A-Za-z0-9-]+$"), "a cloud id such as 1a2b3c4d-..."),
+    "project": (jira_config.PROJECT_KEY_PATTERN, "a Jira project key such as SUPPORT"),
 }
 
 
@@ -981,9 +984,25 @@ _ARTIFACTS_EDITABLE_USAGE_TELEMETRY_KEYS: frozenset[str] = frozenset(
 #: are plain sub-keys here, like `usage_telemetry.enabled`.
 _ARTIFACTS_EDITABLE_CHAT_KEYS: frozenset[str] = frozenset({"enabled", "selection_images"})
 
+_ARTIFACTS_EDITABLE_OBJECT_STORE_KEYS: frozenset[str] = frozenset({"endpoint_url", "region"})
+
+#: The one `artifacts.limits` leaf an admin edits at runtime: the byte cap on a
+#: reader's answer to an artifact's form. Read per call (`service()` rebuilds
+#: from `artifacts_limits()`), so a save applies to the next answer.
+_ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset({"form_response_max_bytes"})
+
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
-    {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat"}
+    {
+        "code_review",
+        "status_bars",
+        "expiry_reminders",
+        "usage_telemetry",
+        "chat",
+        "download_mode",
+        "object_store",
+        "limits",
+    }
 )
 
 
@@ -1013,7 +1032,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
-                "artifacts.chat.enabled and artifacts.chat.selection_images are editable at runtime. The rest of artifacts is set in "
+                "artifacts.chat.enabled, artifacts.chat.selection_images, artifacts.limits.form_response_max_bytes "
+                "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
         )
@@ -1127,6 +1147,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.include_identity must be a boolean")
         if telemetry.get("events") is not None and not isinstance(telemetry["events"], bool):
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.events must be a boolean")
+    if "download_mode" in patch and patch["download_mode"] not in ("redirect", "stream"):
+        raise HTTPException(status_code=422, detail='artifacts.download_mode must be "redirect" or "stream"')
     if "chat" in patch:
         chat = patch["chat"]
         # Same null-replaces-the-subtree hazard as code_review/status_bars above.
@@ -1148,6 +1170,95 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(
                 status_code=422, detail="artifacts.chat.selection_images must be an integer from 1 to 3"
             )
+    if "limits" in patch:
+        limits = patch["limits"]
+        if not isinstance(limits, dict):
+            raise HTTPException(status_code=422, detail="artifacts.limits must be an object")
+        extra = sorted(k for k in limits if k not in _ARTIFACTS_EDITABLE_LIMITS_KEYS)
+        if extra:
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.limits.{extra[0]} cannot be changed here; only artifacts.limits.form_response_max_bytes is.",
+            )
+        from src.artifacts.service import MAX_DOCUMENT_COMMENT_BYTES
+
+        cap = limits.get("form_response_max_bytes")
+        if cap is not None and (
+            isinstance(cap, bool) or not isinstance(cap, int) or not 1024 <= cap <= MAX_DOCUMENT_COMMENT_BYTES
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.limits.form_response_max_bytes must be an integer from 1024 to {MAX_DOCUMENT_COMMENT_BYTES}",
+            )
+    if "object_store" in patch:
+        _validate_artifacts_object_store(patch["object_store"])
+
+
+def _validate_artifacts_object_store(object_store: Any) -> None:
+    if not isinstance(object_store, dict):
+        raise HTTPException(status_code=422, detail="artifacts.object_store must be an object")
+    extra = sorted(k for k in object_store if k not in _ARTIFACTS_EDITABLE_OBJECT_STORE_KEYS)
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"artifacts.object_store.{extra[0]} cannot be changed here; only endpoint_url and region are. "
+                "Moving the bucket or prefix strands every stored blob, so it is a migration set in "
+                "instance.yaml; the access key and secret key are set via PUT /api/admin/artifacts/store-credentials."
+            ),
+        )
+    for key, value in object_store.items():
+        if value is not None and not isinstance(value, str):
+            raise HTTPException(status_code=422, detail=f"artifacts.object_store.{key} must be a string")
+    endpoint_url = (object_store.get("endpoint_url") or "").strip().lower()
+    if endpoint_url and not endpoint_url.startswith(("https://", "http://")):
+        raise HTTPException(
+            status_code=422,
+            detail="artifacts.object_store.endpoint_url must be an http(s):// URL (or empty for the S3 default)",
+        )
+    if endpoint_url:
+        reason = _artifacts_endpoint_refusal(endpoint_url)
+        if reason:
+            raise HTTPException(status_code=422, detail=f"artifacts.object_store.endpoint_url {reason}")
+
+
+_ARTIFACTS_METADATA_HOSTS = frozenset({"metadata.google.internal", "metadata"})
+_ARTIFACTS_LINK_LOCAL_NETWORKS = (
+    _ipaddress.ip_network("169.254.0.0/16"),
+    _ipaddress.ip_network("fe80::/10"),
+    _ipaddress.ip_network("fd00:ec2::254/128"),
+)
+
+
+def _literal_ip(host: str) -> _ipaddress.IPv4Address | _ipaddress.IPv6Address | None:
+    try:
+        address = _ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        try:
+            address = _ipaddress.IPv4Address(_socket.inet_aton(host))
+        except OSError:
+            return None
+    if isinstance(address, _ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped
+    return address
+
+
+def _artifacts_endpoint_refusal(endpoint_url: str) -> str | None:
+    try:
+        parts = _urlsplit(endpoint_url)
+        host = (parts.hostname or "").rstrip(".")
+    except ValueError:
+        return "is not a valid URL"
+    if "@" in parts.netloc:
+        return "must not carry credentials; set them via PUT /api/admin/artifacts/store-credentials"
+    if not host:
+        return "must name a host"
+    if host in _ARTIFACTS_METADATA_HOSTS:
+        return "must not point at a cloud metadata service"
+    address = _literal_ip(host)
+    if address is not None and any(address in network for network in _ARTIFACTS_LINK_LOCAL_NETWORKS):
+        return "must not point at a link-local or cloud metadata address"
+    return None
 
 
 def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user: dict) -> None:
@@ -1208,17 +1319,6 @@ def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user
 
 
 def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None:
-    """Allow ``observability.otlp.endpoint`` and nothing else.
-
-    ``observability.content_export`` is a recorded decision (mode, basis,
-    approver) and ``conversation_export`` a push sink; neither is edited from
-    this panel. The endpoint must pass ``src.observability.otel.endpoint_refusal``
-    (https, a host, no credentials, query or fragment), the only form the
-    exporter sends to; an empty value clears it (the deprecated
-    ``OTEL_EXPORTER_OTLP_*`` fallback then applies). The collector's headers
-    are a vault secret (``/api/admin/observability/otlp-headers``), never a
-    field here.
-    """
     patch = sections.get("observability")
     if patch is None:
         return
@@ -1260,6 +1360,20 @@ def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None
         raise HTTPException(
             status_code=422,
             detail=f"observability.otlp.endpoint {refusal}, e.g. https://collector.example.com",
+        )
+
+
+def _validate_wallet_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("wallet")
+    if not isinstance(patch, dict) or "network" not in patch:
+        return
+    value = patch["network"]
+    if value is None or value == "":
+        return
+    if value not in WALLET_NETWORK_KEYS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"wallet.network must be one of {', '.join(WALLET_NETWORK_KEYS)}",
         )
 
 
@@ -1999,6 +2113,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # see `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked
     # switch stays locked.
     "artifacts",
+    "wallet",
     # Only `otlp.endpoint` (`_PARTIAL_SECTION_LEAVES`); `_validate_observability_section`
     # refuses the rest, `content_export` included.
     "observability",
@@ -2019,7 +2134,10 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.usage_telemetry.* (workspace usage telemetry config; its auth "
         "headers are a separate vault secret) and artifacts.chat.enabled (the "
         "Ask Agnes instance switch) and artifacts.chat.selection_images (chart pictures "
-        "per selection); the artifacts switch "
+        "per selection) and artifacts.download_mode (redirect or stream) and "
+        "artifacts.object_store.endpoint_url/region (how the artifact "
+        "store is reached; its key pair is a separate vault secret) and "
+        "artifacts.limits.form_response_max_bytes (form answer size cap); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
 }
@@ -2043,6 +2161,10 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("usage_telemetry", "events"),
         ("chat", "enabled"),
         ("chat", "selection_images"),
+        ("download_mode",),
+        ("object_store", "endpoint_url"),
+        ("object_store", "region"),
+        ("limits", "form_response_max_bytes"),
     ),
     "observability": (("otlp", "endpoint"),),
 }
@@ -2203,11 +2325,12 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "features": "live",  # matches its switch
     "mcp": "live",  # matches all five switches under it
     "access_policies": "live",  # matches its switch
+    "wallet": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
-    "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail), expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days) and usage_telemetry.* (read per send in src/artifacts/usage_telemetry.py's _resolve_send_target()) and chat.enabled (read per call via app/instance_config.py's artifact_chat_enabled()), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
+    "artifacts": "live",
     "observability": "live",  # its one editable leaf, otlp.endpoint, is read per span and per export batch (src/observability/otel.py::configured_endpoint -> get_value), and the exporter rebuilds itself when it changed
     "jira": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
@@ -2690,6 +2813,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "is empty."
             ),
         },
+        "project": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Project key the consistency check limits its Jira search to, e.g. SUPPORT. "
+                "Empty = every project the API token can read. Falls back to JIRA_PROJECT while "
+                "this is empty."
+            ),
+        },
     },
     "observability": {
         "otlp": {
@@ -2709,17 +2841,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "The collector's base URL, e.g. https://collector.example.com; /v1/traces is "
                         "appended. https to a public address only (the vault headers are sent there). "
                         "Read per span and per batch, so a save takes effect without a "
-                        "restart. Wins over the deprecated OTEL_EXPORTER_OTLP_* variables; empty = "
-                        "those variables if the deployment sets them, else no trace export."
+                        "restart. Empty = no trace export."
                     ),
                 },
             },
         },
     },
-    # Only `web_journeys_days` is declared here; the other opt-in retention
-    # windows (sync_history_days, llm_usage_days, ...) predate this section
-    # and stay instance.yaml/env-only — undeclared, so the form does not
-    # render them, exactly as before "retention" became an editable section.
     "retention": {
         "web_journeys_days": {
             "kind": "int",
@@ -2729,6 +2856,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "web-chat journey timings, #2951) before the daily retention-prune "
                 "sweep deletes them. 0 = keep forever. Read fresh by the sweep, so a "
                 "save applies at the next run without a restart."
+            ),
+        },
+        "session_transcripts_days": {
+            "kind": "int",
+            "default": 0,
+            "hint": (
+                "How many days to keep session transcripts (uploaded Claude Code sessions and "
+                "the exported copies of chat conversations) after their last activity. The daily "
+                "retention-prune sweep then deletes the file together with the usage, review and "
+                "analysis rows derived from it; the chat conversation itself stays in its owner's "
+                "history. 0 = keep forever. Read fresh by the sweep, so a save applies at the next "
+                "run without a restart."
             ),
         },
     },
@@ -2851,6 +2990,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "download_mode": {
+            "kind": "select",
+            "default": "redirect",
+            "options": ["redirect", "stream"],
+            "hint": (
+                "How ?download=1 on a raw artifact is served. redirect sends the reader to a "
+                "short-lived link on the object store; stream serves the file through Agnes, "
+                "for stores readers cannot reach. Applies to the next download, no restart."
+            ),
+        },
         "chat": {
             "kind": "object",
             "hint": (
@@ -2876,6 +3025,48 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "reader's question, 1 to 3 (a Pick sends at most one). Pictures beyond "
                         "the limit are left out and the selection says so. Read per call, so a "
                         "save applies immediately."
+                    ),
+                },
+            },
+        },
+        "object_store": {
+            "kind": "object",
+            "hint": (
+                "How an S3-compatible artifact store is reached; the gcs and local backends "
+                "ignore the endpoint and region. The bucket and prefix are set in "
+                "instance.yaml, because moving them strands every stored blob. The access key "
+                "and secret key are a separate vault secret (PUT/DELETE "
+                "/api/admin/artifacts/store-credentials), never a field here. An "
+                "AGNES_ARTIFACTS_OBJECT_STORE_* environment variable, where a deployment still "
+                "sets one, overrides the value saved here. Read per call; the store client "
+                "rebuilds on the next request after a save."
+            ),
+            "fields": {
+                "endpoint_url": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "The S3 endpoint, e.g. https://storage.example.com for an on-prem "
+                        "S3-compatible store. Empty uses the provider's default endpoint."
+                    ),
+                },
+                "region": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "The bucket's region. Empty when the store does not need one.",
+                },
+            },
+        },
+        "limits": {
+            "kind": "object",
+            "hint": "Size caps for artifacts.",
+            "fields": {
+                "form_response_max_bytes": {
+                    "kind": "int",
+                    "default": 32768,
+                    "hint": (
+                        "Largest answer, in bytes, a reader may send through an artifact's form "
+                        "(1024 to 204800, the document-comment size cap). Read per call, so a save applies to the next answer."
                     ),
                 },
             },
@@ -2991,6 +3182,124 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     ),
                 },
             },
+        },
+    },
+    "wallet": {
+        "enabled": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Agent Wallet: let agents pay x402 services within a Spending Mandate. Gates new spending authority only. Experimental - off by default.",
+        },
+        "network": {
+            "kind": "select",
+            "options": list(WALLET_NETWORK_KEYS),
+            "default": "base-sepolia",
+            "hint": "Network of the next wallet: base-sepolia (test USDC) or base (mainnet, real USDC). Applies at the next key set; the live wallet keeps its network.",
+        },
+        "intent_check_enabled": {
+            "kind": "bool",
+            "default": True,
+            "hint": "Compare each purchase with the Spending Mandate's task before signing; refuse a mismatch.",
+        },
+        "authorization_validity_seconds": {
+            "kind": "int",
+            "default": 120,
+            "hint": "How long a signed payment authorization stays valid.",
+        },
+        "reserved_lease_seconds": {
+            "kind": "int",
+            "default": 60,
+            "hint": "How long a reserved Wallet Purchase holds its amount before it is released.",
+        },
+        "duplicate_window_seconds": {
+            "kind": "int",
+            "default": 600,
+            "hint": "Window in which an identical request to the same Merchant counts as a duplicate.",
+        },
+        "max_purchase_usd": {
+            "kind": "string",
+            "default": "5",
+            "hint": "Instance-wide cap for one Wallet Purchase, in USD as a decimal string.",
+        },
+        "request_timeout_seconds": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Timeout for the outbound purchase request.",
+        },
+        "low_balance_usd": {
+            "kind": "string",
+            "default": "10",
+            "hint": "Balance in USD below which the wallet is flagged as low.",
+        },
+        "unresolved_alert_minutes": {
+            "kind": "int",
+            "default": 15,
+            "hint": "Minutes a signed Wallet Purchase may stay unresolved before an alert.",
+        },
+        "intent_check_timeout_seconds": {
+            "kind": "int",
+            "default": 15,
+            "hint": "Timeout for the intent-check model call.",
+        },
+        "discovery_url": {
+            "kind": "string",
+            "default": "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources",
+            "hint": "x402 discovery catalog copied hourly by the wallet-catalog-sync job while the wallet is on, and searched by `agnes wallet discover` and the wallet_discover tool (public, no credentials). Must be a public https host; private and internal addresses are refused. To keep discovery traffic off the internet, block the host (searches then answer from the last copy) or leave the wallet off.",
+        },
+        "access_call_timeout_seconds": {
+            "kind": "int",
+            "default": 60,
+            "hint": "Timeout for one tool call through a Purchased Access.",
+        },
+        "access_provision_timeout_seconds": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Timeout for checking a newly bought Purchased Access before it is activated.",
+        },
+        "access_max_result_bytes": {
+            "kind": "int",
+            "default": 1048576,
+            "hint": "Largest tool result, in bytes, a Purchased Access call returns to the caller.",
+        },
+        "access_max_receive_bytes": {
+            "kind": "int",
+            "default": 4194304,
+            "hint": "Most bytes received from the Merchant per response stream of a Purchased Access call.",
+        },
+        "access_rate_limit_per_minute": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Calls per minute one person (and their agents) may make through one Purchased Access.",
+        },
+        "access_expiry_notice_hours": {
+            "kind": "int",
+            "default": 48,
+            "hint": "Hours before a Purchased Access expires that its managers are told.",
+        },
+        "access_low_balance_usd": {
+            "kind": "string",
+            "default": "0.5",
+            "hint": "Merchant-reported balance in USD below which a Purchased Access is flagged as low.",
+        },
+        "access_balance_poll_minutes": {
+            "kind": "int",
+            "default": 60,
+            "hint": "Minutes between balance checks of each active Purchased Access.",
+        },
+        "access_recovery_retention_days": {
+            "kind": "int",
+            "default": 15,
+            "hint": "Days the encrypted recovery copy of a purchase response is kept when provisioning did not finish.",
+        },
+        "access_usage_unknown_after_seconds": {
+            "kind": "int",
+            "default": 300,
+            "hint": "Seconds after which a dispatched call without a recorded outcome counts as unknown in Access Usage.",
+        },
+        "access_operation_lease_seconds": {
+            "kind": "int",
+            "default": 120,
+            "hint": "How long a purchase, renewal or reprovision holds the single provisioning slot of a Purchased Access.",
         },
     },
     "graph": {
@@ -5948,6 +6257,7 @@ async def update_server_config(
     _validate_jira_section(scrubbed_sections)
     _validate_artifacts_section(scrubbed_sections)
     _validate_observability_section(scrubbed_sections)
+    _validate_wallet_section(scrubbed_sections)
     # A network call with a 30 s budget: off the event loop.
     from starlette.concurrency import run_in_threadpool
 
@@ -15442,8 +15752,9 @@ async def run_retention_prune(
     user: dict = Depends(require_admin),
 ):
     """Trigger the opt-in retention sweep for ``sync_history``,
-    ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``, and
-    ``web_journeys``.
+    ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,
+    ``web_journeys``, and ``session_transcripts`` (the transcript files of
+    the session store, each removed together with the rows derived from it).
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
@@ -15466,9 +15777,12 @@ async def run_retention_prune(
         get_chat_feedback_retention_days,
         get_llm_calls_retention_days,
         get_llm_usage_retention_days,
+        get_session_transcripts_retention_days,
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
+    from starlette.concurrency import run_in_threadpool
+
     from src.audit_retention import run_retention_sweep
 
     windows = {
@@ -15478,8 +15792,9 @@ async def run_retention_prune(
         "llm_calls": get_llm_calls_retention_days(),
         "chat_feedback": get_chat_feedback_retention_days(),
         "web_journeys": get_web_journey_retention_days(),
+        "session_transcripts": get_session_transcripts_retention_days(),
     }
-    result = run_retention_sweep(windows)
+    result = await run_in_threadpool(run_retention_sweep, windows)
 
     audit_repo().log(
         user_id=user.get("id"),

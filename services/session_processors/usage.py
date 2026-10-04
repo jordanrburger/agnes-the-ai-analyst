@@ -12,19 +12,19 @@ import duckdb
 from services.session_pipeline.contract import ProcessorResult
 from services.session_pipeline.lib import parse_jsonl
 from services.session_processors.usage_lib import (
+    PROCESSOR_SURFACE,
+    TOKEN_COLUMNS,
     USAGE_PROCESSOR_VERSION,
     MarketplaceItemLookup,
     compute_summary,
     iter_events,
     iter_turn_usage,
 )
-
 from src.repositories import (
     usage_repo,
     usage_turns_repo,
     use_pg,
 )
-
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +38,12 @@ _logged_turns_unavailable = False
 #: persist (with cache tokens the export itself does not carry), so emitting
 #: here would mint a second, differently-keyed copy of every one of them.
 _CHAT_SESSION_PREFIX = "chat-"
+
+
+def turn_surface(turns: list[dict]) -> str:
+    if any(isinstance(turn, dict) and turn.get("client") == "codex" for turn in turns):
+        return "codex"
+    return PROCESSOR_SURFACE
 
 
 class UsageProcessor:
@@ -205,18 +211,43 @@ class UsageProcessor:
                     summary["cache_creation_tokens"] = totals["cache_creation_tokens"]
                 return 0
 
+            surface = turn_surface(turns)
             rows = [
                 {
                     **turn,
                     "session_file": session_key,
                     "session_id": session_id,
                     "user_id": user_id,
-                    "surface": "claude_code",
+                    "surface": surface,
                     "processor_version": USAGE_PROCESSOR_VERSION,
                 }
                 for turn in iter_turn_usage(turns)
             ]
-            return repo.insert_batch(rows)
+            written = repo.supersede_for_session_file(
+                session_key,
+                rows,
+                surface=surface,
+                processor_version=USAGE_PROCESSOR_VERSION,
+                user_id=user_id,
+            )
+            elsewhere = set(written["elsewhere"])
+            if elsewhere:
+                for row in rows:
+                    if row["turn_uuid"] in elsewhere:
+                        for column in TOKEN_COLUMNS:
+                            summary[column] -= row[column]
+                logger.info(
+                    "usage processor: %d turns of session %s are recorded under another session of the user",
+                    len(elsewhere),
+                    session_key,
+                )
+            if written["removed"]:
+                logger.info(
+                    "usage processor: removed %d turn rows an older processor version wrote for %s",
+                    written["removed"],
+                    session_key,
+                )
+            return written["inserted"]
         except Exception:
             logger.warning(
                 "usage processor: could not record per-turn tokens for %s (summary still written)",

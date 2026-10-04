@@ -108,6 +108,60 @@ agnes docs show troubleshooting  # read one page
 The slug is the last part of the page address. This page's slug, for
 example, is `cli-and-claude-code`.
 
+## Working with more than one instance
+
+If you use more than one {{ brand }} instance — say, your company's and a
+client's — one CLI can serve them all. Each instance gets a *CLI profile*: its
+own sign-in, its own workspace folder, and its own plugins. The setup you
+already have is the `default` profile and keeps working as it is.
+
+Inside a workspace, every `agnes` command talks to the instance that workspace
+was set up for, so you and Claude Code never mix two instances by accident. If
+a command would use one instance's workspace while signed in to another, the
+CLI stops and tells you how to run it correctly.
+
+### Technical detail: profiles
+
+```bash
+agnes --profile acme auth login --server https://agnes.acme.example.com
+cd ~/work/acme && agnes --profile acme init --server-url https://agnes.acme.example.com
+agnes profile list          # every profile, its server and sign-in
+agnes profile show          # which profile this command runs as, and why
+agnes --profile acme pull   # name a profile explicitly from anywhere
+```
+
+Outside a workspace the CLI uses the `AGNES_PROFILE` environment variable,
+else `default`; `--profile` overrides both. To install the CLI straight into a
+profile:
+
+```bash
+curl -fsSL {{ server_url }}/cli/install.sh | AGNES_PROFILE=acme bash
+```
+
+`agnes profile remove acme` signs the profile out on its server and deletes its
+CLI state; the workspace folder stays on disk.
+
+Things to know when you use several instances:
+
+- **Start Claude Code in the workspace folder itself**, not in one of its
+  subfolders: Claude Code reads the workspace's settings, and with them its
+  automatic updates, only from the folder it was started in.
+- **Moved a workspace folder?** Run `agnes --profile <name> init` in its new
+  place. A workspace is tied to the folder it was set up in, so after a move
+  the CLI refuses to use it until you set it up again. The same refusal
+  appears for a folder you copied or downloaded from someone else; run the
+  command there only if you trust that folder.
+- **Data tools inside another instance's workspace.** If you turned on
+  `agnes global enable`, the data tools named `agnes` follow the workspace you
+  are in. Where an instance also offers its hosted data tools, they appear as
+  `agnes_server` and always reach your `default` instance. Each extra instance
+  with `agnes global enable` has its own `agnes-<name>` tools, plus
+  `agnes_server-<name>` where that instance offers them, and those always
+  reach that instance.
+- **Codex** gets plugins for every instance, but its {{ brand }} setup in
+  every folder (`agnes global enable --client codex`) works for the `default`
+  instance only.
+
 ## Querying data well
 
 These are the same rules {{ brand }} gives Claude Code in your workspace.
@@ -216,5 +270,20 @@ kept.
   folder on this computer. The data tools let your assistant do what the
   commands above do without a terminal: query, pull, and work with snapshots
   (estimate, create, list, drop) and see how much disk they use.
+- **Using Codex as well, or instead?** `agnes global enable --client codex`
+  sets Codex up the same way: your plugins, the data tools and the
+  {{ brand }} instructions in every folder. Restart Codex afterwards and run
+  `/hooks` once to review the two session hooks it installs. Two options are
+  remembered: `--cli-access` lets `agnes` commands run from inside Codex in
+  any folder (`--no-cli-access` takes that permission back), and
+  `--mcp-required` makes Codex refuse to start a session without the data
+  tools. `agnes global status` shows what is installed for each tool, and
+  `agnes global disable --client codex` removes all of it.
+  Codex sessions that ran in a workspace set up for Codex are uploaded by
+  `agnes push` like Claude Code's; see
+  [Privacy and your data](/documentation/privacy-and-your-data) for what that
+  covers and how to keep a session off the record.
+  The whole Codex setup is on
+  [Using {{ brand }} from Codex](/documentation/using-agnes-from-codex).
 
 More fixes are in [Troubleshooting and getting help](/documentation/troubleshooting).

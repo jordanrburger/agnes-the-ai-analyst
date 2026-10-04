@@ -167,7 +167,7 @@ _SKILLS_DEST = ".claude/skills"
 #: content is admin-registered but authored elsewhere, so the name is reserved
 #: here rather than trusted. Pinned to the runner's constant by
 #: ``tests/test_chat_marketplace_payload.py``.
-RESERVED_MCP_SERVER_NAMES = frozenset({"agnes"})
+RESERVED_MCP_SERVER_NAMES = frozenset({"agnes", "agnes-delegation", "agnes-wallet", "host"})
 
 
 def materialize_plugin_components(

@@ -51,6 +51,10 @@ from app.logging_config import setup_logging
 
 setup_logging("app")
 
+from src.wallet.access_network import install_log_containment
+
+install_log_containment()
+
 from app.version import APP_VERSION, MIN_COMPAT_CLI_VERSION, server_capabilities
 
 from fastapi import Depends, FastAPI
@@ -690,7 +694,9 @@ from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_gc import router as artifacts_gc_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_telemetry_admin_router
+from app.api.artifacts_store_credentials_admin import router as artifacts_store_credentials_admin_router
 from app.api.design_systems import router as design_systems_router, admin_router as design_systems_admin_router
+from app.api.content_systems import router as content_systems_router
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.llms_txt import router as llms_txt_router
 from app.api.cli_auth import router as cli_auth_router
@@ -727,6 +733,12 @@ from app.api.admin_graph import legacy_router as admin_graph_legacy_router
 from app.api.admin_graph import router as admin_graph_router
 from app.api.admin_jira_secrets import router as admin_jira_secrets_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
+from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
+from app.api.wallet_access import router as wallet_access_router
+from app.api.wallet_finance import router as wallet_finance_router
+from app.api.wallet_finance_access import router as wallet_finance_access_router
+from app.api.wallet_mandates import router as wallet_mandates_router
+from app.api.wallet_purchases import router as wallet_purchases_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_source_connections import router as source_connections_admin_router
@@ -3400,6 +3412,12 @@ def create_app() -> FastAPI:
     app.include_router(admin_mcp_router)
     app.include_router(admin_datasource_secrets_router)
     app.include_router(admin_slack_secrets_router)
+    app.include_router(admin_wallet_secrets_router)
+    app.include_router(wallet_mandates_router)
+    app.include_router(wallet_finance_router)
+    app.include_router(wallet_purchases_router)
+    app.include_router(wallet_access_router)
+    app.include_router(wallet_finance_access_router)
     app.include_router(admin_support_secrets_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
@@ -3537,8 +3555,10 @@ def create_app() -> FastAPI:
     app.include_router(artifact_watches_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)
+    app.include_router(content_systems_router)
     app.include_router(artifacts_admin_router)
     app.include_router(artifacts_usage_telemetry_admin_router)
+    app.include_router(artifacts_store_credentials_admin_router)
     app.include_router(admin_otlp_headers_router)
     # Inbound receiver for the external support tracker. Sits beside
     # `issues_router` because it writes the same two tables; gated by the
@@ -3928,6 +3948,23 @@ def create_app() -> FastAPI:
                 "error": "requires_postgres_backend",
                 "feature": exc.feature,
             },
+        )
+
+    from src.wallet.access_classify import PurchasedSourceRequiresExecutor, SourceClassificationUnavailable
+
+    @app.exception_handler(SourceClassificationUnavailable)
+    async def _source_classification_unavailable_handler(request, exc: SourceClassificationUnavailable):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": str(exc), "error": "source_classification_unavailable"},
+            headers={"Retry-After": "5"},
+        )
+
+    @app.exception_handler(PurchasedSourceRequiresExecutor)
+    async def _purchased_source_requires_executor_handler(request, exc: PurchasedSourceRequiresExecutor):
+        return JSONResponse(
+            status_code=409,
+            content={"detail": str(exc), "error": "purchased_source_requires_executor"},
         )
 
     # Local import: `app.chat.manager` is a heavy module the rest of this

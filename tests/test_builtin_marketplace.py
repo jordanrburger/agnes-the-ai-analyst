@@ -45,6 +45,19 @@ def test_builtin_marketplace_json_present():
     assert "agnes-operator" in names
 
 
+def test_every_builtin_plugin_lists_the_version_its_plugin_json_declares():
+    from src.marketplace import _BUILTIN_CONTENT_DIR, PLUGIN_MANIFEST_REL
+
+    manifest = json.loads((_BUILTIN_CONTENT_DIR / PLUGIN_MANIFEST_REL).read_text())
+    for entry in manifest["plugins"]:
+        plugin_json = _BUILTIN_CONTENT_DIR / entry["source"] / ".claude-plugin" / "plugin.json"
+        declared = json.loads(plugin_json.read_text()).get("version")
+        assert entry["version"] == declared, (
+            f"{entry['name']}: marketplace.json lists {entry['version']} but plugin.json declares {declared}; "
+            "agnes refresh-marketplace updates a plugin only when the listed version changes"
+        )
+
+
 def test_builtin_plugin_dirs_exist():
     """Both plugin directories are present under plugins/.
 
@@ -88,7 +101,12 @@ def test_builtin_plugin_skills_are_discoverable():
         "agnes-operator": ["agnes-operator"],
         # artifact-collaboration (wave 3) teaches both sides of the feedback
         # loop; artifact-live-data and artifact-publisher predate it.
-        "artifact-publisher": ["artifact-collaboration", "artifact-live-data", "artifact-publisher"],
+        "artifact-publisher": [
+            "artifact-collaboration",
+            "artifact-content-systems",
+            "artifact-live-data",
+            "artifact-publisher",
+        ],
     }
     for slug, skills in expected.items():
         plugin_dir = _BUILTIN_CONTENT_DIR / "plugins" / slug

@@ -17,6 +17,8 @@ for its `Depends(...)`-bound routes.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from app.api import artifacts
@@ -667,7 +669,7 @@ def test_list_page_columns_and_row_tags(web_client, owner_headers, fake_service,
     assert "Created " in text
     # Activity: the head version, with a zero comment part omitted.
     assert 'class="art-activity"' in text and ">v1<" in text
-    assert "0 comments" not in text and "proposal" not in text
+    assert "0 comments" not in text and not re.search(r"\d+ proposals?\b", text)
     # The title keeps its full text as a tooltip (it ellipsises on one line).
     assert 'title="Board pack"' in text
 
@@ -1897,6 +1899,12 @@ def test_sticky_bar_repeats_the_title_and_header_actions(web_client, owner_heade
     bar = text.split('id="pd-stickybar"', 1)[1].split("</div>\n</div>", 1)[0]
     assert "Pinned title" in bar and "Open ↗" in bar and "Copy link" in bar and "data-access-jump" in bar
     assert "data-pd-restore" not in bar  # only on a trashed artifact
+
+
+def test_sticky_bar_sits_above_the_header_so_it_pins_as_soon_as_the_title_leaves(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Pinned early")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert text.index('id="pd-stickybar"') < text.index('class="detail-hero')
 
 
 def test_for_readers_says_whether_the_author_built_the_slides(web_client, owner_headers, fake_service):

@@ -299,6 +299,7 @@
 {# The viewer's daily spend cap and their spend against it — the limit that
    actually stops a builder turn, which no API reports (Boundaries section,
    js/components/agent_boundaries.js). #}
+{% if wallet_spending is defined and wallet_spending %}<script type="application/json" id="ag-wallet-data">{{ wallet_spending | tojson }}</script>{% endif %}
 <script type="application/json" id="ag-limits-data">{{ (daily_spend_limit if daily_spend_limit is defined else none) | tojson }}</script>
 
 <script type="application/json" id="ag-viewer">{{ {'is_admin': (true if (session and session.user and session.user.is_admin) else false)} | tojson }}</script>
@@ -326,6 +327,7 @@
 {# The owner-only autonomy sections (§H of the autonomous-coding-agents
    design) — sync for the same reason as builder_shell.js. #}
 <script src="{{ static_url('js/agents_autonomy.js') }}"></script>
+<script src="{{ static_url('js/agents_spending.js') }}"></script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 <script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
 {# The card's "⋮" is the same row menu the chat list and the Activity table
@@ -534,20 +536,50 @@
   function conns(a) { return a.connections || (a.connections = []); }
   function loadConnections() {
     if (connSources !== null && !connErr) return Promise.resolve();
-    return fetch('/api/mcp/passthrough/tools', { credentials: 'same-origin' })
-      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then(function (tools) {
+    return Promise.all([
+      fetch('/api/mcp/passthrough/tools', { credentials: 'same-origin' })
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }),
+      loadPurchasedAccess()
+    ])
+      .then(function (res) {
         var by = {}, out = [];
-        (tools || []).forEach(function (t) {
+        (res[0] || []).forEach(function (t) {
           var g = by[t.source_id];
           if (!g) { g = by[t.source_id] = { id: t.source_id, name: t.source_name || t.source_id, tools: [] }; out.push(g); }
           g.tools.push({ name: t.exposed_name, mutating: !!t.mutating });
         });
+        res[1].forEach(function (g) { if (!by[g.id]) { by[g.id] = g; out.push(g); } });
         out.sort(function (x, y) { return String(x.name).localeCompare(String(y.name)); });
         connSources = out;
         connErr = false;
       })
       .catch(function () { connSources = []; connErr = true; });
+  }
+
+  function loadPurchasedAccess() {
+    var seen = [];
+    function page(offset, left) {
+      return fetch('/api/v1/wallet/access?limit=200&offset=' + offset, { credentials: 'same-origin' })
+        .then(function (r) { return r.ok ? r.json() : { accesses: [] }; })
+        .then(function (d) {
+          seen = seen.concat(d.accesses || []);
+          if (d.next_offset !== null && d.next_offset !== undefined && left > 1) return page(d.next_offset, left - 1);
+          return seen;
+        });
+    }
+    return page(0, 25)
+      .then(function (accesses) {
+        return accesses.filter(function (a) { return a.status === 'active'; }).map(function (a) {
+          var until = a.expires_at ? String(a.expires_at).slice(0, 10) : '?';
+          return {
+            id: a.mcp_source_id,
+            name: 'Purchased access: ' + a.adapter + ' (expires ' + until + ')',
+            purchased: true,
+            tools: (a.tools || []).map(function (n) { return { name: n, mutating: (a.mutating_tools || []).indexOf(n) >= 0 }; })
+          };
+        });
+      })
+      .catch(function () { return []; });
   }
 
   function loadMarketplace() {
@@ -1042,6 +1074,7 @@
     setBaseline();
     collapsed = { identity: false, knowledge: true, capabilities: true, surfaces: true, schedules: true, boundaries: true };
     AgentAutonomy.KEYS.forEach(function (k) { collapsed[k] = true; });
+    collapsed[AgentSpending.KEY] = true;
     /* `opts.section` opens one section instead of the default Identity — the
        row menu's "Edit schedule", which named a section it then did not open.
        Identity collapses so the named one is the first thing on screen rather
@@ -1074,6 +1107,8 @@
     // The autonomy sections refresh their own bodies as each load lands, so
     // no renderBuilder here — a full re-render would take the caret.
     AgentAutonomy.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; }, focusTool: opts && opts.tool });
+    AgentSpending.close();
+    if (!isNewAgent) AgentSpending.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
     // Late-arriving skills only swap the <select> options in place — a full
     // re-render here could pull the caret out of a form someone is typing in.
     loadSkills().then(refreshSkillSelect);
@@ -1111,6 +1146,7 @@
   function closeBuilder(opts) {
     resetBuilderPanes();
     AgentAutonomy.close();
+    AgentSpending.close();
     currentId = null; baseline = null; isNewAgent = false;
     if (!(opts && opts.fromHistory)) {
       // `replaceUrl` is the delete path: the agent is gone, so its entry goes
@@ -1445,9 +1481,13 @@
       '<div class="ag-row-body">' +
         '<div class="ag-row-name">' + esc(c.name) +
           '<span class="ag-kind ag-kind--plugin">Connection</span>' +
-          (writes ? '<span class="ag-row-meta">Can change data</span>' : '<span class="ag-row-meta">Read-only</span>') + '</div>' +
+          (c.purchased ? '<span class="ag-row-meta">' + (writes ? 'Spends prepaid credit' : 'Prepaid') + '</span>' :
+            (writes ? '<span class="ag-row-meta">Can change data</span>' : '<span class="ag-row-meta">Read-only</span>')) + '</div>' +
         '<div class="ag-row-desc">' + esc(shown) + '</div>' +
-        (writes ? '<div class="ag-row-desc">Some tools change data in the connected system — your admin has to allow writes for your groups, otherwise the agent gets the read-only ones. It uses the agent owner’s login for the system.</div>' : '') +
+        (c.purchased ? '<div class="ag-row-desc">Prepaid access bought with the Agent Wallet. ' +
+          (writes ? 'Some tools run paid actions at the Merchant and use up the access’s prepaid credit, without asking first. ' : '') +
+          'It uses the access’s own credential, never yours.</div>' :
+          (writes ? '<div class="ag-row-desc">Some tools change data in the connected system — your admin has to allow writes for your groups, otherwise the agent gets the read-only ones. It uses the agent owner’s login for the system.</div>' : '')) +
       '</div>' +
       '<button type="button" class="ag-tglbtn' + (mode === 'pick' && on ? ' on' : '') +
         (mode === 'attached' ? ' ag-tglbtn--rm' : '') + '" data-ag-conn="' + esc(c.id) + '">' + label + '</button>' +
@@ -2882,7 +2922,16 @@
        "empty slot" everywhere else in this codebase, so the first thing in
        the configuration read as a failed image and cost ~96px before the
        first field. */
-    var autonomy = AgentAutonomy.sectionsHtml(a, 6);
+    var spendingOn = AgentSpending.enabled();
+    var spendingRendered = false;
+    var autonomy = AgentAutonomy.sectionsHtml(a, 6, spendingOn ? {
+      after: 'execution',
+      render: function (no) {
+        var html = AgentSpending.sectionHtml(a, no, isNewAgent);
+        spendingRendered = !!html;
+        return html;
+      }
+    } : null);
     return section('identity', 1, 'Identity', '', 'Who it is and how it behaves.',
         (a.name || 'Unnamed') + ' · ' + a.tone, identityBody(a)) +
       section('knowledge', 2, 'Data & resources', 'what it knows',
@@ -2903,7 +2952,7 @@
          the sections are not rendered at all there — Boundaries then takes
          the next number rather than leaving a gap. */
       autonomy +
-      boundariesSection(autonomy ? 6 + AgentAutonomy.KEYS.length : 6);
+      boundariesSection(autonomy ? 6 + AgentAutonomy.KEYS.length + (spendingRendered ? 1 : 0) : 6);
   }
 
   /* ── Header actions ──

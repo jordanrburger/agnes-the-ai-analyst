@@ -328,21 +328,49 @@
       });
   }
 
-  /** The design-system reference the version declares, against the
-   *  artifact's current one. Publishing WITHOUT one clears the artifact's
-   *  reference, so "none" over a branded artifact is a change and is said. */
+  function contentSystemNote(preview) {
+    var cs = preview && preview.content_system;
+    if (!cs || typeof cs !== "object") { return null; }
+    var next = typeof cs.new === "string" && cs.new ? cs.new : null;
+    var removed = (typeof cs.base === "string" && cs.base) || (typeof cs.current === "string" && cs.current) || null;
+    var unverified = cs.verified === false ? " It could not be verified here." : "";
+    if (cs.change === "cleared") {
+      return removed ? "Content system: none — this version removes " + removed + "." : "Content system: none.";
+    }
+    if (cs.change === "inherited") {
+      return next ? "Content system: " + next + " (kept from the base version)." + unverified : null;
+    }
+    return next ? "Content system: " + next + "." + unverified : null;
+  }
+
   function designSystemNote(preview) {
     var ds = preview && preview.design_system;
     if (!ds || typeof ds !== "object") { return null; }
     var next = typeof ds.new === "string" && ds.new ? ds.new : null;
     var current = typeof ds.current === "string" && ds.current ? ds.current : null;
-    if (ds.changed !== true && ds.changed !== false) {
-      return next ? "Design system: " + next + "." : null;
+    var base = typeof ds.base === "string" && ds.base ? ds.base : null;
+    var unverified = ds.verified === false ? " It could not be verified here." : "";
+    if (ds.change === "inherited") {
+      if (next) { return "Design system: " + next + " (kept from the base version)." + unverified; }
+      if (ds.verified === false) {
+        return "Design system: kept from the base version, which could not be read here to name it.";
+      }
+      return current
+        ? "Design system: none (the base version has none); the current version uses " + current + "."
+        : null;
     }
-    if (ds.changed === false) { return "Design system: " + (next || "none") + " (unchanged)."; }
-    if (!next && current) { return "Design system: none — this version clears " + current + " from the artifact."; }
-    if (next && current) { return "Design system: " + next + " (the current version uses " + current + ")."; }
-    if (next) { return "Design system: " + next + " (the current version has none)."; }
+    if (ds.change === "cleared") {
+      var removed = base || current;
+      return removed ? "Design system: none — this version removes " + removed + "." : "Design system: none.";
+    }
+    if (ds.changed !== true && ds.changed !== false) {
+      return next ? "Design system: " + next + "." + unverified : null;
+    }
+    if (ds.changed === false) { return "Design system: " + (next || "none") + " (unchanged)." + unverified; }
+    if (next && current) {
+      return "Design system: " + next + " (the current version uses " + current + ")." + unverified;
+    }
+    if (next) { return "Design system: " + next + " (the current version has none)." + unverified; }
     return null;
   }
 
@@ -427,6 +455,7 @@
       queries: queryList(preview),
       queriesOmittedNote: queriesOmittedNote(preview),
       designSystemNote: designSystemNote(preview),
+      contentSystemNote: contentSystemNote(preview),
       quoteContext: quoteContext(preview),
       markdownSource: markdownSource(preview),
       markdownSourceLabel: markdownSourceLabel(preview),
@@ -549,6 +578,7 @@
     // their own lines and blocks. Query names and SQL are author-written:
     // text nodes only (a name in an <h5>, the SQL in <pre><code>).
     if (d.designSystemNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.designSystemNote)); }
+    if (d.contentSystemNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.contentSystemNote)); }
     if (d.liveDataNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.liveDataNote)); }
     if (d.queries.length) {
       var queries = el(doc, "div", prefix + "-queries");
@@ -587,7 +617,7 @@
   var api = {
     describe: describe, headline: headline, sentence: sentence, changeSummary: changeSummary,
     truncatedNotice: truncatedNotice, fieldNotice: fieldNotice, liveDataNote: liveDataNote,
-    designSystemNote: designSystemNote, listing: listing, extras: extras, refusal: refusal, render: render,
+    designSystemNote: designSystemNote, contentSystemNote: contentSystemNote, listing: listing, extras: extras, refusal: refusal, render: render,
   };
   global.ArtifactApprovalPreview = api;
   if (typeof module === "object" && module && module.exports) { module.exports = api; }

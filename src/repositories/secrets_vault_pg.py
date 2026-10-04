@@ -17,10 +17,11 @@ it as ``bytes``, matching the DuckDB ``BLOB`` round-trip.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping, Sequence
 from typing import Optional
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from app.secrets_vault import decrypt_optional, encrypt_secret
 
@@ -101,6 +102,20 @@ class SharedSecretsPgRepository:
         return row[0].isoformat() if row and row[0] is not None else None
 
 
+def _upsert_system_secret(conn: Connection, name: str, token: str) -> None:
+    conn.execute(
+        sa.text(
+            """INSERT INTO system_secrets
+                   (name, secret_value_enc, updated_at)
+               VALUES (:name, :token, CURRENT_TIMESTAMP)
+               ON CONFLICT (name) DO UPDATE SET
+                   secret_value_enc = EXCLUDED.secret_value_enc,
+                   updated_at       = EXCLUDED.updated_at"""
+        ),
+        {"name": name, "token": token},
+    )
+
+
 class SystemSecretsPgRepository:
     """Server-wide system secrets keyed by ``name`` (PG).
 
@@ -110,20 +125,13 @@ class SystemSecretsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
-    def upsert(self, name: str, value: str) -> None:
+    def upsert(self, name: str, value: str, conn: Connection | None = None) -> None:
         token = encrypt_secret(value)
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """INSERT INTO system_secrets
-                           (name, secret_value_enc, updated_at)
-                       VALUES (:name, :token, CURRENT_TIMESTAMP)
-                       ON CONFLICT (name) DO UPDATE SET
-                           secret_value_enc = EXCLUDED.secret_value_enc,
-                           updated_at       = EXCLUDED.updated_at"""
-                ),
-                {"name": name, "token": token},
-            )
+        if conn is not None:
+            _upsert_system_secret(conn, name, token)
+            return
+        with self._engine.begin() as own:
+            _upsert_system_secret(own, name, token)
 
     def get(self, name: str) -> Optional[str]:
         with self._engine.connect() as conn:
@@ -138,6 +146,20 @@ class SystemSecretsPgRepository:
             context=f"system_secrets.secret_value_enc[{name}]",
             hint="Treating as unset.",
         )
+
+    def get_many(self, names: Sequence[str]) -> dict[str, Optional[str]]:
+        names = list(names)
+        if not names:
+            return {}
+        statement = sa.text("SELECT name, secret_value_enc FROM system_secrets WHERE name IN :names").bindparams(
+            sa.bindparam("names", expanding=True)
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(statement, {"names": names}).fetchall()
+        return {
+            name: decrypt_optional(token, context=f"system_secrets.secret_value_enc[{name}]", hint="Treating as unset.")
+            for name, token in rows
+        }
 
     def insert_if_absent(self, name: str, value: str) -> bool:
         """Store ``value`` under ``name`` ONLY if no row exists yet (PG).
@@ -161,12 +183,50 @@ class SystemSecretsPgRepository:
             ).fetchone()
         return row is not None
 
-    def delete(self, name: str) -> None:
+    def upsert_many(self, values: Mapping[str, str]) -> set[str]:
+        tokens = [(name, encrypt_secret(value)) for name, value in values.items()]
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("DELETE FROM system_secrets WHERE name = :name"),
-                {"name": name},
-            )
+            existed = {
+                name
+                for name, _ in tokens
+                if conn.execute(
+                    sa.text("SELECT 1 FROM system_secrets WHERE name = :name"),
+                    {"name": name},
+                ).fetchone()
+                is not None
+            }
+            for name, token in tokens:
+                conn.execute(
+                    sa.text(
+                        """INSERT INTO system_secrets
+                               (name, secret_value_enc, updated_at)
+                           VALUES (:name, :token, CURRENT_TIMESTAMP)
+                           ON CONFLICT (name) DO UPDATE SET
+                               secret_value_enc = EXCLUDED.secret_value_enc,
+                               updated_at       = EXCLUDED.updated_at"""
+                    ),
+                    {"name": name, "token": token},
+                )
+        return existed
+
+    def delete_many(self, names: Sequence[str]) -> set[str]:
+        with self._engine.begin() as conn:
+            existed: set[str] = set()
+            for name in names:
+                row = conn.execute(
+                    sa.text("DELETE FROM system_secrets WHERE name = :name RETURNING name"),
+                    {"name": name},
+                ).fetchone()
+                if row is not None:
+                    existed.add(name)
+        return existed
+
+    def delete(self, name: str, conn: Connection | None = None) -> None:
+        if conn is not None:
+            conn.execute(sa.text("DELETE FROM system_secrets WHERE name = :name"), {"name": name})
+            return
+        with self._engine.begin() as own:
+            own.execute(sa.text("DELETE FROM system_secrets WHERE name = :name"), {"name": name})
 
     def has(self, name: str) -> bool:
         with self._engine.connect() as conn:

@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from app.api.artifacts_models import (
     ArtifactCodeReview,
     ArtifactOut,
+    ArtifactStoreStatus,
     ArtifactUsageResponse,
     CodeReviewModelsResponse,
     CodeReviewModelTestResponse,
@@ -50,13 +51,34 @@ def artifacts_usage(user: Any = Depends(require_admin), repo: Any = Depends(_rep
     the whole read (the numbers still come from Postgres, independent of the
     bucket connecting)."""
     from src.artifacts.store import ArtifactsStoreUnavailable, artifacts_object_store
+    from src.artifacts.store_probe import cached_probe_store
 
     report = repo.usage()
     try:
         report["bucket"] = getattr(artifacts_object_store(), "bucket", None)
     except ArtifactsStoreUnavailable:
         report["bucket"] = None
+    report["store"] = cached_probe_store()
     return report
+
+
+@router.post("/store-probe", response_model=ArtifactStoreStatus)
+def artifacts_store_probe(user: Any = Depends(require_admin)) -> dict:
+    """Test the artifact object store now, write access included: list the
+    bucket, then put one small object under `_probe/`, read it back and
+    delete it. A read-only key passes the cached health check but fails
+    here (`error: auth`). Answers `200` whatever the store said; the
+    provider's own error text is never returned."""
+    from src.artifacts.store_probe import probe_store
+
+    result = probe_store(write=True)
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.store.probe",
+        resource="artifacts/object_store",
+        params={"ok": result["ok"], "error": result["error"]},
+    )
+    return result
 
 
 # The handler answers the raw repository row; ``ArtifactOut`` declares no

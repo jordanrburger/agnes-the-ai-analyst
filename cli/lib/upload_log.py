@@ -166,6 +166,30 @@ def mark_private_skipped(
         f.write(line)
 
 
+def mark_session_skipped(
+    workspace: Path,
+    session_id: str,
+    transcript_path: os.PathLike | str,
+    reason: str,
+    when: datetime | None = None,
+) -> None:
+    line = f"{_iso(when)}\t{session_id}\t{transcript_path}\treason={reason}\n"
+    with open(private_skipped_log_path(workspace), "a", encoding="utf-8") as f:
+        f.write(line)
+
+
+def session_skip_logged(workspace: Path, session_id: str, reason: str) -> bool:
+    try:
+        text = private_skipped_log_path(workspace).read_text(encoding="utf-8")
+    except OSError:
+        return False
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 4 and parts[1] == session_id and parts[3] == f"reason={reason}":
+            return True
+    return False
+
+
 def mark_failed_permanent(
     workspace: Path,
     session_id: str,

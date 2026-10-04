@@ -234,6 +234,46 @@ def test_tpl_broker_mcp_halves_are_flag_gated_and_paired():
     assert kai_block_start < body.index(app_line) < body.index("COMPOSE_FILE=$COMPOSE_FILE_VALUE")
 
 
+def test_broker_otlp_toggle_is_per_vm_field_that_needs_only_the_engine():
+    vbody = (MODULE / "variables.tf").read_text()
+    decls = re.findall(r"kai_agent_broker_otlp_enabled\s*=\s*optional\(bool,\s*false\)", vbody)
+    assert len(decls) == 2, (
+        f"expected kai_agent_broker_otlp_enabled optional on prod+dev object types, got {len(decls)}"
+    )
+    assert "!var.prod_instance.kai_agent_broker_otlp_enabled || var.prod_instance.kai_agent_enabled" in vbody
+    assert "!try(d.kai_agent_broker_otlp_enabled, false) || try(d.kai_agent_enabled, false)" in vbody
+    mbody = (MODULE / "main.tf").read_text()
+    assert re.search(r"kai_agent_broker_otlp_enabled\s*=\s*each\.value\.kai_agent_broker_otlp_enabled", mbody)
+
+
+def test_tpl_broker_otlp_url_is_flag_gated():
+    body = TPL.read_text()
+    assert (
+        "%{ if kai_agent_broker_otlp_enabled ~}\nHOST_BROKER_OTLP_URL=$SERVER_URL/api/broker/otlp\n%{ endif ~}\n"
+        in body
+    )
+    assert "HOST_BROKER_OTLP_URL" not in body.split("%{ if kai_agent_broker_otlp_enabled ~}")[0]
+
+
+_RETIRED_OTLP_TOKENS = ("OTEL_EXPORTER_OTLP", "AGNES_OTEL_CAPTURE_CONTENT", "otlp_endpoint", "otlp_headers_secret")
+
+
+def test_the_module_no_longer_configures_the_app_otlp_export():
+    for name in ("variables.tf", "main.tf", "startup-script.sh.tpl"):
+        body = (MODULE / name).read_text()
+        for token in (*_RETIRED_OTLP_TOKENS, "otlp_capture_content", "vm_otlp", "otlp_secrets"):
+            assert token not in body, f"{name} still carries {token}"
+
+
+def test_rendered_boot_writes_the_relay_url_and_the_label_but_no_export_variable():
+    rendered = _render_engine(kai_agent_broker_otlp_enabled=True)
+    assert "HOST_BROKER_OTLP_URL=$SERVER_URL/api/broker/otlp" in rendered
+    assert "AGNES_DEPLOYMENT_ENV=agnes-test" in rendered
+    for token in _RETIRED_OTLP_TOKENS:
+        assert token not in rendered, token
+    assert "HOST_BROKER_OTLP_URL" not in _render_engine()
+
+
 def test_kai_agent_env_rejects_multiline_values():
     body = (MODULE / "variables.tf").read_text()
     # The map becomes KEY=VALUE lines in the engine's env_file; an embedded

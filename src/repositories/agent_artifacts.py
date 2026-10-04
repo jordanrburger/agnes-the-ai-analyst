@@ -43,7 +43,7 @@ class AgentArtifactsRepository:
         turn_id: str | None = None,
     ) -> None:
         """``turn_id`` has no column on this backend (``agent_artifacts.
-        turn_id`` is PG-only, migration ``0185_agent_artifacts_turn_id``) —
+        turn_id`` is PG-only, migration ``0191_agent_artifacts_turn_id``) —
         accepted and discarded so a caller shared across both backends does
         not have to branch on which one is active. A harvest that runs on
         the frozen DuckDB app-state backend still records the file; it just

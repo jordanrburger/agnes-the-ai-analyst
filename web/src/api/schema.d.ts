@@ -2531,6 +2531,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifacts/store-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Store Credentials
+         * @description Whether the vault holds the artifact object store's access key and secret
+         *     key, and which credential source the store uses now: `vault` (both rows
+         *     set), `legacy_env` (the legacy `access_key_env`/`secret_key_env`
+         *     indirection), `default_chain` (no key pair; the S3 client's own
+         *     credential chain) or `invalid` (only one vault row set, or the vault is
+         *     unreadable; the store refuses to start a client). Never returns a value.
+         */
+        get: operations["get_store_credentials_api_admin_artifacts_store_credentials_get"];
+        /**
+         * Set Store Credentials
+         * @description Store (or rotate) the artifact object store's key pair in the vault, both
+         *     rows in one transaction. Write-only: both values are required, never
+         *     echoed back and never audited. The vault pair wins over the legacy
+         *     environment source and the next store call uses it, with no restart. A
+         *     failed write leaves the previous pair untouched and answers 500
+         *     `store_credentials_write_failed`.
+         */
+        put: operations["set_store_credentials_api_admin_artifacts_store_credentials_put"];
+        post?: never;
+        /**
+         * Clear Store Credentials
+         * @description Drop both vault rows in one transaction. The store falls back to the
+         *     legacy environment source, or to the S3 client's own credential chain.
+         */
+        delete: operations["clear_store_credentials_api_admin_artifacts_store_credentials_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/store-probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Artifacts Store Probe
+         * @description Test the artifact object store now, write access included: list the
+         *     bucket, then put one small object under `_probe/`, read it back and
+         *     delete it. A read-only key passes the cached health check but fails
+         *     here (`error: auth`). Answers `200` whatever the store said; the
+         *     provider's own error text is never returned.
+         */
+        post: operations["artifacts_store_probe_api_admin_artifacts_store_probe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifacts/summaries": {
         parameters: {
             query?: never;
@@ -3458,10 +3521,12 @@ export interface paths {
          * Import Example Design Systems
          * @description Create the starter design systems an instance ships with (spec §12).
          *
-         *     Idempotent by slug: a slug that already exists is reported under
-         *     ``skipped`` and is never touched — re-running this after adding an
-         *     eleventh example imports only the new one, and it can never overwrite a
-         *     design system somebody has since edited or pushed versions onto.
+         *     Idempotent by slug. A slug whose head already carries the current
+         *     bundle is ``skipped``. A slug whose head is a bundle Agnes shipped
+         *     earlier, unchanged (its digest is in ``design_system_shipped_digests.json``),
+         *     gets the current bundle as a new version and is reported as
+         *     ``upgraded``. Any other existing slug — edited since, or someone's own
+         *     design system under that name — is a ``conflict`` and is never touched.
          *
          *     Each created row also gets its bundle as version 1, which is what makes
          *     it usable from the "New artifact" dialog immediately (a design system
@@ -5278,7 +5343,11 @@ export interface paths {
          * Get Otlp Status
          * @description Where trace export goes (by host) and the effective content-export
          *     policy, read-only: the policy is a recorded consent decision and changes
-         *     only in ``instance.yaml``.
+         *     only in ``instance.yaml``. ``source`` is ``instance`` while
+         *     ``observability.otlp.endpoint`` names a collector export may send to,
+         *     else ``None``. ``endpoint_pinned`` says the deployment pins that endpoint
+         *     with ``AGNES_CONFIG_ENDPOINT_LOCKS``, which lets it be a private network
+         *     address.
          */
         get: operations["get_otlp_status_api_admin_observability_otlp_status_get"];
         put?: never;
@@ -5303,9 +5372,8 @@ export interface paths {
          * @description Send ONE synthetic span (``agnes.otlp.connection_test``) to the
          *     instance's collector with the vault headers, through the same SSRF-safe
          *     client as the exporter, and report how it was taken. ``200`` whatever the
-         *     collector said — the result is the answer, never an API error. Only the
-         *     instance's own configuration is tested; the deprecated environment
-         *     fallback is named, not sent to. 20 per hour per client (``429``).
+         *     collector said — the result is the answer, never an API error. 20 per
+         *     hour per client (``429``).
          */
         post: operations["send_otlp_test_api_admin_observability_otlp_test_post"];
         delete?: never;
@@ -6594,8 +6662,9 @@ export interface paths {
         /**
          * Run Retention Prune
          * @description Trigger the opt-in retention sweep for ``sync_history``,
-         *     ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``, and
-         *     ``web_journeys``.
+         *     ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,
+         *     ``web_journeys``, and ``session_transcripts`` (the transcript files of
+         *     the session store, each removed together with the rows derived from it).
          *
          *     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
          *     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
@@ -12042,6 +12111,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/wallet/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Wallet Key
+         * @description Store the Agent Wallet operating key (write-only) and activate the wallet it controls.
+         */
+        put: operations["set_wallet_key_api_admin_wallet_key_put"];
+        post?: never;
+        /**
+         * Delete Wallet Key
+         * @description Retire the active Agent Wallet and delete the operating key from the vault.
+         */
+        delete: operations["delete_wallet_key_api_admin_wallet_key_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/wallet/rpc-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Wallet Rpc Url
+         * @description Store the chain RPC URL of one network (write-only; it usually embeds a provider API key).
+         *
+         *     `network` defaults to the configured `wallet.network`. Each network keeps its own URL, so a wallet is always
+         *     reconciled on its own network's RPC.
+         */
+        put: operations["set_wallet_rpc_url_api_admin_wallet_rpc_url_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/wallet/secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Wallet Secrets Status
+         * @description Presence of the operating key and of each network's RPC URL, plus the active wallet address. Never a value.
+         *
+         *     `rpc_url` is the configured network's; `rpc_urls` has one entry per supported network.
+         */
+        get: operations["wallet_secrets_status_api_admin_wallet_secrets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/welcome-template": {
         parameters: {
             query?: never;
@@ -13572,14 +13710,18 @@ export interface paths {
          *     instance's collector, credential injected server-side.
          *
          *     Accepts ONLY the ``kai_otlp`` scope — the ticket ``/api/kai/tickets`` mints
-         *     for the relay's ``otlp`` scope, and only while this instance exports OTLP
-         *     itself (``observability.otlp.endpoint``, or the deprecated
-         *     ``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is
-         *     refused with the usual scope-mismatch audit. Without a configured
-         *     collector the route answers ``503 otlp_export_not_configured`` so a
-         *     misordered rollout (engine env set before the export) fails loudly per
-         *     batch instead of silently swallowing telemetry — the turn itself is
-         *     unaffected, the SDK's exporter just logs the refusal.
+         *     for the relay's ``otlp`` scope on every turn; an ``llm``/``main`` ticket
+         *     is refused with the usual scope-mismatch audit. The collector is the
+         *     instance's own (``observability.otlp.endpoint`` with the ``otlp/headers``
+         *     vault row), reached only through the SSRF-safe client with no redirects:
+         *     https to a public address, unless the deployment pins the endpoint with
+         *     ``AGNES_CONFIG_ENDPOINT_LOCKS``, which also admits a private network
+         *     address (plain http only to one). Without one — the endpoint unset, unreadable or
+         *     refused, or the vault row unreadable or not a safe header set — the
+         *     batch is accepted and dropped: ``200`` with the signal's empty OTLP
+         *     success response, nothing sent upstream, and the route logs nothing for
+         *     it. Export off is a runtime setting, and the engine's turn must never
+         *     fail on it.
          *
          *     The body is the SDK's protobuf batch. It is forwarded under the
          *     instance's content-export policy (``observability.content_export`` —
@@ -14142,6 +14284,31 @@ export interface paths {
          *     corpus's per-file ceiling.
          */
         post: operations["save_session_file_as_artefact_api_chat_sessions__chat_id__files_save_artefact_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/sessions/{chat_id}/files/thumb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Thumbnail Session File
+         * @description A downscaled still WebP (at most 480 px a side) of one session image.
+         *
+         *     Serves PNG, JPEG, WebP and GIF sources only. A source that is animated is
+         *     415 (``animated``), one that cannot be decoded is 422, one over the byte
+         *     or pixel ceiling is 413, and a saturated thumbnail queue is 503. The
+         *     original is never returned in place of a thumbnail.
+         */
+        get: operations["thumbnail_session_file_api_chat_sessions__chat_id__files_thumb_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -15394,6 +15561,71 @@ export interface paths {
          *     the intended set before widening it, and state it in §6.
          */
         get: operations["get_connector_prompt_api_connectors__slug__prompt_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/content-systems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Content Systems
+         * @description The content systems the caller can use: the built-in starters plus the
+         *     Store content systems the caller may install, newest version each.
+         */
+        get: operations["list_content_systems_api_content_systems_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/content-systems/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Draft
+         * @description Lint a Markdown draft against a content system's structure.
+         *
+         *     Deterministic, no model. The result describes the Markdown source, never
+         *     the published artifact, and nothing about the draft is stored.
+         */
+        post: operations["check_draft_api_content_systems_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/content-systems/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Content System
+         * @description One content system: its metadata, its payload, and its brief as the
+         *     writing agent reads it (fenced as untrusted unless ``raw=true``).
+         */
+        get: operations["get_content_system_api_content_systems__ref__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -17260,6 +17492,12 @@ export interface paths {
          *     and treats every other key as optional host data, so an instance that
          *     brokers no MCP upstream simply omits it — here that means
          *     ``KAI_BROKER_MCP_ENABLED`` unset.
+         *
+         *     ``otlp`` is always issued. The engine fails every turn when its ``otlp``
+         *     relay scope is active (``HOST_BROKER_OTLP_URL``) and no ticket arrives,
+         *     while the collector is a runtime setting an admin may clear at any time;
+         *     without one, ``POST /api/broker/otlp/v1/{signal}`` accepts and drops the
+         *     batch, so "export off" never takes chat down.
          *
          *     Minting retires the session's previous egress tickets, so one live set
          *     exists per chat and a stale turn's ticket cannot be replayed — mirroring
@@ -20843,6 +21081,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/store/entities/content-system": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Content System
+         * @description Publish a content system as a Store skill.
+         *
+         *     The caller sends the ``content-system.json`` payload; the server renders
+         *     the skill's ``SKILL.md`` from it and runs the same Store pipeline as any
+         *     other skill. Refused from inside an agent session.
+         */
+        post: operations["create_content_system_api_store_entities_content_system_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/store/entities/dryrun": {
         parameters: {
             query?: never;
@@ -21034,6 +21296,29 @@ export interface paths {
          *     ``is_own_unflagged_private``.
          */
         delete: operations["delete_entity_api_store_entities__entity_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/store/entities/{entity_id}/content-system": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Content System
+         * @description Publish a new version of a content system from its payload.
+         *
+         *     The skill name stays the one it was published with. Refused from inside
+         *     an agent session.
+         */
+        put: operations["update_content_system_api_store_entities__entity_id__content_system_put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -23167,6 +23452,638 @@ export interface paths {
          *     of checks; the response is always a status, never the agent's answer.
          */
         post: operations["fire_trigger_api_v1_triggers__trigger_id__fire_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Access
+         * @description The Purchased Accesses the caller manages (its own owner pair, any status) or may call through
+         *     sharing (a group it shares with the Funding User, or `everyone`). Safe metadata only: adapter, owner,
+         *     status, expiry, balance, sharing, MCP source id and tool names, never a credential. Not gated by the
+         *     `wallet` switch. Reached by `wallet_access_list` and `agnes wallet access list`; the agents page offers
+         *     the active ones as connections.
+         */
+        get: operations["list_access_api_v1_wallet_access_get"];
+        put?: never;
+        /**
+         * Create Access
+         * @description Buy a Purchased Access for the calling agent from a reviewed Access Adapter (release one: `apify`),
+         *     paid from the Agent Wallet under the agent's Spending Mandate. The credential goes to the vault and is
+         *     never returned. `sharing` takes `self`, `everyone` or `group:<id>` (groups the Funding User belongs to).
+         *     `renew_access_id` buys the next generation of an access the caller manages. `201` for a new purchase,
+         *     `200` for a replay of the same `idempotency_key`; `quote_only` returns the Merchant's terms without
+         *     paying. A refusal is a `402` whose `error` names the reason. Only an agent can buy; gated by the
+         *     `wallet` switch. Reached by `wallet_buy_access` and `agnes wallet access buy`.
+         */
+        post: operations["create_access_api_v1_wallet_access_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/access/tools/{tool}/call": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Call Access Tool
+         * @description Call one tool of a Purchased Access (release one: `apify_search_actors`, `apify_fetch_actor_details`,
+         *     `apify_call_actor`, `apify_get_actor_run`, `apify_get_dataset_items`). Without `access_id` the
+         *     caller's own usable access of that adapter is used first, then the shared one expiring last. Arguments
+         *     are checked against the tool's pinned schema; the access is re-checked right before the call; every
+         *     call is recorded as Access Usage. The result is untrusted Merchant data, scrubbed of credentials and
+         *     capped in size. Works while the `wallet` switch is off or the wallet is frozen. `X-Agnes-Transport`
+         *     is stored as reported by the client. Reached by the `apify_*` agent tools and
+         *     `agnes wallet access call`.
+         */
+        post: operations["call_access_tool_api_v1_wallet_access_tools__tool__call_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/access/{access_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Access
+         * @description One Purchased Access the caller manages or may call through sharing; `404 access_not_found`
+         *     otherwise, whether or not it exists. Reached by `agnes wallet access show`.
+         */
+        get: operations["get_access_api_v1_wallet_access__access_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/access/{access_id}/sharing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Access Sharing
+         * @description Replace who may call a Purchased Access: `self` (the owner pair only), `everyone`, and
+         *     `group:<id>` for groups the Funding User belongs to. Only a manager may change it: the buying agent
+         *     acting for its Funding User, or that Funding User signed in. Narrowing is always allowed; widening is
+         *     refused while finance has locked the sharing (`sharing_locked`). Reached by `wallet_access_share` and
+         *     `agnes wallet access share`.
+         */
+        put: operations["put_access_sharing_api_v1_wallet_access__access_id__sharing_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/access/{access_id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Access Usage
+         * @description Access Usage of one Purchased Access, counted per outcome and grouped by calling person, agent,
+         *     group or tool. For its managers and for finance (the Agent Wallet grant with a human credential).
+         *     Never carries arguments, results or credentials. Reached by `wallet_access_usage` and
+         *     `agnes wallet access usage`.
+         */
+        get: operations["get_access_usage_api_v1_wallet_access__access_id__usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/allowances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Allowances
+         * @description Every user's Spending Allowance, with the person's email and name.
+         */
+        get: operations["list_allowances_api_v1_wallet_allowances_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/allowances/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Allowance
+         * @description Set a user's Spending Allowance: daily and monthly USD ceilings and the freeze flag.
+         *
+         *     `user_id` is a user id or an email; an unknown one answers `404 user_not_found`.
+         */
+        put: operations["set_allowance_api_v1_wallet_allowances__user_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/finance/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Finance Access
+         * @description Every Purchased Access across all users, newest first, for finance (an Admin or a holder of the Agent
+         *     Wallet grant). Each carries the safe metadata, the finance lock and revocation, its Access Usage counted
+         *     per outcome, every credential generation (`outcome` labels a failed one as `failed_unpaid`,
+         *     `failed_paid` or `paid_lost_activation` — paid, but a newer generation became active first), and
+         *     `reprovisionable` when finance can re-run provisioning. A balance that could not be read is `unknown`,
+         *     never zero. Never a credential. Not gated by the `wallet` switch. Reached by `wallet_access_overview`
+         *     and `agnes admin wallet access list`.
+         */
+        get: operations["list_finance_access_api_v1_wallet_finance_access_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/finance/access/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Finance Access Usage
+         * @description Access Usage across every Purchased Access, counted per outcome and grouped by calling person,
+         *     agent, group, access or tool, as JSON or CSV. For finance. A call allowed through several groups
+         *     counts in each of them, so `group` totals overlap; the response's `note` (the CSV's first row) says
+         *     so. Never carries arguments, results or credentials. Reached by `wallet_access_overview` and
+         *     `agnes admin wallet access usage`.
+         */
+        get: operations["get_finance_access_usage_api_v1_wallet_finance_access_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/finance/access/{access_id}/provisioning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Access Provisioning
+         * @description Re-run provisioning of a paid Purchased Access whose newest generation failed after payment — the
+         *     access itself failed, or a renewal failed while an older generation stays active. It reuses the
+         *     Merchant's response already captured and moves no money. Refused with `nothing_to_reprovision` when
+         *     nothing paid is waiting (an unpaid failure, an active access, or a captured response past
+         *     retention). A retry that does not activate the access answers `503 reprovision_failed` naming the
+         *     failure, and the access stays reprovisionable. Human credential required. Reached by
+         *     `agnes admin wallet access reprovision`.
+         */
+        post: operations["post_access_provisioning_api_v1_wallet_finance_access__access_id__provisioning_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/finance/access/{access_id}/revocation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Access Revocation
+         * @description Revoke a Purchased Access for good: the next call is refused (`access_revoked`), its MCP source is
+         *     disabled, and no later sharing change or renewal undoes it. Revoking again changes nothing. The reason
+         *     is kept on the access, never in the audit record. Human credential required. Reached by
+         *     `agnes admin wallet access revoke`.
+         */
+        put: operations["put_access_revocation_api_v1_wallet_finance_access__access_id__revocation_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/finance/access/{access_id}/sharing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Finance Access Sharing
+         * @description Narrow who may call a Purchased Access and lock it, in one step: `self`, `group:<id>` for groups it
+         *     is already shared with, or `everyone` only when it already is. Widening is refused
+         *     (`finance_can_only_narrow`). While locked, managers may still narrow but not widen until finance
+         *     unlocks it. Human credential required. Reached by `agnes admin wallet access narrow`.
+         */
+        put: operations["put_finance_access_sharing_api_v1_wallet_finance_access__access_id__sharing_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/finance/access/{access_id}/sharing-lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Access Sharing Lock
+         * @description Lift finance's lock on a Purchased Access's sharing, so its managers may widen it again. Unlocking
+         *     an access that is not locked changes nothing. Human credential required. Reached by
+         *     `agnes admin wallet access unlock`.
+         */
+        delete: operations["delete_access_sharing_lock_api_v1_wallet_finance_access__access_id__sharing_lock_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/finance/access/{access_id}/test-calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Access Test Call
+         * @description Call one tool of a Purchased Access as finance, to check it works. It runs through the same
+         *     executor as every other call and is recorded as Access Usage under the finance person with the
+         *     credential kind `admin_test`; a revoked or expired access is refused as for anyone. Only tools that
+         *     spend nothing can be tested: a tool that runs a paid action at the Merchant (`apify_call_actor`) is
+         *     refused with `access_tool_not_testable`. Human credential required. Reached by
+         *     `agnes admin wallet access test`.
+         */
+        post: operations["post_access_test_call_api_v1_wallet_finance_access__access_id__test_calls_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/finance/purchases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Wallet Purchases
+         * @description Wallet Purchases across every user, newest first, as JSON or CSV.
+         */
+        get: operations["list_wallet_purchases_api_v1_wallet_finance_purchases_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/freeze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Freeze Wallet
+         * @description Freeze the Agent Wallet: every new Wallet Purchase is refused until it is unfrozen.
+         */
+        post: operations["freeze_wallet_api_v1_wallet_freeze_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/mandates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Mandates
+         * @description The caller's Spending Mandates, newest first.
+         */
+        get: operations["list_mandates_api_v1_wallet_mandates_get"];
+        put?: never;
+        /**
+         * Create Mandate
+         * @description Create a Spending Mandate: the caller authorizes one agent to spend up to an amount on a task.
+         */
+        post: operations["create_mandate_api_v1_wallet_mandates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/mandates/{mandate_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Mandate
+         * @description Revoke a Spending Mandate. The Funding User or an Agent Wallet manager may.
+         */
+        delete: operations["revoke_mandate_api_v1_wallet_mandates__mandate_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/merchants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Merchants
+         * @description Every Merchant an agent has paid or tried to pay, with its status and spend.
+         *
+         *     `spent_today_usd` and `spent_month_usd` are settled Wallet Purchases in the current UTC day and month;
+         *     `outstanding_usd` is reserved or signed and not yet settled.
+         */
+        get: operations["list_merchants_api_v1_wallet_merchants_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/merchants/{merchant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Merchant Status
+         * @description Block, promote (with its own daily and monthly USD ceilings) or reset a Merchant.
+         */
+        patch: operations["set_merchant_status_api_v1_wallet_merchants__merchant_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/wallet/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Wallet Notices
+         * @description Every Agent Wallet notice, delivered or not, newest first.
+         *
+         *     This list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and
+         *     email goes out only where the instance has mail configured. `kind` narrows it to one notice kind. `before` (with
+         *     `before_id` to break a tie) is an exclusive keyset cursor: pass the `created_at` and `id` of the last notice of
+         *     the previous page to get the next, older one.
+         */
+        get: operations["list_wallet_notices_api_v1_wallet_notices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Wallet Overview
+         * @description The Agent Wallet's address, status, on-chain balance, outstanding and settled spend.
+         */
+        get: operations["wallet_overview_api_v1_wallet_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/purchases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Purchase
+         * @description Make a Wallet Purchase for the calling agent: fetch the URL and, when the merchant answers
+         *     402 with x402 terms, pay it from the Agent Wallet within the agent's Spending Mandate.
+         *
+         *     Reached by the in-sandbox `paid_fetch` tool through the chat relay, by the `wallet_paid_fetch` MCP tool
+         *     on the kai engine, or with an agent PAT (`agnes wallet buy`), which spends the standing mandate the
+         *     agent's owner gave it. A refusal is a 402 whose `error` names the reason. Request and response bodies
+         *     travel base64-encoded.
+         *
+         *     With `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,
+         *     network, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back
+         *     unpaid as usual.
+         */
+        post: operations["create_purchase_api_v1_wallet_purchases_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/resume-scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Wallet Scan
+         * @description Resume halted reconciliation of a wallet (default: the live one) after someone checked the chain.
+         *
+         *     The next reconciliation run re-validates the scan cursor against the chain and halts again if it still disagrees.
+         *     New Wallet Purchases are refused (`wallet_halted`) while a wallet is halted.
+         */
+        post: operations["resume_wallet_scan_api_v1_wallet_resume_scan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Discover Services
+         * @description Find x402 services the Agent Wallet can pay: a search of this instance's copy of the public x402 Bazaar
+         *     discovery catalog (synced hourly while the `wallet` switch is on), filtered to the wallet's network, USDC
+         *     and the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed.
+         *
+         *     The catalog lists services others have paid; a listing is not an endorsement. Quote a service before
+         *     buying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through
+         *     the in-run `wallet_discover` tool (in-sandbox or MCP), and with an agent PAT (`agnes wallet discover`).
+         */
+        get: operations["discover_services_api_v1_wallet_services_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Wallet Status
+         * @description The calling agent's Spending Mandate: task, remaining and outstanding USD, and recent Wallet
+         *     Purchases. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`).
+         */
+        get: operations["wallet_status_api_v1_wallet_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/unfreeze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unfreeze Wallet
+         * @description Unfreeze the Agent Wallet so Wallet Purchases are accepted again.
+         */
+        post: operations["unfreeze_wallet_api_v1_wallet_unfreeze_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -26720,6 +27637,189 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccessCallBody */
+        AccessCallBody: {
+            /** Access Id */
+            access_id?: string | null;
+            /** Arguments */
+            arguments?: {
+                [key: string]: unknown;
+            };
+        };
+        /** AccessCallError */
+        AccessCallError: {
+            /** Access Id */
+            access_id?: string | null;
+            /** Detail */
+            detail?: string | null;
+            /** Error */
+            error: string;
+            result?: components["schemas"]["AccessToolResult"] | null;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /** Usage Id */
+            usage_id?: string | null;
+        };
+        /** AccessCallResponse */
+        AccessCallResponse: {
+            /** Access Id */
+            access_id: string | null;
+            /** Ok */
+            ok: boolean;
+            result: components["schemas"]["AccessToolResult"];
+            /** Truncated */
+            truncated: boolean;
+            /** Usage Id */
+            usage_id: string | null;
+        };
+        /** AccessGenerationView */
+        AccessGenerationView: {
+            /** Activated At */
+            activated_at: string | null;
+            /** Amount Usd */
+            amount_usd: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Expires At */
+            expires_at: string | null;
+            /** Failure Reason */
+            failure_reason: string | null;
+            /** Generation */
+            generation: number;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "active" | "pending" | "superseded" | "failed_unpaid" | "failed_paid" | "paid_lost_activation";
+            /** Paid */
+            paid: boolean;
+            /** Purchase Id */
+            purchase_id: string | null;
+            /** Purchase State */
+            purchase_state: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "active" | "superseded" | "failed";
+        };
+        /** AccessList */
+        AccessList: {
+            /** Accesses */
+            accesses: components["schemas"]["AccessView"][];
+            /** Next Offset */
+            next_offset?: number | null;
+        };
+        /** AccessSharing */
+        AccessSharing: {
+            /** Everyone */
+            everyone: boolean;
+            /** Group Ids */
+            group_ids: string[];
+            /** Locked */
+            locked: boolean;
+        };
+        /** AccessTestCallBody */
+        AccessTestCallBody: {
+            /** Arguments */
+            arguments?: {
+                [key: string]: unknown;
+            };
+            /** Tool */
+            tool: string;
+        };
+        /** AccessToolResult */
+        AccessToolResult: {
+            /** Data */
+            data?: unknown;
+            /** Text */
+            text: string;
+        };
+        /** AccessUsageList */
+        AccessUsageList: {
+            /** Access Id */
+            access_id: string | null;
+            /**
+             * Group By
+             * @enum {string}
+             */
+            group_by: "user" | "agent" | "group" | "access" | "tool";
+            /** Note */
+            note?: string | null;
+            /** Rows */
+            rows: components["schemas"]["AccessUsageRow"][];
+            /** Since */
+            since: string | null;
+            /** Until */
+            until?: string | null;
+        };
+        /** AccessUsageRow */
+        AccessUsageRow: {
+            /** Cancelled */
+            cancelled: number;
+            /** Denied */
+            denied: number;
+            /** Key */
+            key: string | null;
+            /** Ok */
+            ok: number;
+            /** Started */
+            started: number;
+            /** Timeout */
+            timeout: number;
+            /** Total */
+            total: number;
+            /** Unknown */
+            unknown: number;
+            /** Upstream Error */
+            upstream_error: number;
+        };
+        /** AccessView */
+        AccessView: {
+            /** Access Id */
+            access_id: string;
+            /** Adapter */
+            adapter: string;
+            /** Balance Observed At */
+            balance_observed_at: string | null;
+            /**
+             * Balance Status
+             * @enum {string}
+             */
+            balance_status: "ok" | "unknown";
+            /** Balance Usd */
+            balance_usd: string | null;
+            /** Buying Agent Id */
+            buying_agent_id: string;
+            /** Expires At */
+            expires_at: string | null;
+            /** Funding User Id */
+            funding_user_id: string;
+            /** Is Manager */
+            is_manager: boolean;
+            /** Mcp Source Id */
+            mcp_source_id: string;
+            /** Mutating Tools */
+            mutating_tools: string[];
+            /** Purchase Id */
+            purchase_id: string | null;
+            /** Purchase State */
+            purchase_state: string | null;
+            sharing: components["schemas"]["AccessSharing"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "provisioning" | "active" | "provisioning_failed" | "failed" | "expired" | "revoked";
+            /** Tools */
+            tools: string[];
+        };
         /** AckBody */
         AckBody: {
             /** Lanes */
@@ -27049,6 +28149,7 @@ export interface components {
             background: boolean;
             /** Input */
             input: string;
+            mandate?: components["schemas"]["MandateSpec"] | null;
             /** Metadata */
             metadata?: {
                 [key: string]: unknown;
@@ -27181,6 +28282,40 @@ export interface components {
             /** Triggered By User Id */
             triggered_by_user_id?: string | null;
             usage: components["schemas"]["RunUsageOut"];
+        };
+        /** AllowanceBody */
+        AllowanceBody: {
+            /** Daily Usd */
+            daily_usd: string;
+            /**
+             * Frozen
+             * @default false
+             */
+            frozen: boolean;
+            /** Monthly Usd */
+            monthly_usd: string;
+        };
+        /** AllowanceView */
+        AllowanceView: {
+            /** Daily Usd */
+            daily_usd: string;
+            /** Email */
+            email: string | null;
+            /** Frozen */
+            frozen: boolean;
+            /** Monthly Usd */
+            monthly_usd: string;
+            /** Name */
+            name: string | null;
+            /** Set By */
+            set_by: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** User Id */
+            user_id: string;
         };
         /**
          * AnalystInitialWorkspaceResponse
@@ -27419,6 +28554,8 @@ export interface components {
             mentions?: components["schemas"]["ArtifactCommentMention"][] | null;
             /** Mine */
             mine?: boolean | null;
+            /** Origin */
+            origin?: string | null;
             /** Replies */
             replies?: components["schemas"]["ArtifactCommentReply"][] | null;
             /** Selector */
@@ -27539,6 +28676,11 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /**
+             * Content System
+             * @description The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest.
+             */
+            content_system?: string | null;
             /** Design System */
             design_system?: string | null;
             /** Html */
@@ -27666,6 +28808,8 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /** Content System Ref */
+            content_system_ref?: string | null;
             /** Created At */
             created_at?: string | null;
             /** Created By Agent Id */
@@ -27696,6 +28840,8 @@ export interface components {
             expiry_reminder_enforced?: boolean | null;
             /** Expiry Revision */
             expiry_revision?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Keywords */
@@ -27849,6 +28995,8 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /** Content System Ref */
+            content_system_ref?: string | null;
             /** Created At */
             created_at?: string | null;
             /** Created By Agent Id */
@@ -27879,6 +29027,8 @@ export interface components {
             expiry_reminder_enforced?: boolean | null;
             /** Expiry Revision */
             expiry_revision?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Keywords */
@@ -28022,6 +29172,8 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /** Content System Ref */
+            content_system_ref?: string | null;
             /** Created At */
             created_at?: string | null;
             /** Created By Agent Id */
@@ -28052,6 +29204,8 @@ export interface components {
             expiry_reminder_enforced?: boolean | null;
             /** Expiry Revision */
             expiry_revision?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Mode */
@@ -28278,6 +29432,32 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** ArtifactStoreStatus */
+        ArtifactStoreStatus: {
+            /** Backend */
+            backend?: string | null;
+            /** Bucket */
+            bucket?: string | null;
+            /** Checked At */
+            checked_at?: string | null;
+            /** Credential Source */
+            credential_source: string;
+            /** Endpoint */
+            endpoint?: string | null;
+            /** Error */
+            error?: ("auth" | "not_found" | "timeout" | "unreachable" | "misconfigured" | "unknown") | null;
+            /** Error Class */
+            error_class?: string | null;
+            /** Latency Ms */
+            latency_ms: number;
+            /** Ok */
+            ok: boolean;
+            /**
+             * Write Checked
+             * @default false
+             */
+            write_checked: boolean;
+        };
         /** ArtifactSummarySuggestion */
         ArtifactSummarySuggestion: {
             /** Keywords */
@@ -28313,6 +29493,7 @@ export interface components {
             instance: components["schemas"]["ArtifactUsageTotals"];
             /** Owners */
             owners: components["schemas"]["ArtifactOwnerUsage"][];
+            store?: components["schemas"]["ArtifactStoreStatus"] | null;
         };
         /** ArtifactUsageTotals */
         ArtifactUsageTotals: {
@@ -28356,6 +29537,10 @@ export interface components {
             code_review_run?: string | null;
             /** Code Review State */
             code_review_state?: string | null;
+            /** Content System Digest */
+            content_system_digest?: string | null;
+            /** Content System Ref */
+            content_system_ref?: string | null;
             /** Design System Ref */
             design_system_ref?: string | null;
             /** Finalized At */
@@ -28426,6 +29611,10 @@ export interface components {
             code_review_run?: string | null;
             /** Code Review State */
             code_review_state?: string | null;
+            /** Content System Digest */
+            content_system_digest?: string | null;
+            /** Content System Ref */
+            content_system_ref?: string | null;
             /** Design System Ref */
             design_system_ref?: string | null;
             /** Finalized At */
@@ -29252,6 +30441,26 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** BuyAccessBody */
+        BuyAccessBody: {
+            /** Adapter */
+            adapter: string;
+            /** Amount Usd */
+            amount_usd: string;
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Purpose */
+            purpose: string;
+            /**
+             * Quote Only
+             * @default false
+             */
+            quote_only: boolean;
+            /** Renew Access Id */
+            renew_access_id?: string | null;
+            /** Sharing */
+            sharing?: string[];
+        };
         /**
          * CancelResponse
          * @description ``POST /cancel/{job_id}``.
@@ -29414,6 +30623,75 @@ export interface components {
             table_name?: string | null;
             /** Workspace Path */
             workspace_path: string;
+        };
+        /** CheckFinding */
+        CheckFinding: {
+            /** Code */
+            code: string;
+            /** Count */
+            count?: number | null;
+            /** Line */
+            line?: number | null;
+            /** Max Words */
+            max_words?: number | null;
+            /** Message */
+            message: string;
+            /** Phrase */
+            phrase?: string | null;
+            /** Section */
+            section?: string | null;
+            /** Severity */
+            severity: string;
+            /** Words */
+            words?: number | null;
+        };
+        /** CheckRequest */
+        CheckRequest: {
+            /**
+             * Content System
+             * @description 'agnes/<slug>@<n>' or '<store item id>@<version>'.
+             */
+            content_system: string;
+            /**
+             * Has Earlier Version
+             * @description Whether an earlier version of the document exists, when known.
+             */
+            has_earlier_version?: boolean | null;
+            /**
+             * Markdown
+             * @description The Markdown source of the draft.
+             */
+            markdown: string;
+            /**
+             * Variant
+             * @description The variant the author chose, when any.
+             */
+            variant?: string | null;
+        };
+        /** CheckResult */
+        CheckResult: {
+            /** Checker Version */
+            checker_version: number;
+            /** Checklist */
+            checklist: string;
+            /** Content System */
+            content_system: string;
+            /** Digest */
+            digest: string;
+            /** Draft Sha256 */
+            draft_sha256: string;
+            /** Findings */
+            findings: components["schemas"]["CheckFinding"][];
+            /** Note */
+            note: string;
+            /** Notice */
+            notice: string;
+            /** Source */
+            source: string;
+            /** Status */
+            status: string;
+            /** Truncated */
+            truncated: boolean;
         };
         /** ClaudeMdResponse */
         ClaudeMdResponse: {
@@ -29808,6 +31086,129 @@ export interface components {
             warnings: string[];
             /** Workloads */
             workloads: string[];
+        };
+        /**
+         * ContentSystemCreateBody
+         * @description Publish a content system: the payload only, never a SKILL.md.
+         */
+        ContentSystemCreateBody: {
+            /**
+             * Access
+             * @default everyone
+             * @enum {string}
+             */
+            access: "private" | "everyone";
+            /** Category */
+            category?: string | null;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /**
+             * Publisher Kind
+             * @default user
+             * @enum {string}
+             */
+            publisher_kind: "user" | "organization";
+        };
+        /** ContentSystemDetail */
+        ContentSystemDetail: {
+            /** Brief */
+            brief: string;
+            /** Digest */
+            digest: string;
+            /** Kind */
+            kind: string;
+            /** Notice */
+            notice: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Provenance */
+            provenance: string;
+            /** Publisher */
+            publisher: string;
+            /** Purpose */
+            purpose: string;
+            /** Ref */
+            ref: string;
+            /** Sections */
+            sections: components["schemas"]["ContentSystemSection"][];
+            /** Title */
+            title: string;
+            /** When To Use */
+            when_to_use?: string | null;
+        };
+        /** ContentSystemEntry */
+        ContentSystemEntry: {
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "built_in" | "added";
+            /**
+             * Outline
+             * @default []
+             */
+            outline: string[];
+            /** Provenance */
+            provenance: string;
+            /** Purpose */
+            purpose: string;
+            /** Ref */
+            ref: string;
+            /** Title */
+            title: string;
+            /** When To Use */
+            when_to_use?: string | null;
+        };
+        /** ContentSystemList */
+        ContentSystemList: {
+            /** Content Systems */
+            content_systems: components["schemas"]["ContentSystemSummary"][];
+        };
+        /** ContentSystemSection */
+        ContentSystemSection: {
+            /** Id */
+            id: string;
+            /** Presence */
+            presence: string;
+            /** Title */
+            title: string;
+        };
+        /** ContentSystemSummary */
+        ContentSystemSummary: {
+            /** Digest */
+            digest: string;
+            /** Kind */
+            kind: string;
+            /** Provenance */
+            provenance: string;
+            /** Publisher */
+            publisher: string;
+            /** Purpose */
+            purpose: string;
+            /** Ref */
+            ref: string;
+            /** Sections */
+            sections: components["schemas"]["ContentSystemSection"][];
+            /** Title */
+            title: string;
+            /** When To Use */
+            when_to_use?: string | null;
+        };
+        /**
+         * ContentSystemUpdateBody
+         * @description Publish a new version of a content system from its payload.
+         */
+        ContentSystemUpdateBody: {
+            /** Category */
+            category?: string | null;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
         };
         /** CoverageTagCreate */
         CoverageTagCreate: {
@@ -31488,6 +32889,32 @@ export interface components {
              */
             revoke_grants: boolean;
         };
+        /** DiscoveredService */
+        DiscoveredService: {
+            /** Description */
+            description: string;
+            /** Method */
+            method: string;
+            /** Network */
+            network: string;
+            /** Pay To */
+            pay_to: string;
+            /** Price Usd */
+            price_usd: string;
+            /** Resource */
+            resource: string;
+            /** Scheme */
+            scheme: string;
+        };
+        /** DiscoveryView */
+        DiscoveryView: {
+            /** Catalog Synced At */
+            catalog_synced_at: string | null;
+            /** Network */
+            network: string;
+            /** Services */
+            services: components["schemas"]["DiscoveredService"][];
+        };
         /** DismissResponse */
         DismissResponse: {
             /** Dismissed */
@@ -32030,6 +33457,134 @@ export interface components {
             /** Size */
             size: number;
         };
+        /** FinanceAccessList */
+        FinanceAccessList: {
+            /** Accesses */
+            accesses: components["schemas"]["FinanceAccessView"][];
+            /** Next Offset */
+            next_offset?: number | null;
+        };
+        /** FinanceAccessView */
+        FinanceAccessView: {
+            /** Access Id */
+            access_id: string;
+            /** Adapter */
+            adapter: string;
+            /** Balance Observed At */
+            balance_observed_at: string | null;
+            /**
+             * Balance Status
+             * @enum {string}
+             */
+            balance_status: "ok" | "unknown";
+            /** Balance Usd */
+            balance_usd: string | null;
+            /** Buying Agent Id */
+            buying_agent_id: string;
+            /** Buying Agent Name */
+            buying_agent_name: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Expires At */
+            expires_at: string | null;
+            /** Funding User Email */
+            funding_user_email: string | null;
+            /** Funding User Id */
+            funding_user_id: string;
+            /** Funding User Name */
+            funding_user_name: string | null;
+            /** Generations */
+            generations: components["schemas"]["AccessGenerationView"][];
+            /** Group Names */
+            group_names: {
+                [key: string]: string;
+            };
+            /** Is Manager */
+            is_manager: boolean;
+            /** Mcp Source Id */
+            mcp_source_id: string;
+            /** Merchant Name */
+            merchant_name: string;
+            /** Mutating Tools */
+            mutating_tools: string[];
+            /** Purchase Id */
+            purchase_id: string | null;
+            /** Purchase State */
+            purchase_state: string | null;
+            /** Reprovisionable */
+            reprovisionable: boolean;
+            /** Revoked At */
+            revoked_at: string | null;
+            /** Revoked By */
+            revoked_by: string | null;
+            /** Revoked Reason */
+            revoked_reason: string | null;
+            sharing: components["schemas"]["AccessSharing"];
+            /** Sharing Locked At */
+            sharing_locked_at: string | null;
+            /** Sharing Locked By */
+            sharing_locked_by: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "provisioning" | "active" | "provisioning_failed" | "failed" | "expired" | "revoked";
+            /** Tools */
+            tools: string[];
+            usage: components["schemas"]["AccessUsageRow"];
+        };
+        /** FinancePurchaseView */
+        FinancePurchaseView: {
+            /** Agent Id */
+            agent_id: string;
+            /** Amount Usd */
+            amount_usd: string;
+            /** Funding User Id */
+            funding_user_id: string;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "fetch" | "access";
+            /** Mandate Id */
+            mandate_id: string;
+            /** Merchant Id */
+            merchant_id: string | null;
+            /** Merchant Origin */
+            merchant_origin: string | null;
+            /** Network */
+            network: string;
+            /** Purpose */
+            purpose: string | null;
+            /** Refusal */
+            refusal: string | null;
+            /**
+             * Reserved At
+             * Format: date-time
+             */
+            reserved_at: string;
+            /** Response Sha256 */
+            response_sha256: string | null;
+            /** Response Size */
+            response_size: number | null;
+            /** Response Status */
+            response_status: number | null;
+            /** Session Id */
+            session_id: string | null;
+            /** State */
+            state: string;
+            /** Turn Id */
+            turn_id: string | null;
+            /** Tx Hash */
+            tx_hash: string | null;
+            /** Url */
+            url: string;
+        };
         /**
          * FollowUpIn
          * @description One follow-up: the prompt and the typed catalog refs it applies to
@@ -32427,6 +33982,11 @@ export interface components {
         /** ImportExamplesResponse */
         ImportExamplesResponse: {
             /**
+             * Conflicts
+             * @description Slugs that exist but were changed since they shipped (or are someone else's); left untouched.
+             */
+            conflicts?: string[];
+            /**
              * Imported
              * @description Slugs created by this call.
              */
@@ -32436,6 +33996,11 @@ export interface components {
              * @description Slugs that already existed and were left untouched.
              */
             skipped: string[];
+            /**
+             * Upgraded
+             * @description Slugs whose head was an unchanged shipped bundle and got the current one as a new version.
+             */
+            upgraded?: string[];
         };
         /** InitialWorkspaceSummary */
         InitialWorkspaceSummary: {
@@ -33282,6 +34847,11 @@ export interface components {
             /** Created At */
             created_at?: string | null;
             /**
+             * Editable
+             * @default true
+             */
+            editable: boolean;
+            /**
              * Enabled
              * @default true
              */
@@ -33302,6 +34872,8 @@ export interface components {
             id: string;
             /** Name */
             name?: string | null;
+            /** Purchased Access Id */
+            purchased_access_id?: string | null;
             /**
              * Scope
              * @default shared
@@ -33411,6 +34983,72 @@ export interface components {
             email: string;
             /** Token */
             token: string;
+        };
+        /** MandateCreateBody */
+        MandateCreateBody: {
+            /** Agent Id */
+            agent_id: string;
+            /** Amount Usd */
+            amount_usd: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Per Purchase Cap Usd */
+            per_purchase_cap_usd?: string | null;
+            /**
+             * Period
+             * @default none
+             * @enum {string}
+             */
+            period: "none" | "monthly";
+            /** Session Id */
+            session_id?: string | null;
+            /** Task */
+            task: string;
+        };
+        /** MandateSpec */
+        MandateSpec: {
+            /** Amount Usd */
+            amount_usd: string;
+            /** Per Purchase Cap Usd */
+            per_purchase_cap_usd?: string | null;
+            /** Task */
+            task: string;
+        };
+        /** MandateView */
+        MandateView: {
+            /** Agent Id */
+            agent_id: string;
+            /** Amount Usd */
+            amount_usd: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Funding User Id */
+            funding_user_id: string;
+            /** Id */
+            id: string;
+            /** Per Purchase Cap Usd */
+            per_purchase_cap_usd: string | null;
+            /** Period */
+            period: string;
+            /** Revoked By */
+            revoked_by: string | null;
+            /** Session Id */
+            session_id: string | null;
+            /** Status */
+            status: string;
+            /** Task */
+            task: string;
         };
         /** MarketplaceItem */
         MarketplaceItem: {
@@ -33857,6 +35495,61 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** MerchantStatusBody */
+        MerchantStatusBody: {
+            /** Daily Usd */
+            daily_usd?: string | null;
+            /** Monthly Usd */
+            monthly_usd?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "observed" | "blocked" | "promoted";
+        };
+        /** MerchantView */
+        MerchantView: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Daily Usd */
+            daily_usd: string | null;
+            /** Display Name */
+            display_name: string | null;
+            /** First Seen Agent Id */
+            first_seen_agent_id: string | null;
+            /** Id */
+            id: string;
+            /** Monthly Usd */
+            monthly_usd: string | null;
+            /** Network */
+            network: string;
+            /** Origin */
+            origin: string;
+            /** Outstanding Usd */
+            outstanding_usd: string;
+            /** Pay To */
+            pay_to: string;
+            /** Published Max Usd */
+            published_max_usd: string | null;
+            /** Spent Month Usd */
+            spent_month_usd: string;
+            /** Spent Today Usd */
+            spent_today_usd: string;
+            /** Status */
+            status: string;
+            /** Status Reason */
+            status_reason: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /** MetricCreate */
         MetricCreate: {
             /** Category */
@@ -34200,6 +35893,8 @@ export interface components {
             content_export: components["schemas"]["ContentExportSummary"];
             /** Endpoint Host */
             endpoint_host: string | null;
+            /** Endpoint Pinned */
+            endpoint_pinned: boolean;
             /** Endpoint Refused */
             endpoint_refused: boolean;
             /** Headers Set */
@@ -34577,6 +36272,11 @@ export interface components {
              * @default []
              */
             commands: components["schemas"]["CommandEntry"][];
+            /**
+             * Content Systems
+             * @default []
+             */
+            content_systems: components["schemas"]["ContentSystemEntry"][];
             /** Cover Photo Url */
             cover_photo_url?: string | null;
             /** Curator Email */
@@ -34994,6 +36694,8 @@ export interface components {
         };
         /** PublishFileBody */
         PublishFileBody: {
+            /** Content System */
+            content_system?: string | null;
             /** Design System */
             design_system?: string | null;
             /** Title */
@@ -35003,6 +36705,8 @@ export interface components {
         };
         /** PublishSessionFileBody */
         PublishSessionFileBody: {
+            /** Content System */
+            content_system?: string | null;
             /** Design System */
             design_system?: string | null;
             /** Path */
@@ -35058,6 +36762,85 @@ export interface components {
              * @default 0
              */
             updated: number;
+        };
+        /** PurchaseBody */
+        PurchaseBody: {
+            /** Body Base64 */
+            body_base64?: string | null;
+            /** Expected Deliverable */
+            expected_deliverable: string;
+            /** Headers */
+            headers?: {
+                [key: string]: string;
+            };
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Max Amount Usd */
+            max_amount_usd: string;
+            /**
+             * Method
+             * @default GET
+             */
+            method: string;
+            /** Purpose */
+            purpose: string;
+            /**
+             * Quote Only
+             * @default false
+             */
+            quote_only: boolean;
+            /** Url */
+            url: string;
+        };
+        /** PurchaseOutcomeView */
+        PurchaseOutcomeView: {
+            /** Amount Usd */
+            amount_usd: string | null;
+            /** Body Base64 */
+            body_base64: string | null;
+            /** Delivered */
+            delivered: boolean;
+            /** Headers */
+            headers: {
+                [key: string]: string;
+            };
+            /** Merchant */
+            merchant: {
+                [key: string]: unknown;
+            } | null;
+            /** Paid */
+            paid: boolean;
+            /** Purchase Id */
+            purchase_id: string | null;
+            /** Refusal */
+            refusal?: string | null;
+            /** Response Available */
+            response_available: boolean;
+            /** State */
+            state: string | null;
+            /** Status */
+            status: number | null;
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** PurchaseQuoteView */
+        PurchaseQuoteView: {
+            /** Amount Usd */
+            amount_usd: string;
+            /** Asset */
+            asset: string;
+            /** Merchant */
+            merchant: {
+                [key: string]: unknown;
+            };
+            /** Network */
+            network: string;
+            /** Pay To */
+            pay_to: string;
+            /** Quoted */
+            quoted: boolean;
+            /** Resource */
+            resource: string;
         };
         /** QueryRequest */
         QueryRequest: {
@@ -35514,6 +37297,16 @@ export interface components {
             /** Latest Id */
             latest_id: number;
             pending: components["schemas"]["RestartRequestOut"] | null;
+        };
+        /** ResumeScanBody */
+        ResumeScanBody: {
+            /** Wallet Id */
+            wallet_id?: string | null;
+        };
+        /** RevocationBody */
+        RevocationBody: {
+            /** Reason */
+            reason: string;
         };
         /** RotateSecretRequest */
         RotateSecretRequest: {
@@ -36489,6 +38282,8 @@ export interface components {
             expiry_reminder_agent_id?: string | null;
             /** Expiry Reminder Days */
             expiry_reminder_days?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
             /** Instance Audience */
             instance_audience?: ("everyone" | "shared") | null;
             /** Presentation */
@@ -36625,6 +38420,11 @@ export interface components {
             name?: string | null;
             /** User Id */
             user_id: string;
+        };
+        /** SharingBody */
+        SharingBody: {
+            /** Sharing */
+            sharing: string[];
         };
         /**
          * SheetPreview
@@ -36853,6 +38653,25 @@ export interface components {
         StatsRebuildRequest: {
             /** Corpus Ids */
             corpus_ids?: string[] | null;
+        };
+        /** StoreCredentialsBody */
+        StoreCredentialsBody: {
+            /** Access Key */
+            access_key: string;
+            /** Secret Key */
+            secret_key: string;
+        };
+        /**
+         * StoreCredentialsStatus
+         * @description Presence of the artifact store's key pair and which source is in use. Never a value.
+         */
+        StoreCredentialsStatus: {
+            /** Access Key Set */
+            access_key_set: boolean;
+            /** Secret Key Set */
+            secret_key_set: boolean;
+            /** Source */
+            source: string;
         };
         /** StoreEntityListResponse */
         StoreEntityListResponse: {
@@ -38386,7 +40205,15 @@ export interface components {
         VersionSubmit: {
             /** Base Version */
             base_version: number;
-            /** Design System */
+            /**
+             * Content System
+             * @description The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's content system (re-verified against its pinned digest); null removes it; a value replaces it.
+             */
+            content_system?: string | null;
+            /**
+             * Design System
+             * @description The design system this version follows, as '<id-or-slug>@<n>' (stored as 'ds_<id>@<n>'). Omitted keeps the base version's design system; null removes it; a value replaces it.
+             */
             design_system?: string | null;
             /** Html */
             html?: string | null;
@@ -38435,6 +40262,134 @@ export interface components {
         VoteRequest: {
             /** Vote */
             vote: number;
+        };
+        /** WalletError */
+        WalletError: {
+            /** Detail */
+            detail?: string | null;
+            /** Error */
+            error: string;
+        };
+        /** WalletKeyBody */
+        WalletKeyBody: {
+            /** Private Key */
+            private_key: string;
+        };
+        /** WalletKeyResponse */
+        WalletKeyResponse: {
+            /** Address */
+            address: string;
+            /** Network */
+            network: string;
+        };
+        /** WalletNoticeView */
+        WalletNoticeView: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Delivered At */
+            delivered_at: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Message */
+            message: string;
+            /** Title */
+            title: string;
+        };
+        /** WalletNotices */
+        WalletNotices: {
+            /** Notices */
+            notices: components["schemas"]["WalletNoticeView"][];
+        };
+        /** WalletOverview */
+        WalletOverview: {
+            /** Address */
+            address: string;
+            /** Balance Error */
+            balance_error: string | null;
+            /** Balance Usd */
+            balance_usd: string | null;
+            /** Network */
+            network: string;
+            /** Outstanding Usd */
+            outstanding_usd: string;
+            /** Scan Cursor Block */
+            scan_cursor_block: number;
+            /** Scan Halted Reason */
+            scan_halted_reason: string | null;
+            /** Settled Month Usd */
+            settled_month_usd: string;
+            /** Settled Today Usd */
+            settled_today_usd: string;
+            /** Signed Count */
+            signed_count: number;
+            /** Status */
+            status: string;
+        };
+        /** WalletPurchaseSummary */
+        WalletPurchaseSummary: {
+            /** Amount Usd */
+            amount_usd: string;
+            /** Merchant Id */
+            merchant_id: string | null;
+            /** Purchase Id */
+            purchase_id: string;
+            /** Refusal */
+            refusal: string | null;
+            /** Reserved At */
+            reserved_at: string;
+            /** State */
+            state: string;
+            /** Url */
+            url: string;
+        };
+        /** WalletRpcBody */
+        WalletRpcBody: {
+            /** Network */
+            network?: string | null;
+            /** Url */
+            url: string;
+        };
+        /** WalletSecretsStatus */
+        WalletSecretsStatus: {
+            /** Address */
+            address: string | null;
+            /** Key */
+            key: boolean;
+            /** Rpc Url */
+            rpc_url: boolean;
+            /** Rpc Urls */
+            rpc_urls: {
+                [key: string]: boolean;
+            };
+        };
+        /** WalletState */
+        WalletState: {
+            /** Address */
+            address: string;
+            /** Id */
+            id: string;
+            /** Network */
+            network: string;
+            /** Status */
+            status: string;
+        };
+        /** WalletStatusView */
+        WalletStatusView: {
+            /** Mandate Id */
+            mandate_id: string | null;
+            /** Outstanding Usd */
+            outstanding_usd: string;
+            /** Recent */
+            recent: components["schemas"]["WalletPurchaseSummary"][];
+            /** Remaining Usd */
+            remaining_usd: string;
+            /** Task */
+            task: string | null;
         };
         /**
          * WatchChannel
@@ -42277,6 +44232,188 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactsGcResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_store_credentials_api_admin_artifacts_store_credentials_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreCredentialsStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_store_credentials_api_admin_artifacts_store_credentials_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoreCredentialsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreCredentialsStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_store_credentials_api_admin_artifacts_store_credentials_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifacts_store_probe_api_admin_artifacts_store_probe_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactStoreStatus"];
                 };
             };
             /** @description Not authenticated */
@@ -60193,6 +62330,190 @@ export interface operations {
             };
         };
     };
+    set_wallet_key_api_admin_wallet_key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WalletKeyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletKeyResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_wallet_key_api_admin_wallet_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_wallet_rpc_url_api_admin_wallet_rpc_url_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WalletRpcBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    wallet_secrets_status_api_admin_wallet_secrets_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletSecretsStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     admin_get_template_api_admin_welcome_template_get: {
         parameters: {
             query?: never;
@@ -61152,6 +63473,7 @@ export interface operations {
                 version?: number | null;
                 status?: ("open" | "addressed" | "dismissed") | null;
                 kind?: ("passage" | "document") | null;
+                origin?: ("comment" | "form") | null;
             };
             header?: {
                 authorization?: string | null;
@@ -65099,6 +67421,56 @@ export interface operations {
             };
         };
     };
+    thumbnail_session_file_api_chat_sessions__chat_id__files_thumb_get: {
+        parameters: {
+            query: {
+                /** @description Session-relative image path, as returned by the listing. */
+                path: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_messages_api_chat_sessions__chat_id__messages_get: {
         parameters: {
             query?: {
@@ -66859,6 +69231,152 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectorPromptResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_content_systems_api_content_systems_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentSystemList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_draft_api_content_systems_check_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_content_system_api_content_systems__ref__get: {
+        parameters: {
+            query?: {
+                raw?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentSystemDetail"];
                 };
             };
             /** @description Not authenticated */
@@ -77352,6 +79870,55 @@ export interface operations {
             };
         };
     };
+    create_content_system_api_store_entities_content_system_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentSystemCreateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreEntityResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     dryrun_entity_api_store_entities_dryrun_post: {
         parameters: {
             query?: never;
@@ -77667,6 +80234,57 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_content_system_api_store_entities__entity_id__content_system_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentSystemUpdateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreEntityResponse"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -82748,6 +85366,1714 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TriggerFireResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_access_api_v1_wallet_access_get: {
+        parameters: {
+            query?: {
+                /** @description Only this Access Adapter, e.g. apify */
+                adapter?: string | null;
+                /** @description Most accesses returned, newest first */
+                limit?: number;
+                /** @description Accesses to skip; pass the previous page's next_offset */
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown Access Adapter. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+        };
+    };
+    create_access_api_v1_wallet_access_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuyAccessBody"];
+            };
+        };
+        responses: {
+            /** @description A replay of the same key, or a quote. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessView"] | components["schemas"]["PurchaseQuoteView"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessView"] | components["schemas"]["PurchaseQuoteView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The purchase was refused; `error` names the reason. */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The `wallet` switch is off. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The Merchant could not be reached. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description The chain or the signer is unavailable, or the purchase failed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+        };
+    };
+    call_access_tool_api_v1_wallet_access_tools__tool__call_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-agnes-transport"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                tool: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessCallBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCallResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller may not use the access right now. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCallError"];
+                };
+            };
+            /** @description Unknown tool, or no Purchased Access the caller may use. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCallError"];
+                };
+            };
+            /** @description The arguments do not match the tool's schema. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCallError"];
+                };
+            };
+            /** @description Too many calls on this access; retry after a minute. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCallError"];
+                };
+            };
+            /** @description The Merchant failed or answered with an error. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCallError"];
+                };
+            };
+            /** @description The access's credential is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCallError"];
+                };
+            };
+            /** @description The Merchant did not answer in time. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCallError"];
+                };
+            };
+        };
+    };
+    get_access_api_v1_wallet_access__access_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                access_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such access the caller manages or may use. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_access_sharing_api_v1_wallet_access__access_id__sharing_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                access_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SharingBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller does not manage the access, or the change is refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description No such access the caller manages or may use. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description A sharing value is malformed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+        };
+    };
+    get_access_usage_api_v1_wallet_access__access_id__usage_get: {
+        parameters: {
+            query?: {
+                /** @description Only calls started at or after this time */
+                since?: string | null;
+                /** @description user, agent, group or tool */
+                group_by?: "user" | "agent" | "group" | "tool";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                access_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessUsageList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller may use the access but does not manage it. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description No such access the caller manages or may use. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_allowances_api_v1_wallet_allowances_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllowanceView"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_allowance_api_v1_wallet_allowances__user_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AllowanceBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllowanceView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_finance_access_api_v1_wallet_finance_access_get: {
+        parameters: {
+            query?: {
+                /** @description Only accesses in this status */
+                status?: ("provisioning" | "active" | "provisioning_failed" | "failed" | "expired" | "revoked") | null;
+                /** @description Only this Access Adapter, e.g. apify */
+                adapter?: string | null;
+                /** @description Only accesses of this Funding User */
+                funding_user_id?: string | null;
+                /** @description Most accesses returned, newest first */
+                limit?: number;
+                /** @description Accesses to skip; pass the previous page's next_offset */
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FinanceAccessList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown Access Adapter. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+        };
+    };
+    get_finance_access_usage_api_v1_wallet_finance_access_usage_get: {
+        parameters: {
+            query?: {
+                /** @description Only calls started at or after this time */
+                since?: string | null;
+                /** @description Only calls started before this time */
+                until?: string | null;
+                /** @description user, agent, group, access or tool */
+                group_by?: "user" | "agent" | "group" | "access" | "tool";
+                /** @description json, or csv for a spreadsheet */
+                format?: "json" | "csv";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessUsageList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_access_provisioning_api_v1_wallet_finance_access__access_id__provisioning_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                access_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such Purchased Access. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description The access's state does not allow it; `error` says why. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Provisioning failed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+        };
+    };
+    put_access_revocation_api_v1_wallet_finance_access__access_id__revocation_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                access_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevocationBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such Purchased Access. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_finance_access_sharing_api_v1_wallet_finance_access__access_id__sharing_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                access_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SharingBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The change would widen the sharing. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description No such Purchased Access. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description The access's state does not allow it; `error` says why. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description A sharing value is malformed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+        };
+    };
+    delete_access_sharing_lock_api_v1_wallet_finance_access__access_id__sharing_lock_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                access_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such Purchased Access. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description The access's state does not allow it; `error` says why. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_access_test_call_api_v1_wallet_finance_access__access_id__test_calls_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                access_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessTestCallBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCallResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The access cannot be called right now. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCallError"];
+                };
+            };
+            /** @description Unknown tool or Purchased Access. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCallError"];
+                };
+            };
+            /** @description The arguments do not match the tool's schema. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCallError"];
+                };
+            };
+            /** @description Too many calls on this access; retry after a minute. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCallError"];
+                };
+            };
+            /** @description The Merchant failed or answered with an error. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCallError"];
+                };
+            };
+            /** @description The access's credential is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCallError"];
+                };
+            };
+            /** @description The Merchant did not answer in time. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCallError"];
+                };
+            };
+        };
+    };
+    list_wallet_purchases_api_v1_wallet_finance_purchases_get: {
+        parameters: {
+            query?: {
+                user_id?: string | null;
+                agent_id?: string | null;
+                merchant_id?: string | null;
+                mandate_id?: string | null;
+                state?: string | null;
+                since?: string | null;
+                until?: string | null;
+                limit?: number;
+                format?: "json" | "csv";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FinancePurchaseView"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    freeze_wallet_api_v1_wallet_freeze_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletState"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_mandates_api_v1_wallet_mandates_get: {
+        parameters: {
+            query?: {
+                /** @description Every user's mandates; needs the Agent Wallet grant */
+                all?: boolean;
+                agent_id?: string | null;
+                status?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MandateView"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_mandate_api_v1_wallet_mandates_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MandateCreateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MandateView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_mandate_api_v1_wallet_mandates__mandate_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                mandate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_merchants_api_v1_wallet_merchants_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MerchantView"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_merchant_status_api_v1_wallet_merchants__merchant_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                merchant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MerchantStatusBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MerchantView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_wallet_notices_api_v1_wallet_notices_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                kind?: string | null;
+                before?: string | null;
+                before_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletNotices"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    wallet_overview_api_v1_wallet_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletOverview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_purchase_api_v1_wallet_purchases_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PurchaseBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseOutcomeView"] | components["schemas"]["PurchaseQuoteView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The purchase was refused; `error` names the reason. */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request is malformed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description The merchant could not be reached. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description The chain or the signer is unavailable, or the purchase failed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+        };
+    };
+    resume_wallet_scan_api_v1_wallet_resume_scan_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResumeScanBody"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletState"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discover_services_api_v1_wallet_services_get: {
+        parameters: {
+            query?: {
+                /** @description Words that must all appear in the description or URL */
+                query?: string;
+                /** @description Highest price per call in USD, e.g. 0.05 */
+                max_price_usd?: string | null;
+                /** @description Maximum services returned */
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveryView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A parameter is malformed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description The discovery catalog has not been synced yet. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+        };
+    };
+    wallet_status_api_v1_wallet_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletStatusView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unfreeze_wallet_api_v1_wallet_unfreeze_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletState"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

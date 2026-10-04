@@ -20,7 +20,7 @@ especially one you cannot reach through the management API (see below).
 | Route | Returns |
 |---|---|
 | `GET /p/{share_id}` | The head version as the reader sees it: your HTML streamed with Agnes's reader menu and live-data helper appended |
-| `GET /p/{share_id}/raw` | The stored HTML exactly, nothing appended (`?download=1` downloads it) |
+| `GET /p/{share_id}/raw` | The stored HTML exactly, nothing appended (`?download=1` downloads it as an attachment: a redirect to a short-lived store URL, or streamed through Agnes when the instance sets `artifacts.download_mode: stream`) |
 | `GET /p/{share_id}/v/{n}` | One version (`?raw=1` without the reader menu) |
 | `GET /p/{share_id}/export/markdown` | The head as Markdown (`?v=N` for another version) — see below |
 | `GET /p/{share_id}/source` | The retained source: the author's Markdown, or, for HTML published without `markdown_source`, the HTML as escaped plain text |
@@ -32,10 +32,26 @@ especially one you cannot reach through the management API (see below).
 | `POST /p/{share_id}/comments` | Add a comment (`Content-Type: application/json`): `{"body", "title"?, "version"?}` for a document comment, `{"body", "exact", "prefix"?, "suffix"?, "version"?}` for a passage comment |
 | `POST /p/{share_id}/comments/{thread_id}/replies` | Reply: `{"body"}` |
 | `POST /p/{share_id}/comments/{thread_id}/status` | `{"status": "addressed"\|"dismissed"\|"open", "addressed_in_version"?, "note"?}` — Editors; a comment's author may dismiss their own open comment |
+| `GET /p/{share_id}/respond` | The confirmation window for a form answer; the answer rides in the URL fragment (never sent to a server). Opened by `Agnes.respond`, not called directly |
+| `POST /p/{share_id}/responses` | Save the answer as a comment with `origin=form`, from that window, with the reader's session and CSRF token. Errors: `401 sign_in_required`, `403 view_as_read_only`, `403 form_responses_disabled`, `422 form_response_empty`, `413 form_response_too_large` (limit 32768 bytes) |
 | `GET /p/{share_id}/review` | The browser review page (select text to comment) |
 | `GET /ds`, `GET /ds/{ref}` | Design-system gallery and style guide (see `design-systems.md`) |
 | `GET /context`, `GET /llms.txt` | Machine-readable route and authentication description for any agent holding a link |
 | `GET /skill`, `GET /agent` | This know-how as one Markdown document, and the matching subagent definition |
+
+## Form responses helper
+
+When the artifact's `form_responses` setting is on, the page's script gets
+`Agnes.formResponses()` (true when on) and `Agnes.respond({title, body})`.
+Call `respond` from a click handler after `DOMContentLoaded`: it opens the
+confirmation window with `window.open`, and nothing is stored until the
+reader presses Save. It resolves `{opened: true}` and rejects with
+`error.code` `popup_blocked`, `too_large` (the answer would not fit in a
+URL), `not_enabled` or `invalid_body` (missing or blank `body`). The
+document never learns whether the reader saved. `window.Agnes` exists with
+this setting even without live data, so detect live data with `Agnes.data()`
+(a `no_data` rejection means none), never by testing `window.Agnes`.
+Recipe: `SKILL.md`, *Feedback form*.
 
 ## Markdown export
 

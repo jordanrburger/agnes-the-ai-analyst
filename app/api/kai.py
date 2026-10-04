@@ -85,6 +85,7 @@ from pydantic import BaseModel
 from app.api.broker import _require_scope, require_broker_ticket
 from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
+from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID
 from app.chat import sandbox_uploads
 from app.chat.artifact_chat import is_artifact_bound
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
@@ -196,27 +197,6 @@ def _broker_mcp_enabled() -> bool:
     from app.instance_config import feature_enabled
 
     return feature_enabled("kai", "broker_mcp_enabled", env_var="KAI_BROKER_MCP_ENABLED", default=False)
-
-
-def _broker_otlp_enabled() -> bool:
-    """Whether this instance issues the ``kai_otlp`` ticket scope.
-
-    Not a switch of its own: the scope exists exactly when
-    ``src.observability.otel.collector`` names somewhere to forward to — the
-    SAME function ``POST /api/broker/otlp/v1/{signal}`` resolves its target
-    from — so a ticket can never exist for a route that would answer 503.
-    (Deliberately not ``endpoint_configured()``: a per-signal
-    ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`` alone runs this process's own
-    exporter but is no base for a relay's ``/v1/metrics`` or ``/v1/logs``.)
-    The engine side is the mirror image: the sandbox only initializes OTel
-    when its host declares an ``otlp`` upstream (``HOST_BROKER_OTLP_URL``), and
-    an ACTIVE scope with no ticket fails every turn before the prompt is sent,
-    which is why the URL must never reach an engine ahead of the app version
-    carrying the route.
-    """
-    from src.observability.otel import collector
-
-    return collector() is not None
 
 
 def _b64url(raw: bytes) -> str:
@@ -629,6 +609,12 @@ async def issue_kai_tickets(
     brokers no MCP upstream simply omits it — here that means
     ``KAI_BROKER_MCP_ENABLED`` unset.
 
+    ``otlp`` is always issued. The engine fails every turn when its ``otlp``
+    relay scope is active (``HOST_BROKER_OTLP_URL``) and no ticket arrives,
+    while the collector is a runtime setting an admin may clear at any time;
+    without one, ``POST /api/broker/otlp/v1/{signal}`` accepts and drops the
+    batch, so "export off" never takes chat down.
+
     Minting retires the session's previous egress tickets, so one live set
     exists per chat and a stale turn's ticket cannot be replayed — mirroring
     the engine's own contract ("minting retires the chat's previous set").
@@ -636,8 +622,6 @@ async def issue_kai_tickets(
     scopes = dict(_EGRESS_SCOPES)
     if not _broker_mcp_enabled():
         scopes.pop("mcp", None)
-    if not _broker_otlp_enabled():
-        scopes.pop("otlp", None)
     # Git broker (§D): a `git` ticket (broker scope `kai_git`, which only
     # `/api/broker/git/*` accepts) exists only when the session's agent holds a
     # git credential — the same condition that puts `git: true` in the
@@ -707,7 +691,7 @@ _MCP_ACCESS_TOKEN_REFRESH_MARGIN_SECONDS = 60
 #: client — nothing in the verify path requires one — but it labels the rows
 #: so an operator reading `oauth_access_tokens` can tell brokered engine
 #: traffic from a real connector.
-_MCP_CLIENT_ID = "kai-agent-broker"
+_MCP_CLIENT_ID = KAI_BROKER_CLIENT_ID
 
 #: Scopes the brokered token carries. Must be exactly the MCP app's own
 #: vocabulary — `AuthSettings(required_scopes=["read"])` in

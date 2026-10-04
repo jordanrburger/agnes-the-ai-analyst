@@ -224,6 +224,12 @@ def create(
     design_system: str | None = typer.Option(
         None, "--design-system", help="Design system version: <id or slug>@<version> (the @<version> is required)"
     ),
+    content_system: str | None = typer.Option(
+        None,
+        "--content-system",
+        help="Content system to follow: agnes/<slug>@<n> or <store item id>@<version> "
+        "(see `agnes content-system list`)",
+    ),
     queries: Path | None = typer.Option(
         None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
     ),
@@ -248,6 +254,8 @@ def create(
         body["comments_visible"] = comments_visible
     if design_system is not None:
         body["design_system"] = design_system
+    if content_system is not None:
+        body["content_system"] = content_system
     if password:
         body["password"] = typer.prompt("Password", hide_input=True)
     q = _queries_body(queries)
@@ -270,11 +278,14 @@ def _submit_version(
     note: str | None,
     base_version: int,
     design_system: str | None,
+    clear_design_system: bool = False,
     queries: Path | None = None,
     summary: str | None = None,
     summary_file: Path | None = None,
     keywords: str | None = None,
     require_head: bool = False,
+    content_system: str | None = None,
+    clear_content_system: bool = False,
     as_json: bool,
 ) -> None:
     body = _content_body(html, markdown, markdown_source)
@@ -285,8 +296,20 @@ def _submit_version(
         body["title"] = title
     if note is not None:
         body["note"] = note
+    if design_system is not None and clear_design_system:
+        typer.echo("Error: use either --design-system or --no-design-system, not both", err=True)
+        raise typer.Exit(2)
     if design_system is not None:
         body["design_system"] = design_system
+    elif clear_design_system:
+        body["design_system"] = None
+    if content_system is not None and clear_content_system:
+        typer.echo("Error: use either --content-system or --no-content-system, not both", err=True)
+        raise typer.Exit(2)
+    if content_system is not None:
+        body["content_system"] = content_system
+    elif clear_content_system:
+        body["content_system"] = None
     q = _queries_body(queries)
     if q is not None:
         body["queries"] = q
@@ -317,7 +340,19 @@ def update(
         None,
         "--design-system",
         help="Design system version: <id or slug>@<version> (the @<version> is required). "
-        "Omitting it clears the artifact's design system, so resend its current one.",
+        "Omitted, the base version's design system is kept.",
+    ),
+    clear_design_system: bool = typer.Option(
+        False, "--no-design-system", help="Remove the design system from this version (the document is unchanged)"
+    ),
+    content_system: str | None = typer.Option(
+        None,
+        "--content-system",
+        help="Content system to follow: agnes/<slug>@<n> or <store item id>@<version>. "
+        "Omitted, the base version's content system is kept.",
+    ),
+    clear_content_system: bool = typer.Option(
+        False, "--no-content-system", help="Remove the content system from this version"
     ),
     queries: Path | None = typer.Option(
         None,
@@ -350,11 +385,14 @@ def update(
         note=note,
         base_version=base_version,
         design_system=design_system,
+        clear_design_system=clear_design_system,
         queries=queries,
         summary=summary,
         summary_file=summary_file,
         keywords=keywords,
         require_head=require_head,
+        content_system=content_system,
+        clear_content_system=clear_content_system,
         as_json=as_json,
     )
 
@@ -860,6 +898,7 @@ def comments(
     artifact_id: str = _ARTIFACT_REF,
     status: str | None = typer.Option(None, "--status", help="open | addressed | dismissed"),
     kind: str | None = typer.Option(None, "--kind", help="passage | document"),
+    origin: str | None = typer.Option(None, "--origin", help="comment | form"),
     version: int | None = typer.Option(None, "--version", help="Only comments about this version"),
     thread: str | None = typer.Option(None, "--thread", help="Print this one comment in full (its Markdown body)"),
     as_json: bool = typer.Option(False, "--json"),
@@ -880,7 +919,7 @@ def comments(
         for reply in row.get("replies") or []:
             typer.echo(f"\n— {reply.get('author_name') or 'a reader'}: {reply.get('body') or ''}")
         return
-    params = {k: v for k, v in (("status", status), ("kind", kind), ("version", version)) if v is not None}
+    params = {k: v for k, v in (("status", status), ("kind", kind), ("origin", origin), ("version", version)) if v is not None}
     resp = api_get(f"{_BASE}/{artifact_id}/comments", params=params or None)
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
@@ -1157,6 +1196,11 @@ def settings(
     comments_visible: bool | None = typer.Option(
         None, "--comments-visible/--comments-private", help="Comments visible to everyone, or each sees their own"
     ),
+    form_responses: bool | None = typer.Option(
+        None,
+        "--form-responses/--no-form-responses",
+        help="Let the document ask readers to send answers, stored as comments",
+    ),
     reader_menu: bool | None = typer.Option(
         None, "--reader-menu/--no-reader-menu", help="Show the menu on the reader page"
     ),
@@ -1246,6 +1290,7 @@ def settings(
             ("instance_audience", audience),
             ("comments_open", comments_open),
             ("comments_visible", comments_visible),
+            ("form_responses", form_responses),
             ("reader_menu", reader_menu),
             ("readership_enabled", readership),
             ("presentation", presentation),
@@ -1320,6 +1365,7 @@ def settings(
         "instance_audience",
         "comments_open",
         "comments_visible",
+        "form_responses",
         "reader_menu",
         "reader_menu_hidden",
         "readership_enabled",

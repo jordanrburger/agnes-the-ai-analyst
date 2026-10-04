@@ -354,6 +354,28 @@ def test_json_gate_refusal_is_still_json(tmp_path, stubbed):
     assert payload["next"].startswith("NEXT:")
 
 
+def test_json_refusal_of_a_missing_dir_carries_the_command_to_run(tmp_path, monkeypatch, stubbed):
+    monkeypatch.chdir(tmp_path)
+    target = tmp_path / "never-created"
+    result = runner.invoke(onboard_app, ["--workspace", str(target), "--json"])
+    assert result.exit_code == onb.EXIT_MISSING_DIR
+    payload = json.loads(result.stdout)
+    assert payload["next"].startswith("NEXT:") and payload["next"].endswith(f"mkdir -p {target}")
+    assert "the same `agnes onboard` command again" in payload["next"]
+
+
+def test_a_missing_dir_refusal_does_not_offer_a_retry_that_drops_the_server(tmp_path, monkeypatch, stubbed):
+    monkeypatch.chdir(tmp_path)
+    target = tmp_path / "never-created"
+    result = runner.invoke(
+        onboard_app, ["--server-url", "https://agnes.example.com", "--workspace", str(target), "--setup-code", "ABC"]
+    )
+    assert result.exit_code == onb.EXIT_MISSING_DIR
+    assert "&& agnes onboard" not in result.output
+    assert "ABC" not in result.output
+    assert f"mkdir -p {target}" in result.output
+
+
 def test_json_init_failure_report(tmp_path, monkeypatch, stubbed):
     monkeypatch.setattr(onb, "_step_init", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("401")))
     result = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json"])
@@ -1338,3 +1360,26 @@ def test_saved_credential_email_for_env_token_skips_the_stale_saved_server(tmp_p
     monkeypatch.setattr("cli.config.load_config", lambda: {"server": "https://old.example.com"})
 
     assert onb._saved_credential_email_for("https://new.example.com") == "you"
+
+
+def test_run_cli_passes_the_active_profile(monkeypatch, tmp_path):
+    import subprocess as _subprocess
+
+    from cli import profile
+    from cli.commands import onboard
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_PROFILE", raising=False)
+    monkeypatch.delenv("AGNES_SESSION_ID", raising=False)
+    monkeypatch.chdir(tmp_path)
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv)
+        return _subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(onboard.subprocess, "run", fake_run)
+    with profile.activated("acme"):
+        onboard._run_cli(["diagnose", "--json"])
+    i = calls[0].index("cli.main")
+    assert calls[0][i + 1 :] == ["--profile", "acme", "diagnose", "--json"]

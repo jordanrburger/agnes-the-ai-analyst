@@ -3523,8 +3523,45 @@ async def agents_page(
         # badge lands here, so this page has to show where the problem is).
         agent_attention_by_agent=attention_by_agent(user["id"]) if get_agent_profiles_enabled() else {},
         daily_spend_limit=_daily_spend_limit(request, user.get("email") or ""),
+        wallet_spending=_wallet_spending(user["id"]),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _wallet_spending(user_id: str) -> dict[str, Any] | None:
+    from app.switches import switch_value
+
+    if not switch_value("wallet"):
+        return None
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+    from src.wallet.limits import day_bounds, month_bounds
+    from src.wallet.units import atomic_to_usd
+
+    try:
+        repo = wallet_repo()
+        allowance = repo.get_allowance(user_id)
+        now = datetime.now(UTC)
+        day_start, day_end = day_bounds(now)
+        month_start, month_end = month_bounds(now)
+        today = repo.usage_for(funding_user_id=user_id, since=day_start, until=day_end)
+        month = repo.usage_for(funding_user_id=user_id, since=month_start, until=month_end)
+    except RequiresPostgresBackend:
+        return {"allowance": None, "available": False}
+    except Exception:
+        logger.warning("agents page: wallet allowance read failed for %s", user_id, exc_info=True)
+        return {"allowance": None, "available": True}
+    if allowance is None:
+        return {"allowance": None, "available": True}
+    return {
+        "available": True,
+        "allowance": {
+            "daily_usd": atomic_to_usd(allowance["daily_atomic"]),
+            "monthly_usd": atomic_to_usd(allowance["monthly_atomic"]),
+            "frozen": bool(allowance["frozen"]),
+            "spent_today_usd": atomic_to_usd(today.settled + today.outstanding),
+            "spent_month_usd": atomic_to_usd(month.settled + month.outstanding),
+        },
+    }
 
 
 def _daily_spend_limit(request: Request, email: str) -> dict[str, Any] | None:
@@ -6413,6 +6450,16 @@ def _chat_return(request: Request) -> dict[str, str] | None:
     return {"href": f"/chat?session={quote(raw)}", "label": "Back to the conversation"}
 
 
+def _wallet_nav_enabled(user: dict | None) -> bool:
+    try:
+        from app.auth.access import wallet_page_visible
+
+        return wallet_page_visible(user)
+    except Exception:
+        logger.warning("wallet nav visibility could not be resolved", exc_info=True)
+        return False
+
+
 def _chrome_ctx(request: Request, user: dict | None) -> dict:
     """Single owner of every chrome-level template-context key (#996).
 
@@ -6513,6 +6560,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # each `/artifacts*` page route's own redirect-to-`/` when the
         # switch is off.
         "can_artifacts": _artifacts_nav_enabled(),
+        "can_wallet": _wallet_nav_enabled(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
         # DuckDB-backed instance shows no button rather than one that 501s.
@@ -8555,8 +8603,10 @@ async def admin_mcp_builder_edit(
     connections, OAuth registration, classification, materialize); what moved
     here is the part the builder created, so it is edited where it was made.
     """
+    from app.api.mcp_policy import refuse_purchased_access_source
     from src.repositories import mcp_sources_repo
 
+    refuse_purchased_access_source(source_id, user_id=user.get("id"), surface="admin_mcp_builder_edit")
     if mcp_sources_repo().get(source_id) is None:
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
     ctx = _build_context(request, user=user)
@@ -15253,7 +15303,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     from app.artifacts.access import require_person
     from app.auth.access import is_user_admin
     from app.services.library_sharing import share_group_ids_by_resource, visibility_from_group_ids
-    from src.artifacts.links import enqueue_index, snippet_html
+    from src.artifacts.links import enqueue_index, highlight_terms, snippet_html
     from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL
     from src.repositories import RequiresPostgresBackend
 
@@ -15333,6 +15383,10 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     for row in rows:
         escaped = snippet_html(row.get("search_snippet"))
         row["search_snippet"] = Markup(escaped) if escaped else None
+        if q and q.strip():
+            for field in ("title", "head_summary"):
+                marked = highlight_terms(row.get(field), q)
+                row[f"{field}_html"] = Markup(marked) if marked else None
 
     # The caller's tag cloud (the sidebar "folders"). Decorative next to the
     # list itself: a backend without the table renders the list untagged
@@ -15545,6 +15599,9 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
                     break
 
     design_systems = svc.design_systems.list()
+    from src.content_systems.resolve import list_available
+
+    content_systems = list_available(str(user["id"]), limit=200)
     return templates.TemplateResponse(
         request,
         "artifacts.html",
@@ -15583,6 +15640,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "list_url": _url,
             "design_systems": design_systems,
             "design_systems_count": len(design_systems),
+            "content_systems": content_systems,
             "default_visibility": cfg.get("default_visibility"),
             "external_access": cfg.get("external_access"),
             "host": cfg.get("host"),

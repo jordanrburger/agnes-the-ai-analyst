@@ -38,7 +38,7 @@ from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
 _PUB_COLS = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
     "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, comments_open, "
-    "comments_visible, reader_menu, reader_menu_hidden, design_system_ref, data_mode, data_identity_user_id, "
+    "comments_visible, reader_menu, form_responses, reader_menu_hidden, design_system_ref, content_system_ref, data_mode, data_identity_user_id, "
     "refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
@@ -79,6 +79,7 @@ _SETTINGS_WHITELIST = frozenset(
         "comments_open",
         "comments_visible",
         "reader_menu",
+        "form_responses",
         "reader_menu_hidden",
         "visibility",
         "instance_audience",
@@ -302,6 +303,7 @@ class ArtifactsPgRepository:
         created_by_agent_id: str | None = None,
         created_by_context: dict[str, Any] | None = None,
         design_system_ref: str | None = None,
+        content_system_ref: str | None = None,
     ) -> dict[str, Any]:
         """Create one artifact. ``share_id`` starts life equal to ``id``.
 
@@ -317,10 +319,10 @@ class ArtifactsPgRepository:
                     INSERT INTO artifacts
                       (id, share_id, owner_user_id, created_by_agent_id, created_by_context, title,
                        visibility, instance_audience, comments_open, comments_visible, reader_menu,
-                       reader_menu_hidden, design_system_ref)
+                       reader_menu_hidden, design_system_ref, content_system_ref)
                     VALUES
                       (:id, :id, :owner, :agent, CAST(:ctx AS jsonb), :title, :vis, :aud, :avm, :cm, :rm,
-                       CAST(:rmh AS jsonb), :ds)
+                       CAST(:rmh AS jsonb), :ds, :cs)
                     """
                 ),
                 {
@@ -336,6 +338,7 @@ class ArtifactsPgRepository:
                     "rm": reader_menu,
                     "rmh": _json(list(reader_menu_hidden or [])),
                     "ds": design_system_ref,
+                    "cs": content_system_ref,
                 },
             )
         return self.get(pub_id)  # type: ignore[return-value]
@@ -1009,6 +1012,9 @@ class ArtifactsPgRepository:
         design_system_ref: str | None,
         summary: str | None = None,
         keywords: list[str] | None = None,
+        design_system_ref_state: str | None = None,
+        content_system_ref: str | None = None,
+        content_system_digest: str | None = None,
     ) -> None:
         """Write the ``reserved`` row that claims the object keys.
 
@@ -1022,10 +1028,11 @@ class ArtifactsPgRepository:
                 INSERT INTO artifact_versions
                   (artifact_id, number, state, author_user_id, author_agent_id, title, note,
                    base_version, source_type, html_key, source_key, design_system_ref,
-                   summary, keywords, summary_source)
+                   design_system_ref_state, content_system_ref, content_system_digest, summary, keywords,
+                   summary_source)
                 VALUES
                   (:pid, :n, 'reserved', :author, :agent, :title, :note, :base, :stype, :hkey, :skey, :ds,
-                   :summary, CAST(:keywords AS jsonb), :ssource)
+                   :ds_state, :cs, :cs_digest, :summary, CAST(:keywords AS jsonb), :ssource)
                 """
             ),
             {
@@ -1043,6 +1050,9 @@ class ArtifactsPgRepository:
                 "hkey": html_key,
                 "skey": source_key,
                 "ds": design_system_ref,
+                "ds_state": design_system_ref_state or ("resolved" if design_system_ref else None),
+                "cs": content_system_ref,
+                "cs_digest": content_system_digest,
             },
         )
 
@@ -1384,6 +1394,7 @@ class ArtifactsPgRepository:
                 {"id": artifact_id, "n": pub["head_version"]},
             ).first()
             if live:
+                self._mirror_head_refs(conn, artifact_id, int(pub["head_version"]))
                 return int(pub["head_version"])
         latest = conn.execute(
             sa.text("SELECT max(number) FROM artifact_versions WHERE artifact_id = :id AND state = 'live'"),
@@ -1402,7 +1413,32 @@ class ArtifactsPgRepository:
             ),
             {"h": latest, "mode": head_mode, "id": artifact_id},
         )
+        self._mirror_head_refs(conn, artifact_id, latest)
         return int(latest) if latest is not None else None
+
+    @staticmethod
+    def lock_design_system_version(conn: Connection, design_system_id: str, number: int) -> bool:
+        return (
+            conn.execute(
+                sa.text(
+                    "SELECT 1 FROM design_system_versions WHERE design_system_id = :id AND number = :n FOR SHARE"
+                ),
+                {"id": design_system_id, "n": number},
+            ).first()
+            is not None
+        )
+
+    @staticmethod
+    def _mirror_head_refs(conn: Connection, artifact_id: str, head: int | None) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET (design_system_ref, content_system_ref) = ("
+                "SELECT design_system_ref, content_system_ref FROM artifact_versions "
+                "WHERE artifact_id = :id AND number = :h"
+                ") WHERE id = :id"
+            ),
+            {"id": artifact_id, "h": head},
+        )
 
     def claim_expired_reserved(self, older_than: datetime) -> list[dict[str, Any]]:
         """Take every ``reserved`` row whose upload never landed; the rows.
@@ -2595,7 +2631,7 @@ class ArtifactsPgRepository:
                 sa.text(
                     "SELECT artifact_id, ts_headline('simple', body, websearch_to_tsquery('simple', :q), "
                     "'StartSel=' || :start || ', StopSel=' || :stop || "
-                    "', MaxFragments=1, MaxWords=30, MinWords=10, ShortWord=2') "
+                    "', MaxFragments=1, MaxWords=14, MinWords=5, ShortWord=2') "
                     "FROM artifact_search_index "
                     "WHERE artifact_id = ANY(:ids) "
                     "AND to_tsvector('simple', body) @@ websearch_to_tsquery('simple', :q)"

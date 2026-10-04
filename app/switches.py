@@ -501,9 +501,10 @@ SWITCHES: tuple[Switch, ...] = (
         editable=False,
         lock_reason=(
             "Artifacts need a dedicated reader host (`artifacts.host`, a DNS name "
-            "under the instance's wildcard) and an object-store bucket "
-            "(`artifacts.object_store.bucket`); flipping the flag without them fails "
-            "startup. Configure both in instance.yaml and restart."
+            "under the instance's wildcard) and an object store: an S3-compatible or GCS "
+            "bucket (`artifacts.object_store.bucket`) or a local directory "
+            "(`artifacts.object_store.backend: local`); flipping the flag without them "
+            "fails startup. Configure both in instance.yaml and restart."
         ),
         description=(
             "Artifacts: self-contained HTML/Markdown documents published at a stable "
@@ -911,6 +912,39 @@ SWITCHES: tuple[Switch, ...] = (
             "points at `agnes snapshot create <table> --select ... --where ...` "
             "instead. Set 0 to disable auto-snapshot entirely (falls back to the "
             "plain skip)."
+        ),
+    ),
+    Switch(
+        name="wallet",
+        config_keys=("wallet", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent Wallet: agents pay x402 services from the instance's operating wallet "
+            "within a Spending Mandate a user gives them. Gates only NEW spending "
+            "authority (creating mandates and purchases): reconciliation, finance views, "
+            "freezes and key provisioning keep working when it is off, and the Wallet page "
+            "stays visible to grant holders once a wallet has ever been provisioned. "
+            "Postgres-only (A3 ratchet). Experimental - off by default."
+        ),
+    ),
+    Switch(
+        name="wallet_intent_check",
+        config_keys=("wallet", "intent_check_enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Before an Agent Wallet purchase is signed, a model compares the purchase "
+            "with the Spending Mandate's task and refuses a mismatch. On by default; "
+            "turn off only where the extra model call is unwanted."
         ),
     ),
     Switch(

@@ -54,7 +54,7 @@ are locked:
 
 | Field | Locked by | Notes |
 |---|---|---|
-| `auth.keboola.stack_url`, `auth.keboola.oauth_host`, `data_source.keboola.stack_url`, `data_source.databricks.host`, `support.intake_url` | `AGNES_CONFIG_ENDPOINT_LOCKS` | credential endpoints; see below |
+| `auth.keboola.stack_url`, `auth.keboola.oauth_host`, `data_source.keboola.stack_url`, `data_source.databricks.host`, `support.intake_url`, `observability.otlp.endpoint` | `AGNES_CONFIG_ENDPOINT_LOCKS` | credential endpoints; see below |
 | `support.intake_url`, `support.cutover_at`, `support.retry_interval` | the matching `AGNES_SUPPORT_*` variable, when non-blank | |
 | `extraction.facts.cache_user_turn` | `AGNES_EXTRACTION_FACTS_CACHE_USER_TURN`, when set (blank included) | also overrides a per-connection value |
 | `artifacts.summaries.llm_enabled` (`PUT /api/admin/artifacts/summaries`) | `AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED`, when set (blank included) | |
@@ -65,7 +65,7 @@ whatever the environment holds.
 
 **Credential-endpoint pins.** `AGNES_CONFIG_ENDPOINT_LOCKS` pins the host a
 server-held credential (Keboola Storage token, OAuth client secret, Databricks
-token, support intake secret) is sent to, so an admin cannot redirect a
+token, support intake secret, OTLP collector headers) is sent to, so an admin cannot redirect a
 credential they never see in clear. It is off by default. Format: a
 comma-separated list of `<dotted.key.path>=<value>`, for example
 `data_source.keboola.stack_url=https://connection.example.com`. A pinned value:
@@ -77,9 +77,13 @@ comma-separated list of `<dotted.key.path>=<value>`, for example
   `source_connections` row written before the pin, and the connection
   registry refuses to store an off-pin row;
 - is refused as a change by `/admin/server-config` and by the `/configure`
-  wizard.
+  wizard;
+- for `observability.otlp.endpoint` only, may be a private network address
+  (RFC 1918 or IPv6 unique-local), and plain `http` to one — the trace
+  collector inside the VPC (`docs/observability.md` → "OpenTelemetry
+  export").
 
-Only the five paths above can be pinned; any other entry is dropped with a
+Only the six paths above can be pinned; any other entry is dropped with a
 warning naming it. An entry given twice with **different** values is
 withdrawn, and the field becomes editable again with a warning — the values
 are compared as written, so `https://connection.example.com` and
@@ -347,6 +351,7 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | `chat_message_feedback` retention (days, `0` = keep forever) | `retention.chat_feedback_days` | `0` | `get_chat_feedback_retention_days()` |
 | `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/telemetry/prune` job, not the sweep (on the DuckDB app-state backend at most 50,000 rows per run) | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
 | `web_journey_samples` retention (days, `0` = keep forever) — the one trail here defaulting ON, since its rows carry no content and no user id (#2951) | `retention.web_journeys_days` | `90` | `get_web_journey_retention_days()` |
+| Session transcript retention (days since last activity, `0` = keep forever) — uploaded Claude Code sessions and exported chat transcripts, each removed with the rows derived from it; see `docs/observability.md` | `retention.session_transcripts_days` | `0` | `get_session_transcripts_retention_days()` |
 
 ### Conversation corpus export (push sink)
 
@@ -574,6 +579,8 @@ values. Never commit `.env`.
 | `JIRA_API_TOKEN` | Legacy fallback for the `jira/api_token` vault secret (`agnes admin jira-secret set api_token`) |
 | `JIRA_REFRESH_FIELDS` | Legacy fallback for `jira.refresh_fields` |
 | `JIRA_ORG_DETAIL_FIELDS` | Legacy fallback for `jira.org_detail_fields` |
+| `JIRA_PROJECT` | Legacy fallback for `jira.project` |
+| `JIRA_PARQUET_DIR` | Legacy override of where the SLA poll and the consistency check read and write Jira parquets; unset, they use the served `${DATA_DIR}/extracts/jira/data` |
 | `JIRA_CLOUD_ID` | Legacy fallback for `jira.cloud_id` |
 | `DESKTOP_JWT_SECRET` | HS256 secret the notifications WebSocket (`/api/notifications/ws`) validates client tokens against. Unset = every connection fails auth (fail-closed). No in-repo flow mints these tokens yet — see issue #412. |
 | `CONFIG_DIR` | Override config directory path |

@@ -36,7 +36,7 @@ Design constraints:
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, WithJsonSchema
 
@@ -130,9 +130,11 @@ class ArtifactOut(ArtifactReaderUrls):
     next_version: int | None = None
     comments_open: bool | None = None
     comments_visible: bool | None = None
+    form_responses: bool | None = None
     reader_menu: bool | None = None
     reader_menu_hidden: list[str] | None = None
     design_system_ref: str | None = None
+    content_system_ref: str | None = None
     data_mode: str | None = None
     data_identity_user_id: str | None = None
     refresh_min_interval_s: int | None = None
@@ -242,6 +244,8 @@ class ArtifactVersion(_Out):
     source_bytes: int | None = None
     html_sha256: str | None = None
     design_system_ref: str | None = None
+    content_system_ref: str | None = None
+    content_system_digest: str | None = None
     queries_key: str | None = None
     queries_hash: str | None = None
     summary: str | None = None
@@ -547,6 +551,7 @@ class ArtifactCommentThread(_Out):
     status_at: Stamp | None = None
     created_at: Stamp | None = None
     kind: str | None = None
+    origin: str | None = None
     replies: list[ArtifactCommentReply] | None = None
     mentions: list[ArtifactCommentMention] | None = None
     mine: bool | None = None
@@ -675,10 +680,24 @@ class ArtifactOwnerUsage(ArtifactUsageTotals):
     owner_user_id: str
 
 
+class ArtifactStoreStatus(_Out):
+    ok: bool
+    backend: str | None = None
+    endpoint: str | None = None
+    bucket: str | None = None
+    credential_source: str
+    error: Literal["auth", "not_found", "timeout", "unreachable", "misconfigured", "unknown"] | None = None
+    error_class: str | None = None
+    latency_ms: int
+    checked_at: datetime | None = None
+    write_checked: bool = False
+
+
 class ArtifactUsageResponse(_Out):
     owners: list[ArtifactOwnerUsage]
     instance: ArtifactUsageTotals
     bucket: str | None = None
+    store: ArtifactStoreStatus | None = None
 
 
 class SummariesModelInfo(_Out):

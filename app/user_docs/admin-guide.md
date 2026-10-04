@@ -47,7 +47,7 @@ The flow offers:
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
 | SharePoint | Documents become Library collections, scoped per folder |
-| Jira | Real-time updates via webhooks, configured in [Server config](/admin/server-config) |
+| Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 
 Each source card on [Data sources](/admin/data-sources) shows the source's
@@ -211,9 +211,27 @@ policy is read-only here: it changes only in the instance's
 `instance.yaml` (`observability.content_export`). The same checks are
 available as `agnes admin telemetry otlp-test` and `agnes admin telemetry
 otlp-status`.
-Clearing the address stops the export, unless the server was set up with
-the older `OTEL_EXPORTER_OTLP_*` variables: the export then returns to
-their collector.
+Clearing the address stops the export. The collector must be reachable at
+a public https address, unless whoever runs the server pins its address
+for the instance: a pinned collector may sit on the organization's private
+network, and the field then shows the pinned value and cannot be edited.
+
+If Artifacts are on, the **Object store credentials** card on the same page sets
+the access key pair of the Artifacts object store. It shows where the
+store's credentials come from (Vault, Environment (legacy), Default
+credential chain, or Invalid when only one key is stored) and whether the
+store is reachable, with the bucket, the endpoint of an S3-compatible
+store, and any error. A store on the `gcs` backend signs in as the server's
+own Google identity and one on the `local` backend reads the server's disk,
+so the card shows no key fields for them. Otherwise enter the
+access key ID and the secret access key and choose **Save credentials**;
+both are required, are stored encrypted, and are never shown again.
+**Clear credentials** removes them. Changes apply to the next store call,
+without a restart. The same actions are available as `agnes admin
+artifacts store-credentials`. The reachability shown on the card only lists
+the store, so a read-only key passes it; **Test write access** writes one
+small object, reads it back and deletes it, and reports a key that cannot
+write. From the command line: `agnes admin artifacts store-probe`.
 
 Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a

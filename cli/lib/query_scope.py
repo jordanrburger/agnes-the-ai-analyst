@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from cli.query_hints import missing_table
+from cli.query_hints import missing_table, scope_line
 
 Scope = Literal["local", "server"]
 
@@ -19,11 +19,12 @@ class LocalTableMiss(Exception):
         self.original = original
 
 
-NO_LOCAL_DATA_NOTE = "[scope] no local data yet — running server-side"
+def no_local_data_note() -> str:
+    return scope_line("no local data yet — running server-side")
 
 
 def table_miss_note(table: str) -> str:
-    return f"[scope] '{table}' not found locally — running server-side"
+    return scope_line(f"'{table}' not found locally — running server-side")
 
 
 def local_db_path(workspace: Path | None) -> Path | None:
@@ -35,7 +36,7 @@ def local_db_path(workspace: Path | None) -> Path | None:
 
 def decide_scope(sql: str, workspace: Path | None) -> tuple[Scope, str | None]:
     if local_db_path(workspace) is None:
-        return "server", NO_LOCAL_DATA_NOTE
+        return "server", no_local_data_note()
     return "local", None
 
 

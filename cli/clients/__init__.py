@@ -78,6 +78,12 @@ def set_enabled_clients(ids: list[str]) -> None:
     save_config({"clients": list(ids)})
 
 
+def reset_enabled_clients() -> None:
+    from cli.config import save_config
+
+    save_config({"clients": None})
+
+
 def workspace_clients(workspace: Path) -> list[str]:
     manifest = Path(workspace) / ".agnes" / "workspace.json"
     try:

@@ -70,8 +70,8 @@ a short line on what changes (a version built on an older number, or a
 document pinned to an earlier version, is said too). A version that adds,
 removes or changes the document's live-data queries says so by query name
 (a changed row limit or description counts, and is named) and lists their
-SQL, description and row limit, and one that changes or clears the design system says
-that; when the current version's queries cannot be checked, the card asks
+SQL, description and row limit, and the card says whether the version keeps,
+replaces or removes the design system and which content system it follows; when the current version's queries cannot be checked, the card asks
 you to review them before allowing. An HTML version's Markdown source, the
 version's listing summary and keywords, and anything else the write sets
 are shown too, so nothing is hidden in the raw call. A document you cannot
@@ -141,7 +141,10 @@ up.
 
 **Archive versus delete.** Archive puts a conversation away: it leaves the
 active list, and you can bring it back with **Restore** from the archived
-view. Delete removes it for good. When in doubt, archive.
+view. Delete removes it for good: the conversation, its messages, the
+transcript copy an administrator could open, and what was derived from it.
+Only token and cost totals stay, with nothing linking them to you or to the
+conversation. When in doubt, archive.
 
 Labels on a row tell you more about it:
 
@@ -221,6 +224,12 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   document do not get a chip. Every file of the conversation, scripts
   included, is in the **Files** panel, opened with the **Files** button at the top
   of the conversation, where you can **Preview** a file too.
+- **As pictures:** when {{ brand }} saves PNG, JPEG, WebP or GIF images,
+  they appear as a gallery of thumbnails above the file chips of that answer
+  (twelve at first, then **+N more**). Click a thumbnail to open the full
+  image. A thumbnail that fails to load says so and can be retried by clicking
+  it; an animated GIF shows **Animated** and opens in the preview instead.
+  The thumbnails are reduced copies; **Download** gives you the original.
 - **As slides:** a PowerPoint deck opens by itself in a pane next to the
   conversation, showing the slides. Click a slide to enlarge it, use the
   arrow keys to page, and **Present** for full screen; Esc steps back. If

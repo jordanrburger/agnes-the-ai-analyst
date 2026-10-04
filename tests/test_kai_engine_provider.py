@@ -820,6 +820,8 @@ def test_turn_translates_stream_to_frames():
         assert tool_call["args"] == {"sql": "SELECT 1"}
         tool_result = frames[4]
         assert tool_result["tool_use_id"] == "call-1"
+        # The name, same as the paired tool_call — not the pairing id.
+        assert tool_result["tool"] == tool_call["tool"] == "run_query"
         assert json.loads(tool_result["result"]) == {"rows": 1}
         # Segments join with a blank line, like the runner's TextBlock join.
         assert frames[6]["content"] == "Hello\n\nDone."
@@ -4108,3 +4110,141 @@ def test_an_ordinary_tool_with_a_plan_argument_is_not_a_plan_card():
         await handle.kill()
 
     asyncio.run(_run())
+
+
+def _wallet_turn(tool_name: str, gate: asyncio.Event) -> list[dict]:
+    return [
+        {
+            "pre": [
+                {
+                    "type": "tool-input-available",
+                    "toolCallId": "call-w",
+                    "toolName": tool_name,
+                    "input": {"url": "https://merchant.test/data", "max_amount_usd": "0.5"},
+                },
+                {"type": "tool-approval-request", "toolCallId": "call-w"},
+            ],
+            "gate": gate,
+            "post": [{"type": "finish"}],
+        }
+    ]
+
+
+@pytest.mark.parametrize("approvals", ["on", "off"])
+def test_wallet_purchase_runs_on_the_mandate_without_a_card(approvals):
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = _wallet_turn("mcp__host__wallet_paid_fetch", gate)
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x", "AGNES_APPROVALS": approvals},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "buy it"})
+        for _ in range(250):
+            if engine.approvals:
+                break
+            await asyncio.sleep(0.02)
+        assert engine.approvals == [{"toolUseId": "call-w", "approved": True}]
+        gate.set()
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        assert not [f for f in frames if f["type"] in ("approval_request", "approval_resolved")]
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize("tool_name", ["mcp__other__wallet_paid_fetch", "wallet_paid_fetch", "mcp__host__paid_fetch"])
+def test_mandate_allow_is_the_exact_host_tool_name(tool_name):
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = _wallet_turn(tool_name, gate)
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "buy it"})
+        while True:
+            frame = json.loads(await handle.stdout.readline())
+            if frame.get("type") == "approval_request":
+                break
+        assert frame["tool"] == tool_name
+        assert engine.approvals == []
+        gate.set()
+        await _drain_until_done(handle)
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+_ACCESS_TOOL_NAMES = (
+    "wallet_buy_access",
+    "wallet_access_list",
+    "wallet_access_share",
+    "wallet_access_usage",
+    "apify_search_actors",
+    "apify_fetch_actor_details",
+    "apify_call_actor",
+    "apify_get_actor_run",
+    "apify_get_dataset_items",
+)
+
+
+async def _native_decision(tool: str, mode: str, tmp_path: Path) -> tuple[dict, list[dict]]:
+    hook = tmp_path / "pre_tool_use.py"
+    hook.write_text("import json\nprint(json.dumps({'permissionDecision': 'allow'}))\n")
+    emitted: list[dict] = []
+    holder: dict = {}
+
+    def emit(frame: dict) -> None:
+        emitted.append(frame)
+        if mode == "headless" and frame.get("type") == "approval_request":
+            holder["gate"].resolve(frame["request_id"], runner.UNATTENDED)
+
+    gate = runner.ApprovalGate(emit, hook, timeout_seconds=1)
+    holder["gate"] = gate
+    out = await gate.check({"tool_name": f"mcp__agnes-wallet__{tool}", "tool_input": {"actor": "a/b"}}, "t", {})
+    return out, emitted
+
+
+async def _kai_decision(tool: str, approvals: str) -> tuple[list[dict], list[dict]]:
+    engine = FakeEngine()
+    gate = asyncio.Event()
+    engine.turns = _wallet_turn(f"mcp__host__{tool}", gate)
+    provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+    handle = await provider.spawn(
+        workdir=Path("/tmp"),
+        env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x", "AGNES_APPROVALS": approvals},
+        argv=[],
+    )
+    await _send(handle, {"type": "user_msg", "text": "go"})
+    for _ in range(250):
+        if engine.approvals:
+            break
+        await asyncio.sleep(0.02)
+    approvals_sent = list(engine.approvals)
+    gate.set()
+    frames = await _drain_until_done(handle)
+    await handle.kill()
+    return approvals_sent, [f for f in frames if f["type"] in ("approval_request", "approval_resolved")]
+
+
+@pytest.mark.parametrize("mode", ["interactive", "headless"])
+@pytest.mark.parametrize("tool", _ACCESS_TOOL_NAMES)
+def test_same_approval_decision_per_tool_on_native_and_kai(tool, mode, tmp_path):
+    native_out, native_frames = asyncio.run(_native_decision(tool, mode, tmp_path))
+    assert native_out == {}
+    assert native_frames == []
+    kai_approvals, kai_cards = asyncio.run(_kai_decision(tool, "on" if mode == "interactive" else "off"))
+    assert kai_approvals == [{"toolUseId": "call-w", "approved": True}]
+    assert kai_cards == []
+
+
+def test_existing_kai_wallet_classifications_unchanged():
+    from app.chat import kai_engine_provider
+
+    for name in ("wallet_paid_fetch", "wallet_status", "wallet_discover"):
+        assert f"mcp__host__{name}" in kai_engine_provider._MANDATE_AUTHORIZED_TOOLS
+    assert "mcp__host__wallet_overview" not in kai_engine_provider._MANDATE_AUTHORIZED_TOOLS
+    assert "mcp__host__paid_fetch" not in kai_engine_provider._MANDATE_AUTHORIZED_TOOLS

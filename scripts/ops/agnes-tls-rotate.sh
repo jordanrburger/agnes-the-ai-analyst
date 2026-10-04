@@ -52,6 +52,8 @@ TLS_FULLCHAIN_URL="$(_env_get TLS_FULLCHAIN_URL)"
 TLS_PRIVKEY_URL="$(_env_get TLS_PRIVKEY_URL)"
 TLS_CSR_SUBJECT="$(_env_get TLS_CSR_SUBJECT)"
 DOMAIN="$(_env_get DOMAIN)"
+AGNES_ARTIFACTS_HOST="$(_env_get AGNES_ARTIFACTS_HOST)"
+DOMAIN_ALIAS="$(_env_get DOMAIN_ALIAS)"
 STATE_DIR="$(_env_get STATE_DIR)"
 # COMPOSE_FILE is the reconcile CANDIDATE, not the answer — the deploy layer
 # writes overlays here that no resolver knows about (dispatcher, m-tier,
@@ -107,6 +109,9 @@ refetch() {
     return 1
   fi
   if [ ! -f "$dest" ] || ! cmp -s "$TMP" "$dest"; then
+    if [ "$kind" = cert ] && ! vet_fullchain "$TMP" "$dest" "${DOMAIN:-localhost}"; then
+      return 2
+    fi
     install -m "$mode" "$TMP" "$dest"
     echo "$(date -Is) rotated $(basename "$dest")"
     CHANGED=1
@@ -115,6 +120,129 @@ refetch() {
 
 # Private key handling.
 #
+desired_sans() {
+  local cn="$1" seen=" $1 " extra
+  printf '%s\n' "$cn"
+  for extra in "${AGNES_ARTIFACTS_HOST:-}" "${DOMAIN_ALIAS:-}"; do
+    case "$extra" in
+      ""|127.0.0.1:*|localhost:*|*:*) continue ;;
+    esac
+    case "$seen" in *" $extra "*) continue ;; esac
+    seen="${seen}${extra} "
+    printf '%s\n' "$extra"
+  done
+}
+
+san_ext_value() {
+  local out="" name
+  while IFS= read -r name; do
+    out="${out:+$out,}DNS:$name"
+  done < <(desired_sans "$1")
+  printf '%s' "$out"
+}
+
+write_csr_conf() {
+  local cn="$1" conf="$2" index=1 name
+  cat > "$conf" <<CFG
+[ req ]
+prompt             = no
+distinguished_name = req_distinguished_name
+req_extensions     = ext
+
+[ req_distinguished_name ]
+CN = $cn
+
+[ ext ]
+keyUsage         = digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName   = @subject_alt_names
+
+[ subject_alt_names ]
+CFG
+  while IFS= read -r name; do
+    echo "DNS.${index} = ${name}" >> "$conf"
+    index=$((index + 1))
+  done < <(desired_sans "$cn")
+}
+
+covers_sans() {
+  local kind="$1" file="$2" cn="$3" present name
+  [ -s "$file" ] || return 1
+  if [ "$kind" = csr ]; then
+    present=$(openssl req -in "$file" -noout -text 2>/dev/null) || return 1
+  else
+    present=$(openssl x509 -in "$file" -noout -text 2>/dev/null) || return 1
+  fi
+  present=$(printf '%s\n' "$present" | tr ',' '\n' | sed -n 's/^ *DNS://p')
+  while IFS= read -r name; do
+    san_list_covers "$present" "$name" || return 1
+  done < <(desired_sans "$cn")
+}
+
+san_list_covers() {
+  local sans want parent san
+  sans=$(printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]')
+  want=$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')
+  parent="${want#*.}"
+  case "$parent" in
+    *.*) ;;
+    *) parent="" ;;
+  esac
+  case "$want" in
+    *:*) parent="" ;;
+    *[!0-9.]*) ;;
+    *) parent="" ;;
+  esac
+  while IFS= read -r san; do
+    [ "$san" = "$want" ] && return 0
+    [ -n "$parent" ] && [ "$san" = "*.$parent" ] && return 0
+  done <<< "$sans"
+  return 1
+}
+
+missing_sans() {
+  local file="$1" cn="$2" present name
+  present=$(openssl x509 -in "$file" -noout -text 2>/dev/null | tr ',' '\n' | sed -n 's/^ *DNS://p') || true
+  while IFS= read -r name; do
+    san_list_covers "$present" "$name" || printf '%s\n' "$name"
+  done < <(desired_sans "$cn")
+}
+
+certificate_matches_key() {
+  local cert_pub key_pub
+  cert_pub=$(openssl x509 -in "$1" -noout -pubkey 2>/dev/null) || return 1
+  key_pub=$(openssl pkey -in "$2" -passin pass: -pubout 2>/dev/null) || return 1
+  [ -n "$cert_pub" ] && [ "$cert_pub" = "$key_pub" ]
+}
+
+current_cert_is_trusted_and_valid() {
+  local file="$1" min_validity_seconds=172800
+  [ -s "$file" ] || return 1
+  openssl x509 -in "$file" -noout -checkend "$min_validity_seconds" >/dev/null 2>&1 || return 1
+  if [ -s "$CERT_DIR/privkey.pem" ]; then
+    certificate_matches_key "$file" "$CERT_DIR/privkey.pem" || return 1
+  fi
+  [ "$(openssl x509 -in "$file" -noout -issuer_hash 2>/dev/null)" != "$(openssl x509 -in "$file" -noout -subject_hash 2>/dev/null)" ]
+}
+
+vet_fullchain() {
+  local new="$1" current="$2" cn="$3" missing current_missing="" lost="" name
+  missing=$(missing_sans "$new" "$cn")
+  [ -z "$missing" ] && return 0
+  if current_cert_is_trusted_and_valid "$current"; then
+    current_missing=$(missing_sans "$current" "$cn")
+    while IFS= read -r name; do
+      printf '%s\n' "$current_missing" | grep -Fxq -- "$name" || lost="${lost:+$lost, }$name"
+    done <<< "$missing"
+  fi
+  if [ -n "$lost" ]; then
+    echo "$(date -Is) ERROR: the fullchain at TLS_FULLCHAIN_URL does not cover $lost, which the installed certificate covers — NOT installed, keeping the current $current. Publish a certificate covering $(san_ext_value "$cn") at TLS_FULLCHAIN_URL; if you use the CSR this host generated, that is $CERT_DIR/cert.csr." >&2
+    return 1
+  fi
+  echo "$(date -Is) ERROR: the fullchain at TLS_FULLCHAIN_URL does not cover $(printf '%s' "$missing" | paste -sd, - | sed 's/,/, /g') — installing it anyway because no CA-signed certificate covering them, matching the private key and valid for at least two more days is installed. Publish a certificate covering $(san_ext_value "$cn") at TLS_FULLCHAIN_URL; if you use the CSR this host generated, that is $CERT_DIR/cert.csr." >&2
+  return 0
+}
+
 # Three modes (decided per-VM in the infra repo's local.vm_tls):
 #
 #   1. TLS_PRIVKEY_URL set (sm://, gs://, https://, file://) — fetch it
@@ -152,23 +280,7 @@ elif [ ! -s "$CERT_DIR/privkey.pem" ]; then
   SUBJECT="${TLS_CSR_SUBJECT:-/CN=$CN}"
   echo "$(date -Is) no privkey — generating RSA-2048 key + CSR (subject: $SUBJECT)"
   CSR_CONF=$(mktemp)
-  cat > "$CSR_CONF" <<CFG
-[ req ]
-prompt             = no
-distinguished_name = req_distinguished_name
-req_extensions     = ext
-
-[ req_distinguished_name ]
-CN = $CN
-
-[ ext ]
-keyUsage         = digitalSignature, keyEncipherment
-extendedKeyUsage = serverAuth
-subjectAltName   = @subject_alt_names
-
-[ subject_alt_names ]
-DNS.1 = $CN
-CFG
+  write_csr_conf "$CN" "$CSR_CONF"
   umask 077
   openssl req -newkey rsa:2048 \
     -keyout "$CERT_DIR/privkey.pem" \
@@ -182,10 +294,33 @@ CFG
   echo "$(date -Is) ACTION: send $CERT_DIR/cert.csr to your certificate authority for signing — the CSR is public and safe to transit; the key never leaves this VM."
 fi
 
+if [ -s "$CERT_DIR/privkey.pem" ] && [ -s "$CERT_DIR/fullchain.pem" ]; then
+  CN="${DOMAIN:-localhost}"
+  if ! covers_sans cert "$CERT_DIR/fullchain.pem" "$CN" && ! covers_sans csr "$CERT_DIR/cert.csr" "$CN"; then
+    SUBJECT="${TLS_CSR_SUBJECT:-/CN=$CN}"
+    CSR_CONF=$(mktemp)
+    write_csr_conf "$CN" "$CSR_CONF"
+    if openssl req -new -key "$CERT_DIR/privkey.pem" -passin pass: \
+      -out "$CERT_DIR/cert.csr" \
+      -subj "$SUBJECT" \
+      -config "$CSR_CONF" -extensions ext 2>/dev/null; then
+      chmod 644 "$CERT_DIR/cert.csr"
+      rm -f "$CSR_CONF"
+      echo "$(date -Is) current fullchain.pem does not cover every configured host — regenerated $CERT_DIR/cert.csr from the existing key (SANs: $(san_ext_value "$CN"))"
+      echo "$(date -Is) ACTION: submit $CERT_DIR/cert.csr to your certificate authority, then publish the signed fullchain at TLS_FULLCHAIN_URL — the next rotate tick installs it; the key was not replaced."
+    else
+      rm -f "$CSR_CONF"
+      echo "$(date -Is) ERROR: $CERT_DIR/privkey.pem cannot be read without a passphrase — cert.csr was not regenerated. Request a certificate covering $(san_ext_value "$CN") for that key yourself, or replace it with an unencrypted key." >&2
+    fi
+  fi
+fi
+
 # Real cert fetch. On failure, fall back to self-signed IFF no
 # fullchain exists yet. If one exists (prior real OR prior self-signed)
 # keep it — a transient fetch failure should not churn certs.
-if ! refetch "$TLS_FULLCHAIN_URL" "$CERT_DIR/fullchain.pem" 644 cert; then
+FULLCHAIN_RC=0
+refetch "$TLS_FULLCHAIN_URL" "$CERT_DIR/fullchain.pem" 644 cert || FULLCHAIN_RC=$?
+if [ "$FULLCHAIN_RC" -eq 1 ]; then
   if [ ! -s "$CERT_DIR/fullchain.pem" ]; then
     echo "$(date -Is) real cert unavailable at $TLS_FULLCHAIN_URL — generating 30-day self-signed"
     if [ ! -s "$CERT_DIR/privkey.pem" ]; then
@@ -198,10 +333,10 @@ if ! refetch "$TLS_FULLCHAIN_URL" "$CERT_DIR/fullchain.pem" 644 cert; then
     # the self-signed bring-up cert consistent with whatever the eventual
     # CA-signed cert will say.
     SUBJECT="${TLS_CSR_SUBJECT:-/CN=$CN}"
-    openssl req -x509 -new -key "$CERT_DIR/privkey.pem" \
+    openssl req -x509 -new -key "$CERT_DIR/privkey.pem" -passin pass: \
       -out "$CERT_DIR/fullchain.pem" -days 30 \
       -subj "$SUBJECT" \
-      -addext "subjectAltName=DNS:$CN" \
+      -addext "subjectAltName=$(san_ext_value "$CN")" \
       -addext "basicConstraints=critical,CA:FALSE" \
       -addext "keyUsage=digitalSignature,keyEncipherment" \
       -addext "extendedKeyUsage=serverAuth" 2>/dev/null

@@ -10,9 +10,8 @@ reaches a running process without a restart:
   span only.
 - :class:`ConfiguredSpanExporter` resolves the export target on every batch
   and rebuilds its inner OTLP exporter when the target changed.
-- :class:`GuardedOtlpSpanExporter` is that inner exporter for a collector set
-  in the instance: the vault headers go only where the SSRF-safe client
-  allows.
+- :class:`GuardedOtlpSpanExporter` is that inner exporter: the vault
+  headers go only where the SSRF-safe client allows.
 """
 
 from __future__ import annotations
@@ -27,6 +26,8 @@ from typing import Any
 from opentelemetry.sdk.trace import sampling
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from opentelemetry.sdk.trace.sampling import Decision, Sampler, SamplingResult
+
+from src.net.ssrf_safe_client import PrivateNetworks
 
 logger = logging.getLogger(__name__)
 
@@ -115,22 +116,23 @@ _MAX_ATTEMPTS = 6
 
 
 class GuardedOtlpSpanExporter(SpanExporter):
-    """OTLP/HTTP protobuf to a collector an admin set, through the SSRF-safe
-    client: https only, public addresses only, the connection pinned to the
-    address it validated, no redirects. A transient failure (a transport
-    error, 408, 429 or 5xx) is retried with exponential backoff until the
-    export timeout runs out, like the SDK's own exporter; a refusal by the
-    egress guard never is. A failure is logged by exception class or status
-    code, never by message, so a header value the client refuses is never
-    quoted."""
-
-    def __init__(self, url: str, headers: dict[str, str], timeout_seconds: float) -> None:
+    def __init__(
+        self,
+        url: str,
+        headers: dict[str, str],
+        timeout_seconds: float,
+        *,
+        https_only: bool = True,
+        private_networks: PrivateNetworks = "refuse",
+    ) -> None:
         from src.net.ssrf_safe_client import build_client
 
         self._url = url
         self._headers = {**headers, "Content-Type": "application/x-protobuf"}
         self._timeout_seconds = timeout_seconds
-        self._client = build_client(timeout=timeout_seconds, https_only=True, follow_redirects=False)
+        self._client = build_client(
+            timeout=timeout_seconds, https_only=https_only, private_networks=private_networks, follow_redirects=False
+        )
         self._shutdown = threading.Event()
 
     def export(self, spans: Sequence[Any]) -> SpanExportResult:
@@ -208,7 +210,13 @@ def _test_span(resource: Any) -> Any:
 
 
 def send_test_span(
-    url: str, headers: dict[str, str], resource: Any, timeout_seconds: float
+    url: str,
+    headers: dict[str, str],
+    resource: Any,
+    timeout_seconds: float,
+    *,
+    https_only: bool = True,
+    private_networks: PrivateNetworks = "refuse",
 ) -> tuple[int | None, str | None]:
     """POST one synthetic span to ``url`` through the same SSRF-safe client
     and encoding as :class:`GuardedOtlpSpanExporter`, once, without retries,
@@ -224,7 +232,9 @@ def send_test_span(
     from src.net.ssrf_safe_client import SSRFRejected, build_client
 
     body = encode_spans([_test_span(resource)]).SerializePartialToString()
-    with build_client(timeout=timeout_seconds, https_only=True, follow_redirects=False) as client:
+    with build_client(
+        timeout=timeout_seconds, https_only=https_only, private_networks=private_networks, follow_redirects=False
+    ) as client:
         try:
             response = client.post(url, content=body, headers={**headers, "Content-Type": "application/x-protobuf"})
         except SSRFRejected as exc:
