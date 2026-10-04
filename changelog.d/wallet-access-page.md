@@ -1,0 +1,4 @@
+### Changed
+
+- Purchased access has its own page at `/wallet/access`. Each access shows the merchant, the buying agent and the person whose allowance paid for it by name (the ID one click away), its status in plain words (including a failed purchase and a paid setup that lost to a newer one), the balance at the merchant with the time it was observed or "Unknown" with the reason, expiry, who may call it, its purchases linked to their permalinks, and its calls by outcome. "Load more" shows each access once, with its newest state.
+- Revoking a purchased access asks for a reason, says what stops and what keeps running, and shows the Remaining Exposure of the paying person's allowance before the action; narrowing and locking, unlocking and reprovisioning confirm first. Every action ends with what changed. People who can only read the wallet see no actions.

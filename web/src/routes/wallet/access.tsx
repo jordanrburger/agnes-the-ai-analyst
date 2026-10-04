@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo } from 'react'
-import { AccessPanel } from '../../features/wallet/AccessPanel'
+import { AccessPanel } from '../../features/wallet/access/AccessPanel'
 import { accessApi } from '../../features/wallet/api/access'
 import { useWalletShell } from '../../features/wallet/shell/useWalletShell'
 import { IndexPage } from '../../patterns'
@@ -19,7 +19,9 @@ function WalletAccessRoute() {
       header={shell.header}
       tabs={shell.tabs}
       notice={shell.notice}
-      sections={<AccessPanel client={client} toast={shell.toast} />}
+      sections={
+        <AccessPanel client={client} canControl={shell.overview.data?.can_control === true} />
+      }
     >
       {shell.toasts}
     </IndexPage>
