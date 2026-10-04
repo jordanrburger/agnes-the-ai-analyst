@@ -422,6 +422,6 @@ describe('ArtifactsPreviewPage', () => {
       head_topics: undefined,
       head_keywords: ['Raw Keyword'],
     })
-    expect(modelFromRow(row, null).topics).toEqual([])
+    expect(modelFromRow(row as never, null).topics).toEqual([])
   })
 })
