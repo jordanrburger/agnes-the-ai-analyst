@@ -82,7 +82,37 @@
     for (var i = 0; i < flat.parts.length; i++) {
       if (flat.parts[i].node === container) { return flat.parts[i].start + offset; }
     }
-    return -1;
+    if (!container || container.nodeType === 3) { return -1; }
+    try {
+      var boundary = document.createRange();
+      boundary.setStart(container, offset);
+      boundary.collapse(true);
+      for (var j = 0; j < flat.parts.length; j++) {
+        if (boundary.comparePoint(flat.parts[j].node, 0) > 0) { return flat.parts[j].start; }
+      }
+      return flat.text.length;
+    } catch (err) {
+      return -1;
+    }
+  }
+
+  function locateLoose(text, needle) {
+    var squashed = "";
+    var map = [];
+    for (var i = 0; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (/\s/.test(ch)) { continue; }
+      var lowered = ch.toLowerCase();
+      for (var k = 0; k < lowered.length; k++) {
+        squashed += lowered.charAt(k);
+        map.push(i);
+      }
+    }
+    var target = needle.replace(/\s+/g, "").toLowerCase();
+    if (!target) { return null; }
+    var at = squashed.indexOf(target);
+    if (at < 0) { return null; }
+    return { start: map[at], end: map[at + target.length - 1] + 1 };
   }
 
   /* Longest common run of two strings, from the start or from the end. */
@@ -293,6 +323,23 @@
       exact = String(selection.toString());
       start = flat.text.indexOf(exact);
       end = start < 0 ? -1 : start + exact.length;
+      if (start < 0) {
+        var loose = locateLoose(flat.text, exact);
+        if (loose) {
+          start = loose.start;
+          end = loose.end;
+          exact = flat.text.slice(start, end);
+        }
+      }
+    }
+    if (start >= 0 && end > start) {
+      var lead = exact.length - exact.replace(/^\s+/, "").length;
+      var trail = exact.length - exact.replace(/\s+$/, "").length;
+      if (lead + trail < exact.length) {
+        start += lead;
+        end -= trail;
+        exact = exact.slice(lead, exact.length - trail);
+      }
     }
     if (!exact || !exact.replace(/\s+/g, "")) { return null; }
     if (exact.length > MAX_EXACT) {

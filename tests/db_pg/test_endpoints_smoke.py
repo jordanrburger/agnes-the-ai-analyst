@@ -8,6 +8,8 @@ All tests run twice via seeded_app_both (DuckDB-only + Postgres).
 from __future__ import annotations
 
 import contextlib
+from datetime import UTC, datetime
+from typing import ClassVar
 
 import pytest
 
@@ -161,14 +163,66 @@ class TestOtlpHeadersSmoke:
         finally:
             _reset_ephemeral_key_for_tests()
 
-    def test_status_and_test_without_a_collector(self, seeded_app_both, monkeypatch):
-        for var in ("OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
-            monkeypatch.delenv(var, raising=False)
+    def test_status_and_test_without_a_collector(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         r = c.get("/api/admin/observability/otlp-status", headers=h)
         assert r.status_code == 200 and r.json()["source"] is None
         r = c.post("/api/admin/observability/otlp-test", headers=h)
         assert r.status_code == 200 and r.json()["ok"] is False
+
+
+class TestContentSystemsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/content-systems",
+        "GET /api/content-systems/{ref}",
+        "POST /api/content-systems/check",
+        "POST /api/store/entities/content-system",
+        "PUT /api/store/entities/{entity_id}/content-system",
+    }
+
+    @staticmethod
+    def _payload(purpose: str) -> dict:
+        return {
+            "schema": 1,
+            "skill": {"name": "smoke-review", "title": "Smoke review", "description": "A smoke-test content system."},
+            "purpose": purpose,
+            "sections": [{"id": "summary", "title": "Summary", "answers": "What happened?", "presence": "required"}],
+            "checklist": ["The summary comes first."],
+        }
+
+    def test_read_routes(self, seeded_app_both, monkeypatch):
+        from src.content_systems import starters
+
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        ref = starters.latest_versions()[0].ref
+        responses = [
+            c.get("/api/content-systems", headers=h),
+            c.get(f"/api/content-systems/{ref}", headers=h),
+            c.post("/api/content-systems/check", json={"content_system": ref, "markdown": "# Draft"}, headers=h),
+        ]
+        for resp in responses:
+            if seeded_app_both["backend"] == "duckdb":
+                assert resp.status_code == 501, resp.text
+                assert resp.json()["error"] == "requires_postgres_backend"
+            else:
+                assert resp.status_code == 200, resp.text
+
+    def test_store_write_routes(self, seeded_app_both, monkeypatch):
+        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: False)
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        created = c.post(
+            "/api/store/entities/content-system",
+            json={"payload": self._payload("Say what happened in the smoke test.")},
+            headers=h,
+        )
+        assert created.status_code == 201, created.text
+        updated = c.put(
+            f"/api/store/entities/{created.json()['id']}/content-system",
+            json={"payload": self._payload("Say what happened in the smoke test, briefly.")},
+            headers=h,
+        )
+        assert updated.status_code == 200, updated.text
 
 
 class TestArtifactsUsageTelemetrySmoke:
@@ -226,6 +280,55 @@ class TestArtifactsUsageTelemetrySmoke:
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
         assert c.get(f"{self._BASE}/headers", headers=h).status_code == 403
         assert c.get(f"{self._BASE}/status", headers=h).status_code == 403
+
+
+class TestArtifactsStoreProbeSmoke:
+    COVERED_ROUTES = {"POST /api/admin/artifacts/store-probe"}
+
+    def test_probe_answers_a_status_and_never_a_500(self, seeded_app_both):
+        c = seeded_app_both["client"]
+        r = c.post("/api/admin/artifacts/store-probe", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        assert r.json()["write_checked"] is True
+        assert c.post("/api/admin/artifacts/store-probe", headers=_analyst_headers(seeded_app_both)).status_code == 403
+
+
+class TestArtifactsStoreCredentialsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/admin/artifacts/store-credentials",
+        "PUT /api/admin/artifacts/store-credentials",
+        "DELETE /api/admin/artifacts/store-credentials",
+    }
+    _PATH = "/api/admin/artifacts/store-credentials"
+
+    def test_round_trip_never_echoes_a_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            r = c.get(self._PATH, headers=h)
+            assert r.status_code == 200, r.text
+            assert r.json()["access_key_set"] is False and r.json()["secret_key_set"] is False
+            r = c.put(self._PATH, json={"access_key": "smoke-ak", "secret_key": "smoke-sk"}, headers=h)
+            assert r.status_code == 200, r.text
+            assert r.json()["source"] == "vault"
+            assert "smoke-ak" not in r.text and "smoke-sk" not in r.text
+            r = c.get(self._PATH, headers=h)
+            assert r.json() == {"access_key_set": True, "secret_key_set": True, "source": "vault"}
+            assert c.delete(self._PATH, headers=h).status_code == 204
+            assert c.get(self._PATH, headers=h).json()["access_key_set"] is False
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+    def test_requires_admin(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get(self._PATH, headers=h).status_code == 403
+        assert c.put(self._PATH, json={"access_key": "a", "secret_key": "b"}, headers=h).status_code == 403
+        assert c.delete(self._PATH, headers=h).status_code == 403
 
 
 class TestJiraSecretsSmoke:
@@ -3371,6 +3474,273 @@ class TestAgentSessionAnswerRoutesSmoke:
         assert both_halves.json()["detail"]["code"] == "invalid_answer"
 
 
+class TestAdminWalletSecrets:
+    COVERED_ROUTES: ClassVar[set[str]] = {
+        "GET /api/admin/wallet/secrets",
+        "PUT /api/admin/wallet/key",
+        "DELETE /api/admin/wallet/key",
+        "PUT /api/admin/wallet/rpc-url",
+    }
+
+    def test_round_trip_or_typed_501(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            key = "0x" + "11" * 32
+            r = c.put("/api/admin/wallet/key", json={"private_key": key}, headers=h)
+            if seeded_app_both["backend"] == "duckdb":
+                assert r.status_code == 501
+                assert r.json()["error"] == "requires_postgres_backend"
+                return
+            assert r.status_code == 200, r.text
+            assert key[2:] not in r.text
+            rpc = c.put("/api/admin/wallet/rpc-url", json={"url": "https://rpc.example.test/k"}, headers=h)
+            assert rpc.status_code == 204
+            body = c.get("/api/admin/wallet/secrets", headers=h).json()
+            assert body["key"] is True and body["rpc_url"] is True
+            assert c.delete("/api/admin/wallet/key", headers=h).status_code == 204
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
+class TestWalletMandates:
+    COVERED_ROUTES: ClassVar[set[str]] = {
+        "PUT /api/v1/wallet/allowances/{user_id}",
+        "GET /api/v1/wallet/allowances",
+        "POST /api/v1/wallet/mandates",
+        "GET /api/v1/wallet/mandates",
+        "DELETE /api/v1/wallet/mandates/{mandate_id}",
+    }
+
+    def test_round_trip_or_typed_501(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        body = {"daily_usd": "2", "monthly_usd": "10", "frozen": False}
+        put = c.put("/api/v1/wallet/allowances/admin1", json=body, headers=h)
+        listed = c.get("/api/v1/wallet/allowances", headers=h)
+        mandates = c.get("/api/v1/wallet/mandates", headers=h)
+        revoked = c.delete("/api/v1/wallet/mandates/missing", headers=h)
+        create = c.post(
+            "/api/v1/wallet/mandates",
+            headers=h,
+            json={
+                "agent_id": "a",
+                "amount_usd": "1",
+                "period": "none",
+                "task": "t",
+                "expires_at": "2099-01-01T00:00:00+00:00",
+            },
+        )
+        assert create.status_code == 404
+        if seeded_app_both["backend"] == "duckdb":
+            for r in (put, listed, mandates, revoked):
+                assert r.status_code == 501
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert put.status_code == 200, put.text
+        assert [a["user_id"] for a in listed.json()] == ["admin1"]
+        assert mandates.json() == []
+        assert revoked.status_code == 404
+
+
+class TestWalletAccess:
+    COVERED_ROUTES: ClassVar[set[str]] = {
+        "POST /api/v1/wallet/access",
+        "GET /api/v1/wallet/access",
+        "GET /api/v1/wallet/access/{access_id}",
+        "PUT /api/v1/wallet/access/{access_id}/sharing",
+        "GET /api/v1/wallet/access/{access_id}/usage",
+        "POST /api/v1/wallet/access/tools/{tool}/call",
+    }
+
+    def test_round_trip_or_typed_501(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        buy = c.post(
+            "/api/v1/wallet/access",
+            headers=h,
+            json={"adapter": "apify", "amount_usd": "1", "purpose": "p", "idempotency_key": "k"},
+        )
+        assert buy.status_code == 404
+        listed = c.get("/api/v1/wallet/access", headers=h)
+        one = c.get("/api/v1/wallet/access/missing", headers=h)
+        share = c.put("/api/v1/wallet/access/missing/sharing", headers=h, json={"sharing": ["self"]})
+        usage = c.get("/api/v1/wallet/access/missing/usage", headers=h)
+        call = c.post(
+            "/api/v1/wallet/access/tools/apify_search_actors/call",
+            headers=h,
+            json={"arguments": {"keywords": "maps"}},
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            for r in (listed, one, share, usage, call):
+                assert r.status_code == 501, r.text
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert listed.status_code == 200 and listed.json() == {"accesses": [], "next_offset": None}
+        for r in (one, share, usage):
+            assert r.status_code == 404, r.text
+            assert r.json()["error"] == "access_not_found"
+        assert call.status_code == 404
+        assert call.json()["error"] == "no_purchased_access"
+
+
+class TestWalletFinanceAccess:
+    COVERED_ROUTES: ClassVar[set[str]] = {
+        "GET /api/v1/wallet/finance/access",
+        "GET /api/v1/wallet/finance/access/usage",
+        "PUT /api/v1/wallet/finance/access/{access_id}/revocation",
+        "PUT /api/v1/wallet/finance/access/{access_id}/sharing",
+        "DELETE /api/v1/wallet/finance/access/{access_id}/sharing-lock",
+        "POST /api/v1/wallet/finance/access/{access_id}/provisioning",
+        "POST /api/v1/wallet/finance/access/{access_id}/test-calls",
+    }
+
+    def test_round_trip_or_typed_501(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        base = "/api/v1/wallet/finance/access"
+        listed = c.get(base, headers=h)
+        usage = c.get(f"{base}/usage", headers=h)
+        writes = (
+            c.put(f"{base}/missing/revocation", headers=h, json={"reason": "r"}),
+            c.put(f"{base}/missing/sharing", headers=h, json={"sharing": ["self"]}),
+            c.delete(f"{base}/missing/sharing-lock", headers=h),
+            c.post(f"{base}/missing/provisioning", headers=h),
+            c.post(f"{base}/missing/test-calls", headers=h, json={"tool": "apify_search_actors", "arguments": {}}),
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            for r in (listed, usage, *writes):
+                assert r.status_code == 501, r.text
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert listed.status_code == 200 and listed.json() == {"accesses": [], "next_offset": None}
+        assert usage.status_code == 200 and usage.json()["rows"] == []
+        for r in writes:
+            assert r.status_code == 404, r.text
+
+
+class TestWalletPurchases:
+    COVERED_ROUTES: ClassVar[set[str]] = {
+        "POST /api/v1/wallet/purchases",
+        "GET /api/v1/wallet/status",
+        "GET /api/v1/wallet/services",
+    }
+
+    def test_agent_session_required_or_typed_501(self, seeded_app_both):
+        from app.auth.jwt import create_access_token
+        from app.chat.types import Surface
+        from src.repositories import agents_repo, chat_session_repo
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        body = {
+            "url": "https://merchant.example.com/data",
+            "max_amount_usd": "1",
+            "purpose": "p",
+            "expected_deliverable": "d",
+            "idempotency_key": "k",
+        }
+        assert c.post("/api/v1/wallet/purchases", headers=h, json=body).status_code == 403
+        assert c.get("/api/v1/wallet/status", headers=h).status_code == 403
+        agents_repo().create(id="ag_smoke", owner_user_id="admin1", name="Smoke", slug="smoke")
+        session = chat_session_repo().create_session(
+            user_email="admin@test.com", surface=Surface.API, agent_id="ag_smoke"
+        )
+        token = create_access_token(
+            "admin1", "admin@test.com", extra_claims={"scope": "chat", "chat_session_id": session.id}
+        )
+        sh = {"Authorization": f"Bearer {token}"}
+        purchase = c.post("/api/v1/wallet/purchases", headers=sh, json=body)
+        status = c.get("/api/v1/wallet/status", headers=sh)
+        if seeded_app_both["backend"] == "duckdb":
+            for r in (purchase, status):
+                assert r.status_code == 501
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert purchase.status_code == 402
+        assert purchase.json()["error"] == "wallet_disabled"
+        assert status.status_code == 200
+        assert status.json()["mandate_id"] is None
+
+    def test_discover_or_typed_501(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = c.get("/api/v1/wallet/services", headers=h, params={"query": "weather"})
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 503
+        assert r.json() == {"error": "discovery_unavailable", "detail": "catalog not synced yet"}
+        from src.repositories import wallet_repo
+
+        at = datetime(2026, 10, 3, tzinfo=UTC)
+        repo = wallet_repo()
+        repo.upsert_x402_services(
+            [
+                {
+                    "resource": "https://weather.example/now",
+                    "method": "GET",
+                    "network": "eip155:84532",
+                    "description": "Weather now",
+                    "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+                    "pay_to": "0x52E29e0d2Aa49bfBfC548C0A9F2196F4aa51f3ea",
+                    "scheme": "exact",
+                    "amount_atomic": 1000,
+                    "max_timeout_s": None,
+                    "last_updated": None,
+                    "raw": "{}",
+                }
+            ],
+            at,
+        )
+        repo.finish_x402_sync(at, at)
+        r = c.get("/api/v1/wallet/services", headers=h, params={"query": "weather"})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["catalog_synced_at"] == at.isoformat()
+        assert [s["resource"] for s in body["services"]] == ["https://weather.example/now"]
+
+
+class TestWalletFinance:
+    COVERED_ROUTES: ClassVar[set[str]] = {
+        "GET /api/v1/wallet/overview",
+        "GET /api/v1/wallet/finance/purchases",
+        "GET /api/v1/wallet/merchants",
+        "GET /api/v1/wallet/notices",
+        "PATCH /api/v1/wallet/merchants/{merchant_id}",
+        "POST /api/v1/wallet/freeze",
+        "POST /api/v1/wallet/unfreeze",
+        "POST /api/v1/wallet/resume-scan",
+    }
+
+    def test_round_trip_or_typed_501(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        responses = [
+            c.get("/api/v1/wallet/overview", headers=h),
+            c.get("/api/v1/wallet/finance/purchases", headers=h),
+            c.get("/api/v1/wallet/merchants", headers=h),
+            c.patch("/api/v1/wallet/merchants/missing", headers=h, json={"status": "observed"}),
+            c.get("/api/v1/wallet/notices", headers=h),
+            c.post("/api/v1/wallet/freeze", headers=h),
+            c.post("/api/v1/wallet/unfreeze", headers=h),
+            c.post("/api/v1/wallet/resume-scan", headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            for r in responses:
+                assert r.status_code == 501
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        overview, purchases, merchants, patched, notices, freeze, unfreeze, resume = responses
+        assert notices.status_code == 200 and notices.json() == {"notices": []}
+        assert overview.status_code == 404
+        assert purchases.status_code == 200 and purchases.json() == []
+        assert merchants.status_code == 200 and merchants.json() == []
+        assert patched.status_code == 404
+        assert freeze.status_code == 404 and unfreeze.status_code == 404
+        assert resume.status_code == 404
+
+
 KNOWN_UNTESTED = {
     # Chat-upload cross-chat attach (TEAG-212): GET needs a real caller with
     # uploads to be meaningful (not parameter-free for this sweep in spirit —
@@ -3475,13 +3845,6 @@ KNOWN_UNTESTED = {
     # Sandboxed data-apps authoring replay (Task 7, wave 3B) — same
     # ticket-authed, never parameter-free shape as the broker routes above.
     "POST /api/broker/data-apps",
-    # Telemetry egress for the embedded engine's sandbox — the same
-    # ticket-authed, never parameter-free shape: it needs a `kai_otlp` ticket
-    # and an OTLP protobuf body, and forwards to an operator-configured
-    # collector. Behaviour covered in tests/test_broker_otlp.py (scope
-    # enforcement, signal allowlist, credential injection, size cap,
-    # collector-error containment) and tests/test_kai_host.py (the ticket is
-    # minted exactly when a collector is configured).
     "POST /api/broker/otlp/v1/{signal}",
     # apps-runner audit report-back: shared-secret (X-Runner-Token) header
     # auth, not a user session, so this parameter-free sweep can only ever
@@ -4455,6 +4818,7 @@ KNOWN_UNTESTED = {
     "GET /api/chat/sessions/{chat_id}/files/download",
     "GET /api/chat/sessions/{chat_id}/files/preview",
     "GET /api/chat/sessions/{chat_id}/files/raw",
+    "GET /api/chat/sessions/{chat_id}/files/thumb",
     "POST /api/chat/sessions/{chat_id}/files/save-artefact",
     # Chat deck preview (2026-09-25 design) — the same owner-scoped read over
     # the caller's own session dir, one call further: `.../files/deck` renders
@@ -4823,6 +5187,7 @@ KNOWN_UNTESTED = {
     # access check on write and the DuckDB 501 are covered end to end by
     # tests/db_pg/test_artifacts_list_api_pg.py; not duplicated here.
     "GET /api/artifacts/tags",
+    "GET /api/artifacts/facets",
     "PUT /api/artifacts/{artifact_id}/tags",
     # People search (spec 2026-09-25 Task 5) — PG-only; the repo query,
     # the 422/401/429 gates and the DuckDB 501 fail-clean are all covered
@@ -6235,9 +6600,9 @@ class TestSessionAnalysisSmoke:
             return
         assert r.status_code == 200, r.text
         body = r.json()
-        # Off by default, and the restart caveat is surfaced rather than buried.
+        # Off by default; the scheduler follows a config save within a minute (#2855).
         assert body["enabled"] is False
-        assert body["scheduler_requires_restart"] is True
+        assert "scheduler_requires_restart" not in body
 
     def test_run_is_refused_while_the_feature_is_off(self, seeded_app_both):
         """A run costs money per conversation; it must not start when off."""
@@ -6280,3 +6645,30 @@ class TestSessionAnalysisSmoke:
         body = r.json()
         assert body["status"] == "skipped"
         assert body["reason"] is not None
+
+
+class TestUiPreviewsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/ui-previews/{key}",
+        "PUT /api/ui-previews/{key}/feedback",
+        "POST /api/ui-previews/{key}/visit",
+        "GET /api/admin/ui-previews/{key}/feedback",
+    }
+
+    def test_routes_answer_per_backend(self, seeded_app_both):
+        s = seeded_app_both
+        c = s["client"]
+        calls = (
+            c.get("/api/ui-previews/artifacts-list", headers=_analyst_headers(s)),
+            c.put("/api/ui-previews/artifacts-list/feedback", json={"vote": 1}, headers=_analyst_headers(s)),
+            c.post("/api/ui-previews/artifacts-list/visit", headers=_analyst_headers(s)),
+        )
+        summary = c.get("/api/admin/ui-previews/artifacts-list/feedback", headers=_admin_headers(s))
+        if s["backend"] != "pg":
+            for r in (*calls, summary):
+                _assert_issue_501(r)
+            return
+        for r in calls:
+            assert r.status_code == 404 and r.json()["detail"]["error"] == "preview_disabled", r.text
+        assert summary.status_code == 200, summary.text
+        assert summary.json()["visitors"] == 0

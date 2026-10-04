@@ -10,6 +10,9 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppsRouteImport } from './routes/apps'
+import { Route as ArtifactsPreviewRouteImport } from './routes/artifacts-preview'
+import { Route as DocumentationRouteImport } from './routes/documentation'
+import { Route as WalletRouteImport } from './routes/wallet'
 import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
 import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
 import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
@@ -18,6 +21,7 @@ import { Route as AdminMcpSourcesRouteImport } from './routes/admin/mcp-sources'
 import { Route as AdminSemanticSourcesRouteImport } from './routes/admin/semantic-sources'
 import { Route as AdminSyncRouteImport } from './routes/admin/sync'
 import { Route as AdminTokensRouteImport } from './routes/admin/tokens'
+import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
 import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
 import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
@@ -33,6 +37,21 @@ import { Route as AdminStoreSubmissionsSubmission_idRouteImport } from './routes
 const AppsRoute = AppsRouteImport.update({
   id: '/apps',
   path: '/apps',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ArtifactsPreviewRoute = ArtifactsPreviewRouteImport.update({
+  id: '/artifacts-preview',
+  path: '/artifacts-preview',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DocumentationRoute = DocumentationRouteImport.update({
+  id: '/documentation',
+  path: '/documentation',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WalletRoute = WalletRouteImport.update({
+  id: '/wallet',
+  path: '/wallet',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminAgentsRoute = AdminAgentsRouteImport.update({
@@ -73,6 +92,11 @@ const AdminSyncRoute = AdminSyncRouteImport.update({
 const AdminTokensRoute = AdminTokensRouteImport.update({
   id: '/admin/tokens',
   path: '/admin/tokens',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ConnectionsSource_idRoute = ConnectionsSource_idRouteImport.update({
+  id: '/connections/$source_id',
+  path: '/connections/$source_id',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MeMemoryMiningRoute = MeMemoryMiningRouteImport.update({
@@ -137,6 +161,9 @@ const AdminStoreSubmissionsSubmission_idRoute =
 
 export interface FileRoutesByFullPath {
   '/apps': typeof AppsRoute
+  '/artifacts-preview': typeof ArtifactsPreviewRoute
+  '/documentation': typeof DocumentationRoute
+  '/wallet': typeof WalletRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
@@ -145,6 +172,7 @@ export interface FileRoutesByFullPath {
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
+  '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
@@ -159,6 +187,9 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/apps': typeof AppsRoute
+  '/artifacts-preview': typeof ArtifactsPreviewRoute
+  '/documentation': typeof DocumentationRoute
+  '/wallet': typeof WalletRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
@@ -167,6 +198,7 @@ export interface FileRoutesByTo {
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
+  '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
@@ -182,6 +214,9 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/apps': typeof AppsRoute
+  '/artifacts-preview': typeof ArtifactsPreviewRoute
+  '/documentation': typeof DocumentationRoute
+  '/wallet': typeof WalletRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
@@ -190,6 +225,7 @@ export interface FileRoutesById {
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
+  '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
@@ -206,6 +242,9 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/apps'
+    | '/artifacts-preview'
+    | '/documentation'
+    | '/wallet'
     | '/admin/agents'
     | '/admin/issues'
     | '/admin/knowledge-digests'
@@ -214,6 +253,7 @@ export interface FileRouteTypes {
     | '/admin/semantic-sources'
     | '/admin/sync'
     | '/admin/tokens'
+    | '/connections/$source_id'
     | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
@@ -228,6 +268,9 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/apps'
+    | '/artifacts-preview'
+    | '/documentation'
+    | '/wallet'
     | '/admin/agents'
     | '/admin/issues'
     | '/admin/knowledge-digests'
@@ -236,6 +279,7 @@ export interface FileRouteTypes {
     | '/admin/semantic-sources'
     | '/admin/sync'
     | '/admin/tokens'
+    | '/connections/$source_id'
     | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
@@ -250,6 +294,9 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/apps'
+    | '/artifacts-preview'
+    | '/documentation'
+    | '/wallet'
     | '/admin/agents'
     | '/admin/issues'
     | '/admin/knowledge-digests'
@@ -258,6 +305,7 @@ export interface FileRouteTypes {
     | '/admin/semantic-sources'
     | '/admin/sync'
     | '/admin/tokens'
+    | '/connections/$source_id'
     | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
@@ -273,6 +321,9 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   AppsRoute: typeof AppsRoute
+  ArtifactsPreviewRoute: typeof ArtifactsPreviewRoute
+  DocumentationRoute: typeof DocumentationRoute
+  WalletRoute: typeof WalletRoute
   AdminAgentsRoute: typeof AdminAgentsRoute
   AdminIssuesRoute: typeof AdminIssuesRoute
   AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
@@ -281,6 +332,7 @@ export interface RootRouteChildren {
   AdminSemanticSourcesRoute: typeof AdminSemanticSourcesRoute
   AdminSyncRoute: typeof AdminSyncRoute
   AdminTokensRoute: typeof AdminTokensRoute
+  ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
   MeMemoryMiningRoute: typeof MeMemoryMiningRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
   AdminStoreLintRoute: typeof AdminStoreLintRoute
@@ -301,6 +353,27 @@ declare module '@tanstack/react-router' {
       path: '/apps'
       fullPath: '/apps'
       preLoaderRoute: typeof AppsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/artifacts-preview': {
+      id: '/artifacts-preview'
+      path: '/artifacts-preview'
+      fullPath: '/artifacts-preview'
+      preLoaderRoute: typeof ArtifactsPreviewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/documentation': {
+      id: '/documentation'
+      path: '/documentation'
+      fullPath: '/documentation'
+      preLoaderRoute: typeof DocumentationRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/wallet': {
+      id: '/wallet'
+      path: '/wallet'
+      fullPath: '/wallet'
+      preLoaderRoute: typeof WalletRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/agents': {
@@ -357,6 +430,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/tokens'
       fullPath: '/admin/tokens'
       preLoaderRoute: typeof AdminTokensRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/connections/$source_id': {
+      id: '/connections/$source_id'
+      path: '/connections/$source_id'
+      fullPath: '/connections/$source_id'
+      preLoaderRoute: typeof ConnectionsSource_idRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/me/memory-mining': {
@@ -441,6 +521,9 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   AppsRoute: AppsRoute,
+  ArtifactsPreviewRoute: ArtifactsPreviewRoute,
+  DocumentationRoute: DocumentationRoute,
+  WalletRoute: WalletRoute,
   AdminAgentsRoute: AdminAgentsRoute,
   AdminIssuesRoute: AdminIssuesRoute,
   AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
@@ -449,6 +532,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminSemanticSourcesRoute: AdminSemanticSourcesRoute,
   AdminSyncRoute: AdminSyncRoute,
   AdminTokensRoute: AdminTokensRoute,
+  ConnectionsSource_idRoute: ConnectionsSource_idRoute,
   MeMemoryMiningRoute: MeMemoryMiningRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
   AdminStoreLintRoute: AdminStoreLintRoute,

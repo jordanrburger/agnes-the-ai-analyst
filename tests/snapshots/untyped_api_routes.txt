@@ -21,8 +21,6 @@ GET /api/admin/data-packages
 GET /api/admin/data-packages/{pkg_id}
 GET /api/admin/data-sources/{source_type}/tables
 GET /api/admin/datasource-secrets
-GET /api/admin/db/job/{job_id}
-GET /api/admin/db/state
 GET /api/admin/discover-tables
 GET /api/admin/doctor/support
 GET /api/admin/groups/member-search
@@ -124,6 +122,7 @@ GET /api/chat/sessions
 GET /api/chat/sessions/{chat_id}/cost
 GET /api/chat/sessions/{chat_id}/files/download
 GET /api/chat/sessions/{chat_id}/files/raw
+GET /api/chat/sessions/{chat_id}/files/thumb
 GET /api/chat/sessions/{chat_id}/messages
 GET /api/chat/sessions/{chat_id}/next-actions/memory
 GET /api/chat/skills
@@ -248,8 +247,6 @@ POST /api/admin/data-packages/builder/turn
 POST /api/admin/data-packages/{pkg_id}/restore
 POST /api/admin/data-packages/{pkg_id}/tables
 POST /api/admin/data-packages/{pkg_id}/tools
-POST /api/admin/db/cancel/{job_id}
-POST /api/admin/db/migrate
 POST /api/admin/discover-and-register
 POST /api/admin/doctor/new-instance
 POST /api/admin/grants/reconcile-everyone-scope

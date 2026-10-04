@@ -177,6 +177,26 @@ class LlmUsageRepository:
         ).fetchall()
         return self._rows_to_dicts(rows)
 
+    def scrub_sessions(self, session_ids: List[str]) -> int:
+        wanted = [s for s in dict.fromkeys(session_ids) if s]
+        if not wanted:
+            return 0
+        placeholders = ",".join("?" for _ in wanted)
+        rows = self.conn.execute(
+            f"UPDATE llm_usage SET session_id = NULL, user_id = NULL WHERE session_id IN ({placeholders}) RETURNING 1",
+            wanted,
+        ).fetchall()
+        return len(rows)
+
+    def scrub_user_identity(self, user_id: str) -> int:
+        if not user_id:
+            return 0
+        rows = self.conn.execute(
+            "UPDATE llm_usage SET session_id = NULL, user_id = NULL WHERE user_id = ? RETURNING 1",
+            [user_id],
+        ).fetchall()
+        return len(rows)
+
     def prune_older_than(self, days: int) -> int:
         """Delete ``llm_usage`` rows older than ``days``, by ``created_at``.
         Returns the deleted-row count.

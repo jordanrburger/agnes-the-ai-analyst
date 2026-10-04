@@ -159,7 +159,9 @@ def _visible_passthrough_tools(user: Any) -> list[dict[str, Any]]:
         return []
     tools_repo = tool_registry_repo()
     if authority.is_admin:
-        rows = tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True)
+        from src.wallet.access_classify import without_purchased
+
+        rows = without_purchased(tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True), key="source_id")
     else:
         rows = tools_repo.list_passthrough_for_groups(list(_user_group_ids(authority.user_id)))
         # TCRD-236: the tool's MCP source must ALSO be visible under

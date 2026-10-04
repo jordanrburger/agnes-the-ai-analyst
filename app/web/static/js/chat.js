@@ -553,13 +553,12 @@ let _currentTurnToolCards = [];
 // ends a run: a text token, an approval/question card, or the turn itself.
 let _currentToolGroup = null;
 let _looseToolCard = null;
-// tool_use_ids of in-flight preview tools. tool_result frames carry the call id
-// in `frame.tool` (NOT the tool name — see runner._emit_tool_result), so a
-// non-directive preview result (error / data_apps_disabled) is identified by
-// tracking the ids from the suppressed tool_call, not by matching a name.
-// call id -> bare tool name (tool_result frames carry no tool name)
+// tool_use_id -> bare tool name of in-flight preview tools (their tool_call
+// renders no card). A tool_result now names its tool, but a frame emitted
+// before that (replayed on reconnect, or read back from storage) carries the
+// call id in `frame.tool`, so a non-directive preview result (error /
+// data_apps_disabled) is still recognized through the id remembered here.
 const _previewToolCallIds = new Map();
-
 // Per-session monotonic frame sequence tracking (wave-2F task 2). The
 // server stamps every outbound WS frame with `seq` (monotonic int per
 // chat_id) + `id` (see app.chat.frame_seq.stamp_frame) — this map tracks
@@ -1354,6 +1353,8 @@ function setThreadTitle(title) {
  *  untrusted author text and this is the last place it passes through. */
 const SUBJECT_TITLE_MAX = 120;
 
+const ARTIFACT_BOUND_AGENT_LABEL = "About this artifact";
+
 /** The "Discussing: <title> (vN)" line above a conversation that is ABOUT
  *  something — today an `artifact-discuss` session opened from an artifact
  *  reader's "Discuss in Agnes". `subject` is the `{kind, title, version, url}`
@@ -1365,6 +1366,8 @@ const SUBJECT_TITLE_MAX = 120;
  *  The link takes only an http(s) URL, set via `href`. */
 function _syncSubjectLine(subject) {
   _syncArtifactDock(subject);
+  _syncAgentSelect();
+  _syncAgentIdentity();
   const line = $("chat-subject");
   const link = $("chat-subject-link");
   const version = $("chat-subject-version");
@@ -1386,7 +1389,7 @@ function _syncSubjectLine(subject) {
   const url = typeof subject.url === "string" && /^https?:\/\//.test(subject.url) ? subject.url : "";
   if (url) link.href = url;
   else link.removeAttribute("href");
-  version.textContent = Number.isInteger(subject.version) ? `(v${subject.version})` : "";
+  version.textContent = Number.isInteger(subject.version) ? `\u00b7 v${subject.version}` : "";
   line.hidden = false;
 }
 
@@ -4499,6 +4502,13 @@ function _syncAgentIdentity() {
   _renderAgentHero();
   const badge = $("chat-thread-agent");
   if (!badge) return;
+  if (_boundDiscussMeta()) {
+    badge.textContent = ARTIFACT_BOUND_AGENT_LABEL;
+    badge.title = "This conversation answers from the artifact's own instructions";
+    badge.hidden = false;
+    badge.classList.remove("is-plain", "is-gone");
+    return;
+  }
   const agent = _namedAgentForSession();
   const name = _agentLabel(agent);
 
@@ -4712,6 +4722,11 @@ function _syncAgentSelect() {
   const wrap = $("chat-agent-select");
   const label = $("chat-agent-select-label");
   if (!wrap || !label) return;
+  if (_boundDiscussMeta()) {
+    _closeAgentSelect();
+    wrap.hidden = true;
+    return;
+  }
   // ALWAYS rendered — this element is the page's identity as well as its
   // control, and the identity is true whether or not there is an alternative.
   // It used to hide itself below two agents, which was right while "who" and
@@ -4774,6 +4789,7 @@ function _selectedAgent() {
  *  agent the cache cannot resolve reads as "different", which fails towards
  *  honouring the explicit pick rather than silently sending elsewhere. */
 function _pendingPickChangesAgent() {
+  if (_boundDiscussMeta()) return false;
   if (!_pendingAgentPicked) return false;
   const bound = _agentById(_currentAgentId);
   return ((bound && bound.slug) || null) !== (_pendingAgentSlug || null);
@@ -6523,8 +6539,8 @@ function handleFrame(frame) {
       // Data-app preview/refresh/close/credentials tools drive the split
       // pane instead of the generic "running…" tool block — suppress the
       // usual start-render for them (see handlePreviewDirective below), and
-      // remember the call id so the result frame (which carries no tool name)
-      // can be recognized as a preview result.
+      // remember the call id so a result frame from before results named
+      // their tool can still be recognized as a preview result.
       if (_isPreviewTool(frame.tool)) {
         if (frame.tool_use_id) _previewToolCallIds.set(frame.tool_use_id, _bareToolName(frame.tool));
         clearThinkingPlaceholder();
@@ -6562,13 +6578,15 @@ function handleFrame(frame) {
         break;
       }
       // A preview tool whose result isn't a directive (a raised error, or the
-      // friendly `data_apps_disabled` payload) — matched by the tracked call id
-      // (tool_result's `frame.tool` is the id, not the name). Without this the
-      // pane spinner runs forever (its tool_call start was suppressed, so
+      // friendly `data_apps_disabled` payload) — matched by the tool name the
+      // result frame carries, or, for an older frame whose `tool` is the call
+      // id, by the id tracked from the suppressed tool_call. Without this the
+      // pane spinner runs forever (the tool_call start was suppressed, so
       // renderToolCallEnd has no card to finish).
-      if (frame.tool_use_id && _previewToolCallIds.has(frame.tool_use_id)) {
-        const erroredTool = _previewToolCallIds.get(frame.tool_use_id);
-        _previewToolCallIds.delete(frame.tool_use_id);
+      const trackedTool = frame.tool_use_id ? _previewToolCallIds.get(frame.tool_use_id) : undefined;
+      if (trackedTool !== undefined || _isPreviewTool(frame.tool)) {
+        if (frame.tool_use_id) _previewToolCallIds.delete(frame.tool_use_id);
+        const erroredTool = trackedTool !== undefined ? trackedTool : _bareToolName(frame.tool);
         // Route by WHICH tool errored, not merely whether a pane is open:
         // the credentials tool drives no pane, so its failure must render
         // inline — otherwise it would clobber a live preview the user is
@@ -6691,7 +6709,11 @@ function handleFrame(frame) {
         break;
       }
       renderSystemNote(
-        chatErrorCopy(frame.message, frame.kind, { canResume, persisted: !!frame.persisted }),
+        chatErrorCopy(frame.message, frame.kind, {
+          canResume,
+          persisted: !!frame.persisted,
+          retryAfterSeconds: frame.retry_after_seconds,
+        }),
         chatErrorTone(frame.message, frame.kind),
         canResume ? { action: { label: "Continue", onClick: () => submitUserMessage("continue") } } : undefined,
       );
@@ -9176,8 +9198,9 @@ function _toolCallId(frame) {
   // frame.id is NOT usable — the server's frame envelope overwrites it
   // with "chat_id:seq", which differs between the call and result frames,
   // so pairing on it left every tool block stuck on "running…" forever.
-  // Fall back to id (pre-envelope runners) then tool name.
-  return frame.tool_use_id || frame.id || frame.tool;
+  // Fall back to id (pre-envelope runners). Never `frame.tool`: that is the
+  // tool NAME, shared by every call to the same tool.
+  return frame.tool_use_id || frame.id;
 }
 
 // ---------- Tool labels -----------------------------------------------------
@@ -9237,6 +9260,10 @@ const _TOOL_LABELS = {
   // tool_call/tool_result pair, already AG-UI-mapped) — this label is
   // the whole of the "agent badge" for this MVP.
   delegate_to_agent: "Delegating to another agent",
+  wallet_discover: "Search paid services (x402 catalog)",
+  wallet_paid_fetch: "Buy with company wallet",
+  paid_fetch: "Buy with company wallet",
+  wallet_status: "Check my spending budget",
 };
 
 const _BASH_COMMAND_LABELS = [
@@ -10247,10 +10274,9 @@ function renderToolCallEnd(frame) {
   // → JSON code block. Full payload is always reachable via the
   // "Show full result" toggle even if the preview is truncated.
   //
-  // `wrap.dataset.tool` (not `frame.tool`, which for a tool_result frame is
-  // often the CALL ID, not the name — see the tool_result case's own
-  // comment) is the reliable tool name: `_buildToolCard` stamped it at
-  // tool_call time. Facts-graph evidence (graph_claims only — search/
+  // `wrap.dataset.tool` is the tool name: `_buildToolCard` stamped it at
+  // tool_call time (a stored pre-#3040 result frame may carry the call id in
+  // `frame.tool`, so the card's stamp stays the source here). Facts-graph evidence (graph_claims only — search/
   // neighbors carry no document identifiers) is recorded here too, once per
   // result, for the end-of-turn scope-line footer (see
   // _recordFactClaimsEvidence / finalizeAssistantMessage).
@@ -12247,6 +12273,26 @@ if (typeof ResizeObserver === "function") {
   if (_composerForm) new ResizeObserver(_syncComposerHeightVar).observe(_composerForm);
 }
 
+const _THREAD_TOP_ROW_SELECTOR =
+  ".cloud-chat-main > .cloud-chat-subject, .cloud-chat-main > .cloud-chat-artifacts, .cloud-chat-main > .cloud-chat-artifact-questions";
+
+function _syncThreadTopHeightVar() {
+  const shell = document.querySelector(".cloud-chat-shell");
+  if (!shell) return;
+  let total = 0;
+  document.querySelectorAll(_THREAD_TOP_ROW_SELECTOR).forEach((row) => {
+    if (!row.hidden) total += Math.ceil(row.offsetHeight);
+  });
+  const next = `${total}px`;
+  if (shell.style.getPropertyValue("--chat-thread-top-h") === next) return;
+  shell.style.setProperty("--chat-thread-top-h", next);
+}
+
+if (typeof ResizeObserver === "function") {
+  const _threadTopObserver = new ResizeObserver(_syncThreadTopHeightVar);
+  document.querySelectorAll(_THREAD_TOP_ROW_SELECTOR).forEach((row) => _threadTopObserver.observe(row));
+}
+
 // #new-chat is the sidebar's +New chat button (topnav) OR the rail's
 // "New chat" nav item, which is an <a href="/chat">. On /chat we start a
 // fresh conversation IN PLACE, so preventDefault() stops the anchor from
@@ -14076,9 +14122,14 @@ if (_recoveredDraftAttachments.length) {
 
         if (res.ok) {
           const data = await res.json();
+          const tableRequested = !!(dataRegisterCb && dataRegisterCb.checked);
           closeOverlay(DATA_OVERLAY);
           resetDataDialog();
-          showToast(data.hint || "File uploaded to your workspace.", "ok", { durationMs: 5000 });
+          if (tableRequested && !data.table_name) {
+            showToast(data.hint || "File uploaded, but it could not be registered as a table.", "warn", { durationMs: 9000 });
+          } else {
+            showToast(data.hint || "File uploaded to your workspace.", "ok", { durationMs: 5000 });
+          }
           // Same sentence the composer chip shows: on an engine-backed instance
           // a file over the per-turn ceiling cannot reach a conversation that is
           // already running. The green toast alone read as "delivered".
@@ -15528,7 +15579,7 @@ if (_recoveredDraftAttachments.length) {
     // on the answer that first made it), but its slides changed, so it is
     // shown again.
     const rewritten = deliverables.filter(
-      (f) => isDeck(f) && _knownOutputs.has(f.path) && savedAgain(_knownOutputs.get(f.path), f),
+      (f) => (isDeck(f) || isGalleryImage(f)) && _knownOutputs.has(f.path) && savedAgain(_knownOutputs.get(f.path), f),
     );
     _knownOutputs = knownFrom(files);
     _chatDecks = decksFrom(files);
@@ -15547,7 +15598,7 @@ if (_recoveredDraftAttachments.length) {
     renderFileChips(chatId, [...fresh, ...rewritten]);
     // A deck the turn just wrote is shown, not only mentioned — unless the
     // user closed the pane in this chat (the island ignores `auto` then).
-    const newestDeck = [...rewritten, ...fresh.filter(isDeck)].pop();
+    const newestDeck = [...rewritten.filter(isDeck), ...fresh.filter(isDeck)].pop();
     if (newestDeck) openDeckPreview(chatId, newestDeck, true);
   });
 
@@ -15625,6 +15676,185 @@ if (_recoveredDraftAttachments.length) {
     markPreviewingChip();
   });
 
+  const GALLERY_IMAGE_EXT = /\.(png|jpe?g|webp|gif)$/i;
+  const GALLERY_MAX_TILES = 12;
+  const GALLERY_MAX_LOADS = 4;
+
+  function isGalleryImage(f) {
+    return isDeliverable(f) && GALLERY_IMAGE_EXT.test(f.name || f.path || "");
+  }
+
+  function galleryThumbUrl(chatId, path) {
+    return (
+      "/api/chat/sessions/" + encodeURIComponent(chatId) +
+      "/files/thumb?path=" + encodeURIComponent(path)
+    );
+  }
+
+  function createLoadQueue(limit) {
+    let active = 0;
+    const waiting = [];
+    function pump() {
+      while (active < limit && waiting.length) {
+        active += 1;
+        const start = waiting.shift();
+        let released = false;
+        start(() => {
+          if (released) return;
+          released = true;
+          active -= 1;
+          pump();
+        });
+      }
+    }
+    return {
+      enqueue(start) {
+        waiting.push(start);
+        pump();
+      },
+    };
+  }
+
+  const _galleryQueue = createLoadQueue(GALLERY_MAX_LOADS);
+  const _galleryOverflow = new WeakMap();
+  const _galleryObserver =
+    typeof IntersectionObserver === "function"
+      ? new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            _galleryObserver.unobserve(entry.target);
+            if (entry.target._loadThumb) entry.target._loadThumb();
+          }
+        }, { rootMargin: "200px" })
+      : null;
+
+  function buildGalleryTile(chatId, f) {
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = "cloud-chat-gallery-tile is-loading";
+    tile.dataset.path = f.path;
+    tile.setAttribute("aria-label", f.name);
+
+    const img = document.createElement("img");
+    img.className = "cloud-chat-gallery-img";
+    img.decoding = "async";
+    img.alt = f.name;
+
+    const note = document.createElement("span");
+    note.className = "cloud-chat-gallery-note";
+
+    let state = "loading";
+
+    function setState(next, text) {
+      state = next;
+      tile.classList.remove("is-loading", "is-failed", "is-animated");
+      if (next !== "ok") tile.classList.add("is-" + next);
+      note.textContent = text || "";
+    }
+
+    function showFailure(status, detail) {
+      if (status === 415 && detail === "animated") setState("animated", "Animated \u2014 open");
+      else setState("failed", "Preview unavailable \u2014 retry");
+    }
+
+    function load() {
+      setState("loading", "");
+      _galleryQueue.enqueue((done) => {
+        if (!tile.isConnected) {
+          setState("failed", "Preview unavailable \u2014 retry");
+          done();
+          return;
+        }
+        fetch(galleryThumbUrl(chatId, f.path), { credentials: "same-origin" })
+          .then((r) => {
+            if (!r.ok) {
+              return r
+                .json()
+                .catch(() => ({}))
+                .then((b) => showFailure(r.status, b && b.detail));
+            }
+            return r.blob().then(
+              (blob) =>
+                new Promise((resolve) => {
+                  const url = URL.createObjectURL(blob);
+                  img.onload = () => {
+                    URL.revokeObjectURL(url);
+                    setState("ok", "");
+                    resolve();
+                  };
+                  img.onerror = () => {
+                    URL.revokeObjectURL(url);
+                    img.removeAttribute("src");
+                    showFailure(0);
+                    resolve();
+                  };
+                  img.src = url;
+                }),
+            );
+          })
+          .catch(() => showFailure(0))
+          .finally(done);
+      });
+    }
+
+    tile.addEventListener("click", () => {
+      if (state === "failed") load();
+      else if (state !== "loading") openPreview(chatId, f);
+    });
+
+    tile._loadThumb = load;
+    tile.appendChild(img);
+    tile.appendChild(note);
+    if (_galleryObserver) _galleryObserver.observe(tile);
+    else setTimeout(load, 0);
+    return tile;
+  }
+
+  function placeGalleryTile(gallery, tile) {
+    const more = gallery.querySelector(":scope > .cloud-chat-gallery-more");
+    if (more) gallery.insertBefore(tile, more);
+    else gallery.appendChild(tile);
+  }
+
+  function refreshGalleryMore(gallery, chatId) {
+    const existing = gallery.querySelector(":scope > .cloud-chat-gallery-more");
+    if (existing) existing.remove();
+    const rest = _galleryOverflow.get(gallery) || [];
+    if (!rest.length) return;
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "cloud-chat-gallery-more";
+    more.textContent = "+" + rest.length + " more";
+    more.addEventListener("click", () => {
+      const pending = _galleryOverflow.get(gallery) || [];
+      _galleryOverflow.set(gallery, []);
+      more.remove();
+      for (const f of pending) placeGalleryTile(gallery, buildGalleryTile(chatId, f));
+    });
+    gallery.appendChild(more);
+  }
+
+  function attachGallery(bubble, chipsRow, chatId, files) {
+    const images = files.filter(isGalleryImage);
+    if (!images.length) return;
+    let gallery = bubble.querySelector(":scope > .cloud-chat-gallery");
+    if (!gallery) {
+      gallery = document.createElement("div");
+      gallery.className = "cloud-chat-gallery";
+      bubble.insertBefore(gallery, chipsRow);
+      _galleryOverflow.set(gallery, []);
+    }
+    const overflow = _galleryOverflow.get(gallery);
+    for (const f of images) {
+      if (gallery.querySelector(`[data-path="${CSS.escape(f.path)}"]`)) continue;
+      if (overflow.some((o) => o.path === f.path)) continue;
+      const shown = gallery.querySelectorAll(":scope > .cloud-chat-gallery-tile").length;
+      if (shown < GALLERY_MAX_TILES && !overflow.length) placeGalleryTile(gallery, buildGalleryTile(chatId, f));
+      else overflow.push(f);
+    }
+    refreshGalleryMore(gallery, chatId);
+  }
+
   function attachFileChips(bubble, chatId, files) {
     if (!bubble || !files.length) return;
 
@@ -15643,6 +15873,7 @@ if (_recoveredDraftAttachments.length) {
       if (row.querySelector(`[data-path="${CSS.escape(f.path)}"]`)) continue;
       row.appendChild(buildFileChip(chatId, f));
     }
+    attachGallery(bubble, row, chatId, files);
     markPreviewingChip();
   }
 

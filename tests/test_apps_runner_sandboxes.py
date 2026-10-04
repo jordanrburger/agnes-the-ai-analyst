@@ -8,6 +8,7 @@ uses for `/apps/*` — so the real handler code runs against a fake daemon.
 """
 
 import base64
+import contextlib
 import io
 import json
 import tarfile
@@ -82,7 +83,13 @@ class FakeSandboxContainer:
             if err:
                 payload += _mux(2, err)
         writer.sendall(payload)
-        writer.close()
+        if getattr(self, "hold_attach_open", False):
+            # Docker's behaviour on a stopped container: replay, then keep the
+            # attach open. Keep the writer alive so the reader blocks after
+            # the frames, and close it only when the test is over.
+            self._held_writer = writer
+        else:
+            writer.close()
         fp = reader.makefile("rb")
         if getattr(self, "buffer_all_frames_before_handoff", False):
             # Simulate http.client's header-parse read-ahead: everything is
@@ -97,6 +104,9 @@ class FakeSandboxContainer:
             close=fp.close,
         )
         return sio
+
+    def reload(self):
+        self.reload_calls = getattr(self, "reload_calls", 0) + 1
 
     # --- files ---------------------------------------------------------
     def put_archive(self, path, data):
@@ -492,6 +502,131 @@ def test_stream_delivers_frames_already_buffered_by_the_header_parse(client):
     assert r.status_code == 200
     frames = [json.loads(line) for line in r.text.splitlines() if line.strip()]
     assert [base64.b64decode(f["data"]) for f in frames] == [b'{"type":"runner_ready"}\n', b"stderr-line\n"]
+
+
+@pytest.mark.timeout(20)
+def test_stream_ends_when_the_container_had_already_exited(client, monkeypatch):
+    """Docker keeps a ``stream=1`` attach open on a stopped container, so a
+    sandbox that died before the first attach used to hang the response (and
+    the gateway's ``wait()``) forever (#2916). The replayed output must still
+    arrive, and the stream must then end on its own."""
+    from services.apps_runner import sandbox_api
+
+    monkeypatch.setattr(sandbox_api, "_EXIT_POLL_SECONDS", 0.05)
+    monkeypatch.setattr(sandbox_api, "_EXIT_DRAIN_IDLE_SECONDS", 0.2)
+    c, fake, tmp = client
+    _up(c, tmp)
+    cont = fake.by_name[NAME]
+    cont.status = "exited"
+    cont.hold_attach_open = True
+    try:
+        r = c.get(
+            f"/sandboxes/{NAME}/stream",
+            headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+            params={"replay": "true"},
+        )
+    finally:
+        with contextlib.suppress(Exception):
+            cont._held_writer.close()
+    assert r.status_code == 200
+    frames = [json.loads(line) for line in r.text.splitlines() if line.strip()]
+    assert [base64.b64decode(f["data"]) for f in frames] == [b'{"type":"runner_ready"}\n', b"stderr-line\n"]
+
+
+@pytest.mark.timeout(20)
+def test_stream_waits_out_a_slow_replay_of_a_stopped_container(client, monkeypatch):
+    """The replay of a stopped container's logs can trickle in. The watcher
+    must close the attach only once the reader has been quiet for the idle
+    window, never between two frames that arrive closer together than that."""
+    import socket as socketlib
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    from services.apps_runner import sandbox_api
+
+    monkeypatch.setattr(sandbox_api, "_EXIT_POLL_SECONDS", 0.05)
+    monkeypatch.setattr(sandbox_api, "_EXIT_DRAIN_IDLE_SECONDS", 0.4)
+    c, fake, tmp = client
+    _up(c, tmp)
+    cont = fake.by_name[NAME]
+    cont.status = "exited"
+
+    writer, reader = socketlib.socketpair()
+    fp = reader.makefile("rb")
+    sio = fp.raw
+    sio._response = SimpleNamespace(raw=SimpleNamespace(_fp=SimpleNamespace(fp=fp)), close=fp.close)
+    cont.attach_socket = lambda params=None: sio
+
+    def _trickle():
+        for i in range(4):
+            time.sleep(0.2)  # shorter than the idle window
+            writer.sendall(_mux(1, f"line{i}\n".encode()))
+
+    t = threading.Thread(target=_trickle)
+    t.start()
+    try:
+        r = c.get(
+            f"/sandboxes/{NAME}/stream",
+            headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+            params={"replay": "true"},
+        )
+    finally:
+        t.join()
+        writer.close()
+    frames = [base64.b64decode(json.loads(line)["data"]) for line in r.text.splitlines() if line.strip()]
+    assert frames == [f"line{i}\n".encode() for i in range(4)]
+
+
+@pytest.mark.timeout(20)
+def test_stream_ends_when_the_container_exits_mid_stream(client, monkeypatch):
+    """The watcher runs for the life of the stream, so a container that dies
+    AFTER a successful attach (the check → attach race) ends it too."""
+    from services.apps_runner import sandbox_api
+
+    monkeypatch.setattr(sandbox_api, "_EXIT_POLL_SECONDS", 0.05)
+    monkeypatch.setattr(sandbox_api, "_EXIT_DRAIN_IDLE_SECONDS", 0.2)
+    c, fake, tmp = client
+    _up(c, tmp)
+    cont = fake.by_name[NAME]
+    cont.hold_attach_open = True
+
+    def _reload():
+        cont.reload_calls = getattr(cont, "reload_calls", 0) + 1
+        if cont.reload_calls >= 3:
+            cont.status = "exited"
+
+    cont.reload = _reload
+    try:
+        r = c.get(f"/sandboxes/{NAME}/stream", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"})
+    finally:
+        with contextlib.suppress(Exception):
+            cont._held_writer.close()
+    assert r.status_code == 200
+    assert cont.reload_calls >= 3
+
+
+@pytest.mark.timeout(20)
+def test_stream_of_a_running_container_is_not_cut_short(client, monkeypatch):
+    """A live container must keep its attach: the watcher only acts on a
+    stopped one (paused counts as live)."""
+    import threading
+
+    from services.apps_runner import sandbox_api
+
+    monkeypatch.setattr(sandbox_api, "_EXIT_POLL_SECONDS", 0.05)
+    monkeypatch.setattr(sandbox_api, "_EXIT_DRAIN_IDLE_SECONDS", 0.05)
+    c, fake, tmp = client
+    _up(c, tmp)
+    cont = fake.by_name[NAME]
+    cont.status = "paused"
+    cont.hold_attach_open = True
+    # End the (otherwise endless) stream ourselves after the watcher has had
+    # many chances to wrongly fire.
+    threading.Timer(0.6, lambda: cont._held_writer.close()).start()
+    r = c.get(f"/sandboxes/{NAME}/stream", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"})
+    assert r.status_code == 200
+    assert cont.reload_calls >= 3  # the watcher kept polling and never fired
 
 
 def test_stream_absent_container_is_404(client):

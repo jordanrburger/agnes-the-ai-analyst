@@ -24,7 +24,13 @@ import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 
-from app.auth.access import can_access, can_access_session, is_user_admin, require_resource_access
+from app.auth.access import (
+    can_access,
+    can_access_session,
+    is_user_admin,
+    require_collection_access,
+    require_resource_access,
+)
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.library_model import LIBRARY_DISPATCH, library_file_href
@@ -459,12 +465,12 @@ async def knowledge_search(
 async def download_knowledge_artifact(
     corpus_id: str,
     request: Request,
-    user=Depends(require_resource_access(ResourceType.COLLECTION, "{corpus_id}")),
+    user=Depends(require_collection_access("{corpus_id}")),
 ):
     """Stream a per-collection knowledge.duckdb artifact (K3, #798).
 
     Consumed by ``agnes pull``; the PAT is the only credential. RBAC =
-    collection grants via ``require_resource_access``. ETag mirrors
+    collection grants or ownership via ``require_collection_access``. ETag mirrors
     ``/api/data/{table_id}/download``.
     """
     from src.knowledge_packaging import artifacts_dir

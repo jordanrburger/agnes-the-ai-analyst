@@ -35,15 +35,18 @@ from pathlib import Path
 from typing import Any, Final
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
 from starlette.routing import compile_path
 
-from app.auth.access import require_admin
+from app.api.ui_previews import preview_enabled
+from app.auth.access import require_admin, wallet_page_visible
 from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_instance_brand,
+    get_instance_brand_short,
     get_instance_name,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
@@ -78,12 +81,17 @@ SPA_PUBLIC_BASE: Final = "/static/spa/"
 # needs no restart either.
 DEV_SERVER_ENV: Final = "AGNES_SPA_DEV_SERVER"
 
+
 # name in spa-routes.json -> feature gate; a gated-off route redirects to "/"
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": _issue_reporting_available,
     "store_moderation": get_store_moderation_enabled,
+    "artifacts_list_preview": lambda: preview_enabled("artifacts-list"),
+}
+ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
+    "wallet": wallet_page_visible,
 }
 CHROMES: Final = frozenset({"admin", "app"})
 
@@ -111,6 +119,7 @@ class SpaRoute:
     title: str = ""
     chrome: str = "admin"
     guard: str | None = None
+    access: str | None = None
     admin: bool = True
     stylesheets: tuple[str, ...] = ()
     entity: str | None = None
@@ -126,6 +135,7 @@ _ROUTE_KEYS: Final = frozenset(
         "title",
         "chrome",
         "guard",
+        "access",
         "admin",
         "stylesheets",
         "entity",
@@ -147,35 +157,41 @@ class EntityLookup:
     must answer the same 404 the Jinja twin gives, not a 200 shell that renders
     an error client-side."""
 
-    exists: Callable[[str], bool]
+    exists: Callable[[str, dict[str, Any]], bool]
     not_found: str
 
 
-def _data_package_exists(package_id: str) -> bool:
+def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_packages_repo
 
     return data_packages_repo().get(package_id) is not None  # mirror the Jinja handler's lookup
 
 
-def _mcp_tool_exists(tool_id: str) -> bool:
+def _mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
+    from app.api.mcp_passthrough import source_detail_payload
+
+    return source_detail_payload(source_id, user) is not None
+
+
+def _mcp_tool_exists(tool_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import tool_registry_repo
 
     return tool_registry_repo().get(tool_id) is not None
 
 
-def _table_exists(table_id: str) -> bool:
+def _table_exists(table_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import table_registry_repo
 
     return table_registry_repo().get(table_id) is not None
 
 
-def _data_package_slug_exists(slug: str) -> bool:
+def _data_package_slug_exists(slug: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_packages_repo
 
     return data_packages_repo().get_by_slug(slug) is not None
 
 
-def _store_submission_exists(submission_id: str) -> bool:
+def _store_submission_exists(submission_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import store_submissions_repo
 
     return store_submissions_repo().get(submission_id) is not None
@@ -184,6 +200,7 @@ def _store_submission_exists(submission_id: str) -> bool:
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
+    "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
     "mcp_tool": EntityLookup(exists=_mcp_tool_exists, not_found="mcp_tool_not_found"),
     "table": EntityLookup(exists=_table_exists, not_found="table_not_found"),
     "data_package_by_slug": EntityLookup(exists=_data_package_slug_exists, not_found="data_package_not_found"),
@@ -233,6 +250,9 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
         guard = raw.get("guard")
         if guard is not None and type(guard) is not str:
             raise ValueError(f"spa-routes.json: {where}: guard must be str or null")
+        access = raw.get("access")
+        if access is not None and type(access) is not str:
+            raise ValueError(f"spa-routes.json: {where}: access must be str or null")
         entity = raw.get("entity")
         if entity is not None and type(entity) is not str:
             raise ValueError(f"spa-routes.json: {where}: entity must be str or null")
@@ -248,6 +268,7 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             title=_typed(raw, "title", str, "", where),
             chrome=_typed(raw, "chrome", str, "admin", where),
             guard=guard,
+            access=access,
             admin=_typed(raw, "admin", bool, True, where),
             stylesheets=tuple(stylesheets),
             entity=entity,
@@ -261,6 +282,8 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             raise ValueError(f"spa-routes.json: unknown chrome {route.chrome!r} for {route.path}")
         if route.guard is not None and route.guard not in GUARDS:
             raise ValueError(f"spa-routes.json: unknown guard {route.guard!r} for {route.path}")
+        if route.access is not None and route.access not in ACCESS:
+            raise ValueError(f"spa-routes.json: unknown access {route.access!r} for {route.path}")
         params = _PARAM_RE.findall(route.path)
         if len(params) > 1:
             raise ValueError(
@@ -550,7 +573,11 @@ def build_bootstrap(
             "can_chat": can_chat,
         },
         "csrf_token": csrf_token,
-        "instance": {"name": get_instance_name(), "brand": get_instance_brand()},
+        "instance": {
+            "name": get_instance_name(),
+            "brand": get_instance_brand(),
+            "brand_short": get_instance_brand_short(),
+        },
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in routes],
     }
@@ -626,13 +653,15 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
     async def handler(request: Request, user: dict = Depends(dependency)) -> Response:
         if route.guard and not GUARDS[route.guard]():
             return RedirectResponse("/", status_code=302)
+        if route.access and not await run_in_threadpool(ACCESS[route.access], user):
+            raise HTTPException(status_code=403, detail="Access denied")
         if param is not None:
             # Looked up live, not captured at build time: a test monkeypatches
             # ENTITIES after the router is already built, and a real entity's
             # existence can only be answered per-request anyway.
             value = request.path_params[param]
             lookup = ENTITIES[route.entity]
-            if not lookup.exists(value):
+            if not lookup.exists(value, user):
                 raise HTTPException(status_code=404, detail=lookup.not_found)
         return render_shell(request, user, route, routes)
 

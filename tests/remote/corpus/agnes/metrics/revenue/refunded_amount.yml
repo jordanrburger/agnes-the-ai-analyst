@@ -1,0 +1,30 @@
+name: refunded_amount
+display_name: Refunded Amount
+category: revenue
+type: sum
+unit: EUR
+grain: total
+table: payments
+expression: "SUM(amount)"
+time_column: completed_at
+description: "Money returned to customers: the sum of payments in status refunded."
+dimensions:
+  - method
+filters:
+  - "status = 'refunded'"
+synonyms:
+  - refunds
+  - money_back
+notes:
+  - "Every returned order has exactly one refunded payment."
+sql: |
+  SELECT ROUND(SUM(amount), 2) AS refunded_amount
+  FROM payments
+  WHERE status = 'refunded'
+sql_by_method: |
+  SELECT method,
+         ROUND(SUM(amount), 2) AS refunded_amount
+  FROM payments
+  WHERE status = 'refunded'
+  GROUP BY 1
+  ORDER BY 2 DESC

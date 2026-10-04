@@ -600,6 +600,10 @@ def writer_can_access_item(
         return item_id in (base | _owned_collection_ids(writer_user_id))
     if item_type == "connection":
         from app.api.mcp_passthrough import _visible_passthrough_tools
+        from src.wallet.access_classify import is_purchased_source
+
+        if is_purchased_source(item_id):
+            return _writer_can_use_purchased(writer_user_id, item_id)
 
         granted_source_ids = {t["source_id"] for t in _visible_passthrough_tools(writer_user_id)}
         return item_id in granted_source_ids
@@ -674,18 +678,45 @@ def first_inaccessible_data_item(
     """The first ``(item_type, item_id)`` pair in ``items`` that the write-
     gate refuses, or ``None`` when every one passes.
 
-    An admin writer short-circuits to ``None`` unconditionally — the
-    "admin-granted = unconditioned" half of D-C2 is exactly this: admins
-    skip the check, never merely widen it. Every non-``DATA_AUTHORITY_
-    ITEM_TYPES`` pair is untouched regardless of writer.
+    Every non-``DATA_AUTHORITY_ITEM_TYPES`` pair is untouched regardless of
+    writer.
     """
     from app.auth.access import is_user_admin
 
-    if is_user_admin(writer_user_id, conn):
-        return None
+    items = list(items)
+    is_admin = is_user_admin(writer_user_id, conn)
+    purchased: frozenset[str] = frozenset()
+    if any(item_type == "connection" for item_type, _ in items):
+        from src.wallet.access_classify import purchased_source_ids
+
+        purchased = purchased_source_ids()
     for item_type, item_id in items:
         if item_type not in DATA_AUTHORITY_ITEM_TYPES:
+            continue
+        if item_type == "connection" and item_id in purchased:
+            if not _writer_can_use_purchased(writer_user_id, item_id):
+                return (item_type, item_id)
+            continue
+        if is_admin:
             continue
         if not writer_can_access_item(writer_user_id, item_type, item_id, conn):
             return (item_type, item_id)
     return None
+
+
+def _writer_can_use_purchased(writer_user_id: str, source_id: str) -> bool:
+    from app.api.mcp_policy import CallerAuthority
+    from app.api.wallet_caller import WalletCaller
+    from src.wallet.access_policy import usable_accesses
+
+    caller = WalletCaller(
+        user_id=writer_user_id,
+        agent_id=None,
+        funding_user_id=writer_user_id,
+        human=True,
+        session_id=None,
+        turn_id=None,
+        credential_kind="person_session",
+        authority=CallerAuthority(user_id=writer_user_id),
+    )
+    return any(access["mcp_source_id"] == source_id for access in usable_accesses(caller))

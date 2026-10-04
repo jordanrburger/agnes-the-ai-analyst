@@ -1031,6 +1031,28 @@ def test_workspace_archive_is_byte_stable_across_a_second_boundary(seeded_app, k
     assert first[4:8] == b"\x00\x00\x00\x00"
 
 
+def test_the_workspace_archive_never_walks_the_uploads_directory(seeded_app, kai_env, monkeypatch, tmp_path):
+    import shutil
+    import tarfile
+
+    from app.api import kai as kai_module
+
+    template = tmp_path / "template"
+    shutil.copytree(kai_module._workspace_source()[0], template)
+    objects = template / "uploads" / ".objects" / ("cup_" + "f" * 16)
+    objects.mkdir(parents=True)
+    (objects / "secret.csv").write_bytes(b"s\n1\n")
+    (template / "uploads" / "other-chat.csv").write_bytes(b"o\n1\n")
+    monkeypatch.setattr(kai_module, "_workspace_source", lambda: (template, False))
+
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+    assert resp.status_code == 200, resp.text
+    with tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        names = tar.getnames()
+    assert not [n for n in names if n.startswith("uploads/")], names
+
+
 def _mint_agent_session(seeded_app, agent_kwargs, memories=()):
     """An engine credential for a session BOUND to an agent — the shape
     `ChatManager.create_session(agent_id=...)` produces on an engine instance
@@ -1381,14 +1403,14 @@ def _uploads_visible_everywhere(monkeypatch):
     from app.chat import sandbox_uploads
     from app.chat.workdir import user_uploads_dir
 
-    def _everything(user_email: str, chat_id: str) -> frozenset[str]:
+    def _everything(user_email: str, chat_id: str) -> dict:
         uploads = user_uploads_dir(user_email)
         try:
-            return frozenset(p.name for p in uploads.iterdir() if p.is_file())
+            return {p.name: p for p in uploads.iterdir() if p.is_file()}
         except OSError:
-            return frozenset()
+            return {}
 
-    monkeypatch.setattr(sandbox_uploads, "visible_upload_names", _everything)
+    monkeypatch.setattr(sandbox_uploads, "visible_upload_paths", _everything)
 
 
 def _write_upload(seeded_app, name: str, payload: bytes) -> Path:
@@ -2585,51 +2607,36 @@ def test_workspace_omits_python_bytecode_artifacts(seeded_app, kai_env):
         stray.unlink(missing_ok=True)
 
 
-def test_otlp_ticket_is_issued_exactly_when_the_instance_exports_otlp(seeded_app, kai_env, monkeypatch):
-    """The ``otlp`` ticket exists for one route — ``/api/broker/otlp/v1/{signal}``,
-    which forwards to the collector the instance's own export points at. No
-    configured export, no ticket: an ``otlp`` scope the relay would arm
-    against a route answering 503 is worse than the key being absent (the
-    engine treats every non-``llm`` key as optional)."""
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
-    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
-    payload = seeded_app["client"].post("/api/kai/tickets", headers={"Authorization": f"Bearer {credential}"}).json()
-    assert "otlp" not in payload
+_NO_COLLECTOR_ENDPOINTS = {"unset": "", "unreadable": None, "refused": "http://collector.example"}
 
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://collector.example/base")
-    payload = seeded_app["client"].post("/api/kai/tickets", headers={"Authorization": f"Bearer {credential}"}).json()
-    assert isinstance(payload.get("otlp"), str) and payload["otlp"]
-    # The minted ticket authenticates the otlp broker route and nothing else.
+
+@pytest.mark.parametrize("endpoint", list(_NO_COLLECTOR_ENDPOINTS.values()), ids=list(_NO_COLLECTOR_ENDPOINTS))
+def test_otlp_ticket_is_issued_without_a_collector(seeded_app, kai_env, monkeypatch, endpoint):
+    from src.observability import otel
     from src.repositories import ticket_repo
 
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: endpoint)
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    payload = seeded_app["client"].post("/api/kai/tickets", headers={"Authorization": f"Bearer {credential}"}).json()
+    assert isinstance(payload.get("otlp"), str) and payload["otlp"]
     row = ticket_repo().resolve(payload["otlp"])
     assert row is not None and row["scope"] == "kai_otlp"
 
 
 def test_otlp_ticket_is_issued_for_the_instance_collector(seeded_app, kai_env, monkeypatch):
-    """``observability.otlp.endpoint`` mints the ticket with no ``OTEL_*``
-    variable set — the path the environment fallback is being retired for."""
     from src.observability import otel
 
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
     monkeypatch.setattr(otel, "_config_endpoint", lambda: "https://collector.example/base")
     credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
     payload = seeded_app["client"].post("/api/kai/tickets", headers={"Authorization": f"Bearer {credential}"}).json()
     assert isinstance(payload.get("otlp"), str) and payload["otlp"]
 
 
-def test_otlp_ticket_follows_the_broker_route_not_the_process_exporter(seeded_app, kai_env, monkeypatch):
-    """A per-signal ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`` alone runs the app's
-    own exporter, but the broker route needs the BASE endpoint to append
-    ``/v1/<signal>`` to — so it must not mint a ticket for a route that would
-    answer 503 on every batch (RBAC review finding on the route's PR)."""
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "https://collector.example/v1/traces")
+def test_the_otlp_ticket_is_part_of_every_ticket_set(seeded_app, kai_env, monkeypatch):
+    monkeypatch.delenv("KAI_BROKER_MCP_ENABLED", raising=False)
     credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
     payload = seeded_app["client"].post("/api/kai/tickets", headers={"Authorization": f"Bearer {credential}"}).json()
-    assert "otlp" not in payload
+    assert set(payload) == {"llm", "otlp"}
 
 
 def test_workspace_prompt_is_rendered_without_the_cli(seeded_app, kai_env, monkeypatch):

@@ -715,7 +715,8 @@ def otlp_status(
         return
     typer.echo(
         f"source={data.get('source')} endpoint_host={data.get('endpoint_host')} "
-        f"endpoint_refused={data.get('endpoint_refused')} headers_set={data.get('headers_set')} "
+        f"endpoint_refused={data.get('endpoint_refused')} endpoint_pinned={data.get('endpoint_pinned')} "
+        f"headers_set={data.get('headers_set')} "
         f"headers_valid={data.get('headers_valid')}"
     )
     ce = data.get("content_export") or {}
