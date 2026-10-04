@@ -1232,3 +1232,22 @@ def test_a_legacy_rich_verdict_wording_is_still_a_grounded_target():
     legacy_unverified = f"{BLOCK_LEAD} — unverified: its text occurs in version 3 of the artifact shr_1.\n\nq"
     assert grounded_target_of(legacy) == ("shr_1", 3)
     assert grounded_target_of(legacy_unverified) is None
+
+
+def test_prior_reads_sharing_a_timestamp_keep_transcript_order():
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from app.chat.message_parts import artifact_read_uses_at_or_before
+
+    t0 = datetime(2026, 1, 1)
+
+    def read(version):
+        return [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": version}, _read_result())]
+
+    rows = [
+        SimpleNamespace(id="3", role="user", parts=None, created_at=t0),
+        SimpleNamespace(id="1", role="assistant", parts=read(1), created_at=t0),
+        SimpleNamespace(id="2", role="assistant", parts=read(2), created_at=t0),
+    ]
+    assert [u.version for u in artifact_read_uses_at_or_before("3", rows)] == [1, 2]

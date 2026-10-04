@@ -267,7 +267,10 @@ def artifact_read_uses_at_or_before(cursor_id: str, recent_messages: list[Any]) 
 
     return [
         use
-        for m in reversed(_at_or_before(cursor_id, recent_messages))
+        for m in sorted(
+            _at_or_before(cursor_id, recent_messages),
+            key=lambda m: (m.created_at, m.id),
+        )
         if getattr(m, "role", None) == "assistant"
         for use in read_uses(artifact_uses(getattr(m, "parts", None)))
     ]
