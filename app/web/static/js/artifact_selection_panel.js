@@ -257,15 +257,12 @@
     return { label: "Selected", text: excerpt(sel.exact), full: sel.exact || "" };
   }
 
-  /* Whether the reader is acting right now — the click or drag that made
-     the frame post. `navigator.userActivation` where the browser has it;
-     without it nothing can be known and the first staging is allowed. */
   function readerActing() {
     var nav = typeof navigator !== "undefined" ? navigator : null;
     if (nav && nav.userActivation && typeof nav.userActivation.isActive === "boolean") {
       return nav.userActivation.isActive;
     }
-    return true;
+    return false;
   }
 
   /* What the `user_msg` frame carries as `selection`. */
@@ -300,8 +297,7 @@
     function acting() {
       if (!probe) return readerActing();
       var state = probe();
-      if (state === true || state === false) return state;
-      return true;
+      return state === true;
     }
     function rememberCapture(id) {
       var t = now();
@@ -340,10 +336,6 @@
       accept: function (data) {
         if (!data || typeof data !== "object") return null;
         if (data.type === "ask-capture-start") {
-          /* The gesture check for a pick/region happens HERE, at gesture
-             time; the capture's result may arrive later. Only a mode that
-             captures, only while the reader is acting, and never over a
-             staged chip. */
           if ((mode !== "pick" && mode !== "region") || typeof data.id !== "string" || !data.id || data.id.length > 64) return null;
           if (staged || !acting()) return null;
           rememberCapture(data.id);

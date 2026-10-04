@@ -47,7 +47,19 @@ def test_the_narrow_rail_makes_the_body_the_flex_column_so_the_composer_stays_in
 
 
 def test_the_narrow_rail_pins_a_live_thread_shell_to_the_container_height():
-    rule = _rule('html[data-ui-layout="rail"] body.chat-page-body .cloud-chat-shell.has-thread {')
+    rule = _rule('html[data-ui-layout="rail"] body.chat-page-body .cloud-chat-shell.has-thread:not(.has-preview-pane) {')
     assert "height: 100%" in rule
     assert "min-height: 0" in rule
     assert "grid-template-rows: minmax(0, 1fr)" in rule
+
+
+def test_the_narrow_live_thread_rule_leaves_the_preview_pane_two_row_layout_alone():
+    assert 'body.chat-page-body .cloud-chat-shell.has-thread {' not in CSS
+    preview = _rule('html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane {\n    grid-template-columns: minmax(0, 1fr);')
+    assert "grid-template-rows: minmax(0, 1fr) 45dvh" in preview
+
+
+def test_the_legacy_companion_row_is_measured_with_the_subject_rows():
+    html = Path("app/web/templates/chat.html").read_text(encoding="utf-8")
+    assert re.search(r'<p id="chat-legacy-companion" class="cloud-chat-subject"', html)
+    assert ".cloud-chat-main > .cloud-chat-subject" in JS[JS.index("_THREAD_TOP_ROW_SELECTOR ="):][:200]

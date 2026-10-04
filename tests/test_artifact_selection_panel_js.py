@@ -84,11 +84,6 @@ console.log(JSON.stringify(r));
 
 
 def test_a_frame_message_stages_only_while_the_reader_is_acting():
-    """Consent: a frame message stages — and REPLACES a staged chip — only
-    during a user gesture (`navigator.userActivation.isActive`); author code
-    firing messages on its own cannot swap what the reader is about to send.
-    Without the API the fallback is stricter: a staged chip is never
-    replaced until the reader removes it."""
     out = _node(
         r"""
 const r = {};
@@ -110,10 +105,9 @@ navigator.userActivation.isActive = true;
 /* No API at all: first staging allowed, replacement refused until cleared. */
 Object.defineProperty(globalThis, 'navigator', { value: undefined, configurable: true, writable: true });
 panel.clear();
-r.noApiFirst = !!panel.accept(pick());
-r.noApiReplace = panel.accept(pickKeep({ text: 'swap' }));
-panel.clear();
-r.noApiAfterClear = panel.accept(pick({ text: 'swap' })).text;
+panel.setMode('text');
+r.noApiFirst = panel.accept({ type: 'ask-select', exact: 'x' });
+r.noApiProbeUnknown = (() => { const p2 = P.create({ mode: 'text', readerActing: () => null }); return p2.accept({ type: 'ask-select', exact: 'x' }); })();
 console.log(JSON.stringify(r));
 """
     )
@@ -121,7 +115,7 @@ console.log(JSON.stringify(r));
     assert out["idleReplace"] is None and out["stillStaged"] == "Revenue ($k): DE = 210"
     assert out["activeReplace"] is None
     assert out["afterGesture"] is True
-    assert out["noApiFirst"] is True and out["noApiReplace"] is None and out["noApiAfterClear"] == "swap"
+    assert out["noApiFirst"] is None and out["noApiProbeUnknown"] is None
 
 
 def test_a_pick_or_region_is_accepted_only_with_a_capture_the_reader_started():
