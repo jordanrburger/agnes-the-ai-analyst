@@ -1357,16 +1357,16 @@ class KaiEngineHandle:
                     ", ".join(e.name for e in unreported),
                 )
                 remaining = sandbox_uploads.turn_upload_budget(text) - sum(e.size for e in ship)
-                sidecars = sandbox_uploads.text_sidecars(unreported, remaining)
-                covered = {s.source.name for s in sidecars}
-                undelivered = [e.name for e in unreported if e.name not in covered]
+                plan = sandbox_uploads.text_sidecars(unreported, remaining)
                 notes = []
-                if sidecars:
-                    parts.extend(sandbox_uploads.sidecar_part(s) for s in sidecars)
-                    notes.append(sandbox_uploads.sidecar_note(sidecars))
-                if undelivered:
-                    notes.append(sandbox_uploads.undeliverable_note(undelivered))
-                text = "\n\n".join([text, *notes])
+                if plan.sidecars:
+                    parts.extend(sandbox_uploads.sidecar_part(s) for s in plan.sidecars)
+                    notes.append(sandbox_uploads.sidecar_note(plan.sidecars))
+                if plan.failed:
+                    notes.append(sandbox_uploads.undeliverable_note([e.name for e in plan.failed]))
+                if notes:
+                    text = "\n\n".join([text, *notes])
+                unreported = [*(s.source for s in plan.sidecars), *plan.failed]
         return parts, text, ship, unreported
 
     async def _run_turn(self, text: str) -> None:

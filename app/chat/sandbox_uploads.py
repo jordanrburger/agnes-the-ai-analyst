@@ -60,6 +60,10 @@ import base64
 import json
 import logging
 import re
+import threading
+from collections import OrderedDict
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeout
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -485,6 +489,20 @@ _MIN_SIDECAR_BYTES = 1024
 
 EXTRACTION_TIMEOUT_S = 120
 
+_NOTE_ALLOWANCE_BYTES = 16 * 1024
+
+_MAX_SIDECARS_PER_TURN = 8
+
+_MAX_NAMES_IN_NOTE = 5
+
+_EXTRACTION_WORKERS = 2
+
+_FINISHED_EXTRACTIONS_KEPT = 8
+
+_extraction_pool = ThreadPoolExecutor(max_workers=_EXTRACTION_WORKERS, thread_name_prefix="sidecar-extract")
+_extractions: OrderedDict[tuple[str, int, int], Future] = OrderedDict()
+_extractions_lock = threading.Lock()
+
 
 @dataclass(frozen=True)
 class TextSidecar:
@@ -492,6 +510,13 @@ class TextSidecar:
     name: str
     text: str
     truncated: bool
+
+
+@dataclass(frozen=True)
+class SidecarPlan:
+    sidecars: list[TextSidecar]
+    deferred: list[UploadEntry]
+    failed: list[UploadEntry]
 
 
 def has_text_sidecar_extension(filename: str) -> bool:
@@ -502,17 +527,32 @@ def sidecar_name(entry: UploadEntry) -> str:
     return f"{entry.name}.txt"
 
 
-def _document_text(path: Path) -> str:
-    from concurrent.futures import ThreadPoolExecutor
-    from concurrent.futures import TimeoutError as ExtractionTimeout
-
+def _extraction_future(path: Path) -> Future:
     from src.ingest.text_extract import extract_text
 
-    executor = ThreadPoolExecutor(max_workers=1)
-    future = executor.submit(extract_text, str(path))
+    try:
+        stat = path.stat()
+        key = (str(path), stat.st_size, stat.st_mtime_ns)
+    except OSError:
+        key = (str(path), 0, 0)
+    with _extractions_lock:
+        future = _extractions.get(key)
+        if future is None:
+            future = _extraction_pool.submit(extract_text, str(path))
+            _extractions[key] = future
+            while len(_extractions) > _FINISHED_EXTRACTIONS_KEPT:
+                oldest = next(iter(_extractions))
+                if not _extractions[oldest].done():
+                    break
+                del _extractions[oldest]
+        return future
+
+
+def _document_text(path: Path) -> str:
+    future = _extraction_future(path)
     try:
         return future.result(timeout=EXTRACTION_TIMEOUT_S).full_text.strip()
-    except ExtractionTimeout:
+    except FuturesTimeout:
         logger.warning(
             "sandbox_uploads: text extraction of %s exceeded %ss; delivering none", path.name, EXTRACTION_TIMEOUT_S
         )
@@ -520,22 +560,28 @@ def _document_text(path: Path) -> str:
     except Exception:
         logger.info("sandbox_uploads: no text could be extracted from %s", path.name, exc_info=True)
         return ""
-    finally:
-        executor.shutdown(wait=False)
 
 
-def text_sidecars(too_big: list[UploadEntry], budget_bytes: int) -> list[TextSidecar]:
+def text_sidecars(too_big: list[UploadEntry], budget_bytes: int) -> SidecarPlan:
     sidecars: list[TextSidecar] = []
-    remaining = budget_bytes
+    deferred: list[UploadEntry] = []
+    failed: list[UploadEntry] = []
+    remaining = budget_bytes - _NOTE_ALLOWANCE_BYTES
+    channel_has_room = MAX_TURN_UPLOAD_BYTES - _NOTE_ALLOWANCE_BYTES >= _MIN_SIDECAR_BYTES
     for entry in too_big:
-        if remaining < _MIN_SIDECAR_BYTES:
-            break
-        if not has_text_sidecar_extension(entry.name):
+        if (
+            not channel_has_room
+            or not has_text_sidecar_extension(entry.name)
+            or (entry.path.parent / sidecar_name(entry)).exists()
+        ):
+            failed.append(entry)
             continue
-        if (entry.path.parent / sidecar_name(entry)).exists():
+        if remaining < _MIN_SIDECAR_BYTES or len(sidecars) >= _MAX_SIDECARS_PER_TURN:
+            deferred.append(entry)
             continue
         text = _document_text(entry.path)
         if not text:
+            failed.append(entry)
             continue
         encoded = text.encode("utf-8")
         truncated = len(encoded) > remaining
@@ -543,7 +589,7 @@ def text_sidecars(too_big: list[UploadEntry], budget_bytes: int) -> list[TextSid
             text = encoded[:remaining].decode("utf-8", "ignore")
         sidecars.append(TextSidecar(source=entry, name=sidecar_name(entry), text=text, truncated=truncated))
         remaining -= len(text.encode("utf-8"))
-    return sidecars
+    return SidecarPlan(sidecars=sidecars, deferred=deferred, failed=failed)
 
 
 def sidecar_part(sidecar: TextSidecar) -> dict[str, str]:
@@ -573,7 +619,10 @@ def undeliverable_note(names: list[str]) -> str:
     own attachments when it says so. Told plainly, it can say what actually
     happened and what the user can do about it.
     """
-    listed = ", ".join(names)
+    shown = names[:_MAX_NAMES_IN_NOTE]
+    listed = ", ".join(shown)
+    if len(names) > len(shown):
+        listed += f" and {len(names) - len(shown)} more"
     return (
         f"[Agnes: {listed} could not be delivered to this session's sandbox — "
         "too large to send mid-conversation. Do not claim to have read it. "

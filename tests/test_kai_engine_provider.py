@@ -4193,6 +4193,40 @@ def test_wallet_purchase_runs_on_the_mandate_without_a_card(approvals):
     asyncio.run(_run())
 
 
+def test_a_document_that_found_no_room_is_retried_on_a_later_shorter_turn(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "EBITDA margin 31%")
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]} for _ in range(2)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (1024 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "q" * 1_000_000})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "short question"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        first = engine.chat_requests[0]["body"]
+        assert _file_parts(first) == []
+        assert "Do not claim to have read it" not in _text_part(first)
+        (part,) = _file_parts(engine.chat_requests[1]["body"])
+        assert part["filename"] == "cim.pdf.txt"
+
+    asyncio.run(_run())
+
+
 def test_a_document_whose_text_cannot_be_read_is_still_reported_undeliverable(tmp_path, monkeypatch):
     from app.chat import sandbox_uploads
 

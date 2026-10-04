@@ -521,7 +521,7 @@ async def _mid_conversation_delivery_warning(
     if has_text_sidecar_extension(filename):
         return (
             f"This file is larger than {_MID_CONVERSATION_CEILING_KB} KB, so this conversation's running sandbox "
-            "will receive its extracted text instead. Images and charts are not included."
+            "will receive its extracted text instead, if the document has any. Images and charts are not included."
         )
     return (
         f"This file is larger than {_MID_CONVERSATION_CEILING_KB} KB and can't reach "
