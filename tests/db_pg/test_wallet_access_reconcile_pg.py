@@ -411,6 +411,31 @@ def test_cleanup_covers_active_revoked_failed_superseded_and_orphans(repo, acces
     assert _reconcile().cleaned == 0
 
 
+def test_cleanup_keeps_outranked_paid_recovery_until_retention(repos, access_repo):
+    from src.repositories.wallet_access_pg import recovery_secret_name
+
+    cred = _open(access_repo)
+    access_repo.store_recovery(cred["id"], cred["operation_token"], 201, b'{"token": "x"}')
+    _sql(
+        access_repo._engine,
+        "UPDATE access_credentials SET status = 'failed', failure_reason = 'operation_lost', cleanup_after = :t"
+        " WHERE id = :id",
+        t=datetime.now(UTC) - timedelta(minutes=1),
+        id=cred["id"],
+    )
+    _reconcile()
+    assert _vault(recovery_secret_name(cred["id"])) is not None
+    assert access_repo.credential(cred["id"])["recovery_status"] == 201
+    _sql(
+        access_repo._engine,
+        "UPDATE access_credentials SET recovery_expires_at = :t WHERE id = :id",
+        t=datetime.now(UTC) - timedelta(minutes=1),
+        id=cred["id"],
+    )
+    _reconcile()
+    assert _vault(recovery_secret_name(cred["id"])) is None
+
+
 def test_cleanup_waits_for_scrub_window(repo, access_repo, world):
     cred, name = _stored(access_repo, "superseded", scrub_until=datetime.now(UTC) + timedelta(minutes=5))
     assert _reconcile().cleaned == 0
