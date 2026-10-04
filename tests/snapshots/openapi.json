@@ -1,6 +1,618 @@
 {
   "components": {
     "schemas": {
+      "AccessCallBody": {
+        "properties": {
+          "access_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Id"
+          },
+          "arguments": {
+            "additionalProperties": true,
+            "title": "Arguments",
+            "type": "object"
+          }
+        },
+        "title": "AccessCallBody",
+        "type": "object"
+      },
+      "AccessCallError": {
+        "properties": {
+          "access_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Id"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessToolResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "usage_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Id"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "AccessCallError",
+        "type": "object"
+      },
+      "AccessCallResponse": {
+        "properties": {
+          "access_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Id"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "result": {
+            "$ref": "#/components/schemas/AccessToolResult"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "usage_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Id"
+          }
+        },
+        "required": [
+          "ok",
+          "access_id",
+          "usage_id",
+          "result",
+          "truncated"
+        ],
+        "title": "AccessCallResponse",
+        "type": "object"
+      },
+      "AccessGenerationView": {
+        "properties": {
+          "activated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activated At"
+          },
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "outcome": {
+            "enum": [
+              "active",
+              "pending",
+              "superseded",
+              "failed_unpaid",
+              "failed_paid",
+              "paid_lost_activation"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "paid": {
+            "title": "Paid",
+            "type": "boolean"
+          },
+          "purchase_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Id"
+          },
+          "purchase_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase State"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "active",
+              "superseded",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "generation",
+          "status",
+          "outcome",
+          "failure_reason",
+          "paid",
+          "amount_usd",
+          "purchase_id",
+          "purchase_state",
+          "expires_at",
+          "activated_at",
+          "created_at"
+        ],
+        "title": "AccessGenerationView",
+        "type": "object"
+      },
+      "AccessList": {
+        "properties": {
+          "accesses": {
+            "items": {
+              "$ref": "#/components/schemas/AccessView"
+            },
+            "title": "Accesses",
+            "type": "array"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          }
+        },
+        "required": [
+          "accesses"
+        ],
+        "title": "AccessList",
+        "type": "object"
+      },
+      "AccessSharing": {
+        "properties": {
+          "everyone": {
+            "title": "Everyone",
+            "type": "boolean"
+          },
+          "group_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Group Ids",
+            "type": "array"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "everyone",
+          "group_ids",
+          "locked"
+        ],
+        "title": "AccessSharing",
+        "type": "object"
+      },
+      "AccessTestCallBody": {
+        "properties": {
+          "arguments": {
+            "additionalProperties": true,
+            "title": "Arguments",
+            "type": "object"
+          },
+          "tool": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "title": "AccessTestCallBody",
+        "type": "object"
+      },
+      "AccessToolResult": {
+        "properties": {
+          "data": {
+            "title": "Data"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "AccessToolResult",
+        "type": "object"
+      },
+      "AccessUsageList": {
+        "properties": {
+          "access_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Id"
+          },
+          "group_by": {
+            "enum": [
+              "user",
+              "agent",
+              "group",
+              "access",
+              "tool"
+            ],
+            "title": "Group By",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AccessUsageRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until"
+          }
+        },
+        "required": [
+          "access_id",
+          "group_by",
+          "since",
+          "rows"
+        ],
+        "title": "AccessUsageList",
+        "type": "object"
+      },
+      "AccessUsageRow": {
+        "properties": {
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "integer"
+          },
+          "denied": {
+            "title": "Denied",
+            "type": "integer"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "integer"
+          },
+          "started": {
+            "title": "Started",
+            "type": "integer"
+          },
+          "timeout": {
+            "title": "Timeout",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          },
+          "upstream_error": {
+            "title": "Upstream Error",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "total",
+          "started",
+          "ok",
+          "denied",
+          "upstream_error",
+          "timeout",
+          "cancelled",
+          "unknown"
+        ],
+        "title": "AccessUsageRow",
+        "type": "object"
+      },
+      "AccessView": {
+        "properties": {
+          "access_id": {
+            "title": "Access Id",
+            "type": "string"
+          },
+          "adapter": {
+            "title": "Adapter",
+            "type": "string"
+          },
+          "balance_observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance Observed At"
+          },
+          "balance_status": {
+            "enum": [
+              "ok",
+              "unknown"
+            ],
+            "title": "Balance Status",
+            "type": "string"
+          },
+          "balance_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance Usd"
+          },
+          "buying_agent_id": {
+            "title": "Buying Agent Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "funding_user_id": {
+            "title": "Funding User Id",
+            "type": "string"
+          },
+          "is_manager": {
+            "title": "Is Manager",
+            "type": "boolean"
+          },
+          "mcp_source_id": {
+            "title": "Mcp Source Id",
+            "type": "string"
+          },
+          "mutating_tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Mutating Tools",
+            "type": "array"
+          },
+          "purchase_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Id"
+          },
+          "purchase_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase State"
+          },
+          "sharing": {
+            "$ref": "#/components/schemas/AccessSharing"
+          },
+          "status": {
+            "enum": [
+              "provisioning",
+              "active",
+              "provisioning_failed",
+              "failed",
+              "expired",
+              "revoked"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "access_id",
+          "mcp_source_id",
+          "adapter",
+          "status",
+          "expires_at",
+          "balance_usd",
+          "balance_status",
+          "balance_observed_at",
+          "sharing",
+          "buying_agent_id",
+          "funding_user_id",
+          "purchase_id",
+          "purchase_state",
+          "tools",
+          "mutating_tools",
+          "is_manager"
+        ],
+        "title": "AccessView",
+        "type": "object"
+      },
       "AckBody": {
         "properties": {
           "lanes": {
@@ -8944,6 +9556,67 @@
         "title": "BundleSubmit",
         "type": "object"
       },
+      "BuyAccessBody": {
+        "properties": {
+          "adapter": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Adapter",
+            "type": "string"
+          },
+          "amount_usd": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "purpose": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Purpose",
+            "type": "string"
+          },
+          "quote_only": {
+            "default": false,
+            "title": "Quote Only",
+            "type": "boolean"
+          },
+          "renew_access_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renew Access Id"
+          },
+          "sharing": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Sharing",
+            "type": "array"
+          }
+        },
+        "required": [
+          "adapter",
+          "amount_usd",
+          "purpose",
+          "idempotency_key"
+        ],
+        "title": "BuyAccessBody",
+        "type": "object"
+      },
       "CancelResponse": {
         "description": "``POST /cancel/{job_id}``.",
         "properties": {
@@ -16906,6 +17579,309 @@
         "title": "FileEntry",
         "type": "object"
       },
+      "FinanceAccessList": {
+        "properties": {
+          "accesses": {
+            "items": {
+              "$ref": "#/components/schemas/FinanceAccessView"
+            },
+            "title": "Accesses",
+            "type": "array"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          }
+        },
+        "required": [
+          "accesses"
+        ],
+        "title": "FinanceAccessList",
+        "type": "object"
+      },
+      "FinanceAccessView": {
+        "properties": {
+          "access_id": {
+            "title": "Access Id",
+            "type": "string"
+          },
+          "adapter": {
+            "title": "Adapter",
+            "type": "string"
+          },
+          "balance_observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance Observed At"
+          },
+          "balance_status": {
+            "enum": [
+              "ok",
+              "unknown"
+            ],
+            "title": "Balance Status",
+            "type": "string"
+          },
+          "balance_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance Usd"
+          },
+          "buying_agent_id": {
+            "title": "Buying Agent Id",
+            "type": "string"
+          },
+          "buying_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buying Agent Name"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "funding_user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Funding User Email"
+          },
+          "funding_user_id": {
+            "title": "Funding User Id",
+            "type": "string"
+          },
+          "funding_user_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Funding User Name"
+          },
+          "generations": {
+            "items": {
+              "$ref": "#/components/schemas/AccessGenerationView"
+            },
+            "title": "Generations",
+            "type": "array"
+          },
+          "group_names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Group Names",
+            "type": "object"
+          },
+          "is_manager": {
+            "title": "Is Manager",
+            "type": "boolean"
+          },
+          "mcp_source_id": {
+            "title": "Mcp Source Id",
+            "type": "string"
+          },
+          "merchant_name": {
+            "title": "Merchant Name",
+            "type": "string"
+          },
+          "mutating_tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Mutating Tools",
+            "type": "array"
+          },
+          "purchase_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Id"
+          },
+          "purchase_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase State"
+          },
+          "reprovisionable": {
+            "title": "Reprovisionable",
+            "type": "boolean"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "revoked_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked By"
+          },
+          "revoked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked Reason"
+          },
+          "sharing": {
+            "$ref": "#/components/schemas/AccessSharing"
+          },
+          "sharing_locked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sharing Locked At"
+          },
+          "sharing_locked_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sharing Locked By"
+          },
+          "status": {
+            "enum": [
+              "provisioning",
+              "active",
+              "provisioning_failed",
+              "failed",
+              "expired",
+              "revoked"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/AccessUsageRow"
+          }
+        },
+        "required": [
+          "access_id",
+          "mcp_source_id",
+          "adapter",
+          "status",
+          "expires_at",
+          "balance_usd",
+          "balance_status",
+          "balance_observed_at",
+          "sharing",
+          "buying_agent_id",
+          "funding_user_id",
+          "purchase_id",
+          "purchase_state",
+          "tools",
+          "mutating_tools",
+          "is_manager",
+          "created_at",
+          "sharing_locked_by",
+          "sharing_locked_at",
+          "revoked_by",
+          "revoked_at",
+          "revoked_reason",
+          "usage",
+          "generations",
+          "reprovisionable",
+          "merchant_name",
+          "buying_agent_name",
+          "funding_user_email",
+          "funding_user_name",
+          "group_names"
+        ],
+        "title": "FinanceAccessView",
+        "type": "object"
+      },
       "FinancePurchaseView": {
         "properties": {
           "agent_id": {
@@ -16922,6 +17898,14 @@
           },
           "id": {
             "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "fetch",
+              "access"
+            ],
+            "title": "Kind",
             "type": "string"
           },
           "mandate_id": {
@@ -16980,6 +17964,28 @@
             "format": "date-time",
             "title": "Reserved At",
             "type": "string"
+          },
+          "response_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Sha256"
+          },
+          "response_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Size"
           },
           "response_status": {
             "anyOf": [
@@ -17051,7 +18057,10 @@
           "refusal",
           "tx_hash",
           "response_status",
-          "network"
+          "network",
+          "kind",
+          "response_size",
+          "response_sha256"
         ],
         "title": "FinancePurchaseView",
         "type": "object"
@@ -20233,6 +21242,11 @@
             ],
             "title": "Created At"
           },
+          "editable": {
+            "default": true,
+            "title": "Editable",
+            "type": "boolean"
+          },
           "enabled": {
             "default": true,
             "title": "Enabled",
@@ -20265,6 +21279,17 @@
               }
             ],
             "title": "Name"
+          },
+          "purchased_access_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchased Access Id"
           },
           "scope": {
             "default": "shared",
@@ -26554,6 +27579,21 @@
         "title": "ResumeScanBody",
         "type": "object"
       },
+      "RevocationBody": {
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "RevocationBody",
+        "type": "object"
+      },
       "RotateSecretRequest": {
         "properties": {
           "secret": {
@@ -29673,6 +30713,23 @@
           "level"
         ],
         "title": "ShareUserOut",
+        "type": "object"
+      },
+      "SharingBody": {
+        "properties": {
+          "sharing": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Sharing",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sharing"
+        ],
+        "title": "SharingBody",
         "type": "object"
       },
       "SheetPreview": {
@@ -102222,6 +103279,669 @@
         ]
       }
     },
+    "/api/v1/wallet/access": {
+      "get": {
+        "description": "The Purchased Accesses the caller manages (its own owner pair, any status) or may call through\nsharing (a group it shares with the Funding User, or `everyone`). Safe metadata only: adapter, owner,\nstatus, expiry, balance, sharing, MCP source id and tool names, never a credential. Not gated by the\n`wallet` switch. Reached by `wallet_access_list` and `agnes wallet access list`; the agents page offers\nthe active ones as connections.",
+        "operationId": "list_access_api_v1_wallet_access_get",
+        "parameters": [
+          {
+            "description": "Only this Access Adapter, e.g. apify",
+            "in": "query",
+            "name": "adapter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this Access Adapter, e.g. apify",
+              "title": "Adapter"
+            }
+          },
+          {
+            "description": "Most accesses returned, newest first",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Most accesses returned, newest first",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Accesses to skip; pass the previous page's next_offset",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Accesses to skip; pass the previous page's next_offset",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "Unknown Access Adapter."
+          }
+        },
+        "summary": "List Access",
+        "tags": [
+          "wallet-access"
+        ]
+      },
+      "post": {
+        "description": "Buy a Purchased Access for the calling agent from a reviewed Access Adapter (release one: `apify`),\npaid from the Agent Wallet under the agent's Spending Mandate. The credential goes to the vault and is\nnever returned. `sharing` takes `self`, `everyone` or `group:<id>` (groups the Funding User belongs to).\n`renew_access_id` buys the next generation of an access the caller manages. `201` for a new purchase,\n`200` for a replay of the same `idempotency_key`; `quote_only` returns the Merchant's terms without\npaying. A refusal is a `402` whose `error` names the reason. Only an agent can buy; gated by the\n`wallet` switch. Reached by `wallet_buy_access` and `agnes wallet access buy`.",
+        "operationId": "create_access_api_v1_wallet_access_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuyAccessBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AccessView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PurchaseQuoteView"
+                    }
+                  ],
+                  "title": "Response 200 Create Access Api V1 Wallet Access Post"
+                }
+              }
+            },
+            "description": "A replay of the same key, or a quote."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AccessView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PurchaseQuoteView"
+                    }
+                  ],
+                  "title": "Response Create Access Api V1 Wallet Access Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The purchase was refused; `error` names the reason."
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "The `wallet` switch is off."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The Merchant could not be reached."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The chain or the signer is unavailable, or the purchase failed."
+          }
+        },
+        "summary": "Create Access",
+        "tags": [
+          "wallet-access"
+        ]
+      }
+    },
+    "/api/v1/wallet/access/tools/{tool}/call": {
+      "post": {
+        "description": "Call one tool of a Purchased Access (release one: `apify_search_actors`, `apify_fetch_actor_details`,\n`apify_call_actor`, `apify_get_actor_run`, `apify_get_dataset_items`). Without `access_id` the\ncaller's own usable access of that adapter is used first, then the shared one expiring last. Arguments\nare checked against the tool's pinned schema; the access is re-checked right before the call; every\ncall is recorded as Access Usage. The result is untrusted Merchant data, scrubbed of credentials and\ncapped in size. Works while the `wallet` switch is off or the wallet is frozen. `X-Agnes-Transport`\nis stored as reported by the client. Reached by the `apify_*` agent tools and\n`agnes wallet access call`.",
+        "operationId": "call_access_tool_api_v1_wallet_access_tools__tool__call_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Tool",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-agnes-transport",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agnes-Transport"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessCallBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessCallResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessCallError"
+                }
+              }
+            },
+            "description": "The caller may not use the access right now."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessCallError"
+                }
+              }
+            },
+            "description": "Unknown tool, or no Purchased Access the caller may use."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessCallError"
+                }
+              }
+            },
+            "description": "The arguments do not match the tool's schema."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessCallError"
+                }
+              }
+            },
+            "description": "Too many calls on this access; retry after a minute."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessCallError"
+                }
+              }
+            },
+            "description": "The Merchant failed or answered with an error."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessCallError"
+                }
+              }
+            },
+            "description": "The access's credential is unavailable."
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessCallError"
+                }
+              }
+            },
+            "description": "The Merchant did not answer in time."
+          }
+        },
+        "summary": "Call Access Tool",
+        "tags": [
+          "wallet-access"
+        ]
+      }
+    },
+    "/api/v1/wallet/access/{access_id}": {
+      "get": {
+        "description": "One Purchased Access the caller manages or may call through sharing; `404 access_not_found`\notherwise, whether or not it exists. Reached by `agnes wallet access show`.",
+        "operationId": "get_access_api_v1_wallet_access__access_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "access_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Access Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "No such access the caller manages or may use."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Access",
+        "tags": [
+          "wallet-access"
+        ]
+      }
+    },
+    "/api/v1/wallet/access/{access_id}/sharing": {
+      "put": {
+        "description": "Replace who may call a Purchased Access: `self` (the owner pair only), `everyone`, and\n`group:<id>` for groups the Funding User belongs to. Only a manager may change it: the buying agent\nacting for its Funding User, or that Funding User signed in. Narrowing is always allowed; widening is\nrefused while finance has locked the sharing (`sharing_locked`). Reached by `wallet_access_share` and\n`agnes wallet access share`.",
+        "operationId": "put_access_sharing_api_v1_wallet_access__access_id__sharing_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "access_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Access Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SharingBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The caller does not manage the access, or the change is refused."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "No such access the caller manages or may use."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "A sharing value is malformed."
+          }
+        },
+        "summary": "Put Access Sharing",
+        "tags": [
+          "wallet-access"
+        ]
+      }
+    },
+    "/api/v1/wallet/access/{access_id}/usage": {
+      "get": {
+        "description": "Access Usage of one Purchased Access, counted per outcome and grouped by calling person, agent,\ngroup or tool. For its managers and for finance (the Agent Wallet grant with a human credential).\nNever carries arguments, results or credentials. Reached by `wallet_access_usage` and\n`agnes wallet access usage`.",
+        "operationId": "get_access_usage_api_v1_wallet_access__access_id__usage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "access_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Access Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only calls started at or after this time",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only calls started at or after this time",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "user, agent, group or tool",
+            "in": "query",
+            "name": "group_by",
+            "required": false,
+            "schema": {
+              "default": "user",
+              "description": "user, agent, group or tool",
+              "enum": [
+                "user",
+                "agent",
+                "group",
+                "tool"
+              ],
+              "title": "Group By",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessUsageList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The caller may use the access but does not manage it."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "No such access the caller manages or may use."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Access Usage",
+        "tags": [
+          "wallet-access"
+        ]
+      }
+    },
     "/api/v1/wallet/allowances": {
       "get": {
         "description": "Every user's Spending Allowance, with the person's email and name.",
@@ -102354,6 +104074,779 @@
         "summary": "Set Allowance",
         "tags": [
           "wallet-mandates"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/access": {
+      "get": {
+        "description": "Every Purchased Access across all users, newest first, for finance (an Admin or a holder of the Agent\nWallet grant). Each carries the safe metadata, the finance lock and revocation, its Access Usage counted\nper outcome, every credential generation (`outcome` labels a failed one as `failed_unpaid`,\n`failed_paid` or `paid_lost_activation` \u2014 paid, but a newer generation became active first), and\n`reprovisionable` when finance can re-run provisioning. A balance that could not be read is `unknown`,\nnever zero. Never a credential. Not gated by the `wallet` switch. Reached by `wallet_access_overview`\nand `agnes admin wallet access list`.",
+        "operationId": "list_finance_access_api_v1_wallet_finance_access_get",
+        "parameters": [
+          {
+            "description": "Only accesses in this status",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "provisioning",
+                    "active",
+                    "provisioning_failed",
+                    "failed",
+                    "expired",
+                    "revoked"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only accesses in this status",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Only this Access Adapter, e.g. apify",
+            "in": "query",
+            "name": "adapter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this Access Adapter, e.g. apify",
+              "title": "Adapter"
+            }
+          },
+          {
+            "description": "Only accesses of this Funding User",
+            "in": "query",
+            "name": "funding_user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only accesses of this Funding User",
+              "title": "Funding User Id"
+            }
+          },
+          {
+            "description": "Most accesses returned, newest first",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Most accesses returned, newest first",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Accesses to skip; pass the previous page's next_offset",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Accesses to skip; pass the previous page's next_offset",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinanceAccessList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "Unknown Access Adapter."
+          }
+        },
+        "summary": "List Finance Access",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/access/usage": {
+      "get": {
+        "description": "Access Usage across every Purchased Access, counted per outcome and grouped by calling person,\nagent, group, access or tool, as JSON or CSV. For finance. A call allowed through several groups\ncounts in each of them, so `group` totals overlap; the response's `note` (the CSV's first row) says\nso. Never carries arguments, results or credentials. Reached by `wallet_access_overview` and\n`agnes admin wallet access usage`.",
+        "operationId": "get_finance_access_usage_api_v1_wallet_finance_access_usage_get",
+        "parameters": [
+          {
+            "description": "Only calls started at or after this time",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only calls started at or after this time",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Only calls started before this time",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only calls started before this time",
+              "title": "Until"
+            }
+          },
+          {
+            "description": "user, agent, group, access or tool",
+            "in": "query",
+            "name": "group_by",
+            "required": false,
+            "schema": {
+              "default": "user",
+              "description": "user, agent, group, access or tool",
+              "enum": [
+                "user",
+                "agent",
+                "group",
+                "access",
+                "tool"
+              ],
+              "title": "Group By",
+              "type": "string"
+            }
+          },
+          {
+            "description": "json, or csv for a spreadsheet",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "description": "json, or csv for a spreadsheet",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessUsageList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Finance Access Usage",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/access/{access_id}/provisioning": {
+      "post": {
+        "description": "Re-run provisioning of a paid Purchased Access whose newest generation failed after payment \u2014 the\naccess itself failed, or a renewal failed while an older generation stays active. It reuses the\nMerchant's response already captured and moves no money. Refused with `nothing_to_reprovision` when\nnothing paid is waiting (an unpaid failure, an active access, or a captured response past\nretention). A retry that does not activate the access answers `503 reprovision_failed` naming the\nfailure, and the access stays reprovisionable. Human credential required. Reached by\n`agnes admin wallet access reprovision`.",
+        "operationId": "post_access_provisioning_api_v1_wallet_finance_access__access_id__provisioning_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "access_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Access Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "No such Purchased Access."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The access's state does not allow it; `error` says why."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "Provisioning failed."
+          }
+        },
+        "summary": "Post Access Provisioning",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/access/{access_id}/revocation": {
+      "put": {
+        "description": "Revoke a Purchased Access for good: the next call is refused (`access_revoked`), its MCP source is\ndisabled, and no later sharing change or renewal undoes it. Revoking again changes nothing. The reason\nis kept on the access, never in the audit record. Human credential required. Reached by\n`agnes admin wallet access revoke`.",
+        "operationId": "put_access_revocation_api_v1_wallet_finance_access__access_id__revocation_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "access_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Access Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevocationBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "No such Purchased Access."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Access Revocation",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/access/{access_id}/sharing": {
+      "put": {
+        "description": "Narrow who may call a Purchased Access and lock it, in one step: `self`, `group:<id>` for groups it\nis already shared with, or `everyone` only when it already is. Widening is refused\n(`finance_can_only_narrow`). While locked, managers may still narrow but not widen until finance\nunlocks it. Human credential required. Reached by `agnes admin wallet access narrow`.",
+        "operationId": "put_finance_access_sharing_api_v1_wallet_finance_access__access_id__sharing_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "access_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Access Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SharingBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The change would widen the sharing."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "No such Purchased Access."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The access's state does not allow it; `error` says why."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "A sharing value is malformed."
+          }
+        },
+        "summary": "Put Finance Access Sharing",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/access/{access_id}/sharing-lock": {
+      "delete": {
+        "description": "Lift finance's lock on a Purchased Access's sharing, so its managers may widen it again. Unlocking\nan access that is not locked changes nothing. Human credential required. Reached by\n`agnes admin wallet access unlock`.",
+        "operationId": "delete_access_sharing_lock_api_v1_wallet_finance_access__access_id__sharing_lock_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "access_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Access Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "No such Purchased Access."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The access's state does not allow it; `error` says why."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Access Sharing Lock",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/access/{access_id}/test-calls": {
+      "post": {
+        "description": "Call one tool of a Purchased Access as finance, to check it works. It runs through the same\nexecutor as every other call and is recorded as Access Usage under the finance person with the\ncredential kind `admin_test`; a revoked or expired access is refused as for anyone. Only tools that\nspend nothing can be tested: a tool that runs a paid action at the Merchant (`apify_call_actor`) is\nrefused with `access_tool_not_testable`. Human credential required. Reached by\n`agnes admin wallet access test`.",
+        "operationId": "post_access_test_call_api_v1_wallet_finance_access__access_id__test_calls_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "access_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Access Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessTestCallBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessCallResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessCallError"
+                }
+              }
+            },
+            "description": "The access cannot be called right now."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessCallError"
+                }
+              }
+            },
+            "description": "Unknown tool or Purchased Access."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessCallError"
+                }
+              }
+            },
+            "description": "The arguments do not match the tool's schema."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessCallError"
+                }
+              }
+            },
+            "description": "Too many calls on this access; retry after a minute."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessCallError"
+                }
+              }
+            },
+            "description": "The Merchant failed or answered with an error."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessCallError"
+                }
+              }
+            },
+            "description": "The access's credential is unavailable."
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessCallError"
+                }
+              }
+            },
+            "description": "The Merchant did not answer in time."
+          }
+        },
+        "summary": "Post Access Test Call",
+        "tags": [
+          "wallet-finance"
         ]
       }
     },

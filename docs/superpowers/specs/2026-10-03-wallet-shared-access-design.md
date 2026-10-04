@@ -1,6 +1,6 @@
 # Shared purchased access — design
 
-Status: proposed. Builds on the Agent Wallet (ADR-0002–0005), decisions taken
+Status: accepted; implemented as release one, mainnet acceptance pending. Builds on the Agent Wallet (ADR-0002–0005), decisions taken
 with the product owner on 2026-10-02, the design review of 2026-10-03 and
 the two plan reviews of 2026-10-04.
 Decision record: [ADR-0011](../../adr/0011-purchased-access-as-mcp-source.md).
@@ -165,7 +165,8 @@ avoid).
   widening or narrowing, writes the new set and applies any finance lock.
   Narrowing means `everyone` turned off or kept off, and groups that are a
   subset of the current ones, or any groups when the current set is
-  `everyone`. A manager may always narrow, even while locked. A group may be added only when the Funding User belongs to it;
+  `everyone` and the change turns `everyone` off. Adding a group while
+  keeping `everyone` is widening. A manager may always narrow, even while locked. A group may be added only when the Funding User belongs to it;
   `everyone` is always within reach.
 - Reach is enforced at every call, not only when sharing changes: a group
   share authorizes a call only when the calling person (the caller's Funding

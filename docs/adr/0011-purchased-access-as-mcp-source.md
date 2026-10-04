@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # Purchased access is its own record, executed as a deny-by-default MCP source; the buying agent decides who shares it

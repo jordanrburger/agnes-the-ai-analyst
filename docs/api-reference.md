@@ -3105,9 +3105,12 @@ reserved plus signed, the settled figures count a purchase in the UTC day or
 month it was reserved in. `GET /finance/purchases` lists Wallet Purchases
 newest first across every user (`user_id`, `agent_id`, `merchant_id`,
 `mandate_id`, `state`, `since`, `until` (exclusive), `limit` 1..1000 default
-100), each row carrying the `network` of the wallet that paid it; `format=csv`
-returns `text/csv` with `reserved_at, funding user, agent, session, turn,
-merchant, url, purpose, amount_usd, state, tx_hash, response_status`, cells
+100), each row carrying the `network` of the wallet that paid it, its `kind`
+(`fetch` or `access`, a Purchased Access), and the `response_size` and
+`response_sha256` of the delivered response (an access purchase keeps no body
+or headers); `format=csv` returns `text/csv` with `reserved_at, funding user,
+agent, session, turn, merchant, url, purpose, amount_usd, state, tx_hash,
+response_status, kind, response_size, response_sha256`, cells
 that start with `=`, `+`, `-` or `@` prefixed with `'`. `GET /merchants` lists
 Merchants, each with `spent_today_usd` and `spent_month_usd` (settled, same UTC
 windows as the overview) and `outstanding_usd` (reserved plus signed). `GET
@@ -3151,7 +3154,8 @@ owner's MCP token carrying the server-minted `chat_session_id` claim; the
 spender is that session's agent and the funding user its owner, and a token
 whose session belongs to someone else, or has no agent, is refused. An agent PAT (`agnes
 wallet buy`, `agnes wallet status`) may call exactly `POST /purchases`,
-`GET /status` and `GET /services` and nothing else under `/api/v1/wallet`; it spends the standing
+`GET /status`, `GET /services` and the Purchased Access routes below, and
+nothing else under `/api/v1/wallet`; it spends the standing
 Spending Mandate the agent's current owner gave it, with no session, and a PAT
 of a system-owned agent gets `403 wallet_system_agent`. Any other credential (a
 person's own PAT, a browser session, an MCP connector token with no chat
@@ -3185,6 +3189,173 @@ purchases. Answers `501 requires_postgres_backend` on DuckDB.
 
 - /api/v1/wallet/purchases
 - /api/v1/wallet/status
+
+### `/api/v1/wallet/access` - Purchased Access
+
+A Purchased Access is prepaid access an agent bought from a Merchant through a
+reviewed Access Adapter (release one: `apify`), shared within its Funding
+User's reach and called through Agnes. The credential stays in the vault: no
+route returns it, and it never appears in an audit record. Every route
+resolves its caller once (an agent PAT, an agent run's session, the MCP
+bridge, or a person) and answers `501 requires_postgres_backend` on DuckDB.
+An agent PAT may call exactly these six routes. A manager is the buying agent
+acting for its Funding User, or that Funding User with a human credential.
+
+`POST /access` (`agnes wallet access buy`) takes `{adapter, amount_usd,
+purpose, sharing?, renew_access_id?, idempotency_key, quote_only?}` and buys
+with the calling agent's Spending Mandate, under the same rules and refusals as
+`POST /purchases`. Only an agent can buy (`403 wallet_requires_agent`), and the
+`wallet` switch gates it (`404` when off). `sharing` lists `self`, `everyone`
+or `group:<id>` for groups the Funding User belongs to; `renew_access_id`
+buys the next generation of an access the caller manages and keeps its
+sharing. A `renew_access_id` the caller can neither manage nor use is refused
+`access_not_found`, the same as an unknown id. It returns the access view (below), `201` when created and `200` for
+a replay of the same key. With `quote_only` it returns the Merchant's terms
+(`{quoted: true, ...}`) and creates nothing. A refusal is `402 {error,
+detail}` (`no_active_mandate`, `invalid_sharing`, `renewal_in_flight`,
+`access_revoked`, `sharing_beyond_reach`, ...), an unreachable Merchant is
+`502 merchant_unreachable`, and an unreachable chain or a failed purchase is
+`503`.
+
+`GET /access?adapter=&limit=&offset=` (`agnes wallet access list`) lists the
+accesses the caller manages or that are shared with it, in any status, newest
+first, as `{accesses: [...], next_offset}`. `limit` is 1-200 (default 50), and
+`next_offset` is the `offset` of the next page, or `null` on the last one. Each access view is `{access_id, mcp_source_id, adapter, status,
+expires_at, balance_usd, balance_status, balance_observed_at, sharing:
+{everyone, group_ids, locked}, buying_agent_id, funding_user_id, purchase_id,
+purchase_state, tools, mutating_tools, is_manager}`. `mutating_tools` names
+the tools that run paid actions at the Merchant (`apify_call_actor`). An unknown adapter is `422
+access_adapter_unknown`. The `/agents` page offers each active one as a
+connection labelled "Purchased access: <adapter> (expires …)" and says which
+tools spend its prepaid credit.
+`GET /access/{access_id}` (`agnes wallet access show`) returns one view. It
+answers `404 access_not_found` unless the caller manages the access or it is
+shared with the caller (in any status), whether or not the access exists. Listing, reading and calling are
+not gated by the `wallet` switch.
+
+`PUT /access/{access_id}/sharing` (`agnes wallet access share`) takes
+`{sharing: [...]}` and replaces the sharing. An access the caller can neither
+manage nor use is `404 access_not_found`, a recipient gets `403
+not_access_manager` (before the values are checked), a group outside the Funding User's groups `403
+sharing_beyond_reach`, widening while finance has locked it `403
+sharing_locked`, a revoked access `403 access_revoked`, and a malformed value
+`422 invalid_sharing`.
+
+`GET /access/{access_id}/usage?since=&group_by=user|agent|group|tool`
+(`agnes wallet access usage`) returns `{access_id, group_by, since, rows:
+[{key, total, started, ok, denied, upstream_error, timeout, cancelled,
+unknown}]}` to the access's managers and to finance (the Agent Wallet grant
+with a human credential). A recipient gets `403 not_access_manager`; anyone
+else gets `404 access_not_found`. Rows
+never carry arguments, results or credentials.
+
+`POST /access/tools/{tool}/call` (`agnes wallet access call`) takes
+`{arguments, access_id?}` and calls one adapter tool (`apify_search_actors`,
+`apify_fetch_actor_details`, `apify_call_actor`, `apify_get_actor_run`,
+`apify_get_dataset_items`). Without `access_id` it uses the caller's own
+usable access first, then the shared one that expires last. It returns
+`{ok, access_id, usage_id, result: {text, data}, truncated}`. The result is
+untrusted Merchant data, scrubbed of credentials and capped at
+`wallet.access_max_result_bytes`. Errors are `{error, detail?, access_id?,
+usage_id?, result?}`:
+
+- `404` for `access_tool_unknown`, `no_purchased_access` and `access_not_found`.
+- `422` for `invalid_arguments`.
+- `403` for a denial: `access_revoked`, `access_expired`, `access_not_active`,
+  `access_not_shared_with_you`, `connection_not_in_scope` or
+  `caller_unresolved`.
+- `429 rate_limited` with `Retry-After: 60`.
+- `503` for `credential_unavailable`.
+- `502` for `upstream_error` (with the Merchant's scrubbed message in
+  `detail`, or its error result in `result`), `destination_refused` and
+  `response_too_large`.
+- `504` for `timeout`.
+
+Every call, including a refused one, is recorded as Access Usage. The usage
+row takes its credential kind from the server and stores the
+`X-Agnes-Transport` header only as the client reported it.
+
+- /api/v1/wallet/access
+- /api/v1/wallet/access/{access_id}
+- /api/v1/wallet/access/{access_id}/sharing
+- /api/v1/wallet/access/{access_id}/usage
+- /api/v1/wallet/access/tools/{tool}/call
+
+### `/api/v1/wallet/finance/access` - Purchased Access for finance
+
+Finance (an Admin or a holder of the Agent Wallet grant) sees and controls
+every Purchased Access. None of these routes is gated by the `wallet` switch,
+the writes need a human credential, an agent credential is refused, and every
+route answers `501 requires_postgres_backend` on DuckDB. Errors are `{error,
+detail?}`.
+
+`GET /finance/access?status=&adapter=&funding_user_id=&limit=&offset=`
+(`agnes admin wallet access list`) lists every access, newest first, as
+`{accesses: [...], next_offset}` (`limit` 1-500, default 100). Each entry is
+the access view above plus `created_at`, `sharing_locked_by`,
+`sharing_locked_at`, `revoked_by`, `revoked_at`, `revoked_reason`, `usage`
+(its Access Usage counted per outcome), `generations` and `reprovisionable`,
+and the readable names `merchant_name`, `buying_agent_name`,
+`funding_user_email`, `funding_user_name` (each `null` when the agent or person
+no longer exists) and `group_names` (`{group_id: name}` for the groups it is
+shared with). `status` includes `failed` (the purchase was refused or released, nothing was
+paid). Each generation is `{generation, status, outcome, failure_reason, paid,
+amount_usd, purchase_id, purchase_state, expires_at, activated_at,
+created_at}`; `outcome` is `active`, `pending`, `superseded`,
+`failed_unpaid`, `failed_paid`, or `paid_lost_activation` for a paid
+generation that a newer generation beat to activation. `reprovisionable` is
+true when the newest generation failed after payment and its captured
+response is still kept, whether the access itself failed or a renewal failed
+while an older generation stays active. A balance that could not be read is
+`balance_status: unknown`, never zero.
+
+`GET /finance/access/usage?since=&until=&group_by=user|agent|group|access|tool&format=json|csv`
+(`agnes admin wallet access usage`) returns `{access_id: null, group_by,
+since, until, note, rows}` with the same row shape as the per-access usage. A
+call allowed through several groups counts in each of them, so `group` totals
+overlap; `note` says so, and in the CSV it is the first row.
+
+`PUT /finance/access/{access_id}/revocation` (`agnes admin wallet access
+revoke`) takes `{reason}` and revokes the access for good: the next call is
+`403 access_revoked`, its MCP source is disabled, and no sharing change or
+renewal undoes it. Revoking again returns the view unchanged. The reason is
+kept on the access, never in the audit record.
+
+`PUT /finance/access/{access_id}/sharing` (`agnes admin wallet access narrow`)
+takes `{sharing: [...]}`, narrows and locks in one step, and returns the view.
+Widening is `403 finance_can_only_narrow`, a revoked access `409
+access_revoked`, a malformed value `422 invalid_sharing`. While locked, a
+manager may narrow but widening is `403 sharing_locked`.
+`DELETE /finance/access/{access_id}/sharing-lock` (`agnes admin wallet access
+unlock`) lifts the lock (`204`; a revoked access is `409 access_revoked`).
+
+`POST /finance/access/{access_id}/provisioning` (`agnes admin wallet access
+reprovision`) re-runs provisioning from the Merchant's captured response and
+moves no money. It is `409 nothing_to_reprovision` when nothing paid is
+waiting, `409 renewal_in_flight` while a generation is being provisioned, and
+`409 access_revoked` for a revoked access.
+
+`POST /finance/access/{access_id}/test-calls` (`agnes admin wallet access
+test`) takes `{tool, arguments}` and calls one read-only tool through the same
+executor as every other call, under the finance person's own identity with the
+credential kind `admin_test`. A tool that runs a paid action at the Merchant
+(`apify_call_actor`) is `403 access_tool_not_testable`, so a test call never
+spends prepaid credit. Otherwise it answers like `POST
+/access/tools/{tool}/call`.
+
+The two reads are on MCP as `wallet_access_overview`; the writes are never
+MCP-exposed. Finance alerts about Purchased Access (`access.expiring`,
+`access.expired`, `access.low_balance`, `access.provisioning_failed`,
+`access.delivery_unrecoverable`, `access.delivery_recovered`) are listed by
+`GET /api/v1/wallet/notices?kind=`.
+
+- /api/v1/wallet/finance/access
+- /api/v1/wallet/finance/access/usage
+- /api/v1/wallet/finance/access/{access_id}/revocation
+- /api/v1/wallet/finance/access/{access_id}/sharing
+- /api/v1/wallet/finance/access/{access_id}/sharing-lock
+- /api/v1/wallet/finance/access/{access_id}/provisioning
+- /api/v1/wallet/finance/access/{access_id}/test-calls
 
 ### `/api/v1/wallet/services` - x402 service discovery
 

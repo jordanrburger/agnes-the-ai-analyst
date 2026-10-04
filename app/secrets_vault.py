@@ -456,8 +456,8 @@ class SystemSecretsRepository:
             raise
         return existed
 
-    def delete(self, name: str) -> None:
-        self.conn.execute("DELETE FROM system_secrets WHERE name = ?", [name])
+    def delete(self, name: str, conn: duckdb.DuckDBPyConnection | None = None) -> None:
+        (conn or self.conn).execute("DELETE FROM system_secrets WHERE name = ?", [name])
 
     def has(self, name: str) -> bool:
         row = self.conn.execute(
