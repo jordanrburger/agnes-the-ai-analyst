@@ -103,6 +103,25 @@ Claude Code session.
 If `agnes` isn't found at all, add `~/.local/bin` to your `PATH` or reinstall
 it using [How it works](/how-it-works#cli).
 
+## The CLI is too old to upgrade itself
+
+A CLI older than version 1.0.0 cannot recognise newer versions on the server,
+so `agnes update` and `agnes self-upgrade` say it is up to date when it is
+not. {{ brand }} refuses such a CLI and every command fails with a message
+saying it can no longer upgrade itself. `agnes --version` shows which version
+you have.
+
+Reinstall the CLI once. Your sign-in, settings and workspace stay as they
+are. On macOS or Linux:
+
+```bash
+curl -fsSL {{ server_url }}/cli/install.sh | bash
+```
+
+On Windows, run the `uv tool install --force …` command from the error
+message, which names the current version's file on this server. From then on
+the CLI upgrades itself again.
+
 ## Data looks stale, or the CLI won't sync
 
 - Run `agnes status` to see when your data last synced, then `agnes pull` to
