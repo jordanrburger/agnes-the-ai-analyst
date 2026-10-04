@@ -92,7 +92,11 @@ from src.data_apps.description import effective_description
 from src.data_apps.external_url import is_safe_external_url
 from src.data_apps.git_repos import fast_forward_live, init_app_repo, resolve_ref
 from src.data_apps.identity import data_identity_of
-from src.data_apps.packages import broad_share_risk, declared_package_ids_of
+from src.data_apps.packages import (
+    broad_share_confirmation_detail,
+    broad_share_risk,
+    declared_package_ids_of,
+)
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, up_timeout
 from src.data_apps.spec import (
     AGNES_INTERNAL_URL,
@@ -1920,16 +1924,14 @@ async def patch_data_app(
             ):
                 raise HTTPException(
                     status_code=409,
-                    detail={
-                        "error": "broad_share_needs_confirmation",
-                        "data_package_ids": effective_package_ids,
-                        "hint": (
-                            "This app is already shared broadly, and this update would leave it in "
-                            "'owner' data identity with data packages declared: every viewer will see "
-                            f"the OWNER's own row-level slice of {', '.join(effective_package_ids)}, not "
-                            "their own. Resend with confirm_broad_share=true to proceed anyway."
-                        ),
-                    },
+                    detail=broad_share_confirmation_detail(
+                        effective_package_ids,
+                        "This app is already shared broadly, and this update would leave it in "
+                        "'owner' data identity with data packages declared: every viewer will see "
+                        f"the OWNER's own row-level slice of {', '.join(effective_package_ids)}, not "
+                        "their own.",
+                        " Resend with confirm_broad_share=true to proceed anyway.",
+                    ),
                 )
             # The missing-grant check is identity-independent (an app queries
             # real package tables in either mode) and only cares about PACKAGES

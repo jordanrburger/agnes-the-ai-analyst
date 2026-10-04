@@ -120,6 +120,8 @@ def test_events_decode_all_four_kinds_with_log_index():
     ]
 
     def handler(method, params):
+        if method == "eth_getBlockByNumber":
+            return block_json(int(params[0], 16))
         assert method == "eth_getLogs"
         topics = params[0]["topics"]
         assert params[0]["address"] == USDC
@@ -143,6 +145,81 @@ def test_events_decode_all_four_kinds_with_log_index():
     assert by_index[4].tx_hash == TX
     assert by_index[4].block_number == 10
     assert by_index[4].block_hash == BLOCK_HASH
+
+
+def test_events_carry_block_time_with_one_lookup_per_block():
+    from datetime import UTC, datetime
+
+    transfer = topic("Transfer(address,address,uint256)")
+    amount = "0x" + encode(["uint256"], [1]).hex()
+    first = log([transfer, pad(OTHER), pad(ME)], amount, 1)
+    second = {**log([transfer, pad(OTHER), pad(ME)], amount, 2), "blockNumber": hex(12)}
+    third = log([transfer, pad(OTHER), pad(ME)], amount, 3)
+    looked_up: list[int] = []
+
+    def handler(method, params):
+        if method == "eth_getBlockByNumber":
+            number = int(params[0], 16)
+            looked_up.append(number)
+            return {**block_json(number), "timestamp": hex(1700000000 + number)}
+        topics = params[0]["topics"]
+        if topics[0] == transfer and topics[1] is None:
+            return [first, second, third]
+        return []
+
+    events = rpc_client(handler).events(USDC, ME, 1, 20)
+
+    assert sorted(looked_up) == [10, 12]
+    times = {e.log_index: e.block_time for e in events}
+    assert times[1] == times[3] == datetime.fromtimestamp(1700000010, UTC)
+    assert times[2] == datetime.fromtimestamp(1700000012, UTC)
+
+
+def _transfer_logs(blocks):
+    transfer = topic("Transfer(address,address,uint256)")
+    amount = "0x" + encode(["uint256"], [1]).hex()
+    return [
+        {**log([transfer, pad(OTHER), pad(ME)], amount, i), "blockNumber": hex(n), "blockHash": "0x" + f"{n:064x}"}
+        for i, n in enumerate(blocks)
+    ]
+
+
+def _dating_client(logs, looked_up, hashes=None):
+    transfer = topic("Transfer(address,address,uint256)")
+
+    def handler(method, params):
+        if method == "eth_getBlockByNumber":
+            number = int(params[0], 16)
+            looked_up.append(number)
+            block_hash = (hashes or {}).get(number, "0x" + f"{number:064x}")
+            return {**block_json(number), "hash": block_hash, "timestamp": hex(1700000000 + number)}
+        topics = params[0]["topics"]
+        return logs if topics[0] == transfer and topics[1] is None else []
+
+    return rpc_client(handler)
+
+
+def test_events_refuse_a_block_whose_hash_differs_from_the_log():
+    client = _dating_client(_transfer_logs([10]), [], hashes={10: "0x" + "ee" * 32})
+    _unavailable(lambda: client.events(USDC, ME, 1, 20))
+
+
+def test_events_date_at_most_max_blocks_and_drop_later_blocks():
+    looked_up: list[int] = []
+    client = _dating_client(_transfer_logs([10, 11, 11, 12, 13]), looked_up)
+
+    events = client.events(USDC, ME, 1, 20, max_blocks=2)
+
+    assert sorted(set(looked_up)) == [10, 11]
+    assert [e.block_number for e in events] == [10, 11, 11]
+
+
+def test_block_times_are_cached_per_client():
+    looked_up: list[int] = []
+    client = _dating_client(_transfer_logs([10]), looked_up)
+    client.events(USDC, ME, 1, 20)
+    client.events(USDC, ME, 1, 20)
+    assert looked_up == [10]
 
 
 def test_receipt_ok():
@@ -285,6 +362,8 @@ def test_authorization_topic_comparison_is_case_insensitive():
     used = "0x" + keccak(text="AuthorizationUsed(address,bytes32)").hex().upper()
 
     def handler(method, params):
+        if method == "eth_getBlockByNumber":
+            return block_json(int(params[0], 16))
         if isinstance(params[0]["topics"][0], list):
             return [log([used, pad(ME), NONCE], "0x", 3)]
         return []

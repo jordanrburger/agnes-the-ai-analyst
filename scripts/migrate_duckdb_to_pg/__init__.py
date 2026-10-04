@@ -75,6 +75,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "chat_broker_tickets": ["token"],
     "artifact_user_grants": ["artifact_id", "user_id"],
     "purchased_access_groups": ["access_id", "group_id"],
+    "wallet_notice_settings": ["user_id"],
     "ui_preview_feedback": ["preview_key", "user_id"],
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
     "agent_execution_profiles": ["agent_id"],

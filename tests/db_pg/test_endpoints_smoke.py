@@ -3562,19 +3562,33 @@ class TestAdminWalletSecrets:
 class TestWalletMandates:
     COVERED_ROUTES: ClassVar[set[str]] = {
         "PUT /api/v1/wallet/allowances/{user_id}",
+        "PUT /api/v1/wallet/allowances/{user_id}/freeze",
         "GET /api/v1/wallet/allowances",
         "POST /api/v1/wallet/mandates",
         "GET /api/v1/wallet/mandates",
         "DELETE /api/v1/wallet/mandates/{mandate_id}",
+        "GET /api/v1/wallet/finance/mandates",
+        "PUT /api/v1/wallet/finance/mandates/{mandate_id}/revocation",
+        "GET /api/v1/wallet/people",
+        "GET /api/v1/wallet/finance/funding-users",
     }
 
     def test_round_trip_or_typed_501(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         body = {"daily_usd": "2", "monthly_usd": "10", "frozen": False}
         put = c.put("/api/v1/wallet/allowances/admin1", json=body, headers=h)
+        frozen = c.put(
+            "/api/v1/wallet/allowances/admin1/freeze", json={"frozen": True, "reason": "smoke"}, headers=h
+        )
         listed = c.get("/api/v1/wallet/allowances", headers=h)
         mandates = c.get("/api/v1/wallet/mandates", headers=h)
         revoked = c.delete("/api/v1/wallet/mandates/missing", headers=h)
+        finance_mandates = c.get("/api/v1/wallet/finance/mandates", headers=h)
+        revocation = c.put(
+            "/api/v1/wallet/finance/mandates/missing/revocation", headers=h, json={"reason": "smoke"}
+        )
+        people = c.get("/api/v1/wallet/people", headers=h, params={"q": "admin"})
+        funding_users = c.get("/api/v1/wallet/finance/funding-users", headers=h, params={"q": "admin"})
         create = c.post(
             "/api/v1/wallet/mandates",
             headers=h,
@@ -3588,14 +3602,22 @@ class TestWalletMandates:
         )
         assert create.status_code == 404
         if seeded_app_both["backend"] == "duckdb":
-            for r in (put, listed, mandates, revoked):
+            for r in (put, frozen, listed, mandates, revoked, finance_mandates, revocation, people, funding_users):
                 assert r.status_code == 501
                 assert r.json()["error"] == "requires_postgres_backend"
             return
         assert put.status_code == 200, put.text
-        assert [a["user_id"] for a in listed.json()] == ["admin1"]
+        assert frozen.status_code == 200 and frozen.json()["after"]["frozen"] is True, frozen.text
+        assert [a["user"]["id"] for a in listed.json()] == ["admin1"]
         assert mandates.json() == []
         assert revoked.status_code == 404
+        assert finance_mandates.status_code == 200, finance_mandates.text
+        assert finance_mandates.json()["mandates"] == []
+        assert revocation.status_code == 404
+        assert people.status_code == 200, people.text
+        assert "admin1" in [p["id"] for p in people.json()]
+        assert funding_users.status_code == 200, funding_users.text
+        assert [p["id"] for p in funding_users.json()] == ["admin1"]
 
 
 class TestWalletAccess:
@@ -3656,9 +3678,9 @@ class TestWalletFinanceAccess:
         usage = c.get(f"{base}/usage", headers=h)
         writes = (
             c.put(f"{base}/missing/revocation", headers=h, json={"reason": "r"}),
-            c.put(f"{base}/missing/sharing", headers=h, json={"sharing": ["self"]}),
-            c.delete(f"{base}/missing/sharing-lock", headers=h),
-            c.post(f"{base}/missing/provisioning", headers=h),
+            c.put(f"{base}/missing/sharing", headers=h, json={"sharing": ["self"], "reason": "r"}),
+            c.delete(f"{base}/missing/sharing-lock", headers=h, params={"reason": "r"}),
+            c.post(f"{base}/missing/provisioning", headers=h, json={"reason": "r"}),
             c.post(f"{base}/missing/test-calls", headers=h, json={"tool": "apify_search_actors", "arguments": {}}),
         )
         if seeded_app_both["backend"] == "duckdb":
@@ -3757,6 +3779,10 @@ class TestWalletFinance:
     COVERED_ROUTES: ClassVar[set[str]] = {
         "GET /api/v1/wallet/overview",
         "GET /api/v1/wallet/finance/purchases",
+        "GET /api/v1/wallet/finance/purchases/{purchase_id}",
+        "GET /api/v1/wallet/finance/reconciliation",
+        "GET /api/v1/wallet/finance/ledger",
+        "GET /api/v1/wallet/finance/exposure",
         "GET /api/v1/wallet/merchants",
         "GET /api/v1/wallet/notices",
         "PATCH /api/v1/wallet/merchants/{merchant_id}",
@@ -3773,23 +3799,44 @@ class TestWalletFinance:
             c.get("/api/v1/wallet/merchants", headers=h),
             c.patch("/api/v1/wallet/merchants/missing", headers=h, json={"status": "observed"}),
             c.get("/api/v1/wallet/notices", headers=h),
-            c.post("/api/v1/wallet/freeze", headers=h),
-            c.post("/api/v1/wallet/unfreeze", headers=h),
-            c.post("/api/v1/wallet/resume-scan", headers=h),
+            c.post("/api/v1/wallet/freeze", headers=h, json={"reason": "smoke"}),
+            c.post("/api/v1/wallet/unfreeze", headers=h, json={}),
+            c.post("/api/v1/wallet/resume-scan", headers=h, json={"reason": "smoke"}),
+            c.get("/api/v1/wallet/finance/purchases/missing", headers=h),
+            c.get("/api/v1/wallet/finance/reconciliation", headers=h),
+            c.get("/api/v1/wallet/finance/ledger", headers=h),
+            c.get("/api/v1/wallet/finance/exposure", headers=h, params={"scope": "wallet"}),
         ]
         if seeded_app_both["backend"] == "duckdb":
             for r in responses:
                 assert r.status_code == 501
                 assert r.json()["error"] == "requires_postgres_backend"
             return
-        overview, purchases, merchants, patched, notices, freeze, unfreeze, resume = responses
+        (
+            overview,
+            purchases,
+            merchants,
+            patched,
+            notices,
+            freeze,
+            unfreeze,
+            resume,
+            purchase,
+            reconciliation,
+            ledger,
+            exposure,
+        ) = responses
         assert notices.status_code == 200 and notices.json() == {"notices": []}
         assert overview.status_code == 404
-        assert purchases.status_code == 200 and purchases.json() == []
+        assert purchases.status_code == 200 and purchases.json()["purchases"] == []
         assert merchants.status_code == 200 and merchants.json() == []
         assert patched.status_code == 404
         assert freeze.status_code == 404 and unfreeze.status_code == 404
         assert resume.status_code == 404
+        assert purchase.status_code == 404
+        assert reconciliation.status_code == 404
+        assert ledger.status_code == 404
+        assert exposure.status_code == 404
 
 
 KNOWN_UNTESTED = {

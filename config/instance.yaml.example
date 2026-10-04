@@ -2766,6 +2766,8 @@ studio:
 #   request_timeout_seconds: 30
 #   low_balance_usd: "10"
 #   unresolved_alert_minutes: 15
+#   reconciliation_stale_minutes: 30
+#   attention_window_days: 7
 #   intent_check_timeout_seconds: 15
 #   discovery_url: https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources
 #   access_call_timeout_seconds: 60
@@ -2779,3 +2781,5 @@ studio:
 #   access_recovery_retention_days: 15
 #   access_usage_unknown_after_seconds: 300
 #   access_operation_lease_seconds: 120
+#   export_max_concurrent: 4
+#   export_timeout_seconds: 120

@@ -274,6 +274,21 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/v1/wallet/notices": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
+    "GET /api/v1/wallet/finance/funding-users": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/ledger": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/mandates": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/reconciliation": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/people": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
     "GET /api/v1/wallet/access": (
         "wallet_access_repo() is PG-only (0189_wallet_purchased_access, A3 ratchet); "
         "see src/repositories/wallet_access_pg.py"

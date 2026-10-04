@@ -1510,6 +1510,36 @@
         "title": "AgentPromptBindingsResponse",
         "type": "object"
       },
+      "AgentRef": {
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "deleted"
+        ],
+        "title": "AgentRef",
+        "type": "object"
+      },
       "AgentResponseRequest": {
         "properties": {
           "background": {
@@ -2042,10 +2072,34 @@
             "title": "Daily Usd",
             "type": "string"
           },
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Updated At"
+          },
           "frozen": {
             "default": false,
             "title": "Frozen",
             "type": "boolean"
+          },
+          "frozen_reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frozen Reason"
           },
           "monthly_usd": {
             "title": "Monthly Usd",
@@ -2059,13 +2113,173 @@
         "title": "AllowanceBody",
         "type": "object"
       },
+      "AllowanceControlResult": {
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/AllowanceState"
+          },
+          "after_is_current": {
+            "title": "After Is Current",
+            "type": "boolean"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AllowanceState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exposure": {
+            "$ref": "#/components/schemas/ExposureView"
+          },
+          "exposure_before": {
+            "$ref": "#/components/schemas/ExposureView"
+          }
+        },
+        "required": [
+          "before",
+          "after",
+          "exposure_before",
+          "exposure",
+          "after_is_current"
+        ],
+        "title": "AllowanceControlResult",
+        "type": "object"
+      },
+      "AllowanceFreezeBody": {
+        "properties": {
+          "frozen": {
+            "title": "Frozen",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "frozen"
+        ],
+        "title": "AllowanceFreezeBody",
+        "type": "object"
+      },
+      "AllowanceState": {
+        "properties": {
+          "daily_usd": {
+            "title": "Daily Usd",
+            "type": "string"
+          },
+          "frozen": {
+            "title": "Frozen",
+            "type": "boolean"
+          },
+          "frozen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frozen At"
+          },
+          "frozen_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "frozen_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frozen Reason"
+          },
+          "monthly_usd": {
+            "title": "Monthly Usd",
+            "type": "string"
+          },
+          "set_by": {
+            "$ref": "#/components/schemas/PersonRef"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/PersonRef"
+          }
+        },
+        "required": [
+          "user",
+          "daily_usd",
+          "monthly_usd",
+          "frozen",
+          "frozen_reason",
+          "frozen_by",
+          "frozen_at",
+          "set_by",
+          "updated_at"
+        ],
+        "title": "AllowanceState",
+        "type": "object"
+      },
       "AllowanceView": {
         "properties": {
           "daily_usd": {
             "title": "Daily Usd",
             "type": "string"
           },
-          "email": {
+          "frozen": {
+            "title": "Frozen",
+            "type": "boolean"
+          },
+          "frozen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frozen At"
+          },
+          "frozen_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "frozen_reason": {
             "anyOf": [
               {
                 "type": "string"
@@ -2074,29 +2288,31 @@
                 "type": "null"
               }
             ],
-            "title": "Email"
-          },
-          "frozen": {
-            "title": "Frozen",
-            "type": "boolean"
+            "title": "Frozen Reason"
           },
           "monthly_usd": {
             "title": "Monthly Usd",
             "type": "string"
           },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
+          "pending_month_usd": {
+            "title": "Pending Month Usd",
+            "type": "string"
+          },
+          "pending_today_usd": {
+            "title": "Pending Today Usd",
+            "type": "string"
+          },
+          "period_basis": {
+            "const": "reservation_date",
+            "title": "Period Basis",
+            "type": "string"
           },
           "set_by": {
-            "title": "Set By",
+            "$ref": "#/components/schemas/PersonRef"
+          },
+          "timezone": {
+            "const": "UTC",
+            "title": "Timezone",
             "type": "string"
           },
           "updated_at": {
@@ -2104,20 +2320,34 @@
             "title": "Updated At",
             "type": "string"
           },
-          "user_id": {
-            "title": "User Id",
+          "used_month_usd": {
+            "title": "Used Month Usd",
             "type": "string"
+          },
+          "used_today_usd": {
+            "title": "Used Today Usd",
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/PersonRef"
           }
         },
         "required": [
-          "user_id",
-          "email",
-          "name",
+          "user",
           "daily_usd",
           "monthly_usd",
           "frozen",
+          "frozen_reason",
+          "frozen_by",
+          "frozen_at",
           "set_by",
-          "updated_at"
+          "updated_at",
+          "used_today_usd",
+          "pending_today_usd",
+          "used_month_usd",
+          "pending_month_usd",
+          "period_basis",
+          "timezone"
         ],
         "title": "AllowanceView",
         "type": "object"
@@ -2217,6 +2447,101 @@
           "text"
         ],
         "title": "AnonymizationPreviewRequest",
+        "type": "object"
+      },
+      "AppliedPurchaseFilters": {
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "mandate_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mandate Id"
+          },
+          "merchant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merchant Id"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "reserved",
+                    "signed",
+                    "settled",
+                    "released",
+                    "refused"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "title": "AppliedPurchaseFilters",
         "type": "object"
       },
       "AppliedRequest": {
@@ -2399,6 +2724,32 @@
           "share_id"
         ],
         "title": "ArtifactByShareResponse",
+        "type": "object"
+      },
+      "ArtifactCapabilities": {
+        "properties": {
+          "ask_agnes": {
+            "description": "The instance allows Ask Agnes in artifacts, so the per-artifact switch works.",
+            "title": "Ask Agnes",
+            "type": "boolean"
+          },
+          "edit": {
+            "description": "The caller may change the artifact's settings (Editor or better).",
+            "title": "Edit",
+            "type": "boolean"
+          },
+          "share": {
+            "description": "The caller may change who can open it (owner or admin).",
+            "title": "Share",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "edit",
+          "share",
+          "ask_agnes"
+        ],
+        "title": "ArtifactCapabilities",
         "type": "object"
       },
       "ArtifactCodeReview": {
@@ -4736,6 +5087,32 @@
             ],
             "description": "Who can reach the artifact, derived server-side: public link, everyone on the instance, only the owner (no group, role or person grant), or selected people.",
             "title": "Access Label"
+          },
+          "all_topics": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Every normalized topic of the head version's keywords, stoplist removed, no limit.",
+            "title": "All Topics"
+          },
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the caller may do with this row, so a client never has to guess."
           },
           "chat_agent_id": {
             "anyOf": [
@@ -10325,6 +10702,56 @@
         "title": "CategoryEntry",
         "type": "object"
       },
+      "ChainObservation": {
+        "properties": {
+          "balance_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance Usd"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "enum": [
+                  "chain_mismatch",
+                  "not_configured",
+                  "chain_unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          }
+        },
+        "required": [
+          "balance_usd",
+          "error",
+          "observed_at"
+        ],
+        "title": "ChainObservation",
+        "type": "object"
+      },
       "ChatSecretsBody": {
         "properties": {
           "anthropic_api_key": {
@@ -13865,6 +14292,77 @@
         "title": "CuratedPlugin",
         "type": "object"
       },
+      "CurrentFigures": {
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "available_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Usd"
+          },
+          "ledger_balance_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ledger Balance Usd"
+          },
+          "ledger_unknown_reason": {
+            "anyOf": [
+              {
+                "const": "no_journal_entries",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ledger Unknown Reason"
+          },
+          "pending_count": {
+            "title": "Pending Count",
+            "type": "integer"
+          },
+          "pending_usd": {
+            "title": "Pending Usd",
+            "type": "string"
+          },
+          "signed_count": {
+            "title": "Signed Count",
+            "type": "integer"
+          },
+          "signed_pending_usd": {
+            "title": "Signed Pending Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "as_of",
+          "ledger_balance_usd",
+          "ledger_unknown_reason",
+          "available_usd",
+          "pending_usd",
+          "pending_count",
+          "signed_pending_usd",
+          "signed_count"
+        ],
+        "title": "CurrentFigures",
+        "type": "object"
+      },
       "DataAppDeployOut": {
         "description": "Body of `POST /api/data-apps/{slug}/deploy`.",
         "properties": {
@@ -16467,6 +16965,59 @@
         "title": "DeliveryTestResult",
         "type": "object"
       },
+      "DeliveryView": {
+        "properties": {
+          "body_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Bytes"
+          },
+          "body_retained": {
+            "title": "Body Retained",
+            "type": "boolean"
+          },
+          "outcome": {
+            "enum": [
+              "response_received",
+              "merchant_error",
+              "no_response",
+              "not_sent"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "response_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Status"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "outcome",
+          "response_status",
+          "body_retained",
+          "body_bytes",
+          "truncated"
+        ],
+        "title": "DeliveryView",
+        "type": "object"
+      },
       "DeployRequest": {
         "properties": {
           "mode": {
@@ -17656,6 +18207,90 @@
         "title": "EffectiveExecutionProfile",
         "type": "object"
       },
+      "EffectiveLimits": {
+        "properties": {
+          "allowance_frozen": {
+            "title": "Allowance Frozen",
+            "type": "boolean"
+          },
+          "allowance_remaining_month_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowance Remaining Month Usd"
+          },
+          "allowance_remaining_today_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowance Remaining Today Usd"
+          },
+          "merchant_limits_apply": {
+            "const": true,
+            "title": "Merchant Limits Apply",
+            "type": "boolean"
+          },
+          "per_purchase_cap_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Purchase Cap Usd"
+          },
+          "wallet_available_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wallet Available Usd"
+          },
+          "wallet_max_purchase_usd": {
+            "title": "Wallet Max Purchase Usd",
+            "type": "string"
+          },
+          "wallet_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wallet Status"
+          }
+        },
+        "required": [
+          "allowance_remaining_today_usd",
+          "allowance_remaining_month_usd",
+          "allowance_frozen",
+          "per_purchase_cap_usd",
+          "wallet_max_purchase_usd",
+          "merchant_limits_apply",
+          "wallet_available_usd",
+          "wallet_status"
+        ],
+        "title": "EffectiveLimits",
+        "type": "object"
+      },
       "ElevationRequest": {
         "properties": {
           "paused": {
@@ -18066,6 +18701,51 @@
           "policy"
         ],
         "title": "ExecutionProfileResponse",
+        "type": "object"
+      },
+      "ExposureView": {
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reserved_usd": {
+            "title": "Reserved Usd",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "wallet",
+              "user",
+              "mandate",
+              "merchant"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "signed_usd": {
+            "title": "Signed Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "id",
+          "reserved_usd",
+          "signed_usd",
+          "count",
+          "as_of"
+        ],
+        "title": "ExposureView",
         "type": "object"
       },
       "ExtractionRunOptions": {
@@ -18806,19 +19486,233 @@
         "title": "FinanceAccessView",
         "type": "object"
       },
-      "FinancePurchaseView": {
+      "FinanceMandatePage": {
         "properties": {
-          "agent_id": {
-            "title": "Agent Id",
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
             "type": "string"
+          },
+          "last_page": {
+            "title": "Last Page",
+            "type": "boolean"
+          },
+          "mandates": {
+            "items": {
+              "$ref": "#/components/schemas/FinanceMandateView"
+            },
+            "title": "Mandates",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mandates",
+          "next_cursor",
+          "last_page",
+          "total",
+          "as_of"
+        ],
+        "title": "FinanceMandatePage",
+        "type": "object"
+      },
+      "FinanceMandateView": {
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentRef"
           },
           "amount_usd": {
             "title": "Amount Usd",
             "type": "string"
           },
-          "funding_user_id": {
-            "title": "Funding User Id",
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
             "type": "string"
+          },
+          "effective_limits": {
+            "$ref": "#/components/schemas/EffectiveLimits"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "funding_user": {
+            "$ref": "#/components/schemas/PersonRef"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mandate_remaining_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mandate Remaining Usd"
+          },
+          "pending_usd": {
+            "title": "Pending Usd",
+            "type": "string"
+          },
+          "per_purchase_cap_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Purchase Cap Usd"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "revoke_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoke Reason"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "revoked_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "settled_usd": {
+            "title": "Settled Usd",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "revoked",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "task": {
+            "title": "Task",
+            "type": "string"
+          },
+          "usage_window": {
+            "$ref": "#/components/schemas/UsageWindow"
+          }
+        },
+        "required": [
+          "id",
+          "funding_user",
+          "agent",
+          "session_id",
+          "task",
+          "amount_usd",
+          "period",
+          "per_purchase_cap_usd",
+          "usage_window",
+          "settled_usd",
+          "pending_usd",
+          "mandate_remaining_usd",
+          "effective_limits",
+          "expires_at",
+          "status",
+          "revoked_by",
+          "revoked_at",
+          "revoke_reason",
+          "created_at"
+        ],
+        "title": "FinanceMandateView",
+        "type": "object"
+      },
+      "FinancePurchaseDetail": {
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentRef"
+          },
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/DeliveryView"
+          },
+          "delivery_outcome": {
+            "enum": [
+              "response_received",
+              "merchant_error",
+              "no_response",
+              "not_sent"
+            ],
+            "title": "Delivery Outcome",
+            "type": "string"
+          },
+          "expected_deliverable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Deliverable"
+          },
+          "funding_user": {
+            "$ref": "#/components/schemas/PersonRef"
           },
           "id": {
             "title": "Id",
@@ -18832,34 +19726,43 @@
             "title": "Kind",
             "type": "string"
           },
+          "mandate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PurchaseMandateSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "mandate_id": {
             "title": "Mandate Id",
             "type": "string"
           },
-          "merchant_id": {
+          "merchant": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/MerchantRef"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Merchant Id"
-          },
-          "merchant_origin": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Merchant Origin"
+            ]
           },
           "network": {
             "title": "Network",
+            "type": "string"
+          },
+          "payment_state": {
+            "enum": [
+              "reserved",
+              "signed",
+              "settled",
+              "released",
+              "refused"
+            ],
+            "title": "Payment State",
             "type": "string"
           },
           "purpose": {
@@ -18889,6 +19792,18 @@
             "title": "Reserved At",
             "type": "string"
           },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
           "response_sha256": {
             "anyOf": [
               {
@@ -18911,42 +19826,25 @@
             ],
             "title": "Response Size"
           },
-          "response_status": {
+          "settlement": {
             "anyOf": [
               {
-                "type": "integer"
+                "$ref": "#/components/schemas/SettlementView"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Response Status"
+            ]
           },
-          "session_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Session Id"
+          "technical": {
+            "$ref": "#/components/schemas/PurchaseTechnicalView"
           },
-          "state": {
-            "title": "State",
-            "type": "string"
-          },
-          "turn_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Turn Id"
+          "timeline": {
+            "items": {
+              "$ref": "#/components/schemas/TimelineEvent"
+            },
+            "title": "Timeline",
+            "type": "array"
           },
           "tx_hash": {
             "anyOf": [
@@ -18967,26 +19865,294 @@
         "required": [
           "id",
           "reserved_at",
-          "funding_user_id",
-          "agent_id",
-          "session_id",
-          "turn_id",
+          "resolved_at",
+          "funding_user",
+          "agent",
           "mandate_id",
-          "merchant_id",
-          "merchant_origin",
+          "merchant",
           "url",
           "purpose",
           "amount_usd",
-          "state",
+          "payment_state",
+          "delivery_outcome",
           "refusal",
           "tx_hash",
-          "response_status",
+          "network",
+          "kind",
+          "response_size",
+          "response_sha256",
+          "expected_deliverable",
+          "mandate",
+          "timeline",
+          "settlement",
+          "delivery",
+          "technical"
+        ],
+        "title": "FinancePurchaseDetail",
+        "type": "object"
+      },
+      "FinancePurchasePage": {
+        "properties": {
+          "applied_filters": {
+            "$ref": "#/components/schemas/AppliedPurchaseFilters"
+          },
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "last_page": {
+            "title": "Last Page",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "order": {
+            "enum": [
+              "desc",
+              "asc"
+            ],
+            "title": "Order",
+            "type": "string"
+          },
+          "purchases": {
+            "items": {
+              "$ref": "#/components/schemas/FinancePurchaseView"
+            },
+            "title": "Purchases",
+            "type": "array"
+          },
+          "sort": {
+            "enum": [
+              "reserved_at",
+              "amount"
+            ],
+            "title": "Sort",
+            "type": "string"
+          },
+          "timezone": {
+            "const": "UTC",
+            "title": "Timezone",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "purchases",
+          "next_cursor",
+          "last_page",
+          "total",
+          "applied_filters",
+          "sort",
+          "order",
+          "timezone",
+          "as_of"
+        ],
+        "title": "FinancePurchasePage",
+        "type": "object"
+      },
+      "FinancePurchaseView": {
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentRef"
+          },
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "delivery_outcome": {
+            "enum": [
+              "response_received",
+              "merchant_error",
+              "no_response",
+              "not_sent"
+            ],
+            "title": "Delivery Outcome",
+            "type": "string"
+          },
+          "funding_user": {
+            "$ref": "#/components/schemas/PersonRef"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "fetch",
+              "access"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "mandate_id": {
+            "title": "Mandate Id",
+            "type": "string"
+          },
+          "merchant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MerchantRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "network": {
+            "title": "Network",
+            "type": "string"
+          },
+          "payment_state": {
+            "enum": [
+              "reserved",
+              "signed",
+              "settled",
+              "released",
+              "refused"
+            ],
+            "title": "Payment State",
+            "type": "string"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
+          "reserved_at": {
+            "format": "date-time",
+            "title": "Reserved At",
+            "type": "string"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "response_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Sha256"
+          },
+          "response_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Size"
+          },
+          "tx_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tx Hash"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reserved_at",
+          "resolved_at",
+          "funding_user",
+          "agent",
+          "mandate_id",
+          "merchant",
+          "url",
+          "purpose",
+          "amount_usd",
+          "payment_state",
+          "delivery_outcome",
+          "refusal",
+          "tx_hash",
           "network",
           "kind",
           "response_size",
           "response_sha256"
         ],
         "title": "FinancePurchaseView",
+        "type": "object"
+      },
+      "FinanceSharingBody": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sharing": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Sharing",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sharing"
+        ],
+        "title": "FinanceSharingBody",
         "type": "object"
       },
       "FollowUpIn": {
@@ -19040,6 +20206,23 @@
           "name"
         ],
         "title": "ForkRequest",
+        "type": "object"
+      },
+      "FreezeBody": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "FreezeBody",
         "type": "object"
       },
       "FreezeRequest": {
@@ -21743,6 +22926,178 @@
         "title": "KnowledgeDigestRef",
         "type": "object"
       },
+      "LastDeposit": {
+        "properties": {
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "tx_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tx Hash"
+          }
+        },
+        "required": [
+          "amount_usd",
+          "at",
+          "tx_hash"
+        ],
+        "title": "LastDeposit",
+        "type": "object"
+      },
+      "LedgerEntryView": {
+        "properties": {
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "explorer_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explorer Url"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "topup",
+              "purchase",
+              "outflow_unexplained"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "purchase_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Id"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "time_basis": {
+            "enum": [
+              "chain",
+              "recorded"
+            ],
+            "title": "Time Basis",
+            "type": "string"
+          },
+          "tx_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tx Hash"
+          }
+        },
+        "required": [
+          "id",
+          "occurred_at",
+          "recorded_at",
+          "time_basis",
+          "kind",
+          "amount_usd",
+          "purchase_id",
+          "tx_hash",
+          "explorer_url"
+        ],
+        "title": "LedgerEntryView",
+        "type": "object"
+      },
+      "LedgerPage": {
+        "properties": {
+          "applied_filters": {
+            "additionalProperties": true,
+            "title": "Applied Filters",
+            "type": "object"
+          },
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerEntryView"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "last_page": {
+            "title": "Last Page",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "timezone": {
+            "const": "UTC",
+            "title": "Timezone",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries",
+          "next_cursor",
+          "last_page",
+          "total",
+          "applied_filters",
+          "timezone",
+          "as_of"
+        ],
+        "title": "LedgerPage",
+        "type": "object"
+      },
       "LibraryPreviewItem": {
         "description": "One row of a person's Library, as the Simulate lens previews it.",
         "properties": {
@@ -22101,6 +23456,94 @@
           "started_at"
         ],
         "title": "LintRun",
+        "type": "object"
+      },
+      "LiveConditionView": {
+        "properties": {
+          "action_href": {
+            "title": "Action Href",
+            "type": "string"
+          },
+          "action_label": {
+            "title": "Action Label",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "entity_type": {
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "incident_key": {
+            "title": "Incident Key",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "low_balance",
+              "reconciliation_halted",
+              "reconciliation_stale",
+              "unexplained_outflow",
+              "overdue_settlement"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "urgent",
+              "warning"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "source": {
+            "const": "live",
+            "title": "Source",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "key",
+          "incident_key",
+          "kind",
+          "severity",
+          "entity_type",
+          "entity_id",
+          "title",
+          "detail",
+          "action_label",
+          "action_href",
+          "since"
+        ],
+        "title": "LiveConditionView",
         "type": "object"
       },
       "LocalMdRequest": {
@@ -22546,6 +23989,35 @@
         "title": "MagicLinkVerify",
         "type": "object"
       },
+      "MandateControlResult": {
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/MandateState"
+          },
+          "after_is_current": {
+            "title": "After Is Current",
+            "type": "boolean"
+          },
+          "before": {
+            "$ref": "#/components/schemas/MandateState"
+          },
+          "exposure": {
+            "$ref": "#/components/schemas/ExposureView"
+          },
+          "exposure_before": {
+            "$ref": "#/components/schemas/ExposureView"
+          }
+        },
+        "required": [
+          "before",
+          "after",
+          "exposure_before",
+          "exposure",
+          "after_is_current"
+        ],
+        "title": "MandateControlResult",
+        "type": "object"
+      },
       "MandateCreateBody": {
         "properties": {
           "agent_id": {
@@ -22635,6 +24107,60 @@
           "task"
         ],
         "title": "MandateSpec",
+        "type": "object"
+      },
+      "MandateState": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "revoke_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoke Reason"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "revoked_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "revoked_by",
+          "revoked_at",
+          "revoke_reason"
+        ],
+        "title": "MandateState",
         "type": "object"
       },
       "MandateView": {
@@ -23897,6 +25423,72 @@
         "title": "MemoryStatsResponse",
         "type": "object"
       },
+      "MerchantControlResult": {
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/MerchantView"
+          },
+          "after_is_current": {
+            "title": "After Is Current",
+            "type": "boolean"
+          },
+          "before": {
+            "$ref": "#/components/schemas/MerchantView"
+          },
+          "exposure": {
+            "$ref": "#/components/schemas/ExposureView"
+          },
+          "exposure_before": {
+            "$ref": "#/components/schemas/ExposureView"
+          }
+        },
+        "required": [
+          "before",
+          "after",
+          "exposure_before",
+          "exposure",
+          "after_is_current"
+        ],
+        "title": "MerchantControlResult",
+        "type": "object"
+      },
+      "MerchantRef": {
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          }
+        },
+        "required": [
+          "id",
+          "origin",
+          "display_name"
+        ],
+        "title": "MerchantRef",
+        "type": "object"
+      },
       "MerchantStatusBody": {
         "properties": {
           "daily_usd": {
@@ -23924,7 +25516,6 @@
           "reason": {
             "anyOf": [
               {
-                "maxLength": 500,
                 "type": "string"
               },
               {
@@ -23978,6 +25569,16 @@
             ],
             "title": "Display Name"
           },
+          "first_seen_agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "first_seen_agent_id": {
             "anyOf": [
               {
@@ -24012,12 +25613,12 @@
             "title": "Origin",
             "type": "string"
           },
-          "outstanding_usd": {
-            "title": "Outstanding Usd",
-            "type": "string"
-          },
           "pay_to": {
             "title": "Pay To",
+            "type": "string"
+          },
+          "pending_usd": {
+            "title": "Pending Usd",
             "type": "string"
           },
           "published_max_usd": {
@@ -24031,6 +25632,14 @@
             ],
             "title": "Published Max Usd"
           },
+          "purchase_count": {
+            "title": "Purchase Count",
+            "type": "integer"
+          },
+          "settled_count": {
+            "title": "Settled Count",
+            "type": "integer"
+          },
           "spent_month_usd": {
             "title": "Spent Month Usd",
             "type": "string"
@@ -24042,6 +25651,28 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "status_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Changed At"
+          },
+          "status_changed_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status_reason": {
             "anyOf": [
@@ -24073,8 +25704,13 @@
           "published_max_usd",
           "spent_today_usd",
           "spent_month_usd",
-          "outstanding_usd",
+          "pending_usd",
           "first_seen_agent_id",
+          "first_seen_agent",
+          "purchase_count",
+          "settled_count",
+          "status_changed_by",
+          "status_changed_at",
           "created_at",
           "updated_at"
         ],
@@ -24677,6 +26313,130 @@
           "edited"
         ],
         "title": "NextActionAcceptBody",
+        "type": "object"
+      },
+      "NoticeItemView": {
+        "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "acknowledged_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "incident_key": {
+            "title": "Incident Key",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "notice_id": {
+            "title": "Notice Id",
+            "type": "string"
+          },
+          "related": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RelatedRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "severity": {
+            "enum": [
+              "urgent",
+              "warning",
+              "info"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "source": {
+            "const": "notice",
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "acknowledged",
+              "resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "key",
+          "incident_key",
+          "notice_id",
+          "kind",
+          "severity",
+          "status",
+          "title",
+          "created_at",
+          "acknowledged_by",
+          "acknowledged_at",
+          "resolved_by",
+          "resolved_at",
+          "related"
+        ],
+        "title": "NoticeItemView",
         "type": "object"
       },
       "OAuthClientConfigRequest": {
@@ -26273,6 +28033,48 @@
         "title": "PatchItemRequest",
         "type": "object"
       },
+      "PersonRef": {
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "email",
+          "deleted"
+        ],
+        "title": "PersonRef",
+        "type": "object"
+      },
       "PersonalFlagRequest": {
         "properties": {
           "is_personal": {
@@ -27650,6 +29452,59 @@
         "title": "PurchaseBody",
         "type": "object"
       },
+      "PurchaseMandateSummary": {
+        "properties": {
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          }
+        },
+        "required": [
+          "id",
+          "task",
+          "amount_usd",
+          "period",
+          "expires_at",
+          "status"
+        ],
+        "title": "PurchaseMandateSummary",
+        "type": "object"
+      },
       "PurchaseOutcomeView": {
         "properties": {
           "amount_usd": {
@@ -27814,6 +29669,90 @@
         "title": "PurchaseQuoteView",
         "type": "object"
       },
+      "PurchaseTechnicalView": {
+        "properties": {
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "nonce": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nonce"
+          },
+          "request_sha256": {
+            "title": "Request Sha256",
+            "type": "string"
+          },
+          "response_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Sha256"
+          },
+          "send_attempts": {
+            "title": "Send Attempts",
+            "type": "integer"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          },
+          "valid_before": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid Before"
+          }
+        },
+        "required": [
+          "session_id",
+          "turn_id",
+          "method",
+          "request_sha256",
+          "response_sha256",
+          "nonce",
+          "valid_before",
+          "send_attempts"
+        ],
+        "title": "PurchaseTechnicalView",
+        "type": "object"
+      },
       "QueryRequest": {
         "properties": {
           "limit": {
@@ -27940,6 +29879,24 @@
         "title": "RateRequest",
         "type": "object"
       },
+      "ReasonBody": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "ReasonBody",
+        "type": "object"
+      },
       "ReattachRequest": {
         "properties": {
           "confirm_reattach": {
@@ -28047,6 +30004,428 @@
           "name"
         ],
         "title": "RecipeRelatedTable",
+        "type": "object"
+      },
+      "ReconciliationBridge": {
+        "properties": {
+          "reserved_before_settled_in_usd": {
+            "title": "Reserved Before Settled In Usd",
+            "type": "string"
+          },
+          "reserved_in_period_settled_usd": {
+            "title": "Reserved In Period Settled Usd",
+            "type": "string"
+          },
+          "reserved_in_settled_after_usd": {
+            "title": "Reserved In Settled After Usd",
+            "type": "string"
+          },
+          "reserved_in_still_pending_usd": {
+            "title": "Reserved In Still Pending Usd",
+            "type": "string"
+          },
+          "settled_in_period_usd": {
+            "title": "Settled In Period Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reserved_in_period_settled_usd",
+          "settled_in_period_usd",
+          "reserved_before_settled_in_usd",
+          "reserved_in_settled_after_usd",
+          "reserved_in_still_pending_usd"
+        ],
+        "title": "ReconciliationBridge",
+        "type": "object"
+      },
+      "ReconciliationCurrent": {
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "available_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Usd"
+          },
+          "chain_balance_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chain Balance Usd"
+          },
+          "chain_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chain Error"
+          },
+          "chain_observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chain Observed At"
+          },
+          "halted_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Halted Reason"
+          },
+          "ledger_balance_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ledger Balance Usd"
+          },
+          "ledger_unknown_reason": {
+            "anyOf": [
+              {
+                "const": "no_journal_entries",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ledger Unknown Reason"
+          },
+          "pending_count": {
+            "title": "Pending Count",
+            "type": "integer"
+          },
+          "pending_usd": {
+            "title": "Pending Usd",
+            "type": "string"
+          },
+          "reconciled_through_block": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciled Through Block"
+          },
+          "reconciliation_status": {
+            "enum": [
+              "current",
+              "delayed",
+              "halted"
+            ],
+            "title": "Reconciliation Status",
+            "type": "string"
+          },
+          "scan_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Checked At"
+          },
+          "signed_count": {
+            "title": "Signed Count",
+            "type": "integer"
+          },
+          "signed_pending_usd": {
+            "title": "Signed Pending Usd",
+            "type": "string"
+          },
+          "unreconciled_difference_unknown_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reconciliation_not_current",
+                  "chain_balance_unknown",
+                  "ledger_balance_unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unreconciled Difference Unknown Reason"
+          },
+          "unreconciled_difference_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unreconciled Difference Usd"
+          }
+        },
+        "required": [
+          "as_of",
+          "ledger_balance_usd",
+          "ledger_unknown_reason",
+          "pending_usd",
+          "pending_count",
+          "signed_pending_usd",
+          "signed_count",
+          "available_usd",
+          "chain_balance_usd",
+          "chain_observed_at",
+          "chain_error",
+          "unreconciled_difference_usd",
+          "unreconciled_difference_unknown_reason",
+          "reconciled_through_block",
+          "scan_checked_at",
+          "reconciliation_status",
+          "halted_reason"
+        ],
+        "title": "ReconciliationCurrent",
+        "type": "object"
+      },
+      "ReconciliationPeriod": {
+        "properties": {
+          "adjustments_usd": {
+            "title": "Adjustments Usd",
+            "type": "string"
+          },
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "basis": {
+            "const": "chain_date",
+            "title": "Basis",
+            "type": "string"
+          },
+          "bridge": {
+            "$ref": "#/components/schemas/ReconciliationBridge"
+          },
+          "closing_ledger_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closing Ledger Usd"
+          },
+          "closing_unknown_reason": {
+            "anyOf": [
+              {
+                "const": "no_journal_entries_before_bound",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closing Unknown Reason"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "deposit_count": {
+            "title": "Deposit Count",
+            "type": "integer"
+          },
+          "deposits_usd": {
+            "title": "Deposits Usd",
+            "type": "string"
+          },
+          "opening_unknown_reason": {
+            "anyOf": [
+              {
+                "const": "no_journal_entries_before_bound",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening Unknown Reason"
+          },
+          "opening_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening Usd"
+          },
+          "reconciled_through": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciled Through"
+          },
+          "recorded_basis_entries": {
+            "title": "Recorded Basis Entries",
+            "type": "integer"
+          },
+          "settled_count": {
+            "title": "Settled Count",
+            "type": "integer"
+          },
+          "settled_outflows_usd": {
+            "title": "Settled Outflows Usd",
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "timezone": {
+            "const": "UTC",
+            "title": "Timezone",
+            "type": "string"
+          },
+          "unexplained_count": {
+            "title": "Unexplained Count",
+            "type": "integer"
+          },
+          "unexplained_outflows_usd": {
+            "title": "Unexplained Outflows Usd",
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "timezone",
+          "basis",
+          "as_of",
+          "complete",
+          "reconciled_through",
+          "opening_usd",
+          "opening_unknown_reason",
+          "deposits_usd",
+          "deposit_count",
+          "settled_outflows_usd",
+          "settled_count",
+          "unexplained_outflows_usd",
+          "unexplained_count",
+          "adjustments_usd",
+          "closing_ledger_usd",
+          "closing_unknown_reason",
+          "recorded_basis_entries",
+          "bridge"
+        ],
+        "title": "ReconciliationPeriod",
+        "type": "object"
+      },
+      "ReconciliationState": {
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "cursor_block": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor Block"
+          },
+          "halted_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Halted Reason"
+          },
+          "status": {
+            "enum": [
+              "current",
+              "delayed",
+              "halted"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "checked_at",
+          "cursor_block",
+          "halted_reason"
+        ],
+        "title": "ReconciliationState",
         "type": "object"
       },
       "RefreshGroupsResponse": {
@@ -28487,6 +30866,30 @@
           "target"
         ],
         "title": "RelatedAdd",
+        "type": "object"
+      },
+      "RelatedRef": {
+        "properties": {
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "purchase",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "href"
+        ],
+        "title": "RelatedRef",
         "type": "object"
       },
       "RememberBody": {
@@ -28935,6 +31338,17 @@
       },
       "ResumeScanBody": {
         "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
           "wallet_id": {
             "anyOf": [
               {
@@ -28948,21 +31362,6 @@
           }
         },
         "title": "ResumeScanBody",
-        "type": "object"
-      },
-      "RevocationBody": {
-        "properties": {
-          "reason": {
-            "maxLength": 500,
-            "minLength": 1,
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "title": "RevocationBody",
         "type": "object"
       },
       "RotateSecretRequest": {
@@ -31737,6 +34136,56 @@
           }
         },
         "title": "SettingsUpdate",
+        "type": "object"
+      },
+      "SettlementView": {
+        "properties": {
+          "block_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Number"
+          },
+          "block_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Time"
+          },
+          "explorer_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explorer Url"
+          },
+          "tx_hash": {
+            "title": "Tx Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tx_hash",
+          "block_number",
+          "block_time",
+          "explorer_url"
+        ],
+        "title": "SettlementView",
         "type": "object"
       },
       "SetupCodeResponse": {
@@ -35236,6 +37685,52 @@
         "title": "TestResult",
         "type": "object"
       },
+      "TimelineEvent": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "event": {
+            "enum": [
+              "reserved",
+              "signed",
+              "sent",
+              "settled",
+              "released",
+              "refused"
+            ],
+            "title": "Event",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "at",
+          "detail"
+        ],
+        "title": "TimelineEvent",
+        "type": "object"
+      },
       "ToggleRequest": {
         "properties": {
           "enabled": {
@@ -35991,6 +38486,23 @@
           "comments"
         ],
         "title": "UiPreviewSummary",
+        "type": "object"
+      },
+      "UnfreezeBody": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "UnfreezeBody",
         "type": "object"
       },
       "UpdateAgentRequest": {
@@ -37633,6 +40145,49 @@
         "title": "UrlPolicyVerdict",
         "type": "object"
       },
+      "UsageWindow": {
+        "properties": {
+          "end": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "kind": {
+            "enum": [
+              "monthly",
+              "lifetime"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          }
+        },
+        "required": [
+          "kind",
+          "start",
+          "end"
+        ],
+        "title": "UsageWindow",
+        "type": "object"
+      },
       "UseCase": {
         "description": "One \"When to use it\" example from marketplace-metadata.json.\nCurator-authored: friendly title + 1-2-sentence description + the\nliteral prompt the user would paste into Claude Code.",
         "properties": {
@@ -38128,6 +40683,35 @@
         "title": "VoteRequest",
         "type": "object"
       },
+      "WalletControlResult": {
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/WalletState"
+          },
+          "after_is_current": {
+            "title": "After Is Current",
+            "type": "boolean"
+          },
+          "before": {
+            "$ref": "#/components/schemas/WalletState"
+          },
+          "exposure": {
+            "$ref": "#/components/schemas/ExposureView"
+          },
+          "exposure_before": {
+            "$ref": "#/components/schemas/ExposureView"
+          }
+        },
+        "required": [
+          "before",
+          "after",
+          "exposure_before",
+          "exposure",
+          "after_is_current"
+        ],
+        "title": "WalletControlResult",
+        "type": "object"
+      },
       "WalletError": {
         "properties": {
           "detail": {
@@ -38206,12 +40790,35 @@
             "title": "Id",
             "type": "string"
           },
+          "incident_key": {
+            "title": "Incident Key",
+            "type": "string"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
           },
           "message": {
             "title": "Message",
+            "type": "string"
+          },
+          "related": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RelatedRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "severity": {
+            "enum": [
+              "urgent",
+              "warning",
+              "info"
+            ],
+            "title": "Severity",
             "type": "string"
           },
           "title": {
@@ -38222,8 +40829,11 @@
         "required": [
           "id",
           "kind",
+          "severity",
+          "incident_key",
           "title",
           "message",
+          "related",
           "created_at",
           "delivered_at"
         ],
@@ -38252,18 +40862,65 @@
             "title": "Address",
             "type": "string"
           },
-          "balance_error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Balance Error"
+          "asset": {
+            "const": "USDC",
+            "title": "Asset",
+            "type": "string"
           },
-          "balance_usd": {
+          "attention": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "live": "#/components/schemas/LiveConditionView",
+                  "notice": "#/components/schemas/NoticeItemView"
+                },
+                "propertyName": "source"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/LiveConditionView"
+                },
+                {
+                  "$ref": "#/components/schemas/NoticeItemView"
+                }
+              ]
+            },
+            "title": "Attention",
+            "type": "array"
+          },
+          "can_control": {
+            "title": "Can Control",
+            "type": "boolean"
+          },
+          "chain": {
+            "$ref": "#/components/schemas/ChainObservation"
+          },
+          "chain_id": {
+            "title": "Chain Id",
+            "type": "integer"
+          },
+          "current": {
+            "$ref": "#/components/schemas/CurrentFigures"
+          },
+          "funds": {
+            "enum": [
+              "real",
+              "test"
+            ],
+            "title": "Funds",
+            "type": "string"
+          },
+          "last_deposit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LastDeposit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "low_balance_threshold_usd": {
             "anyOf": [
               {
                 "type": "string"
@@ -38272,30 +40929,19 @@
                 "type": "null"
               }
             ],
-            "title": "Balance Usd"
+            "title": "Low Balance Threshold Usd"
           },
           "network": {
             "title": "Network",
             "type": "string"
           },
-          "outstanding_usd": {
-            "title": "Outstanding Usd",
+          "period_basis": {
+            "const": "reservation_date",
+            "title": "Period Basis",
             "type": "string"
           },
-          "scan_cursor_block": {
-            "title": "Scan Cursor Block",
-            "type": "integer"
-          },
-          "scan_halted_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Scan Halted Reason"
+          "reconciliation": {
+            "$ref": "#/components/schemas/ReconciliationState"
           },
           "settled_month_usd": {
             "title": "Settled Month Usd",
@@ -38305,27 +40951,70 @@
             "title": "Settled Today Usd",
             "type": "string"
           },
-          "signed_count": {
-            "title": "Signed Count",
-            "type": "integer"
-          },
           "status": {
             "title": "Status",
+            "type": "string"
+          },
+          "status_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Changed At"
+          },
+          "status_changed_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason"
+          },
+          "timezone": {
+            "const": "UTC",
+            "title": "Timezone",
             "type": "string"
           }
         },
         "required": [
           "address",
           "network",
+          "funds",
+          "asset",
+          "chain_id",
           "status",
-          "balance_usd",
-          "balance_error",
-          "outstanding_usd",
+          "status_changed_by",
+          "status_changed_at",
+          "status_reason",
+          "current",
+          "chain",
+          "reconciliation",
           "settled_today_usd",
           "settled_month_usd",
-          "signed_count",
-          "scan_cursor_block",
-          "scan_halted_reason"
+          "period_basis",
+          "timezone",
+          "last_deposit",
+          "low_balance_threshold_usd",
+          "attention",
+          "can_control"
         ],
         "title": "WalletOverview",
         "type": "object"
@@ -38385,6 +41074,32 @@
           "refusal"
         ],
         "title": "WalletPurchaseSummary",
+        "type": "object"
+      },
+      "WalletReconciliation": {
+        "properties": {
+          "asset": {
+            "title": "Asset",
+            "type": "string"
+          },
+          "current": {
+            "$ref": "#/components/schemas/ReconciliationCurrent"
+          },
+          "network": {
+            "title": "Network",
+            "type": "string"
+          },
+          "period": {
+            "$ref": "#/components/schemas/ReconciliationPeriod"
+          }
+        },
+        "required": [
+          "period",
+          "current",
+          "asset",
+          "network"
+        ],
+        "title": "WalletReconciliation",
         "type": "object"
       },
       "WalletRpcBody": {
@@ -38463,16 +41178,64 @@
             "title": "Network",
             "type": "string"
           },
+          "scan_halted_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Halted Reason"
+          },
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "status_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Changed At"
+          },
+          "status_changed_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason"
           }
         },
         "required": [
           "id",
           "address",
           "network",
-          "status"
+          "status",
+          "status_changed_by",
+          "status_changed_at",
+          "status_reason",
+          "scan_halted_reason"
         ],
         "title": "WalletState",
         "type": "object"
@@ -39811,6 +42574,33 @@
           "body"
         ],
         "title": "CommentCreate",
+        "type": "object"
+      },
+      "app__api__wallet_access_models__RevocationBody": {
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "RevocationBody",
+        "type": "object"
+      },
+      "app__api__wallet_mandates__RevocationBody": {
+        "properties": {
+          "reason": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "title": "RevocationBody",
         "type": "object"
       },
       "app__api__welcome__TemplateGetResponse": {
@@ -73358,7 +76148,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``.",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``.",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -106737,7 +109527,7 @@
     },
     "/api/v1/wallet/access/{access_id}/usage": {
       "get": {
-        "description": "Access Usage of one Purchased Access, counted per outcome and grouped by calling person, agent,\ngroup or tool. For its managers and for finance (the Agent Wallet grant with a human credential).\nNever carries arguments, results or credentials. Reached by `wallet_access_usage` and\n`agnes wallet access usage`.",
+        "description": "Access Usage of one Purchased Access, counted per outcome and grouped by calling person, agent,\ngroup or tool. For its managers and for finance, including Finance Readers, with a human credential.\nNever carries arguments, results or credentials. Reached by `wallet_access_usage` and\n`agnes wallet access usage`.",
         "operationId": "get_access_usage_api_v1_wallet_access__access_id__usage_get",
         "parameters": [
           {
@@ -106857,7 +109647,7 @@
     },
     "/api/v1/wallet/allowances": {
       "get": {
-        "description": "Every user's Spending Allowance, with the person's email and name.",
+        "description": "Every user's Spending Allowance with usage this UTC day and month by reservation date.",
         "operationId": "list_allowances_api_v1_wallet_allowances_get",
         "parameters": [
           {
@@ -106917,7 +109707,7 @@
     },
     "/api/v1/wallet/allowances/{user_id}": {
       "put": {
-        "description": "Set a user's Spending Allowance: daily and monthly USD ceilings and the freeze flag.\n\n`user_id` is a user id or an email; an unknown one answers `404 user_not_found`.",
+        "description": "Set a user's Spending Allowance: daily and monthly USD ceilings and the freeze flag.\n\n`user_id` is a user id or an email; an unknown one answers `404 user_not_found`. Freezing a\nperson who is not frozen needs `frozen_reason` (`422 reason_required`). Pass the `updated_at` you\nedited as `expected_updated_at`: when the allowance changed since (or does not exist yet), the\nwrite is refused with `409 allowance_changed` so a stale edit cannot revert someone else's. Answers\nthe allowance before and after the change and the person's Remaining Exposure before and after it,\neach with its own `as_of`. To freeze or unfreeze without touching the limits, use\n`PUT /allowances/{user_id}/freeze`.",
         "operationId": "set_allowance_api_v1_wallet_allowances__user_id__put",
         "parameters": [
           {
@@ -106961,7 +109751,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AllowanceView"
+                  "$ref": "#/components/schemas/AllowanceControlResult"
                 }
               }
             },
@@ -106990,9 +109780,84 @@
         ]
       }
     },
+    "/api/v1/wallet/allowances/{user_id}/freeze": {
+      "put": {
+        "description": "Freeze or unfreeze a person's spending without touching their limits.\n\n`user_id` is a user id or an email (`404 user_not_found`); a person without a Spending Allowance answers\n`404 allowance_not_found`. Freezing a person who is not frozen needs `reason` (`422 reason_required`);\nunfreezing takes an optional one. Only the freeze changes, under the same lock as every allowance write, so\nlimits someone else just set are kept. Answers the allowance before and after and the person's Remaining\nExposure before and after, each with its own `as_of`.",
+        "operationId": "set_allowance_frozen_api_v1_wallet_allowances__user_id__freeze_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AllowanceFreezeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllowanceControlResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Allowance Frozen",
+        "tags": [
+          "wallet-mandates"
+        ]
+      }
+    },
     "/api/v1/wallet/finance/access": {
       "get": {
-        "description": "Every Purchased Access across all users, newest first, for finance (an Admin or a holder of the Agent\nWallet grant). Each carries the safe metadata, the finance lock and revocation, its Access Usage counted\nper outcome, every credential generation (`outcome` labels a failed one as `failed_unpaid`,\n`failed_paid` or `paid_lost_activation` \u2014 paid, but a newer generation became active first), and\n`reprovisionable` when finance can re-run provisioning. A balance that could not be read is `unknown`,\nnever zero. Never a credential. Not gated by the `wallet` switch. Reached by `wallet_access_overview`\nand `agnes admin wallet access list`.",
+        "description": "Every Purchased Access across all users, newest first, for finance (an Admin, a holder of the\nAgent Wallet grant, or a Finance Reader). Each carries the safe metadata, the finance lock and revocation,\nits Access Usage counted per outcome, every credential generation (`outcome` labels a failed one as `failed_unpaid`,\n`failed_paid` or `paid_lost_activation` \u2014 paid, but a newer generation became active first), and\n`reprovisionable` when finance can re-run provisioning. A balance that could not be read is `unknown`,\nnever zero. Never a credential. Not gated by the `wallet` switch. Reached by `wallet_access_overview`\nand `agnes admin wallet access list`.",
         "operationId": "list_finance_access_api_v1_wallet_finance_access_get",
         "parameters": [
           {
@@ -107139,7 +110004,7 @@
     },
     "/api/v1/wallet/finance/access/usage": {
       "get": {
-        "description": "Access Usage across every Purchased Access, counted per outcome and grouped by calling person,\nagent, group, access or tool, as JSON or CSV. For finance. A call allowed through several groups\ncounts in each of them, so `group` totals overlap; the response's `note` (the CSV's first row) says\nso. Never carries arguments, results or credentials. Reached by `wallet_access_overview` and\n`agnes admin wallet access usage`.",
+        "description": "Access Usage across every Purchased Access, counted per outcome and grouped by calling person,\nagent, group, access or tool, as JSON or CSV. For finance, including Finance Readers. A call allowed through several groups\ncounts in each of them, so `group` totals overlap; the response's `note` (the CSV's first row) says\nso. Never carries arguments, results or credentials. Reached by `wallet_access_overview` and\n`agnes admin wallet access usage`.",
         "operationId": "get_finance_access_usage_api_v1_wallet_finance_access_usage_get",
         "parameters": [
           {
@@ -107268,7 +110133,7 @@
     },
     "/api/v1/wallet/finance/access/{access_id}/provisioning": {
       "post": {
-        "description": "Re-run provisioning of a paid Purchased Access whose newest generation failed after payment \u2014 the\naccess itself failed, or a renewal failed while an older generation stays active. It reuses the\nMerchant's response already captured and moves no money. Refused with `nothing_to_reprovision` when\nnothing paid is waiting (an unpaid failure, an active access, or a captured response past\nretention). A retry that does not activate the access answers `503 reprovision_failed` naming the\nfailure, and the access stays reprovisionable. Human credential required. Reached by\n`agnes admin wallet access reprovision`.",
+        "description": "Re-run provisioning of a paid Purchased Access whose newest generation failed after payment \u2014 the\naccess itself failed, or a renewal failed while an older generation stays active. It reuses the\nMerchant's response already captured and moves no money. Refused with `nothing_to_reprovision` when\nnothing paid is waiting (an unpaid failure, an active access, or a captured response past\nretention). A retry that does not activate the access answers `503 reprovision_failed` naming the\nfailure, and the access stays reprovisionable. A `reason` is required (`422 reason_required`); the audit\nrecord of the retry carries it with the state before and after. Human credential required. Reached by\n`agnes admin wallet access reprovision`.",
         "operationId": "post_access_provisioning_api_v1_wallet_finance_access__access_id__provisioning_post",
         "parameters": [
           {
@@ -107298,6 +110163,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ReasonBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -107364,7 +110246,7 @@
     },
     "/api/v1/wallet/finance/access/{access_id}/revocation": {
       "put": {
-        "description": "Revoke a Purchased Access for good: the next call is refused (`access_revoked`), its MCP source is\ndisabled, and no later sharing change or renewal undoes it. Revoking again changes nothing. The reason\nis kept on the access, never in the audit record. Human credential required. Reached by\n`agnes admin wallet access revoke`.",
+        "description": "Revoke a Purchased Access for good: the next call is refused (`access_revoked`), its MCP source is\ndisabled, and no later sharing change or renewal undoes it. Revoking again changes nothing. The audit\nrecord carries who revoked it, the reason and the state before and after. Human credential required. Reached by\n`agnes admin wallet access revoke`.",
         "operationId": "put_access_revocation_api_v1_wallet_finance_access__access_id__revocation_put",
         "parameters": [
           {
@@ -107398,7 +110280,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RevocationBody"
+                "$ref": "#/components/schemas/app__api__wallet_access_models__RevocationBody"
               }
             }
           },
@@ -107450,7 +110332,7 @@
     },
     "/api/v1/wallet/finance/access/{access_id}/sharing": {
       "put": {
-        "description": "Narrow who may call a Purchased Access and lock it, in one step: `self`, `group:<id>` for groups it\nis already shared with, or `everyone` only when it already is. Widening is refused\n(`finance_can_only_narrow`). While locked, managers may still narrow but not widen until finance\nunlocks it. Human credential required. Reached by `agnes admin wallet access narrow`.",
+        "description": "Narrow who may call a Purchased Access and lock it, in one step: `self`, `group:<id>` for groups it\nis already shared with, or `everyone` only when it already is, with a required `reason`\n(`422 reason_required`). Widening is refused (`finance_can_only_narrow`). While locked, managers may still\nnarrow but not widen until finance unlocks it. The audit record carries the reason and the sharing before and\nafter. Human credential required. Reached by `agnes admin wallet access narrow`.",
         "operationId": "put_finance_access_sharing_api_v1_wallet_finance_access__access_id__sharing_put",
         "parameters": [
           {
@@ -107484,7 +110366,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SharingBody"
+                "$ref": "#/components/schemas/FinanceSharingBody"
               }
             }
           },
@@ -107553,7 +110435,7 @@
     },
     "/api/v1/wallet/finance/access/{access_id}/sharing-lock": {
       "delete": {
-        "description": "Lift finance's lock on a Purchased Access's sharing, so its managers may widen it again. Unlocking\nan access that is not locked changes nothing. Human credential required. Reached by\n`agnes admin wallet access unlock`.",
+        "description": "Lift finance's lock on a Purchased Access's sharing, so its managers may widen it again; `reason` is\nrequired (`422 reason_required`). Unlocking an access that is not locked changes nothing. The audit record\ncarries the reason and the sharing before and after. Human credential required. Reached by\n`agnes admin wallet access unlock`.",
         "operationId": "delete_access_sharing_lock_api_v1_wallet_finance_access__access_id__sharing_lock_delete",
         "parameters": [
           {
@@ -107564,6 +110446,25 @@
               "maxLength": 64,
               "title": "Access Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Why the lock is lifted; kept in the audit",
+            "in": "query",
+            "name": "reason",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Why the lock is lifted; kept in the audit",
+              "title": "Reason"
             }
           },
           {
@@ -107763,9 +110664,567 @@
         ]
       }
     },
+    "/api/v1/wallet/finance/exposure": {
+      "get": {
+        "description": "Remaining Exposure of a scope right now: money reserved or signed that has not settled or been released.\n\n`id` names the person, mandate or merchant; it defaults to the live wallet for `scope=wallet` and is required\notherwise (`id_required`). An id that names nothing and has nothing pending is `exposure_scope_not_found`, never\na zero.",
+        "operationId": "wallet_exposure_api_v1_wallet_finance_exposure_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "enum": [
+                "wallet",
+                "user",
+                "mandate",
+                "merchant"
+              ],
+              "title": "Scope",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExposureView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Exposure",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/funding-users": {
+      "get": {
+        "description": "People who hold a Spending Allowance or funded a purchase, to filter records by.\n\nMatches id, name or email; a deleted person keeps the id and shows `deleted: true`. A query\nunder two characters answers an empty list.",
+        "operationId": "search_funding_users_api_v1_wallet_finance_funding_users_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 10,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PersonRef"
+                  },
+                  "title": "Response Search Funding Users Api V1 Wallet Finance Funding Users Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Funding Users",
+        "tags": [
+          "wallet-mandates"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/ledger": {
+      "get": {
+        "description": "The Agent Wallet's ledger entries by chain date, newest first.\n\nEach entry carries its chain date (`occurred_at`), when it was recorded and which of the two dates it is based\non (`time_basis`). Pages are bound to their filters: a cursor reused under other filters is refused with\n`invalid_cursor`. Paging is a live view: an entry reconciliation records later with an earlier chain date can\nland on a page already read and be missed. `format=csv` streams every matching entry from one snapshot, with no\ncap, and is the complete record; `X-Export-As-Of` says when that snapshot was taken.",
+        "operationId": "wallet_ledger_api_v1_wallet_finance_ledger_get",
+        "parameters": [
+          {
+            "description": "Chain-date start (inclusive, UTC when no offset).",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Chain-date start (inclusive, UTC when no offset).",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Chain-date end (exclusive, UTC when no offset).",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Chain-date end (exclusive, UTC when no offset).",
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "topup",
+                    "purchase",
+                    "outflow_unexplained"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Ledger",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/mandates": {
+      "get": {
+        "description": "Every Spending Mandate, or the one `mandate_id` names, with its usage in the enforcement window and the limits that bind it.\n\nA `monthly` mandate reports the current UTC month by reservation date, a lifetime one every\npurchase. `effective_limits` adds the Funding User's remaining allowance, the instance ceiling,\nthe wallet's available balance, and notes that per-merchant limits apply at purchase time.\n`mandate_remaining_usd` is the mandate's own headroom, not guaranteed spending power: a\npurchase within it can still be refused by the allowance, a merchant limit, the per-purchase\ncap, the instance ceiling or the wallet's available balance. A malformed instance ceiling\nanswers `422 invalid_wallet_setting`.\nA cursor reused with other filters answers `422 invalid_cursor`.",
+        "operationId": "list_finance_mandates_api_v1_wallet_finance_mandates_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "active",
+                    "revoked",
+                    "expired"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mandate_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mandate Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinanceMandatePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Finance Mandates",
+        "tags": [
+          "wallet-mandates"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/mandates/{mandate_id}/revocation": {
+      "put": {
+        "description": "Revoke an active Spending Mandate as an Agent Wallet manager; `reason` is required.\n\nAnswers the mandate before and after and its Remaining Exposure before and after, each with its\nown `as_of`: purchases already reserved or signed under it still settle or release.\n`404 mandate_not_found`, `409 mandate_not_active`, `422 reason_required`.",
+        "operationId": "revoke_finance_mandate_api_v1_wallet_finance_mandates__mandate_id__revocation_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mandate_id",
+            "required": true,
+            "schema": {
+              "title": "Mandate Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__api__wallet_mandates__RevocationBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MandateControlResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Finance Mandate",
+        "tags": [
+          "wallet-mandates"
+        ]
+      }
+    },
     "/api/v1/wallet/finance/purchases": {
       "get": {
-        "description": "Wallet Purchases across every user, newest first, as JSON or CSV.",
+        "description": "Wallet Purchases across every user, one page at a time, or every matching purchase as a CSV export.\n\nPages are keyset-paged: pass `next_cursor` back as `cursor` with the same filters, sort and order; a cursor\nreused under other filters is refused with `422 invalid_cursor`. `last_page` is true when nothing follows.\n`since` and `until` bound the reservation date (UTC, `until` exclusive). `format=csv` streams every matching\npurchase from one snapshot, uncapped, with the filters and the snapshot time (`X-Export-As-Of`) on every row.\n`purpose` and `url` are untrusted text written by an agent or a Merchant.",
         "operationId": "list_wallet_purchases_api_v1_wallet_finance_purchases_get",
         "parameters": [
           {
@@ -107837,15 +111296,18 @@
             "name": "state",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "State"
+              "items": {
+                "enum": [
+                  "reserved",
+                  "signed",
+                  "settled",
+                  "released",
+                  "refused"
+                ],
+                "type": "string"
+              },
+              "title": "State",
+              "type": "array"
             }
           },
           {
@@ -107884,11 +111346,56 @@
           },
           {
             "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "reserved_at",
+              "enum": [
+                "reserved_at",
+                "amount"
+              ],
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "desc",
+                "asc"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
-              "default": 100,
-              "maximum": 1000,
+              "default": 50,
+              "maximum": 200,
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
@@ -107930,11 +111437,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/FinancePurchaseView"
-                  },
-                  "title": "Response List Wallet Purchases Api V1 Wallet Finance Purchases Get",
-                  "type": "array"
+                  "$ref": "#/components/schemas/FinancePurchasePage"
                 }
               }
             },
@@ -107963,11 +111466,20 @@
         ]
       }
     },
-    "/api/v1/wallet/freeze": {
-      "post": {
-        "description": "Freeze the Agent Wallet: every new Wallet Purchase is refused until it is unfrozen.",
-        "operationId": "freeze_wallet_api_v1_wallet_freeze_post",
+    "/api/v1/wallet/finance/purchases/{purchase_id}": {
+      "get": {
+        "description": "One Wallet Purchase with its lifecycle, settlement, delivery outcome and technical details.\n\nA timeline event whose time was not recorded has `at: null`. `delivery.outcome` says only whether and how the\nMerchant answered; whether the body was kept is `body_retained`. `purpose`, `url`, `expected_deliverable` and\n`refusal` are untrusted text.",
+        "operationId": "get_wallet_purchase_api_v1_wallet_finance_purchases__purchase_id__get",
         "parameters": [
+          {
+            "in": "path",
+            "name": "purchase_id",
+            "required": true,
+            "schema": {
+              "title": "Purchase Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -107990,7 +111502,174 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WalletState"
+                  "$ref": "#/components/schemas/FinancePurchaseDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Wallet Purchase",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/reconciliation": {
+      "get": {
+        "description": "Reconcile the Agent Wallet for a period by chain date, next to its current position.\n\n`period` is history: opening + deposits \u2212 settled outflows \u2212 unexplained outflows + adjustments = closing,\ndated by the block that moved the cash; `recorded_basis_entries` counts entries dated only by when they were\nrecorded. A figure without data is null, never zero. `period` never contains current pending:\n`period.as_of` is when it was read. `complete` is true only once the period has ended and reconciliation has\nread the chain through its end (`reconciled_through`, the time of the last block read, is at or after `until`);\nuntil then the period is \"to date\", and `bridge.reserved_in_settled_after_usd` and\n`bridge.reserved_in_still_pending_usd` change with time and are as of `period.as_of`. All bounds are returned\nin UTC. `current` is always now: the ledger position from one snapshot, the live chain balance with its own\nobservation time, and how far reconciliation has got (`reconciled_through_block` with `scan_checked_at`).\n`unreconciled_difference_usd` (chain minus ledger) is given only while reconciliation is current; otherwise it is\nnull and `unreconciled_difference_unknown_reason` says why. While purchases are pending or a deposit has not been\nread yet, a non-zero difference is expected and is not money gone missing.",
+        "operationId": "wallet_reconciliation_api_v1_wallet_finance_reconciliation_get",
+        "parameters": [
+          {
+            "description": "Period start (inclusive, UTC when no offset); default: start of the current UTC month.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period start (inclusive, UTC when no offset); default: start of the current UTC month.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Period end (exclusive, UTC when no offset); default: end of the current UTC month.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period end (exclusive, UTC when no offset); default: end of the current UTC month.",
+              "title": "Until"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletReconciliation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Reconciliation",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/freeze": {
+      "post": {
+        "description": "Freeze the Agent Wallet with a required reason: every new Wallet Purchase is refused until it is unfrozen.\n\nPurchases already reserved or signed are not undone; the Remaining Exposure before and after says how much is\nstill outstanding.",
+        "operationId": "freeze_wallet_api_v1_wallet_freeze_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/FreezeBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletControlResult"
                 }
               }
             },
@@ -108201,7 +111880,7 @@
     },
     "/api/v1/wallet/mandates/{mandate_id}": {
       "delete": {
-        "description": "Revoke a Spending Mandate. The Funding User or an Agent Wallet manager may.",
+        "description": "Revoke your own Spending Mandate as its Funding User; `reason` is optional.\n\nAn Agent Wallet manager revoking another person's mandate uses\n`PUT /api/v1/wallet/finance/mandates/{mandate_id}/revocation`, which needs a reason; this route\nanswers `403 finance_revocation_required` to them.",
         "operationId": "revoke_mandate_api_v1_wallet_mandates__mandate_id__delete",
         "parameters": [
           {
@@ -108211,6 +111890,25 @@
             "schema": {
               "title": "Mandate Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Why the mandate is revoked; kept in the audit",
+            "in": "query",
+            "name": "reason",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Why the mandate is revoked; kept in the audit",
+              "title": "Reason"
             }
           },
           {
@@ -108259,7 +111957,7 @@
     },
     "/api/v1/wallet/merchants": {
       "get": {
-        "description": "Every Merchant an agent has paid or tried to pay, with its status and spend.\n\n`spent_today_usd` and `spent_month_usd` are settled Wallet Purchases in the current UTC day and month;\n`outstanding_usd` is reserved or signed and not yet settled.",
+        "description": "Every Merchant an agent has paid or tried to pay, with its status, spend and purchase counts.\n\n`spent_today_usd` and `spent_month_usd` are settled Wallet Purchases in the current UTC day and month;\n`pending_usd` is reserved or signed and not yet settled. Amounts and counts are read from one snapshot.\n`display_name` and `origin` are untrusted text a Merchant supplied.",
         "operationId": "list_merchants_api_v1_wallet_merchants_get",
         "parameters": [
           {
@@ -108319,7 +112017,7 @@
     },
     "/api/v1/wallet/merchants/{merchant_id}": {
       "patch": {
-        "description": "Block, promote (with its own daily and monthly USD ceilings) or reset a Merchant.",
+        "description": "Block (with a reason), set limits for (daily and monthly USD ceilings) or reset a Merchant.\n\nReturns the Merchant before and after the change and its Remaining Exposure (reserved and signed, not yet\nsettled) before and after, each read on its own with its `as_of`. `after_is_current` is false when the\nMerchant changed again before the response was assembled.",
         "operationId": "set_merchant_status_api_v1_wallet_merchants__merchant_id__patch",
         "parameters": [
           {
@@ -108363,7 +112061,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MerchantView"
+                  "$ref": "#/components/schemas/MerchantControlResult"
                 }
               }
             },
@@ -108394,7 +112092,7 @@
     },
     "/api/v1/wallet/notices": {
       "get": {
-        "description": "Every Agent Wallet notice, delivered or not, newest first.\n\nThis list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and\nemail goes out only where the instance has mail configured. `kind` narrows it to one notice kind. `before` (with\n`before_id` to break a tie) is an exclusive keyset cursor: pass the `created_at` and `id` of the last notice of\nthe previous page to get the next, older one.",
+        "description": "Every Agent Wallet notice, delivered or not, newest first.\n\nThis list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and\nemail goes out only where the instance has mail configured. `kind` narrows it to one notice kind. `before` (with\n`before_id` to break a tie) is an exclusive keyset cursor: pass the `created_at` and `id` of the last notice of\nthe previous page to get the next, older one. `incident_key` groups a notice with the live condition it belongs\nto; `related` links the record it is about. Title and message may quote untrusted text.",
         "operationId": "list_wallet_notices_api_v1_wallet_notices_get",
         "parameters": [
           {
@@ -108511,7 +112209,7 @@
     },
     "/api/v1/wallet/overview": {
       "get": {
-        "description": "The Agent Wallet's address, status, on-chain balance, outstanding and settled spend.",
+        "description": "The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs attention.\n\n`current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is\nnull when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and\nthis month are dated by reservation date in UTC.",
         "operationId": "wallet_overview_api_v1_wallet_overview_get",
         "parameters": [
           {
@@ -108562,6 +112260,89 @@
         "summary": "Wallet Overview",
         "tags": [
           "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/people": {
+      "get": {
+        "description": "Active people in the directory, the caller included, to assign a Spending Allowance to.\n\nMatches name or email; a query under two characters answers an empty list.",
+        "operationId": "search_people_api_v1_wallet_people_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 10,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PersonRef"
+                  },
+                  "title": "Response Search People Api V1 Wallet People Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search People",
+        "tags": [
+          "wallet-mandates"
         ]
       }
     },
@@ -108671,7 +112452,7 @@
     },
     "/api/v1/wallet/resume-scan": {
       "post": {
-        "description": "Resume halted reconciliation of a wallet (default: the live one) after someone checked the chain.\n\nThe next reconciliation run re-validates the scan cursor against the chain and halts again if it still disagrees.\nNew Wallet Purchases are refused (`wallet_halted`) while a wallet is halted.",
+        "description": "Resume halted reconciliation of a wallet (default: the live one) after someone checked the chain.\n\nThe next reconciliation run re-validates the scan cursor against the chain and halts again if it still disagrees.\nNew Wallet Purchases are refused (`wallet_halted`) while a wallet is halted. A reason (what was checked) is\nrequired: `422 reason_required` without one.",
         "operationId": "resume_wallet_scan_api_v1_wallet_resume_scan_post",
         "parameters": [
           {
@@ -108713,7 +112494,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WalletState"
+                  "$ref": "#/components/schemas/WalletControlResult"
                 }
               }
             },
@@ -108911,7 +112692,7 @@
     },
     "/api/v1/wallet/unfreeze": {
       "post": {
-        "description": "Unfreeze the Agent Wallet so Wallet Purchases are accepted again.",
+        "description": "Unfreeze the Agent Wallet so Wallet Purchases are accepted again; the reason is optional.",
         "operationId": "unfreeze_wallet_api_v1_wallet_unfreeze_post",
         "parameters": [
           {
@@ -108931,12 +112712,29 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/UnfreezeBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WalletState"
+                  "$ref": "#/components/schemas/WalletControlResult"
                 }
               }
             },

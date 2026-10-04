@@ -1,5 +1,7 @@
 import itertools
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -35,6 +37,7 @@ class ChainEvent:
     log_index: int
     block_number: int
     block_hash: str
+    block_time: datetime | None = None
 
 
 def _selector(signature: str) -> str:
@@ -98,6 +101,7 @@ class ChainClient:
         self._rpc_url = rpc_url
         self._transport = transport
         self._ids = itertools.count(1)
+        self._dated_blocks: dict[int, Block] = {}
 
     def __repr__(self) -> str:
         return "ChainClient()"
@@ -173,7 +177,9 @@ class ChainClient:
             raise ChainUnavailable("eth_getLogs: bad result")
         return result
 
-    def events(self, asset: str, address: str, from_block: int, to_block: int) -> list[ChainEvent]:
+    def events(
+        self, asset: str, address: str, from_block: int, to_block: int, *, max_blocks: int | None = None
+    ) -> list[ChainEvent]:
         padded = _pad_address(address)
         wanted = address.lower()
         found: dict[tuple[str, int], ChainEvent] = {}
@@ -194,7 +200,19 @@ class ChainClient:
                 found[(event.tx_hash, event.log_index)] = event
         except _MALFORMED:
             raise ChainUnavailable("eth_getLogs: malformed log") from None
-        return sorted(found.values(), key=lambda e: (e.block_number, e.log_index))
+        numbers = sorted({e.block_number for e in found.values()})[:max_blocks]
+        times = {n: self._block_time(n, found.values()) for n in numbers}
+        dated = (replace(e, block_time=times[e.block_number]) for e in found.values() if e.block_number in times)
+        return sorted(dated, key=lambda e: (e.block_number, e.log_index))
+
+    def _block_time(self, number: int, events: Iterable[ChainEvent]) -> datetime:
+        block = self._dated_blocks.get(number)
+        if block is None:
+            block = self.block(number)
+        if any(e.block_number == number and e.block_hash.lower() != block.hash.lower() for e in events):
+            raise ChainUnavailable(f"block {number} hash differs from its logs")
+        self._dated_blocks[number] = block
+        return datetime.fromtimestamp(block.timestamp, UTC)
 
     @classmethod
     def _transfer_event(cls, raw: dict[str, Any], wanted: str) -> ChainEvent:
