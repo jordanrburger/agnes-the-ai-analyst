@@ -45,6 +45,15 @@ _USAGE_FIELDS = frozenset(
         "authorization_basis",
     }
 )
+_CLEANABLE_CREDENTIAL = (
+    "cleanup_after <= :now AND credential_cleaned_at IS NULL AND (scrub_until IS NULL OR scrub_until <= :now)"
+    " AND NOT (status IN ('active', 'superseded') AND COALESCE(expires_at > :now, false))"
+)
+_ORPHAN_SECRET = (
+    "s.updated_at < :older AND ((position(:cred IN s.name) = 1 AND NOT EXISTS (SELECT 1 FROM access_credentials c"
+    " WHERE c.id = substr(s.name, :cred_len + 1))) OR (position(:rec IN s.name) = 1 AND NOT EXISTS"
+    " (SELECT 1 FROM access_credentials c WHERE c.id = substr(s.name, :rec_len + 1))))"
+)
 _USAGE_OUTCOMES = ("ok", "denied", "upstream_error", "timeout", "cancelled", "unknown")
 _SUMMARY_KEYS = {
     "user": "u.caller_user_id",
@@ -94,6 +103,16 @@ def credential_secret_name(credential_id: str) -> str:
 
 def recovery_secret_name(credential_id: str) -> str:
     return f"{RECOVERY_SECRET_PREFIX}{credential_id}"
+
+
+def _orphan_params(older_than: datetime) -> dict[str, Any]:
+    return {
+        "older": older_than,
+        "cred": CREDENTIAL_SECRET_PREFIX,
+        "cred_len": len(CREDENTIAL_SECRET_PREFIX),
+        "rec": RECOVERY_SECRET_PREFIX,
+        "rec_len": len(RECOVERY_SECRET_PREFIX),
+    }
 
 
 def _new_id() -> str:
@@ -864,29 +883,54 @@ class WalletAccessPgRepository:
             ).all()
         return _rows(rows)
 
-    def stale_operations(self, now: datetime) -> list[dict[str, Any]]:
+    def stale_operations(self, now: datetime, *, limit: int = 25) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     "SELECT * FROM access_credentials WHERE status = 'pending' AND operation_expires_at < :now"
-                    " ORDER BY operation_expires_at"
+                    " ORDER BY operation_expires_at LIMIT :limit"
                 ),
-                {"now": now},
+                {"now": now, "limit": limit},
             ).all()
         return _rows(rows)
 
-    def cleanup_due(self, now: datetime) -> list[dict[str, Any]]:
+    def cleanup_due(self, now: datetime, *, limit: int = 200) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT id AS credential_id, access_id, 'credential' AS kind, CAST(:cred_prefix AS text) || id AS name"
-                    " FROM access_credentials WHERE cleanup_after <= :now AND credential_cleaned_at IS NULL"
+                    "SELECT * FROM (SELECT id AS credential_id, access_id, 'credential' AS kind,"
+                    " CAST(:cred_prefix AS text) || id AS name FROM access_credentials"
+                    f" WHERE {_CLEANABLE_CREDENTIAL}"
                     " UNION ALL SELECT id, access_id, 'recovery', CAST(:rec_prefix AS text) || id FROM access_credentials"
-                    " WHERE recovery_status IS NOT NULL AND recovery_expires_at <= :now ORDER BY 3, 1"
+                    " WHERE recovery_status IS NOT NULL AND recovery_expires_at <= :now) due"
+                    " ORDER BY kind, credential_id LIMIT :limit"
                 ),
-                {"now": now, "cred_prefix": CREDENTIAL_SECRET_PREFIX, "rec_prefix": RECOVERY_SECRET_PREFIX},
+                {
+                    "now": now,
+                    "cred_prefix": CREDENTIAL_SECRET_PREFIX,
+                    "rec_prefix": RECOVERY_SECRET_PREFIX,
+                    "limit": limit,
+                },
             ).all()
         return _rows(rows)
+
+    def clean_credential(self, credential_id: str, now: datetime) -> bool:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(f"SELECT id FROM access_credentials WHERE id = :id AND {_CLEANABLE_CREDENTIAL} FOR UPDATE"),
+                {"id": credential_id, "now": now},
+            ).first()
+            if row is None:
+                return False
+            system_secrets_repo().delete(credential_secret_name(credential_id), conn=conn)
+            conn.execute(
+                sa.text(
+                    "UPDATE access_credentials SET credential_cleaned_at = CURRENT_TIMESTAMP,"
+                    " updated_at = CURRENT_TIMESTAMP WHERE id = :id"
+                ),
+                {"id": credential_id},
+            )
+        return True
 
     def mark_credential_cleaned(self, credential_id: str) -> bool:
         with self._engine.begin() as conn:
@@ -896,6 +940,59 @@ class WalletAccessPgRepository:
                     " updated_at = CURRENT_TIMESTAMP WHERE id = :id AND credential_cleaned_at IS NULL"
                 ),
                 {"id": credential_id},
+            )
+        return result.rowcount > 0
+
+    def balance_poll_due(self, older_than: datetime, *, limit: int = 25) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT c.*, a.adapter, a.funding_user_id AS access_funding_user_id FROM access_credentials c"
+                    " JOIN purchased_access a ON a.id = c.access_id WHERE c.status = 'active' AND a.status = 'active'"
+                    " AND c.credential_cleaned_at IS NULL"
+                    " AND (c.balance_observed_at IS NULL OR c.balance_observed_at < :older)"
+                    " ORDER BY c.balance_observed_at NULLS FIRST LIMIT :limit"
+                ),
+                {"older": older_than, "limit": limit},
+            ).all()
+        return _rows(rows)
+
+    def stale_projections(self, *, limit: int = 200) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.id FROM purchased_access a LEFT JOIN mcp_sources s ON s.id = a.mcp_source_id"
+                    " WHERE a.status <> 'active' AND (a.projection_enabled OR COALESCE(s.enabled, false))"
+                    " ORDER BY a.id LIMIT :limit"
+                ),
+                {"limit": limit},
+            ).all()
+        return [r.id for r in rows]
+
+    def recently_expired(self, since: datetime, *, limit: int = 200) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"{_ACCESS_SELECT} WHERE a.status = 'expired' AND a.expires_at >= :since"
+                    " ORDER BY a.expires_at LIMIT :limit"
+                ),
+                {"since": since, "limit": limit},
+            ).all()
+        return _rows(rows)
+
+    def orphan_secret_names(self, older_than: datetime, *, limit: int = 200) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(f"SELECT s.name FROM system_secrets s WHERE {_ORPHAN_SECRET} ORDER BY s.name LIMIT :limit"),
+                {**_orphan_params(older_than), "limit": limit},
+            ).all()
+        return [r.name for r in rows]
+
+    def delete_orphan_secret(self, name: str, older_than: datetime) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(f"DELETE FROM system_secrets s WHERE s.name = :name AND {_ORPHAN_SECRET}"),
+                {**_orphan_params(older_than), "name": name},
             )
         return result.rowcount > 0
 
