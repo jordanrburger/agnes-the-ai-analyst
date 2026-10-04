@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import json
+import sys
 from secrets import token_bytes
+from typing import Any
 from urllib.parse import quote
 
+import httpx
 import typer
 
-from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail
+from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, get_client
 
 admin_wallet_app = typer.Typer(
-    help="Admin: the Agent Wallet operating key and chain RPC URL (write-only)", no_args_is_help=True
+    help="Admin: the Agent Wallet finances, controls, operating key and chain RPC URL", no_args_is_help=True
 )
 admin_wallet_key_app = typer.Typer(help="The wallet's operating private key", no_args_is_help=True)
 admin_wallet_rpc_app = typer.Typer(help="The chain RPC URL", no_args_is_help=True)
@@ -19,6 +22,8 @@ admin_wallet_app.add_typer(admin_wallet_rpc_app, name="rpc")
 admin_wallet_app.add_typer(admin_wallet_allowance_app, name="allowance")
 admin_wallet_merchant_app = typer.Typer(help="Block, promote or reset a Merchant", no_args_is_help=True)
 admin_wallet_app.add_typer(admin_wallet_merchant_app, name="merchant")
+admin_wallet_mandate_app = typer.Typer(help="Revoke any user's Spending Mandate", no_args_is_help=True)
+admin_wallet_app.add_typer(admin_wallet_mandate_app, name="mandate")
 
 _API = "/api/admin/wallet"
 _SECP256K1_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
@@ -110,25 +115,163 @@ def secrets(as_json: bool = typer.Option(False, "--json", help="Machine-readable
     typer.echo(f"address: {body['address'] or '-'}")
 
 
+def _fail_with_hint(resp, hint: str) -> None:
+    typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
+    if resp.status_code == 404:
+        typer.echo(f"Hint: {hint}", err=True)
+    raise typer.Exit(1)
+
+
+def _get_ok(path: str, params: dict | None = None) -> Any:
+    resp = api_get(path) if params is None else api_get(path, params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    return resp.json()
+
+
+def _collect(path: str, params: dict, key: str, follow: bool) -> dict:
+    body = _get_ok(path, params)
+    if not follow:
+        return body
+    rows = list(body[key])
+    while body["next_cursor"]:
+        body = _get_ok(path, {**params, "cursor": body["next_cursor"]})
+        rows.extend(body[key])
+    return {**body, key: rows}
+
+
+def _stream_csv(path: str, params: dict) -> None:
+    try:
+        with (
+            get_client(timeout=300.0) as client,
+            client.stream("GET", path, params={**params, "format": "csv"}) as resp,
+        ):
+            if resp.status_code != 200:
+                body = resp.read().decode(errors="replace")
+                typer.echo(f"Error ({resp.status_code}): {body}", err=True)
+                raise typer.Exit(1)
+            sink = sys.stdout.buffer
+            for chunk in resp.iter_bytes():
+                sink.write(chunk)
+            sink.flush()
+            as_of = resp.headers.get("X-Export-As-Of") or "not reported"
+    except httpx.HTTPError as exc:
+        typer.echo(f"Error: cannot reach the server: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"filters: {json.dumps(params, sort_keys=True)}", err=True)
+    typer.echo(f"as of: {as_of}", err=True)
+
+
+def _reject_with_csv(**flags: object) -> None:
+    given = [name for name, value in flags.items() if value]
+    if given:
+        typer.echo(f"Error: --csv is the uncapped export and takes no {', '.join(given)}.", err=True)
+        raise typer.Exit(2)
+
+
+def _usd(value: str | None) -> str:
+    return "-" if value is None else f"${value}"
+
+
+def _known(value: str | None, reason: str | None) -> str:
+    return f"${value}" if value is not None else f"unknown ({reason or 'not reported'})"
+
+
+def _who(ref: dict | None) -> str:
+    if ref is None:
+        return "-"
+    if ref.get("deleted"):
+        return f"deleted user ({ref['id']})"
+    name, email = ref.get("name"), ref.get("email")
+    if name and email:
+        return f"{name} <{email}>"
+    return name or email or ref["id"]
+
+
+def _agent(ref: dict | None) -> str:
+    if ref is None:
+        return "-"
+    if ref.get("deleted"):
+        return f"deleted agent ({ref['id']})"
+    return ref.get("name") or ref["id"]
+
+
+def _source() -> None:
+    typer.echo("source: server")
+
+
+def _page_footer(body: dict, shown: int) -> None:
+    if body["last_page"]:
+        typer.echo(f"{shown} of {body['total']} (last page, as of {body['as_of']})")
+    else:
+        typer.echo(f"{shown} of {body['total']} (as of {body['as_of']}); next page: --cursor {body['next_cursor']}")
+
+
+def _exposure_text(exposure: dict) -> str:
+    return (
+        f"reserved ${exposure['reserved_usd']}, signed ${exposure['signed_usd']} "
+        f"in {exposure['count']} purchases (as of {exposure['as_of']})"
+    )
+
+
+def _print_exposure(body: dict) -> None:
+    if body.get("exposure_before") is not None:
+        typer.echo(f"exposure before: {_exposure_text(body['exposure_before'])}")
+    typer.echo(f"exposure after: {_exposure_text(body['exposure'])}")
+    if body.get("after_is_current") is False:
+        typer.echo("Warning: the record changed again after this action; read it again before acting further.")
+
+
+def _allowance_text(row: dict) -> str:
+    state = "frozen" if row["frozen"] else "active"
+    return f"daily=${row['daily_usd']} monthly=${row['monthly_usd']} {state}"
+
+
+def _allowance_change(before: dict | None, after: dict) -> list[str]:
+    if before is None:
+        return [f"none → {_allowance_text(after)}"]
+    changes = [
+        f"{label}: {old} → {new}"
+        for label, old, new in (
+            ("daily", f"${before['daily_usd']}", f"${after['daily_usd']}"),
+            ("monthly", f"${before['monthly_usd']}", f"${after['monthly_usd']}"),
+            ("state", "frozen" if before["frozen"] else "active", "frozen" if after["frozen"] else "active"),
+        )
+        if old != new
+    ]
+    return changes or [f"unchanged: {_allowance_text(after)}"]
+
+
 @admin_wallet_allowance_app.command("set")
 def allowance_set(
     user: str = typer.Argument(..., help="User id or email"),
     daily: str = typer.Option(..., "--daily", help="Daily USD ceiling, e.g. 2 or 0.5"),
     monthly: str = typer.Option(..., "--monthly", help="Monthly USD ceiling"),
     frozen: bool = typer.Option(False, "--frozen", help="Freeze the user's spending"),
+    reason: str | None = typer.Option(None, "--reason", help="Why the user is frozen; required to freeze"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Set a user's Spending Allowance (needs your interactive login or own full-surface PAT)."""
-    resp = api_put(
-        f"/api/v1/wallet/allowances/{quote(user, safe='@')}", json={"daily_usd": daily, "monthly_usd": monthly, "frozen": frozen}
-    )
+    if reason is not None and not frozen:
+        typer.echo("Error: --reason explains a freeze; add --frozen.", err=True)
+        raise typer.Exit(2)
+    payload: dict = {"daily_usd": daily, "monthly_usd": monthly, "frozen": frozen}
+    if reason is not None:
+        payload["frozen_reason"] = reason
+    resp = api_put(f"{_FINANCE}/allowances/{quote(user, safe='@')}", json=payload)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    typer.echo(_allowance_line(body))
+    after = body["after"]
+    typer.echo(f"Spending Allowance of {_who(after['user'])}:")
+    for line in _allowance_change(body["before"], after):
+        typer.echo(f"  {line}")
+    if after["frozen"] and after.get("frozen_reason"):
+        typer.echo(f"  frozen reason: {after['frozen_reason']}")
+    _print_exposure(body)
 
 
 @admin_wallet_allowance_app.command("list")
@@ -136,49 +279,80 @@ def allowance_list(
     limit: int = typer.Option(100, "--limit", min=1, help="Maximum rows"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """List every user's Spending Allowance."""
-    resp = api_get("/api/v1/wallet/allowances")
-    if resp.status_code != 200:
-        _fail(resp)
-    rows = resp.json()[:limit]
+    """List every user's Spending Allowance with today's and this month's usage (server-only: wallet state is never pulled locally)."""
+    rows = _get_ok(f"{_FINANCE}/allowances")[:limit]
     if as_json:
         typer.echo(json.dumps(rows, indent=2))
         return
     if not rows:
         typer.echo("No allowances.")
-        return
     for row in rows:
-        typer.echo(_allowance_line(row))
-
-
-def _allowance_line(row: dict) -> str:
-    state = "frozen" if row["frozen"] else "active"
-    who = row.get("email") or row["user_id"]
-    return f"{who}  daily=${row['daily_usd']}  monthly=${row['monthly_usd']}  {state}"
-
-
-def _usd(value: str | None) -> str:
-    return "-" if value is None else f"${value}"
+        typer.echo(
+            f"{_who(row['user'])}  {_allowance_text(row)}  "
+            f"today ${row['used_today_usd']} used + ${row['pending_today_usd']} pending of ${row['daily_usd']}  "
+            f"month ${row['used_month_usd']} used + ${row['pending_month_usd']} pending of ${row['monthly_usd']}"
+        )
+    if rows:
+        typer.echo("usage by reservation date, UTC")
+    _source()
 
 
 @admin_wallet_app.command("overview")
 def overview(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
-    """Wallet address, status, on-chain balance, outstanding and settled spend."""
-    resp = api_get(f"{_FINANCE}/overview")
-    if resp.status_code != 200:
-        _fail(resp)
-    body = resp.json()
+    """Wallet status, current figures, chain balance, reconciliation and what needs attention (server-only)."""
+    body = _get_ok(f"{_FINANCE}/overview")
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    balance = _usd(body["balance_usd"]) if body["balance_usd"] is not None else f"unavailable ({body['balance_error']})"
-    typer.echo(f"wallet: {body['address']} on {body['network']} ({body['status']})")
-    typer.echo(f"balance: {balance}")
-    typer.echo(f"outstanding: ${body['outstanding_usd']} ({body['signed_count']} signed)")
-    typer.echo(f"settled today: ${body['settled_today_usd']}  this month: ${body['settled_month_usd']}")
-    typer.echo(f"scan cursor block: {body['scan_cursor_block']}")
-    if body["scan_halted_reason"]:
-        typer.echo(f"scan halted: {body['scan_halted_reason']}")
+    current, chain, recon = body["current"], body["chain"], body["reconciliation"]
+    typer.echo(f"wallet: {body['address']} on {body['network']} ({body['funds']} funds, {body['asset']})")
+    status = f"status: {body['status']}"
+    if body["status_changed_by"] is not None:
+        status += f" by {_who(body['status_changed_by'])} at {body['status_changed_at']}"
+    if body["status_reason"]:
+        status += f": {body['status_reason']}"
+    typer.echo(status)
+    typer.echo(f"as of: {current['as_of']}")
+    typer.echo(f"ledger balance: {_known(current['ledger_balance_usd'], current['ledger_unknown_reason'])}")
+    typer.echo(f"available: {_known(current['available_usd'], current['ledger_unknown_reason'])}")
+    typer.echo(
+        f"pending: ${current['pending_usd']} ({current['pending_count']} purchases; "
+        f"${current['signed_pending_usd']} signed in {current['signed_count']})"
+    )
+    if chain["balance_usd"] is not None:
+        typer.echo(f"chain balance: ${chain['balance_usd']} (observed {chain['observed_at']})")
+    else:
+        typer.echo(f"chain balance: {_known(None, chain['error'])}")
+    typer.echo(
+        f"reconciliation: {_reconciliation_text(recon['status'], recon['checked_at'], recon['cursor_block'], recon['halted_reason'])}"
+    )
+    typer.echo(
+        f"settled today: ${body['settled_today_usd']}  this month: ${body['settled_month_usd']} (reservation date, UTC)"
+    )
+    if body["last_deposit"]:
+        deposit = body["last_deposit"]
+        typer.echo(f"last deposit: ${deposit['amount_usd']} at {deposit['at']}")
+    if body["attention"]:
+        typer.echo("attention:")
+        for item in body["attention"]:
+            detail = f": {item['detail']}" if item.get("detail") else ""
+            typer.echo(f"  [{item['severity']}] {item['title']}{detail}")
+    _source()
+
+
+def _reconciliation_text(status: str, checked_at: str | None, block: int | None, halted: str | None) -> str:
+    checked = f"checked {checked_at}" if checked_at else "never checked"
+    reconciled = f"block {block}" if block is not None else "no reconciled block"
+    text = f"{status}, {checked}, {reconciled}"
+    return f"{text}; halted: {halted}" if halted else text
+
+
+def _purchase_line(row: dict) -> str:
+    merchant = row["merchant"]["origin"] if row["merchant"] and row["merchant"]["origin"] else "-"
+    return (
+        f"{row['id']}  {row['reserved_at']}  {row['payment_state']}  {row['delivery_outcome']}  "
+        f"${row['amount_usd']}  {_who(row['funding_user'])}  {_agent(row['agent'])}  {merchant}"
+    )
 
 
 @admin_wallet_app.command("purchases")
@@ -187,45 +361,315 @@ def purchases(
     agent: str | None = typer.Option(None, "--agent", help="Agent id"),
     merchant: str | None = typer.Option(None, "--merchant", help="Merchant id"),
     mandate: str | None = typer.Option(None, "--mandate", help="Spending Mandate id"),
-    state: str | None = typer.Option(None, "--state", help="reserved, signed, settled, released or refused"),
-    since: str | None = typer.Option(None, "--since", help="ISO-8601 timestamp"),
-    until: str | None = typer.Option(None, "--until", help="ISO-8601 timestamp, exclusive"),
-    limit: int = typer.Option(100, "--limit", min=1, max=1000, help="Maximum rows"),
-    csv_out: bool = typer.Option(False, "--csv", help="Print the CSV export"),
+    state: list[str] = typer.Option(
+        [], "--state", help="reserved, signed, settled, released or refused; repeat for several"
+    ),
+    since: str | None = typer.Option(None, "--since", help="Reservation date from, ISO-8601 (UTC when no offset)"),
+    until: str | None = typer.Option(None, "--until", help="Reservation date until, exclusive"),
+    sort: str | None = typer.Option(None, "--sort", help="reserved_at (default) or amount"),
+    order: str | None = typer.Option(None, "--order", help="desc (default) or asc"),
+    cursor: str | None = typer.Option(None, "--cursor", help="Continue from a previous page's next cursor"),
+    limit: int | None = typer.Option(None, "--limit", min=1, max=200, help="Rows per page (server default 50)"),
+    follow: bool = typer.Option(False, "--all", help="Follow next cursors to the last page"),
+    csv_out: bool = typer.Option(False, "--csv", help="Stream the uncapped CSV export to stdout"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """List Wallet Purchases across every user, newest first."""
+    """List Wallet Purchases across every user, newest first (server-only: wallet records are never pulled locally)."""
     filters = {
         "user_id": user,
         "agent_id": agent,
         "merchant_id": merchant,
         "mandate_id": mandate,
-        "state": state,
+        "state": state or None,
         "since": since,
         "until": until,
+        "sort": sort,
+        "order": order,
     }
     params: dict = {k: v for k, v in filters.items() if v is not None}
-    params["limit"] = limit
+    path = f"{_FINANCE}/finance/purchases"
     if csv_out:
-        params["format"] = "csv"
-    resp = api_get(f"{_FINANCE}/finance/purchases", params=params)
-    if resp.status_code != 200:
-        _fail(resp)
-    if csv_out:
-        typer.echo(resp.text, nl=False)
+        _reject_with_csv(**{"--all": follow, "--cursor": cursor, "--limit": limit})
+        _stream_csv(path, params)
         return
-    rows = resp.json()
+    if cursor is not None:
+        params["cursor"] = cursor
+    if limit is not None:
+        params["limit"] = limit
+    body = _collect(path, params, "purchases", follow)
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    rows = body["purchases"]
+    if not rows:
+        typer.echo("No purchases.")
+    for row in rows:
+        typer.echo(_purchase_line(row))
+    _page_footer(body, len(rows))
+    _source()
+
+
+@admin_wallet_app.command("purchase")
+def purchase(
+    purchase_id: str = typer.Argument(..., help="Wallet Purchase id"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """One Wallet Purchase with its timeline, settlement and delivery (server-only)."""
+    resp = api_get(f"{_FINANCE}/finance/purchases/{quote(purchase_id, safe='')}")
+    if resp.status_code != 200:
+        _fail_with_hint(resp, "find the id with `agnes admin wallet purchases`.")
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"purchase {body['id']}  {body['payment_state']}  ${body['amount_usd']} on {body['network']}")
+    typer.echo(f"funding user: {_who(body['funding_user'])}")
+    typer.echo(f"agent: {_agent(body['agent'])}")
+    if body["merchant"]:
+        typer.echo(f"merchant: {body['merchant']['origin'] or '-'} ({body['merchant']['id']})")
+    typer.echo(f"url: {body['url']}")
+    typer.echo(f"purpose: {body['purpose'] or '-'}")
+    typer.echo(f"expected deliverable: {body['expected_deliverable'] or '-'}")
+    mandate = body["mandate"]
+    if mandate:
+        typer.echo(
+            f"mandate: {mandate['id']} ({mandate['task'] or '-'}, ${mandate['amount_usd']}, "
+            f"period {mandate['period']}, {mandate['status']})"
+        )
+    typer.echo("timeline:")
+    for event in body["timeline"]:
+        detail = f"  {event['detail']}" if event["detail"] else ""
+        typer.echo(f"  {event['event']}  {event['at'] or 'time not recorded'}{detail}")
+    settlement = body["settlement"]
+    if settlement:
+        block = settlement["block_number"] if settlement["block_number"] is not None else "unknown"
+        typer.echo(
+            f"settlement: tx {settlement['tx_hash']}, block {block}, "
+            f"at {settlement['block_time'] or 'time not recorded'}"
+        )
+        if settlement["explorer_url"]:
+            typer.echo(f"  {settlement['explorer_url']}")
+    delivery = body["delivery"]
+    status = f"merchant answered {delivery['response_status']}" if delivery["response_status"] else "no merchant answer"
+    retained = f"body retained ({delivery['body_bytes']} bytes)" if delivery["body_retained"] else "body not retained"
+    truncated = ", truncated" if delivery["truncated"] else ""
+    typer.echo(f"delivery: {delivery['outcome']} ({status}, {retained}{truncated})")
+    if body["refusal"]:
+        typer.echo(f"refusal: {body['refusal']}")
+    technical = body["technical"]
+    typer.echo(
+        f"technical: method {technical['method']}, attempts {technical['send_attempts']}, "
+        f"session {technical['session_id'] or '-'}, turn {technical['turn_id'] or '-'}"
+    )
+    _source()
+
+
+@admin_wallet_app.command("reconciliation")
+def reconciliation(
+    since: str | None = typer.Option(
+        None, "--since", help="Chain-date start with an offset, e.g. 2026-10-01T00:00:00Z"
+    ),
+    until: str | None = typer.Option(None, "--until", help="Chain-date end, exclusive; both default to this UTC month"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Period cash by chain date, the reservation bridge and current reconciliation (server-only)."""
+    params = {k: v for k, v in {"since": since, "until": until}.items() if v is not None}
+    body = _get_ok(f"{_FINANCE}/finance/reconciliation", params)
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    period, bridge, current = body["period"], body["period"]["bridge"], body["current"]
+    complete = "" if period["complete"] else "; period incomplete"
+    typer.echo(
+        f"period: {period['since']} → {period['until']} (UTC, chain date, {body['asset']} on {body['network']}), "
+        f"as of {period['as_of']}{complete}"
+    )
+    typer.echo(f"opening: {_known(period['opening_usd'], period['opening_unknown_reason'])}")
+    typer.echo(f"deposits: ${period['deposits_usd']} ({period['deposit_count']})")
+    typer.echo(f"settled outflows: ${period['settled_outflows_usd']} ({period['settled_count']})")
+    typer.echo(f"unexplained outflows: ${period['unexplained_outflows_usd']} ({period['unexplained_count']})")
+    typer.echo(f"adjustments: ${period['adjustments_usd']}")
+    typer.echo(f"closing ledger: {_known(period['closing_ledger_usd'], period['closing_unknown_reason'])}")
+    typer.echo(f"recorded-time entries: {period['recorded_basis_entries']}")
+    typer.echo("bridge from reservation date to chain date:")
+    typer.echo(f"  reserved in period, settled: ${bridge['reserved_in_period_settled_usd']}")
+    typer.echo(f"  settled in period: ${bridge['settled_in_period_usd']}")
+    typer.echo(f"  reserved before, settled in period: ${bridge['reserved_before_settled_in_usd']}")
+    typer.echo(f"  reserved in period, settled after: ${bridge['reserved_in_settled_after_usd']}")
+    typer.echo(f"  reserved in period, still pending: ${bridge['reserved_in_still_pending_usd']}")
+    typer.echo(f"current (as of {current['as_of']}):")
+    typer.echo(f"  ledger balance: {_known(current['ledger_balance_usd'], current['ledger_unknown_reason'])}")
+    typer.echo(
+        f"  pending: ${current['pending_usd']} ({current['pending_count']} purchases; "
+        f"${current['signed_pending_usd']} signed in {current['signed_count']})"
+    )
+    typer.echo(f"  available: {_known(current['available_usd'], current['ledger_unknown_reason'])}")
+    if current["chain_balance_usd"] is not None:
+        typer.echo(f"  chain balance: ${current['chain_balance_usd']} (observed {current['chain_observed_at']})")
+    else:
+        typer.echo(f"  chain balance: {_known(None, current['chain_error'])}")
+    difference = current["unexplained_difference_usd"]
+    typer.echo(
+        f"  unexplained difference: {_usd(difference) if difference is not None else 'unknown (chain or ledger unknown)'}"
+    )
+    typer.echo(
+        "  reconciliation: "
+        + _reconciliation_text(
+            current["reconciliation_status"],
+            current["scan_checked_at"],
+            current["reconciled_through_block"],
+            current["halted_reason"],
+        )
+    )
+    _source()
+
+
+@admin_wallet_app.command("ledger")
+def ledger(
+    since: str | None = typer.Option(None, "--since", help="Chain-date start with an offset"),
+    until: str | None = typer.Option(None, "--until", help="Chain-date end, exclusive"),
+    kind: str | None = typer.Option(None, "--kind", help="topup, purchase or outflow_unexplained"),
+    cursor: str | None = typer.Option(None, "--cursor", help="Continue from a previous page's next cursor"),
+    limit: int | None = typer.Option(None, "--limit", min=1, max=200, help="Rows per page (server default 50)"),
+    follow: bool = typer.Option(False, "--all", help="Follow next cursors to the last page"),
+    csv_out: bool = typer.Option(False, "--csv", help="Stream the uncapped CSV export to stdout"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Wallet ledger entries by chain date, newest first (server-only)."""
+    params: dict = {k: v for k, v in {"since": since, "until": until, "kind": kind}.items() if v is not None}
+    path = f"{_FINANCE}/finance/ledger"
+    if csv_out:
+        _reject_with_csv(**{"--all": follow, "--cursor": cursor, "--limit": limit})
+        _stream_csv(path, params)
+        return
+    if cursor is not None:
+        params["cursor"] = cursor
+    if limit is not None:
+        params["limit"] = limit
+    body = _collect(path, params, "entries", follow)
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    rows = body["entries"]
+    if not rows:
+        typer.echo("No ledger entries.")
+    for row in rows:
+        typer.echo(
+            f"{row['id']}  {row['occurred_at']}  {row['time_basis']}  {row['kind']}  {row['amount_usd']} USD  "
+            f"{row['purchase_id'] or '-'}  {row['tx_hash'] or '-'}"
+        )
+    _page_footer(body, len(rows))
+    _source()
+
+
+@admin_wallet_app.command("exposure")
+def exposure(
+    scope: str = typer.Option(..., "--scope", help="wallet, user, mandate or merchant"),
+    entity_id: str | None = typer.Option(None, "--id", help="The scope's id; defaults to the live wallet for wallet"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Remaining Exposure of a wallet, user, mandate or merchant (server-only)."""
+    params = {"scope": scope} if entity_id is None else {"scope": scope, "id": entity_id}
+    body = _get_ok(f"{_FINANCE}/finance/exposure", params)
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"{body['scope']} {body['id']}: {_exposure_text(body)}")
+    _source()
+
+
+def _mandate_line(row: dict) -> str:
+    remaining = (
+        f"remaining ${row['mandate_remaining_usd']}"
+        if row["mandate_remaining_usd"] is not None
+        else f"remaining n/a ({row['status']})"
+    )
+    return (
+        f"{row['id']}  {row['status']}  {_who(row['funding_user'])}  {_agent(row['agent'])}  {row['task']}  "
+        f"${row['settled_usd']} settled + ${row['pending_usd']} pending of ${row['amount_usd']} "
+        f"({row['usage_window']['kind']})  {remaining}  expires {row['expires_at']}"
+    )
+
+
+@admin_wallet_app.command("mandates")
+def mandates(
+    status: str | None = typer.Option(None, "--status", help="active, revoked or expired"),
+    user: str | None = typer.Option(None, "--user", help="Funding User id"),
+    agent: str | None = typer.Option(None, "--agent", help="Agent id"),
+    cursor: str | None = typer.Option(None, "--cursor", help="Continue from a previous page's next cursor"),
+    limit: int | None = typer.Option(None, "--limit", min=1, max=200, help="Rows per page (server default 50)"),
+    follow: bool = typer.Option(False, "--all", help="Follow next cursors to the last page"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Every user's Spending Mandates with usage and effective limits (server-only)."""
+    params: dict = {k: v for k, v in {"status": status, "user_id": user, "agent_id": agent}.items() if v is not None}
+    if cursor is not None:
+        params["cursor"] = cursor
+    if limit is not None:
+        params["limit"] = limit
+    body = _collect(f"{_FINANCE}/finance/mandates", params, "mandates", follow)
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    rows = body["mandates"]
+    if not rows:
+        typer.echo("No mandates.")
+    for row in rows:
+        typer.echo(_mandate_line(row))
+    _page_footer(body, len(rows))
+    _source()
+
+
+@admin_wallet_mandate_app.command("revoke")
+def mandate_revoke(
+    mandate_id: str = typer.Argument(..., help="Spending Mandate id"),
+    reason: str = typer.Option(..., "--reason", help="Why the mandate is revoked; kept in the audit"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Revoke any user's Spending Mandate (needs your interactive login or own full-surface PAT)."""
+    resp = api_put(f"{_FINANCE}/finance/mandates/{quote(mandate_id, safe='')}/revocation", json={"reason": reason})
+    if resp.status_code != 200:
+        _fail_with_hint(resp, "find the id with `agnes admin wallet mandates`.")
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Mandate {body['after']['id']}: {body['before']['status']} → {body['after']['status']}")
+    if body["after"]["revoke_reason"]:
+        typer.echo(f"reason: {body['after']['revoke_reason']}")
+    _print_exposure(body)
+
+
+def _people(path: str, q: str, limit: int, as_json: bool) -> None:
+    rows = _get_ok(path, {"q": q, "limit": limit})
     if as_json:
         typer.echo(json.dumps(rows, indent=2))
         return
     if not rows:
-        typer.echo("No purchases.")
-        return
+        typer.echo("No people found.")
     for row in rows:
-        typer.echo(
-            f"{row['id']}  {row['reserved_at']}  {row['state']}  ${row['amount_usd']}  "
-            f"{row['funding_user_id']}  {row['agent_id']}  {row['merchant_origin'] or '-'}"
-        )
+        typer.echo(f"{row['id']}  {_who(row)}")
+    _source()
+
+
+@admin_wallet_app.command("funding-users")
+def funding_users(
+    q: str = typer.Argument(..., help="Name or email fragment, at least 2 characters"),
+    limit: int = typer.Option(10, "--limit", min=1, max=10, help="Maximum people"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """People who hold an allowance or funded a purchase, for filtering records (server-only)."""
+    _people(f"{_FINANCE}/finance/funding-users", q, limit, as_json)
+
+
+@admin_wallet_app.command("people")
+def people(
+    q: str = typer.Argument(..., help="Name or email fragment, at least 2 characters"),
+    limit: int = typer.Option(10, "--limit", min=1, max=10, help="Maximum people"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Active people you can give a Spending Allowance (server-only)."""
+    _people(f"{_FINANCE}/people", q, limit, as_json)
 
 
 def _merchant_line(row: dict) -> str:
@@ -235,19 +679,16 @@ def _merchant_line(row: dict) -> str:
 
 @admin_wallet_app.command("merchants")
 def merchants(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
-    """List every Merchant with its status."""
-    resp = api_get(f"{_FINANCE}/merchants")
-    if resp.status_code != 200:
-        _fail(resp)
-    rows = resp.json()
+    """List every Merchant with its status (server-only)."""
+    rows = _get_ok(f"{_FINANCE}/merchants")
     if as_json:
         typer.echo(json.dumps(rows, indent=2))
         return
     if not rows:
         typer.echo("No merchants.")
-        return
     for row in rows:
         typer.echo(_merchant_line(row))
+    _source()
 
 
 @admin_wallet_app.command("notices")
@@ -282,20 +723,28 @@ def notices(
         typer.echo(f"  {row['message']}")
 
 
-def _patch_merchant(merchant_id: str, payload: dict) -> None:
-    resp = api_patch(f"{_FINANCE}/merchants/{merchant_id}", json=payload)
+def _patch_merchant(merchant_id: str, payload: dict, as_json: bool) -> None:
+    resp = api_patch(f"{_FINANCE}/merchants/{quote(merchant_id, safe='')}", json=payload)
     if resp.status_code != 200:
-        _fail(resp)
-    typer.echo(_merchant_line(resp.json()))
+        _fail_with_hint(resp, "find the id with `agnes admin wallet merchants`.")
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    before, after = body["before"], body["after"]
+    typer.echo(f"Merchant {after['origin']} ({after['id']}): {before['status']} → {after['status']}")
+    typer.echo(f"  now: {_merchant_line(after)}")
+    _print_exposure(body)
 
 
 @admin_wallet_merchant_app.command("block")
 def merchant_block(
     merchant_id: str = typer.Argument(..., help="Merchant id"),
     reason: str = typer.Option(..., "--reason", help="Why the Merchant is blocked"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Refuse every future Wallet Purchase from a Merchant (needs your interactive login or own full-surface PAT)."""
-    _patch_merchant(merchant_id, {"status": "blocked", "reason": reason})
+    _patch_merchant(merchant_id, {"status": "blocked", "reason": reason}, as_json)
 
 
 @admin_wallet_merchant_app.command("promote")
@@ -303,53 +752,83 @@ def merchant_promote(
     merchant_id: str = typer.Argument(..., help="Merchant id"),
     daily_usd: str = typer.Option(..., "--daily-usd", help="Daily USD ceiling for this Merchant"),
     monthly_usd: str = typer.Option(..., "--monthly-usd", help="Monthly USD ceiling for this Merchant"),
+    reason: str | None = typer.Option(None, "--reason", help="Why; kept in the audit"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Promote a Merchant to trusted with its own spending ceilings."""
-    _patch_merchant(merchant_id, {"status": "promoted", "daily_usd": daily_usd, "monthly_usd": monthly_usd})
+    """Set a Merchant's own limits (Custom limits)."""
+    payload: dict = {"status": "promoted", "daily_usd": daily_usd, "monthly_usd": monthly_usd}
+    if reason is not None:
+        payload["reason"] = reason
+    _patch_merchant(merchant_id, payload, as_json)
 
 
 @admin_wallet_merchant_app.command("unblock")
-def merchant_unblock(merchant_id: str = typer.Argument(..., help="Merchant id")):
-    """Reset a Merchant to observed, clearing its block or promotion."""
-    _patch_merchant(merchant_id, {"status": "observed"})
+def merchant_unblock(
+    merchant_id: str = typer.Argument(..., help="Merchant id"),
+    reason: str | None = typer.Option(None, "--reason", help="Why; kept in the audit"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Return a Merchant to Standard limits, clearing its block or Custom limits."""
+    payload: dict = {"status": "observed"}
+    if reason is not None:
+        payload["reason"] = reason
+    _patch_merchant(merchant_id, payload, as_json)
 
 
-def _toggle_wallet(action: str) -> None:
-    resp = api_post(f"{_FINANCE}/{action}")
+def _wallet_control(action: str, payload: dict, as_json: bool) -> None:
+    resp = api_post(f"{_FINANCE}/{action}", json=payload)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
-    typer.echo(f"Wallet {body['address']} is now {body['status']}.")
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    before, after = body["before"], body["after"]
+    typer.echo(f"Wallet {after['address']} on {after['network']}: {before['status']} → {after['status']}")
+    if before["scan_halted_reason"] != after["scan_halted_reason"]:
+        typer.echo(
+            f"  reconciliation halt: {before['scan_halted_reason'] or 'none'} → {after['scan_halted_reason'] or 'none'}"
+        )
+    if after["status_changed_by"] is not None:
+        typer.echo(f"  changed by {_who(after['status_changed_by'])} at {after['status_changed_at']}")
+    if after["status_reason"]:
+        typer.echo(f"  reason: {after['status_reason']}")
+    _print_exposure(body)
+
+
+def _with_reason(payload: dict, reason: str | None) -> dict:
+    return payload if reason is None else {**payload, "reason": reason}
 
 
 @admin_wallet_app.command("freeze")
-def freeze():
+def freeze(
+    reason: str = typer.Option(..., "--reason", help="Why the wallet is frozen; kept in the audit"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
     """Freeze the wallet: every new Wallet Purchase is refused (needs your interactive login or own full-surface PAT)."""
-    _toggle_wallet("freeze")
+    _wallet_control("freeze", {"reason": reason}, as_json)
 
 
 @admin_wallet_app.command("unfreeze")
-def unfreeze():
+def unfreeze(
+    reason: str | None = typer.Option(None, "--reason", help="Why; kept in the audit"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
     """Unfreeze the wallet so Wallet Purchases are accepted again."""
-    _toggle_wallet("unfreeze")
+    _wallet_control("unfreeze", _with_reason({}, reason), as_json)
 
 
 @admin_wallet_app.command("resume-scan")
 def resume_scan(
     wallet_id: str | None = typer.Option(None, "--wallet-id", help="A retired wallet's id; default the live wallet"),
+    reason: str | None = typer.Option(None, "--reason", help="What you checked on the chain; kept in the audit"),
     yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Resume halted reconciliation after you checked the chain (needs your interactive login or own full-surface PAT)."""
     if not yes:
         typer.confirm(
             "Resume reconciliation? Do this only after checking the chain; the next run re-validates it.", abort=True
         )
-    resp = (
-        api_post(f"{_FINANCE}/resume-scan", json={"wallet_id": wallet_id})
-        if wallet_id
-        else api_post(f"{_FINANCE}/resume-scan")
-    )
-    if resp.status_code != 200:
-        _fail(resp)
-    body = resp.json()
-    typer.echo(f"Reconciliation of wallet {body['address']} on {body['network']} resumes on the next run.")
+    payload = {} if wallet_id is None else {"wallet_id": wallet_id}
+    _wallet_control("resume-scan", _with_reason(payload, reason), as_json)
