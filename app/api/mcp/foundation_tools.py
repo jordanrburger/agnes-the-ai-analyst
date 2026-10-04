@@ -6843,7 +6843,7 @@ def register_foundation_tools(
                 f"{base_url}/api/data-apps/{_path_segment(slug)}/deploy",
                 json=payload,
                 headers=headers_fn(),
-                timeout=60,
+                timeout=180,
             )
             _raise_for_status_with_detail(r)
             return r.json()

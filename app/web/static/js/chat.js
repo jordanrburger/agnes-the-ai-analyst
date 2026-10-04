@@ -5677,6 +5677,7 @@ function _historyFingerprint(history) {
       m.role,
       _fnv1a(m.content || ""),
       Array.isArray(m.tool_calls) ? m.tool_calls.length : 0,
+      Array.isArray(m.files) ? m.files.map(f => `${f.path}:${f.size_bytes}`).join("|") : "",
     ]),
   );
 }
@@ -7382,6 +7383,10 @@ function renderMessage(m) {
   // the live frame does (§3.2), NULL for a pre-migration row or the frozen
   // DuckDB backend, in which case the thumbs simply don't render.
   if (m.role === "assistant" && m.turn_id) tailArticle.dataset.turnId = m.turn_id;
+
+  if (m.role === "assistant" && Array.isArray(m.files) && m.files.length && window.__agnesAttachFileChipsToBubble) {
+    window.__agnesAttachFileChipsToBubble(tailBubble, currentChatId, m.files);
+  }
 
   // Copy keeps the sources fence — provenance is record, hidden from the eye
   // only (see the note on stripSourcesFence) — but drops the next_actions
@@ -15676,6 +15681,13 @@ if (_recoveredDraftAttachments.length) {
     markPreviewingChip();
   });
 
+  const HELPER_SCRIPT_RE = /\.(py|sh|bash|js|mjs|ts|rb|pl|ps1|bat)$/i;
+
+  function withoutHelperScripts(files) {
+    const deliverables = files.filter(f => !HELPER_SCRIPT_RE.test(f.name || f.path || ""));
+    return deliverables.length ? deliverables : files;
+  }
+
   const GALLERY_IMAGE_EXT = /\.(png|jpe?g|webp|gif)$/i;
   const GALLERY_MAX_TILES = 12;
   const GALLERY_MAX_LOADS = 4;
@@ -15855,8 +15867,9 @@ if (_recoveredDraftAttachments.length) {
     refreshGalleryMore(gallery, chatId);
   }
 
-  function attachFileChips(bubble, chatId, files) {
-    if (!bubble || !files.length) return;
+  function attachFileChips(bubble, chatId, allFiles) {
+    if (!bubble || !allFiles.length) return;
+    const files = withoutHelperScripts(allFiles);
 
     let row = bubble.querySelector(":scope > .cloud-chat-file-chips");
     if (!row) {
@@ -15876,6 +15889,8 @@ if (_recoveredDraftAttachments.length) {
     attachGallery(bubble, row, chatId, files);
     markPreviewingChip();
   }
+
+  if (typeof window !== "undefined") window.__agnesAttachFileChipsToBubble = attachFileChips;
 
   function buildFileChip(chatId, f) {
     const chip = document.createElement("div");

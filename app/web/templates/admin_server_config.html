@@ -1130,6 +1130,10 @@ const SECTION_META = {
     title: "Trace export (OTLP)",
     help: "otlp.endpoint: the OTLP/HTTP collector this instance sends its traces to (LLM completions, generations and agent turns); empty = no trace export. Read per span and per batch, so a save takes effect without a restart. The collector's auth headers are a vault secret, set in the Trace export panel below (or `agnes admin telemetry otlp-headers set`), never here; the same panel sends a test span and shows the content-export policy. A deployment can pin the endpoint (AGNES_CONFIG_ENDPOINT_LOCKS), which renders it read-only.",
   },
+  data_apps: {
+    title: "Hosted apps",
+    help: "deploy_wait_seconds: how long a hosted-app deploy waits for the new container's health check before answering (0-120; 0 = do not wait). Serving in time answers running, still starting answers 202 deploying, and a container that stays down answers 502. Read fresh on every deploy, so a save applies without a restart. The hosted-apps switches stay locked in the feature-flags table.",
+  },
   retention: {
     title: "Retention",
     help: "web_journeys_days: how many days to keep web_journey_samples rows (client-measured web-chat journey timings, #2951) before the daily retention-prune sweep deletes them. Default 90; 0 keeps them forever. Read fresh by the sweep, so a save applies at the next run without a restart. The other opt-in retention windows (sync_history_days, llm_usage_days, ...) predate this section and stay instance.yaml/env-only.",
@@ -1729,7 +1733,7 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features"] },
-  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability"], bespoke: [
+  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability", "data_apps"], bespoke: [
     { id: "otlp-export-section", title: "Trace export — headers, test & policy" },
   ]},
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually
