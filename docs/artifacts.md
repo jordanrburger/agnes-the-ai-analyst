@@ -2277,7 +2277,7 @@ field.
   referenced as `agnes/<slug>@<n>`. Their sources are
   `src/content_systems/starters/source/*.yaml` with shared fragments;
   `scripts/build_content_system_starters.py` expands them into append-only,
-  digest-pinned `build/<slug>/v<n>.json` files and the `artifact-content-systems`
+  digest-pinned `versions/<slug>/v<n>.json` files and the `artifact-content-systems`
   skill of the built-in `artifact-publisher` plugin. A shipped version is
   never edited or removed; a changed source adds a version.
 - **The Store.** A content system is a skill whose tree is exactly one

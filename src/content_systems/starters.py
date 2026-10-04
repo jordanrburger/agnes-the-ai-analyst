@@ -13,7 +13,7 @@ from src.content_systems.schema import canonical_json, payload_digest, validate_
 STARTERS_DIR = Path(__file__).resolve().parent / "starters"
 SOURCE_DIR = STARTERS_DIR / "source"
 FRAGMENTS_FILE = STARTERS_DIR / "fragments.yaml"
-BUILD_DIR = STARTERS_DIR / "build"
+BUILD_DIR = STARTERS_DIR / "versions"
 MANIFEST_FILE = BUILD_DIR / "manifest.json"
 NAMESPACE = "agnes"
 PUBLISHER = "Agnes (built in)"

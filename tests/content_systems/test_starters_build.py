@@ -79,7 +79,7 @@ def _origin_main_versions() -> list[str] | None:
                 "-r",
                 "--name-only",
                 "origin/main",
-                "src/content_systems/starters/build",
+                "src/content_systems/starters/versions",
             ],
             capture_output=True,
             text=True,
@@ -102,3 +102,21 @@ def test_shipped_versions_are_append_only_against_origin_main():
             ["git", "-C", str(REPO), "show", f"origin/main:{rel}"], capture_output=True, check=True, timeout=30
         ).stdout
         assert local.read_bytes() == main_bytes, f"{rel} shipped on main and must never change"
+
+
+def test_the_starter_versions_are_neither_git_nor_docker_ignored():
+    for rel in (
+        "src/content_systems/starters/versions/manifest.json",
+        "src/content_systems/starters/versions/data-report/v1.json",
+    ):
+        ignored = subprocess.run(["git", "-C", str(REPO), "check-ignore", "-q", rel], check=False, timeout=30)
+        assert ignored.returncode == 1, f"{rel} is git-ignored, so it would never be committed"
+    patterns = [
+        line.strip().strip("/")
+        for line in (REPO / ".dockerignore").read_text().splitlines()
+        if line.strip() and not line.startswith("#") and not line.startswith("!")
+    ]
+    for part in ("src", "content_systems", "starters", "versions"):
+        assert part not in patterns, (
+            f".dockerignore drops a directory named {part!r}, so the image would ship without starters"
+        )

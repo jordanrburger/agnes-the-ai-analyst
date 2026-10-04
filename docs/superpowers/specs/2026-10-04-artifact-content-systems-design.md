@@ -107,7 +107,7 @@ A reviewed version is immutable, because Store versions already are. Every edit 
 
 Starters do **not** go through the community review queue. They ship in the image as product content:
 - **Source:** `src/content_systems/starters/` holds one source file per starter plus shared rule fragments, for example "label the evidence status of consequential claims" or "no empty sections".
-- **Build:** a script expands the fragments into immutable versioned bundles, `starters/build/<slug>/v<N>.json`, plus a `manifest.json` with `{slug, version, digest}`.
+- **Build:** a script expands the fragments into immutable versioned bundles, `starters/versions/<slug>/v<N>.json`, plus a `manifest.json` with `{slug, version, digest}`.
 - **Tests:** they check that the committed build equals a fresh build, and that versions are append-only. A shipped version is never edited or removed. A fragment change produces new versions.
 - **Ref:** `agnes/<slug>@<N>`. The `agnes/` prefix cannot collide with a Store Item ref, because those are hex ids, so no community item can claim the namespace. Provenance is `product-release`; a starter is never labelled "LLM reviewed".
 - **Distribution:** one generated skill, `artifact-content-systems`, in the built-in `artifact-publisher` plugin, which is required for Everyone. Its `SKILL.md` teaches the authoring loop and lists the starters; each starter's brief is under `references/<slug>.md`. So Claude Code and web chat get every starter as an ordinary skill.
