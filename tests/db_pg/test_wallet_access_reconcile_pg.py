@@ -573,6 +573,42 @@ def test_access_budget_stops_slow_apify(repos, access_repo, monkeypatch):
     assert all(s in (None, "unknown") for s in statuses)
 
 
+class ThreadBlockingTransport(httpx.AsyncBaseTransport):
+    def __init__(self):
+        self.release = threading.Event()
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        await asyncio.to_thread(self.release.wait, 20)
+        return httpx.Response(200, content=b"{}")
+
+
+def test_access_budget_holds_when_a_thread_is_stuck(repos, access_repo, monkeypatch):
+    from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
+    from src.wallet import access_reconcile
+    from src.wallet.reconcile import ReconcileReport
+
+    _settings(monkeypatch, access_provision_timeout_seconds=1)
+    cred, _name = _stored(access_repo, "active", due=False)
+    _activate_access(access_repo, cred)
+    blocking = ThreadBlockingTransport()
+    original = access_reconcile.reconcile_access
+
+    async def access_with_blocking(now, *, inner=None):
+        return await original(now, inner=blocking)
+
+    monkeypatch.setattr("src.wallet.reconcile.reconcile_once", lambda now, chain_for: ReconcileReport())
+    monkeypatch.setattr("src.wallet.access_reconcile.reconcile_access", access_with_blocking)
+    started = time.monotonic()
+    try:
+        result = run_wallet_reconcile({})
+        elapsed = time.monotonic() - started
+    finally:
+        blocking.release.set()
+    assert elapsed < 4
+    assert result["status"] == "ok"
+    assert access_repo.credential(cred["id"])["balance_status"] == "unknown"
+
+
 def test_repo_batches_are_limited(repos, access_repo):
     for _ in range(3):
         _stored(access_repo, "superseded")

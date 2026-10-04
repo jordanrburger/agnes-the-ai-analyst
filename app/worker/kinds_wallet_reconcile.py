@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Coroutine
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
@@ -11,11 +13,24 @@ from src.wallet.chain import chain_client
 logger = logging.getLogger(__name__)
 
 
+def _run_unjoined(coro: Coroutine[Any, Any, Any]) -> Any:
+    loop = asyncio.new_event_loop()
+    executor = ThreadPoolExecutor(thread_name_prefix="access-reconcile")
+    loop.set_default_executor(executor)
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        for task in asyncio.all_tasks(loop):
+            task.cancel()
+        executor.shutdown(wait=False, cancel_futures=True)
+        loop.close()
+
+
 def _access_part(now: datetime) -> dict[str, Any]:
     from src.wallet import access_reconcile
 
     try:
-        report = asyncio.run(access_reconcile.reconcile_access(now))
+        report = _run_unjoined(access_reconcile.reconcile_access(now))
     except Exception as exc:  # noqa: BLE001
         logger.warning("wallet-reconcile: purchased access reconciliation failed (%s)", type(exc).__name__)
         return {"error": type(exc).__name__}
