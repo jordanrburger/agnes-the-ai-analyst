@@ -32,7 +32,7 @@ def purchased_source_ids() -> frozenset[str]:
 def is_purchased_source(source_id: str | None) -> bool:
     if not source_id:
         return False
-    return _classify(lambda repo: repo.access_for_source(source_id) is not None, False)
+    return _classify(lambda repo: repo.is_source_purchased(source_id), False)
 
 
 def refuse_purchased_source(source: dict[str, Any]) -> None:
