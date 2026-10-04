@@ -202,8 +202,8 @@ def test_sharing_and_network_checked_before_any_row(repo, access_repo, world, ac
     assert _refused(lambda: _buy(service, _request(amount="0"))) is Refusal.invalid_access_amount
     assert _refused(lambda: _buy(service, _request(amount="many"))) is Refusal.invalid_access_amount
     assert _refused(lambda: _buy(service, _request(sharing=["group:g-x"]))) is Refusal.sharing_beyond_reach
-    with pytest.raises(ValueError):
-        _buy(service, _request(sharing=["nobody"]))
+    assert _refused(lambda: _buy(service, _request(sharing=["nobody"]))) is Refusal.invalid_sharing
+    assert _refused(lambda: _buy(service, _request(sharing=["group: g1"]))) is Refusal.invalid_sharing
     with repo._engine.begin() as conn:
         conn.execute(sa.text("UPDATE wallets SET network = 'base-sepolia'"))
     assert _refused(lambda: _buy(service, _request())) is Refusal.access_network_unavailable
@@ -339,7 +339,7 @@ def test_expired_lease_holder_cannot_pay(repo, access_repo, world, account):
 
     Paused.hook = reconciler_then_rival
     view, created = _buy(service, _request(renew=first.access_id), _caller(session_id="s1"))
-    assert created and view.access_id == first.access_id and view.status == "active"
+    assert not created and view.access_id == first.access_id and view.status == "active"
     rival, _ = seen["b"]
     assert rival.purchase_id == view.purchase_id
     assert signer.calls == 2
@@ -457,3 +457,70 @@ def test_crash_at_every_boundary_recovers(
     assert not created and view.status == final
     assert signer.calls == signatures
     assert _tables_containing(repo, TOKEN) == []
+
+
+def test_view_balance_unknown_after_failed_poll(repo, access_repo, world, account):
+    from src.wallet.access import access_view
+
+    view, _ = _buy(_service(repo, account))
+    assert view.balance_status == "ok"
+    active = access_repo.active_credential(view.access_id)
+    access_repo.record_balance(active["id"], None, datetime.now(UTC))
+    again = access_view(view.access_id, _caller())
+    assert again.balance_status == "unknown"
+    assert again.balance_usd == "1" and again.balance_observed_at is not None
+
+
+def test_replay_by_other_agent_of_same_funding_user_conflicts(repo, access_repo, world, account):
+    service = _service(repo, account)
+    req = _request()
+    _buy(service, req)
+    assert _refused(lambda: _buy(service, req, _caller(agent_id="a2"))) is Refusal.idempotency_conflict
+
+
+@pytest.mark.parametrize("case", ["switch_off", "frozen", "halted", "no_mandate"])
+def test_cheap_prechecks_before_any_row(case, repo, access_repo, world, account):
+    service = _service(repo, account)
+    caller = _caller()
+    expected = {
+        "switch_off": Refusal.wallet_disabled,
+        "frozen": Refusal.wallet_frozen,
+        "halted": Refusal.wallet_halted,
+        "no_mandate": Refusal.no_active_mandate,
+    }[case]
+    if case == "switch_off":
+        service._spending_enabled = lambda: False
+    elif case == "frozen":
+        with repo._engine.begin() as conn:
+            conn.execute(sa.text("UPDATE wallets SET status = 'frozen'"))
+    elif case == "halted":
+        with repo._engine.begin() as conn:
+            conn.execute(sa.text("UPDATE wallets SET scan_halted_reason = 'gap'"))
+    else:
+        caller = _caller(session_id="s3")
+    before = _counts(repo)
+    assert _refused(lambda: _buy(service, _request(), caller)) is expected
+    assert _counts(repo) == before
+
+
+def test_replay_skips_prechecks(repo, access_repo, world, account):
+    service = _service(repo, account)
+    req = _request()
+    first, _ = _buy(service, req)
+    with repo._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE wallets SET status = 'frozen'"))
+    again, created = _buy(service, req)
+    assert not created and again.access_id == first.access_id
+
+
+def test_renewal_with_sharing_refused(repo, access_repo, world, account):
+    service = _service(repo, account)
+    first, _ = _buy(service)
+    before = _counts(repo)
+    for sharing in (["everyone"], ["group:g1"]):
+        assert _refused(lambda s=sharing: _buy(service, _request(renew=first.access_id, sharing=s))) is (
+            Refusal.invalid_sharing
+        )
+    assert _counts(repo) == before
+    renewed, created = _buy(service, _request(renew=first.access_id, sharing=["self"]))
+    assert created and renewed.status == "active"

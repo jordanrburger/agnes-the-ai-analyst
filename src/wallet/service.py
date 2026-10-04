@@ -384,6 +384,9 @@ class WalletService:
 
         return wallet_repo()
 
+    def spending_enabled(self) -> bool:
+        return bool(self._spending_enabled())
+
     def _access_repo(self) -> Any:
         if self._access_repo_override is not None:
             return self._access_repo_override

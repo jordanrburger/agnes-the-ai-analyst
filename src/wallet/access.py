@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from src.repositories import wallet_access_repo, wallet_repo
@@ -62,6 +63,32 @@ def _check_network(adapter: AccessAdapter) -> None:
         raise WalletRefused(Refusal.access_network_unavailable)
 
 
+def _sharing(values: list[str], renewal: bool) -> SharingSpec:
+    try:
+        spec = parse_sharing(values)
+    except ValueError:
+        raise WalletRefused(Refusal.invalid_sharing, "sharing values are self, everyone or group:<id>") from None
+    if renewal and (spec.everyone or spec.group_ids):
+        raise WalletRefused(Refusal.invalid_sharing, "a renewal keeps the access's sharing; change it separately")
+    return spec
+
+
+def _check_spending(spender: Spender, key: str, enabled: bool) -> None:
+    if wallet_access_repo().credential_by_key(spender.funding_user_id, key) is not None:
+        return
+    if not enabled:
+        raise WalletRefused(Refusal.wallet_disabled)
+    repo = wallet_repo()
+    wallet = repo.get_active_wallet()
+    if wallet["status"] != "active":
+        raise WalletRefused(Refusal.wallet_frozen)
+    if wallet["scan_halted_reason"]:
+        raise WalletRefused(Refusal.wallet_halted)
+    mandate = repo.find_active_mandate(spender.agent_id, spender.session_id, spender.funding_user_id, datetime.now(UTC))
+    if mandate is None:
+        raise WalletRefused(Refusal.no_active_mandate)
+
+
 def _check_renewal(access_id: str, adapter: AccessAdapter, caller: WalletCaller) -> None:
     access = wallet_access_repo().get_access(access_id)
     if access is None or access["adapter"] != adapter.key:
@@ -116,6 +143,10 @@ def _open(
         raise WalletRefused(Refusal.access_not_found) from None
 
 
+def access_view(access_id: str, caller: WalletCaller) -> AccessView:
+    return _view(access_id, None, caller)
+
+
 def _view(access_id: str, credential_id: str | None, caller: WalletCaller) -> AccessView:
     from app.api.wallet_access_models import AccessSharing, AccessView
 
@@ -135,7 +166,7 @@ def _view(access_id: str, credential_id: str | None, caller: WalletCaller) -> Ac
         status=access["status"],
         expires_at=access["expires_at"],
         balance_usd=atomic_to_usd(balance) if balance is not None else None,
-        balance_status="ok" if balance is not None else "unknown",
+        balance_status="ok" if active and active["balance_status"] == "ok" else "unknown",
         balance_observed_at=active["balance_observed_at"] if active else None,
         sharing=AccessSharing(
             everyone=bool(access["share_everyone"]),
@@ -165,7 +196,14 @@ def _release_slot(credential: dict[str, Any]) -> None:
         )
 
 
+def _check_replay_owner(credential: dict[str, Any], caller: WalletCaller) -> None:
+    access = wallet_access_repo().get_access(credential["access_id"])
+    if access is None or access["buying_agent_id"] != caller.agent_id:
+        raise WalletRefused(Refusal.idempotency_conflict)
+
+
 async def _replay(credential: dict[str, Any], caller: WalletCaller, service: Any, inner: Any) -> AccessView:
+    await asyncio.to_thread(_check_replay_owner, credential, caller)
     if credential["status"] == "pending":
         await resume(credential["id"], inner=inner, service=service)
     return await asyncio.to_thread(_view, credential["access_id"], credential["id"], caller)
@@ -185,13 +223,14 @@ async def buy_access(
     spender = _spender(caller)
     amount_atomic = _amount(req.amount_usd)
     purchase_req = _purchase_request(adapter, amount_atomic, req)
-    spec = parse_sharing(req.sharing)
+    spec = _sharing(req.sharing, req.renew_access_id is not None)
     await asyncio.to_thread(_check_network, adapter)
     await asyncio.to_thread(check_reach, spender.funding_user_id, spec)
     if req.quote_only:
         return await service.purchase(spender, replace(purchase_req, quote_only=True))
     if req.renew_access_id is not None:
         await asyncio.to_thread(_check_renewal, req.renew_access_id, adapter, caller)
+    await asyncio.to_thread(_check_spending, spender, req.idempotency_key, service.spending_enabled())
     fingerprint = access_fingerprint(
         adapter=adapter.key,
         amount_atomic=amount_atomic,
@@ -213,7 +252,7 @@ async def buy_access(
         await service.purchase(spender, linked, capture=RecoveryCapture(credential["id"], token))
     except WalletRefused as exc:
         if exc.code is Refusal.access_operation_lost:
-            return await asyncio.to_thread(_view, credential["access_id"], None, caller), True
+            return await asyncio.to_thread(_view, credential["access_id"], None, caller), False
         await asyncio.to_thread(_release_slot, credential)
         raise
     except Exception:
