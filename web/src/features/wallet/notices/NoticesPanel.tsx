@@ -1,29 +1,50 @@
 import { Button, Select, type SelectItem } from '@keboola/design'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { useState } from 'react'
-import { IndexSection } from '../../../patterns'
+import { useMemo } from 'react'
+import { IndexSection, Note } from '../../../patterns'
 import { NOTICE_LIMIT, noticesKeys, type NoticeCursor, type NoticesApi } from '../api/notices'
 import { errorText } from '../format'
-import { NOTICE_COLUMNS } from './columns'
+import { noticeColumns } from './columns'
+import { NOTICE_KINDS } from './kinds'
+import type { NoticeSearch } from './search'
 
 const ANY_KIND = 'any'
 
 const KIND_ITEMS: SelectItem[] = [
   { value: ANY_KIND, label: 'Any kind' },
-  { value: 'purchase.unresolved', label: 'Unresolved purchase' },
-  { value: 'purchase.canceled', label: 'Canceled purchase' },
-  { value: 'wallet.topup', label: 'Top-up' },
-  { value: 'wallet.outflow_unexplained', label: 'Unexplained outflow' },
-  { value: 'wallet.low_balance', label: 'Low balance' },
-  { value: 'wallet.scan_halted', label: 'Reconciliation halted' },
-  { value: 'wallet.rpc_mismatch', label: 'RPC network mismatch' },
-  { value: 'allowance.80', label: 'Allowance 80% used' },
-  { value: 'allowance.100', label: 'Allowance used up' },
-  { value: 'merchant.new', label: 'New merchant' },
+  ...Object.entries(NOTICE_KINDS).map(([value, text]) => ({ value, label: text.label })),
 ]
 
-export function NoticesPanel({ client }: { client: NoticesApi }) {
-  const [kind, setKind] = useState('')
+export interface NoticesPanelProps {
+  client: NoticesApi
+  search: NoticeSearch
+  onSearch: (next: NoticeSearch) => void
+  network?: string | null
+  liveCount?: number
+}
+
+function LiveNote({ liveCount }: { liveCount?: number }) {
+  const live =
+    liveCount === undefined
+      ? 'Live conditions appear at the top of the page while they last.'
+      : liveCount === 0
+        ? 'No live conditions right now.'
+        : `${liveCount} live ${liveCount === 1 ? 'condition is' : 'conditions are'} shown at the top of the page while ${liveCount === 1 ? 'it lasts' : 'they last'}.`
+  return (
+    <section aria-label="Live conditions and the notice log">
+      <Note tone="neutral">
+        <span>
+          {live} The log below keeps every notice that was raised, including those whose condition
+          has ended. A notice that was sent is not the same as handled.
+        </span>
+      </Note>
+    </section>
+  )
+}
+
+export function NoticesPanel({ client, search, onSearch, network, liveCount }: NoticesPanelProps) {
+  const kind = search.kind ?? ''
+  const columns = useMemo(() => noticeColumns(network), [network])
   const notices = useInfiniteQuery({
     queryKey: noticesKeys.list(kind),
     queryFn: ({ pageParam }) => client.list(kind, pageParam),
@@ -38,17 +59,25 @@ export function NoticesPanel({ client }: { client: NoticesApi }) {
   const rows = notices.data?.pages.flat()
   return (
     <>
+      <LiveNote liveCount={liveCount} />
       <IndexSection
-        title="Notices"
+        title="Notice log"
         actions={
-          <Select
-            id="wallet-notice-kind"
-            aria-label="Notice kind"
-            sizing="small"
-            items={KIND_ITEMS}
-            value={kind || ANY_KIND}
-            onValueChange={(value) => setKind(value === ANY_KIND ? '' : value)}
-          />
+          <div className="tw:flex tw:items-center tw:gap-2">
+            <Select
+              id="wallet-notice-kind"
+              aria-label="Notice kind"
+              sizing="small"
+              items={KIND_ITEMS}
+              value={kind || ANY_KIND}
+              onValueChange={(value) => onSearch(value === ANY_KIND ? {} : { kind: value })}
+            />
+            {kind && (
+              <Button type="button" variant="outline" size="small" onClick={() => onSearch({})}>
+                Clear filters
+              </Button>
+            )}
+          </div>
         }
         query={{
           data: rows,
@@ -58,7 +87,7 @@ export function NoticesPanel({ client }: { client: NoticesApi }) {
         }}
         count={{ noun: 'notice' }}
         body={{
-          columns: NOTICE_COLUMNS,
+          columns,
           rowKey: (n) => n.id,
           messages: {
             loading: 'Loading notices…',
