@@ -7,9 +7,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+import anyio
+
 from src.repositories import system_secrets_repo, wallet_access_repo, wallet_repo
 from src.repositories.wallet_access_pg import credential_secret_name
-from src.wallet.access_adapters import access_setting, adapter_for
+from src.wallet.access_adapters import ACCESS_SETTING_DEFAULTS, access_setting, adapter_for
 from src.wallet.access_network import credential_scope, pinned_get
 from src.wallet.access_provision import resume, sync_projection
 from src.wallet.notices import GRANT_RECIPIENTS
@@ -78,17 +80,26 @@ async def _expire(now: datetime, report: AccessReconcileReport) -> None:
     expired = await asyncio.to_thread(repo.expire_due, now)
     report.expired += len(expired)
 
-    async def handle(access: dict[str, Any]) -> None:
+    async def disable(access: dict[str, Any]) -> None:
         await asyncio.to_thread(sync_projection, access["id"])
-        credential = await asyncio.to_thread(repo.active_credential, access["id"])
-        marker = credential["id"] if credential is not None else access["id"]
-        payload = {"access_id": access["id"], "adapter": access["adapter"], "expires_at": _iso(access["expires_at"])}
+
+    await _each(report, "expiry projection", expired, disable)
+    window = timedelta(hours=int(access_setting("access_expiry_notice_hours")))
+    unnotified = await asyncio.to_thread(repo.recently_expired, now - window)
+
+    async def notify(access: dict[str, Any]) -> None:
+        expires_at = _iso(access["expires_at"])
+        payload = {"access_id": access["id"], "adapter": access["adapter"], "expires_at": expires_at}
         if await asyncio.to_thread(
-            _notify, f"access.expired:{marker}", "access.expired", {"user_id": access["funding_user_id"]}, payload
+            _notify,
+            f"access.expired:{access['id']}:{expires_at}",
+            "access.expired",
+            {"user_id": access["funding_user_id"]},
+            payload,
         ):
             report.notices += 1
 
-    await _each(report, "expiry", expired, handle)
+    await _each(report, "expiry notice", unnotified, notify)
 
 
 def _iso(value: Any) -> str | None:
@@ -131,11 +142,12 @@ async def _stale_usage(now: datetime, report: AccessReconcileReport) -> None:
     )
 
 
-def _low_balance_threshold() -> int | None:
+def _low_balance_threshold() -> int:
     try:
         return usd_to_atomic(str(access_setting("access_low_balance_usd")))
     except ValueError:
-        return None
+        logger.warning("access-reconcile: access_low_balance_usd is not a valid amount; using the default")
+        return usd_to_atomic(str(ACCESS_SETTING_DEFAULTS["access_low_balance_usd"]))
 
 
 async def _observe_balance(credential: dict[str, Any], inner: Any) -> int | None:
@@ -173,7 +185,7 @@ async def _balances(now: datetime, inner: Any, report: AccessReconcileReport) ->
         balance = await _observe_balance(credential, inner)
         await asyncio.to_thread(repo.record_balance, credential["id"], balance, now)
         report.balances += 1
-        if balance is None or threshold is None or balance >= threshold:
+        if balance is None or balance >= threshold:
             return
         payload = {
             "access_id": credential["access_id"],
@@ -191,17 +203,11 @@ async def _balances(now: datetime, inner: Any, report: AccessReconcileReport) ->
     await _each(report, "balance", due, handle)
 
 
-def _clean_item(item: dict[str, Any]) -> bool:
+def _clean_item(item: dict[str, Any], now: datetime) -> bool:
     repo = wallet_access_repo()
     if item["kind"] == "recovery":
         return bool(repo.clear_recovery(item["credential_id"]))
-    system_secrets_repo().delete(item["name"])
-    return bool(repo.mark_credential_cleaned(item["credential_id"]))
-
-
-def _clean_orphan(name: str) -> bool:
-    system_secrets_repo().delete(name)
-    return True
+    return bool(repo.clean_credential(item["credential_id"], now))
 
 
 async def _cleanup(now: datetime, report: AccessReconcileReport) -> None:
@@ -211,11 +217,11 @@ async def _cleanup(now: datetime, report: AccessReconcileReport) -> None:
     orphans = await asyncio.to_thread(repo.orphan_secret_names, now - retention)
 
     async def handle_due(item: dict[str, Any]) -> None:
-        if await asyncio.to_thread(_clean_item, item):
+        if await asyncio.to_thread(_clean_item, item, now):
             report.cleaned += 1
 
     async def handle_orphan(name: str) -> None:
-        if await asyncio.to_thread(_clean_orphan, name):
+        if await asyncio.to_thread(repo.delete_orphan_secret, name, now - retention):
             report.cleaned += 1
 
     await _each(report, "cleanup", due, handle_due)
@@ -225,17 +231,22 @@ async def _cleanup(now: datetime, report: AccessReconcileReport) -> None:
 async def reconcile_access(now: datetime, *, inner: Any = None) -> AccessReconcileReport:
     report = AccessReconcileReport()
     steps: list[tuple[str, Callable[[], Awaitable[None]]]] = [
-        ("resume", lambda: _resume_operations(now, inner, report)),
         ("projection", lambda: _sync_projections(report)),
         ("expiry", lambda: _expire(now, report)),
         ("expiring", lambda: _expiring(now, report)),
         ("usage", lambda: _stale_usage(now, report)),
-        ("balance", lambda: _balances(now, inner, report)),
         ("cleanup", lambda: _cleanup(now, report)),
+        ("resume", lambda: _resume_operations(now, inner, report)),
+        ("balance", lambda: _balances(now, inner, report)),
     ]
-    for step, run in steps:
-        try:
-            await run()
-        except Exception as exc:  # noqa: BLE001
-            _failed(report, step, exc)
+    budget = 2 * float(access_setting("access_provision_timeout_seconds"))
+    with anyio.move_on_after(budget) as scope:
+        for step, run in steps:
+            try:
+                await run()
+            except Exception as exc:  # noqa: BLE001
+                _failed(report, step, exc)
+    if scope.cancelled_caught:
+        report.errors += 1
+        logger.warning("access-reconcile: budget exhausted; the rest waits for the next run")
     return report

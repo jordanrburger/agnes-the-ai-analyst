@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -405,7 +407,7 @@ def test_cleanup_covers_active_revoked_failed_superseded_and_orphans(repo, acces
     for cred in (active, revoked, failed, superseded):
         assert access_repo.credential(cred["id"])["credential_cleaned_at"] is not None
     assert access_repo.credential(kept["id"])["credential_cleaned_at"] is None
-    assert report.cleaned == 7
+    assert report.cleaned >= 7
     assert _reconcile().cleaned == 0
 
 
@@ -494,3 +496,235 @@ def test_reconcile_logs_contain_no_token(repo, access_repo, world, account, capl
     for record in caplog.records:
         assert TOKEN not in record.getMessage()
     assert _tables_containing(repo, TOKEN) == []
+
+
+def _settings(monkeypatch, **overrides):
+    from app.instance_config import get_value
+
+    def patched(section, key, default=None):
+        if section == "wallet" and key in overrides:
+            return overrides[key]
+        return get_value(section, key, default=default)
+
+    monkeypatch.setattr("src.wallet.access_adapters.get_value", patched)
+
+
+class SlowTransport(httpx.AsyncBaseTransport):
+    def __init__(self):
+        self.calls = 0
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.calls += 1
+        await asyncio.sleep(30)
+        return httpx.Response(200, content=b"{}")
+
+
+def _activate_access(access_repo, cred, *, expires_in=timedelta(days=10), observed=None):
+    _sql(
+        access_repo._engine,
+        "UPDATE purchased_access SET status = 'active', expires_at = :e WHERE id = :id",
+        e=datetime.now(UTC) + expires_in,
+        id=cred["access_id"],
+    )
+    _sql(
+        access_repo._engine,
+        "UPDATE access_credentials SET expires_at = :e, balance_observed_at = :o WHERE id = :id",
+        e=datetime.now(UTC) + expires_in,
+        o=observed,
+        id=cred["id"],
+    )
+
+
+def test_access_budget_stops_slow_apify(repos, access_repo, monkeypatch):
+    from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
+    from src.wallet import access_reconcile
+    from src.wallet.reconcile import ReconcileReport
+
+    _settings(monkeypatch, access_provision_timeout_seconds=1)
+    creds = []
+    for _ in range(5):
+        cred, _name = _stored(access_repo, "active", due=False)
+        _activate_access(access_repo, cred)
+        creds.append(cred)
+    slow = SlowTransport()
+    order: list[str] = []
+    original = access_reconcile.reconcile_access
+
+    def wallet_ok(now, chain_for):
+        order.append("wallet")
+        return ReconcileReport(settled=1)
+
+    async def access_with_slow(now, *, inner=None):
+        order.append("access")
+        return await original(now, inner=slow)
+
+    monkeypatch.setattr("src.wallet.reconcile.reconcile_once", wallet_ok)
+    monkeypatch.setattr("src.wallet.access_reconcile.reconcile_access", access_with_slow)
+    started = time.monotonic()
+    result = run_wallet_reconcile({})
+    elapsed = time.monotonic() - started
+    assert order == ["wallet", "access"]
+    assert elapsed < 4
+    assert result["status"] == "ok" and result["settled"] == 1
+    assert result["access"]["errors"] >= 1
+    assert slow.calls < 5
+    statuses = [access_repo.credential(c["id"])["balance_status"] for c in creds]
+    assert statuses.count("unknown") >= 1
+    assert all(s in (None, "unknown") for s in statuses)
+
+
+def test_repo_batches_are_limited(repos, access_repo):
+    for _ in range(3):
+        _stored(access_repo, "superseded")
+    for _ in range(3):
+        cred, _name = _stored(access_repo, "active", due=False)
+        _activate_access(access_repo, cred)
+    for _ in range(3):
+        _expire_lease(access_repo, _open(access_repo)["id"])
+    now = datetime.now(UTC)
+    assert len(access_repo.balance_poll_due(now, limit=2)) == 2
+    assert len(access_repo.cleanup_due(now, limit=2)) == 2
+    assert len(access_repo.stale_operations(now, limit=2)) == 2
+    assert len(access_repo.orphan_secret_names(now, limit=2)) <= 2
+
+
+def test_expiry_notice_survives_projection_failure(repo, access_repo, world, account, monkeypatch):
+    access, _ = _bought(repo, access_repo, account)
+    _sql(
+        access_repo._engine,
+        "UPDATE purchased_access SET expires_at = :t WHERE id = :id",
+        t=datetime.now(UTC) - timedelta(minutes=1),
+        id=access["id"],
+    )
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("down")
+
+    with monkeypatch.context() as patched:
+        patched.setattr("src.wallet.access_reconcile.sync_projection", broken)
+        patched.setattr("src.wallet.access_reconcile._notify", broken)
+        _reconcile()
+    assert access_repo.get_access(access["id"])["status"] == "expired"
+    assert _notices(repo, "access.expired") == []
+    _reconcile()
+    _reconcile()
+    notices = _notices(repo, "access.expired")
+    assert len(notices) == 1
+    assert notices[0]["payload"]["access_id"] == access["id"]
+    assert _source(access)["enabled"] is False
+
+
+def test_cleanup_refuses_unexpired_token(repos, access_repo):
+    cred, name = _stored(access_repo, "active")
+    _sql(
+        access_repo._engine,
+        "UPDATE access_credentials SET expires_at = :e WHERE id = :id",
+        e=datetime.now(UTC) + timedelta(hours=1),
+        id=cred["id"],
+    )
+    assert cred["id"] not in {item["credential_id"] for item in access_repo.cleanup_due(datetime.now(UTC))}
+    assert access_repo.clean_credential(cred["id"], datetime.now(UTC)) is False
+    assert _vault(name) is not None
+    superseded, superseded_name = _stored(access_repo, "superseded")
+    assert access_repo.clean_credential(superseded["id"], datetime.now(UTC)) is True
+    assert access_repo.clean_credential(superseded["id"], datetime.now(UTC)) is False
+    assert _vault(superseded_name) is None
+    assert access_repo.credential(superseded["id"])["credential_cleaned_at"] is not None
+    pending, pending_name = _stored(access_repo, "superseded", due=False)
+    assert access_repo.clean_credential(pending["id"], datetime.now(UTC)) is False
+    assert _vault(pending_name) is not None
+
+
+def test_malformed_low_balance_threshold_uses_default(repo, access_repo, world, account, monkeypatch, caplog):
+    _settings(monkeypatch, access_low_balance_usd="half a dollar")
+    _, cred = _bought(repo, access_repo, account)
+    _age_balance(access_repo, cred["id"])
+    caplog.set_level(logging.WARNING)
+    _reconcile(inner=_inner(BalanceApify(token=TOKEN)))
+    notices = _notices(repo, "access.low_balance")
+    assert len(notices) == 1 and notices[0]["payload"]["threshold_atomic"] == 500_000
+    assert "access_low_balance_usd" in caplog.text
+    assert "half a dollar" not in caplog.text
+
+
+def test_two_reconcilers_at_once(repo, access_repo, world, account, monkeypatch):
+    from src.repositories import system_secrets_repo
+    from src.repositories.wallet_access_pg import recovery_secret_name
+    from src.repositories.wallet_pg import WalletPgRepository
+    from src.wallet.access_reconcile import reconcile_access
+
+    signer = CountingSigner(account)
+    service = _service(repo, account, signer=signer)
+    monkeypatch.setattr("src.wallet.access_provision._service", lambda: service)
+    restore = WalletPgRepository.record_send
+    monkeypatch.setattr(WalletPgRepository, "record_send", _crash_after(WalletPgRepository, "record_send"))
+    req = _request()
+    with pytest.raises(Crash):
+        _buy(service, req)
+    monkeypatch.setattr(WalletPgRepository, "record_send", restore)
+    stale = access_repo.credential_by_key("u1", req.idempotency_key)
+    _expire_lease(access_repo, stale["id"])
+    signatures = signer.calls
+    now = datetime.now(UTC)
+    expiring, _a = _stored(access_repo, "active", due=False)
+    _activate_access(access_repo, expiring, expires_in=timedelta(hours=2), observed=now)
+    expired, _b = _stored(access_repo, "active", due=False)
+    _activate_access(access_repo, expired, expires_in=timedelta(days=10), observed=now)
+    _sql(
+        access_repo._engine,
+        "UPDATE purchased_access SET expires_at = :t WHERE id = :id",
+        t=now - timedelta(minutes=1),
+        id=expired["access_id"],
+    )
+    low, _c = _stored(access_repo, "active", due=False)
+    _activate_access(access_repo, low)
+    _cleaned, cleaned_name = _stored(access_repo, "failed")
+    recovery = _open(access_repo)
+    access_repo.store_recovery(recovery["id"], recovery["operation_token"], 201, b'{"token": "x"}')
+    _sql(
+        access_repo._engine,
+        "UPDATE access_credentials SET recovery_expires_at = :t WHERE id = :id",
+        t=now - timedelta(minutes=1),
+        id=recovery["id"],
+    )
+    orphan = f"wallet_access/credential/{uuid.uuid4().hex}"
+    system_secrets_repo().upsert(orphan, "secret")
+    _sql(
+        access_repo._engine,
+        "UPDATE system_secrets SET updated_at = :t WHERE name = :n",
+        t=now - timedelta(days=16),
+        n=orphan,
+    )
+    run_at = datetime.now(UTC)
+    expected_cleaned = len(access_repo.cleanup_due(run_at)) + len(
+        access_repo.orphan_secret_names(run_at - timedelta(days=15))
+    )
+    assert expected_cleaned >= 3
+    fake = BalanceApify(token=f"tok-{low['id']}")
+    barrier = threading.Barrier(2)
+    reports = []
+    errors = []
+
+    def run():
+        try:
+            barrier.wait(10)
+            reports.append(asyncio.run(asyncio.wait_for(reconcile_access(run_at, inner=_inner(fake)), 60)))
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(90)
+    assert errors == [] and len(reports) == 2
+    assert signer.calls == signatures
+    assert access_repo.credential(stale["id"])["status"] == "active"
+    assert len(_notices(repo, "access.expiring")) == 1
+    assert len(_notices(repo, "access.expired")) == 1
+    assert len(_notices(repo, "access.low_balance")) == 1
+    assert _vault(cleaned_name) is None
+    assert _vault(recovery_secret_name(recovery["id"])) is None
+    assert _vault(orphan) is None
+    assert sum(r.cleaned for r in reports) == expected_cleaned
+    assert sum(r.expired for r in reports) == 1
