@@ -382,3 +382,138 @@ def test_duckdb_backend_answers_typed_501(tmp_path, monkeypatch, pg_engine):
         r = client.get(f"{API}{path}", headers=headers)
         assert r.status_code == 501, path
         assert r.json()["error"] == "requires_postgres_backend"
+
+
+def _params(action: str) -> list[dict]:
+    import json
+
+    return [
+        json.loads(r["params"]) if isinstance(r["params"], str) else r["params"]
+        for r in _audit(action)
+        if r["action"] == action
+    ]
+
+
+def _expired_mandate(env) -> str:
+    from src.repositories import wallet_repo
+
+    return wallet_repo().create_mandate(
+        wallet_id=env["wallet"]["id"],
+        funding_user_id="owner1",
+        agent_id=env["agent_id"],
+        session_id="session-expired",
+        task="old task",
+        amount_atomic=1_000_000,
+        expires_at=datetime.now(UTC) - timedelta(hours=1),
+    )["id"]
+
+
+def test_revoke_expired_409_with_true_state(env):
+    _allow(env)
+    mandate_id = _expired_mandate(env)
+    r = env["client"].put(
+        f"{API}/finance/mandates/{mandate_id}/revocation", headers=env["manager"], json={"reason": "cleanup"}
+    )
+    assert r.status_code == 409
+    assert r.json()["detail"] == {**r.json()["detail"], "code": "mandate_not_active", "status": "expired"}
+    from src.repositories import wallet_repo
+
+    assert wallet_repo().get_mandate(mandate_id)["status"] == "active"
+    revoked = _mandate(env)
+    url = f"{API}/finance/mandates/{revoked['id']}/revocation"
+    assert env["client"].put(url, headers=env["manager"], json={"reason": "a"}).status_code == 200
+    again = env["client"].put(url, headers=env["manager"], json={"reason": "b"})
+    assert again.status_code == 409 and again.json()["detail"]["status"] == "revoked"
+
+
+def test_expired_mandate_listed_without_remaining(env):
+    _allow(env)
+    mandate_id = _expired_mandate(env)
+    page = env["client"].get(f"{API}/finance/mandates", headers=env["reader"], params={"status": "expired"}).json()
+    [m] = page["mandates"]
+    assert m["id"] == mandate_id and m["status"] == "expired" and m["mandate_remaining_usd"] is None
+
+
+def test_manager_cannot_revoke_others_mandate_through_owner_delete(env):
+    _allow(env)
+    mandate = _mandate(env)
+    c = env["client"]
+    for headers in (env["manager"], env["admin"]):
+        r = c.delete(f"{API}/mandates/{mandate['id']}", headers=headers, params={"reason": "x"})
+        assert r.status_code == 403
+        assert r.json()["detail"]["code"] == "finance_revocation_required"
+    from src.repositories import wallet_repo
+
+    assert wallet_repo().get_mandate(mandate["id"])["status"] == "active"
+
+
+def test_freeze_reason_checked_under_the_lock(env):
+    from src.repositories import wallet_repo
+    from src.repositories.wallet_pg import FreezeReasonRequired
+
+    repo = wallet_repo()
+    repo.upsert_allowance("owner1", 1, 1, False, "manager1")
+    with pytest.raises(FreezeReasonRequired):
+        repo.upsert_allowance("owner1", 1, 1, True, "manager1", require_freeze_reason=True)
+    assert repo.get_allowance("owner1")["frozen"] is False
+    repo.upsert_allowance("owner1", 1, 1, True, "manager1", frozen_reason="first", require_freeze_reason=True)
+    _, after = repo.upsert_allowance("owner1", 2, 2, True, "manager1", require_freeze_reason=True)
+    assert after["frozen_reason"] == "first"
+
+
+def test_allowance_deleted_user_flag_from_user_row(env):
+    _allow(env, user_id="other1")
+    with env["engine"].begin() as conn:
+        conn.execute(sa.text("DELETE FROM users WHERE id = 'other1'"))
+    [row] = env["client"].get(f"{API}/allowances", headers=env["reader"]).json()
+    assert row["user"]["id"] == "other1" and row["user"]["deleted"] is True
+
+
+def test_person_freeze_audit_records_reason_and_states(env):
+    _allow(env)
+    assert _allow(env, frozen=True, reason="card lost").status_code == 200
+    params = next(p for p in _params("wallet.allowance.set") if p["reason"] == "card lost")
+    assert params["before"]["frozen"] is False and params["after"]["frozen"] is True
+    assert params["after"]["frozen_reason"] == "card lost"
+
+
+def test_agent_and_chat_credentials_refused_on_controls_and_searches(env):
+    from src.repositories import agents_repo
+
+    _allow(env)
+    c = env["client"]
+    agent = _agent_pat("manager1", "manager@test.com", agents_repo().get_or_create_default("manager1")["id"])
+    chat = {
+        "Authorization": "Bearer "
+        + create_access_token(
+            "manager1", "manager@test.com", extra_claims={"scope": "chat", "chat_session_id": "sess-1"}
+        )
+    }
+    for headers in (agent, chat):
+        assert _allow(env, headers=headers).status_code in (401, 403)
+        assert c.get(f"{API}/people", headers=headers, params={"q": "ow"}).status_code in (401, 403)
+    assert c.get(f"{API}/finance/funding-users", headers=agent, params={"q": "ow"}).status_code in (401, 403)
+
+
+def test_funding_user_search_does_not_leak_the_directory(env):
+    _allow(env)
+    r = env["client"].get(f"{API}/finance/funding-users", headers=env["reader"], params={"q": "test.com"})
+    assert [p["id"] for p in r.json()] == ["owner1"]
+
+
+def test_invalid_ceiling_setting_is_typed(env, monkeypatch):
+    import app.api.wallet_mandates as module
+
+    real = module.get_value
+
+    def fake(section, key, default=None):
+        if (section, key) == ("wallet", "max_purchase_usd"):
+            return "five dollars"
+        return real(section, key, default=default)
+
+    monkeypatch.setattr(module, "get_value", fake)
+    _allow(env)
+    _mandate(env)
+    r = env["client"].get(f"{API}/finance/mandates", headers=env["reader"])
+    assert r.status_code == 422
+    assert r.json()["detail"] == {"code": "invalid_wallet_setting", "setting": "max_purchase_usd"}

@@ -341,7 +341,9 @@ def test_revoke_by_funding_user_and_by_finance_only(env, enabled):
     assert row["status"] == "revoked" and row["revoked_by"] == "owner1"
     assert c.delete(f"{API}/mandates/{m1['id']}", headers=env["owner"]).status_code == 204
     m2 = c.post(f"{API}/mandates", headers=env["owner"], json=_body(env)).json()
-    assert c.delete(f"{API}/mandates/{m2['id']}", headers=env["admin"]).status_code == 204
+    assert c.delete(f"{API}/mandates/{m2['id']}", headers=env["admin"]).status_code == 403
+    r = c.put(f"{API}/finance/mandates/{m2['id']}/revocation", headers=env["admin"], json={"reason": "r"})
+    assert r.status_code == 200
     assert wallet_repo().get_mandate(m2["id"])["revoked_by"] == "admin1"
     assert c.delete(f"{API}/mandates/missing", headers=env["admin"]).status_code == 404
 

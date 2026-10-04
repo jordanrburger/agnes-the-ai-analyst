@@ -20,6 +20,7 @@ from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.repositories import users_repo, wallet_finance_repo, wallet_repo
 from src.repositories.wallet_finance_pg import InvalidFinanceQuery, MandateFilter
+from src.repositories.wallet_pg import FreezeReasonRequired
 from src.wallet.control_audit import control_state, log_control_change
 from src.wallet.cursor import InvalidCursor, decode_cursor, encode_cursor, filters_hash
 from src.wallet.mandates import MandateRefused, MandateSpec, create_mandate_for, mandate_view, parse_usd
@@ -199,7 +200,7 @@ def _allowance_view(row: dict, usage: dict[str, int]) -> AllowanceView:
             exists=row.get(f"{prefix}_exists"),
         )
 
-    user = person_ref(row["user_id"], name=row.get("name"), email=row.get("email"), exists=row.get("email") is not None)
+    user = person_ref(row["user_id"], name=row.get("name"), email=row.get("email"), exists=row.get("user_exists"))
     set_by = ref("set_by")
     assert user is not None and set_by is not None
     return AllowanceView(
@@ -256,13 +257,18 @@ def set_allowance(
         raise _refusal(exc) from None
     target = _resolve_user(user_id)
     reason = (body.frozen_reason or "").strip() or None
-    if body.frozen and reason is None:
-        current = repo.get_allowance(target["id"])
-        if current is None or not current["frozen"]:
-            raise _reason_required()
-    before, row = repo.upsert_allowance(
-        target["id"], daily, monthly, body.frozen, actor["id"], frozen_reason=reason if body.frozen else None
-    )
+    try:
+        before, row = repo.upsert_allowance(
+            target["id"],
+            daily,
+            monthly,
+            body.frozen,
+            actor["id"],
+            frozen_reason=reason if body.frozen else None,
+            require_freeze_reason=True,
+        )
+    except FreezeReasonRequired:
+        raise _reason_required() from None
     log_control_change(
         actor["id"],
         "wallet.allowance.set",
@@ -354,12 +360,26 @@ def revoke_mandate(
     reason: str | None = Query(None, max_length=500, description="Why the mandate is revoked; kept in the audit"),
     user: dict = Depends(require_human_credential),
 ):
-    """Revoke a Spending Mandate. The Funding User or an Agent Wallet manager may."""
+    """Revoke your own Spending Mandate as its Funding User; `reason` is optional.
+
+    An Agent Wallet manager revoking another person's mandate uses
+    `PUT /api/v1/wallet/finance/mandates/{mandate_id}/revocation`, which needs a reason; this route
+    answers `403 finance_revocation_required` to them.
+    """
     repo = wallet_repo()
     row = repo.get_mandate(mandate_id)
     if row is None:
         raise HTTPException(status_code=404, detail={"code": "mandate_not_found"})
-    if row["funding_user_id"] != user["id"] and not can_access(user["id"], ResourceType.WALLET.value, "default"):
+    if row["funding_user_id"] != user["id"]:
+        if can_access(user["id"], ResourceType.WALLET.value, "default"):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "finance_revocation_required",
+                    "message": "Revoke another person's mandate with PUT "
+                    f"/api/v1/wallet/finance/mandates/{mandate_id}/revocation and a reason.",
+                },
+            )
         raise HTTPException(status_code=403, detail={"code": "not_mandate_owner"})
     note = (reason or "").strip() or None
     revoked = repo.revoke_mandate(mandate_id, user["id"], note)
@@ -481,6 +501,10 @@ def list_finance_mandates(
     A `monthly` mandate reports the current UTC month by reservation date, a lifetime one every
     purchase. `effective_limits` adds the Funding User's remaining allowance, the instance ceiling,
     the wallet's available balance, and notes that per-merchant limits apply at purchase time.
+    `mandate_remaining_usd` is the mandate's own headroom, not guaranteed spending power: a
+    purchase within it can still be refused by the allowance, a merchant limit, the per-purchase
+    cap, the instance ceiling or the wallet's available balance. A malformed instance ceiling
+    answers `422 invalid_wallet_setting`.
     A cursor reused with other filters answers `422 invalid_cursor`.
     """
     finance = wallet_finance_repo()
@@ -501,7 +525,7 @@ def list_finance_mandates(
     allowances = {a["user_id"]: a for a in wallet_repo().list_allowances()}
     usage = finance.allowance_usage(now)
     wallets = _wallet_figures({r["wallet_id"] for r in page.rows}, now)
-    ceiling = atomic_to_usd(usd_to_atomic(str(get_value("wallet", "max_purchase_usd", default="5"))))
+    ceiling = _ceiling_usd()
     next_cursor = None
     if page.next_after is not None:
         next_cursor = encode_cursor("created_at", "desc", bound, page.next_after[0], page.next_after[1])
@@ -516,10 +540,25 @@ def list_finance_mandates(
     )
 
 
+def _ceiling_usd() -> str:
+    try:
+        return atomic_to_usd(usd_to_atomic(str(get_value("wallet", "max_purchase_usd", default="5"))))
+    except ValueError:
+        raise HTTPException(
+            status_code=422, detail={"code": "invalid_wallet_setting", "setting": "max_purchase_usd"}
+        ) from None
+
+
+def _effective_status(row: dict) -> str:
+    if row["status"] == "active" and row["expires_at"] <= datetime.now(UTC):
+        return "expired"
+    return row["status"]
+
+
 def _mandate_state(row: dict) -> MandateState:
     return MandateState(
         id=row["id"],
-        status=row["status"],
+        status=_effective_status(row),
         revoked_by=_person(row.get("revoked_by")),
         revoked_at=row.get("revoked_at"),
         revoke_reason=row.get("revoke_reason"),
@@ -544,11 +583,15 @@ def revoke_finance_mandate(
     reason = body.reason.strip()
     if not reason:
         raise _reason_required()
-    if repo.get_mandate(mandate_id) is None:
+    current = repo.get_mandate(mandate_id)
+    if current is None:
         raise HTTPException(status_code=404, detail={"code": "mandate_not_found"})
+    if _effective_status(current) != "active":
+        raise _not_active(current)
     revoked = repo.revoke_mandate(mandate_id, actor["id"], reason)
     if revoked is None:
-        raise HTTPException(status_code=409, detail={"code": "mandate_not_active"})
+        latest = repo.get_mandate(mandate_id)
+        raise _not_active(latest or current)
     before, after = revoked
     log_control_change(
         actor["id"],
@@ -563,6 +606,10 @@ def revoke_finance_mandate(
     )
 
 
+def _not_active(row: dict) -> HTTPException:
+    return HTTPException(status_code=409, detail={"code": "mandate_not_active", "status": _effective_status(row)})
+
+
 def _search_term(q: str) -> str | None:
     term = q.strip()
     return term if len(term) >= _MIN_QUERY else None
@@ -572,6 +619,7 @@ def _search_term(q: str) -> str | None:
 def search_people(
     q: str = Query("", max_length=200),
     limit: int = Query(10, ge=1, le=10),
+    _human: dict = Depends(require_human_credential),
     _actor: dict = Depends(_wallet_manager),
 ):
     """Active people in the directory, the caller included, to assign a Spending Allowance to.
