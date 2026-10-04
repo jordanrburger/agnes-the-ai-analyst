@@ -1,0 +1,246 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from app.api.wallet_refs import (
+    AttentionView,
+    LiveConditionView,
+    NoticeItemView,
+    agent_ref,
+    exposure_view,
+    live_condition_view,
+    merchant_ref,
+    notice_item_view,
+    person_ref,
+)
+from pydantic import TypeAdapter, ValidationError
+from src.wallet.attention import (
+    LiveCondition,
+    group_attention,
+    live_conditions,
+    notice_incident_key,
+    notice_severity,
+    reconciliation_status,
+)
+
+NOW = datetime(2026, 10, 4, 12, 0, tzinfo=UTC)
+STALE = timedelta(minutes=30)
+NO_SIGNALS = {"count": 0, "amount": 0, "oldest_at": None}
+NO_OUTFLOW = {"count": 0, "amount": 0, "latest_at": None}
+
+
+def _conditions(**overrides):
+    args = {
+        "wallet_id": "w1",
+        "balance_atomic": 50_000_000,
+        "low_balance_atomic": 10_000_000,
+        "halted_reason": None,
+        "scan_checked_at": NOW - timedelta(minutes=5),
+        "stale_after": STALE,
+        "overdue": NO_SIGNALS,
+        "unexplained": NO_OUTFLOW,
+        "now": NOW,
+    }
+    args.update(overrides)
+    return live_conditions(**args)
+
+
+def test_healthy_wallet_has_no_conditions():
+    assert _conditions() == []
+
+
+def test_halt_outranks_stale():
+    found = _conditions(halted_reason="rpc gap", scan_checked_at=NOW - timedelta(hours=5))
+    assert [c.kind for c in found] == ["reconciliation_halted"]
+    assert found[0].severity == "urgent"
+    assert found[0].detail == "rpc gap"
+    assert reconciliation_status("rpc gap", NOW - timedelta(hours=5), STALE, NOW) == "halted"
+
+
+def test_stale_reconciliation_is_a_warning():
+    found = _conditions(scan_checked_at=NOW - timedelta(minutes=31))
+    assert [(c.kind, c.severity) for c in found] == [("reconciliation_stale", "warning")]
+    assert found[0].since == NOW - timedelta(minutes=31)
+    assert reconciliation_status(None, NOW - timedelta(minutes=31), STALE, NOW) == "delayed"
+    assert reconciliation_status(None, NOW - timedelta(minutes=29), STALE, NOW) == "current"
+    assert reconciliation_status(None, None, STALE, NOW) == "delayed"
+
+
+def test_unknown_balance_gives_no_low_balance_condition():
+    assert _conditions(balance_atomic=None) == []
+    low = _conditions(balance_atomic=9_999_999)
+    assert [c.kind for c in low] == ["low_balance"]
+    assert _conditions(balance_atomic=10_000_000) == []
+
+
+def test_overdue_uses_threshold():
+    assert _conditions(overdue={"count": 0, "amount": 0, "oldest_at": None}) == []
+    oldest = NOW - timedelta(hours=2)
+    found = _conditions(overdue={"count": 3, "amount": 1_500_000, "oldest_at": oldest})
+    assert [c.kind for c in found] == ["overdue_settlement"]
+    assert found[0].since == oldest
+    assert "1.5" in found[0].title
+
+
+def test_conditions_carry_stable_keys_and_next_action():
+    found = _conditions(
+        balance_atomic=1,
+        scan_checked_at=NOW - timedelta(hours=1),
+        overdue={"count": 1, "amount": 2, "oldest_at": NOW},
+        unexplained={"count": 1, "amount": 3, "latest_at": NOW},
+    )
+    by_kind = {c.kind: c for c in found}
+    assert set(by_kind) == {"low_balance", "reconciliation_stale", "overdue_settlement", "unexplained_outflow"}
+    for c in found:
+        assert c.source == "live"
+        assert c.key == c.incident_key == f"{c.kind}:wallet:w1"
+        assert c.entity_type == "wallet"
+        assert c.entity_id == "w1"
+        assert c.action_label
+    assert by_kind["low_balance"].action_href == "/wallet/settings#funding"
+    assert by_kind["reconciliation_stale"].action_href == "/wallet/reconciliation"
+    assert by_kind["unexplained_outflow"].action_href == "/wallet/reconciliation"
+    assert by_kind["overdue_settlement"].action_href == "/wallet/purchases?state=signed&sort=reserved_at&order=asc"
+    halted = _conditions(halted_reason="x")[0]
+    assert halted.action_href == "/wallet/settings#reconciliation"
+    assert [c.severity for c in found] == sorted((c.severity for c in found), key=lambda s: s != "urgent")
+    assert found[-1].kind == "reconciliation_stale"
+
+
+def test_notice_incident_keys_match_live_conditions():
+    live = _conditions(
+        balance_atomic=1,
+        halted_reason=None,
+        overdue={"count": 1, "amount": 2, "oldest_at": NOW},
+        unexplained={"count": 1, "amount": 3, "latest_at": NOW},
+    )
+    keys = {c.kind: c.incident_key for c in live}
+    assert notice_incident_key("wallet.low_balance", {"wallet_id": "w1", "balance_atomic": 1}) == keys["low_balance"]
+    assert (
+        notice_incident_key("wallet.outflow_unexplained", {"wallet_id": "w1", "tx_hash": "0xa"})
+        == keys["unexplained_outflow"]
+    )
+    assert (
+        notice_incident_key("purchase.unresolved", {"purchase_id": "p1"}, wallet_id="w1") == keys["overdue_settlement"]
+    )
+    halted = _conditions(halted_reason="gap")[0]
+    assert notice_incident_key("wallet.scan_halted", {"wallet_id": "w1", "reason": "gap"}) == halted.incident_key
+    assert notice_incident_key("merchant.new", {"merchant_id": "m1"}) == "notice:merchant.new:m1"
+    assert notice_incident_key("wallet.topup", {"wallet_id": "w1", "tx_hash": "0xb"}) == "notice:wallet.topup:0xb"
+    assert notice_incident_key("allowance.80", {"user_id": "u1", "window": "2026-10"}) == "notice:allowance.80:u1"
+    assert notice_incident_key("purchase.unresolved", {"purchase_id": "p1"}) is None
+    assert notice_incident_key("unknown.kind", {}) is None
+
+
+def test_notice_severity():
+    for kind in (
+        "wallet.scan_halted",
+        "wallet.outflow_unexplained",
+        "wallet.rpc_mismatch",
+        "wallet.low_balance",
+        "purchase.unresolved",
+    ):
+        assert notice_severity(kind) == "urgent"
+    assert notice_severity("allowance.100") == "warning"
+    assert notice_severity("wallet.topup") == "info"
+
+
+def _notice(notice_id, kind, payload, **kw):
+    return notice_item_view(
+        notice_id=notice_id,
+        kind=kind,
+        payload=payload,
+        title="t",
+        created_at=NOW,
+        wallet_id="w1",
+        **kw,
+    )
+
+
+def test_group_attention_dedups_by_incident():
+    live = _conditions(balance_atomic=1, overdue={"count": 1, "amount": 2, "oldest_at": NOW})
+    notices = [
+        _notice("n1", "wallet.low_balance", {"wallet_id": "w1"}),
+        _notice("n2", "wallet.low_balance", {"wallet_id": "w1"}),
+        _notice("n3", "merchant.new", {"merchant_id": "m1"}),
+        _notice("n4", "wallet.low_balance", {"wallet_id": "w2"}),
+    ]
+    groups = group_attention([*live, *live], notices)
+    by_key = {g.incident_key: g for g in groups}
+    assert len(groups) == len(by_key)
+    assert [n.notice_id for n in by_key["low_balance:wallet:w1"].notices] == ["n1", "n2"]
+    assert by_key["low_balance:wallet:w1"].live is not None
+    assert by_key["overdue_settlement:wallet:w1"].notices == []
+    assert by_key["low_balance:wallet:w2"].live is None
+    assert by_key["notice:merchant.new:m1"].live is None
+    assert groups[0].live is not None
+    assert all(g.live is None for g in groups[2:])
+
+
+def test_notice_without_incident_gets_own_key():
+    item = _notice("n9", "wallet.rpc_mismatch", {})
+    assert item.key == "notice:n9"
+    assert item.incident_key == "notice:n9"
+    assert item.status == "open"
+    assert item.severity == "urgent"
+
+
+def test_notice_related_record():
+    assert _notice("n1", "purchase.unresolved", {"purchase_id": "p-1"}).related.model_dump() == {
+        "type": "purchase",
+        "id": "p-1",
+        "href": "/wallet/purchases/p-1",
+    }
+    assert _notice("n2", "purchase.unresolved", {"purchase_id": "../x"}).related is None
+    assert _notice("n3", "wallet.topup", {"wallet_id": "w1"}).related is None
+
+
+def test_attention_union_discriminates():
+    adapter = TypeAdapter(list[AttentionView])
+    live = live_condition_view(_conditions(balance_atomic=1)[0])
+    notice = _notice("n1", "wallet.low_balance", {"wallet_id": "w1"})
+    dumped = adapter.dump_python([live, notice], mode="json")
+    parsed = adapter.validate_python(dumped)
+    assert isinstance(parsed[0], LiveConditionView)
+    assert isinstance(parsed[1], NoticeItemView)
+    assert parsed[0].incident_key == parsed[1].incident_key
+    assert "notice_id" not in dumped[0]
+    with pytest.raises(ValidationError):
+        adapter.validate_python([{**dumped[0], "source": "other"}])
+
+
+def test_live_condition_is_not_acknowledgeable():
+    view = live_condition_view(_conditions(balance_atomic=1)[0])
+    assert not hasattr(view, "status")
+    assert isinstance(_conditions(balance_atomic=1)[0], LiveCondition)
+
+
+def test_refs():
+    assert person_ref("u1", name="Ann", email="a@example.com", exists=True).model_dump() == {
+        "id": "u1",
+        "name": "Ann",
+        "email": "a@example.com",
+        "deleted": False,
+    }
+    assert person_ref("u2", name=None, email=None, exists=False).deleted is True
+    assert person_ref(None, name=None, email=None, exists=None) is None
+    assert agent_ref("a1", name="Bot", exists=True).model_dump() == {"id": "a1", "name": "Bot", "deleted": False}
+    assert agent_ref("a2", name=None, exists=None).deleted is True
+    assert agent_ref(None, name=None, exists=None) is None
+    assert merchant_ref("m1", origin="https://x.example", display_name=None).model_dump() == {
+        "id": "m1",
+        "origin": "https://x.example",
+        "display_name": None,
+    }
+    assert merchant_ref(None, origin=None, display_name=None) is None
+
+
+def test_exposure_view_exact_usd():
+    view = exposure_view("wallet", "w1", {"reserved": 1, "signed": 2_500_000, "count": 2}, as_of=NOW)
+    assert view.model_dump() == {
+        "scope": "wallet",
+        "id": "w1",
+        "reserved_usd": "0.000001",
+        "signed_usd": "2.5",
+        "count": 2,
+        "as_of": NOW,
+    }
