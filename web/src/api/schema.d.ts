@@ -31546,11 +31546,15 @@ export interface components {
             } | null;
             /** Deployed Sha */
             deployed_sha: string;
+            /** Ready */
+            ready: boolean;
             /**
              * State
-             * @constant
+             * @enum {string}
              */
-            state: "running";
+            state: "running" | "deploying";
+            /** State Label */
+            state_label: string;
             /** Tables */
             tables: {
                 [key: string]: unknown;
@@ -31640,6 +31644,8 @@ export interface components {
             state: string;
             /** State Detail */
             state_detail?: string | null;
+            /** State Label */
+            state_label: string;
             /** Updated At */
             updated_at?: string | null;
             /** Url */
@@ -31757,6 +31763,8 @@ export interface components {
             state: string;
             /** State Detail */
             state_detail?: string | null;
+            /** State Label */
+            state_label: string;
             /** Updated At */
             updated_at?: string | null;
             /** Url */
@@ -31846,6 +31854,8 @@ export interface components {
             state: string;
             /** State Detail */
             state_detail?: string | null;
+            /** State Label */
+            state_label: string;
             /** Updated At */
             updated_at?: string | null;
             /** Url */
@@ -69305,6 +69315,15 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppDeployOut"];
+                };
+            };
+            /** @description Accepted */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };

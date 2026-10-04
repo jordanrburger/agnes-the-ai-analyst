@@ -1607,6 +1607,7 @@ class DataAppSerialized(BaseModel):
     url: str
     effective_description: str
     reachable: bool
+    state_label: str
 
 
 class DataAppOut(DataAppSerialized):
@@ -1648,7 +1649,9 @@ class DataAppPatchOut(DataAppSerialized):
 class DataAppDeployOut(BaseModel):
     """Body of `POST /api/data-apps/{slug}/deploy`."""
 
-    state: Literal["running"]
+    state: Literal["running", "deploying"]
+    state_label: str
+    ready: bool
     deployed_sha: str
     tables: dict[str, Any]
     deploy_check: dict[str, Any] | None = None
@@ -2219,6 +2222,7 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     dependencies=[Depends(reject_keboola_header_credential)],
     response_model=DataAppDeployOut,
     response_model_exclude_unset=True,
+    responses={202: {"model": DataAppDeployOut}},
 )
 async def deploy_data_app(
     slug: str,
