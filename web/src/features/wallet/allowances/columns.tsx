@@ -3,9 +3,63 @@ import type { Column } from '../../../patterns'
 import type { Allowance } from '../api/allowances'
 import { MUTED } from '../shell/StatusBadge'
 import { money, PersonName, utcText } from '../ui'
-import { headroom } from './usage'
+import { headroom, utilisation, type Level } from './usage'
 
 const STACK = 'tw:flex tw:flex-col tw:gap-1'
+
+const LEVEL_TEXT: Record<Level, string> = {
+  ok: 'Under 80% used',
+  eighty: '80% used or more',
+  full: 'Fully used',
+  unknown: 'Utilisation unknown',
+}
+
+const LEVEL_COLOR: Record<Level, string> = {
+  ok: 'var(--ds-primary)',
+  eighty: 'var(--ds-warning, var(--ds-primary))',
+  full: 'var(--ds-danger, var(--ds-primary))',
+  unknown: 'var(--ds-border, currentColor)',
+}
+
+function Meter({
+  limit,
+  used,
+  pending,
+  label,
+}: {
+  limit: string
+  used: string
+  pending: string
+  label: string
+}) {
+  const u = utilisation(limit, used, pending)
+  const shown = u.level === 'unknown' ? 'unknown' : `${u.percent}%`
+  const width = Math.min(u.percent, 100)
+  return (
+    <div className={STACK}>
+      <div
+        role="meter"
+        aria-label={`Utilisation ${label}`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={width}
+        aria-valuetext={`${shown}, ${LEVEL_TEXT[u.level]}`}
+        data-level={u.level}
+        style={{ height: 6, borderRadius: 3, background: 'var(--ds-surface-muted, #8884)' }}
+      >
+        <div
+          style={{
+            height: '100%',
+            borderRadius: 3,
+            width: `${width}%`,
+            background: LEVEL_COLOR[u.level],
+          }}
+        />
+      </div>
+      <span className={MUTED}>{`${shown} · ${LEVEL_TEXT[u.level]}`}</span>
+    </div>
+  )
+}
 
 function Usage({
   limit,
@@ -21,6 +75,7 @@ function Usage({
   const left = headroom(limit, used, pending)
   return (
     <div className={STACK}>
+      <Meter limit={limit} used={used} pending={pending} label={period} />
       <span>{`${money(used)} used + ${money(pending)} pending of ${money(limit)}`}</span>
       <span className={MUTED}>
         {left.kind === 'left'

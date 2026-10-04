@@ -251,6 +251,98 @@ describe('Wallet allowances', () => {
     expect(rowWith('Ada Lovelace').getByText('Nothing left today')).toBeInTheDocument()
   })
 
+  it('meter marks eighty and hundred percent', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/allowances': () =>
+        json([
+          {
+            ...ALLOWANCE,
+            set_by: null,
+            daily_usd: '10',
+            used_today_usd: '7.5',
+            pending_today_usd: '0.5',
+          },
+          {
+            ...ALLOWANCE,
+            set_by: null,
+            user: GRACE,
+            daily_usd: '10',
+            used_today_usd: '9',
+            pending_today_usd: '1',
+          },
+        ]),
+    })
+    await screen.findByText('Ada Lovelace')
+    const ada = rowWith('Ada Lovelace')
+    const grace = rowWith('Grace Hopper')
+    expect(ada.getByRole('meter', { name: 'Utilisation today' })).toHaveAttribute(
+      'data-level',
+      'eighty',
+    )
+    expect(ada.getByText('80% · 80% used or more')).toBeInTheDocument()
+    expect(grace.getByRole('meter', { name: 'Utilisation today' })).toHaveAttribute(
+      'data-level',
+      'full',
+    )
+    expect(grace.getByText('100% · Fully used')).toBeInTheDocument()
+    expect(ada.getByRole('meter', { name: 'Utilisation this month' })).toHaveAttribute(
+      'data-level',
+      'ok',
+    )
+  })
+
+  it('pending counts toward the meter', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/allowances': () =>
+        json([
+          {
+            ...ALLOWANCE,
+            set_by: null,
+            daily_usd: '10',
+            used_today_usd: '0',
+            pending_today_usd: '8',
+          },
+        ]),
+    })
+    await screen.findByText('Ada Lovelace')
+    expect(
+      rowWith('Ada Lovelace').getByRole('meter', { name: 'Utilisation today' }),
+    ).toHaveAttribute('data-level', 'eighty')
+  })
+
+  it('sorts by utilisation', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/allowances': () =>
+        json([
+          { ...ALLOWANCE, set_by: null, used_today_usd: '0.5', pending_today_usd: '0' },
+          {
+            ...ALLOWANCE,
+            set_by: null,
+            user: GRACE,
+            used_today_usd: '4',
+            pending_today_usd: '0',
+          },
+        ]),
+    })
+    await screen.findByText('Ada Lovelace')
+    const names = () =>
+      Array.from(document.querySelectorAll('tbody [data-person-id]')).map((n) =>
+        n.getAttribute('data-person-id'),
+      )
+    expect(names()).toEqual(['user-ada', 'user-grace'])
+    fireEvent.click(screen.getByRole('button', { name: 'Highest utilisation first' }))
+    expect(names()).toEqual(['user-grace', 'user-ada'])
+  })
+
+  it('rows link to the person page', async () => {
+    renderAt(PAGE)
+    await screen.findByText('Ada Lovelace')
+    expect(rowWith('Ada Lovelace').getByRole('link', { name: 'Ada Lovelace' })).toHaveAttribute(
+      'href',
+      '/wallet/allowances/user-ada',
+    )
+  })
+
   it('set by shows a person', async () => {
     renderAt(PAGE)
     await screen.findByText('Ada Lovelace')
