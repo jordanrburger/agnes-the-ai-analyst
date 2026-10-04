@@ -27,7 +27,9 @@ import {
   isNoDefaultChannel,
   type PreviewApi,
 } from './api'
-import { ArtifactRow, Inspector, ListHeader } from './adapters'
+import { ArtifactRow } from './ArtifactRow'
+import { Inspector } from './adapters'
+import { ListHeader } from './ListHeader'
 import { Explainer, NEW_ARTIFACT_PATH } from './Explainer'
 import { FeedbackButton } from './FeedbackButton'
 import { plural } from './format'
