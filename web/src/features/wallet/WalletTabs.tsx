@@ -1,5 +1,6 @@
 import { useCallback } from 'react'
 import { ExclusiveFacetFilter, type ExclusiveFacet, type QueryLike } from '../../patterns'
+import { AccessPanel } from './AccessPanel'
 import type { WalletApi } from './api'
 import { AllowancesPanel } from './AllowancesPanel'
 import { MerchantsPanel } from './MerchantsPanel'
@@ -16,6 +17,7 @@ const TAB_LABELS: Record<WalletTab, string> = {
   purchases: 'Purchases',
   merchants: 'Merchants',
   allowances: 'Allowances',
+  access: 'Access',
   notices: 'Notices',
   security: 'Security',
 }
@@ -67,6 +69,7 @@ export function WalletPanel({
       {tab === 'purchases' && <PurchasesPanel client={client} />}
       {tab === 'merchants' && <MerchantsPanel client={client} toast={toast} />}
       {tab === 'allowances' && <AllowancesPanel client={client} toast={toast} />}
+      {tab === 'access' && <AccessPanel client={client} toast={toast} />}
       {tab === 'notices' && <NoticesPanel client={client} />}
       {tab === 'security' && <SecurityPanel client={client} overview={overview} toast={toast} />}
     </section>

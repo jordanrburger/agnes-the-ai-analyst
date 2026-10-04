@@ -216,3 +216,35 @@ def test_upsert_on_a_rolled_back_connection_writes_nothing(_env):
         repo.upsert("wallet/operating_key", "new", conn=conn)
         trans.rollback()
     assert repo.get("wallet/operating_key") == "old"
+
+
+def test_delete_on_a_caller_connection_both_backends(_env):
+    from src.repositories import system_secrets_repo
+
+    repo = system_secrets_repo()
+    repo.upsert("wallet/operating_key", "joined")
+    if _env == "duckdb":
+        from src.db import get_system_db
+
+        repo.delete("wallet/operating_key", conn=get_system_db())
+    else:
+        from src.db_pg import get_engine
+
+        with get_engine().begin() as conn:
+            repo.delete("wallet/operating_key", conn=conn)
+    assert repo.get("wallet/operating_key") is None
+
+
+def test_delete_on_a_rolled_back_connection_keeps_the_row(_env):
+    if _env != "pg":
+        pytest.skip("transaction-scoped write is a Postgres seam")
+    from src.db_pg import get_engine
+    from src.repositories import system_secrets_repo
+
+    repo = system_secrets_repo()
+    repo.upsert("wallet/operating_key", "kept")
+    with get_engine().connect() as conn:
+        trans = conn.begin()
+        repo.delete("wallet/operating_key", conn=conn)
+        trans.rollback()
+    assert repo.get("wallet/operating_key") == "kept"

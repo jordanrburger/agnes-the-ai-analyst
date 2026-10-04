@@ -242,5 +242,6 @@
 0186_x402_services
 0187_artifact_form_responses
 0188_artifact_ds_ref_contract
-0189_facets_knowledge_signals
-0190_memory_signals
+0189_wallet_purchased_access
+0190_facets_knowledge_signals
+0191_memory_signals

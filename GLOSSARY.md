@@ -289,6 +289,18 @@ _Avoid_: Payment (alone), transaction (the on-chain record)
 An x402 service an agent paid, identified by origin, payee address and network.
 _Avoid_: Provider, vendor, seller
 
+**Access Adapter**:
+Agnes's reviewed description of how one Merchant sells access: where to buy it, where the credential is in the answer, and which endpoint and tools it opens. An agent can buy access only through one.
+_Avoid_: Integration, plugin, connector (that is a data source)
+
+**Purchased Access**:
+Prepaid access an agent bought from a Merchant through an Access Adapter; Agnes keeps the credential, and the agent and whoever it is shared with call the Merchant's tools through Agnes.
+_Avoid_: Subscription, license, account
+
+**Access Usage**:
+The record of each call made through a Purchased Access: who called which tool, when, and how it ended. It counts calls, not money.
+_Avoid_: Consumption, spend (call counts are not costs)
+
 **Service Discovery**:
 Searching the x402 Catalog for paid services the Agent Wallet can pay; a listing is not an endorsement.
 _Avoid_: Marketplace, store

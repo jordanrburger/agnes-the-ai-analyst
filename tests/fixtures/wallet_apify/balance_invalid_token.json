@@ -1,0 +1,6 @@
+{
+ "error": {
+  "type": "invalid-token",
+  "message": "The token is invalid or expired."
+ }
+}
