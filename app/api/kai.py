@@ -2042,19 +2042,10 @@ def _build_workspace_archive_once(
 
 
 def _verify_workspace_archive(archive: bytes, *, expected_members: int) -> None:
-    """Read ``archive`` back exactly as the engine will; raise ``ValueError`` if it is not sound.
-
-    Reading the gzip stream to its end checks the CRC and trailer, so a
-    truncated or overwritten body fails here rather than in the engine, whose
-    only report is "not a valid gzipped tar archive" (#3092). Cheap next to the
-    pack it follows: it decompresses once and touches no disk.
-    """
     try:
         with gzip.GzipFile(fileobj=io.BytesIO(archive), mode="rb") as gz:
             with tarfile.open(fileobj=gz, mode="r|") as tar:
                 found = sum(1 for _ in tar)
-            # The tar ends at its own end-of-archive blocks, before the gzip
-            # trailer: drain the stream so the CRC and length are checked too.
             while gz.read(1 << 20):
                 pass
     except (OSError, EOFError, tarfile.TarError) as exc:
@@ -2069,15 +2060,6 @@ def _build_workspace_archive(
     conn: Any = None,
     owner: dict[str, Any] | None = None,
 ) -> bytes | None:
-    """:func:`_build_workspace_archive_once`, but never returns an archive it cannot read back.
-
-    A pack that raises a file error (a file changed under the walk) or whose
-    result fails :func:`_verify_workspace_archive` is rebuilt once; the second
-    failure is a typed ``500 kai_workspace_invalid`` instead of bytes the engine
-    would reject with an opaque message (#3092). Deliberate refusals
-    (``HTTPException``, ``CompanionRefused``) are not retried: rebuilding
-    cannot change them.
-    """
     last: Exception | None = None
     for attempt in (1, 2):
         packed = False
@@ -2090,13 +2072,6 @@ def _build_workspace_archive(
         except (OSError, tarfile.TarError, ValueError) as exc:
             last = exc
             logger.warning("kai workspace archive attempt %d failed: %s", attempt, exc)
-            # The builder records which uploads the archive carries once it has
-            # packed, before this check. An archive that was packed and then
-            # discarded must not leave that claim behind: the turn path trusts it
-            # and would skip re-sending a file the sandbox never received. A
-            # pack that failed BEFORE recording wrote nothing, and the record
-            # still describes an earlier archive a live sandbox may hold, so it
-            # stays. A successful retry records afresh.
             if packed:
                 sandbox_uploads.clear_archive_uploads(str(getattr(session, "id", "") or ""))
             continue

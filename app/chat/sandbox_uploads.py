@@ -305,14 +305,6 @@ def record_archive_uploads(chat_id: str, entries: list[UploadEntry]) -> None:
 
 
 def clear_archive_uploads(chat_id: str) -> None:
-    """Forget what the last workspace tarball for ``chat_id`` carried.
-
-    For a payload that was built and then discarded: its record was written at
-    build time, so leaving it would claim uploads the engine never received.
-    With no record :func:`archive_uploads` answers ``None`` — "no evidence
-    here" — which is the safe state: the turn path stays quiet and re-sends.
-    Best-effort, like the write.
-    """
     if not chat_id:
         return
     try:

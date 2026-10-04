@@ -1,13 +1,3 @@
-"""``GET /api/kai/workspace`` never serves an archive it cannot read back.
-
-The engine rejects a payload that is not a valid gzipped tar with an opaque
-"Workspace payload is not a valid gzipped tar archive" (#3092). The server now
-reads the archive back before serving it, rebuilds once when that fails (a file
-changing during the pack is the likeliest cause), and answers a typed 500 when
-the second attempt fails too — so a defect on this side is named here rather
-than surfacing as the engine's message.
-"""
-
 from __future__ import annotations
 
 import gzip
@@ -57,7 +47,6 @@ def test_verify_rejects_a_member_count_mismatch():
 
 
 def _script(monkeypatch, outcomes):
-    """Make the single-shot builder yield ``outcomes`` in turn; count calls."""
     calls = []
 
     def fake(session=None, *, conn=None, owner=None):
@@ -121,9 +110,6 @@ def test_a_deliberate_refusal_is_never_retried(monkeypatch):
 
 
 def test_a_discarded_archive_leaves_no_upload_record(monkeypatch):
-    """The builder records its uploads before the archive is verified; a record
-    for bytes that were never served would make the turn path skip a re-send
-    (Devin review on #3118)."""
     cleared = []
     monkeypatch.setattr(kai_mod.sandbox_uploads, "clear_archive_uploads", lambda chat_id: cleared.append(chat_id))
     damaged = GOOD[: len(GOOD) // 2]
@@ -150,8 +136,6 @@ def test_a_served_archive_keeps_its_upload_record(monkeypatch):
 
 
 def test_a_pack_that_fails_before_recording_keeps_the_previous_record(monkeypatch):
-    """A failed rebuild must not erase the record of an earlier, delivered archive:
-    only an attempt that actually wrote a record may retract it (Devin review)."""
     cleared = []
     monkeypatch.setattr(kai_mod.sandbox_uploads, "clear_archive_uploads", lambda chat_id: cleared.append(chat_id))
     _script(monkeypatch, [OSError("gone"), OSError("gone again")])
