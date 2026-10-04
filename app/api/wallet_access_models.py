@@ -120,6 +120,14 @@ class RevocationBody(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
+class FinanceSharingBody(SharingBody):
+    reason: str | None = Field(None, max_length=500)
+
+
+class ReasonBody(BaseModel):
+    reason: str | None = Field(None, max_length=500)
+
+
 class AccessTestCallBody(BaseModel):
     tool: str = Field(min_length=1, max_length=64)
     arguments: dict[str, Any] = Field(default_factory=dict)

@@ -2,6 +2,7 @@ import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type {
   ArtifactListPage,
+  ArtifactPatch,
   ArtifactWatchData,
   FacetQuery,
   Facets,
@@ -58,6 +59,13 @@ export function artifactsPreviewApi(api: ApiClient) {
           body,
         }),
       ),
+    patch: (id: string, body: ArtifactPatch) =>
+      unwrap(api.PATCH('/api/artifacts/{artifact_id}', { params: artifactPath(id), body })),
+    trash: async (id: string): Promise<void> => {
+      await unwrap(api.DELETE('/api/artifacts/{artifact_id}', { params: artifactPath(id) }))
+    },
+    restore: (id: string) =>
+      unwrap(api.POST('/api/artifacts/{artifact_id}/restore', { params: artifactPath(id) })),
     watch: (id: string): Promise<ArtifactWatchData> =>
       unwrap(
         api.POST('/api/artifacts/{artifact_id}/watches', {

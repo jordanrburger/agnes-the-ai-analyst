@@ -197,6 +197,15 @@ def _store_submission_exists(submission_id: str, user: dict[str, Any]) -> bool:
     return store_submissions_repo().get(submission_id) is not None
 
 
+def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    try:
+        return wallet_repo().get_purchase(purchase_id) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
@@ -205,6 +214,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "table": EntityLookup(exists=_table_exists, not_found="table_not_found"),
     "data_package_by_slug": EntityLookup(exists=_data_package_slug_exists, not_found="data_package_not_found"),
     "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
+    "wallet_purchase": EntityLookup(exists=_wallet_purchase_exists, not_found="purchase_not_found"),
 }
 
 

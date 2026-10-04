@@ -90,7 +90,7 @@ function UrlCell({ m }: { m: Marketplace }) {
   const href = safeHttpUrl(m.url)
   const parts = urlParts(m.url)
   const label = (
-    <span className="tw:flex tw:min-w-40 tw:max-w-64 tw:flex-col" title={m.url}>
+    <span className="tw:flex tw:min-w-40 tw:flex-col" style={{ maxWidth: '16rem' }} title={m.url}>
       <Truncated text={parts?.name ?? m.url} noTooltip className="tw:font-mono tw:text-xs" />
       {parts?.context ? (
         <Truncated text={parts.context} noTooltip className="tw:text-xs tw:text-muted-foreground" />

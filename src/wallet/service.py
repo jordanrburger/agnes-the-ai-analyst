@@ -745,8 +745,7 @@ class WalletService:
         await self._hold(access)
         await asyncio.to_thread(self._record_access, repo, purchase_id, response)
 
-    @staticmethod
-    def _record_access(repo: Any, purchase_id: str, response: _Response) -> None:
+    def _record_access(self, repo: Any, purchase_id: str, response: _Response) -> None:
         meta = _access_meta(response)
         claim = settlement_meta(response.headers) if response.headers else None
         repo.record_send(
@@ -758,6 +757,7 @@ class WalletService:
             response.truncated,
             asdict(claim) if claim is not None else None,
             response_size=meta.body_length if response.body is not None else None,
+            now=self._clock(),
         )
 
     @staticmethod
@@ -783,8 +783,7 @@ class WalletService:
             meta=_access_meta(response),
         )
 
-    @staticmethod
-    def _record(repo: Any, purchase_id: str, response: _Response) -> None:
+    def _record(self, repo: Any, purchase_id: str, response: _Response) -> None:
         claim = parse_merchant_claim(response.headers) if response.headers else None
         repo.record_send(
             purchase_id,
@@ -794,6 +793,7 @@ class WalletService:
             hashlib.sha256(response.body).hexdigest() if response.body is not None else None,
             response.truncated,
             asdict(claim) if claim is not None else None,
+            now=self._clock(),
         )
 
     async def _replay(

@@ -25,7 +25,7 @@ from app.api.wallet_access_models import (
 )
 from app.api.wallet_caller import WalletCaller, resolve_wallet_caller
 from app.api.wallet_purchases import PurchaseQuoteView, WalletError
-from app.auth.access import has_resource_access, require_wallet_spending_enabled
+from app.auth.access import WALLET_READ_IDS, has_resource_access, require_wallet_spending_enabled
 from app.auth.dependencies import get_current_user
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
@@ -35,7 +35,6 @@ from src.wallet.access_adapters import adapter_for
 from src.wallet.access_executor import AccessCallResult, execute
 from src.wallet.access_policy import is_manager, parse_sharing, reachable_accesses, set_sharing, within_reach
 from src.wallet.chain import ChainUnavailable
-from src.wallet.notices import WALLET_GRANT_ID
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.service import MerchantUnreachable, PurchaseQuote
 from src.wallet.signer import SignerMismatch
@@ -283,6 +282,10 @@ async def put_access_sharing(
     return await asyncio.to_thread(access_view, access_id, caller)
 
 
+def _finance_reader(user: dict) -> bool:
+    return any(has_resource_access(user, ResourceType.WALLET, rid) for rid in WALLET_READ_IDS)
+
+
 def _usage(access_id: str, since: datetime | None, group_by: str) -> list[dict]:
     return wallet_access_repo().usage_summary(access_id=access_id, since=since, group_by=group_by)
 
@@ -303,14 +306,10 @@ async def get_access_usage(
     user: dict = Depends(get_current_user),
 ):
     """Access Usage of one Purchased Access, counted per outcome and grouped by calling person, agent,
-    group or tool. For its managers and for finance (the Agent Wallet grant with a human credential).
+    group or tool. For its managers and for finance, including Finance Readers, with a human credential.
     Never carries arguments, results or credentials. Reached by `wallet_access_usage` and
     `agnes wallet access usage`."""
-    finance = (
-        caller.agent_id is None
-        and caller.human
-        and await asyncio.to_thread(has_resource_access, user, ResourceType.WALLET, WALLET_GRANT_ID)
-    )
+    finance = caller.agent_id is None and caller.human and await asyncio.to_thread(_finance_reader, user)
     access, managed = await asyncio.to_thread(_reachable, access_id, caller)
     if not finance and access is None:
         return _error(404, Refusal.access_not_found.value)
