@@ -134,6 +134,7 @@ class ArtifactOut(ArtifactReaderUrls):
     reader_menu: bool | None = None
     reader_menu_hidden: list[str] | None = None
     design_system_ref: str | None = None
+    content_system_ref: str | None = None
     data_mode: str | None = None
     data_identity_user_id: str | None = None
     refresh_min_interval_s: int | None = None
@@ -243,6 +244,8 @@ class ArtifactVersion(_Out):
     source_bytes: int | None = None
     html_sha256: str | None = None
     design_system_ref: str | None = None
+    content_system_ref: str | None = None
+    content_system_digest: str | None = None
     queries_key: str | None = None
     queries_hash: str | None = None
     summary: str | None = None

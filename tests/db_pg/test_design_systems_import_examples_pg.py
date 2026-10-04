@@ -10,6 +10,8 @@ backend the import can actually run on end to end. Same shape as
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from tests.artifacts.fakes import FakeObjectStore
@@ -72,7 +74,7 @@ def test_import_is_idempotent_and_reports_what_it_skipped(state_backend, seeded_
 
     second = c.post("/api/admin/design-systems/import-examples", headers=admin)
     assert second.status_code == 200, second.text
-    assert second.json() == {"imported": [], "skipped": expected}
+    assert second.json() == {"imported": [], "skipped": expected, "upgraded": [], "conflicts": []}
     # Nothing new written the second time round.
     assert len(fake_store.objects) == len(expected)
 
@@ -87,7 +89,7 @@ def test_import_leaves_an_existing_slug_untouched(state_backend, seeded_app_both
     assert mine.status_code == 201, mine.text
 
     body = c.post("/api/admin/design-systems/import-examples", headers=admin).json()
-    assert "tech-docs" in body["skipped"] and "tech-docs" not in body["imported"]
+    assert "tech-docs" in body["conflicts"] and "tech-docs" not in body["imported"]
     assert c.get("/api/design-systems/tech-docs", headers=admin).json()["name"] == "Mine, thanks"
 
 
@@ -108,3 +110,103 @@ def test_import_writes_one_audit_row_per_created_design_system(state_backend, se
 
     rows, _cursor = audit_repo().query(action="design_system.create", limit=500)
     assert len(rows) == len(load_example_design_systems())
+
+
+def _changed_examples(slug: str):
+    import copy
+
+    from app.api.design_systems import load_example_design_systems
+
+    examples = copy.deepcopy(load_example_design_systems())
+    for example in examples:
+        if example["slug"] == slug:
+            example["bundle"]["guidance"] = example["bundle"]["guidance"] + "\n\nA newer starter.\n"
+    return examples
+
+
+def _shipped_now() -> dict:
+    from app.api.design_systems import _limits, bundle_digest, load_example_design_systems
+    from src.artifacts.designs import validate_bundle
+
+    return {
+        e["slug"]: [bundle_digest(validate_bundle(e["bundle"], limits=_limits())[0])]
+        for e in load_example_design_systems()
+    }
+
+
+def test_an_unchanged_earlier_starter_is_upgraded_to_a_new_version(
+    state_backend, seeded_app_both, fake_store, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import app.api.design_systems as ds_api
+
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    c.post("/api/admin/design-systems/import-examples", headers=admin)
+    shipped = _shipped_now()
+    monkeypatch.setattr(ds_api, "load_shipped_digests", lambda: shipped)
+    changed = _changed_examples("tech-docs")
+    monkeypatch.setattr(ds_api, "load_example_design_systems", lambda: changed)
+
+    body = c.post("/api/admin/design-systems/import-examples", headers=admin).json()
+    assert body["upgraded"] == ["tech-docs"]
+    assert "tech-docs" not in body["skipped"] and body["conflicts"] == []
+    assert c.get("/api/design-systems/tech-docs", headers=admin).json()["head_version"] == 2
+    again = c.post("/api/admin/design-systems/import-examples", headers=admin).json()
+    assert again["upgraded"] == [] and "tech-docs" in again["skipped"]
+
+
+def test_a_starter_edited_since_it_shipped_is_a_conflict(state_backend, seeded_app_both, fake_store, monkeypatch):
+    _skip_unless_pg(state_backend)
+    import app.api.design_systems as ds_api
+    from app.api.design_systems import load_example_design_systems
+
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    c.post("/api/admin/design-systems/import-examples", headers=admin)
+    edited = next(e for e in load_example_design_systems() if e["slug"] == "tech-docs")["bundle"]
+    edited = {**edited, "guidance": edited["guidance"] + "\n\nOur own tweak.\n"}
+    pushed = c.post("/api/design-systems/tech-docs/versions", json={"bundle": edited}, headers=admin)
+    assert pushed.status_code in (200, 201), pushed.text
+    shipped = _shipped_now()
+    monkeypatch.setattr(ds_api, "load_shipped_digests", lambda: shipped)
+    changed = _changed_examples("tech-docs")
+    monkeypatch.setattr(ds_api, "load_example_design_systems", lambda: changed)
+
+    body = c.post("/api/admin/design-systems/import-examples", headers=admin).json()
+    assert body["conflicts"] == ["tech-docs"] and body["upgraded"] == []
+    assert c.get("/api/design-systems/tech-docs", headers=admin).json()["head_version"] == 2
+
+
+def test_a_rejected_import_upgrades_nothing(state_backend, seeded_app_both, fake_store, monkeypatch):
+    _skip_unless_pg(state_backend)
+    import app.api.design_systems as ds_api
+
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    c.post("/api/admin/design-systems/import-examples", headers=admin)
+    c.delete("/api/design-systems/board-deck", headers=admin)
+    shipped = _shipped_now()
+    changed = _changed_examples("tech-docs")
+    monkeypatch.setattr(ds_api, "load_shipped_digests", lambda: shipped)
+    monkeypatch.setattr(ds_api, "load_example_design_systems", lambda: changed)
+    real_limits = ds_api._limits()
+    monkeypatch.setattr(ds_api, "_limits", lambda: dataclasses.replace(real_limits, max_per_owner=1))
+    resp = c.post("/api/admin/design-systems/import-examples", headers=admin)
+    assert resp.status_code == 429, resp.text
+    assert c.get("/api/design-systems/tech-docs", headers=admin).json()["head_version"] == 1
+
+
+def test_an_upgrade_that_would_pass_the_version_cap_is_a_conflict(
+    state_backend, seeded_app_both, fake_store, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import app.api.design_systems as ds_api
+
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    c.post("/api/admin/design-systems/import-examples", headers=admin)
+    shipped = _shipped_now()
+    changed = _changed_examples("tech-docs")
+    monkeypatch.setattr(ds_api, "load_shipped_digests", lambda: shipped)
+    monkeypatch.setattr(ds_api, "load_example_design_systems", lambda: changed)
+    real_limits = ds_api._limits()
+    monkeypatch.setattr(ds_api, "_limits", lambda: dataclasses.replace(real_limits, max_versions=1))
+    body = c.post("/api/admin/design-systems/import-examples", headers=admin).json()
+    assert "tech-docs" in body["conflicts"] and body["upgraded"] == []
