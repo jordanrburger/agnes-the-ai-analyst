@@ -6,13 +6,15 @@ import {
   useQueryClient,
   type InfiniteData,
 } from '@tanstack/react-query'
-import { useEffect, useMemo, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ToastStack, useToasts } from '../../components/Toaster'
 import { PageHeader, StateView } from '../../patterns'
 import {
   DRAFT_PAGE_LIMIT,
   FINAL_SECTION_LIMIT,
   KEYS,
+  WATCH_CHANNELS_PATH,
+  isNoDefaultChannel,
   artifactsPreviewApi,
   type PreviewApi,
 } from './api'
@@ -172,13 +174,17 @@ export function ArtifactsPreviewPage({
   const selectedRow = search.sel ? visible.find((r) => r.id === search.sel) : undefined
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEYS.all })
+  const [needsChannel, setNeedsChannel] = useState(false)
   const fail = (error: unknown) =>
-    toast(error instanceof Error ? error.message : 'Something went wrong', 'error')
+    isNoDefaultChannel(error)
+      ? setNeedsChannel(true)
+      : toast(error instanceof Error ? error.message : 'Something went wrong', 'error')
 
   const watch = useMutation({
     mutationFn: (row: ArtifactRowData) =>
       row.i_watch ? api.unwatch(row.id) : api.watch(row.id).then(() => undefined),
     onSuccess: (_data, row) => {
+      setNeedsChannel(false)
       toast(row.i_watch ? 'Stopped watching' : 'Watching', 'success')
       return refresh()
     },
@@ -438,6 +444,12 @@ export function ArtifactsPreviewPage({
             <span>Access</span>
             <span>Edited</span>
           </div>
+          {needsChannel && (
+            <div role="alert" className="tw:my-3 tw:text-sm">
+              Watching needs a place to send updates first.{' '}
+              <a href={WATCH_CHANNELS_PATH}>Set up a watch channel</a>
+            </div>
+          )}
           {body}
         </main>
       </div>

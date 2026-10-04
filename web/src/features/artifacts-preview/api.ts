@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import { ApiError, unwrap } from '../../api/errors'
 import type {
   ArtifactDetailData,
   ArtifactListPage,
@@ -16,6 +16,13 @@ export const BANNER_DISMISSAL_KEY = 'agnes.preview_banner.artifacts-list.v1'
 export const FINAL_SECTION_LIMIT = 5
 export const DRAFT_PAGE_LIMIT = 25
 export const MAX_COMMENT = 2000
+export const WATCH_CHANNELS_PATH = '/me/artifact-watches'
+
+export function isNoDefaultChannel(error: unknown): boolean {
+  return (
+    error instanceof ApiError && error.status === 409 && error.message.includes('no_default_channel')
+  )
+}
 
 export const KEYS = {
   all: ['artifacts-preview'] as const,
@@ -48,7 +55,7 @@ export function artifactsPreviewApi(api: ApiClient) {
       unwrap(
         api.POST('/api/artifacts/{artifact_id}/watches', {
           params: artifactPath(id),
-          body: {},
+          body: { events: ['version', 'comment'] },
         }),
       ),
     unwatch: async (id: string): Promise<void> => {

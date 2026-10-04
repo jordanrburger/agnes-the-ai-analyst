@@ -252,6 +252,27 @@ describe('ArtifactsPreviewPage', () => {
     expect(requests.some((r) => new URL(r.url).pathname === '/api/artifacts/f1')).toBe(false)
   })
 
+  it('watch subscribes to versions and comments', async () => {
+    let body: unknown = null
+    handlers.set('POST /api/artifacts/f1/watches', async (req) => {
+      body = await req.json()
+      return json({ id: 'w1' })
+    })
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Watch Quarterly review' }))
+    await waitFor(() => expect(body).toEqual({ events: ['version', 'comment'] }))
+  })
+
+  it('points a first-time watcher at channel setup instead of a bare error', async () => {
+    handlers.set('POST /api/artifacts/f1/watches', () =>
+      json({ detail: { error: 'no_default_channel', message: 'no default' } }, 409),
+    )
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Watch Quarterly review' }))
+    const link = await screen.findByRole('link', { name: 'Set up a watch channel' })
+    expect(link).toHaveAttribute('href', '/me/artifact-watches')
+  })
+
   it('feedback popover sends vote and comment', async () => {
     let body: unknown = null
     handlers.set('PUT /api/ui-previews/artifacts-list/feedback', async (req) => {
