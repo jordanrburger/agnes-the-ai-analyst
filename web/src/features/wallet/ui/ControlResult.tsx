@@ -46,7 +46,10 @@ export function ControlResult({ before, after, exposure, exposureBefore }: Contr
         {changes.length === 0 ? (
           <span>Nothing changed</span>
         ) : (
-          <dl className="tw:grid tw:grid-cols-[auto_auto_auto_auto] tw:gap-x-3 tw:gap-y-1 tw:m-0">
+          <dl
+            className="tw:grid tw:gap-x-3 tw:gap-y-1 tw:m-0"
+            style={{ gridTemplateColumns: 'auto auto auto auto' }}
+          >
             {changes.map((change) => (
               <div key={change.field} className="tw:contents">
                 <dt>{change.field}</dt>

@@ -83,7 +83,10 @@ function Metrics({ overview }: { overview: WalletOverview }) {
   const asOf = utcText(current.as_of)
   const settled = settledHrefs(current)
   return (
-    <div className="tw:grid tw:gap-4 tw:grid-cols-[repeat(auto-fit,minmax(15rem,1fr))]">
+    <div
+      className="tw:grid tw:gap-4"
+      style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(15rem, 1fr))' }}
+    >
       <MetricCard
         metric="balance"
         value={chain.balance_usd === null ? unknownText(chain.error) : money(chain.balance_usd)}
