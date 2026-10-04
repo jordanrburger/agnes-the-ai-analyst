@@ -737,6 +737,36 @@ describe('WalletPage access', () => {
     })
   })
 
+  it('loads more purchased access and keeps finance actions on older rows', async () => {
+    mountAccess(ACCESS, {
+      [`GET ${ACCESS_PATH}`]: (r) =>
+        new URL(r.url).searchParams.get('offset') === '100'
+          ? json({
+              accesses: [{ ...ACCESS, access_id: 'acc2', buying_agent_name: 'Older bot' }],
+              next_offset: null,
+            })
+          : json({ accesses: [ACCESS], next_offset: 100 }),
+      [`DELETE ${ACCESS_PATH}/acc2/sharing-lock`]: () => new Response(null, { status: 204 }),
+    })
+    await openTab('Access')
+    await screen.findByText('Research bot')
+    expect(screen.queryByText('Older bot')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    await screen.findByText('Older bot')
+    expect(screen.getByText('Research bot')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+    fireEvent.click(rowWith('Older bot').getByRole('button', { name: 'Unlock' }))
+    const dialog = screen.getByRole('dialog', { name: /Unlock sharing of Apify access/ })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Unlock' }))
+    expect(await screen.findByText(/Sharing unlocked/)).toBeInTheDocument()
+    expect(
+      requests.some(
+        (r) =>
+          r.method === 'DELETE' && new URL(r.url).pathname === `${ACCESS_PATH}/acc2/sharing-lock`,
+      ),
+    ).toBe(true)
+  })
+
   it('unlocks a locked access after a confirmation', async () => {
     mountAccess(ACCESS, {
       [`DELETE ${ACCESS_PATH}/acc1/sharing-lock`]: () => new Response(null, { status: 204 }),

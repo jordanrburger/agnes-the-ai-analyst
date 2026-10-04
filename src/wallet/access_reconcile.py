@@ -172,7 +172,11 @@ async def _observe_balance(credential: dict[str, Any], inner: Any) -> int | None
     if status != 200:
         logger.warning("access-reconcile: balance poll answered HTTP %d", status)
         return None
-    return adapter.parse_balance(body)
+    try:
+        return adapter.parse_balance(body)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("access-reconcile: balance unparseable (%s)", type(exc).__name__)
+        return None
 
 
 async def _balances(now: datetime, inner: Any, report: AccessReconcileReport) -> None:

@@ -1,5 +1,5 @@
-import { Badge, Checkbox, FormGroup, Label } from '@keboola/design'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Badge, Button, Checkbox, FormGroup, Label } from '@keboola/design'
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import {
   ConfirmAction,
@@ -9,7 +9,7 @@ import {
   type Column,
   type RowAction,
 } from '../../patterns'
-import { ACCESS_LIMIT, WALLET_KEYS, type WalletApi } from './api'
+import { WALLET_KEYS, type WalletApi } from './api'
 import { StatusBadge } from './columns'
 import { errorText, usd, when } from './format'
 import type { FinanceAccess, Toast } from './types'
@@ -262,7 +262,13 @@ export function AccessPanel({ client, toast }: { client: WalletApi; toast: Toast
   const [reason, setReason] = useState('')
   const [kept, setKept] = useState<string[]>([])
   const [result, setResult] = useState<string | null>(null)
-  const accesses = useQuery({ queryKey: WALLET_KEYS.accesses, queryFn: client.accesses })
+  const accesses = useInfiniteQuery({
+    queryKey: WALLET_KEYS.accesses,
+    queryFn: ({ pageParam }) => client.accesses(pageParam),
+    initialPageParam: 0,
+    getNextPageParam: (last) => last.next_offset ?? undefined,
+  })
+  const rows = accesses.data?.pages.flatMap((page) => page.accesses)
 
   const act = useMutation({
     mutationFn: async ({ access, action }: Pending): Promise<void> => {
@@ -307,16 +313,13 @@ export function AccessPanel({ client, toast }: { client: WalletApi; toast: Toast
           <Note tone="neutral">{result}</Note>
         </div>
       )}
-      {accesses.data?.next_offset != null && (
-        <Note tone="neutral">Showing the newest {ACCESS_LIMIT} purchased accesses.</Note>
-      )}
       <IndexSection
         title="Purchased access"
         query={{
-          data: accesses.data?.accesses,
+          data: rows,
           isPending: accesses.isPending,
-          isError: accesses.isError,
-          error: accesses.error,
+          isError: accesses.isError && !accesses.isFetchNextPageError,
+          error: accesses.isFetchNextPageError ? null : accesses.error,
         }}
         count={{ noun: 'access' }}
         body={{
@@ -334,6 +337,20 @@ export function AccessPanel({ client, toast }: { client: WalletApi; toast: Toast
           },
         }}
       />
+      {accesses.isFetchNextPageError && (
+        <p role="alert">Failed to load more purchased access: {errorText(accesses.error)}</p>
+      )}
+      {accesses.hasNextPage && (
+        <Button
+          type="button"
+          variant="outline"
+          size="small"
+          disabled={accesses.isFetchingNextPage}
+          onClick={() => void accesses.fetchNextPage()}
+        >
+          {accesses.isFetchingNextPage ? 'Loading…' : 'Load more'}
+        </Button>
+      )}
       <ConfirmAction
         open={pending !== null}
         title={pending && text ? `${text.title} ${accessName(pending.access)}?` : ''}

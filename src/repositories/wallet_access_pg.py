@@ -1054,7 +1054,8 @@ def _sharing_refusal(
     if access.status == "revoked":
         return "access_revoked"
     added = spec_groups - current_groups
-    widening = (spec_everyone and not access.share_everyone) or (not access.share_everyone and bool(added))
+    drops_everyone = access.share_everyone and not spec_everyone
+    widening = (spec_everyone and not access.share_everyone) or (bool(added) and not drops_everyone)
     if actor == "finance":
         return "finance_can_only_narrow" if widening else None
     if widening and locked:

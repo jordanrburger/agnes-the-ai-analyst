@@ -89,9 +89,11 @@ export function walletApi(api: ApiClient) {
       const body = await call(api.GET('/api/v1/wallet/notices', { params: { query } }))
       return body.notices
     },
-    accesses: (): Promise<FinanceAccessList> =>
+    accesses: (offset = 0): Promise<FinanceAccessList> =>
       call(
-        api.GET('/api/v1/wallet/finance/access', { params: { query: { limit: ACCESS_LIMIT } } }),
+        api.GET('/api/v1/wallet/finance/access', {
+          params: { query: { limit: ACCESS_LIMIT, offset } },
+        }),
       ),
     revokeAccess: (access_id: string, reason: string): Promise<AccessView> =>
       call(

@@ -165,7 +165,8 @@ avoid).
   widening or narrowing, writes the new set and applies any finance lock.
   Narrowing means `everyone` turned off or kept off, and groups that are a
   subset of the current ones, or any groups when the current set is
-  `everyone`. A manager may always narrow, even while locked. A group may be added only when the Funding User belongs to it;
+  `everyone` and the change turns `everyone` off. Adding a group while
+  keeping `everyone` is widening. A manager may always narrow, even while locked. A group may be added only when the Funding User belongs to it;
   `everyone` is always within reach.
 - Reach is enforced at every call, not only when sharing changes: a group
   share authorizes a call only when the calling person (the caller's Funding

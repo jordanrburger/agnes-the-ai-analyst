@@ -410,6 +410,41 @@ def test_narrowing_from_everyone_to_groups(repo):
     assert _final_set(repo, cred["access_id"]) == (False, frozenset({"g5"}), "fin")
 
 
+def test_adding_groups_while_keeping_everyone_is_widening(repo):
+    cred, _ = _open(repo, everyone=True)
+    access_id = cred["access_id"]
+    assert repo.apply_sharing(
+        access_id,
+        spec_everyone=True,
+        spec_group_ids=[],
+        by="fin",
+        actor="finance",
+        lock=True,
+        reach_group_ids=None,
+    ).ok
+    locked = repo.apply_sharing(
+        access_id,
+        spec_everyone=True,
+        spec_group_ids=["g3"],
+        by="a1",
+        actor="manager",
+        lock=False,
+        reach_group_ids=frozenset({"g3"}),
+    )
+    assert not locked.ok and locked.refusal == "sharing_locked"
+    finance = repo.apply_sharing(
+        access_id,
+        spec_everyone=True,
+        spec_group_ids=["g3"],
+        by="fin",
+        actor="finance",
+        lock=True,
+        reach_group_ids=None,
+    )
+    assert not finance.ok and finance.refusal == "finance_can_only_narrow"
+    assert _final_set(repo, access_id) == (True, frozenset(), "fin")
+
+
 def test_revoke_is_sticky(repo):
     from src.repositories.wallet_access_pg import AccessRevokedError
 

@@ -290,6 +290,8 @@ async def execute(
     adapter, tool = found
     if not adapter.allows_upstream(tool.upstream_name):
         return _refused("access_tool_unknown")
+    if finance_test and tool.mutating:
+        return _refused("access_tool_not_testable")
     args = dict(arguments or {})
     embedded_id = args.pop("access_id", None)
     if access_id is None and isinstance(embedded_id, str) and embedded_id:

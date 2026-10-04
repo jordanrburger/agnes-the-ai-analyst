@@ -244,6 +244,29 @@ def test_outcomes_ok_error_timeout_cancelled_too_large(env, monkeypatch):
     assert all(r["state"] == "finished" and r["latency_ms"] is not None for r in rows)
 
 
+def test_finance_test_refuses_mutating_tool_itself(env):
+    from app.api.mcp_policy import CallerAuthority
+    from app.api.wallet_caller import WalletCaller
+
+    access = _access()
+    tester = WalletCaller(
+        user_id="fin",
+        agent_id=None,
+        funding_user_id="fin",
+        human=True,
+        session_id=None,
+        turn_id=None,
+        credential_kind="admin_test",
+        authority=CallerAuthority(user_id="fin", agent_id=None, restricted=False),
+    )
+    fake = HookedApify(token=TOKEN)
+    arguments = {"actor": "apify/web-scraper", "input": {}}
+    result = _execute("apify_call_actor", arguments, tester, fake, access_id=access["id"], finance_test=True)
+    assert not result.ok and result.error == "access_tool_not_testable"
+    assert fake.requests == []
+    assert _usage(env["engine"], access["id"]) == []
+
+
 def test_denied_call_recorded_with_code(env):
     access = _access()
     fake = FakeApify(token=TOKEN)

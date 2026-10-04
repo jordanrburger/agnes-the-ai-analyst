@@ -319,6 +319,27 @@ def test_balance_failure_is_unknown_not_zero(failure, repo, access_repo, world, 
     assert _notices(repo, "access.low_balance") == []
 
 
+def test_balance_parse_error_is_recorded_unknown(repo, access_repo, world, account, monkeypatch, caplog):
+    from src.wallet.access_adapters import adapter_for
+
+    def explode(self, body):
+        raise OverflowError("unparseable")
+
+    monkeypatch.setattr(type(adapter_for("apify")), "parse_balance", explode)
+    _, cred = _bought(repo, access_repo, account)
+    _age_balance(access_repo, cred["id"])
+    before = datetime.now(UTC)
+    with caplog.at_level("WARNING"):
+        report = _reconcile(inner=_inner(BalanceApify(token=TOKEN)))
+    current = access_repo.credential(cred["id"])
+    assert current["balance_status"] == "unknown"
+    assert current["balance_atomic"] == USD
+    assert current["balance_observed_at"] >= before
+    assert report.balances == 1 and report.errors == 0
+    assert "balance unparseable (OverflowError)" in caplog.text
+    assert access_repo.balance_poll_due(datetime.now(UTC) - timedelta(minutes=60)) == []
+
+
 def test_balance_poll_waits_for_interval(repo, access_repo, world, account):
     _, cred = _bought(repo, access_repo, account)
     fake = BalanceApify(token=TOKEN)
