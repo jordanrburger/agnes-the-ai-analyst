@@ -28,6 +28,21 @@ class Refusal(StrEnum):
     idempotency_conflict = "idempotency_conflict"
     discovery_unavailable = "discovery_unavailable"
     chain_unavailable = "chain_unavailable"
+    access_adapter_unknown = "access_adapter_unknown"
+    access_network_unavailable = "access_network_unavailable"
+    access_not_offered = "access_not_offered"
+    use_buy_access = "use_buy_access"
+    access_provisioning_failed = "access_provisioning_failed"
+    renewal_in_flight = "renewal_in_flight"
+    access_revoked = "access_revoked"
+    access_not_found = "access_not_found"
+    not_access_manager = "not_access_manager"
+    sharing_beyond_reach = "sharing_beyond_reach"
+    sharing_locked = "sharing_locked"
+    finance_can_only_narrow = "finance_can_only_narrow"
+    invalid_access_amount = "invalid_access_amount"
+    caller_unresolved = "caller_unresolved"
+    access_operation_lost = "access_operation_lost"
 
 
 class WalletRefused(Exception):
