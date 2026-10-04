@@ -2423,3 +2423,15 @@ def test_banner_link_preserves_filters(web_client, owner_headers, preview_on):
 def test_banner_link_maps_trashed_status_to_the_trash_view(web_client, owner_headers, preview_on):
     text = web_client.get("/artifacts?q=old&status=trashed", headers=owner_headers).text
     assert 'href="/artifacts-preview?q=old&amp;view=trash"' in text
+
+
+def test_banner_link_carries_label_topic_owner_and_watching(web_client, owner_headers, preview_on):
+    text = web_client.get(
+        "/artifacts?tag=to-read&keyword=pricing&owner=u-1&watching=1&live=1&status=draft",
+        headers=owner_headers,
+    ).text
+    assert (
+        'href="/artifacts-preview?status=draft&amp;view=watching&amp;label=to-read'
+        '&amp;topic=pricing&amp;owner=u-1"'
+    ) in text
+    assert "live=1" not in text.split('id="preview-banner"', 1)[1].split("</", 1)[0]

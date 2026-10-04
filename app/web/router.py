@@ -15609,6 +15609,9 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         carried = (
             {"q": q, "view": "trash"} if status == "trashed" else {"q": q, "status": status, "view": view}
         )
+        if watching and status != "trashed":
+            carried["view"] = "watching"
+        carried.update({"label": tag, "topic": keyword, "owner": owner})
         qs = urlencode({k: v for k, v in carried.items() if v})
         preview_url = f"/artifacts-preview?{qs}" if qs else preview_url
     return templates.TemplateResponse(
