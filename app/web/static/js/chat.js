@@ -12316,6 +12316,10 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
       // the text was not written for it, so nothing is sent — it stays in the
       // composer, unlocked, with what was attached, for the reader to decide.
       _releaseComposer(ta, null);
+      if (ta && !keepComposer && !ta.value) {
+        ta.value = text;
+        autosizeComposer();
+      }
       // Only what was TAKEN from the composer goes back: a resend's files and
       // chips came from its not-sent row, which still owns them.
       if (!keepComposer) ChatAttachments.restore(pendingAttachments);

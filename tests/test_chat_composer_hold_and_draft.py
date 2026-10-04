@@ -338,3 +338,11 @@ def test_enter_on_a_held_composer_does_not_send_twice():
 def test_a_held_composer_reads_as_busy():
     css = CHAT_CSS.read_text(encoding="utf-8")
     assert '.cloud-chat-input[aria-busy="true"]' in css
+
+
+def test_a_superseded_swap_gives_the_cleared_text_back_before_returning():
+    head = _submit_head()
+    bail = head.index("if (!ready || (holdComposer && submitChatId !== heldChatId)) {")
+    branch = head[bail : head.index("return;", bail)]
+    restore = branch.index("if (ta && !keepComposer && !ta.value) {")
+    assert branch.index("ta.value = text;", restore) - restore < 80
