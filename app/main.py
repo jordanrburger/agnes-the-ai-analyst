@@ -67,6 +67,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.legacy_cli import upgrade_required_response
 from app.middleware.request_id import RequestIdMiddleware
 
 
@@ -2751,6 +2752,14 @@ def create_app() -> FastAPI:
         if ctype.startswith("text/html") and "cache-control" not in response.headers:
             response.headers["Cache-Control"] = "no-store"
         return response
+
+    @app.middleware("http")
+    async def _refuse_cli_that_cannot_self_upgrade(request, call_next):
+        if request.url.path.startswith("/api/"):
+            refusal = upgrade_required_response(request)
+            if refusal is not None:
+                return refusal
+        return await call_next(request)
 
     # FastAPI debug toolbar — only when DEBUG=1 in env. Injects per-request
     # HTML overlay (headers, routes, timer, profiling, logs) on any HTML
