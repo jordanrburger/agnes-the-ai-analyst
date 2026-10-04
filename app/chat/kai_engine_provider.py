@@ -1357,7 +1357,7 @@ class KaiEngineHandle:
                     ", ".join(e.name for e in unreported),
                 )
                 remaining = sandbox_uploads.turn_upload_budget(text) - sum(e.size for e in ship)
-                plan = sandbox_uploads.text_sidecars(unreported, remaining)
+                plan = sandbox_uploads.text_sidecars(unreported, remaining, visible_names)
                 notes = []
                 if plan.sidecars:
                     parts.extend(sandbox_uploads.sidecar_part(s) for s in plan.sidecars)

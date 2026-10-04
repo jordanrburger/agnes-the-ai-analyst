@@ -517,3 +517,15 @@ def test_a_slow_extraction_is_shared_by_later_turns_not_restarted(uploads, monke
     monkeypatch.setattr(sandbox_uploads, "EXTRACTION_TIMEOUT_S", 5)
     assert sandbox_uploads._document_text(entry.path) == "finally"
     assert len(started) == 1
+
+
+def test_a_sidecar_never_replaces_a_visible_file_stored_elsewhere(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    plan = text_sidecars([entry], _room(100_000), frozenset({"cim.pdf", "cim.pdf.txt"}))
+
+    assert plan.failed == [entry] and plan.sidecars == []

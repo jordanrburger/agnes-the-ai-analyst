@@ -562,7 +562,9 @@ def _document_text(path: Path) -> str:
         return ""
 
 
-def text_sidecars(too_big: list[UploadEntry], budget_bytes: int) -> SidecarPlan:
+def text_sidecars(
+    too_big: list[UploadEntry], budget_bytes: int, taken_names: Collection[str] = frozenset()
+) -> SidecarPlan:
     sidecars: list[TextSidecar] = []
     deferred: list[UploadEntry] = []
     failed: list[UploadEntry] = []
@@ -572,6 +574,7 @@ def text_sidecars(too_big: list[UploadEntry], budget_bytes: int) -> SidecarPlan:
         if (
             not channel_has_room
             or not has_text_sidecar_extension(entry.name)
+            or sidecar_name(entry) in taken_names
             or (entry.path.parent / sidecar_name(entry)).exists()
         ):
             failed.append(entry)
