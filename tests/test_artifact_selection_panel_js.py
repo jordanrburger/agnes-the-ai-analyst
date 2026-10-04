@@ -102,7 +102,6 @@ panel.clear();
 const id = announce('after-gesture'); navigator.userActivation.isActive = false;
 r.afterGesture = !!panel.accept(Object.assign({ capture_id: id }, pickRaw({ text: 'slow chart' })));
 navigator.userActivation.isActive = true;
-/* No API at all: first staging allowed, replacement refused until cleared. */
 Object.defineProperty(globalThis, 'navigator', { value: undefined, configurable: true, writable: true });
 panel.clear();
 panel.setMode('text');
