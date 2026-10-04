@@ -553,13 +553,12 @@ let _currentTurnToolCards = [];
 // ends a run: a text token, an approval/question card, or the turn itself.
 let _currentToolGroup = null;
 let _looseToolCard = null;
-// tool_use_ids of in-flight preview tools. tool_result frames carry the call id
-// in `frame.tool` (NOT the tool name — see runner._emit_tool_result), so a
-// non-directive preview result (error / data_apps_disabled) is identified by
-// tracking the ids from the suppressed tool_call, not by matching a name.
-// call id -> bare tool name (tool_result frames carry no tool name)
+// tool_use_id -> bare tool name of in-flight preview tools (their tool_call
+// renders no card). A tool_result now names its tool, but a frame emitted
+// before that (replayed on reconnect, or read back from storage) carries the
+// call id in `frame.tool`, so a non-directive preview result (error /
+// data_apps_disabled) is still recognized through the id remembered here.
 const _previewToolCallIds = new Map();
-
 // Per-session monotonic frame sequence tracking (wave-2F task 2). The
 // server stamps every outbound WS frame with `seq` (monotonic int per
 // chat_id) + `id` (see app.chat.frame_seq.stamp_frame) — this map tracks
@@ -1354,6 +1353,8 @@ function setThreadTitle(title) {
  *  untrusted author text and this is the last place it passes through. */
 const SUBJECT_TITLE_MAX = 120;
 
+const ARTIFACT_BOUND_AGENT_LABEL = "About this artifact";
+
 /** The "Discussing: <title> (vN)" line above a conversation that is ABOUT
  *  something — today an `artifact-discuss` session opened from an artifact
  *  reader's "Discuss in Agnes". `subject` is the `{kind, title, version, url}`
@@ -1365,6 +1366,8 @@ const SUBJECT_TITLE_MAX = 120;
  *  The link takes only an http(s) URL, set via `href`. */
 function _syncSubjectLine(subject) {
   _syncArtifactDock(subject);
+  _syncAgentSelect();
+  _syncAgentIdentity();
   const line = $("chat-subject");
   const link = $("chat-subject-link");
   const version = $("chat-subject-version");
@@ -1386,7 +1389,7 @@ function _syncSubjectLine(subject) {
   const url = typeof subject.url === "string" && /^https?:\/\//.test(subject.url) ? subject.url : "";
   if (url) link.href = url;
   else link.removeAttribute("href");
-  version.textContent = Number.isInteger(subject.version) ? `(v${subject.version})` : "";
+  version.textContent = Number.isInteger(subject.version) ? `\u00b7 v${subject.version}` : "";
   line.hidden = false;
 }
 
@@ -4499,6 +4502,13 @@ function _syncAgentIdentity() {
   _renderAgentHero();
   const badge = $("chat-thread-agent");
   if (!badge) return;
+  if (_boundDiscussMeta()) {
+    badge.textContent = ARTIFACT_BOUND_AGENT_LABEL;
+    badge.title = "This conversation answers from the artifact's own instructions";
+    badge.hidden = false;
+    badge.classList.remove("is-plain", "is-gone");
+    return;
+  }
   const agent = _namedAgentForSession();
   const name = _agentLabel(agent);
 
@@ -4712,6 +4722,11 @@ function _syncAgentSelect() {
   const wrap = $("chat-agent-select");
   const label = $("chat-agent-select-label");
   if (!wrap || !label) return;
+  if (_boundDiscussMeta()) {
+    _closeAgentSelect();
+    wrap.hidden = true;
+    return;
+  }
   // ALWAYS rendered — this element is the page's identity as well as its
   // control, and the identity is true whether or not there is an alternative.
   // It used to hide itself below two agents, which was right while "who" and
@@ -4774,6 +4789,7 @@ function _selectedAgent() {
  *  agent the cache cannot resolve reads as "different", which fails towards
  *  honouring the explicit pick rather than silently sending elsewhere. */
 function _pendingPickChangesAgent() {
+  if (_boundDiscussMeta()) return false;
   if (!_pendingAgentPicked) return false;
   const bound = _agentById(_currentAgentId);
   return ((bound && bound.slug) || null) !== (_pendingAgentSlug || null);
@@ -6523,8 +6539,8 @@ function handleFrame(frame) {
       // Data-app preview/refresh/close/credentials tools drive the split
       // pane instead of the generic "running…" tool block — suppress the
       // usual start-render for them (see handlePreviewDirective below), and
-      // remember the call id so the result frame (which carries no tool name)
-      // can be recognized as a preview result.
+      // remember the call id so a result frame from before results named
+      // their tool can still be recognized as a preview result.
       if (_isPreviewTool(frame.tool)) {
         if (frame.tool_use_id) _previewToolCallIds.set(frame.tool_use_id, _bareToolName(frame.tool));
         clearThinkingPlaceholder();
@@ -6562,13 +6578,15 @@ function handleFrame(frame) {
         break;
       }
       // A preview tool whose result isn't a directive (a raised error, or the
-      // friendly `data_apps_disabled` payload) — matched by the tracked call id
-      // (tool_result's `frame.tool` is the id, not the name). Without this the
-      // pane spinner runs forever (its tool_call start was suppressed, so
+      // friendly `data_apps_disabled` payload) — matched by the tool name the
+      // result frame carries, or, for an older frame whose `tool` is the call
+      // id, by the id tracked from the suppressed tool_call. Without this the
+      // pane spinner runs forever (the tool_call start was suppressed, so
       // renderToolCallEnd has no card to finish).
-      if (frame.tool_use_id && _previewToolCallIds.has(frame.tool_use_id)) {
-        const erroredTool = _previewToolCallIds.get(frame.tool_use_id);
-        _previewToolCallIds.delete(frame.tool_use_id);
+      const trackedTool = frame.tool_use_id ? _previewToolCallIds.get(frame.tool_use_id) : undefined;
+      if (trackedTool !== undefined || _isPreviewTool(frame.tool)) {
+        if (frame.tool_use_id) _previewToolCallIds.delete(frame.tool_use_id);
+        const erroredTool = trackedTool !== undefined ? trackedTool : _bareToolName(frame.tool);
         // Route by WHICH tool errored, not merely whether a pane is open:
         // the credentials tool drives no pane, so its failure must render
         // inline — otherwise it would clobber a live preview the user is
@@ -9180,8 +9198,9 @@ function _toolCallId(frame) {
   // frame.id is NOT usable — the server's frame envelope overwrites it
   // with "chat_id:seq", which differs between the call and result frames,
   // so pairing on it left every tool block stuck on "running…" forever.
-  // Fall back to id (pre-envelope runners) then tool name.
-  return frame.tool_use_id || frame.id || frame.tool;
+  // Fall back to id (pre-envelope runners). Never `frame.tool`: that is the
+  // tool NAME, shared by every call to the same tool.
+  return frame.tool_use_id || frame.id;
 }
 
 // ---------- Tool labels -----------------------------------------------------
@@ -10255,10 +10274,9 @@ function renderToolCallEnd(frame) {
   // → JSON code block. Full payload is always reachable via the
   // "Show full result" toggle even if the preview is truncated.
   //
-  // `wrap.dataset.tool` (not `frame.tool`, which for a tool_result frame is
-  // often the CALL ID, not the name — see the tool_result case's own
-  // comment) is the reliable tool name: `_buildToolCard` stamped it at
-  // tool_call time. Facts-graph evidence (graph_claims only — search/
+  // `wrap.dataset.tool` is the tool name: `_buildToolCard` stamped it at
+  // tool_call time (a stored pre-#3040 result frame may carry the call id in
+  // `frame.tool`, so the card's stamp stays the source here). Facts-graph evidence (graph_claims only — search/
   // neighbors carry no document identifiers) is recorded here too, once per
   // result, for the end-of-turn scope-line footer (see
   // _recordFactClaimsEvidence / finalizeAssistantMessage).
@@ -12253,6 +12271,26 @@ function autosizeComposer() {
 if (typeof ResizeObserver === "function") {
   const _composerForm = $("chat-form");
   if (_composerForm) new ResizeObserver(_syncComposerHeightVar).observe(_composerForm);
+}
+
+const _THREAD_TOP_ROW_SELECTOR =
+  ".cloud-chat-main > .cloud-chat-subject, .cloud-chat-main > .cloud-chat-artifacts, .cloud-chat-main > .cloud-chat-artifact-questions";
+
+function _syncThreadTopHeightVar() {
+  const shell = document.querySelector(".cloud-chat-shell");
+  if (!shell) return;
+  let total = 0;
+  document.querySelectorAll(_THREAD_TOP_ROW_SELECTOR).forEach((row) => {
+    if (!row.hidden) total += Math.ceil(row.offsetHeight);
+  });
+  const next = `${total}px`;
+  if (shell.style.getPropertyValue("--chat-thread-top-h") === next) return;
+  shell.style.setProperty("--chat-thread-top-h", next);
+}
+
+if (typeof ResizeObserver === "function") {
+  const _threadTopObserver = new ResizeObserver(_syncThreadTopHeightVar);
+  document.querySelectorAll(_THREAD_TOP_ROW_SELECTOR).forEach((row) => _threadTopObserver.observe(row));
 }
 
 // #new-chat is the sidebar's +New chat button (topnav) OR the rail's

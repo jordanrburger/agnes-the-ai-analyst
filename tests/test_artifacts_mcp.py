@@ -1559,6 +1559,25 @@ def test_list_passes_sort_and_live_filter():
     assert params["sort"] == "opens" and params["has_live_data"] is True
 
 
+def test_list_passes_agent_filters():
+    _result, client = _call(
+        "artifact_list", agent="a1", made_by_agents=True, watching=True, responses={"get": {"data": []}}
+    )
+    params = client.get.call_args[1]["params"]
+    assert params["agent"] == "a1" and params["made_by_agents"] is True and params["watching"] is True
+
+
+def test_facets_forwards_filters_and_returns_body():
+    body = {"total": 0, "status": {"draft": 0, "final": 0, "trashed": 0}}
+    result, client = _call(
+        "artifact_facets", view="mine", q="x", keyword="security", agent="a1", responses={"get": body}
+    )
+    assert client.get.call_args[0][0].endswith("/api/artifacts/facets")
+    params = client.get.call_args[1]["params"]
+    assert params == {"view": "mine", "q": "x", "keyword": "security", "agent": "a1"}
+    assert result == body
+
+
 def test_audience_without_groups_or_clear_reads():
     result, client = _call(
         "admin_artifacts_audience", "sa1", responses={"get": {"service_account_id": "sa1", "group_ids": ["g1"]}}
