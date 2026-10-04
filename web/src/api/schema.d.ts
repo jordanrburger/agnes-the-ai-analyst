@@ -30123,6 +30123,27 @@ export interface components {
             /** Workspace Path */
             workspace_path: string;
         };
+        /** CheckFinding */
+        CheckFinding: {
+            /** Code */
+            code: string;
+            /** Count */
+            count?: number | null;
+            /** Line */
+            line?: number | null;
+            /** Max Words */
+            max_words?: number | null;
+            /** Message */
+            message: string;
+            /** Phrase */
+            phrase?: string | null;
+            /** Section */
+            section?: string | null;
+            /** Severity */
+            severity: string;
+            /** Words */
+            words?: number | null;
+        };
         /** CheckRequest */
         CheckRequest: {
             /**
@@ -30145,6 +30166,31 @@ export interface components {
              * @description The variant the author chose, when any.
              */
             variant?: string | null;
+        };
+        /** CheckResult */
+        CheckResult: {
+            /** Checker Version */
+            checker_version: number;
+            /** Checklist */
+            checklist: string;
+            /** Content System */
+            content_system: string;
+            /** Digest */
+            digest: string;
+            /** Draft Sha256 */
+            draft_sha256: string;
+            /** Findings */
+            findings: components["schemas"]["CheckFinding"][];
+            /** Note */
+            note: string;
+            /** Notice */
+            notice: string;
+            /** Source */
+            source: string;
+            /** Status */
+            status: string;
+            /** Truncated */
+            truncated: boolean;
         };
         /** ClaudeMdResponse */
         ClaudeMdResponse: {
@@ -30564,6 +30610,35 @@ export interface components {
              */
             publisher_kind: "user" | "organization";
         };
+        /** ContentSystemDetail */
+        ContentSystemDetail: {
+            /** Brief */
+            brief: string;
+            /** Digest */
+            digest: string;
+            /** Kind */
+            kind: string;
+            /** Notice */
+            notice: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Provenance */
+            provenance: string;
+            /** Publisher */
+            publisher: string;
+            /** Purpose */
+            purpose: string;
+            /** Ref */
+            ref: string;
+            /** Sections */
+            sections: components["schemas"]["ContentSystemSection"][];
+            /** Title */
+            title: string;
+            /** When To Use */
+            when_to_use?: string | null;
+        };
         /** ContentSystemEntry */
         ContentSystemEntry: {
             /**
@@ -30582,6 +30657,41 @@ export interface components {
             purpose: string;
             /** Ref */
             ref: string;
+            /** Title */
+            title: string;
+            /** When To Use */
+            when_to_use?: string | null;
+        };
+        /** ContentSystemList */
+        ContentSystemList: {
+            /** Content Systems */
+            content_systems: components["schemas"]["ContentSystemSummary"][];
+        };
+        /** ContentSystemSection */
+        ContentSystemSection: {
+            /** Id */
+            id: string;
+            /** Presence */
+            presence: string;
+            /** Title */
+            title: string;
+        };
+        /** ContentSystemSummary */
+        ContentSystemSummary: {
+            /** Digest */
+            digest: string;
+            /** Kind */
+            kind: string;
+            /** Provenance */
+            provenance: string;
+            /** Publisher */
+            publisher: string;
+            /** Purpose */
+            purpose: string;
+            /** Ref */
+            ref: string;
+            /** Sections */
+            sections: components["schemas"]["ContentSystemSection"][];
             /** Title */
             title: string;
             /** When To Use */
@@ -68562,9 +68672,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ContentSystemList"];
                 };
             };
             /** @description Not authenticated */
@@ -68613,9 +68721,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["CheckResult"];
                 };
             };
             /** @description Not authenticated */
@@ -68664,9 +68770,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ContentSystemDetail"];
                 };
             };
             /** @description Not authenticated */

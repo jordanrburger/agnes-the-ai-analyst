@@ -142,7 +142,8 @@ def test_an_unchanged_earlier_starter_is_upgraded_to_a_new_version(
     c.post("/api/admin/design-systems/import-examples", headers=admin)
     shipped = _shipped_now()
     monkeypatch.setattr(ds_api, "load_shipped_digests", lambda: shipped)
-    monkeypatch.setattr(ds_api, "load_example_design_systems", lambda: _changed_examples("tech-docs"))
+    changed = _changed_examples("tech-docs")
+    monkeypatch.setattr(ds_api, "load_example_design_systems", lambda: changed)
 
     body = c.post("/api/admin/design-systems/import-examples", headers=admin).json()
     assert body["upgraded"] == ["tech-docs"]
@@ -165,7 +166,8 @@ def test_a_starter_edited_since_it_shipped_is_a_conflict(state_backend, seeded_a
     assert pushed.status_code in (200, 201), pushed.text
     shipped = _shipped_now()
     monkeypatch.setattr(ds_api, "load_shipped_digests", lambda: shipped)
-    monkeypatch.setattr(ds_api, "load_example_design_systems", lambda: _changed_examples("tech-docs"))
+    changed = _changed_examples("tech-docs")
+    monkeypatch.setattr(ds_api, "load_example_design_systems", lambda: changed)
 
     body = c.post("/api/admin/design-systems/import-examples", headers=admin).json()
     assert body["conflicts"] == ["tech-docs"] and body["upgraded"] == []

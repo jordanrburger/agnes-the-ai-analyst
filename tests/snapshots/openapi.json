@@ -9572,6 +9572,95 @@
         "title": "ChatUploadResponse",
         "type": "object"
       },
+      "CheckFinding": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "max_words": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Words"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "phrase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phrase"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "words": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Words"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "message"
+        ],
+        "title": "CheckFinding",
+        "type": "object"
+      },
       "CheckRequest": {
         "properties": {
           "content_system": {
@@ -9614,6 +9703,72 @@
           "markdown"
         ],
         "title": "CheckRequest",
+        "type": "object"
+      },
+      "CheckResult": {
+        "properties": {
+          "checker_version": {
+            "title": "Checker Version",
+            "type": "integer"
+          },
+          "checklist": {
+            "title": "Checklist",
+            "type": "string"
+          },
+          "content_system": {
+            "title": "Content System",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "draft_sha256": {
+            "title": "Draft Sha256",
+            "type": "string"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/CheckFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "content_system",
+          "digest",
+          "checker_version",
+          "draft_sha256",
+          "source",
+          "note",
+          "status",
+          "findings",
+          "truncated",
+          "checklist",
+          "notice"
+        ],
+        "title": "CheckResult",
         "type": "object"
       },
       "ClaudeMdResponse": {
@@ -10576,6 +10731,84 @@
         "title": "ContentSystemCreateBody",
         "type": "object"
       },
+      "ContentSystemDetail": {
+        "properties": {
+          "brief": {
+            "title": "Brief",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          },
+          "publisher": {
+            "title": "Publisher",
+            "type": "string"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/ContentSystemSection"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "when_to_use": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "When To Use"
+          }
+        },
+        "required": [
+          "ref",
+          "kind",
+          "title",
+          "purpose",
+          "publisher",
+          "provenance",
+          "digest",
+          "sections",
+          "payload",
+          "brief",
+          "notice"
+        ],
+        "title": "ContentSystemDetail",
+        "type": "object"
+      },
       "ContentSystemEntry": {
         "properties": {
           "origin": {
@@ -10630,6 +10863,107 @@
           "origin"
         ],
         "title": "ContentSystemEntry",
+        "type": "object"
+      },
+      "ContentSystemList": {
+        "properties": {
+          "content_systems": {
+            "items": {
+              "$ref": "#/components/schemas/ContentSystemSummary"
+            },
+            "title": "Content Systems",
+            "type": "array"
+          }
+        },
+        "required": [
+          "content_systems"
+        ],
+        "title": "ContentSystemList",
+        "type": "object"
+      },
+      "ContentSystemSection": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "presence": {
+            "title": "Presence",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "presence"
+        ],
+        "title": "ContentSystemSection",
+        "type": "object"
+      },
+      "ContentSystemSummary": {
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          },
+          "publisher": {
+            "title": "Publisher",
+            "type": "string"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/ContentSystemSection"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "when_to_use": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "When To Use"
+          }
+        },
+        "required": [
+          "ref",
+          "kind",
+          "title",
+          "purpose",
+          "publisher",
+          "provenance",
+          "digest",
+          "sections"
+        ],
+        "title": "ContentSystemSummary",
         "type": "object"
       },
       "ContentSystemUpdateBody": {
@@ -79542,9 +79876,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Content Systems Api Content Systems Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ContentSystemList"
                 }
               }
             },
@@ -79610,9 +79942,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Check Draft Api Content Systems Check Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/CheckResult"
                 }
               }
             },
@@ -79687,9 +80017,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Content System Api Content Systems  Ref  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ContentSystemDetail"
                 }
               }
             },

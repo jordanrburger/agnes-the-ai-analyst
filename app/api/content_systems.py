@@ -33,6 +33,60 @@ router = APIRouter(
 )
 
 
+class ContentSystemSection(BaseModel):
+    id: str
+    title: str
+    presence: str
+
+
+class ContentSystemSummary(BaseModel):
+    ref: str
+    kind: str
+    title: str
+    purpose: str
+    when_to_use: str | None = None
+    publisher: str
+    provenance: str
+    digest: str
+    sections: list[ContentSystemSection]
+
+
+class ContentSystemList(BaseModel):
+    content_systems: list[ContentSystemSummary]
+
+
+class ContentSystemDetail(ContentSystemSummary):
+    payload: dict[str, Any]
+    brief: str
+    notice: str
+
+
+class CheckFinding(BaseModel):
+    code: str
+    severity: str
+    message: str
+    section: str | None = None
+    line: int | None = None
+    phrase: str | None = None
+    count: int | None = None
+    words: int | None = None
+    max_words: int | None = None
+
+
+class CheckResult(BaseModel):
+    content_system: str
+    digest: str
+    checker_version: int
+    draft_sha256: str
+    source: str
+    note: str
+    status: str
+    findings: list[CheckFinding]
+    truncated: bool
+    checklist: str
+    notice: str
+
+
 class CheckRequest(BaseModel):
     content_system: str = Field(description="'agnes/<slug>@<n>' or '<store item id>@<version>'.")
     markdown: str = Field(description="The Markdown source of the draft.")
@@ -61,7 +115,7 @@ def _checklist(items: list[str]) -> str:
     return fence_untrusted("\n".join(f"- [ ] {item}" for item in items))
 
 
-@router.get("")
+@router.get("", response_model=ContentSystemList)
 def list_content_systems(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -72,7 +126,7 @@ def list_content_systems(
     return {"content_systems": resolve.list_available(_viewer(user), limit=limit, offset=offset)}
 
 
-@router.post("/check")
+@router.post("/check", response_model=CheckResult)
 def check_draft(body: CheckRequest, user: Any = Depends(get_current_user)) -> dict:
     """Lint a Markdown draft against a content system's structure.
 
@@ -100,7 +154,7 @@ def check_draft(body: CheckRequest, user: Any = Depends(get_current_user)) -> di
     return result
 
 
-@router.get("/{ref:path}")
+@router.get("/{ref:path}", response_model=ContentSystemDetail)
 def get_content_system(ref: str, raw: bool = False, user: Any = Depends(get_current_user)) -> dict:
     """One content system: its metadata, its payload, and its brief as the
     writing agent reads it (fenced as untrusted unless ``raw=true``)."""
