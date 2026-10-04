@@ -248,6 +248,55 @@ class TestMemorySignalsSmoke:
         assert c.get("/api/memory/signals", headers=h).status_code == 403
 
 
+class TestArtifactsStoreProbeSmoke:
+    COVERED_ROUTES = {"POST /api/admin/artifacts/store-probe"}
+
+    def test_probe_answers_a_status_and_never_a_500(self, seeded_app_both):
+        c = seeded_app_both["client"]
+        r = c.post("/api/admin/artifacts/store-probe", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        assert r.json()["write_checked"] is True
+        assert c.post("/api/admin/artifacts/store-probe", headers=_analyst_headers(seeded_app_both)).status_code == 403
+
+
+class TestArtifactsStoreCredentialsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/admin/artifacts/store-credentials",
+        "PUT /api/admin/artifacts/store-credentials",
+        "DELETE /api/admin/artifacts/store-credentials",
+    }
+    _PATH = "/api/admin/artifacts/store-credentials"
+
+    def test_round_trip_never_echoes_a_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            r = c.get(self._PATH, headers=h)
+            assert r.status_code == 200, r.text
+            assert r.json()["access_key_set"] is False and r.json()["secret_key_set"] is False
+            r = c.put(self._PATH, json={"access_key": "smoke-ak", "secret_key": "smoke-sk"}, headers=h)
+            assert r.status_code == 200, r.text
+            assert r.json()["source"] == "vault"
+            assert "smoke-ak" not in r.text and "smoke-sk" not in r.text
+            r = c.get(self._PATH, headers=h)
+            assert r.json() == {"access_key_set": True, "secret_key_set": True, "source": "vault"}
+            assert c.delete(self._PATH, headers=h).status_code == 204
+            assert c.get(self._PATH, headers=h).json()["access_key_set"] is False
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+    def test_requires_admin(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get(self._PATH, headers=h).status_code == 403
+        assert c.put(self._PATH, json={"access_key": "a", "secret_key": "b"}, headers=h).status_code == 403
+        assert c.delete(self._PATH, headers=h).status_code == 403
+
+
 class TestJiraSecretsSmoke:
     """The Jira connector's vault-backed secrets. Status + shape on both
     backends: ``system_secrets`` is a frozen pre-A3 pair."""
@@ -3550,6 +3599,7 @@ class TestWalletFinance:
         "GET /api/v1/wallet/overview",
         "GET /api/v1/wallet/finance/purchases",
         "GET /api/v1/wallet/merchants",
+        "GET /api/v1/wallet/notices",
         "PATCH /api/v1/wallet/merchants/{merchant_id}",
         "POST /api/v1/wallet/freeze",
         "POST /api/v1/wallet/unfreeze",
@@ -3563,6 +3613,7 @@ class TestWalletFinance:
             c.get("/api/v1/wallet/finance/purchases", headers=h),
             c.get("/api/v1/wallet/merchants", headers=h),
             c.patch("/api/v1/wallet/merchants/missing", headers=h, json={"status": "observed"}),
+            c.get("/api/v1/wallet/notices", headers=h),
             c.post("/api/v1/wallet/freeze", headers=h),
             c.post("/api/v1/wallet/unfreeze", headers=h),
             c.post("/api/v1/wallet/resume-scan", headers=h),
@@ -3572,7 +3623,8 @@ class TestWalletFinance:
                 assert r.status_code == 501
                 assert r.json()["error"] == "requires_postgres_backend"
             return
-        overview, purchases, merchants, patched, freeze, unfreeze, resume = responses
+        overview, purchases, merchants, patched, notices, freeze, unfreeze, resume = responses
+        assert notices.status_code == 200 and notices.json() == {"notices": []}
         assert overview.status_code == 404
         assert purchases.status_code == 200 and purchases.json() == []
         assert merchants.status_code == 200 and merchants.json() == []
@@ -4658,6 +4710,7 @@ KNOWN_UNTESTED = {
     "GET /api/chat/sessions/{chat_id}/files/download",
     "GET /api/chat/sessions/{chat_id}/files/preview",
     "GET /api/chat/sessions/{chat_id}/files/raw",
+    "GET /api/chat/sessions/{chat_id}/files/thumb",
     "POST /api/chat/sessions/{chat_id}/files/save-artefact",
     # Chat deck preview (2026-09-25 design) — the same owner-scoped read over
     # the caller's own session dir, one call further: `.../files/deck` renders

@@ -22,7 +22,7 @@ def codex_env(tmp_path, monkeypatch):
     launcher.write_text("#!/bin/sh\nexit 0\n")
     launcher.chmod(0o755)
     monkeypatch.setattr("cli.commands.global_scope._agnes_binary", lambda: str(launcher))
-    clone = tmp_path / "clone"
+    clone = tmp_path / "clone" / "marketplace"
     (clone / ".claude-plugin").mkdir(parents=True)
     (clone / ".claude-plugin" / "marketplace.json").write_text(
         json.dumps(
@@ -35,7 +35,7 @@ def codex_env(tmp_path, monkeypatch):
             }
         )
     )
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", clone)
+    monkeypatch.setattr("cli.profile.agnes_home", lambda: clone.parent)
     monkeypatch.setattr(
         "cli.commands.refresh_marketplace._read_marketplace_plugin_versions",
         lambda: {"agnes-analyst": "1.0.0", "extra": "2.0.0"},

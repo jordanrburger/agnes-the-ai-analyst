@@ -3073,14 +3073,16 @@ Amounts are decimal USD strings (at most 6 decimals). Writes need a human
 credential (an interactive session or your own full-surface PAT); an agent or
 stack-surface credential gets 403. Creating a mandate is off (404) while the
 `wallet` switch is off; listing and revoking keep working. Never MCP-exposed.
-Answers `501 requires_postgres_backend` on DuckDB.
+`PUT /allowances/{user_id}` takes a user id or an email (`404 user_not_found` when
+neither matches); `GET /allowances` returns each allowance with the person's
+`email` and `name`. Answers `501 requires_postgres_backend` on DuckDB.
 
 - /api/v1/wallet/allowances
 - /api/v1/wallet/allowances/{user_id}
 - /api/v1/wallet/mandates
 - /api/v1/wallet/mandates/{mandate_id}
 
-### `/api/v1/wallet/overview`, `/finance/purchases`, `/merchants`, `/freeze` - Agent Wallet finance
+### `/api/v1/wallet/overview`, `/finance/purchases`, `/merchants`, `/notices`, `/freeze` - Agent Wallet finance
 
 Finance (an admin or an Agent Wallet grant holder) watches and controls the
 wallet; every route needs the grant and none is gated by the `wallet` switch.
@@ -3093,11 +3095,17 @@ RPC URL answers for a different chain than the wallet's network; `outstanding_us
 reserved plus signed, the settled figures count a purchase in the UTC day or
 month it was reserved in. `GET /finance/purchases` lists Wallet Purchases
 newest first across every user (`user_id`, `agent_id`, `merchant_id`,
-`mandate_id`, `state`, `since`, `limit` 1..1000 default 100); `format=csv`
+`mandate_id`, `state`, `since`, `until` (exclusive), `limit` 1..1000 default
+100), each row carrying the `network` of the wallet that paid it; `format=csv`
 returns `text/csv` with `reserved_at, funding user, agent, session, turn,
 merchant, url, purpose, amount_usd, state, tx_hash, response_status`, cells
 that start with `=`, `+`, `-` or `@` prefixed with `'`. `GET /merchants` lists
-Merchants. `PATCH /merchants/{merchant_id}` takes `{status:
+Merchants, each with `spent_today_usd` and `spent_month_usd` (settled, same UTC
+windows as the overview) and `outstanding_usd` (reserved plus signed). `GET
+/notices` (`limit` 1..500 default 50, optional `kind`, optional exclusive keyset cursor `before` plus `before_id`: the `created_at` and `id` of the last notice of the previous page) returns `{notices: [{id,
+kind, title, message, created_at, delivered_at}]}`, every notice delivered or
+not, newest first; it is the lasting record of the alerts, since in-app delivery
+reaches only people online at the time and email needs a mail server. `PATCH /merchants/{merchant_id}` takes `{status:
 observed|blocked|promoted, reason?, daily_usd?, monthly_usd?}` (`reason`
 required to block, both amounts to promote), and `POST /freeze` and
 `POST /unfreeze` switch the wallet between `active` and `frozen` (`409` when it
@@ -3115,6 +3123,7 @@ Answers `501 requires_postgres_backend` on DuckDB.
 - /api/v1/wallet/finance/purchases
 - /api/v1/wallet/merchants
 - /api/v1/wallet/merchants/{merchant_id}
+- /api/v1/wallet/notices
 - /api/v1/wallet/freeze
 - /api/v1/wallet/unfreeze
 - /api/v1/wallet/resume-scan
@@ -3137,7 +3146,9 @@ wallet buy`, `agnes wallet status`) may call exactly `POST /purchases`,
 Spending Mandate the agent's current owner gave it, with no session, and a PAT
 of a system-owned agent gets `403 wallet_system_agent`. Any other credential (a
 person's own PAT, a browser session, an MCP connector token with no chat
-session) gets `403 wallet_requires_agent`. On MCP the three wallet agent
+session) gets `403 wallet_requires_agent`, whose `detail.message` tells a
+person to use an agent token (created in the agent's Spending section on
+`/agents`) or to ask the agent in chat. On MCP the three wallet agent
 routes are `wallet_paid_fetch`, `wallet_status` and `wallet_discover`, listed
 only while the `wallet` switch is on; `wallet_paid_fetch` mints the
 idempotency key when the caller sends none and returns it, decodes a UTF-8
@@ -3966,9 +3977,11 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/admin/artifacts/code-review/test — `POST {model}` (admin; empty = the model in the AI settings) → `{ok, provider, model, latency_ms, reason, detail}`: one tiny structured-output call through the exact client path the security check uses (30 s budget). `reason` is `not_configured` / `setup_failed` / `model_not_found` / `auth` / `quota` / `rate_limited` / `timeout` / `unsupported` / `bad_answer` / `error`, `detail` a plain-language sentence. Always `200`. Audited as `artifact.code_review.model_probe`. The same probe guards `POST /api/admin/server-config`: a changed, non-empty `artifacts.code_review.model` that fails it is refused with `422` and nothing is written (empty and unchanged values are not probed).
 - /api/admin/artifacts/{artifact_id}/transfer-ownership
 - /api/admin/artifacts/usage-telemetry/headers — the collector's auth headers for workspace usage telemetry, a write-only vault secret (`artifacts/usage_telemetry_headers`, `k1=v1,k2=v2` like `OTEL_EXPORTER_OTLP_HEADERS`). `GET` → `{has_value}` (presence only), `PUT {value}` → `204` (`400` empty, `422` a key or value that is not a safe HTTP header, `409 vault_key_not_configured`), `DELETE` → `204`. The value is never returned or audited. CLI `agnes admin artifacts telemetry-headers set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
+- /api/admin/artifacts/store-credentials — the artifact object store's S3 access key and secret key, a write-only vault secret (rows `artifacts/object_store_access_key` and `artifacts/object_store_secret_key`). `GET` → `{access_key_set, secret_key_set, source}` where `source` is the credential source the store uses now: `vault` (both rows set), `legacy_env` (the legacy `access_key_env`/`secret_key_env` indirection), `default_chain` (no key pair) or `invalid` (only one vault row set, or the vault is unreadable; the store refuses to start a client). `PUT {access_key, secret_key}` → `200` with the same status (`400` either value empty, `409 vault_key_not_configured`), `DELETE` → `204`. The vault pair wins over the environment, and the next store call uses it with no restart. Values are never returned or audited. CLI `agnes admin artifacts store-credentials set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
 - /api/admin/observability/otlp-headers — the OTLP trace collector's auth headers, a write-only vault secret (`otlp/headers`, `k1=v1,k2=v2`). The collector itself is `observability.otlp.endpoint` in `/admin/server-config`. `GET` → `{has_value}` (presence only), `PUT {value}` → `204` (`400` empty, `422` no `key=value` pair, or a key or value that is not a safe HTTP header, `409 vault_key_not_configured`), `DELETE` → `204`. Read per export batch, so a change needs no restart. The value is never returned or audited. CLI `agnes admin telemetry otlp-headers set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
 - /api/admin/observability/otlp-test — `POST`: sends one synthetic span (`agnes.otlp.connection_test`, attribute `agnes.test=true`) to `observability.otlp.endpoint` + `/v1/traces` with the `otlp/headers` vault row, once, through the same egress guard as the exporter, and answers `200 {ok, status_code, error, duration_ms, endpoint_host}` whether or not the collector took it. `error` is a status code, an egress-guard reason or an exception class, never a message that could quote a header. Nothing is sent when no collector is configured in the instance or the headers row is unreadable. `20/hour` per client address (`429`). Audited without the headers. CLI `agnes admin telemetry otlp-test` (exit 1 when not `ok`); no MCP tool.
 - /api/admin/observability/otlp-status — `GET` → `{source, endpoint_host, endpoint_refused, endpoint_pinned, headers_set, headers_valid, content_export}`: `source` is `instance` while `observability.otlp.endpoint` names a collector export may send to, else `null`; its host only, whether the endpoint is set but refused or unreadable, whether the deployment pins it with `AGNES_CONFIG_ENDPOINT_LOCKS` (which admits a private network address), whether the headers row exists and parses, and the effective `observability.content_export` policy (`mode`, `requested_mode`, `placement`, `approved_by`, `approved_at`, `basis_recorded`, `workloads`, `warnings` — the basis text itself is never returned). Read-only: the policy changes only in `instance.yaml`. CLI `agnes admin telemetry otlp-status`; no MCP tool.
+- /api/admin/artifacts/store-probe — `POST` (no body): tests the artifact object store now, write access included — lists the bucket, then puts one small object under `_probe/`, reads it back and deletes it — and answers `ArtifactStoreStatus` `{ok, backend, endpoint, bucket, credential_source, error, error_class, latency_ms, checked_at, write_checked}` (`200` whatever the store said; `error` is one of `auth`, `not_found`, `timeout`, `unreachable`, `misconfigured`, `unknown`, never the provider's text). A read-only key passes the cached health check (which never writes) and fails here with `auth`. CLI `agnes admin artifacts store-probe` (exit `1` when the store fails); no MCP tool.
 - /api/admin/artifacts/usage-telemetry/test — `POST` (no body): sends one synthetic OTLP record (`event.name=agnes.artifacts.usage_telemetry.test`) to `artifacts.usage_telemetry.endpoint` through the webhook SSRF guard and answers `{status_code, ok, error, duration_ms}` (`200` whatever the collector said). Works while `enabled` is still off. A passing test clears the recorded error and resumes paused delivery. 20 per admin per hour (`429`). CLI `agnes admin artifacts telemetry-test`.
 - /api/admin/artifacts/usage-telemetry/status — `GET` → `{enabled, endpoint_host, headers_set, backlog, oldest_pending_at, last_success_at, last_error, paused}` (the endpoint's host only, never the full URL). CLI `agnes admin artifacts telemetry-status`.
 - /api/admin/artifacts/{artifact_id}/code-review — `POST {decision: approve|revoke, reason (1-1000 chars), version?}` (admin): "approve anyway" releases one version's viewer data despite its check (the only release when no model is configured or `artifacts.code_review.enabled` is off); `revoke` holds it again (`needs_admin`). Bound to the version's content; the reason is stored on the version, the audit row `artifact.code_review.override` carries its length only. Does not override the approved-author rule. CLI `agnes admin artifacts code-review --approve|--revoke --reason`, MCP `admin_artifacts_code_review`.
@@ -4040,14 +4053,17 @@ translation every surface (REST, reader host, CLI, MCP) shares:
 `build_failed` 422, `base_not_head` 409 (`POST …/versions` with
 `require_head: true` and a `base_version` that is no longer the latest;
 the body's `head_version` names the current head), `storage_failed` 503,
+`storage_unavailable` 503 (the object store cannot be reached or read right
+now; nothing changed),
 `queries_unavailable` 503 (a
 version published without `queries` inherits its base version's bundle,
 and that bundle could not be read from the object store — retry, or send
 one), `insufficient_level` 403, `mention_not_allowed` 422. An
 unconfigured object store on an otherwise-Postgres instance answers a clean
-`503 storage_unavailable` rather than crashing — the startup guard already
-refuses `artifacts.enabled: true` without a bucket, so this only fires
-in a test harness that skips startup validation.
+`503 storage_unavailable` rather than crashing. The startup guard refuses
+`artifacts.enabled: true` with an unusable store configuration, but it
+validates a local store root without creating it, so a root the process
+cannot create reaches this 503 at request time.
 
 **Live data on the reader host** (wave 2, spec §2.3). An artifact whose
 `data_mode` is `shared` or `viewer` serves five extra routes on the reader
@@ -4539,6 +4555,11 @@ field ever being non-empty.
 - /api/chat/sessions/{chat_id}/files/preview
 - /api/chat/sessions/{chat_id}/files/publish
 - /api/chat/sessions/{chat_id}/files/raw
+- /api/chat/sessions/{chat_id}/files/thumb — `GET`. A downscaled WebP still
+  (at most 480 px a side) of one PNG/JPEG/WebP/GIF session file, for the chat
+  image gallery. `415` for another extension or an animated source (`detail`
+  `animated`), `413` over the byte or pixel ceiling, `422` when the image
+  cannot be decoded, `503` when the thumbnail queue is full.
 - /api/chat/sessions/{chat_id}/files/save-artefact
 - /api/chat/sessions/{chat_id}/messages — `GET`. Passing `limit` or
   `cursor` opts into the paged envelope `{messages, next_cursor}`, whose

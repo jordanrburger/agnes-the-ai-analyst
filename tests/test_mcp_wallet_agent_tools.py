@@ -241,3 +241,10 @@ def test_mcp_paid_fetch_surfaces_a_replay_refusal_and_the_quote_key(monkeypatch)
         **kwargs,
     )
     assert quote["idempotency_key"] == "k-m"
+
+
+def test_agent_wallet_tools_carry_human_titles():
+    tools = _tool_map()
+    assert tools["wallet_discover"].annotations.title == "Search Paid Services (x402 Catalog)"
+    assert tools["wallet_paid_fetch"].annotations.title == "Buy With Company Wallet"
+    assert tools["wallet_status"].annotations.title == "Check My Spending Budget"

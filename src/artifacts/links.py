@@ -89,7 +89,7 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1) -> str:
         number,
         title=artifact.get("title") or "",
         meta=meta,
-        body=(text_of_html(html_text)[:MAX_BODY_CHARS] + " " + decision_text).strip(),
+        body=(decision_text + " " + text_of_html(html_text)[:MAX_BODY_CHARS]).strip(),
     )
     targets = [t for t in referenced_artifact_ids(repo, *authored) if t != artifact_id]
     repo.replace_reference_links(artifact_id, number, targets)

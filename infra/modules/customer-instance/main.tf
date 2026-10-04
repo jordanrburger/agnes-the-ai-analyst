@@ -431,12 +431,12 @@ resource "google_service_account" "vm" {
 # not exist).
 
 resource "random_id" "artifacts_bucket" {
-  count       = var.artifacts_enabled ? 1 : 0
+  count       = var.artifacts_enabled || var.artifacts_keep_bucket ? 1 : 0
   byte_length = 4
 }
 
 resource "google_storage_bucket" "artifacts" {
-  count                       = var.artifacts_enabled ? 1 : 0
+  count                       = var.artifacts_enabled || var.artifacts_keep_bucket ? 1 : 0
   name                        = "agnes-${var.customer_name}-artifacts-${random_id.artifacts_bucket[0].hex}"
   project                     = var.gcp_project_id
   location                    = var.region
@@ -448,11 +448,11 @@ resource "google_storage_bucket" "artifacts" {
     ignore_changes = [name]
 
     precondition {
-      condition     = length(local.artifacts_hosts_in_use) > 0
+      condition     = !var.artifacts_enabled || length(local.artifacts_hosts_in_use) > 0
       error_message = "artifacts_enabled = true needs a reader host on at least one VM — set artifacts_host (prod) or an instance's own artifacts_host; the reader host has no same-origin fallback."
     }
     precondition {
-      condition     = length(distinct(local.artifacts_hosts_in_use)) == length(local.artifacts_hosts_in_use)
+      condition     = !var.artifacts_enabled || length(distinct(local.artifacts_hosts_in_use)) == length(local.artifacts_hosts_in_use)
       error_message = "two VMs resolve to the same artifacts_host — each instance needs its own reader hostname (DNS can point a name at only one of them)."
     }
     precondition {
@@ -494,13 +494,13 @@ resource "google_storage_bucket" "artifacts" {
 # (vm_artifacts_bucket) is what actually limits what the key can reach;
 # the key itself carries no permissions of its own.
 resource "google_storage_hmac_key" "artifacts" {
-  count                 = var.artifacts_enabled ? 1 : 0
+  count                 = local.artifacts_hmac ? 1 : 0
   project               = var.gcp_project_id
   service_account_email = google_service_account.vm.email
 }
 
 resource "google_secret_manager_secret" "artifacts_access_key" {
-  count     = var.artifacts_enabled ? 1 : 0
+  count     = local.artifacts_hmac ? 1 : 0
   secret_id = "agnes-${var.customer_name}-artifacts-access-key"
   project   = var.gcp_project_id
   replication {
@@ -509,13 +509,13 @@ resource "google_secret_manager_secret" "artifacts_access_key" {
 }
 
 resource "google_secret_manager_secret_version" "artifacts_access_key" {
-  count       = var.artifacts_enabled ? 1 : 0
+  count       = local.artifacts_hmac ? 1 : 0
   secret      = google_secret_manager_secret.artifacts_access_key[0].id
   secret_data = google_storage_hmac_key.artifacts[0].access_id
 }
 
 resource "google_secret_manager_secret" "artifacts_secret_key" {
-  count     = var.artifacts_enabled ? 1 : 0
+  count     = local.artifacts_hmac ? 1 : 0
   secret_id = "agnes-${var.customer_name}-artifacts-secret-key"
   project   = var.gcp_project_id
   replication {
@@ -524,7 +524,7 @@ resource "google_secret_manager_secret" "artifacts_secret_key" {
 }
 
 resource "google_secret_manager_secret_version" "artifacts_secret_key" {
-  count       = var.artifacts_enabled ? 1 : 0
+  count       = local.artifacts_hmac ? 1 : 0
   secret      = google_secret_manager_secret.artifacts_secret_key[0].id
   secret_data = google_storage_hmac_key.artifacts[0].secret
 }
@@ -581,7 +581,8 @@ resource "google_secret_manager_secret_iam_member" "vm_runtime" {
 # into the caller-supplied map, so the generic IAM grant below and the
 # generic startup-script env-injection loop pick them up unmodified.
 locals {
-  artifacts_secret_env = var.artifacts_enabled ? {
+  artifacts_hmac = var.artifacts_enabled && var.artifacts_store_backend == "s3"
+  artifacts_secret_env = local.artifacts_hmac ? {
     (google_secret_manager_secret.artifacts_access_key[0].secret_id) = "AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY"
     (google_secret_manager_secret.artifacts_secret_key[0].secret_id) = "AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY"
   } : {}
@@ -864,6 +865,11 @@ resource "google_compute_address" "ip" {
   })
 }
 
+resource "terraform_data" "artifacts_store_backend" {
+  for_each         = { for inst in local.all_instances : inst.name => inst }
+  triggers_replace = local.artifacts_host_by_vm[each.key] != "" ? var.artifacts_store_backend : ""
+}
+
 resource "google_compute_instance" "vm" {
   for_each = { for inst in local.all_instances : inst.name => inst }
 
@@ -991,8 +997,9 @@ resource "google_compute_instance" "vm" {
     data_apps_runtime_image  = var.data_apps_runtime_image
     # Artifacts: "" host renders no .env lines (feature off on this VM).
     artifacts_host                = local.artifacts_host_by_vm[each.value.name]
-    artifacts_bucket              = try(google_storage_bucket.artifacts[0].name, "")
+    artifacts_bucket              = var.artifacts_enabled ? try(google_storage_bucket.artifacts[0].name, "") : ""
     artifacts_prefix              = "agnes/artifacts/${each.value.name}"
+    artifacts_store_backend       = var.artifacts_store_backend
     enable_watchdog               = var.enable_watchdog
     cloud_logging_logs_active     = local.cloud_logging_logs_active
     alert_webhook_url             = var.alert_webhook_url
@@ -1063,7 +1070,8 @@ resource "google_compute_instance" "vm" {
   # To propagate module changes, use:
   #   terraform apply -replace='module.agnes.google_compute_instance.vm["agnes-prod"]'
   lifecycle {
-    ignore_changes = [metadata_startup_script]
+    ignore_changes       = [metadata_startup_script]
+    replace_triggered_by = [terraform_data.artifacts_store_backend[each.key]]
 
     # Enabling the dispatcher without its module-wide config would boot a VM
     # whose startup script fails loudly halfway (missing secret name renders
@@ -1194,6 +1202,9 @@ resource "google_compute_instance" "vm" {
     google_secret_manager_secret_iam_member.vm_datadog,
     google_secret_manager_secret_version.jwt,
     google_secret_manager_secret_version.session,
+    google_secret_manager_secret_version.artifacts_access_key,
+    google_secret_manager_secret_version.artifacts_secret_key,
+    google_storage_bucket_iam_member.vm_artifacts_bucket,
   ]
 }
 

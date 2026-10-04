@@ -223,6 +223,12 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   the answers that name their files. Every file of the conversation, named or
   not, is in the **Files** panel, opened with the **Files** button at the top
   of the conversation, where you can **Preview** a file too.
+- **As pictures:** when {{ brand }} saves PNG, JPEG, WebP or GIF images,
+  they appear as a gallery of thumbnails above the file chips of that answer
+  (twelve at first, then **+N more**). Click a thumbnail to open the full
+  image. A thumbnail that fails to load says so and can be retried by clicking
+  it; an animated GIF shows **Animated** and opens in the preview instead.
+  The thumbnails are reduced copies; **Download** gives you the original.
 - **As slides:** a PowerPoint deck opens by itself in a pane next to the
   conversation, showing the slides. Click a slide to enlarge it, use the
   arrow keys to page, and **Present** for full screen; Esc steps back. If

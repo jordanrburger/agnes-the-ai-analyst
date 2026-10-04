@@ -499,6 +499,7 @@ CATALOG: dict[str, AuditEvent] = {
         "wallet.purchases.read", "read", "The Wallet Purchases list or CSV export was read."
     ),
     "wallet.merchant.read": AuditEvent("wallet.merchant.read", "read", "The Agent Wallet Merchants were listed."),
+    "wallet.notices.read": AuditEvent("wallet.notices.read", "read", "The Agent Wallet notices were listed."),
     "wallet.merchant.update": AuditEvent(
         "wallet.merchant.update", "mutation", "A Merchant was blocked, promoted or reset."
     ),
@@ -2264,6 +2265,26 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.usage_telemetry.headers.read",
         "read",
         "The workspace usage-telemetry OTLP auth headers' presence was read (never a value).",
+    ),
+    "artifact.store_credentials.set": AuditEvent(
+        "artifact.store_credentials.set",
+        "mutation",
+        "The artifact object store's access key and secret key were set/rotated in the vault.",
+    ),
+    "artifact.store_credentials.clear": AuditEvent(
+        "artifact.store_credentials.clear",
+        "mutation",
+        "The artifact object store's access key and secret key were cleared from the vault.",
+    ),
+    "artifact.store_credentials.read": AuditEvent(
+        "artifact.store_credentials.read",
+        "read",
+        "The artifact object store's credential presence and source were read (never a value).",
+    ),
+    "artifact.store.probe": AuditEvent(
+        "artifact.store.probe",
+        "mutation",
+        "An admin tested the artifact object store, writing, reading back and deleting one probe object.",
     ),
     "artifact.usage_telemetry.test": AuditEvent(
         "artifact.usage_telemetry.test",

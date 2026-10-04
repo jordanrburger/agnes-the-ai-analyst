@@ -1899,6 +1899,12 @@ def test_sticky_bar_repeats_the_title_and_header_actions(web_client, owner_heade
     assert "data-pd-restore" not in bar  # only on a trashed artifact
 
 
+def test_sticky_bar_sits_above_the_header_so_it_pins_as_soon_as_the_title_leaves(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Pinned early")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert text.index('id="pd-stickybar"') < text.index('class="detail-hero')
+
+
 def test_for_readers_says_whether_the_author_built_the_slides(web_client, owner_headers, fake_service):
     doc = _make_pub(fake_service, "Plain doc")
     text = web_client.get(f"/artifacts/{doc['id']}", headers=owner_headers).text

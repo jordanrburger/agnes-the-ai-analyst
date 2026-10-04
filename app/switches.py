@@ -517,9 +517,10 @@ SWITCHES: tuple[Switch, ...] = (
         editable=False,
         lock_reason=(
             "Artifacts need a dedicated reader host (`artifacts.host`, a DNS name "
-            "under the instance's wildcard) and an object-store bucket "
-            "(`artifacts.object_store.bucket`); flipping the flag without them fails "
-            "startup. Configure both in instance.yaml and restart."
+            "under the instance's wildcard) and an object store: an S3-compatible or GCS "
+            "bucket (`artifacts.object_store.bucket`) or a local directory "
+            "(`artifacts.object_store.backend: local`); flipping the flag without them "
+            "fails startup. Configure both in instance.yaml and restart."
         ),
         description=(
             "Artifacts: self-contained HTML/Markdown documents published at a stable "
@@ -942,8 +943,9 @@ SWITCHES: tuple[Switch, ...] = (
             "Agent Wallet: agents pay x402 services from the instance's operating wallet "
             "within a Spending Mandate a user gives them. Gates only NEW spending "
             "authority (creating mandates and purchases): reconciliation, finance views, "
-            "freezes and key provisioning keep working when it is off. Postgres-only "
-            "(A3 ratchet). Experimental - off by default."
+            "freezes and key provisioning keep working when it is off, and the Wallet page "
+            "stays visible to grant holders once a wallet has ever been provisioned. "
+            "Postgres-only (A3 ratchet). Experimental - off by default."
         ),
     ),
     Switch(

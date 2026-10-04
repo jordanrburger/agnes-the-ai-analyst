@@ -26,7 +26,7 @@
 .pd-context__mark { flex: none; width: 10px; height: 10px; box-sizing: border-box; border: 1.5px solid var(--ds-text-primary); border-radius: 50%; }
 .pd-context__mark--square { border-radius: 3px; }
 .pd-context__mark--diamond { border-radius: 1px; transform: rotate(45deg) scale(0.85); }
-.pd-context__mark--draft { opacity: 0.45; }
+.pd-context__mark--draft { border-style: dashed; border-color: var(--ds-text-secondary); background: transparent; }
 .pd-context__mark--muted { opacity: 0.4; }
 .pd-context__swatch { flex: none; width: 22px; border-top: 1.5px solid var(--ds-text-muted); }
 .pd-context__swatch--dashed { border-top-style: dashed; }

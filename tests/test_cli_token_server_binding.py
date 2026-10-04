@@ -59,7 +59,7 @@ def test_saved_token_withheld_from_another_server(cfg, monkeypatch, capsys):
     err = capsys.readouterr().err
     assert "https://one.example.com" in err
     assert "https://two.example.com" in err
-    assert "AGNES_CONFIG_DIR" in err
+    assert "agnes profile list" in err
 
 
 def test_mismatch_warning_printed_once(cfg, monkeypatch, capsys):

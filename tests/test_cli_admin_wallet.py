@@ -132,7 +132,11 @@ def test_server_refusal_exits_nonzero():
     assert result.exit_code == 1
 
 
-ALLOWANCE = {"user_id": "u1", "daily_usd": "2", "monthly_usd": "10", "frozen": False, "set_by": "a", "updated_at": "x"}
+ALLOWANCE = {
+    "user_id": "u1",
+    "email": "u1@example.com",
+    "name": "User One",
+    "daily_usd": "2", "monthly_usd": "10", "frozen": False, "set_by": "a", "updated_at": "x"}
 
 
 def test_allowance_set_puts_body():
@@ -143,6 +147,16 @@ def test_allowance_set_puts_body():
         "/api/v1/wallet/allowances/u1", json={"daily_usd": "2", "monthly_usd": "10", "frozen": False}
     )
     assert "daily=$2" in result.output
+
+
+def test_allowance_set_accepts_an_email():
+    with patch("cli.commands.admin_wallet.api_put", return_value=_resp(200, ALLOWANCE)) as put:
+        result = runner.invoke(
+            app, ["admin", "wallet", "allowance", "set", "u1@example.com", "--daily", "2", "--monthly", "10"]
+        )
+    assert result.exit_code == 0, result.output
+    assert put.call_args.args[0] == "/api/v1/wallet/allowances/u1@example.com"
+    assert "u1@example.com" in result.output
 
 
 def test_allowance_set_frozen_flag():
@@ -214,6 +228,17 @@ def test_purchases_passes_filters_and_prints_rows():
     assert "p1" in result.output and "$1.5" in result.output
 
 
+def test_purchases_passes_until():
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, [])) as get:
+        result = runner.invoke(
+            app, ["admin", "wallet", "purchases", "--since", "2026-10-01", "--until", "2026-10-02", "--limit", "5"]
+        )
+    assert result.exit_code == 0, result.output
+    get.assert_called_once_with(
+        f"{_FIN}/finance/purchases", params={"since": "2026-10-01", "until": "2026-10-02", "limit": 5}
+    )
+
+
 def test_purchases_csv_prints_server_text():
     resp = _resp(200)
     resp.text = "reserved_at,funding_user\n"
@@ -230,6 +255,41 @@ def test_merchants_lists_rows():
         result = runner.invoke(app, ["admin", "wallet", "merchants"])
     assert result.exit_code == 0, result.output
     assert "m1" in result.output and "blocked" in result.output
+
+
+def test_notices_lists_rows_with_filters():
+    row = {
+        "id": "n1",
+        "kind": "wallet.topup",
+        "title": "Agent Wallet topped up",
+        "message": "5 USD arrived in the Agent Wallet.",
+        "created_at": "2026-10-03T10:00:00+00:00",
+        "delivered_at": None,
+    }
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, {"notices": [row]})) as get:
+        result = runner.invoke(app, ["admin", "wallet", "notices", "--kind", "wallet.topup", "--limit", "5"])
+    assert result.exit_code == 0, result.output
+    assert get.call_args.args[0] == f"{_FIN}/notices"
+    assert get.call_args.kwargs["params"] == {"kind": "wallet.topup", "limit": 5}
+    assert "Agent Wallet topped up" in result.output and "5 USD arrived" in result.output
+    assert "not delivered" in result.output
+
+
+def test_notices_passes_the_keyset_cursor():
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, {"notices": []})) as get:
+        runner.invoke(app, ["admin", "wallet", "notices", "--before", "2026-10-03T10:00:00+00:00", "--before-id", "n1"])
+    assert get.call_args.kwargs["params"] == {
+        "before": "2026-10-03T10:00:00+00:00",
+        "before_id": "n1",
+        "limit": 50,
+    }
+
+
+def test_notices_empty_and_json():
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, {"notices": []})):
+        assert "No notices." in runner.invoke(app, ["admin", "wallet", "notices"]).output
+        result = runner.invoke(app, ["admin", "wallet", "notices", "--json"])
+    assert json.loads(result.output) == {"notices": []}
 
 
 def test_merchant_block_promote_unblock_send_patch():

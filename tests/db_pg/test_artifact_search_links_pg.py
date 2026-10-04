@@ -405,3 +405,26 @@ def test_a_row_marked_for_rebuild_is_still_searchable_until_the_sweep(state_back
     with pg_engine.connect() as conn:
         assert conn.execute(sa.text("SELECT indexed_at > 'epoch'::timestamptz FROM artifact_search_index")).scalar_one()
     assert [r["id"] for r in _search(c, me, "narwhal")] == [pub["id"]]
+
+
+def test_decision_only_match_snippet_is_centred_and_highlighted(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    filler = " ".join(f"paragraph{n} covers routine reporting topics at length." for n in range(400))
+    art = _create(c, me, "Long report", filler, summary="Routine reporting overview")
+    made = c.post(
+        f"/api/artifacts/{art['id']}/decisions",
+        json={
+            "title": "Adopt axolotl routing",
+            "statement": "We chose axolotl routing for latency.",
+            "rationale": "cost",
+        },
+        headers=me,
+    )
+    assert made.status_code == 201, made.text
+    run_index_job({"artifact_id": art["id"]})
+    rows = _search(c, me, "axolotl")
+    assert len(rows) == 1
+    snippet = rows[0]["search_snippet"]
+    assert "<mark>axolotl</mark>" in snippet
+    assert snippet.startswith("Adopt <mark>axolotl</mark>")

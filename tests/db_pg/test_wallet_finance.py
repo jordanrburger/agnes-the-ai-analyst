@@ -217,6 +217,30 @@ def test_purchases_list_filters_and_limit(env):
     assert env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params={"limit": 5000}).status_code == 422
 
 
+def test_purchases_until_is_an_exclusive_upper_bound(env):
+    now = datetime.now(UTC)
+    old = _settled_purchase(env, amount=1 * USD)
+    _backdate(env, old, now - timedelta(days=3))
+    new = _settled_purchase(env, amount=2 * USD)
+
+    def ids(**params):
+        rows = env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params=params).json()
+        return [r["id"] for r in rows]
+
+    assert ids(until=(now - timedelta(days=1)).isoformat()) == [old["id"]]
+    assert ids(until=env["repo"].get_purchase(old["id"])["reserved_at"].isoformat()) == []
+    assert ids(since=(now - timedelta(days=4)).isoformat(), until=now.isoformat()) == [old["id"]]
+    assert new["id"] in ids()
+
+
+def test_purchases_carry_the_network_of_their_wallet(env):
+    purchase = _settled_purchase(env)
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE wallets SET network = 'base' WHERE id = :i"), {"i": env["wallet"]["id"]})
+    rows = env["client"].get(f"{API}/finance/purchases", headers=env["fin"]).json()
+    assert [(r["id"], r["network"]) for r in rows] == [(purchase["id"], "base")]
+
+
 def test_purchases_csv_attribution_columns(env):
     _settled_purchase(env, amount=2 * USD, purpose='=HYPERLINK("http://x")')
     _settled_purchase(env, amount=1 * USD, purpose="@cmd")
@@ -252,6 +276,32 @@ def test_merchants_list(env):
     row = r.json()[0]
     assert row["id"] == env["merchant"]["id"] and row["status"] == "observed"
     assert row["origin"] == "https://m.example"
+
+
+def test_merchants_carry_their_spend(env):
+    now = datetime.now(UTC)
+    old = _settled_purchase(env, amount=7 * USD)
+    _backdate(env, old, now.replace(day=1, hour=0, minute=0, second=1) - timedelta(days=1))
+    month_only = _settled_purchase(env, amount=2 * USD)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if day_start.day > 1:
+        _backdate(env, month_only, day_start - timedelta(seconds=1))
+    _settled_purchase(env, amount=1 * USD)
+    _sign(env, _reserve(env, amount=5 * USD))
+    other, _ = env["repo"].upsert_merchant("https://idle.example", "0x" + "ee" * 20, "base-sepolia", "a1")
+    rows = {r["id"]: r for r in env["client"].get(f"{API}/merchants", headers=env["fin"]).json()}
+    paid = rows[env["merchant"]["id"]]
+    assert paid["spent_today_usd"] == ("1" if day_start.day > 1 else "3")
+    assert paid["spent_month_usd"] == "3"
+    assert paid["outstanding_usd"] == "5"
+    idle = rows[other["id"]]
+    assert (idle["spent_today_usd"], idle["spent_month_usd"], idle["outstanding_usd"]) == ("0", "0", "0")
+    patched = (
+        env["client"]
+        .patch(f"{API}/merchants/{env['merchant']['id']}", headers=env["fin"], json={"status": "observed"})
+        .json()
+    )
+    assert patched["spent_month_usd"] == "3" and patched["outstanding_usd"] == "5"
 
 
 def test_block_merchant_refuses_next_purchase(env):
@@ -477,3 +527,151 @@ def test_resume_scan_is_audited(env):
     rows = audit_repo().query(action_prefix="wallet.scan.resume", limit=10)[0]
     assert [r["action"] for r in rows] == ["wallet.scan.resume"]
     assert env["wallet"]["id"] in str(rows[0]["params"])
+
+
+def _notice(env, key, kind, payload, *, created_at=None, delivered=False):
+    env["repo"].enqueue_notice(key, kind, {"grant": "wallet"}, payload)
+    with env["repo"]._engine.begin() as conn:
+        if created_at is not None:
+            conn.execute(
+                sa.text("UPDATE wallet_notices SET created_at = :c WHERE dedupe_key = :k"), {"c": created_at, "k": key}
+            )
+        if delivered:
+            conn.execute(sa.text("UPDATE wallet_notices SET delivered_at = now() WHERE dedupe_key = :k"), {"k": key})
+
+
+def test_notices_list_every_notice_newest_first_rendered(env):
+    from src.wallet.notices import render
+
+    now = datetime.now(UTC)
+    _notice(env, "a", "wallet.topup", {"amount_atomic": 5 * USD}, created_at=now - timedelta(hours=2), delivered=True)
+    _notice(env, "b", "wallet.low_balance", {"balance_atomic": USD, "threshold_atomic": 2 * USD}, created_at=now)
+    r = env["client"].get(f"{API}/notices", headers=env["fin"])
+    assert r.status_code == 200, r.text
+    notices = r.json()["notices"]
+    assert [n["kind"] for n in notices] == ["wallet.low_balance", "wallet.topup"]
+    title, message = render("wallet.topup", {"amount_atomic": 5 * USD})
+    assert notices[1]["title"] == title and notices[1]["message"] == message
+    assert notices[1]["delivered_at"] is not None
+    assert notices[0]["delivered_at"] is None
+    assert set(notices[0]) == {"id", "kind", "title", "message", "created_at", "delivered_at"}
+
+
+def test_notices_filter_by_kind_and_limit(env):
+    now = datetime.now(UTC)
+    for i in range(3):
+        _notice(env, f"t{i}", "wallet.topup", {"amount_atomic": USD}, created_at=now - timedelta(minutes=i))
+    _notice(env, "h", "wallet.scan_halted", {"reason": "gap"}, created_at=now - timedelta(days=1))
+    c, h = env["client"], env["fin"]
+    halted = c.get(f"{API}/notices", headers=h, params={"kind": "wallet.scan_halted"}).json()["notices"]
+    assert [n["kind"] for n in halted] == ["wallet.scan_halted"]
+    assert len(c.get(f"{API}/notices", headers=h, params={"limit": 2}).json()["notices"]) == 2
+    assert c.get(f"{API}/notices", headers=h, params={"limit": 501}).status_code == 422
+    assert c.get(f"{API}/notices", headers=h, params={"limit": 0}).status_code == 422
+
+
+def test_notices_page_back_with_an_exclusive_keyset_cursor(env):
+    now = datetime.now(UTC).replace(microsecond=0)
+    for i in range(3):
+        _notice(env, f"p{i}", "wallet.topup", {"amount_atomic": USD}, created_at=now - timedelta(minutes=i))
+    _notice(env, "same", "wallet.topup", {"amount_atomic": USD}, created_at=now - timedelta(minutes=2))
+    c, h = env["client"], env["fin"]
+    everything = c.get(f"{API}/notices", headers=h).json()["notices"]
+    assert len(everything) == 4
+    seen, params = [], {"limit": 1}
+    for _ in range(5):
+        page = c.get(f"{API}/notices", headers=h, params=params).json()["notices"]
+        if not page:
+            break
+        seen.append(page[0]["id"])
+        params = {"limit": 1, "before": page[0]["created_at"], "before_id": page[0]["id"]}
+    assert seen == [n["id"] for n in everything]
+    older = c.get(f"{API}/notices", headers=h, params={"before": everything[0]["created_at"]}).json()["notices"]
+    assert [n["id"] for n in older] == [n["id"] for n in everything[1:]]
+
+
+def test_notices_need_the_grant_and_are_audited(env):
+    from src.repositories import audit_repo
+
+    assert env["client"].get(f"{API}/notices", headers=env["owner"]).status_code == 403
+    assert env["client"].get(f"{API}/notices", headers=env["admin"]).status_code == 200
+    actions = {row["action"] for row in audit_repo().query(action_prefix="wallet.", limit=100)[0]}
+    assert "wallet.notices.read" in actions
+
+
+def _wallet_switch(monkeypatch, on):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: on if name == "wallet" else real(name))
+
+
+@pytest.mark.parametrize("who", ["admin", "fin"])
+def test_wallet_page_and_rail_for_admin_and_grant_holder(env, monkeypatch, who):
+    _wallet_switch(monkeypatch, True)
+    page = env["client"].get("/wallet", headers=env[who], follow_redirects=False)
+    assert page.status_code == 200, page.text[:300]
+    assert 'id="nav-wallet"' in page.text
+    other = env["client"].get("/library", headers=env[who])
+    assert 'id="nav-wallet"' in other.text
+
+
+def test_wallet_page_and_rail_refused_to_plain_user(env, monkeypatch):
+    _wallet_switch(monkeypatch, True)
+    page = env["client"].get("/wallet", headers=env["owner"], follow_redirects=False)
+    assert page.status_code == 403
+    other = env["client"].get("/library", headers=env["owner"])
+    assert other.status_code == 200
+    assert 'id="nav-wallet"' not in other.text
+
+
+def _drop_wallets(env):
+    with env["repo"]._engine.begin() as conn:
+        for table in ("wallet_purchases", "spending_mandates", "wallets"):
+            conn.execute(sa.text(f"DELETE FROM {table}"))
+
+
+@pytest.mark.parametrize("who", ["admin", "fin"])
+def test_wallet_page_and_rail_stay_with_switch_off_once_a_wallet_exists(env, monkeypatch, who):
+    _wallet_switch(monkeypatch, False)
+    page = env["client"].get("/wallet", headers=env[who], follow_redirects=False)
+    assert page.status_code == 200, page.text[:300]
+    other = env["client"].get("/library", headers=env[who])
+    assert 'id="nav-wallet"' in other.text
+
+
+@pytest.mark.parametrize("who", ["admin", "fin"])
+def test_wallet_page_and_rail_gone_with_switch_off_and_no_wallet(env, monkeypatch, who):
+    _wallet_switch(monkeypatch, False)
+    _drop_wallets(env)
+    page = env["client"].get("/wallet", headers=env[who], follow_redirects=False)
+    assert page.status_code == 403
+    other = env["client"].get("/library", headers=env[who])
+    assert 'id="nav-wallet"' not in other.text
+
+
+@pytest.mark.parametrize("who", ["admin", "fin"])
+def test_wallet_page_with_switch_on_and_no_wallet(env, monkeypatch, who):
+    _wallet_switch(monkeypatch, True)
+    _drop_wallets(env)
+    page = env["client"].get("/wallet", headers=env[who], follow_redirects=False)
+    assert page.status_code == 200, page.text[:300]
+
+
+def test_admin_nav_links_the_wallet_page_only_when_reachable(env, monkeypatch):
+    _wallet_switch(monkeypatch, False)
+    assert 'href="/wallet"' in env["client"].get("/admin/server-config", headers=env["admin"]).text
+    _drop_wallets(env)
+    assert 'href="/wallet"' not in env["client"].get("/admin/server-config", headers=env["admin"]).text
+
+
+def test_wallet_page_and_rail_hidden_on_the_duckdb_backend_even_with_the_switch_on(
+    tmp_path, monkeypatch, pg_engine
+):
+    from tests.db_pg._parity_sweep_util import build_seeded_client
+
+    client, admin_token = build_seeded_client("duckdb", tmp_path, monkeypatch, pg_engine)
+    _wallet_switch(monkeypatch, True)
+    headers = {"Authorization": f"Bearer {admin_token}"}
+    assert client.get("/wallet", headers=headers, follow_redirects=False).status_code == 403
+    assert 'id="nav-wallet"' not in client.get("/library", headers=headers).text

@@ -169,14 +169,35 @@ def _write_user_settings(cfg: dict) -> None:
     _atomic_write(user_settings_path(), json.dumps(cfg, indent=2) + "\n")
 
 
-def _is_ours(entry: dict) -> bool:
-    from cli.lib.hooks import _OUR_COMMAND_MARKERS
+def global_update_hook_cmd(profile: str) -> str:
+    if profile == "default":
+        return GLOBAL_UPDATE_HOOK_CMD
+    return f'bash -c "( nohup agnes --profile {profile} update --quiet </dev/null >/dev/null 2>&1 & ) ; true"'
+
+
+def global_context_hook_cmd(profile: str) -> str:
+    if profile == "default":
+        return GLOBAL_CONTEXT_HOOK_CMD
+    return f'bash -c "agnes --profile {profile} statusline --session-start --user-scope 2>/dev/null ; true"'
+
+
+def _resolve_profile(profile: str | None) -> str:
+    from cli.profile import active_profile, validate_name
+
+    return active_profile() if profile is None else validate_name(profile)
+
+
+def _is_ours(entry: dict, profile: str | None = None) -> bool:
+    from cli.lib.hooks import command_is_ours, command_profile
 
     cmds = [h.get("command", "") for h in entry.get("hooks", []) if isinstance(h, dict)]
-    return bool(cmds) and all(any(m in c for m in _OUR_COMMAND_MARKERS) for c in cmds)
+    if not cmds or not all(command_is_ours(c) for c in cmds):
+        return False
+    return profile is None or all(command_profile(c) == profile for c in cmds)
 
 
-def install_user_session_hook() -> str:
+def install_user_session_hook(profile: str | None = None) -> str:
+    profile = _resolve_profile(profile)
     cfg = _load_user_settings()
     if cfg is None:
         print(f"warn: {user_settings_path()} is not valid JSON; left untouched.", file=sys.stderr)
@@ -192,8 +213,11 @@ def install_user_session_hook() -> str:
             file=sys.stderr,
         )
         return "skipped_malformed"
-    ours = [e for e in entries if isinstance(e, dict) and _is_ours(e)]
-    canonical = [{"hooks": [{"type": "command", "command": cmd}]} for cmd in GLOBAL_SESSION_START_CMDS]
+    ours = [e for e in entries if isinstance(e, dict) and _is_ours(e, profile)]
+    canonical = [
+        {"hooks": [{"type": "command", "command": cmd}]}
+        for cmd in (global_update_hook_cmd(profile), global_context_hook_cmd(profile))
+    ]
     if ours == canonical:
         return "unchanged"
     for e in ours:
@@ -203,7 +227,8 @@ def install_user_session_hook() -> str:
     return "installed"
 
 
-def remove_user_session_hook() -> str:
+def remove_user_session_hook(profile: str | None = None) -> str:
+    profile = _resolve_profile(profile)
     cfg = _load_user_settings()
     if cfg is None:
         print(f"warn: {user_settings_path()} is not valid JSON; left untouched.", file=sys.stderr)
@@ -211,7 +236,7 @@ def remove_user_session_hook() -> str:
     entries = cfg.get("hooks", {}).get("SessionStart") if isinstance(cfg.get("hooks"), dict) else None
     if not isinstance(entries, list):
         return "absent"
-    ours = [e for e in entries if isinstance(e, dict) and _is_ours(e)]
+    ours = [e for e in entries if isinstance(e, dict) and _is_ours(e, profile)]
     if not ours:
         return "absent"
     for e in ours:
@@ -220,7 +245,7 @@ def remove_user_session_hook() -> str:
     return "removed"
 
 
-def user_session_hook_state(command: str = GLOBAL_UPDATE_HOOK_CMD) -> str:
+def user_session_hook_state(command: str = GLOBAL_UPDATE_HOOK_CMD, profile: str | None = None) -> str:
     """`ok` when one of our user-level SessionStart entries runs exactly
     ``command``. Per command, so `status` can tell a layer installed by an
     older CLI (update hook only) from a complete one."""
@@ -231,9 +256,12 @@ def user_session_hook_state(command: str = GLOBAL_UPDATE_HOOK_CMD) -> str:
     if not isinstance(entries, list):
         return "missing"
     for e in entries:
-        if isinstance(e, dict) and _is_ours(e):
-            if any(isinstance(h, dict) and h.get("command") == command for h in e.get("hooks", [])):
-                return "ok"
+        if (
+            isinstance(e, dict)
+            and _is_ours(e, profile)
+            and any(isinstance(h, dict) and h.get("command") == command for h in e.get("hooks", []))
+        ):
+            return "ok"
     return "missing"
 
 

@@ -1484,6 +1484,13 @@ _EXEMPT: dict[str, str] = {
         "'spending-authority writes are human-only' exemption in "
         "CONTRIBUTING.md; finance reads the Merchants only to decide one"
     ),
+    "/api/v1/wallet/notices": (
+        "Agent Wallet notice list — CLI-reachable via `agnes admin wallet "
+        "notices` and shown on the /wallet page, no MCP tool: it is the "
+        "finance people's lasting record of alerts the wallet already "
+        "pushed to them in-app and by email; an agent reads its own budget "
+        "through `wallet_status`"
+    ),
     "/api/v1/wallet/merchants/{merchant_id}": (
         "Merchant block, promote and reset — CLI-reachable via `agnes admin "
         "wallet merchant block|promote|unblock`, never MCP-exposed: spending "
@@ -1676,6 +1683,24 @@ _EXEMPT: dict[str, str] = {
         "the collector comes from); PUT/DELETE are the 'admin "
         "credential-provisioning writes' standing exemption (same reasoning "
         "as `/api/admin/support-secrets/{name}`)"
+    ),
+    "/api/admin/artifacts/store-credentials": (
+        "the artifact object store's S3 key pair presence/set/clear (ADR 0008) — "
+        "write-only vault write; CLI-reachable via `agnes admin artifacts "
+        "store-credentials set|clear|status`, deliberately never MCP-exposed. GET "
+        "(presence and source only) is the 'operator security-posture diagnostics' "
+        "standing exemption in CONTRIBUTING.md (same reasoning as "
+        "`/api/admin/artifacts/usage-telemetry/headers`); PUT/DELETE are the 'admin "
+        "credential-provisioning writes' standing exemption"
+    ),
+    "/api/admin/artifacts/store-probe": (
+        "a live test of the artifact object store that writes, reads back and "
+        "deletes one probe object — CLI-reachable via `agnes admin artifacts "
+        "store-probe`, deliberately never MCP-exposed per the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md "
+        "(same reasoning as `/api/admin/artifacts/usage-telemetry/test`: it "
+        "validates the key pair the store-credentials writes provision, against "
+        "the live store)"
     ),
     "/api/admin/observability/otlp-headers": (
         "the OTLP trace collector's auth headers presence/set/clear (TEAG-230) — "
@@ -2926,6 +2951,11 @@ _EXEMPT: dict[str, str] = {
     "/api/chat/sessions/{chat_id}/files/raw": (
         "web chat affordance — streams image/PDF bytes INLINE for the preview "
         "modal to draw; there is no JSON or MCP analogue of a byte stream, and "
+        "CLI sessions already have the files locally"
+    ),
+    "/api/chat/sessions/{chat_id}/files/thumb": (
+        "web chat affordance — a downscaled WebP of one session image for the "
+        "chat gallery; there is no JSON or MCP analogue of a byte stream, and "
         "CLI sessions already have the files locally"
     ),
     "/api/chat/sessions/{chat_id}/files/deck": (

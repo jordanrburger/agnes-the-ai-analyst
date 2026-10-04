@@ -50,9 +50,40 @@
     node.classList.add("is-rendered");
   }
 
-  root.querySelectorAll("[data-md]").forEach(function (node) {
-    renderMarkdown(node, node.textContent);
-  });
+  function renderMarkdownIn(scope) {
+    scope.querySelectorAll("[data-md]").forEach(function (node) {
+      renderMarkdown(node, node.textContent);
+    });
+  }
+
+  renderMarkdownIn(root);
+
+  async function refreshDecisions() {
+    var res = await fetch(window.location.pathname + window.location.search, {
+      credentials: "same-origin",
+      headers: { Accept: "text/html" },
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    var doc = new DOMParser().parseFromString(await res.text(), "text/html");
+    var freshBody = doc.getElementById("pd-decisions-body");
+    var body = document.getElementById("pd-decisions-body");
+    if (!freshBody || !body) throw new Error("decisions card missing");
+    body.replaceChildren.apply(body, Array.prototype.slice.call(document.importNode(freshBody, true).childNodes));
+    renderMarkdownIn(body);
+    var freshStatus = doc.querySelector("#pd-decisions [data-section-status]");
+    var status = document.querySelector("#pd-decisions [data-section-status]");
+    if (freshStatus && status) status.textContent = freshStatus.textContent;
+    document.dispatchEvent(new CustomEvent("artifact-links-changed"));
+  }
+
+  async function refreshAfterChange(message) {
+    toast("success", message);
+    try {
+      await refreshDecisions();
+    } catch (_) {
+      window.location.reload();
+    }
+  }
 
   root.addEventListener("click", function (event) {
     var link = event.target.closest("[data-jump-decision]");
@@ -126,6 +157,55 @@
     fields.supersedes.value = currentId || "";
   }
 
+  function clip(text, max) {
+    var value = String(text || "").trim();
+    return value.length > max ? value.slice(0, max).trimEnd() + "…" : value;
+  }
+
+  function threadStatus(thread) {
+    if (thread.status === "addressed") {
+      return thread.addressed_in_version ? "addressed in v" + thread.addressed_in_version : "addressed";
+    }
+    return thread.status || "";
+  }
+
+  function renderThreadDetail(thread) {
+    var box = el("div", "pd-thread");
+    var meta = [thread.author_name, thread.version_number ? "v" + thread.version_number : "", threadStatus(thread)];
+    box.appendChild(
+      el(
+        "div",
+        "pd-decision__srcmeta",
+        meta
+          .filter(function (part) {
+            return part;
+          })
+          .join(" · "),
+      ),
+    );
+    var quote = thread.selector && thread.selector.exact;
+    if (quote) box.appendChild(el("blockquote", "pd-thread__quote", clip(quote, 300)));
+    if (thread.body) box.appendChild(el("div", "pd-thread__body", clip(thread.body, 300)));
+    if (thread.status_note) box.appendChild(el("div", "pd-decision__srcmeta", "Editor's note: " + clip(thread.status_note, 300)));
+    if (thread.url) {
+      var link = el("a", "pd-thread__link", "Open the thread");
+      link.href = thread.url;
+      box.appendChild(link);
+    }
+    return box;
+  }
+
+  async function loadThreads() {
+    try {
+      var res = await api("GET", base + "/comments");
+      if (!res.ok) return [];
+      var body = await res.json();
+      return body.data || [];
+    } catch (_) {
+      return [];
+    }
+  }
+
   function commentLabel(thread) {
     var label = thread.title || (thread.selector && thread.selector.exact) || thread.body || "comment";
     label = String(label).replace(/\s+/g, " ").slice(0, 80);
@@ -136,12 +216,13 @@
     fields.sources.replaceChildren();
     fields.sourcesField.hidden = true;
     shownSources = [];
-    var res = await api("GET", base + "/comments");
-    if (!res.ok) return;
-    var body = await res.json();
-    var threads = (body.data || []).slice(0, 50);
+    var all = await loadThreads();
+    var threads = all.filter(function (thread, index) {
+      return index < 50 || selected.indexOf(thread.id) !== -1;
+    });
     if (!threads.length) return;
     threads.forEach(function (thread) {
+      var row = el("div", "pd-decision-form__sourcerow");
       var label = el("label", "pd-decision-form__source");
       var box = document.createElement("input");
       box.type = "checkbox";
@@ -150,7 +231,22 @@
       box.checked = selected.indexOf(thread.id) !== -1;
       label.appendChild(box);
       label.appendChild(el("span", null, commentLabel(thread)));
-      fields.sources.appendChild(label);
+      var toggle = el("button", "btn btn-link btn-sm pd-decision-form__srctoggle", "Show");
+      toggle.type = "button";
+      var detail = null;
+      toggle.addEventListener("click", function () {
+        if (!detail) {
+          detail = renderThreadDetail(thread);
+          row.appendChild(detail);
+          toggle.textContent = "Hide";
+          return;
+        }
+        detail.hidden = !detail.hidden;
+        toggle.textContent = detail.hidden ? "Show" : "Hide";
+      });
+      row.appendChild(label);
+      row.appendChild(toggle);
+      fields.sources.appendChild(row);
     });
     fields.sourcesField.hidden = false;
   }
@@ -227,8 +323,9 @@
         showErr(await errorOf(res, "Could not save the decision"));
         return;
       }
-      toast("success", "Decision saved");
-      window.location.reload();
+      closeForm();
+      await refreshAfterChange("Decision saved");
+      document.getElementById("pd-decision-new").focus({ preventScroll: true });
     } catch (e) {
       showErr("Request failed: " + (e && e.message ? e.message : e));
     } finally {
@@ -271,12 +368,11 @@
         showErr(await errorOf(del, "Could not delete the decision"));
         return;
       }
-      toast("success", "Decision deleted");
-      window.location.reload();
+      await refreshAfterChange("Decision deleted");
     }
   });
 
-  function renderDraft(draft, version) {
+  function renderDraft(draft, version, threadsById) {
     var item = el("li", "pd-decision pd-decision-draft");
     var head = el("div", "pd-decision__summary");
     head.appendChild(el("span", "pd-decision__title", draft.title));
@@ -288,10 +384,17 @@
     if (draft.statement) item.appendChild(el("div", "pd-decision__md", draft.statement));
     if (draft.rationale) item.appendChild(el("div", "pd-decision__note", draft.rationale));
     if (draft.source_thread_ids && draft.source_thread_ids.length) {
-      item.appendChild(el("div", "pd-decision__srcmeta", "From " + draft.source_thread_ids.length + " comment(s)"));
+      var count = draft.source_thread_ids.length;
+      var sources = el("details", "pd-draft-sources");
+      sources.appendChild(el("summary", "pd-decision__srcmeta", "Based on " + count + (count === 1 ? " comment" : " comments")));
+      draft.source_thread_ids.forEach(function (id) {
+        var thread = threadsById[id];
+        sources.appendChild(thread ? renderThreadDetail(thread) : el("div", "pd-decision__srcmeta", "Source details unavailable"));
+      });
+      item.appendChild(sources);
     }
     var actions = el("div", "pd-form-row");
-    var use = el("button", "btn btn-primary btn-sm", "Use this draft");
+    var use = el("button", "btn btn-primary btn-sm", "Review and accept");
     use.type = "button";
     use.addEventListener("click", function () {
       openForm(Object.assign({}, draft, { version_number: version }));
@@ -325,9 +428,15 @@
           return;
         }
         var body = await res.json();
+        var threadsById = {};
+        if ((body.drafts || []).some(function (draft) { return (draft.source_thread_ids || []).length; })) {
+          (await loadThreads()).forEach(function (thread) {
+            threadsById[thread.id] = thread;
+          });
+        }
         draftsList.replaceChildren();
         (body.drafts || []).forEach(function (draft) {
-          draftsList.appendChild(renderDraft(draft, body.version));
+          draftsList.appendChild(renderDraft(draft, body.version, threadsById));
         });
         if (!(body.drafts || []).length) {
           showErr("The model found no decision to propose for v" + number + ".");

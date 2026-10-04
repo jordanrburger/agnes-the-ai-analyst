@@ -229,6 +229,10 @@ _Avoid_: Stuck review, paused review
 A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments.
 _Avoid_: Publication, page, report (as the name of the thing)
 
+**Artifact Object Store**:
+Where an instance keeps the files of every Artifact: an S3-compatible bucket, a Google Cloud Storage bucket or a directory on the server's disk. Its access keys, when it needs any, are its object store credentials: an admin sets them and Agnes never shows them again.
+_Avoid_: Store (the community marketplace), artifact storage, blob store
+
 **Decision**:
 A record on one Artifact of something decided about it: what was decided and why, its outcome (accepted, rejected or deferred), who decided and when, and the comments it came from. Editors record Decisions and every reader of the Artifact sees them; a later accepted Decision can replace an earlier one, which then reads as superseded. A Decision is a record beside the document and never changes it.
 _Avoid_: Resolution, verdict, ruling, version note (a note describes a version; a Decision is its own record)
@@ -292,3 +296,11 @@ _Avoid_: Registry, directory
 **Settlement**:
 The on-chain transfer that completes a Wallet Purchase, proven by its receipt.
 _Avoid_: Confirmation
+
+## CLI
+
+The `agnes` command-line tool an analyst runs on their own computer.
+
+**CLI profile**:
+A named pairing of an Agnes instance and a sign-in that the `agnes` command-line tool keeps side by side with others; `default` is the one a single-instance user already has. A workspace stays bound to the profile it was set up with.
+_Avoid_: Context, connection, account, configuration, instance (as the name of the profile — an instance is the server)
