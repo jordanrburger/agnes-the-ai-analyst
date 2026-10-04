@@ -2154,7 +2154,8 @@ A versioned bundle of design tokens, role aliases, guidance text and
 reusable components (`agnes design-system …`, `GET/POST /api/design-
 systems`). Immutable per version; forking records `forked_from` so
 provenance survives even after the original is deleted (an artifact's
-`design_system: "<ds_id>@<n>"` reference simply stops resolving). Every
+`design_system: "<ds_id>@<n>"` reference simply stops resolving — see
+[Design system on a version](#design-system-on-a-version)). Every
 component's HTML/CSS is validated to carry **no executable content** —
 `<script`, `on*=` handlers, `javascript:`, `<iframe`, `<object`,
 `expression(` are all rejected (`422 component_executable`) — since
@@ -2170,6 +2171,35 @@ provider. Limits: `artifacts.design_systems.*` in
 `config/instance.yaml.example` (bundle size, tokens, components, versions
 per owner, versions per day, etc.) — set in `instance.yaml` (see
 [Limits and usage](#limits-and-usage)).
+
+### Design system on a version
+
+A version's `design_system_ref` is provenance: which design-system version
+the document was authored against. It follows one contract on every surface
+(issue #3381):
+
+| The publish sends | The version stores |
+|---|---|
+| nothing (REST: field absent; MCP/CLI: no flag) | the **base version's** reference, unchanged |
+| `null` (MCP `clear_design_system=true`, CLI `--no-design-system`) | no reference; the document is unchanged |
+| `<id-or-slug>@<n>` | that reference, canonical: `ds_<id>@<n>` |
+
+- A first version without one has none.
+- Inheriting re-checks the reference. If the design system or that version
+  was deleted, or the reference is a legacy slug the migration could not
+  prove (`design_system_ref_state = 'unresolved'`), the publish is refused
+  with `409 design_system_unavailable` and nothing is written. The caller
+  sends a new reference or clears it; Agnes never substitutes the head.
+- References are stored by id because a slug can be reused: once a design
+  system is deleted, another owner may create one with the same slug, and a
+  stored `slug@n` would silently bind to it.
+- `artifacts.design_system_ref` is not written by a publish. It is
+  recomputed with HEAD (`ArtifactsPgRepository.recompute_head`), so it always
+  names the reference of the version readers are served — after a late
+  upload, a publish while HEAD is pinned, a pin, an unpin or a delete.
+- Migration `0188` rewrote stored slug references to ids only when the
+  system holding the slug was created at or before the version; every other
+  slug reference is marked `unresolved` and keeps its text.
 
 ### Fonts
 
@@ -2567,10 +2597,12 @@ card, bounded (`QUERY_SQL_MAX_CHARS`, at most `LIVE_DATA_MAX_QUERIES` listed,
 the rest counted, each with its description and "Up to N rows"). When the
 head's bundle cannot be read the card does not
 guess: "could not be compared — review before allowing". `design_system` is
-compared with the artifact's `design_system_ref` and an omitted reference
-over a branded artifact is said as clearing it (a blank or unknown reference
-is a refusal: the dry run runs the write's own `_check_design_system_ref`
-against the same design-systems repository). A Markdown update over an
+said as `inherited` (kept from the base version), `replaced` or `cleared`
+(`clear_design_system`), beside the base version's and the artifact's
+current reference; a blank or unknown reference is a refusal (the dry run
+runs the write's own `_check_design_system_ref` against the same
+design-systems repository), and so is an inherited one that no longer
+resolves (`ArtifactsService.resolve_design_system_ref`). A Markdown update over an
 HTML-only head (which keeps no source, `source_bytes` 0) is sized against
 the HTML page and says so, never "0 B". `ChatManager._pump_frames` derives
 the `preview` in one place for both providers (`app/chat/approval_preview.py`),
