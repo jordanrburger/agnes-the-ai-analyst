@@ -25,6 +25,17 @@ function section(id: string) {
   return within(document.getElementById(id) as HTMLElement)
 }
 
+const NOTICE_SETTINGS = {
+  email_mode: 'all',
+  eligible_for: 'wallet_notices',
+  email_available: true,
+  explanation: 'You receive every Agent Wallet notice.',
+}
+
+function noticeSettings(overrides: Record<string, unknown> = {}) {
+  return { 'GET /api/v1/wallet/notice-settings': () => json({ ...NOTICE_SETTINGS, ...overrides }) }
+}
+
 const RESUME_RESULT = {
   ...FREEZE_RESULT,
   before: { ...WALLET_STATE, scan_halted_reason: 'rpc_mismatch' },
@@ -157,5 +168,74 @@ describe('WalletPage settings', () => {
     const funding = section(target)
     expect(funding.getByRole('region', { name: 'Fund the wallet' })).toBeInTheDocument()
     expect(funding.getByRole('button', { name: 'Copy address' })).toBeInTheDocument()
+  })
+
+  it('saves the email mode', async () => {
+    renderAt(PAGE, {
+      ...noticeSettings(),
+      'PUT /api/v1/wallet/notice-settings': () =>
+        json({ ...NOTICE_SETTINGS, email_mode: 'urgent' }),
+    })
+    await screen.findByRole('heading', { name: 'Notifications' })
+    const notifications = section('notifications')
+    expect(await notifications.findByRole('radio', { name: /Every notice/ })).toBeChecked()
+    fireEvent.click(notifications.getByRole('radio', { name: /Urgent only/ }))
+    fireEvent.click(notifications.getByRole('button', { name: 'Save email preference' }))
+    expect(await notifications.findByText('Email preference saved.')).toBeInTheDocument()
+    expect(await bodyOf('PUT', '/api/v1/wallet/notice-settings')).toEqual({
+      email_mode: 'urgent',
+    })
+    expect(notifications.getByRole('radio', { name: /Urgent only/ })).toBeChecked()
+  })
+
+  it('explains the preference as a filter on notices you already receive', async () => {
+    renderAt(PAGE, noticeSettings())
+    await screen.findByRole('heading', { name: 'Notifications' })
+    const notifications = section('notifications')
+    expect(await notifications.findByText('You receive wallet notices')).toBeInTheDocument()
+    expect(
+      notifications.getByText(
+        'This filters which of the notices you already receive are also emailed. It does not subscribe you to more notices, and every notice still appears in Agnes.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('shows email unavailable without smtp', async () => {
+    renderAt(PAGE, noticeSettings({ email_available: false }))
+    await screen.findByRole('heading', { name: 'Notifications' })
+    const notifications = section('notifications')
+    expect(
+      await notifications.findByText('Email is not configured on this instance'),
+    ).toBeInTheDocument()
+    for (const radio of notifications.getAllByRole('radio')) expect(radio).toBeDisabled()
+    expect(notifications.getByRole('button', { name: 'Save email preference' })).toBeDisabled()
+  })
+
+  it('explains addressed-only eligibility for readers', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/overview': () => json(OVERVIEW_READER),
+      ...noticeSettings({ eligible_for: 'addressed_only' }),
+    })
+    await screen.findByRole('heading', { name: 'Notifications' })
+    const notifications = section('notifications')
+    expect(
+      await notifications.findByText('You receive only notices addressed to you'),
+    ).toBeInTheDocument()
+    expect(notifications.queryByText('You receive wallet notices')).toBeNull()
+  })
+
+  it('reads a refused email preference readably', async () => {
+    renderAt(PAGE, {
+      ...noticeSettings(),
+      'PUT /api/v1/wallet/notice-settings': () =>
+        json({ detail: { code: 'invalid_email_mode' } }, 422),
+    })
+    await screen.findByRole('heading', { name: 'Notifications' })
+    const notifications = section('notifications')
+    fireEvent.click(await notifications.findByRole('radio', { name: /No email/ }))
+    fireEvent.click(notifications.getByRole('button', { name: 'Save email preference' }))
+    expect(await notifications.findByRole('alert')).toHaveTextContent(
+      'Could not save the email preference',
+    )
   })
 })

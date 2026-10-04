@@ -1,4 +1,5 @@
 import { Badge } from '@keboola/design'
+import { personHref } from '../detail/hrefs'
 import { CopyButton } from './CopyButton'
 import type { AgentRef, PersonRef } from './types'
 
@@ -26,7 +27,9 @@ export function PersonName({ person }: PersonNameProps) {
       {person.deleted ? (
         <Badge color="gray-inverse">{personLabel(person)}</Badge>
       ) : (
-        <span title={person.email ?? undefined}>{personLabel(person)}</span>
+        <a href={personHref(person.id)} title={person.email ?? undefined}>
+          {personLabel(person)}
+        </a>
       )}
       <CopyButton value={person.id} label={`Copy user ID ${person.id}`} />
     </span>

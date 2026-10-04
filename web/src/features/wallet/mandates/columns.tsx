@@ -3,6 +3,8 @@ import type { ComponentProps } from 'react'
 import type { Column } from '../../../patterns'
 import type { FinanceMandate, MandateStatus } from '../api/mandates'
 import { AgentName, PersonName, agentLabel, money, utcText } from '../ui'
+import { mandateHref } from '../detail/hrefs'
+import { SpaLink } from '../purchases/SpaLink'
 import { LimitsPopover } from './LimitsPopover'
 
 const MUTED = 'tw:text-muted-foreground tw:text-sm'
@@ -25,7 +27,7 @@ function dayBefore(iso: string): string | null {
   return new Date(time - 1).toISOString().slice(0, 10)
 }
 
-function windowBounds(mandate: FinanceMandate): string | null {
+export function windowBounds(mandate: FinanceMandate): string | null {
   const { start, end } = mandate.usage_window
   if (!start || !end) return null
   const last = dayBefore(end)
@@ -124,7 +126,9 @@ export function mandateColumns({
       header: 'Task',
       cell: (m) => (
         <span className="tw:flex tw:flex-col">
-          <span className="tw:whitespace-pre-wrap tw:break-words">{m.task}</span>
+          <span className="tw:whitespace-pre-wrap tw:break-words">
+            <SpaLink href={mandateHref(m.id)}>{m.task || m.id}</SpaLink>
+          </span>
           <span className={MUTED}>Stated by the agent</span>
         </span>
       ),

@@ -1,11 +1,16 @@
+import { useMemo } from 'react'
 import { StateView, type QueryLike } from '../../../patterns'
 import { SectionCard } from '../../../patterns/SectionCard'
 import type { WalletOverview } from '../api/overview'
 import { errorText, isNotFound, readableCode } from '../format'
 import { AsOf, DOCUMENTATION_PATH, MetricLabel, money, utcText } from '../ui'
+import { AttentionQueue } from './AttentionQueue'
 import { FundingGuidance } from './FundingGuidance'
 import { MetricCard } from './MetricCard'
 import { PENDING_HREF, RECONCILIATION_PATH, SIGNED_HREF, settledHrefs } from './drilldowns'
+import { SpendTrendSection } from './SpendChart'
+import { defaultSpendPeriod } from './spend'
+import { TopLists } from './TopLists'
 
 const LEDGER_UNKNOWN_TEXT: Record<string, string> = {
   no_journal_entries: 'no ledger entries yet',
@@ -137,11 +142,18 @@ function Metrics({ overview }: { overview: WalletOverview }) {
   )
 }
 
-export function OverviewPanel({ overview }: { overview: QueryLike<WalletOverview> }) {
+export interface OverviewPanelProps {
+  overview: QueryLike<WalletOverview>
+  canChat?: boolean
+}
+
+export function OverviewPanel({ overview, canChat = false }: OverviewPanelProps) {
+  const period = useMemo(() => defaultSpendPeriod(), [])
   if (!overview.data) return <OverviewState overview={overview} />
   const o = overview.data
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
+      <AttentionQueue overview={o} canChat={canChat} />
       <SectionCard
         id="wallet-figures"
         title="Money in the wallet"
@@ -149,6 +161,8 @@ export function OverviewPanel({ overview }: { overview: QueryLike<WalletOverview
       >
         <Metrics overview={o} />
       </SectionCard>
+      <SpendTrendSection period={period} />
+      <TopLists period={period} />
       <SectionCard id="wallet-funding" title="Funding">
         <FundingGuidance {...o} />
       </SectionCard>
