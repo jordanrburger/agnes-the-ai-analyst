@@ -175,6 +175,13 @@ class ArtifactCreate(BaseModel):
     reader_menu_hidden: list[str] | None = None
     password: str | None = None
     design_system: str | None = None
+    content_system: str | None = Field(
+        default=None,
+        description=(
+            "The content system this document follows, as 'agnes/<slug>@<n>' (built in) or "
+            "'<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest."
+        ),
+    )
     queries: list[dict] | None = None
     # Wave 3: the version's summary and keywords (``src/artifacts/summaries.py``
     # enforces the bounds and normalization; the loose caps here only stop an
@@ -198,6 +205,14 @@ class VersionSubmit(BaseModel):
         description=(
             "The design system this version follows, as '<id-or-slug>@<n>' (stored as 'ds_<id>@<n>'). "
             "Omitted keeps the base version's design system; null removes it; a value replaces it."
+        ),
+    )
+    content_system: str | None = Field(
+        default=None,
+        description=(
+            "The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. "
+            "Omitted keeps the base version's content system (re-verified against its pinned digest); "
+            "null removes it; a value replaces it."
         ),
     )
     queries: list[dict] | None = Field(
@@ -668,6 +683,7 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
             reader_menu_hidden=body.reader_menu_hidden,
             password=body.password,
             design_system_ref=body.design_system,
+            content_system_ref=body.content_system,
             queries=body.queries,
             summary=body.summary,
             keywords=body.keywords,
@@ -810,6 +826,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
             base_version=body.base_version,
             title=body.title,
             design_system_ref=RefChange.from_request(body.model_fields_set, "design_system", body.design_system),
+            content_system_ref=RefChange.from_request(body.model_fields_set, "content_system", body.content_system),
             queries=body.queries,
             summary=body.summary,
             keywords=body.keywords,

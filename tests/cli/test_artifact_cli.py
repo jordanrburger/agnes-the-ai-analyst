@@ -1514,11 +1514,21 @@ def test_design_system_import_examples(runner, api):
     api.route(
         "POST",
         "/api/admin/design-systems/import-examples",
-        httpx.Response(200, json={"imported": ["executive-report"], "skipped": ["tech-docs"]}),
+        httpx.Response(
+            200,
+            json={
+                "imported": ["executive-report"],
+                "skipped": ["tech-docs"],
+                "upgraded": ["board-deck"],
+                "conflicts": ["data-dashboard"],
+            },
+        ),
     )
     result = runner.invoke(app, ["design-system", "import-examples"])
     assert result.exit_code == 0, result.output
     assert "executive-report" in result.output and "tech-docs" in result.output
+    assert "upgraded (new version added): board-deck" in result.output
+    assert "conflicts (changed since shipped, untouched): data-dashboard" in result.output
 
 
 def test_admin_audience_without_flags_reads(runner, api):

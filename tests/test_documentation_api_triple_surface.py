@@ -97,6 +97,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     # The composed sibling of from-markdown: same JSON-create shape, so it takes
     # the same three surfaces. The .zip upload path stays _EXEMPT (binary).
     "/api/store/entities/from-components": ("store compose", "store_compose_plugin"),
+    "/api/content-systems": ("content-system list", "content_system_list"),
+    "/api/content-systems/{ref}": ("content-system show", "content_system_get"),
+    "/api/content-systems/check": ("content-system check", "content_system_check"),
     # Full agent/skill lifecycle parity — an agent can discover, inspect,
     # install/remove marketplace items and edit/delete its own store entities
     # over any of the three surfaces. Binary siblings (ZIP upload/replace,
@@ -1164,6 +1167,14 @@ _EXEMPT: dict[str, str] = {
     "/api/ui-previews/{key}/visit": "person-only UI experiment feedback",
     "/api/admin/ui-previews/{key}/feedback": (
         "person-only UI experiment feedback; admins read it with `agnes admin ui-preview feedback`, no MCP tool"
+    ),
+    "/api/store/entities/content-system": (
+        "publishing a content system is refused from agent sessions (deny_non_human), so it has no MCP tool; "
+        "`agnes content-system publish` is the scripted surface"
+    ),
+    "/api/store/entities/{entity_id}/content-system": (
+        "publishing a content-system version is refused from agent sessions (deny_non_human), so it has no MCP "
+        "tool; `agnes content-system update` is the scripted surface"
     ),
     "/api/admin/design-systems/examples": (
         "read-only preview for the admin design-systems page; CLI and MCP callers run import-examples, "

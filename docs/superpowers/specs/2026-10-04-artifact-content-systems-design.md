@@ -107,7 +107,7 @@ A reviewed version is immutable, because Store versions already are. Every edit 
 
 Starters do **not** go through the community review queue. They ship in the image as product content:
 - **Source:** `src/content_systems/starters/` holds one source file per starter plus shared rule fragments, for example "label the evidence status of consequential claims" or "no empty sections".
-- **Build:** a script expands the fragments into immutable versioned bundles, `starters/build/<slug>/v<N>.json`, plus a `manifest.json` with `{slug, version, digest}`.
+- **Build:** a script expands the fragments into immutable versioned bundles, `starters/versions/<slug>/v<N>.json`, plus a `manifest.json` with `{slug, version, digest}`.
 - **Tests:** they check that the committed build equals a fresh build, and that versions are append-only. A shipped version is never edited or removed. A fragment change produces new versions.
 - **Ref:** `agnes/<slug>@<N>`. The `agnes/` prefix cannot collide with a Store Item ref, because those are hex ids, so no community item can claim the namespace. Provenance is `product-release`; a starter is never labelled "LLM reviewed".
 - **Distribution:** one generated skill, `artifact-content-systems`, in the built-in `artifact-publisher` plugin, which is required for Everyone. Its `SKILL.md` teaches the authoring loop and lists the starters; each starter's brief is under `references/<slug>.md`. So Claude Code and web chat get every starter as an ordinary skill.
@@ -238,6 +238,15 @@ The web New artifact dialog only *records* the choice on an uploaded document an
   - `checklist`, the items echoed back fenced for the author to confirm.
 - **Result:** `{content_system, digest, checker_version, draft_sha256, status: checked | partial, findings}`. The wording is "Markdown source checked", never "artifact passed". The check is not bound to the published HTML: `html` and `markdown_source` are accepted independently, and the result says so.
 - **Privacy:** the checker stores nothing and logs nothing about the draft. The generic MCP audit (argument hashes) and chat message parts still record tool arguments, as for every tool, and the docs say so.
+- **Rules settled before implementation (checker version 1):**
+  - **Boundaries.** A section starts at its marker, or for a title-matched section at its heading, and ends at the next section start of either kind.
+  - **Heading-only sections.** A section whose only content is its heading is `empty_section`.
+  - **Variant sections.** These go where the payload lists them in `sections`; a variant only enables them.
+  - **Unresolved presence conditions.** `when-earlier-version` without `has_earlier_version` is reported as `info: presence_unknown`, never as missing. `when-real-ask` is the author's call and is never reported missing.
+  - **Status.** `partial` when any section was matched by title, a title was ambiguous, or a presence condition is unknown; otherwise `checked`.
+  - **Line numbers.** Original source line numbers are kept through normalisation (from the MarkdownIt token map), front matter included.
+  - **Code and HTML.** Inline code text is excluded from word counts and phrase matching, and raw HTML blocks other than markers are ignored. Text between inline HTML tags is prose and counts.
+  - **Ambiguity.** A section whose title matches two unclaimed headings is `ambiguous_title` and is not also reported missing.
 
 ## 10. Surfaces
 

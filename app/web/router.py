@@ -15614,6 +15614,10 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         carried.update({"label": tag, "topic": keyword, "owner": owner})
         qs = urlencode({k: v for k, v in carried.items() if v})
         preview_url = f"/artifacts-preview?{qs}" if qs else preview_url
+
+    from src.content_systems.resolve import list_available
+
+    content_systems = list_available(str(user["id"]), limit=200)
     return templates.TemplateResponse(
         request,
         "artifacts.html",
@@ -15654,6 +15658,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "list_url": _url,
             "design_systems": design_systems,
             "design_systems_count": len(design_systems),
+            "content_systems": content_systems,
             "default_visibility": cfg.get("default_visibility"),
             "external_access": cfg.get("external_access"),
             "host": cfg.get("host"),

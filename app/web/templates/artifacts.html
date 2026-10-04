@@ -263,7 +263,7 @@
   .al-card--product  { --al-k: var(--ds-kind-recipe);  --al-k-soft: var(--ds-kind-recipe-soft); }
   .al-card--team     { --al-k: var(--ds-kind-agent);   --al-k-soft: var(--ds-kind-agent-soft); }
   .al-card--live     { --al-k: var(--ds-kind-app);     --al-k-soft: var(--ds-kind-app-soft); }
-  .al-card--watch    { --al-k: var(--ds-assistant-dark); --al-k-soft: var(--ds-assistant-soft); }
+  .al-card--watch    { --al-k: var(--ds-assistant-ink); --al-k-soft: var(--ds-assistant-soft); }
 
   .al-note { margin: 0 0 14px; font-size: 13px; color: var(--ds-text-muted); }
   .al-hero {
@@ -752,6 +752,12 @@
     {% endfor %}
     {{ ds.drawer_select(id='pub-new-design-system', label='Design system', selected='', options=_ds_options,
                          hint='Manage them under <a href="/artifacts/design-systems">Design systems</a>.') }}
+    {% set _cs_options = [{'value': '', 'label': 'None'}] %}
+    {% for c in content_systems %}
+      {% set _ = _cs_options.append({'value': c.ref, 'label': c.title ~ ' · ' ~ c.ref}) %}
+    {% endfor %}
+    {{ ds.drawer_select(id='pub-new-content-system', label='Content system', selected='', options=_cs_options,
+                         hint='Records how the document is composed and written. It does not change what you paste.') }}
 
     <div class="modal-actions">
       {{ ds.button('Cancel', variant='secondary', id='pub-new-cancel') }}
