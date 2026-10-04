@@ -4,7 +4,9 @@ import type { Column } from '../../../patterns'
 import type { Merchant } from '../api/merchants'
 import { MUTED } from '../shell/StatusBadge'
 import { AgentName, PersonName, money, utcText } from '../ui'
-import { ceilingText, merchantStatus, safeOriginHref, statusText } from './status'
+import { merchantHref } from '../detail/hrefs'
+import { SpaLink } from '../purchases/SpaLink'
+import { ceilingText, merchantName, merchantStatus, safeOriginHref, statusText } from './status'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
 
@@ -51,7 +53,7 @@ export const MERCHANT_COLUMNS: Column<Merchant>[] = [
     header: 'Merchant',
     cell: (m) => (
       <div className="tw:flex tw:min-w-48 tw:flex-col tw:gap-1">
-        {m.display_name && <span>{m.display_name}</span>}
+        <SpaLink href={merchantHref(m.id)}>{merchantName(m)}</SpaLink>
         <Origin origin={m.origin} />
       </div>
     ),

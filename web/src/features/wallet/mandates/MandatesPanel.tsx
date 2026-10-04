@@ -61,7 +61,7 @@ function CreationNote() {
   )
 }
 
-function RevokeMandate({
+export function RevokeMandate({
   client,
   mandate,
   onClose,
