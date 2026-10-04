@@ -587,6 +587,27 @@ describe('ArtifactsPreviewPage', () => {
     )
   })
 
+  it('ignores arrow keys while focus is on a control outside the list', async () => {
+    const editable = artifact('f1', 'Quarterly review', 'final', {
+      owner_user_id: 'u-me',
+      capabilities: { edit: true, share: true, ask_agnes: true },
+      chat_enabled: false,
+    })
+    mount({ 'GET /api/artifacts': listHandler([editable]) }, '/artifacts-preview?sel=f1')
+    const toggle = await screen.findByLabelText('Ask Agnes')
+    const selected = () => document.querySelector('[data-pane="list"] li[aria-current="true"]')
+    expect(selected()).toHaveTextContent('Quarterly review')
+    toggle.focus()
+    fireEvent.keyDown(toggle, { key: 'ArrowDown' })
+    fireEvent.keyDown(toggle, { key: 'ArrowUp' })
+    const sidebarControl = document.querySelector('[data-pane="sidebar"] button') as HTMLElement
+    fireEvent.keyDown(sidebarControl, { key: 'ArrowDown' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(selected()).toHaveTextContent('Quarterly review')
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' })
+    await waitFor(() => expect(selected()).toHaveTextContent('Rough notes'))
+  })
+
   it('the slash key focuses the search field', async () => {
     mount()
     await screen.findByText('Quarterly review')

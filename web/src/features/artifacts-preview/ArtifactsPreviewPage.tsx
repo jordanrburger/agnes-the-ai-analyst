@@ -334,6 +334,11 @@ export function ArtifactsPreviewPage({
         return
       }
       if (target.closest('[role="dialog"], [role="menu"]')) return
+      const idle = target === document.body || target === document.documentElement
+      const inList =
+        target.closest('[data-pane="list"]') !== null &&
+        target.closest('[role="switch"], [role="radio"], [role="radiogroup"]') === null
+      if (!idle && !inList) return
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         if (visible.length === 0) return
         event.preventDefault()
