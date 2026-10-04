@@ -369,17 +369,19 @@ export function ArtifactRow({ row, columns, selected, currentUserId, actions, ro
             >
               <CopyIcon />
             </Button>
-            <Button
-              type="button"
-              variant="invisible"
-              size="icon-xs"
-              aria-label={openLabel}
-              title={openLabel}
-              style={actionButtonStyle}
-              onClick={() => actions.onOpen(row)}
-            >
-              <OpenIcon />
-            </Button>
+            {row.url && (
+              <Button
+                type="button"
+                variant="invisible"
+                size="icon-xs"
+                aria-label={openLabel}
+                title={openLabel}
+                style={actionButtonStyle}
+                onClick={() => actions.onOpen(row)}
+              >
+                <OpenIcon />
+              </Button>
+            )}
           </div>
         )}
       </div>

@@ -124,7 +124,7 @@ describe('ArtifactRow', () => {
   })
 
   it('reveals watch, copy link and open on hover without selecting the row', async () => {
-    const { actions, item } = renderRow(makeRow())
+    const { actions, item } = renderRow(makeRow({ url: 'https://artifacts.example.com/p/a1' }))
     const strip = item.querySelector('[data-revealed]') as HTMLElement
     expect(strip.dataset.revealed).toBe('false')
     fireEvent.mouseEnter(item)
@@ -136,6 +136,12 @@ describe('ArtifactRow', () => {
     expect(actions.onCopyLink).toHaveBeenCalledTimes(1)
     expect(actions.onOpen).toHaveBeenCalledTimes(1)
     expect(actions.onSelect).not.toHaveBeenCalled()
+  })
+
+  it('offers no Open action for a row without a link', () => {
+    renderRow(makeRow())
+    expect(screen.queryByRole('button', { name: /^Open / })).toBeNull()
+    expect(screen.getByRole('button', { name: /^Watch / })).toBeInTheDocument()
   })
 
   it('labels the watch action Unwatch when already watching', () => {
