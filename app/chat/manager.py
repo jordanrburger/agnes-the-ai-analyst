@@ -5128,7 +5128,18 @@ class ChatManager:
                         identity: Any = content_principal(session_row, owner) if owner else None
                         if identity is not None:
                             cache = ArtifactResolver(identity)
-                            attach_artifact_sources(frame["sources"], turn_parts, identity, cache=cache)
+                            attach_artifact_sources(
+                                frame["sources"],
+                                turn_parts,
+                                identity,
+                                cache=cache,
+                                user_text=next(
+                                    (m.content for m in recent_messages if getattr(m, "role", None) == "user"), None
+                                ),
+                                prior_parts=prior_parts,
+                                content=frame.get("content"),
+                                subject_ref=subject_ref,
+                            )
                             frame["artifacts"] = conversation_artifacts(
                                 [*prior_parts, turn_parts], identity, subject_ref=subject_ref, cache=cache
                             )

@@ -1693,7 +1693,8 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
             # a page that would answer `artifact_chat_disabled`. Same-tab,
             # same share-id addressing as Discuss.
             if pub.get("chat_enabled") and artifact_chat_enabled():
-                ask_url = origin + pages.ask_page_path(str(pub["share_id"]))
+                asked_version = number if number is not None and number != pub.get("head_version") else None
+                ask_url = origin + pages.ask_page_path(str(pub["share_id"]), asked_version)
     # The per-artifact deny-list (spec §8.5 v2): read tolerantly -- an
     # unknown key (a row retired since the row was saved, or a stray value
     # from direct DB access) is simply never matched by the menu script, not

@@ -1642,6 +1642,14 @@ function _startNewBoundArtifactConversation() {
   return _newBoundConversationPending;
 }
 
+let _pendingDockVersion = null;
+
+function _takePendingDockVersion() {
+  const version = _pendingDockVersion;
+  _pendingDockVersion = null;
+  return version;
+}
+
 function _syncArtifactDock(subject) {
   _syncNewArtifactConversationButton(subject);
   _syncLegacyCompanionButton();
@@ -1660,7 +1668,13 @@ function _syncArtifactDock(subject) {
     }
     return;
   }
+  const requested = _takePendingDockVersion();
+  if (requested) subject.version = requested;
   if (_dockChatId === currentChatId) {
+    if (requested) {
+      _showBesideChat(subject);
+      return;
+    }
     _setArtifactDockOpen(!_dockDismissed);
     return;
   }
@@ -1725,31 +1739,25 @@ async function _adoptOrCreateBoundArtifactChat(ref, { fresh = false, version = n
     }
   }
   const row = Array.isArray(rows) ? rows.find(r => r && r.id && r.artifact_chat && r.artifact_chat.bound === true) : null;
-  let result;
-  if (row && !row.artifact_chat.refused) {
-    if (!_sessionsCache.some(s => s.id === row.id)) _sessionsCache.unshift(row);
-    await openSession(row.id);
-    result = { sessionId: row.id, created: false };
-  } else {
+  _pendingDockVersion = Number.isInteger(version) && version >= 1 ? version : null;
+  try {
+    if (row && !row.artifact_chat.refused) {
+      if (!_sessionsCache.some(s => s.id === row.id)) _sessionsCache.unshift(row);
+      await openSession(row.id);
+      return { sessionId: row.id, created: false };
+    }
     let sessionId;
     try {
       sessionId = await newChat(null, ref, { ask: true });
     } catch (err) {
       if (!err || err.status !== 501) throw err;
+      _pendingDockVersion = null;
       return { sessionId: await newChat(null, ref), created: true };
     }
-    result = { sessionId, created: true };
+    return { sessionId, created: true };
+  } finally {
+    _pendingDockVersion = null;
   }
-  _dockRequestedVersion(version, result.sessionId);
-  return result;
-}
-
-function _dockRequestedVersion(version, sessionId) {
-  if (!Number.isInteger(version) || version < 1) return;
-  if (!sessionId || currentChatId !== sessionId) return;
-  const meta = _boundDiscussMeta();
-  if (!meta || !meta.subject || meta.subject.kind !== "artifact") return;
-  _showBesideChat(Object.assign({}, meta.subject, { version }));
 }
 
 {

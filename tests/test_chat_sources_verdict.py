@@ -287,7 +287,8 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
         i = src.index('frame["sources"] = sources_verdict(')
         j = src.index("await self._broadcast(live, frame)", i)
         block = src[i:j]
-        assert 'attach_artifact_sources(frame["sources"], turn_parts, identity, cache=cache)' in block
+        assert 'attach_artifact_sources(\n' in block and "turn_parts,\n" in block and "cache=cache," in block
+        assert "prior_parts=prior_parts" in block and "user_text=" in block
         assert 'frame["artifacts"] = conversation_artifacts(' in block
         assert "prior_parts" in block, "the strip is the whole conversation, not this turn alone"
         assert "profile_subject_id" in block, "the session's own subject is listed as discussed"

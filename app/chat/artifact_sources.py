@@ -675,6 +675,10 @@ def attach_artifact_sources(
     *,
     resolver: Resolver | None = None,
     cache: ArtifactResolver | None = None,
+    user_text: str | None = None,
+    prior_parts: Iterable[Any] | None = None,
+    content: str | None = None,
+    subject_ref: str | None = None,
 ) -> dict[str, Any]:
     """Append the artifacts this turn READ to a serialized verdict's claims.
 
@@ -695,15 +699,29 @@ def attach_artifact_sources(
     a declared id the viewer cannot open is dropped rather than shown as
     the model's opaque id (review on #3017).
 
+    Two more things make a source. A verified selection in the turn's user
+    message (``user_text``) is a document chip at the version the selection
+    was found in — the reader handed the model that passage, so the answer
+    is grounded in it even when no tool ran. And an artifact an EARLIER turn
+    read (``prior_parts``) is a source of an answer that names it — by id,
+    share id or title in ``content``, or through a declared ``artifact:``
+    line — without re-reading it (the TEAG-216 rule, for chips).
+
     Writes (a comment, a new version) are not sources; they are reported by
     :func:`conversation_artifacts`. Mutates and returns ``sources`` in
     place; a no-op (no lookup) when the turn neither read an artifact nor
     declared one, so the common turn costs nothing.
     """
+    from app.chat.artifact_selection import grounded_target_of
+
     reads = [u for u in artifact_uses(parts) if u.role in (ROLE_READ, ROLE_QUERIED)]
     claims = list(sources.get("claims") or [])
     declared = [c for c in claims if c.get("kind") == "artifact"]
-    if not reads and not declared:
+    selected = grounded_target_of(user_text)
+    prior_reads = [
+        u for p in (prior_parts or ()) for u in artifact_uses(p) if u.role in (ROLE_READ, ROLE_QUERIED)
+    ]
+    if not reads and not declared and selected is None and not prior_reads:
         return sources
     resolve = cache or ArtifactResolver(user, resolver)
     by_artifact: dict[str, dict[str, Any]] = {}
@@ -713,9 +731,24 @@ def attach_artifact_sources(
     # but not here (review on #3017).
     versions: dict[str, int | None] = {}
     queries: dict[str, dict[str, str | None]] = {}
-    for use in reads:
+    current_refs = {u.ref for u in reads}
+    answer = (content or "").lower()
+    declared_refs = {str(c.get("ref") or "").strip().lower() for c in declared}
+
+    def mentioned(res: dict[str, Any]) -> bool:
+        for key in ("artifact_id", "share_id", "title"):
+            value = res.get(key)
+            if isinstance(value, str) and value.strip():
+                token = value.strip().lower()
+                if token in declared_refs or token in answer:
+                    return True
+        return False
+
+    for use in [*prior_reads, *reads]:
         res = resolve(use.ref)
         if res is None or not res.get("artifact_id"):
+            continue
+        if use.ref not in current_refs and not mentioned(res):
             continue
         aid = res["artifact_id"]
         by_artifact.setdefault(aid, res)
@@ -731,6 +764,15 @@ def attach_artifact_sources(
             # a call that reported none leaves the last known time alone.
             if use.refreshed_at is not None or use.query not in per_query:
                 per_query[use.query] = use.refreshed_at
+
+    if selected is not None:
+        selected_ref, selected_version = selected
+        res = resolve(selected_ref or subject_ref or "")
+        if res is not None and res.get("artifact_id"):
+            aid = res["artifact_id"]
+            by_artifact.setdefault(aid, res)
+            if versions.get(aid) is None:
+                versions[aid] = selected_version
 
     derived: list[dict] = []
     for aid, res in by_artifact.items():

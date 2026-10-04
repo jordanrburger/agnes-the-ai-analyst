@@ -266,7 +266,7 @@ def test_an_unverified_selection_says_so_outside_the_fence(world):
     text = render_grounded(g, "Really?")
     open_line, _ = _fence_bounds(text)
     head = text.partition(open_line)[0]
-    assert "unverified" in head and "saw on screen" in head
+    assert "unverified" in head and "stored text" in head
     assert text.rstrip().endswith("Really?")
 
 

@@ -341,6 +341,25 @@ def test_the_persona_keeps_discuss_drops_only_the_read_only_rule_and_fences_the_
     assert res.pin_fingerprint == PIN_FP
 
 
+def test_a_pinned_agent_may_shape_the_format_of_answers_but_not_the_rules():
+    from app.chat.artifact_companion import FIXED_RULES_SHARED, _pin_block
+
+    block = _pin_block({"name": "Reviewer"}, "End with a closing line")
+    assert "format and structure of answers" in block
+    assert "SUBORDINATE" in block
+    assert "structure of answers" in FIXED_RULES_SHARED
+    assert "may not grant a capability" in FIXED_RULES_SHARED
+
+
+def test_both_personas_keep_the_selection_verdict_to_one_short_clause():
+    from app.chat.profiles import ARTIFACT_COMPANION_SLUG, get_profile
+
+    for slug in (DISCUSS, ARTIFACT_COMPANION_SLUG):
+        md = get_profile(slug).claude_md
+        assert "at most one short clause" in md
+        assert "not of whether the quote is true" in md
+
+
 def test_a_forged_close_inside_the_pin_cannot_end_the_block(world):
     from app.chat.artifact_chat import ARTIFACT_CHAT_FIXED_RULES_HEADING, resolve_bound_session
     from app.chat.artifact_companion import PIN_BLOCK_CLOSE, pin_block_bounds
@@ -756,9 +775,7 @@ def _compose(session, raw, user=USER):
 def test_a_selection_in_the_subject_names_its_target(sel_world):
     text, grounded = _compose(_session(), {"exact": "grew 12 %", "target": {"artifact": "shr_cur", "version": 2}})
     assert grounded.verified and grounded.version == 2
-    assert text.startswith(
-        "Selection from the document — verified: this passage occurs in version 2 of the artifact shr_cur."
-    )
+    assert text.startswith("Selection from the document — verified: occurs in version 2 of the artifact shr_cur.")
     assert grounded.audit_params("chat_1")["artifact_ref"] == "shr_cur"
     assert "grew 12 %" not in json.dumps(grounded.audit_params("chat_1"))
 

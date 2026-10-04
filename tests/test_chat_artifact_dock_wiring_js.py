@@ -70,7 +70,7 @@ const toasts = [];
 const notes = [];
 let finderRows = [];
 async function api(url) { calls.push(['api', url]); return finderRows; }
-async function openSession(id) { calls.push(['openSession', id]); currentChatId = id; }
+async function openSession(id) { calls.push(['openSession', id]); currentChatId = id; const row = _sessionsCache.find((r) => r.id === id); _syncArtifactDock(row ? row.subject : null); }
 async function newChat(slug, ref, opts) { calls.push(['newChat', slug, ref, opts || null]); return 'new-1'; }
 function showToast(t, k) { toasts.push([t, k]); }
 function renderSystemNote(text, tone, opts) { notes.push({ text, tone, label: opts && opts.action && opts.action.label, go: opts && opts.action && opts.action.onClick }); }
@@ -365,6 +365,52 @@ console.log(JSON.stringify({ status, n: calls.filter((c) => c[0] === 'newChat').
     assert out == {"status": 409, "n": 1}
 
 
+def test_the_first_dock_of_an_adopted_conversation_uses_the_requested_version_never_the_head():
+    out = _node(
+        """
+finderRows = [BOUND];
+_sessionsCache = [BOUND];
+await _adoptOrCreateBoundArtifactChat('shr_q3', { version: 2 });
+await tick(); await tick();
+console.log(JSON.stringify({ versions: mints.map((m) => m.body.versions), target: _artifactDock.target() }));
+"""
+    )
+    assert out["versions"] == [[2]]
+    assert out["target"]["version"] == 2
+
+
+def test_the_subject_line_shows_the_docked_version():
+    out = _node(
+        """
+const line = mk('div', 'chat-subject');
+const link = mk('a', 'chat-subject-link');
+const ver = mk('span', 'chat-subject-version');
+finderRows = [BOUND];
+_sessionsCache = [BOUND];
+await _adoptOrCreateBoundArtifactChat('shr_q3', { version: 2 });
+_syncSubjectLine(SUBJECT);
+console.log(JSON.stringify({ text: ver.textContent }));
+""",
+        extra="const SUBJECT_TITLE_MAX = 120;\nfunction _syncFoldCommentNote() {}\nfunction _syncArtifactStarterChips() {}\n" + _function("_syncSubjectLine"),
+    )
+    assert out["text"] == "(v2)"
+
+
+def test_a_requested_version_does_not_leak_into_a_later_conversation():
+    out = _node(
+        """
+finderRows = [];
+await _adoptOrCreateBoundArtifactChat('shr_q3', { version: 2 });
+_sessionsCache = [BOUND];
+currentChatId = 'b1';
+_syncArtifactDock(SUBJECT);
+await tick();
+console.log(JSON.stringify({ target: _artifactDock.target() }));
+"""
+    )
+    assert out["target"]["version"] == 3
+
+
 def test_the_requested_version_is_docked_once_the_conversation_is_open():
     out = _node(
         """
@@ -382,7 +428,7 @@ console.log(JSON.stringify({ res, target: _artifactDock.target(), open: !$('chat
 
 
 @pytest.mark.parametrize("v", [None, 0, -1, 1.5, "2"])
-def test_no_or_a_bad_version_leaves_the_dock_on_the_subject(v):
+def test_no_or_a_bad_version_docks_the_subjects_own_version(v):
     out = _node(
         f"""
 finderRows = [BOUND];
@@ -391,7 +437,7 @@ await _adoptOrCreateBoundArtifactChat('shr_q3', {{ version: {json.dumps(v)} }});
 console.log(JSON.stringify({{ target: _artifactDock.target() }}));
 """
     )
-    assert out["target"] is None
+    assert out["target"]["version"] == 3
 
 
 def test_the_deep_link_reads_the_version_and_routes_a_fold_to_a_fresh_conversation():

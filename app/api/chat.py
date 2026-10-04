@@ -34,6 +34,7 @@ from app.chat.artifact_sources import (
     attach_artifact_sources,
     conversation_artifacts,
     derivation_guard,
+    has_artifact_uses,
 )
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
@@ -2494,6 +2495,9 @@ def _message_sources(
     prior_tool_calls: list[Any] | None = None,
     prior_tool_results: list[Any] | None = None,
     artifact_cache: ArtifactResolver | None = None,
+    user_text: str | None = None,
+    prior_parts: list[Any] | None = None,
+    subject_ref: str | None = None,
 ) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the
@@ -2524,7 +2528,16 @@ def _message_sources(
     # this row its artifact chips (and drops the model's own `artifact:`
     # claims, never delivered raw), not the transcript.
     with derivation_guard(getattr(m, "session_id", None), "history row", sources=sources):
-        attach_artifact_sources(sources, getattr(m, "parts", None), user, cache=artifact_cache)
+        attach_artifact_sources(
+            sources,
+            getattr(m, "parts", None),
+            user,
+            cache=artifact_cache,
+            user_text=user_text,
+            prior_parts=prior_parts,
+            content=m.content,
+            subject_ref=subject_ref,
+        )
     return sources
 
 
@@ -2558,6 +2571,9 @@ def _message_row(
     prior_tool_calls: list[Any] | None = None,
     prior_tool_results: list[Any] | None = None,
     artifact_cache: ArtifactResolver | None = None,
+    user_text: str | None = None,
+    prior_parts: list[Any] | None = None,
+    subject_ref: str | None = None,
 ) -> dict:
     return {
         "id": m.id,
@@ -2598,7 +2614,18 @@ def _message_row(
         # migration step and no DuckDB/Postgres parity surface — and a
         # better matcher improves history instead of only new answers.
         **(
-            {"sources": _message_sources(m, user, prior_tool_calls, prior_tool_results, artifact_cache)}
+            {
+                "sources": _message_sources(
+                    m,
+                    user,
+                    prior_tool_calls,
+                    prior_tool_results,
+                    artifact_cache,
+                    user_text,
+                    prior_parts,
+                    subject_ref,
+                )
+            }
             if m.role == "assistant"
             else {}
         ),
@@ -2650,9 +2677,19 @@ def _message_rows(
     prior_tool_results: list[Any] = list(seed_tool_results or [])
     artifact_cache = ArtifactResolver(user)
     out: list[dict] = []
+    prior_parts: list[Any] = []
+    user_text: str | None = None
     for m in rows:
-        out.append(_message_row(m, user, prior_tool_calls, prior_tool_results, artifact_cache))
+        out.append(
+            _message_row(
+                m, user, prior_tool_calls, prior_tool_results, artifact_cache, user_text, prior_parts, subject_ref
+            )
+        )
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
+        if m.role == "user":
+            user_text = m.content
+        elif m.role == "assistant" and has_artifact_uses(getattr(m, "parts", None)):
+            prior_parts.append(m.parts)
     last_assistant = next((row for row in reversed(out) if row.get("role") == "assistant"), None)
     if stamp_artifacts and last_assistant is not None:
         history = rows if history_rows is None else history_rows

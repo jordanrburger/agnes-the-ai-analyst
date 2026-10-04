@@ -847,7 +847,7 @@ def reader_menu_script_tag(
     return attrs + "></script>"
 
 
-def ask_page_path(ref: str) -> str:
+def ask_page_path(ref: str, version: int | None = None) -> str:
     """The main-origin path of the "Ask Agnes" companion page for the
     artifact addressed as ``ref`` — ``/artifacts/<ref>/ask``.
 
@@ -857,9 +857,11 @@ def ask_page_path(ref: str) -> str:
     whatever the caller addresses the artifact by — from the reader host
     the CURRENT share id, exactly as "Discuss in Agnes" does, so a rotated
     link cuts the companion off with the link — percent-encoded so no ref
-    can add a path segment.
+    can add a path segment. ``version`` (a non-head version the reader is
+    on) is appended as ``?v=<n>``.
     """
-    return f"/artifacts/{quote(str(ref), safe='')}/ask"
+    path = f"/artifacts/{quote(str(ref), safe='')}/ask"
+    return path if version is None else f"{path}?v={int(version)}"
 
 
 def _html_attr(name: str, value: str) -> str:

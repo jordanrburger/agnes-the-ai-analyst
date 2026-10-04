@@ -206,6 +206,16 @@ def test_a_public_link_readers_way_back_is_the_reader_host(web_client, viewer_he
     assert f'href="/artifacts/{pub["id"]}"' not in r.text
 
 
+def test_the_refusal_panel_is_centred_solid_and_leads_with_the_primary_way_back():
+    text = TEMPLATE.read_text()
+    assert "empty-state" not in text
+    assert "margin-inline: auto" in text
+    assert "var(--ds-surface)" in text and "var(--ds-border)" in text
+    assert text.index('class="ask-back"') < text.index('class="ask-head"')
+    assert 'class="btn btn-primary" href="{{ back_url }}"' in text
+    assert 'class="btn btn-secondary" href="{{ discuss_url }}"' in text
+
+
 def test_the_refusal_template_loads_no_script():
     text = TEMPLATE.read_text()
     assert "<script" not in text

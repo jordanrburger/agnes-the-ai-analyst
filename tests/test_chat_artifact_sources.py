@@ -948,3 +948,153 @@ def test_declared_artifact_claims_are_never_delivered_raw():
     # The fail-closed shape: every artifact claim goes, everything else stays.
     mixed = {"declared": True, "claims": [{"kind": "table", "ref": "t"}, {"kind": "artifact", "ref": "art_secret"}]}
     assert drop_artifact_claims(mixed) is mixed and mixed["claims"] == [{"kind": "table", "ref": "t"}]
+
+
+def _grounded_text(ref: str | None, version: int, *, verified: bool = True) -> str:
+    from app.chat.artifact_selection import GroundedSelection, Selection, render_grounded
+
+    grounded = GroundedSelection(
+        selection=Selection(exact="grew 12 %"),
+        version=version,
+        verified=verified,
+        occurrences=1 if verified else 0,
+        artifact_ref=ref,
+    )
+    return render_grounded(grounded, "what does this mean?")
+
+
+def test_a_verified_selection_is_a_document_source_even_when_no_tool_ran():
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []},
+        [{"type": "text", "text": "It means growth."}],
+        USER,
+        resolver=_resolver,
+        user_text=_grounded_text("shr_1", 2),
+    )
+
+    assert [(c["ref"], c["title"], c["version"], c["query"]) for c in out["claims"]] == [
+        ("art1", "Infra cost, last 6 months", 2, None)
+    ]
+
+
+def test_a_selection_without_a_named_artifact_uses_the_session_subject():
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []},
+        None,
+        USER,
+        resolver=_resolver,
+        user_text=_grounded_text(None, 3),
+        subject_ref="shr_1",
+    )
+
+    assert [(c["ref"], c["version"]) for c in out["claims"]] == [("art1", 3)]
+
+
+def test_an_unverified_selection_is_not_a_source():
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []},
+        None,
+        USER,
+        resolver=_resolver,
+        user_text=_grounded_text("shr_1", 2, verified=False),
+    )
+
+    assert out["claims"] == []
+
+
+def test_a_selection_never_overrides_the_version_a_tool_read():
+    parts = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 3}, _read_result(version=3))]
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []},
+        parts,
+        USER,
+        resolver=_resolver,
+        user_text=_grounded_text("shr_1", 2),
+    )
+
+    assert [c["version"] for c in out["claims"]] == [3]
+
+
+def test_an_earlier_turns_read_is_a_source_of_an_answer_that_names_it():
+    prior = [[_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]]
+    text = "See [Infra cost, last 6 months](https://a.example.com/p/shr_1) (v2)."
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []},
+        [{"type": "text", "text": text}],
+        USER,
+        resolver=_resolver,
+        prior_parts=prior,
+        content=text,
+    )
+
+    assert [(c["ref"], c["version"]) for c in out["claims"]] == [("art1", 2)]
+
+
+def test_an_earlier_turns_read_is_not_a_source_of_an_answer_that_never_names_it():
+    prior = [[_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]]
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []},
+        None,
+        USER,
+        resolver=_resolver,
+        prior_parts=prior,
+        content="Nothing about any document here.",
+    )
+
+    assert out["claims"] == []
+
+
+def test_an_earlier_turns_query_read_is_a_query_chip_when_the_answer_declares_the_artifact():
+    prior = [[_tool("mcp__agnes__artifact_query", {"artifact_id": "shr_1", "name": "infra_cost"}, _query_result())]]
+    out = attach_artifact_sources(
+        {"declared": True, "claims": [{"kind": "artifact", "ref": "shr_1", "verified": False}]},
+        None,
+        USER,
+        resolver=_resolver,
+        prior_parts=prior,
+        content="",
+    )
+
+    assert [(c["ref"], c["query"]) for c in out["claims"]] == [("art1", "infra_cost")]
+
+
+def test_the_reload_path_threads_the_selection_and_prior_reads(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import chat as chat_api
+
+    seen: list[dict] = []
+
+    def fake_attach(sources, parts, user, **kw):
+        seen.append({**kw, "prior_parts": list(kw["prior_parts"])})
+        return sources
+
+    monkeypatch.setattr(chat_api, "attach_artifact_sources", fake_attach)
+    read = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]
+
+    def row(i, role, content, parts=None):
+        return SimpleNamespace(
+            id=str(i),
+            role=role,
+            content=content,
+            tool_calls=None,
+            parts=parts,
+            sender_email=None,
+            created_at=None,
+            turn_id=None,
+            client_msg_id=None,
+            session_id="c1",
+        )
+
+    selection_text = _grounded_text("shr_1", 2)
+    rows = [
+        row(1, "user", selection_text),
+        row(2, "assistant", "a", read),
+        row(3, "user", "and then?"),
+        row(4, "assistant", "b"),
+    ]
+    chat_api._message_rows(rows, USER, subject_ref="shr_1", stamp_artifacts=False)
+
+    assert seen[0]["user_text"] == selection_text and seen[0]["prior_parts"] == []
+    assert seen[1]["user_text"] == "and then?" and seen[1]["prior_parts"] == [read]
+    assert seen[1]["subject_ref"] == "shr_1" and seen[1]["content"] == "b"
