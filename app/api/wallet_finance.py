@@ -2,26 +2,31 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
-from app.auth.access import require_resource_access
+from app.api.wallet_refs import AttentionView, PersonRef, live_condition_view, person_ref
+from app.auth.access import WALLET_READ_IDS, require_any_resource_access, require_resource_access, wallet_can_control
 from app.auth.dependencies import require_human_credential
+from app.instance_config import get_value
 from app.resource_types import ResourceType
-from src.repositories import wallet_repo
+from src.repositories import users_repo, wallet_finance_repo, wallet_repo
+from src.wallet.attention import live_conditions, reconciliation_status
 from src.wallet.chain import ChainUnavailable, chain_client
 from src.wallet.control_audit import control_state, log_control_change
 from src.wallet.mandates import MandateRefused, parse_usd
+from src.wallet.networks import BASE
 from src.wallet.notices import render_notice
 from src.wallet.refusals import WalletRefused
-from src.wallet.units import atomic_to_usd
+from src.wallet.units import atomic_to_usd, usd_to_atomic
 
 router = APIRouter(prefix="/api/v1/wallet", tags=["wallet-finance"])
 
 _wallet_manager = require_resource_access(ResourceType.WALLET, "default")
+_wallet_reader = require_any_resource_access(ResourceType.WALLET, WALLET_READ_IDS)
 
 _CSV_COLUMNS = (
     "reserved_at",
@@ -40,18 +45,57 @@ _CSV_COLUMNS = (
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
+class CurrentFigures(BaseModel):
+    as_of: datetime
+    ledger_balance_usd: str | None
+    ledger_unknown_reason: Literal["no_journal_entries"] | None
+    available_usd: str | None
+    pending_usd: str
+    pending_count: int
+    signed_pending_usd: str
+    signed_count: int
+
+
+class ChainObservation(BaseModel):
+    balance_usd: str | None
+    error: Literal["chain_mismatch", "not_configured", "chain_unavailable"] | None
+    observed_at: datetime | None
+
+
+class ReconciliationState(BaseModel):
+    status: Literal["current", "delayed", "halted"]
+    checked_at: datetime | None
+    cursor_block: int | None
+    halted_reason: str | None
+
+
+class LastDeposit(BaseModel):
+    amount_usd: str
+    at: datetime
+    tx_hash: str | None
+
+
 class WalletOverview(BaseModel):
     address: str
     network: str
+    funds: Literal["real", "test"]
+    asset: Literal["USDC"]
+    chain_id: int
     status: str
-    balance_usd: str | None
-    balance_error: str | None
-    outstanding_usd: str
+    status_changed_by: PersonRef | None
+    status_changed_at: datetime | None
+    status_reason: str | None
+    current: CurrentFigures
+    chain: ChainObservation
+    reconciliation: ReconciliationState
     settled_today_usd: str
     settled_month_usd: str
-    signed_count: int
-    scan_cursor_block: int
-    scan_halted_reason: str | None
+    period_basis: Literal["reservation_date"]
+    timezone: Literal["UTC"]
+    last_deposit: LastDeposit | None
+    low_balance_threshold_usd: str | None
+    attention: list[AttentionView]
+    can_control: bool
 
 
 class WalletState(BaseModel):
@@ -212,16 +256,44 @@ def _live_wallet(repo) -> dict[str, Any]:
     return wallet
 
 
-def _balance(wallet: dict[str, Any]) -> tuple[str | None, str | None]:
+def _chain_balance(wallet: dict[str, Any]) -> tuple[int | None, str | None]:
     try:
         chain = chain_client(wallet["network"])
         if chain.chain_id() != wallet["chain_id"]:
             return None, "chain_mismatch"
-        return atomic_to_usd(chain.balance_of(wallet["asset"], wallet["address"])), None
+        return chain.balance_of(wallet["asset"], wallet["address"]), None
     except WalletRefused:
         return None, "not_configured"
     except ChainUnavailable:
         return None, "chain_unavailable"
+
+
+def _balance(wallet: dict[str, Any]) -> tuple[str | None, str | None]:
+    balance, error = _chain_balance(wallet)
+    return _usd_or_none(balance), error
+
+
+def _person(user_id: str | None) -> PersonRef | None:
+    if not user_id:
+        return None
+    user = users_repo().get_by_id(user_id)
+    return person_ref(
+        user_id,
+        name=user.get("name") if user else None,
+        email=user.get("email") if user else None,
+        exists=user is not None,
+    )
+
+
+def _low_balance_threshold() -> int | None:
+    try:
+        return usd_to_atomic(str(get_value("wallet", "low_balance_usd", default="10")))
+    except ValueError:
+        return None
+
+
+def _minutes(key: str, default: int) -> timedelta:
+    return timedelta(minutes=int(get_value("wallet", key, default=default)))
 
 
 def _transition(from_status: str, to_status: str, action: str, actor: dict) -> dict[str, Any]:
@@ -243,24 +315,79 @@ def _transition(from_status: str, to_status: str, action: str, actor: dict) -> d
 
 
 @router.get("/overview", response_model=WalletOverview)
-def wallet_overview(_actor: dict = Depends(_wallet_manager)):
-    """The Agent Wallet's address, status, on-chain balance, outstanding and settled spend."""
+def wallet_overview(actor: dict = Depends(_wallet_reader)):
+    """The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs attention.
+
+    `current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is
+    null when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and
+    this month are dated by reservation date in UTC.
+    """
     repo = wallet_repo()
     wallet = _live_wallet(repo)
-    totals = repo.wallet_totals(wallet["id"], datetime.now(UTC))
-    balance_usd, balance_error = _balance(wallet)
+    now = datetime.now(UTC)
+    finance = wallet_finance_repo()
+    snapshot = finance.finance_snapshot(wallet["id"], now)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail={"code": "wallet_not_provisioned"})
+    chain_balance, chain_error = _chain_balance(wallet)
+    observed_at = datetime.now(UTC) if chain_error is None else None
+    threshold = _low_balance_threshold()
+    stale_after = _minutes("reconciliation_stale_minutes", 30)
+    conditions = live_conditions(
+        wallet_id=wallet["id"],
+        balance_atomic=chain_balance if threshold is not None else None,
+        low_balance_atomic=threshold or 0,
+        halted_reason=snapshot.halted_reason,
+        scan_checked_at=snapshot.scan_checked_at,
+        stale_after=stale_after,
+        overdue=finance.overdue_signed(wallet["id"], now - _minutes("unresolved_alert_minutes", 15)),
+        unexplained=finance.unexplained_since(
+            wallet["id"], now - timedelta(days=int(get_value("wallet", "attention_window_days", default=7)))
+        ),
+        now=now,
+    )
+    deposit = snapshot.last_deposit
     return {
         "address": wallet["address"],
         "network": wallet["network"],
+        "funds": "real" if wallet["network"] == BASE.key else "test",
+        "asset": "USDC",
+        "chain_id": wallet["chain_id"],
         "status": wallet["status"],
-        "balance_usd": balance_usd,
-        "balance_error": balance_error,
-        "outstanding_usd": atomic_to_usd(totals["outstanding"]),
-        "settled_today_usd": atomic_to_usd(totals["settled_today"]),
-        "settled_month_usd": atomic_to_usd(totals["settled_month"]),
-        "signed_count": totals["signed_count"],
-        "scan_cursor_block": wallet["scan_cursor_block"],
-        "scan_halted_reason": wallet["scan_halted_reason"],
+        "status_changed_by": _person(wallet.get("status_changed_by")),
+        "status_changed_at": wallet.get("status_changed_at"),
+        "status_reason": wallet.get("status_reason"),
+        "current": {
+            "as_of": snapshot.as_of,
+            "ledger_balance_usd": _usd_or_none(snapshot.ledger_balance),
+            "ledger_unknown_reason": snapshot.ledger_unknown_reason,
+            "available_usd": _usd_or_none(snapshot.available),
+            "pending_usd": atomic_to_usd(snapshot.pending),
+            "pending_count": snapshot.pending_count,
+            "signed_pending_usd": atomic_to_usd(snapshot.signed_pending),
+            "signed_count": snapshot.signed_count,
+        },
+        "chain": {"balance_usd": _usd_or_none(chain_balance), "error": chain_error, "observed_at": observed_at},
+        "reconciliation": {
+            "status": reconciliation_status(snapshot.halted_reason, snapshot.scan_checked_at, stale_after, now),
+            "checked_at": snapshot.scan_checked_at,
+            "cursor_block": snapshot.cursor_block,
+            "halted_reason": snapshot.halted_reason,
+        },
+        "settled_today_usd": atomic_to_usd(snapshot.settled_today),
+        "settled_month_usd": atomic_to_usd(snapshot.settled_month),
+        "period_basis": "reservation_date",
+        "timezone": "UTC",
+        "last_deposit": None
+        if deposit is None
+        else {
+            "amount_usd": atomic_to_usd(deposit["amount_atomic"]),
+            "at": deposit["occurred_at"],
+            "tx_hash": deposit["tx_hash"],
+        },
+        "low_balance_threshold_usd": _usd_or_none(threshold),
+        "attention": [live_condition_view(c) for c in conditions],
+        "can_control": wallet_can_control(actor),
     }
 
 

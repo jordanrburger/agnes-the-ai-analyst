@@ -149,25 +149,25 @@ def test_overview_separates_settled_and_outstanding(env, chain):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["address"] == ADDR and body["network"] == "base-sepolia" and body["status"] == "active"
-    assert body["balance_usd"] == "42" and body["balance_error"] is None
-    assert body["outstanding_usd"] == "5"
-    assert body["signed_count"] == 1
+    assert body["chain"]["balance_usd"] == "42" and body["chain"]["error"] is None
+    assert body["current"]["pending_usd"] == "5"
+    assert body["current"]["signed_count"] == 1
     assert body["settled_today_usd"] == ("1" if day_start.day > 1 else "3")
     assert body["settled_month_usd"] == "3"
-    assert body["scan_cursor_block"] == 0
-    assert body["scan_halted_reason"] is None
+    assert body["reconciliation"]["cursor_block"] is None
+    assert body["reconciliation"]["halted_reason"] is None
 
 
 def test_overview_balance_unavailable_does_not_fail(env, chain):
     chain.unavailable = True
     body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
-    assert body["balance_usd"] is None and body["balance_error"] == "chain_unavailable"
+    assert body["chain"]["balance_usd"] is None and body["chain"]["error"] == "chain_unavailable"
 
 
 def test_overview_without_rpc_reports_not_configured(env):
     r = env["client"].get(f"{API}/overview", headers=env["fin"])
     assert r.status_code == 200
-    assert r.json()["balance_usd"] is None and r.json()["balance_error"] == "not_configured"
+    assert r.json()["chain"]["balance_usd"] is None and r.json()["chain"]["error"] == "not_configured"
 
 
 def test_overview_without_wallet_is_404(env):
@@ -464,14 +464,14 @@ def _halt(env, wallet_id=None, reason="block 7 no longer has the recorded hash")
 
 
 def test_overview_reads_the_balance_on_the_wallets_network(env, chain):
-    assert env["client"].get(f"{API}/overview", headers=env["fin"]).json()["balance_usd"] == "42"
+    assert env["client"].get(f"{API}/overview", headers=env["fin"]).json()["chain"]["balance_usd"] == "42"
     assert chain.asked == ["base-sepolia"]
 
 
 def test_overview_balance_on_a_wrong_chain_rpc_is_chain_mismatch(env, chain):
     chain.chain_id_value = 8453
     body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
-    assert body["balance_usd"] is None and body["balance_error"] == "chain_mismatch"
+    assert body["chain"]["balance_usd"] is None and body["chain"]["error"] == "chain_mismatch"
 
 
 def test_resume_scan_clears_the_halt_of_the_live_wallet(env):
