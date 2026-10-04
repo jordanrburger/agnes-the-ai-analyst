@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from typing import Any
+from typing import Any, TypeVar
 
 from src.repositories import RequiresPostgresBackend, wallet_access_repo
 
@@ -16,7 +16,10 @@ class PurchasedSourceRequiresExecutor(Exception):
         super().__init__("purchased_source_requires_executor")
 
 
-def _classify[T](read: Callable[[Any], T], when_no_postgres: T) -> T:
+_T = TypeVar("_T")
+
+
+def _classify(read: Callable[[Any], _T], when_no_postgres: _T) -> _T:
     try:
         return read(wallet_access_repo())
     except RequiresPostgresBackend:

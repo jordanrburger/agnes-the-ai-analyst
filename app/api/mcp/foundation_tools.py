@@ -1282,9 +1282,12 @@ def _advertise_pinned_adapter_schemas(mcp: FastMCP) -> None:
     from app.chat.runner import adapter_tool_schema
     from src.wallet.access_adapters import ADAPTERS
 
+    tool_manager = getattr(mcp, "_tool_manager", None)
+    if tool_manager is None:
+        return
     for adapter in ADAPTERS.values():
         for adapter_tool in adapter.tools:
-            registered = mcp._tool_manager.get_tool(adapter_tool.exposed_name)
+            registered = tool_manager.get_tool(adapter_tool.exposed_name)
             if registered is None:
                 raise LookupError(adapter_tool.exposed_name)
             registered.parameters = adapter_tool_schema(adapter_tool.input_schema)
