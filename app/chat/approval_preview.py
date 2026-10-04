@@ -160,6 +160,7 @@ PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
             "title",
             "note",
             "design_system",
+            "clear_design_system",
             "queries",
             "summary",
             "keywords",
@@ -711,21 +712,43 @@ def _inherited_bundle(base_row: dict | None) -> tuple[list[dict] | None, list[st
     return [q.as_dict() for q in manifest.queries], []
 
 
-def _design_system(args: dict, artifact: dict | None) -> dict | None:
-    """The design-system reference the version declares against the
-    artifact's current one. A version is branded only by what it itself
-    declares — publishing without ``design_system`` CLEARS the artifact's
-    reference — so "omitted" over a branded artifact is a change and is
-    said. ``changed`` is ``None`` when the artifact cannot be opened (its
-    reference is registry data); ``None`` altogether when neither side has
-    one."""
+def _design_system(args: dict, artifact: dict | None, base_row: dict | None) -> dict | None:
     ref = args.get("design_system")
-    new = ref.strip() if isinstance(ref, str) and ref.strip() else None
+    base = str(base_row["design_system_ref"]) if base_row and base_row.get("design_system_ref") else None
+    if args.get("clear_design_system") is True:
+        change, new = "cleared", None
+    elif isinstance(ref, str):
+        change, new = "replaced", (ref.strip() or None)
+    else:
+        change, new = "inherited", base
     current = artifact.get("design_system_ref") if artifact else None
     current = str(current) if current else None
-    if new is None and current is None:
+    if new is None and current is None and base is None:
         return None
-    return {"new": new, "current": current, "changed": (new != current) if artifact else None}
+    return {
+        "change": change,
+        "new": new,
+        "base": base,
+        "current": current,
+        "changed": (new != current) if artifact else None,
+    }
+
+
+def _inherited_design_system_refusal(args: dict, base_row: dict | None) -> list[str]:
+    if args.get("clear_design_system") is True or isinstance(args.get("design_system"), str):
+        return []
+    if not base_row or not base_row.get("design_system_ref"):
+        return []
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.service import ArtifactsService, RefChange
+
+    try:
+        ArtifactsService.resolve_design_system_ref(RefChange("omitted"), base_row, _design_systems())
+    except ArtifactError as exc:
+        return [_plain_refusal(exc.message)]
+    except Exception:
+        logger.debug("artifact approval preview: inherited design system check failed", exc_info=True)
+    return []
 
 
 def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, *, engine: bool = False) -> dict | None:
@@ -895,6 +918,8 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         for key in ("base_version", "title", "note", "design_system", "queries"):
             if args.get(key) is not None:
                 full[key] = args[key]
+        if args.get("clear_design_system") is True and args.get("design_system") is None:
+            full["design_system"] = None
         _artifact_summary_payload(full, args.get("summary"), args.get("keywords"))
         preview["require_head"] = args.get("require_head") is True
         if preview["require_head"]:
@@ -941,15 +966,20 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         # forward (#3020) — shown, from the same service rule, so the card
         # never says "no live data" about a version that keeps it.
         inherited_from = None
-        if checked is not None and submitted is None and artifact:
-            base_number = preview["base_version"] if preview["base_version"] is not None else head
+        base_number = preview["base_version"] if preview["base_version"] is not None else head
+        base_row = None
+        if artifact:
             base_row = head_row if base_number == head else _head_version_row(str(artifact["id"]), base_number)
+        if checked is not None and submitted is None and artifact:
             inherited, inherited_refusals = _inherited_bundle(base_row)
             if inherited is not None:
                 submitted, inherited_from = inherited, base_number
             preview["refusals"] = list(dict.fromkeys(preview["refusals"] + inherited_refusals))
         preview["live_data"] = _live_data(submitted, invalid, head_row, readable, inherited_from)
-        preview["design_system"] = _design_system(args, artifact)
+        preview["design_system"] = _design_system(args, artifact, base_row)
+        preview["refusals"] = list(
+            dict.fromkeys(preview["refusals"] + _inherited_design_system_refusal(args, base_row))
+        )
     return preview
 
 

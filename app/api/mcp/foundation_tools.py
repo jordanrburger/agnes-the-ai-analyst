@@ -7393,6 +7393,7 @@ def register_foundation_tools(
         title: str | None = None,
         note: str | None = None,
         design_system: str | None = None,
+        clear_design_system: bool = False,
         queries: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
@@ -7422,15 +7423,19 @@ def register_foundation_tools(
             markdown_source: The same document as Markdown, alongside ``html`` only.
             title:           New title — renames the artifact as well as this version.
             note:            One-line description of what changed (max 500 characters).
-            design_system:   The design system version this version is
-                              authored against, as ``<id or slug>@<version>``
-                              (the ``@<version>`` part is required, as for
-                              ``artifact_create``). A version is branded only by
-                              what it itself declares: a version published
-                              WITHOUT it clears the artifact's design-system
-                              provenance. When updating a branded artifact,
-                              send its current ``design_system`` again (from
-                              ``artifact_get`` / its meta).
+            design_system:   A new design system for this version, as
+                              ``<id or slug>@<version>`` (the ``@<version>``
+                              part is required, as for ``artifact_create``;
+                              it is stored as ``ds_<id>@<version>``). Omit it
+                              to keep the base version's design system — a
+                              version inherits it; there is no need to send
+                              it again. If the inherited design system is no
+                              longer available the publish is refused with
+                              ``409 design_system_unavailable``: send a new
+                              one or clear it.
+            clear_design_system: Remove the design system from this version
+                              (the document itself is unchanged). Mutually
+                              exclusive with ``design_system``.
             queries:         Optional live-data bundle replacing this
                               version's ``queries.json`` (see
                               ``artifact_create``). Omitted (or null), the
@@ -7469,8 +7474,12 @@ def register_foundation_tools(
             payload["title"] = title
         if note is not None:
             payload["note"] = note
+        if design_system is not None and clear_design_system:
+            raise ValueError("send either design_system or clear_design_system, not both")
         if design_system is not None:
             payload["design_system"] = design_system
+        elif clear_design_system:
+            payload["design_system"] = None
         if queries is not None:
             payload["queries"] = queries
         if require_head:
@@ -8705,8 +8714,9 @@ def register_foundation_tools(
 
         Call this before authoring a artifact that names a design
         system, to resolve the version to author against (the user's
-        requested one, or ``head_version``) — then pass ``"<id>@<n>"`` or
-        the bare slug/id as ``artifact_create``'s ``design_system``.
+        requested one, or ``head_version``) — then pass ``"<id>@<n>"`` (or
+        ``"<slug>@<n>"``; the ``@<n>`` is required) as ``artifact_create``'s
+        ``design_system``.
 
         Args:
             ref: A design system's ``slug`` or ``ds_...`` id.

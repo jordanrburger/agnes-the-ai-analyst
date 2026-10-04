@@ -328,19 +328,23 @@
       });
   }
 
-  /** The design-system reference the version declares, against the
-   *  artifact's current one. Publishing WITHOUT one clears the artifact's
-   *  reference, so "none" over a branded artifact is a change and is said. */
   function designSystemNote(preview) {
     var ds = preview && preview.design_system;
     if (!ds || typeof ds !== "object") { return null; }
     var next = typeof ds.new === "string" && ds.new ? ds.new : null;
     var current = typeof ds.current === "string" && ds.current ? ds.current : null;
+    var base = typeof ds.base === "string" && ds.base ? ds.base : null;
+    if (ds.change === "inherited") {
+      return next ? "Design system: " + next + " (kept from the base version)." : null;
+    }
+    if (ds.change === "cleared") {
+      var removed = base || current;
+      return removed ? "Design system: none — this version removes " + removed + "." : "Design system: none.";
+    }
     if (ds.changed !== true && ds.changed !== false) {
       return next ? "Design system: " + next + "." : null;
     }
     if (ds.changed === false) { return "Design system: " + (next || "none") + " (unchanged)."; }
-    if (!next && current) { return "Design system: none — this version clears " + current + " from the artifact."; }
     if (next && current) { return "Design system: " + next + " (the current version uses " + current + ")."; }
     if (next) { return "Design system: " + next + " (the current version has none)."; }
     return null;

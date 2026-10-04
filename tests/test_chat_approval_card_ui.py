@@ -785,23 +785,32 @@ def test_a_changed_row_limit_or_description_is_said_per_query():
     )
 
 
-def test_the_design_system_reference_is_said_with_what_it_replaces_or_clears():
+def test_the_design_system_is_said_as_inherited_replaced_or_cleared():
+    def ds(change, new, current, base=None, changed=True):
+        return {"change": change, "new": new, "current": current, "base": base, "changed": changed}
+
     res = _describe(
         {
             "none": _version(design_system=None),
-            "swap": _version(design_system={"new": "acme@3", "current": "acme@2", "changed": True}),
-            "same": _version(design_system={"new": "acme@2", "current": "acme@2", "changed": False}),
-            "clears": _version(design_system={"new": None, "current": "acme@2", "changed": True}),
-            "adds": _version(design_system={"new": "acme@1", "current": None, "changed": True}),
-            "unknown": _version(readable=False, design_system={"new": "acme@1", "current": None, "changed": None}),
+            "swap": _version(design_system=ds("replaced", "acme@3", "acme@2", "acme@2")),
+            "same": _version(design_system=ds("replaced", "acme@2", "acme@2", "acme@2", changed=False)),
+            "adds": _version(design_system=ds("replaced", "acme@1", None)),
+            "unknown": _version(readable=False, design_system=ds("replaced", "acme@1", None, changed=None)),
+            "kept": _version(design_system=ds("inherited", "acme@2", "acme@2", "acme@2", changed=False)),
+            "kept_none": _version(design_system=ds("inherited", None, "acme@2", None)),
+            "clears": _version(design_system=ds("cleared", None, "acme@2", "acme@1")),
+            "clears_head": _version(design_system=ds("cleared", None, "acme@2")),
         }
     )
     assert res["none"]["designSystemNote"] is None
     assert res["swap"]["designSystemNote"] == "Design system: acme@3 (the current version uses acme@2)."
     assert res["same"]["designSystemNote"] == "Design system: acme@2 (unchanged)."
-    assert res["clears"]["designSystemNote"] == "Design system: none — this version clears acme@2 from the artifact."
     assert res["adds"]["designSystemNote"] == "Design system: acme@1 (the current version has none)."
     assert res["unknown"]["designSystemNote"] == "Design system: acme@1."
+    assert res["kept"]["designSystemNote"] == "Design system: acme@2 (kept from the base version)."
+    assert res["kept_none"]["designSystemNote"] is None
+    assert res["clears"]["designSystemNote"] == "Design system: none — this version removes acme@1."
+    assert res["clears_head"]["designSystemNote"] == "Design system: none — this version removes acme@2."
 
 
 def test_render_puts_query_names_and_sql_in_text_nodes():
@@ -825,7 +834,7 @@ def test_render_puts_query_names_and_sql_in_text_nodes():
             ],
             "queries_omitted": 2,
         },
-        design_system={"new": hostile, "current": None, "changed": True},
+        design_system={"change": "replaced", "new": hostile, "current": None, "base": None, "changed": True},
     )
     script = (
         _DOM_STUB

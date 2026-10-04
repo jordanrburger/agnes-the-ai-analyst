@@ -35382,6 +35382,7 @@
                 "type": "null"
               }
             ],
+            "description": "The design system this version follows, as '<id-or-slug>@<n>' (stored as 'ds_<id>@<n>'). Omitted keeps the base version's design system; null removes it; a value replaces it.",
             "title": "Design System"
           },
           "html": {

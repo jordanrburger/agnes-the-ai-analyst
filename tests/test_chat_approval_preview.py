@@ -1188,35 +1188,57 @@ def test_an_unreadable_artifact_still_shows_the_submitted_queries_but_nothing_fr
     svc.store.get_bytes.assert_not_called()
 
 
-def test_the_design_system_reference_is_compared_with_the_artifacts_current_one(monkeypatch):
-    """A version is branded only by what it declares: publishing without
-    `design_system` CLEARS the artifact's reference. The card says the new
-    reference and what it replaces or clears (review round 2, #1)."""
-    branded = {**ARTIFACT, "design_system_ref": "acme@2"}
+def test_the_design_system_is_previewed_as_inherited_replaced_or_cleared(monkeypatch):
+    branded = {**ARTIFACT, "design_system_ref": "ds_a@2"}
+    base_ref = {"value": "ds_a@2"}
     monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(branded))
     monkeypatch.setattr(access, "effective_level", lambda user, artifact: "read")
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"host": "hub.example.com"})
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: _head_row()))
+    monkeypatch.setattr(
+        "src.repositories.artifacts_repo",
+        lambda: MagicMock(get_version=lambda *a: {**_head_row(), "design_system_ref": base_ref["value"]}),
+    )
     monkeypatch.setattr("src.artifacts.service.service", lambda: MagicMock())
+    monkeypatch.setattr(ap, "_inherited_design_system_refusal", lambda args, base_row: [])
 
     def _preview(args):
         return ap.build_artifact_preview(
             "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "markdown": "x", **args}, USER
         )["design_system"]
 
-    assert _preview({"design_system": "acme@3"}) == {"new": "acme@3", "current": "acme@2", "changed": True}
-    assert _preview({"design_system": "acme@2"}) == {"new": "acme@2", "current": "acme@2", "changed": False}
-    assert _preview({}) == {"new": None, "current": "acme@2", "changed": True}, "omitting it clears the reference"
-    assert _preview({"design_system": "   "}) == {"new": None, "current": "acme@2", "changed": True}
+    def ds(change, new, base="ds_a@2", current="ds_a@2", changed=True):
+        return {"change": change, "new": new, "base": base, "current": current, "changed": changed}
+
+    assert _preview({}) == ds("inherited", "ds_a@2", changed=False)
+    assert _preview({"design_system": "ds_b@1"}) == ds("replaced", "ds_b@1")
+    assert _preview({"design_system": "ds_a@2"}) == ds("replaced", "ds_a@2", changed=False)
+    assert _preview({"clear_design_system": True}) == ds("cleared", None)
+    assert _preview({"design_system": "   "}) == ds("replaced", None)
 
     plain = {**ARTIFACT, "design_system_ref": None}
+    base_ref["value"] = None
     monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(plain))
-    assert _preview({}) is None, "no reference either side: nothing to say"
-    assert _preview({"design_system": "acme@1"}) == {"new": "acme@1", "current": None, "changed": True}
+    assert _preview({}) is None, "no reference on any side: nothing to say"
+    assert _preview({"design_system": "ds_b@1"}) == ds("replaced", "ds_b@1", base=None, current=None)
 
     monkeypatch.setattr(access, "effective_level", lambda user, artifact: None)
-    assert _preview({"design_system": "acme@1"}) == {"new": "acme@1", "current": None, "changed": None}
+    assert _preview({"design_system": "ds_b@1"}) == ds("replaced", "ds_b@1", base=None, current=None, changed=None)
     assert _preview({}) is None
+
+
+def test_an_inherited_design_system_that_is_gone_is_a_refusal_on_the_card(monkeypatch):
+    from src.artifacts.service import ArtifactsService
+
+    repo = MagicMock()
+    repo.get.return_value = None
+    monkeypatch.setattr(ap, "_design_systems", lambda: repo)
+    gone = {"design_system_ref": "ds_a@2", "design_system_ref_state": "resolved"}
+    assert ap._inherited_design_system_refusal({}, gone)
+    assert ap._inherited_design_system_refusal({"clear_design_system": True}, gone) == []
+    assert ap._inherited_design_system_refusal({"design_system": "ds_b@1"}, gone) == []
+    unresolved = {"design_system_ref": "brand@1", "design_system_ref_state": "unresolved"}
+    assert ap._inherited_design_system_refusal({}, unresolved)
+    assert ArtifactsService.resolve_design_system_ref is not None
 
 
 def test_a_changed_row_limit_or_description_is_a_change_and_is_said_per_query(readable, monkeypatch):

@@ -1010,6 +1010,7 @@ class ArtifactsPgRepository:
         design_system_ref: str | None,
         summary: str | None = None,
         keywords: list[str] | None = None,
+        design_system_ref_state: str | None = None,
     ) -> None:
         """Write the ``reserved`` row that claims the object keys.
 
@@ -1023,10 +1024,10 @@ class ArtifactsPgRepository:
                 INSERT INTO artifact_versions
                   (artifact_id, number, state, author_user_id, author_agent_id, title, note,
                    base_version, source_type, html_key, source_key, design_system_ref,
-                   summary, keywords, summary_source)
+                   design_system_ref_state, summary, keywords, summary_source)
                 VALUES
                   (:pid, :n, 'reserved', :author, :agent, :title, :note, :base, :stype, :hkey, :skey, :ds,
-                   :summary, CAST(:keywords AS jsonb), :ssource)
+                   :ds_state, :summary, CAST(:keywords AS jsonb), :ssource)
                 """
             ),
             {
@@ -1044,6 +1045,7 @@ class ArtifactsPgRepository:
                 "hkey": html_key,
                 "skey": source_key,
                 "ds": design_system_ref,
+                "ds_state": design_system_ref_state or ("resolved" if design_system_ref else None),
             },
         )
 
@@ -1385,6 +1387,7 @@ class ArtifactsPgRepository:
                 {"id": artifact_id, "n": pub["head_version"]},
             ).first()
             if live:
+                self._mirror_head_refs(conn, artifact_id, int(pub["head_version"]))
                 return int(pub["head_version"])
         latest = conn.execute(
             sa.text("SELECT max(number) FROM artifact_versions WHERE artifact_id = :id AND state = 'live'"),
@@ -1403,7 +1406,19 @@ class ArtifactsPgRepository:
             ),
             {"h": latest, "mode": head_mode, "id": artifact_id},
         )
+        self._mirror_head_refs(conn, artifact_id, latest)
         return int(latest) if latest is not None else None
+
+    @staticmethod
+    def _mirror_head_refs(conn: Connection, artifact_id: str, head: int | None) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET design_system_ref = ("
+                "SELECT design_system_ref FROM artifact_versions WHERE artifact_id = :id AND number = :h"
+                ") WHERE id = :id"
+            ),
+            {"id": artifact_id, "h": head},
+        )
 
     def claim_expired_reserved(self, older_than: datetime) -> list[dict[str, Any]]:
         """Take every ``reserved`` row whose upload never landed; the rows.

@@ -581,8 +581,7 @@ class TestArtifactQueriesBundle:
         assert posted["queries"] == queries
 
     def test_update_sends_design_system(self):
-        """A version without ``design_system`` clears the artifact's
-        provenance, so the MCP path must be able to carry it like REST/CLI."""
+        """A new design system travels to the REST body like REST/CLI."""
         mod = _import_mod()
         data = {"number": 2, "state": "live"}
 
@@ -603,6 +602,27 @@ class TestArtifactQueriesBundle:
             _run(mod.artifact_update("pub1", 1, markdown="# v2"))
 
         assert "design_system" not in mock_post.call_args[1]["json"]
+
+    def test_update_clears_design_system_with_an_explicit_null(self):
+        mod = _import_mod()
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"number": 2}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_update("pub1", 1, markdown="# v2", clear_design_system=True))
+
+        posted = mock_post.call_args[1]["json"]
+        assert "design_system" in posted and posted["design_system"] is None
+
+    def test_update_refuses_both_a_design_system_and_a_clear(self):
+        mod = _import_mod()
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"number": 2}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            with pytest.raises(ValueError):
+                _run(mod.artifact_update("pub1", 1, markdown="# v2", design_system="corp@2", clear_design_system=True))
+        mock_post.assert_not_called()
 
 
 # ── artifact_data / artifact_refresh ─────────────────────────────────────────
