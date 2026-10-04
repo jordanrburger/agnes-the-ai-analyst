@@ -184,3 +184,11 @@ def test_deleting_threads_removes_signals_and_capture_state(pg_engine, monkeypat
     assert repo.delete_threads([("chat", "c1"), ("chat", "c3"), ("analyst", "c2")]) == 2
     assert [r["thread_id"] for r in repo.list_signals(limit=10)] == ["c2"]
     assert repo.pending_captures(source="chat", prompt_version=2, thread_ids=["c3"]) == {}
+
+
+def test_a_failed_capture_never_reopens_a_completed_capture_of_the_same_state(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    _replace(repo, [_row(0, "done")])
+    assert _incomplete(repo) is None
+    assert repo.pending_captures(source="chat", prompt_version=2, thread_ids=["c1"]) == {}
+    assert [r["subject"] for r in repo.list_signals(limit=10)] == ["done"]

@@ -342,11 +342,27 @@ accepted on the model's word alone — plus a short `statement` and an
 rather than stored — it is a statement about one person, and this release has
 no hand-off to a personal-memory notebook for it yet. The remaining results
 are stored in `memory_signals`, admin-only via
-`GET /api/memory/signals` or `agnes admin memory signals list`. A run that
-skips or fails any excerptable lesson (a spent deadline, a provider error)
-makes no changes to the stored set for that conversation rather than
-replacing it with a partial one — see `src/corporate_memory/capture.py`.
-Nothing here is delivered to agents yet; this is the capture stage only.
+`GET /api/memory/signals` or `agnes admin memory signals list`. Email addresses
+and phone numbers in the `statement` and `evidence_quote` are replaced with
+`[email]` / `[phone]` before storage; `pii_findings` records which kinds were
+found.
+
+Each conversation's capture state lives in `memory_signal_captures`, keyed
+`(source, thread_id, prompt_version)`, apart from the signals themselves. A
+completed capture — including one that found nothing — records the
+`conversation_end` it covered, so a slower capture of an older state of the
+same conversation can never write over it. A run that skips or fails any
+excerptable lesson (a spent deadline, a provider error) leaves the stored set
+untouched rather than replacing it with a partial one, and marks the capture
+`pending` together with the lesson references it needs. Both drivers retry a
+pending capture from those references on a later tick without paying for the
+facet call again: the chat driver holds its watermark on the page and reports
+`signals_recaptured`; the analyst driver leaves the session unprocessed so the
+runner offers it again. After three incomplete attempts the capture is
+`abandoned` and the previous set stays. See `src/corporate_memory/capture.py`.
+Deleting a chat or an account, and transcript retention, delete a
+conversation's signals and capture state together with its facets. Nothing
+here is delivered to agents yet; this is the capture stage only.
 
 ## Triggering a run manually
 

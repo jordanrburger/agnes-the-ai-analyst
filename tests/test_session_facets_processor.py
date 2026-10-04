@@ -582,3 +582,50 @@ def test_run_processor_hands_the_tick_deadline_to_the_processor(tmp_path, monkey
     assert len(seen) == 1 and seen[0] is not None
     assert t0 + 25.0 < seen[0] <= t0 + 30.0 + 1.0
     assert TICK_DEADLINE.get() is None, "the deadline must not leak past the call"
+
+
+def _cached_session(tmp_path, monkeypatch, mod):
+    from src.session_analysis.record import PROMPT_VERSION
+
+    path = _write_session(tmp_path)
+    end = mod.record_from_turns(mod.parse_jsonl(path), thread_id="s1", user_id=None).conversation_end
+    return path, end, FakeRepo(cache={"s1": (end, PROMPT_VERSION)})
+
+
+def test_an_incomplete_capture_leaves_the_session_for_the_next_tick(tmp_path, monkeypatch):
+    import services.session_processors.facets as mod
+
+    repo = FakeRepo()
+    monkeypatch.setattr(mod, "capture_memory_signals", lambda *a, **kw: mod.CaptureStatus.PENDING)
+    proc = FacetsProcessor(extractor=FakeExtractor(), model="m1", repo_factory=lambda: repo)
+    with pytest.raises(mod.MemoryCaptureIncomplete):
+        proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
+    assert ("analyst", "s1") in repo.rows
+
+
+def test_a_cached_session_with_a_pending_capture_is_retried_without_re_extraction(tmp_path, monkeypatch):
+    import services.session_processors.facets as mod
+
+    path, end, repo = _cached_session(tmp_path, monkeypatch, mod)
+    refs = [{"kind": "user_taught", "subject": "revenue", "turn_ids": [0]}]
+    monkeypatch.setattr(mod, "pending_captures", lambda source, ids: {"s1": (end, refs)})
+    retried = []
+    monkeypatch.setattr(
+        mod, "retry_capture", lambda record, stored, *a, **kw: retried.append(stored) or mod.CaptureStatus.STORED
+    )
+    extractor = FakeExtractor()
+    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
+    assert proc.process_session(path, "alice", "sess.jsonl", conn=None) == ProcessorResult(items_count=0)
+    assert retried == [refs]
+    assert repo.rows == {}
+
+
+def test_a_retry_still_incomplete_keeps_the_session_unprocessed(tmp_path, monkeypatch):
+    import services.session_processors.facets as mod
+
+    path, end, repo = _cached_session(tmp_path, monkeypatch, mod)
+    monkeypatch.setattr(mod, "pending_captures", lambda source, ids: {"s1": (end, [])})
+    monkeypatch.setattr(mod, "retry_capture", lambda *a, **kw: mod.CaptureStatus.PENDING)
+    proc = FacetsProcessor(extractor=FakeExtractor(), model="m1", repo_factory=lambda: repo)
+    with pytest.raises(mod.MemoryCaptureIncomplete):
+        proc.process_session(path, "alice", "sess.jsonl", conn=None)

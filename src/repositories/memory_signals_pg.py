@@ -146,6 +146,8 @@ class MemorySignalsPgRepository:
             state = self._capture_state(conn, source, thread_id, prompt_version)
             if self._is_stale(state, conversation_end):
                 return None
+            if state is not None and state.status == CAPTURE_COMPLETE and state.conversation_end == conversation_end:
+                return None
             retrying = (
                 state is not None and state.status == CAPTURE_PENDING and state.conversation_end == conversation_end
             )

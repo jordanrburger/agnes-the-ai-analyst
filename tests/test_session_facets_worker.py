@@ -307,6 +307,57 @@ def test_a_capture_failure_still_counts_the_conversation_processed(monkeypatch):
     assert marks.value == (datetime.fromisoformat("2026-09-01T11:00:00+00:00"), "c0")
 
 
+def test_an_incomplete_capture_holds_the_page(monkeypatch):
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(1))
+    monkeypatch.setattr(mod, "capture_memory_signals", lambda *a, **kw: mod.CaptureStatus.PENDING)
+    out = run_session_facets({})
+    assert "c0" in facets.rows
+    assert out["budget_exhausted"] is True
+    assert marks.value is None
+
+
+def test_a_cached_conversation_with_a_pending_capture_is_retried_without_re_extraction(monkeypatch):
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    end = datetime.fromisoformat("2026-09-01T10:00:00+00:00")
+    facets.cache = {"c0": (end, PROMPT_VERSION)}
+    refs = [{"kind": "user_taught", "subject": "bench", "turn_ids": [0]}]
+    monkeypatch.setattr(mod, "pending_captures", lambda source, ids: {"c0": (end, refs)} if "c0" in ids else {})
+    retried = []
+    monkeypatch.setattr(
+        mod,
+        "retry_capture",
+        lambda record, stored, *a, **kw: retried.append((record.thread_id, stored)) or mod.CaptureStatus.STORED,
+    )
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(1))
+    out = run_session_facets({})
+    assert retried == [("c0", refs)]
+    assert out["signals_recaptured"] == 1
+    assert out["processed"] == 0
+    assert "c0" not in facets.rows
+    assert marks.value == (datetime.fromisoformat("2026-09-01T11:00:00+00:00"), "c0")
+
+
+def test_a_pending_capture_for_an_older_state_is_not_retried(monkeypatch):
+    import app.worker.kinds_session_facets as mod
+
+    facets, _marks = _enable(monkeypatch, mod)
+    end = datetime.fromisoformat("2026-09-01T10:00:00+00:00")
+    facets.cache = {"c0": (end, PROMPT_VERSION)}
+    older = datetime.fromisoformat("2026-09-01T09:00:00+00:00")
+    monkeypatch.setattr(mod, "pending_captures", lambda source, ids: {"c0": (older, [])})
+    retried = []
+    monkeypatch.setattr(mod, "retry_capture", lambda *a, **kw: retried.append(1))
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(1))
+    out = run_session_facets({})
+    assert retried == []
+    assert out["signals_recaptured"] == 0
+
+
 def test_cached_conversations_are_skipped_not_re_extracted(monkeypatch):
 
     import app.worker.kinds_session_facets as mod
