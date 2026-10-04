@@ -1,6 +1,7 @@
 import { Button, Popover, Textarea } from '@keboola/design'
 import { useEffect, useState } from 'react'
 import { MAX_COMMENT } from './api'
+import { TYPE } from './styles'
 import type { PreviewFeedback } from './types'
 
 interface FeedbackProps {
@@ -70,11 +71,7 @@ export function FeedbackButton({ initial, onSend }: FeedbackProps) {
             onValueChange={setComment}
           />
           <div className="tw:flex tw:items-center tw:justify-between">
-            <span
-              role="status"
-              className="tw:text-sm"
-              style={{ color: 'var(--ds-text-secondary)' }}
-            >
+            <span role="status" style={TYPE.body}>
               {state === 'sent' && 'Thanks, saved.'}
               {state === 'failed' && 'Could not send. Try again.'}
             </span>

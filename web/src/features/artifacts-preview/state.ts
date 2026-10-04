@@ -1,7 +1,23 @@
-import type { Collection, FacetQuery, ListQuery, PreviewSearch, StatusFilter } from './types'
+import type {
+  Collection,
+  FacetQuery,
+  ListQuery,
+  PreviewSearch,
+  SortKey,
+  StatusFilter,
+} from './types'
 
-const COLLECTIONS: readonly Collection[] = ['all', 'mine', 'shared', 'watching', 'agents', 'trash']
+const COLLECTIONS: readonly Collection[] = [
+  'all',
+  'mine',
+  'shared',
+  'watching',
+  'agents',
+  'trash',
+  'instance',
+]
 const STATUSES: readonly StatusFilter[] = ['all', 'final', 'draft']
+export const SORTS: readonly SortKey[] = ['updated', 'created', 'title', 'opens']
 
 function text(raw: unknown): string | undefined {
   return typeof raw === 'string' && raw.trim() !== '' ? raw : undefined
@@ -18,6 +34,9 @@ export function validateSearch(raw: Record<string, unknown>): PreviewSearch {
     const value = text(raw[key])
     if (value !== undefined) out[key] = value
   }
+  const sort = SORTS.find((k) => k === raw.sort)
+  if (sort && sort !== 'updated') out.sort = sort
+  if (raw.live === true || raw.live === 'true') out.live = true
   return out
 }
 
@@ -41,6 +60,8 @@ export function collectionScope(collection: Collection): Scope {
       return { view: 'all', watching: true, include_trashed: false }
     case 'agents':
       return { view: 'mine', made_by_agents: true, include_trashed: false }
+    case 'instance':
+      return { view: 'instance', include_trashed: false }
     case 'trash':
       return { view: 'all', include_trashed: true, status: 'trashed' }
     default:
@@ -55,6 +76,7 @@ export function refinements(search: PreviewSearch): Partial<FacetQuery> {
   if (search.owner) out.owner = search.owner
   if (search.agent) out.agent = search.agent
   if (search.label) out.tag = search.label
+  if (search.live) out.has_live_data = true
   return out
 }
 
@@ -73,7 +95,7 @@ export function listQuery(
     status,
     limit,
     offset,
-    sort: search.q ? 'relevance' : 'updated',
+    sort: search.sort ?? (search.q ? 'relevance' : 'updated'),
   }
 }
 
@@ -83,7 +105,8 @@ export function currentPageLink(search: PreviewSearch): string {
   const collection = collectionOf(search)
   if (collection === 'trash') params.set('status', 'trashed')
   else {
-    if (collection === 'mine' || collection === 'shared') params.set('view', collection)
+    if (collection === 'mine' || collection === 'shared' || collection === 'instance')
+      params.set('view', collection)
     const status = statusOf(search)
     if (status === 'final' || status === 'draft') params.set('status', status)
   }
