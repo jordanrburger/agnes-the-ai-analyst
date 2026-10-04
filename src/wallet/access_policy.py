@@ -82,6 +82,11 @@ def parse_sharing(values: Iterable[str]) -> SharingSpec:
     return SharingSpec(everyone=everyone, group_ids=frozenset(groups))
 
 
+def check_reach(funding_user_id: str, spec: SharingSpec) -> None:
+    if spec.group_ids and not spec.group_ids <= _groups(funding_user_id):
+        raise WalletRefused(Refusal.sharing_beyond_reach)
+
+
 def _sharing_outcome(result: SharingResult) -> SharingResult:
     if not result.ok:
         raise WalletRefused(Refusal(result.refusal or Refusal.access_not_found))
