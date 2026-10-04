@@ -314,11 +314,12 @@ def register_passthrough_tools(
 
     from src.wallet.access_classify import SourceClassificationUnavailable, without_purchased
 
+    candidates = tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True)
     try:
-        tools = without_purchased(tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True), key="source_id")
+        tools = without_purchased(candidates, key="source_id")
     except SourceClassificationUnavailable:
-        logger.warning("passthrough registration skipped: source classification unavailable")
-        return []
+        logger.warning("passthrough registration: source classification unavailable; each call re-checks it")
+        tools = candidates
     registered: List[str] = []
     for tool in tools:
         source = sources_repo.get(tool["source_id"])

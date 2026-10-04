@@ -494,3 +494,31 @@ def test_refusals_are_audited(env):
     assert rows[0]["user_id"] == "admin1"
     assert rows[0]["resource"] == f"mcp_source:{env['sid']}"
     assert "s3cret-value" not in str(rows[0])
+
+
+def test_startup_blip_keeps_ordinary_tools_registered(env, monkeypatch):
+    from mcp.server.fastmcp import FastMCP
+
+    from app.api.mcp.tools_generator import register_passthrough_tools
+    from app.api.mcp_policy import SourceNotGranted, enforce_passthrough_access
+    from src.repositories import tool_registry_repo
+    from src.repositories.wallet_access_pg import WalletAccessPgRepository
+    from src.wallet.access_classify import SourceClassificationUnavailable
+
+    def _boom(self, *args):
+        raise RuntimeError("db blip")
+
+    original_ids = WalletAccessPgRepository.purchased_source_ids
+    original_is = WalletAccessPgRepository.is_source_purchased
+    monkeypatch.setattr(WalletAccessPgRepository, "purchased_source_ids", _boom)
+    monkeypatch.setattr(WalletAccessPgRepository, "is_source_purchased", _boom)
+    assert "lookup" in register_passthrough_tools(FastMCP("t"))
+    purchased_tool = tool_registry_repo().get(f"t-{env['sid']}")
+    with pytest.raises(SourceClassificationUnavailable):
+        enforce_passthrough_access(purchased_tool, {"id": "admin1"})
+
+    monkeypatch.setattr(WalletAccessPgRepository, "purchased_source_ids", original_ids)
+    monkeypatch.setattr(WalletAccessPgRepository, "is_source_purchased", original_is)
+    with pytest.raises(SourceNotGranted):
+        enforce_passthrough_access(purchased_tool, {"id": "admin1"})
+    enforce_passthrough_access(tool_registry_repo().get("t-ordinary"), {"id": "admin1"})
