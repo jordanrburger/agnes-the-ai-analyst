@@ -510,7 +510,7 @@ class WalletAccessPgRepository:
             if row is None or row.recovery_status is None:
                 return False
             retained = row.recovery_expires_at is None or row.recovery_expires_at > _now()
-            if row.status == "pending" and retained:
+            if row.status in ("pending", "failed") and retained:
                 return False
             system_secrets_repo().delete(recovery_secret_name(credential_id), conn=conn)
             conn.execute(

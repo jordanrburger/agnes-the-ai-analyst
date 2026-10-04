@@ -747,3 +747,12 @@ def test_recovery_cleanup_index_exists(repo):
             sa.text("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_access_credentials_recovery_expiry'")
         ).scalar()
     assert definition and "recovery_status IS NOT NULL" in definition
+
+
+def test_clear_recovery_on_failed_credential_within_retention_is_noop(repo):
+    cred, _ = _open(repo)
+    assert repo.store_recovery(cred["id"], cred["operation_token"], 200, b"needed for reprovision")
+    assert repo.fail_credential(cred["id"], cred["operation_token"], "extraction_failed")
+    assert not repo.clear_recovery(cred["id"])
+    assert _vault(repo, f"wallet_access/recovery/{cred['id']}") is not None
+    assert repo.credential(cred["id"])["recovery_status"] == 200
