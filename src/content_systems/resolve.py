@@ -4,7 +4,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from src.content_systems import starters
 from src.content_systems.render import Header
@@ -60,7 +60,7 @@ class ResolvedContentSystem:
 class Viewer(str):
     restricted: bool = False
 
-    def __new__(cls, user_id: str, *, restricted: bool = False) -> Viewer:
+    def __new__(cls, user_id: str, *, restricted: bool = False) -> Self:
         viewer = super().__new__(cls, user_id)
         viewer.restricted = restricted
         return viewer

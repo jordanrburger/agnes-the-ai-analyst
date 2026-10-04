@@ -108,7 +108,7 @@ def test_listing_offers_starters_and_visible_store_content_systems(client):  # n
 def test_a_restricted_agent_never_inherits_its_owners_admin_reach(client, monkeypatch):  # noqa: F811
     from tests.test_store_content_systems import _login as login
 
-    author_id, headers = _login(client)
+    _, headers = _login(client)
     entity_id = _publish(client, headers, access="private")
     _set_status(entity_id, 1, "unpublished")
     admin_id, _ = login(client, email="boss@example.com")
