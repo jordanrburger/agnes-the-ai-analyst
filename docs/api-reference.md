@@ -3096,9 +3096,12 @@ reserved plus signed, the settled figures count a purchase in the UTC day or
 month it was reserved in. `GET /finance/purchases` lists Wallet Purchases
 newest first across every user (`user_id`, `agent_id`, `merchant_id`,
 `mandate_id`, `state`, `since`, `until` (exclusive), `limit` 1..1000 default
-100), each row carrying the `network` of the wallet that paid it; `format=csv`
-returns `text/csv` with `reserved_at, funding user, agent, session, turn,
-merchant, url, purpose, amount_usd, state, tx_hash, response_status`, cells
+100), each row carrying the `network` of the wallet that paid it, its `kind`
+(`fetch` or `access`, a Purchased Access), and the `response_size` and
+`response_sha256` of the delivered response (an access purchase keeps no body
+or headers); `format=csv` returns `text/csv` with `reserved_at, funding user,
+agent, session, turn, merchant, url, purpose, amount_usd, state, tx_hash,
+response_status, kind, response_size, response_sha256`, cells
 that start with `=`, `+`, `-` or `@` prefixed with `'`. `GET /merchants` lists
 Merchants, each with `spent_today_usd` and `spent_month_usd` (settled, same UTC
 windows as the overview) and `outstanding_usd` (reserved plus signed). `GET

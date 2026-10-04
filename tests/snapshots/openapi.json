@@ -16924,6 +16924,14 @@
             "title": "Id",
             "type": "string"
           },
+          "kind": {
+            "enum": [
+              "fetch",
+              "access"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "mandate_id": {
             "title": "Mandate Id",
             "type": "string"
@@ -16980,6 +16988,28 @@
             "format": "date-time",
             "title": "Reserved At",
             "type": "string"
+          },
+          "response_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Sha256"
+          },
+          "response_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Size"
           },
           "response_status": {
             "anyOf": [
@@ -17051,7 +17081,10 @@
           "refusal",
           "tx_hash",
           "response_status",
-          "network"
+          "network",
+          "kind",
+          "response_size",
+          "response_sha256"
         ],
         "title": "FinancePurchaseView",
         "type": "object"

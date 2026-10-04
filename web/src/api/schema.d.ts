@@ -32641,6 +32641,11 @@ export interface components {
             funding_user_id: string;
             /** Id */
             id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "fetch" | "access";
             /** Mandate Id */
             mandate_id: string;
             /** Merchant Id */
@@ -32658,6 +32663,10 @@ export interface components {
              * Format: date-time
              */
             reserved_at: string;
+            /** Response Sha256 */
+            response_sha256: string | null;
+            /** Response Size */
+            response_size: number | null;
             /** Response Status */
             response_status: number | null;
             /** Session Id */

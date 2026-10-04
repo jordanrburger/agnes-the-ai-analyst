@@ -1955,7 +1955,9 @@ def register_foundation_tools(
         Each entry carries `id`, `reserved_at`, `funding_user_id`, `agent_id`,
         `session_id`, `turn_id`, `merchant_origin`, `url`, `purpose`,
         `amount_usd`, `state` (`reserved`, `signed`, `settled`, `released` or
-        `refused`), `refusal`, `tx_hash` and `response_status`.
+        `refused`), `refusal`, `tx_hash`, `response_status`, `kind` (`fetch`
+        for a paid fetch, `access` for a Purchased Access), `response_size`
+        and `response_sha256`. A response body is never listed.
 
         Args:
             user_id: Only purchases funded by this Funding User.
