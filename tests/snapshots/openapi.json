@@ -20266,6 +20266,11 @@
             ],
             "title": "Created At"
           },
+          "editable": {
+            "default": true,
+            "title": "Editable",
+            "type": "boolean"
+          },
           "enabled": {
             "default": true,
             "title": "Enabled",
@@ -20298,6 +20303,17 @@
               }
             ],
             "title": "Name"
+          },
+          "purchased_access_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchased Access Id"
           },
           "scope": {
             "default": "shared",

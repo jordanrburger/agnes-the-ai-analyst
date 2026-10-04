@@ -3944,6 +3944,23 @@ def create_app() -> FastAPI:
             },
         )
 
+    from src.wallet.access_classify import PurchasedSourceRequiresExecutor, SourceClassificationUnavailable
+
+    @app.exception_handler(SourceClassificationUnavailable)
+    async def _source_classification_unavailable_handler(request, exc: SourceClassificationUnavailable):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": str(exc), "error": "source_classification_unavailable"},
+            headers={"Retry-After": "5"},
+        )
+
+    @app.exception_handler(PurchasedSourceRequiresExecutor)
+    async def _purchased_source_requires_executor_handler(request, exc: PurchasedSourceRequiresExecutor):
+        return JSONResponse(
+            status_code=409,
+            content={"detail": str(exc), "error": "purchased_source_requires_executor"},
+        )
+
     # Local import: `app.chat.manager` is a heavy module the rest of this
     # file only ever reaches lazily, and pulling it at app/main.py import
     # time would invert the dependency.

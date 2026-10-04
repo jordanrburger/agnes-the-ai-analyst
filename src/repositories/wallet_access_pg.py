@@ -622,6 +622,11 @@ class WalletAccessPgRepository:
             rows = conn.execute(sa.text("SELECT mcp_source_id FROM purchased_access")).all()
         return frozenset(r.mcp_source_id for r in rows)
 
+    def purchased_access_by_source(self) -> dict[str, str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text("SELECT mcp_source_id, id FROM purchased_access")).all()
+        return {r.mcp_source_id: r.id for r in rows}
+
     def list_accesses(
         self,
         *,

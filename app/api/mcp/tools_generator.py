@@ -312,8 +312,16 @@ def register_passthrough_tools(
     sources_repo = mcp_sources_repo()
     tools_repo = tool_registry_repo()
 
+    from src.wallet.access_classify import SourceClassificationUnavailable, without_purchased
+
+    candidates = tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True)
+    try:
+        tools = without_purchased(candidates, key="source_id")
+    except SourceClassificationUnavailable:
+        logger.warning("passthrough registration: source classification unavailable; each call re-checks it")
+        tools = candidates
     registered: List[str] = []
-    for tool in tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True):
+    for tool in tools:
         source = sources_repo.get(tool["source_id"])
         if source is None or not source.get("enabled", True):
             logger.warning(
@@ -393,7 +401,9 @@ def _allowed_passthrough_names(caller_user_id: Optional[str], caller_agent_id: O
     authority = agent_call_authority(caller_user_id, caller_agent_id)
     repo = tool_registry_repo()
     if authority.is_admin:
-        rows = repo.list_by_mode(PASSTHROUGH, enabled_only=True)
+        from src.wallet.access_classify import without_purchased
+
+        rows = without_purchased(repo.list_by_mode(PASSTHROUGH, enabled_only=True), key="source_id")
     else:
         rows = repo.list_passthrough_for_groups(list(_user_group_ids(caller_user_id)))
         # TCRD-236: same ResourceType.MCP_SOURCE AND-gate _visible_passthrough_
