@@ -66,6 +66,8 @@ from src.artifacts.errors import (
     ArtifactError,
     BaseNotHead,
     BuildFailed,
+    ContentSystemInvalid,
+    ContentSystemUnavailable,
     DesignSystemInvalid,
     DesignSystemUnavailable,
     ExternalAccessDenied,
@@ -329,9 +331,9 @@ class RefChange:
         return cls("replace", raw)
 
     @classmethod
-    def from_tool_args(cls, value: Any, clear: bool) -> RefChange:
+    def from_tool_args(cls, value: Any, clear: bool, field: str = "design_system") -> RefChange:
         if value is not None and clear:
-            raise ValueError("send either design_system or clear_design_system, not both")
+            raise ValueError(f"send either {field} or clear_{field}, not both")
         if clear:
             return cls("clear")
         return cls.of(value)
@@ -595,6 +597,8 @@ class ArtifactsService:
         latest_version: int | None = None,
         design_system_ref: Any = None,
         design_systems: Any = None,
+        content_system_ref: Any = None,
+        content_system_viewer: str | None = None,
     ) -> dict:
         """The input checks of :meth:`submit_version`: title, note, the
         content's shape, the summary / keyword normalisers, the FULL
@@ -614,6 +618,9 @@ class ArtifactsService:
         change = RefChange.of(design_system_ref)
         if change.kind == "replace":
             cls._check_design_system_ref(change.value, design_systems)
+        content_change = RefChange.of(content_system_ref)
+        if content_change.kind == "replace":
+            cls.resolve_content_system_ref(content_change, None, content_system_viewer)
         if require_head and base_version is not None and latest_version is not None:
             cls._refuse_stale_base(int(base_version), int(latest_version))
         return {
@@ -660,6 +667,7 @@ class ArtifactsService:
         design_system_ref: str | None,
         state: str,
         design_system_ref_state: str | None = None,
+        content_system: tuple[str | None, str | None] = (None, None),
         queries: Manifest | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
@@ -735,6 +743,8 @@ class ArtifactsService:
                 source_key=source_key,
                 design_system_ref=design_system_ref,
                 design_system_ref_state=design_system_ref_state,
+                content_system_ref=content_system[0],
+                content_system_digest=content_system[1],
                 summary=summary,
                 keywords=keywords,
             )
@@ -913,6 +923,7 @@ class ArtifactsService:
         queries: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | str | None = None,
+        content_system_ref: Any = None,
         comments_open: bool = True,
         comments_visible: bool = True,
         reader_menu_hidden: list[str] | str | None = None,
@@ -922,6 +933,9 @@ class ArtifactsService:
         _one_of("instance_audience", instance_audience, ARTIFACT_AUDIENCES)
         design_system_ref, design_system_state = self.resolve_design_system_ref(
             RefChange.of(design_system_ref), None, self._design_systems_for(RefChange.of(design_system_ref))
+        )
+        content_system = self.resolve_content_system_ref(
+            RefChange.of(content_system_ref), None, self.content_system_viewer(actor)
         )
         self._check_title(title)
         if password is not None:
@@ -945,6 +959,7 @@ class ArtifactsService:
             created_by_agent_id=self._agent_id(actor),
             created_by_context=actor.get("context") if isinstance(actor, dict) else None,
             design_system_ref=design_system_ref,
+            content_system_ref=content_system[0],
         )
         if password is not None:
             self.repo.update_settings(artifact["id"], password_hash=self._password_hash(password))
@@ -965,6 +980,7 @@ class ArtifactsService:
             base_version=None,
             design_system_ref=design_system_ref,
             design_system_ref_state=design_system_state,
+            content_system=content_system,
             state="live",
             queries=manifest,
             summary=summary,
@@ -993,6 +1009,7 @@ class ArtifactsService:
         summary: str | None = None,
         keywords: list[str] | str | None = None,
         require_head: bool = False,
+        content_system_ref: Any = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -1028,12 +1045,17 @@ class ArtifactsService:
             latest_version=self._latest_version_number(artifact_id) if require_head else None,
             design_system_ref=change,
             design_systems=self._design_systems_for(change),
+            content_system_ref=RefChange.of(content_system_ref),
+            content_system_viewer=self.content_system_viewer(actor),
         )
         # ONE read of the base row: the row that passed validation is the row
         # whose bundle is inherited below. A second lookup could miss a
         # non-head base deleted in between and take that for "no bundle".
         base = self._check_base_version(artifact_id, base_version)
         design_ref, design_state = self.resolve_design_system_ref(change, base, self._design_systems_for(change, base))
+        content_system = self.resolve_content_system_ref(
+            RefChange.of(content_system_ref), base, self.content_system_viewer(actor)
+        )
         built = checked["built"]
         manifest = checked["queries"]
         if manifest is None:
@@ -1050,6 +1072,7 @@ class ArtifactsService:
             base_version=base["number"],
             design_system_ref=design_ref,
             design_system_ref_state=design_state,
+            content_system=content_system,
             state="live",
             queries=manifest,
             summary=checked["summary"],
@@ -3158,6 +3181,44 @@ class ArtifactsService:
         if change.kind == "replace" or (change.kind == "omitted" and base and base.get("design_system_ref")):
             return self.design_systems
         return None
+
+    @staticmethod
+    def content_system_viewer(actor: Any) -> str | None:
+        from src.content_systems.resolve import viewer_user_id
+
+        if isinstance(actor, dict):
+            principal = actor.get("principal")
+            if principal is not None:
+                return viewer_user_id(principal)
+            user_id = actor.get("id") or actor.get("user_id")
+            return str(user_id) if user_id else None
+        return viewer_user_id(actor) if actor is not None else None
+
+    @staticmethod
+    def resolve_content_system_ref(
+        change: RefChange, base: dict | None, viewer: str | None
+    ) -> tuple[str | None, str | None]:
+        from src.content_systems import resolve
+
+        if change.kind == "replace":
+            try:
+                found = resolve.resolve(change.value, viewer or "")
+            except resolve.ContentSystemError as exc:
+                raise ContentSystemInvalid(
+                    str(exc), hint="list the content systems you can use with `agnes content-system list`"
+                ) from exc
+            return found.ref, found.digest
+        if change.kind == "clear" or not base or not base.get("content_system_ref"):
+            return None, None
+        inherited = str(base["content_system_ref"])
+        try:
+            found = resolve.verify_pinned(inherited, base.get("content_system_digest"), viewer or "")
+        except resolve.ContentSystemError as exc:
+            raise ContentSystemUnavailable(
+                f"the content system {inherited} this version inherits is no longer available: {exc}",
+                hint="send a content_system to replace it, or clear it explicitly",
+            ) from exc
+        return found.ref, found.digest
 
     @classmethod
     def resolve_design_system_ref(

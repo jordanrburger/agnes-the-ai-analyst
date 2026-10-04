@@ -38,7 +38,7 @@ from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
 _PUB_COLS = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
     "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, comments_open, "
-    "comments_visible, reader_menu, form_responses, reader_menu_hidden, design_system_ref, data_mode, data_identity_user_id, "
+    "comments_visible, reader_menu, form_responses, reader_menu_hidden, design_system_ref, content_system_ref, data_mode, data_identity_user_id, "
     "refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
@@ -303,6 +303,7 @@ class ArtifactsPgRepository:
         created_by_agent_id: str | None = None,
         created_by_context: dict[str, Any] | None = None,
         design_system_ref: str | None = None,
+        content_system_ref: str | None = None,
     ) -> dict[str, Any]:
         """Create one artifact. ``share_id`` starts life equal to ``id``.
 
@@ -318,10 +319,10 @@ class ArtifactsPgRepository:
                     INSERT INTO artifacts
                       (id, share_id, owner_user_id, created_by_agent_id, created_by_context, title,
                        visibility, instance_audience, comments_open, comments_visible, reader_menu,
-                       reader_menu_hidden, design_system_ref)
+                       reader_menu_hidden, design_system_ref, content_system_ref)
                     VALUES
                       (:id, :id, :owner, :agent, CAST(:ctx AS jsonb), :title, :vis, :aud, :avm, :cm, :rm,
-                       CAST(:rmh AS jsonb), :ds)
+                       CAST(:rmh AS jsonb), :ds, :cs)
                     """
                 ),
                 {
@@ -337,6 +338,7 @@ class ArtifactsPgRepository:
                     "rm": reader_menu,
                     "rmh": _json(list(reader_menu_hidden or [])),
                     "ds": design_system_ref,
+                    "cs": content_system_ref,
                 },
             )
         return self.get(pub_id)  # type: ignore[return-value]
@@ -1011,6 +1013,8 @@ class ArtifactsPgRepository:
         summary: str | None = None,
         keywords: list[str] | None = None,
         design_system_ref_state: str | None = None,
+        content_system_ref: str | None = None,
+        content_system_digest: str | None = None,
     ) -> None:
         """Write the ``reserved`` row that claims the object keys.
 
@@ -1024,10 +1028,11 @@ class ArtifactsPgRepository:
                 INSERT INTO artifact_versions
                   (artifact_id, number, state, author_user_id, author_agent_id, title, note,
                    base_version, source_type, html_key, source_key, design_system_ref,
-                   design_system_ref_state, summary, keywords, summary_source)
+                   design_system_ref_state, content_system_ref, content_system_digest, summary, keywords,
+                   summary_source)
                 VALUES
                   (:pid, :n, 'reserved', :author, :agent, :title, :note, :base, :stype, :hkey, :skey, :ds,
-                   :ds_state, :summary, CAST(:keywords AS jsonb), :ssource)
+                   :ds_state, :cs, :cs_digest, :summary, CAST(:keywords AS jsonb), :ssource)
                 """
             ),
             {
@@ -1046,6 +1051,8 @@ class ArtifactsPgRepository:
                 "skey": source_key,
                 "ds": design_system_ref,
                 "ds_state": design_system_ref_state or ("resolved" if design_system_ref else None),
+                "cs": content_system_ref,
+                "cs_digest": content_system_digest,
             },
         )
 
@@ -1425,8 +1432,9 @@ class ArtifactsPgRepository:
     def _mirror_head_refs(conn: Connection, artifact_id: str, head: int | None) -> None:
         conn.execute(
             sa.text(
-                "UPDATE artifacts SET design_system_ref = ("
-                "SELECT design_system_ref FROM artifact_versions WHERE artifact_id = :id AND number = :h"
+                "UPDATE artifacts SET (design_system_ref, content_system_ref) = ("
+                "SELECT design_system_ref, content_system_ref FROM artifact_versions "
+                "WHERE artifact_id = :id AND number = :h"
                 ") WHERE id = :id"
             ),
             {"id": artifact_id, "h": head},
