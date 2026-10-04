@@ -820,6 +820,8 @@ def test_turn_translates_stream_to_frames():
         assert tool_call["args"] == {"sql": "SELECT 1"}
         tool_result = frames[4]
         assert tool_result["tool_use_id"] == "call-1"
+        # The name, same as the paired tool_call — not the pairing id.
+        assert tool_result["tool"] == tool_call["tool"] == "run_query"
         assert json.loads(tool_result["result"]) == {"rows": 1}
         # Segments join with a blank line, like the runner's TextBlock join.
         assert frames[6]["content"] == "Hello\n\nDone."

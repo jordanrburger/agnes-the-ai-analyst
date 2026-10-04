@@ -169,6 +169,8 @@ let _turnInFlight = false;
 function loadFoldCommentPrefill() { return Promise.resolve(null); }
 function _syncFoldCommentNote() {}
 function _syncArtifactDock() {}
+function _syncAgentSelect() {}
+function _syncAgentIdentity() {}
 let _composerSeed = { text: "stale dashboard chip", turnId: "t1" };
 const fills = [];
 const sends = [];

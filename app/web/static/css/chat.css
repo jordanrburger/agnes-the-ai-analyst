@@ -3671,6 +3671,24 @@ html[data-ui-layout="rail"] .cloud-chat-shell {
   height: 100%;
   box-sizing: border-box;
 }
+@media (max-width: 1024px) {
+  html[data-ui-layout="rail"] body.chat-page-body {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+  html[data-ui-layout="rail"] body.chat-page-body .container {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
+  }
+  html[data-ui-layout="rail"] body.chat-page-body .cloud-chat-shell.has-thread:not(.has-preview-pane) {
+    height: 100%;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+
 
 /* ============================================================ "+" upload menu
    A small circular button that sits to the left of the textarea and opens a
@@ -4857,7 +4875,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-messages {
      now shrinks the scroll region instead. The fallback reproduces the old
      value for the frame before the first measurement: 56px of resting
      composer + 64px of clearance. */
-  padding: 88px var(--space-6) calc(var(--chat-composer-h, 56px) + var(--space-12));
+  padding: calc(88px + var(--chat-thread-top-h, 0px)) var(--space-6) calc(var(--chat-composer-h, 56px) + var(--space-12));
 }
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > #chat-form {
   position: absolute; left: 0; right: 0; bottom: 0; z-index: 3;
@@ -4891,7 +4909,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::befor
   /* Compact, but capped to a slice of the viewport so it never dominates a
      short desktop. The smoothness comes from the % mask ramp below (which
      scales with whatever height wins), not the absolute height. */
-  top: 0; height: min(104px, 15vh);
+  top: 0; height: calc(min(104px, 15vh) + var(--chat-thread-top-h, 0px));
   /* Solid surface directly behind the title, then a fade to clear — so the
      band never shows a color seam. */
   background: linear-gradient(
@@ -4906,6 +4924,13 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::befor
   -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
   -webkit-mask-image: linear-gradient(to bottom, black 0%, black 34%, rgba(0,0,0,0.5) 64%, transparent 100%);
           mask-image: linear-gradient(to bottom, black 0%, black 34%, rgba(0,0,0,0.5) 64%, transparent 100%);
+}
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main { padding-top: 68px; }
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-subject,
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-artifacts,
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-artifact-questions {
+  position: relative; z-index: 3;
+  background: var(--ds-surface);
 }
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after {
   bottom: 0; height: min(120px, 17vh);

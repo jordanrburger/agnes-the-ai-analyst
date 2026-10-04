@@ -399,15 +399,18 @@ def _has_codex(workspace: Path) -> bool:
 
 def _step_codex_workspace(workspace: Path, *, report: list[dict]) -> None:
     from cli.clients import _codex_workspace
+    from cli.clients.codex import _config_path
 
     try:
         linked = _codex_workspace.link_skills(workspace)
         regenerated = _codex_workspace.regenerate_agents_md(workspace)
+        budget = _codex_workspace.converge_instruction_limit(workspace, user_config=_config_path())
     except OSError as exc:
         report.append({"stage": "codex", "status": "error", "detail": f"{type(exc).__name__}: {exc}"})
         return
     detail = f"{len(linked)} skills linked" + ("; instructions regenerated" if regenerated else "")
-    report.append({"stage": "codex", "status": "ok", "detail": detail})
+    detail += f"; {budget.detail}"
+    report.append({"stage": "codex", "status": "error" if budget.state == "unknown" else "ok", "detail": detail})
 
 
 def _step_workspace(workspace: Path, *, server_url: str, token: str, report: list[dict]) -> None:

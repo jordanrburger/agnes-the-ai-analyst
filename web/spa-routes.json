@@ -130,6 +130,15 @@
       "admin": true
     },
     {
+      "path": "/artifacts-preview",
+      "spa": true,
+      "title": "Artifacts (new)",
+      "chrome": "app",
+      "guard": "artifacts_list_preview",
+      "admin": false,
+      "legacy": false
+    },
+    {
       "path": "/documentation",
       "spa": false,
       "title": "Documentation",
