@@ -1493,3 +1493,22 @@ class TestWalletNetworkSetting:
         from app.api.admin import _validate_wallet_section
 
         assert _validate_wallet_section(sections) is None
+
+
+class TestDataAppsSection:
+    def test_deploy_wait_is_editable_and_the_rest_is_refused(self):
+        from fastapi import HTTPException
+
+        from app.api.admin import _EDITABLE_SECTIONS, _validate_data_apps_section
+
+        assert "data_apps" in _EDITABLE_SECTIONS
+        _validate_data_apps_section({"data_apps": {"deploy_wait_seconds": 45}})
+        for bad in (
+            {"enabled": True},
+            {"allow_same_origin": True},
+            {"deploy_wait_seconds": 500},
+            {"deploy_wait_seconds": "x"},
+        ):
+            with pytest.raises(HTTPException) as exc:
+                _validate_data_apps_section({"data_apps": bad})
+            assert exc.value.status_code == 422

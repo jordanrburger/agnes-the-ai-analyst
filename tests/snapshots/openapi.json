@@ -13884,9 +13884,20 @@
             "title": "Deployed Sha",
             "type": "string"
           },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
           "state": {
-            "const": "running",
+            "enum": [
+              "running",
+              "deploying"
+            ],
             "title": "State",
+            "type": "string"
+          },
+          "state_label": {
+            "title": "State Label",
             "type": "string"
           },
           "tables": {
@@ -13897,6 +13908,8 @@
         },
         "required": [
           "state",
+          "state_label",
+          "ready",
           "deployed_sha",
           "tables"
         ],
@@ -14207,6 +14220,10 @@
             ],
             "title": "State Detail"
           },
+          "state_label": {
+            "title": "State Label",
+            "type": "string"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -14246,6 +14263,7 @@
           "url",
           "effective_description",
           "reachable",
+          "state_label",
           "owner_email",
           "visibility"
         ],
@@ -14596,6 +14614,10 @@
             ],
             "title": "State Detail"
           },
+          "state_label": {
+            "title": "State Label",
+            "type": "string"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -14626,6 +14648,7 @@
           "url",
           "effective_description",
           "reachable",
+          "state_label",
           "owner_email"
         ],
         "title": "DataAppOut",
@@ -14929,6 +14952,10 @@
             ],
             "title": "State Detail"
           },
+          "state_label": {
+            "title": "State Label",
+            "type": "string"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -14958,7 +14985,8 @@
           "kind",
           "url",
           "effective_description",
-          "reachable"
+          "reachable",
+          "state_label"
         ],
         "title": "DataAppPatchOut",
         "type": "object"
@@ -82494,6 +82522,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppDeployOut"
+                }
+              }
+            },
+            "description": "Accepted"
           },
           "401": {
             "description": "Not authenticated"
