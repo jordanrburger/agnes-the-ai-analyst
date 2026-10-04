@@ -83,4 +83,4 @@ def test_wallet_resource_type_registered():
     spec = RESOURCE_TYPES[ResourceType.WALLET]
     assert spec.family == ResourceFamily.SURFACE
     blocks = spec.list_blocks()
-    assert [i["resource_id"] for b in blocks for i in b["items"]] == ["default"]
+    assert [i["resource_id"] for b in blocks for i in b["items"]] == ["default", "finance-read"]
