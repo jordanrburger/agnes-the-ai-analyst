@@ -779,6 +779,12 @@
        dark canvas colour. The blue and paper dark variants inherit it. */
     --ds-primary-ink: #0c1224;
 
+    --ds-agnes: #34d399;
+    --ds-agnes-soft: color-mix(in srgb, var(--ds-agnes) 16%, var(--ds-surface));
+    --ds-agnes-line: color-mix(in srgb, var(--ds-agnes) 38%, var(--ds-surface));
+    --ds-assistant-soft: color-mix(in srgb, #38bdf8 16%, var(--ds-surface));
+    --ds-assistant-line: color-mix(in srgb, #38bdf8 38%, var(--ds-surface));
+
     /* Light surface family flips to a navy-tinted dark stack so the
        page reads as a single tonal family with the existing hero. */
     --ds-bg: #0c1224;
