@@ -3,7 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -12,13 +12,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
+from starlette.concurrency import iterate_in_threadpool
 
 from app.api.wallet_finance import _balance
 from app.api.wallet_refs import ExposureView, exposure_view
 from app.auth.access import WALLET_READ_IDS, require_any_resource_access
 from app.instance_config import get_value
 from app.resource_types import ResourceType
-from src.repositories import wallet_finance_repo, wallet_repo
+from src.repositories import users_repo, wallet_finance_repo, wallet_repo
 from src.repositories.wallet_finance_pg import MAX_PAGE, InvalidFinanceQuery
 from src.wallet.attention import reconciliation_status
 from src.wallet.cursor import InvalidCursor, decode_cursor, encode_cursor, filters_hash
@@ -51,6 +52,7 @@ _LEDGER_CSV_COLUMNS = (
 )
 
 LedgerKind = Literal["topup", "purchase", "outflow_unexplained"]
+BoundUnknownReason = Literal["no_journal_entries_before_bound"]
 
 
 class ReconciliationBridge(BaseModel):
@@ -59,7 +61,6 @@ class ReconciliationBridge(BaseModel):
     reserved_before_settled_in_usd: str
     reserved_in_settled_after_usd: str
     reserved_in_still_pending_usd: str
-    still_pending_as_of: datetime
 
 
 class ReconciliationPeriod(BaseModel):
@@ -67,7 +68,10 @@ class ReconciliationPeriod(BaseModel):
     until: datetime
     timezone: Literal["UTC"]
     basis: Literal["chain_date"]
+    as_of: datetime
+    complete: bool
     opening_usd: str | None
+    opening_unknown_reason: BoundUnknownReason | None
     deposits_usd: str
     deposit_count: int
     settled_outflows_usd: str
@@ -76,6 +80,7 @@ class ReconciliationPeriod(BaseModel):
     unexplained_count: int
     adjustments_usd: str
     closing_ledger_usd: str | None
+    closing_unknown_reason: BoundUnknownReason | None
     recorded_basis_entries: int
     bridge: ReconciliationBridge
 
@@ -144,9 +149,11 @@ def _invalid_period() -> HTTPException:
 
 
 def _aware(value: datetime | None) -> datetime | None:
-    if value is not None and value.tzinfo is None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
         raise _invalid_period()
-    return value
+    return value.astimezone(UTC)
 
 
 def _period(since: datetime | None, until: datetime | None, now: datetime) -> tuple[datetime, datetime]:
@@ -166,11 +173,27 @@ def _explorer_url(network: str, tx_hash: str | None) -> str | None:
 
 
 def _chain_reading(wallet: dict[str, Any]) -> tuple[int | None, datetime | None, str | None]:
-    balance_usd, error = _balance(wallet)
+    try:
+        balance_usd, error = _balance(wallet)
+    except (ValueError, TypeError, KeyError, RuntimeError, OSError):
+        return None, None, "chain_unavailable"
     if balance_usd is None:
         return None, None, error
     atomic = 0 if balance_usd == "0" else usd_to_atomic(balance_usd)
     return atomic, datetime.now(UTC), None
+
+
+def _bound_reason(value: int | None) -> BoundUnknownReason | None:
+    return "no_journal_entries_before_bound" if value is None else None
+
+
+def _stale_after() -> timedelta:
+    default = 30
+    try:
+        minutes = int(get_value("wallet", "reconciliation_stale_minutes", default=default))
+    except (TypeError, ValueError):
+        minutes = default
+    return timedelta(minutes=minutes if minutes > 0 else default)
 
 
 @router.get("/reconciliation", response_model=WalletReconciliation)
@@ -188,7 +211,9 @@ def wallet_reconciliation(
     `period` is history: opening + deposits − settled outflows − unexplained outflows + adjustments = closing,
     dated by the block that moved the cash; `recorded_basis_entries` counts entries dated only by when they were
     recorded. A figure without data is null, never zero. `period` never contains current pending:
-    `bridge.reserved_in_still_pending_usd` is the state as of `bridge.still_pending_as_of`. `current` is always
+    `period.as_of` is when it was read: a period that has not ended (`complete: false`) is "to date",
+    and `bridge.reserved_in_settled_after_usd` and `bridge.reserved_in_still_pending_usd` change with time and
+    are as of `period.as_of`. All bounds are returned in UTC. `current` is always
     now: the ledger position from one snapshot, the live chain balance with its own observation time, and how far
     reconciliation has got (`reconciled_through_block` with `scan_checked_at`).
     """
@@ -207,7 +232,7 @@ def wallet_reconciliation(
     difference = (
         None if chain_atomic is None or snapshot.ledger_balance is None else chain_atomic - snapshot.ledger_balance
     )
-    stale_after = timedelta(minutes=int(get_value("wallet", "reconciliation_stale_minutes", default=30)))
+    stale_after = _stale_after()
     bridge = cash.bridge
     return {
         "period": {
@@ -215,7 +240,10 @@ def wallet_reconciliation(
             "until": end,
             "timezone": "UTC",
             "basis": "chain_date",
+            "as_of": cash.as_of,
+            "complete": end <= cash.as_of,
             "opening_usd": _usd(cash.opening),
+            "opening_unknown_reason": _bound_reason(cash.opening),
             "deposits_usd": atomic_to_usd(cash.deposits),
             "deposit_count": cash.deposit_count,
             "settled_outflows_usd": atomic_to_usd(cash.settled_outflows),
@@ -224,6 +252,7 @@ def wallet_reconciliation(
             "unexplained_count": cash.unexplained_count,
             "adjustments_usd": atomic_to_usd(cash.adjustments),
             "closing_ledger_usd": _usd(cash.closing),
+            "closing_unknown_reason": _bound_reason(cash.closing),
             "recorded_basis_entries": cash.recorded_basis_entries,
             "bridge": {
                 "reserved_in_period_settled_usd": atomic_to_usd(bridge["reserved_in_period_settled"]),
@@ -231,7 +260,6 @@ def wallet_reconciliation(
                 "reserved_before_settled_in_usd": atomic_to_usd(bridge["reserved_before_settled_in"]),
                 "reserved_in_settled_after_usd": atomic_to_usd(bridge["reserved_in_settled_after"]),
                 "reserved_in_still_pending_usd": atomic_to_usd(bridge["reserved_in_still_pending"]),
-                "still_pending_as_of": cash.as_of,
             },
         },
         "current": {
@@ -278,44 +306,47 @@ def _csv_cell(value: Any) -> str:
     return f"'{text}" if text.startswith(_FORMULA_PREFIXES) else text
 
 
-def _ledger_csv(
-    rows: Iterator[dict[str, Any]], network: str, filters: str, as_of: datetime, stack: ExitStack
-) -> Iterator[str]:
+def _ledger_csv(rows: Iterator[dict[str, Any]], network: str, filters: str, as_of: datetime) -> Iterator[str]:
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(_LEDGER_CSV_COLUMNS)
+    stamp = as_of.isoformat()
+    for row in rows:
+        entry = _ledger_entry(row, network)
+        writer.writerow(
+            [
+                _csv_cell(entry["id"]),
+                _csv_cell(entry["occurred_at"]),
+                _csv_cell(entry["recorded_at"]),
+                _csv_cell(entry["time_basis"]),
+                _csv_cell(entry["kind"]),
+                entry["amount_usd"],
+                _csv_cell(entry["purchase_id"]),
+                _csv_cell(entry["tx_hash"]),
+                _csv_cell(entry["explorer_url"]),
+                _csv_cell(network),
+                ASSET,
+                _csv_cell(filters),
+                stamp,
+            ]
+        )
+        if out.tell() > 65536:
+            yield out.getvalue()
+            out.seek(0)
+            out.truncate()
+    yield out.getvalue()
+
+
+async def _closing(chunks: Iterator[str], stack: ExitStack) -> AsyncIterator[str]:
     try:
-        out = io.StringIO()
-        writer = csv.writer(out)
-        writer.writerow(_LEDGER_CSV_COLUMNS)
-        stamp = as_of.isoformat()
-        for row in rows:
-            entry = _ledger_entry(row, network)
-            writer.writerow(
-                [
-                    _csv_cell(entry["id"]),
-                    _csv_cell(entry["occurred_at"]),
-                    _csv_cell(entry["recorded_at"]),
-                    _csv_cell(entry["time_basis"]),
-                    _csv_cell(entry["kind"]),
-                    entry["amount_usd"],
-                    _csv_cell(entry["purchase_id"]),
-                    _csv_cell(entry["tx_hash"]),
-                    _csv_cell(entry["explorer_url"]),
-                    _csv_cell(network),
-                    ASSET,
-                    _csv_cell(filters),
-                    stamp,
-                ]
-            )
-            if out.tell() > 65536:
-                yield out.getvalue()
-                out.seek(0)
-                out.truncate()
-        yield out.getvalue()
+        async for chunk in iterate_in_threadpool(chunks):
+            yield chunk
     finally:
         stack.close()
 
 
 def _file_stamp(value: datetime | None, fallback: str) -> str:
-    return fallback if value is None else value.strftime("%Y%m%dT%H%M%SZ")
+    return fallback if value is None else value.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
 @router.get("/ledger", response_model=LedgerPage)
@@ -348,7 +379,7 @@ def wallet_ledger(
         as_of, rows = stack.enter_context(finance.export_ledger(wallet["id"], since=start, until=end, kind=kind))
         filename = f"wallet-ledger_{_file_stamp(start, 'all')}_{_file_stamp(end, 'now')}.csv"
         return StreamingResponse(
-            _ledger_csv(rows, network, json.dumps(applied, sort_keys=True), as_of, stack),
+            _closing(_ledger_csv(rows, network, json.dumps(applied, sort_keys=True), as_of), stack),
             media_type="text/csv; charset=utf-8",
             headers={
                 "Content-Disposition": f'attachment; filename="{filename}"',
@@ -383,6 +414,17 @@ def wallet_ledger(
     }
 
 
+def _scope_exists(scope: str, scope_id: str) -> bool:
+    if scope == "user":
+        return users_repo().get_by_id(scope_id) is not None
+    repo = wallet_repo()
+    if scope == "wallet":
+        return repo.get_wallet(scope_id) is not None
+    if scope == "mandate":
+        return repo.get_mandate(scope_id) is not None
+    return any(m["id"] == scope_id for m in repo.list_merchants())
+
+
 @router.get("/exposure", response_model=ExposureView)
 def wallet_exposure(
     scope: Literal["wallet", "user", "mandate", "merchant"] = Query(...),
@@ -392,11 +434,14 @@ def wallet_exposure(
     """Remaining Exposure of a scope right now: money reserved or signed that has not settled or been released.
 
     `id` names the person, mandate or merchant; it defaults to the live wallet for `scope=wallet` and is required
-    otherwise (`id_required`).
+    otherwise (`id_required`). An id that names nothing and has nothing pending is `exposure_scope_not_found`, never
+    a zero.
     """
     if id is None:
         if scope != "wallet":
             raise HTTPException(status_code=422, detail={"code": "id_required"})
         id = _live_wallet()["id"]
     figures = wallet_finance_repo().exposure(scope, id)
+    if not figures["count"] and not _scope_exists(scope, id):
+        raise HTTPException(status_code=404, detail={"code": "exposure_scope_not_found"})
     return exposure_view(scope, id, figures, as_of=figures["as_of"])

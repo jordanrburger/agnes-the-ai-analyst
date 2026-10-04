@@ -213,7 +213,7 @@ def test_reconciliation_period_identity_and_bridge(env, chain):
     assert bridge["reserved_before_settled_in_usd"] == "7"
     assert bridge["reserved_in_settled_after_usd"] == "3"
     assert bridge["reserved_in_still_pending_usd"] == "2"
-    assert bridge["still_pending_as_of"] is not None
+    assert "still_pending_as_of" not in bridge
     assert body["asset"] == "USDC" and body["network"] == "base-sepolia"
 
 
@@ -366,8 +366,25 @@ def test_exposure_all_scopes_reserved_and_signed(env, chain):
         assert body["scope"] == scope and body["id"] == scope_id
         assert body["reserved_usd"] == "3" and body["signed_usd"] == "4" and body["count"] == 2
         assert body["as_of"]
-    nobody = c.get(f"{API}/exposure", headers=env["reader"], params={"scope": "user", "id": "nobody"}).json()
-    assert nobody["reserved_usd"] == "0" and nobody["count"] == 0
+    idle = c.get(f"{API}/exposure", headers=env["reader"], params={"scope": "user", "id": "fin1"}).json()
+    assert idle["reserved_usd"] == "0" and idle["count"] == 0
+
+
+def test_exposure_unknown_id_404(env, chain):
+    c = env["client"]
+    for scope in ("wallet", "user", "mandate", "merchant"):
+        r = c.get(f"{API}/exposure", headers=env["reader"], params={"scope": scope, "id": "nobody"})
+        assert r.status_code == 404, scope
+        assert r.json()["detail"]["code"] == "exposure_scope_not_found"
+
+
+def test_exposure_deleted_user_with_pending_is_reported(env, chain):
+    from src.repositories import users_repo
+
+    _reserve(env, amount=3 * USD)
+    users_repo().delete("owner1")
+    body = env["client"].get(f"{API}/exposure", headers=env["reader"], params={"scope": "user", "id": "owner1"})
+    assert body.status_code == 200 and body.json()["reserved_usd"] == "3"
 
 
 def test_exposure_id_required(env, chain):
@@ -400,3 +417,72 @@ def test_duckdb_501(tmp_path, monkeypatch, pg_engine):
         r = client.get(f"{API}/{path}", headers=headers)
         assert r.status_code == 501, path
         assert r.json()["error"] == "requires_postgres_backend"
+
+
+def test_period_carries_as_of_and_running_period_is_incomplete(env, chain):
+    c = env["client"]
+    running = c.get(f"{API}/reconciliation", headers=env["fin"]).json()["period"]
+    assert running["complete"] is False and running["as_of"]
+    past = c.get(f"{API}/reconciliation", headers=env["fin"], params=PERIOD).json()["period"]
+    assert past["complete"] is True
+    assert datetime.fromisoformat(past["as_of"]) > FEB
+
+
+def test_null_opening_and_closing_carry_a_reason(env, chain):
+    c = env["client"]
+    empty = c.get(f"{API}/reconciliation", headers=env["fin"], params=PERIOD).json()["period"]
+    assert empty["opening_unknown_reason"] == "no_journal_entries_before_bound"
+    assert empty["closing_unknown_reason"] == "no_journal_entries_before_bound"
+    _post(env, "topup", 50 * USD, JAN + timedelta(days=2))
+    first = c.get(f"{API}/reconciliation", headers=env["fin"], params=PERIOD).json()["period"]
+    assert first["opening_usd"] is None
+    assert first["opening_unknown_reason"] == "no_journal_entries_before_bound"
+    assert first["closing_ledger_usd"] == "50" and first["closing_unknown_reason"] is None
+
+
+def test_bounds_are_normalised_to_utc(env, chain):
+    c = env["client"]
+    local = {"since": "2026-01-01T00:00:00+02:00", "until": "2026-02-01T00:00:00+02:00"}
+    period = c.get(f"{API}/reconciliation", headers=env["fin"], params=local).json()["period"]
+    assert period["since"].startswith("2025-12-31T22:00:00") and period["since"].endswith(("Z", "+00:00"))
+    page = c.get(f"{API}/ledger", headers=env["fin"], params=local).json()
+    assert page["applied_filters"]["since"] == "2025-12-31T22:00:00+00:00"
+    r = c.get(f"{API}/ledger", headers=env["fin"], params={**local, "format": "csv"})
+    assert "wallet-ledger_20251231T220000Z_20260131T220000Z.csv" in r.headers["content-disposition"]
+
+
+def test_ledger_csv_requires_reader(env, chain):
+    c = env["client"]
+    r = c.get(f"{API}/ledger", headers=env["owner"], params={"format": "csv"})
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "wallet_grant_required"
+    assert not r.headers["content-type"].startswith("text/csv")
+    for headers in (env["reader"], env["fin"], env["admin"]):
+        ok = c.get(f"{API}/ledger", headers=headers, params={"format": "csv"})
+        assert ok.status_code == 200 and ok.headers["content-type"].startswith("text/csv")
+
+
+def test_chain_read_failure_of_any_kind_is_reported_not_raised(env, chain, monkeypatch):
+    def broken(network):
+        raise RuntimeError("decode failure")
+
+    monkeypatch.setattr("app.api.wallet_finance.chain_client", broken)
+    r = env["client"].get(f"{API}/reconciliation", headers=env["fin"])
+    assert r.status_code == 200
+    assert r.json()["current"]["chain_error"] == "chain_unavailable"
+
+
+def test_bad_stale_setting_falls_back_to_default(env, chain, monkeypatch):
+    import app.api.wallet_reports as reports
+
+    real = reports.get_value
+
+    def fake(section, key, default=None):
+        if key == "reconciliation_stale_minutes":
+            return "soon"
+        return real(section, key, default=default)
+
+    monkeypatch.setattr(reports, "get_value", fake)
+    _set_scan(env, block=1, checked_at=datetime.now(UTC) - timedelta(minutes=5))
+    r = env["client"].get(f"{API}/reconciliation", headers=env["fin"])
+    assert r.status_code == 200 and r.json()["current"]["reconciliation_status"] == "current"
