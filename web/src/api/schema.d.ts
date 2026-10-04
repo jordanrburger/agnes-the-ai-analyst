@@ -34406,6 +34406,52 @@ export interface components {
             /** Stack Entries */
             stack_entries: components["schemas"]["MemoryOverviewEntry"][];
         };
+        /** MemorySignalOut */
+        MemorySignalOut: {
+            /** Audience Hint */
+            audience_hint: string | null;
+            /** Conversation End */
+            conversation_end: string | null;
+            /** Created At */
+            created_at: string | null;
+            /** Entities */
+            entities: string[];
+            /** Evidence Quote */
+            evidence_quote: string;
+            /** Evidence Turn Ids */
+            evidence_turn_ids: number[];
+            /** Id */
+            id: string;
+            /** Model */
+            model: string | null;
+            /** Pii Findings */
+            pii_findings: string[];
+            /** Prompt Version */
+            prompt_version: number;
+            /** Signal Kind */
+            signal_kind: string;
+            /** Signal Ordinal */
+            signal_ordinal: number;
+            /** Source */
+            source: string;
+            /** Statement */
+            statement: string;
+            /** Subject */
+            subject: string;
+            /** Thread Id */
+            thread_id: string;
+            /** User Id */
+            user_id: string | null;
+        };
+        /** MemorySignalsResponse */
+        MemorySignalsResponse: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Signals */
+            signals: components["schemas"]["MemorySignalOut"][];
+        };
         /** MemoryStatsResponse */
         MemoryStatsResponse: {
             /** By Audience */
@@ -75822,9 +75868,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["MemorySignalsResponse"];
                 };
             };
             /** @description Not authenticated */

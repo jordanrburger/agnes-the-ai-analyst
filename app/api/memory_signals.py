@@ -3,12 +3,38 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from src.repositories import memory_signals_repo
 from src.session_analysis.signals import SIGNAL_KINDS
 
 router = APIRouter(prefix="/api/memory/signals", tags=["memory"])
+
+
+class MemorySignalOut(BaseModel):
+    id: str
+    source: str
+    thread_id: str
+    signal_ordinal: int
+    prompt_version: int
+    conversation_end: str | None
+    user_id: str | None
+    signal_kind: str
+    subject: str
+    statement: str
+    evidence_quote: str
+    evidence_turn_ids: list[int]
+    audience_hint: str | None
+    entities: list[str]
+    pii_findings: list[str]
+    model: str | None
+    created_at: str | None
+
+
+class MemorySignalsResponse(BaseModel):
+    signals: list[MemorySignalOut]
+    counts: dict[str, int]
 
 
 def _serialise(row: dict[str, Any]) -> dict[str, Any]:
@@ -19,12 +45,12 @@ def _serialise(row: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-@router.get("")
+@router.get("", response_model=MemorySignalsResponse)
 def list_memory_signals(
     limit: int = Query(50, ge=1, le=200),
     kind: str | None = Query(None),
     _user: dict = Depends(require_admin),
-) -> dict[str, Any]:
+) -> MemorySignalsResponse:
     """Memory signals recorded by session analysis: what users taught, corrected or found missing. Admin only."""
     if kind is not None and kind not in SIGNAL_KINDS:
         raise HTTPException(
@@ -32,7 +58,7 @@ def list_memory_signals(
             detail={"error": "unknown_signal_kind", "allowed": list(SIGNAL_KINDS)},
         )
     repo = memory_signals_repo()
-    return {
-        "signals": [_serialise(row) for row in repo.list_signals(limit=limit, kind=kind)],
-        "counts": repo.counts_by_kind(),
-    }
+    return MemorySignalsResponse(
+        signals=[MemorySignalOut(**_serialise(row)) for row in repo.list_signals(limit=limit, kind=kind)],
+        counts=repo.counts_by_kind(),
+    )

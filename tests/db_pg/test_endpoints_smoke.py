@@ -228,6 +228,26 @@ class TestArtifactsUsageTelemetrySmoke:
         assert c.get(f"{self._BASE}/status", headers=h).status_code == 403
 
 
+class TestMemorySignalsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/memory/signals",
+    }
+
+    def test_list(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = c.get("/api/memory/signals", headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert set(r.json()) == {"signals", "counts"}
+
+    def test_requires_admin(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/memory/signals", headers=h).status_code == 403
+
+
 class TestJiraSecretsSmoke:
     """The Jira connector's vault-backed secrets. Status + shape on both
     backends: ``system_secrets`` is a frozen pre-A3 pair."""
