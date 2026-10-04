@@ -702,6 +702,27 @@ def test_funding_user_reaches_only_wallet_settings(env, monkeypatch):
     assert env["client"].get("/wallet/settings", headers=env["owner"], follow_redirects=False).status_code == 403
 
 
+def test_addressed_notice_recipient_reaches_only_wallet_settings(env, monkeypatch):
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    _wallet_switch(monkeypatch, True)
+    users_repo().create(id="addressed1", email="addressed@test.com", name="Addressed")
+    users_repo().create(id="bystander1", email="bystander@test.com", name="Bystander")
+    addressed = {"Authorization": f"Bearer {create_access_token('addressed1', 'addressed@test.com')}"}
+    bystander = {"Authorization": f"Bearer {create_access_token('bystander1', 'bystander@test.com')}"}
+    assert env["client"].get("/wallet/settings", headers=addressed, follow_redirects=False).status_code == 403
+    env["repo"].enqueue_notice(
+        "allowance.100:addressed1:2026-10", "allowance.100", {"user_id": "addressed1"}, {"window": "2026-10"}
+    )
+    settings = env["client"].get("/wallet/settings", headers=addressed, follow_redirects=False)
+    assert settings.status_code == 200, settings.text[:300]
+    assert env["client"].get("/wallet", headers=addressed, follow_redirects=False).status_code == 403
+    assert env["client"].get("/wallet/allowances", headers=addressed, follow_redirects=False).status_code == 403
+    assert env["client"].get("/api/v1/wallet/overview", headers=addressed).status_code == 403
+    assert env["client"].get("/wallet/settings", headers=bystander, follow_redirects=False).status_code == 403
+
+
 def _drop_wallets(env):
     with env["repo"]._engine.begin() as conn:
         for table in ("wallet_purchases", "spending_mandates", "wallets"):

@@ -781,7 +781,7 @@ def wallet_settings_visible(user: dict | None) -> bool:
         return False
     if not (switch_value("wallet") or repo.any_wallet_exists()):
         return False
-    return repo.get_allowance(user["id"]) is not None
+    return repo.get_allowance(user["id"]) is not None or repo.has_addressed_notice(user["id"])
 
 
 def wallet_intent_check_enabled() -> bool:

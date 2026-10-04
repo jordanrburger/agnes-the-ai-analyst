@@ -1619,6 +1619,17 @@ class WalletPgRepository:
             ).first()
         return dict(row._mapping) if row else None
 
+    def has_addressed_notice(self, user_id: str) -> bool:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM wallet_notices"
+                    " WHERE jsonb_typeof(recipients) = 'object' AND recipients->>'user_id' = :u LIMIT 1"
+                ),
+                {"u": user_id},
+            ).first()
+        return row is not None
+
     def get_notice(self, notice_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             return _row(conn.execute(sa.text("SELECT * FROM wallet_notices WHERE id = :id"), {"id": notice_id}).first())
