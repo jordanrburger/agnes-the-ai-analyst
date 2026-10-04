@@ -4,6 +4,7 @@ import {
   ADA,
   ALLOWANCE,
   EXPOSURE,
+  GRACE,
   MANDATES,
   OVERVIEW_READER,
   PURCHASE_PAGE,
@@ -15,7 +16,7 @@ stubFetch()
 
 const EMPTY_MANDATES = { ...MANDATES, mandates: [], total: 0 }
 const EMPTY_PURCHASES = { ...PURCHASE_PAGE, purchases: [], total: 0 }
-const NOT_FOUND = 'This person has no Spending Allowance, mandate or purchase'
+const NOT_FOUND = 'No person has this id'
 
 describe('/wallet/allowances/$user_id', () => {
   it('renders from its id', async () => {
@@ -71,7 +72,7 @@ describe('/wallet/allowances/$user_id', () => {
 
   it('offers the narrowest control with exposure after', async () => {
     renderDetail('/wallet/allowances/user-ada', {
-      'PUT /api/v1/wallet/allowances/user-ada': () =>
+      'PUT /api/v1/wallet/allowances/user-ada/freeze': () =>
         json({
           before: ALLOWANCE,
           after: {
@@ -97,12 +98,11 @@ describe('/wallet/allowances/$user_id', () => {
     const result = within(await screen.findByRole('dialog', { name: 'Allowance frozen' }))
     expect(result.getByText('Remaining Exposure after the action')).toBeTruthy()
     expect(result.getByText('$0.40')).toBeTruthy()
-    expect(await bodyOf('PUT', '/api/v1/wallet/allowances/user-ada')).toEqual({
-      daily_usd: '5.00',
-      monthly_usd: '50.00',
+    expect(await bodyOf('PUT', '/api/v1/wallet/allowances/user-ada/freeze')).toEqual({
       frozen: true,
-      frozen_reason: 'Lost laptop',
+      reason: 'Lost laptop',
     })
+    expect(requestsTo('PUT', '/api/v1/wallet/allowances/user-ada')).toHaveLength(0)
     const exposure = requestsTo('GET', '/api/v1/wallet/finance/exposure').find(
       (r) => new URL(r.url).searchParams.get('scope') === 'user',
     )
@@ -130,8 +130,26 @@ describe('/wallet/allowances/$user_id', () => {
     renderDetail('/wallet/allowances/user-nobody', {
       'GET /api/v1/wallet/finance/mandates': () => json(EMPTY_MANDATES),
       'GET /api/v1/wallet/finance/purchases': () => json(EMPTY_PURCHASES),
+      'GET /api/v1/wallet/finance/people/user-nobody': () =>
+        json({ detail: { code: 'user_not_found' } }, 404),
     })
     expect(await screen.findByText(NOT_FOUND)).toBeTruthy()
+  })
+
+  it('a person without any wallet record still has a page with empty sections', async () => {
+    renderDetail('/wallet/allowances/user-grace', {
+      'GET /api/v1/wallet/allowances': () => json([]),
+      'GET /api/v1/wallet/finance/mandates': () => json(EMPTY_MANDATES),
+      'GET /api/v1/wallet/finance/purchases': () => json(EMPTY_PURCHASES),
+      'GET /api/v1/wallet/finance/people/user-grace': () => json(GRACE),
+    })
+    expect(await screen.findByRole('heading', { level: 1, name: 'Grace Hopper' })).toBeTruthy()
+    expect(section('allowance').getByText(/No Spending Allowance is set/)).toBeTruthy()
+    expect(
+      await section('mandates').findByText('This person has given no agent a Spending Mandate.'),
+    ).toBeTruthy()
+    expect(await section('purchases').findByText('No purchases yet.')).toBeTruthy()
+    expect(screen.queryByText(NOT_FOUND)).toBeNull()
   })
 
   it('an invalid id shows not found without asking for records', async () => {

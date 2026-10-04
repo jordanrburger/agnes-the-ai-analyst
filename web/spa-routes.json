@@ -310,7 +310,7 @@
       "spa": true,
       "title": "Wallet settings",
       "chrome": "app",
-      "access": "wallet",
+      "access": "wallet_settings",
       "admin": false,
       "legacy": false
     }

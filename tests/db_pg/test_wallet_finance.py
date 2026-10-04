@@ -685,6 +685,23 @@ def test_wallet_page_and_rail_refused_to_plain_user(env, monkeypatch):
     assert 'id="nav-wallet"' not in other.text
 
 
+def test_funding_user_reaches_only_wallet_settings(env, monkeypatch):
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    _wallet_switch(monkeypatch, True)
+    settings = env["client"].get("/wallet/settings", headers=env["owner"], follow_redirects=False)
+    assert settings.status_code == 200, settings.text[:300]
+    assert env["client"].get("/wallet", headers=env["owner"], follow_redirects=False).status_code == 403
+    assert env["client"].get("/wallet/allowances", headers=env["owner"], follow_redirects=False).status_code == 403
+    users_repo().create(id="plain1", email="plain@test.com", name="Plain")
+    plain = {"Authorization": f"Bearer {create_access_token('plain1', 'plain@test.com')}"}
+    assert env["client"].get("/wallet/settings", headers=plain, follow_redirects=False).status_code == 403
+    _wallet_switch(monkeypatch, False)
+    _drop_wallets(env)
+    assert env["client"].get("/wallet/settings", headers=env["owner"], follow_redirects=False).status_code == 403
+
+
 def _drop_wallets(env):
     with env["repo"]._engine.begin() as conn:
         for table in ("wallet_purchases", "spending_mandates", "wallets"):

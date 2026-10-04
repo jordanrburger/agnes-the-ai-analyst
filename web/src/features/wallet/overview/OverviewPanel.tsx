@@ -1,4 +1,3 @@
-import { useMemo } from 'react'
 import { StateView, type QueryLike } from '../../../patterns'
 import { SectionCard } from '../../../patterns/SectionCard'
 import type { WalletOverview } from '../api/overview'
@@ -9,7 +8,7 @@ import { FundingGuidance } from './FundingGuidance'
 import { MetricCard } from './MetricCard'
 import { PENDING_HREF, RECONCILIATION_PATH, SIGNED_HREF, settledHrefs } from './drilldowns'
 import { SpendTrendSection } from './SpendChart'
-import { defaultSpendPeriod } from './spend'
+import { useSpendPeriod } from './spend'
 import { TopLists } from './TopLists'
 
 const LEDGER_UNKNOWN_TEXT: Record<string, string> = {
@@ -151,7 +150,7 @@ export interface OverviewPanelProps {
 }
 
 export function OverviewPanel({ overview, canChat = false }: OverviewPanelProps) {
-  const period = useMemo(() => defaultSpendPeriod(), [])
+  const period = useSpendPeriod()
   if (!overview.data) return <OverviewState overview={overview} />
   const o = overview.data
   return (

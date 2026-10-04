@@ -590,17 +590,17 @@ describe('overview top spend', () => {
     const merchants = await screen.findByRole('region', { name: 'Top merchants' })
     expect(await within(merchants).findByRole('link', { name: 'Example API' })).toHaveAttribute(
       'href',
-      '/wallet/purchases?merchant=mer1&since=2026-09-05&until=2026-10-04',
+      '/wallet/purchases?merchant=mer1&since=2026-09-05&until=2026-10-04&state=settled&state=signed&state=reserved',
     )
     const people = screen.getByRole('region', { name: 'Top people' })
     expect(await within(people).findByRole('link', { name: 'Ada Lovelace' })).toHaveAttribute(
       'href',
-      '/wallet/purchases?user=user-ada&since=2026-09-05&until=2026-10-04',
+      '/wallet/purchases?user=user-ada&since=2026-09-05&until=2026-10-04&state=settled&state=signed&state=reserved',
     )
     const agents = screen.getByRole('region', { name: 'Top agents' })
     expect(await within(agents).findByRole('link', { name: 'Research agent' })).toHaveAttribute(
       'href',
-      '/wallet/purchases?agent=agent-research&since=2026-09-05&until=2026-10-04',
+      '/wallet/purchases?agent=agent-research&since=2026-09-05&until=2026-10-04&state=settled&state=signed&state=reserved',
     )
     expect(within(agents).getByText('$12.00')).toBeInTheDocument()
     expect(within(agents).getByText('4 purchases')).toBeInTheDocument()

@@ -1,5 +1,6 @@
 import { Button, RadioGroup } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRouteContext } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { FactList, Note } from '../../../patterns'
 import { SectionCard } from '../../../patterns/SectionCard'
@@ -37,11 +38,13 @@ const MODES: { value: EmailMode; label: string; description: string }[] = [
   { value: 'none', label: 'No email', description: 'No notice is emailed.' },
 ]
 
-const FILTER_TEXT =
-  'This filters which of the notices you already receive are also emailed. It does not subscribe you to more notices, and every notice still appears in Agnes.'
+function filterText(brand: string): string {
+  return `This filters which of the notices you already receive are also emailed. It does not subscribe you to more notices, and every notice still appears in ${brand}.`
+}
 
 function EmailForm({ settings }: { settings: NoticeSettings }) {
   const api = useWalletApi()
+  const brand = useRouteContext({ from: '__root__' }).bootstrap.instance.brand
   const client = useMemo(() => noticeSettingsApi(api), [api])
   const queryClient = useQueryClient()
   const [mode, setMode] = useState<EmailMode>(settings.email_mode)
@@ -77,7 +80,7 @@ function EmailForm({ settings }: { settings: NoticeSettings }) {
         ))}
       </RadioGroup>
       <p className="tw:m-0" style={{ color: 'var(--ds-text-secondary)' }}>
-        {FILTER_TEXT}
+        {filterText(brand)}
       </p>
       <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
         <Button

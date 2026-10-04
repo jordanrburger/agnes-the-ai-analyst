@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from 'react'
 import type { SpendPeriod } from '../api/overview'
 
 const SCALE = 6
@@ -23,6 +24,25 @@ export function lastDayOf(until: string): string {
 export function defaultSpendPeriod(now: Date = new Date()): SpendPeriod {
   const until = shiftDay(now.toISOString().slice(0, 10), 1)
   return { since: shiftDay(until, -PERIOD_DAYS), until }
+}
+
+function utcDay(now: Date): string {
+  return now.toISOString().slice(0, 10)
+}
+
+function msToNextUtcDay(now: Date): number {
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) - now.getTime()
+}
+
+export function useSpendPeriod(): SpendPeriod {
+  const [day, setDay] = useState(() => utcDay(new Date()))
+  useEffect(() => {
+    const timer = setTimeout(() => setDay(utcDay(new Date())), msToNextUtcDay(new Date()))
+    return () => clearTimeout(timer)
+  }, [day])
+  const today = utcDay(new Date())
+  const current = today > day ? today : day
+  return useMemo(() => defaultSpendPeriod(new Date(`${current}T00:00:00Z`)), [current])
 }
 
 export function periodText(since: string, until: string): string {

@@ -159,8 +159,8 @@ function LiveRow({
       {notices.length > 0 && (
         <ul
           aria-label={`Notices about ${condition.title}`}
-          className="tw:m-0 tw:mt-2 tw:flex tw:flex-col tw:gap-3 tw:border-l-2 tw:pl-4"
-          style={{ borderColor: 'var(--ds-border)' }}
+          className="tw:m-0 tw:mt-2 tw:flex tw:flex-col tw:gap-3 tw:pl-4"
+          style={{ borderLeft: '2px solid var(--ds-border)' }}
         >
           {notices.map((n) => (
             <NoticeRow key={n.key} notice={n} actions={actions} />

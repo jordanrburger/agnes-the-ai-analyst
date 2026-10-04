@@ -17,6 +17,7 @@ import {
 } from '../api/allowances'
 import { exposureApi, exposureKeys } from '../api/exposure'
 import { mandatesApi, mandatesKeys, type FinanceMandate } from '../api/mandates'
+import { peopleApi, peopleKeys } from '../api/people'
 import { purchasesApi, purchasesKeys } from '../api/purchases'
 import { allowanceControlState } from '../allowances/controlState'
 import { headroom } from '../allowances/usage'
@@ -46,7 +47,7 @@ export interface PersonRecord {
   allowance: Allowance | null
 }
 
-export const PERSON_NOT_FOUND = 'This person has no Spending Allowance, mandate or purchase'
+export const PERSON_NOT_FOUND = 'No person has this id'
 
 const NOT_FOUND = new ApiError(PERSON_NOT_FOUND, 404)
 
@@ -71,6 +72,11 @@ export function usePersonRecord(userId: string): QueryLike<PersonRecord> {
     queryFn: () => purchasesApi(api).list({ user: userId }),
     enabled: valid,
   })
+  const directory = useQuery({
+    queryKey: peopleKeys.get(userId),
+    queryFn: () => peopleApi(api).get(userId),
+    enabled: valid,
+  })
   if (!valid) return { data: undefined, isPending: false, isError: true, error: NOT_FOUND }
   if (allowances.isPending) return { data: undefined, isPending: true, isError: false, error: null }
   const allowance = allowances.data?.find((a) => a.user.id === userId) ?? null
@@ -84,7 +90,9 @@ export function usePersonRecord(userId: string): QueryLike<PersonRecord> {
   if (allowances.isError)
     return { data: undefined, isPending: false, isError: true, error: allowances.error }
   const known =
-    mandates.data?.mandates[0]?.funding_user ?? purchases.data?.purchases[0]?.funding_user
+    directory.data ??
+    mandates.data?.mandates[0]?.funding_user ??
+    purchases.data?.purchases[0]?.funding_user
   if (known)
     return {
       data: { person: known, allowance: null },
@@ -92,15 +100,11 @@ export function usePersonRecord(userId: string): QueryLike<PersonRecord> {
       isError: false,
       error: null,
     }
-  if (mandates.isPending || purchases.isPending)
+  if (directory.isPending || mandates.isPending || purchases.isPending)
     return { data: undefined, isPending: true, isError: false, error: null }
-  if (mandates.isError || purchases.isError)
-    return {
-      data: undefined,
-      isPending: false,
-      isError: true,
-      error: mandates.error ?? purchases.error,
-    }
+  const missing = directory.error instanceof ApiError && directory.error.status === 404
+  const failed = (missing ? null : directory.error) ?? mandates.error ?? purchases.error
+  if (failed) return { data: undefined, isPending: false, isError: true, error: failed }
   return { data: undefined, isPending: false, isError: true, error: NOT_FOUND }
 }
 
@@ -263,13 +267,7 @@ function FreezeAllowance({ allowance }: { allowance: Allowance }) {
     enabled: open && result === null,
   })
   const freeze = useMutation({
-    mutationFn: (reason: string) =>
-      client.set(userId, {
-        daily_usd: allowance.daily_usd,
-        monthly_usd: allowance.monthly_usd,
-        frozen: true,
-        frozen_reason: reason,
-      }),
+    mutationFn: (reason: string) => client.freeze(userId, { frozen: true, reason }),
     onSuccess: (r) => {
       setResult(r)
       return Promise.all([

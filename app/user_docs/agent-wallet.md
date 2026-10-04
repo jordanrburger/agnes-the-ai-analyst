@@ -170,14 +170,16 @@ open, acknowledged, resolved or all notices.
 ### Spend over time and top spenders
 
 The trend chart on the Overview shows settled and pending spend per day for
-the chosen period, the pending amount, the previous period and the change
-against it, with a table of the same figures under the chart. A switch picks
+the last 30 days (UTC days, today included; the window moves on at UTC
+midnight), the pending amount, the previous 30 days and the change against
+them, with a table of the same figures under the chart. A switch picks
 the date basis: **purchase date** (reservation, the basis of allowances and
 mandates) or **chain date** (block time, settled spend only, because a
 pending purchase has no chain date yet). The chart always says which basis it
 uses, and a day without purchases is a real zero. Top merchants, top people
-and top agents rank the same period, and the largest purchases list links to
-each purchase; each ranked name opens the matching filtered Purchases view.
+and top agents rank the same 30 days, and the largest purchases list links to
+each purchase; each ranked name opens the matching filtered Purchases view,
+showing the same settled and pending purchases the ranking counts.
 
 ### Person, merchant and mandate pages
 
@@ -200,7 +202,9 @@ purchase first.
 
 ### Notification settings
 
-[Settings](/wallet/settings) has your own notification preferences. They
+[Settings](/wallet/settings) has your own notification preferences. If you
+hold a Spending Allowance but cannot open the Agent Wallet pages, the same
+link opens a page with only your own preference. The preferences
 filter which of the notices you already receive are also emailed; they do not
 subscribe you to more. The page shows whether you receive every wallet notice
 (you manage the wallet) or only the ones addressed to you, such as use of your

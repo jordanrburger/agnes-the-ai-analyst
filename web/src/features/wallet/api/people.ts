@@ -12,6 +12,7 @@ export function searchTerm(q: string): string | null {
 
 export const peopleKeys = {
   search: (q: string) => ['wallet', 'people', q.trim()] as const,
+  get: (id: string) => ['wallet', 'person', id] as const,
 }
 
 export function peopleApi(api: ApiClient) {
@@ -21,6 +22,10 @@ export function peopleApi(api: ApiClient) {
       if (!term) return []
       return call(api.GET('/api/v1/wallet/people', { params: { query: { q: term } } }))
     },
+    get: (id: string): Promise<PersonRef> =>
+      call(
+        api.GET('/api/v1/wallet/finance/people/{user_id}', { params: { path: { user_id: id } } }),
+      ),
   }
 }
 

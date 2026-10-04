@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { ApiError } from '../../api/errors'
 import { OverviewState } from '../../features/wallet/overview/OverviewPanel'
 import { AccessSettings } from '../../features/wallet/settings/AccessSettings'
 import { FundingSettings } from '../../features/wallet/settings/FundingSettings'
@@ -15,6 +16,19 @@ export const Route = createFileRoute('/wallet/settings')({
 function WalletSettingsRoute() {
   const shell = useWalletShell('settings')
   const overview = shell.overview.data
+  const personalOnly = shell.overview.error instanceof ApiError && shell.overview.error.status === 403
+
+  if (personalOnly)
+    return (
+      <IndexPage
+        header={{
+          eyebrow: 'Agent Wallet',
+          title: 'Wallet notifications',
+          subtitle: 'Your own email preference for the Agent Wallet notices addressed to you.',
+        }}
+        sections={<NotificationSettings />}
+      />
+    )
 
   return (
     <IndexPage

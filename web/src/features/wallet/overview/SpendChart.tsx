@@ -177,7 +177,10 @@ function DayTable({ trend }: { trend: SpendTrend }) {
 
 function Comparison({ trend }: { trend: SpendTrend }) {
   return (
-    <dl className="tw:m-0 tw:grid tw:gap-x-6 tw:gap-y-1 tw:grid-cols-[repeat(auto-fit,minmax(12rem,1fr))]">
+    <dl
+      className="tw:m-0 tw:grid tw:gap-y-1"
+      style={{ columnGap: '1.5rem', gridTemplateColumns: 'repeat(auto-fit, minmax(12rem, 1fr))' }}
+    >
       <div>
         <dt style={MUTED}>{`Settled, ${periodText(trend.since, trend.until)}`}</dt>
         <dd className="tw:m-0 tw:text-xl">

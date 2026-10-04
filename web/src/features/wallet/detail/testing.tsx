@@ -6,6 +6,7 @@ import type { Bootstrap } from '../../../bootstrap'
 import { createAppRouter } from '../../../router'
 import { WALLET_SECTIONS } from '../shell/nav'
 import {
+  ADA,
   ALLOWANCES,
   EXPOSURE,
   MANDATES,
@@ -28,6 +29,7 @@ export function renderDetail(path: string, overrides: Record<string, Handler> = 
   handle('GET', '/api/v1/wallet/allowances', () => json(ALLOWANCES))
   handle('GET', '/api/v1/wallet/finance/mandates', () => json(MANDATES))
   handle('GET', '/api/v1/wallet/finance/exposure', () => json(EXPOSURE))
+  handle('GET', '/api/v1/wallet/finance/people/user-ada', () => json(ADA))
   for (const [key, fn] of Object.entries(overrides)) {
     const [method = '', route = ''] = key.split(' ')
     handle(method, route, fn)

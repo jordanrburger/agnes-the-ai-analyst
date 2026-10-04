@@ -76,6 +76,7 @@ function TopList({
                     [param, who.id],
                     ['since', top.since],
                     ['until', until],
+                    ...LARGEST_STATES.map((state): [string, string] => ['state', state]),
                   ])}
                   aria-label={who.label}
                 >
@@ -204,7 +205,10 @@ export function TopLists({ period }: { period: SpendPeriod }) {
       title="Where the money went"
       meta={<span>{`${periodText(period.since, period.until)}, by purchase date, UTC`}</span>}
     >
-      <div className="tw:grid tw:gap-6 tw:grid-cols-[repeat(auto-fit,minmax(14rem,1fr))]">
+      <div
+        className="tw:grid tw:gap-6"
+        style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(14rem, 1fr))' }}
+      >
         {DIMENSIONS.map((d) => (
           <TopCard key={d.dimension} period={period} {...d} />
         ))}

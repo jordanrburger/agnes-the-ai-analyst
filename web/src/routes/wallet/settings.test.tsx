@@ -205,15 +205,28 @@ describe('WalletPage settings', () => {
   })
 
   it('explains the preference as a filter on notices you already receive', async () => {
-    renderAt(PAGE, noticeSettings())
+    renderAt(PAGE, noticeSettings(), { brand: 'Acme' })
     await screen.findByRole('heading', { name: 'Notifications' })
     const notifications = section('notifications')
     expect(await notifications.findByText('You receive wallet notices')).toBeInTheDocument()
     expect(
       notifications.getByText(
-        'This filters which of the notices you already receive are also emailed. It does not subscribe you to more notices, and every notice still appears in Agnes.',
+        'This filters which of the notices you already receive are also emailed. It does not subscribe you to more notices, and every notice still appears in Acme.',
       ),
     ).toBeInTheDocument()
+  })
+
+  it('a Funding User without wallet access sees only their own notification preference', async () => {
+    renderAt(PAGE, {
+      ...noticeSettings({ eligible_for: 'addressed_only' }),
+      'GET /api/v1/wallet/overview': () => json({ detail: 'Access denied' }, 403),
+    })
+    expect(await screen.findByRole('heading', { level: 1, name: 'Wallet notifications' })).toBeTruthy()
+    const notifications = section('notifications')
+    expect(await notifications.findByRole('radio', { name: /Every notice/ })).toBeChecked()
+    expect(screen.queryByRole('button', { name: 'Freeze wallet' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Purchases' })).toBeNull()
+    expect(document.getElementById('funding')).toBeNull()
   })
 
   it('shows email unavailable without smtp', async () => {
