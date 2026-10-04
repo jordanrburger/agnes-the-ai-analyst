@@ -486,6 +486,7 @@ def remove_files(workspace: Path) -> Report:
     removed = unlink_skills(workspace)
     rows.append(ArtifactState("codex", "skills", "removed" if removed else "ok", f"{len(removed)} links removed"))
     config = _workspace_config(workspace)
+    touched = False
     grant = _workspace_grant(workspace)
     if grant is None:
         rows.append(ArtifactState("codex", "cli_access", "ok", "nothing granted"))
@@ -493,11 +494,13 @@ def remove_files(workspace: Path) -> Report:
         try:
             revoke_cli_access(config, grant)
             _store_workspace_grant(workspace, None)
+            touched = True
             rows.append(ArtifactState("codex", "cli_access", "removed", str(config)))
         except _toml.TomlEditError as exc:
             rows.append(ArtifactState("codex", "cli_access", "error", f"{exc} — left untouched"))
     try:
         taken_back = _take_back_instruction_limit(workspace)
+        touched = touched or taken_back
         rows.append(
             ArtifactState("codex", "instruction-budget", "removed", f"{LIMIT_KEY} in {config}")
             if taken_back
@@ -505,7 +508,8 @@ def remove_files(workspace: Path) -> Report:
         )
     except _toml.TomlEditError as exc:
         rows.append(ArtifactState("codex", "instruction-budget", "error", f"{exc} — left untouched"))
-    _drop_if_empty(config)
+    if touched:
+        _drop_if_empty(config)
     return Report(rows=rows, errors=[r.detail for r in rows if r.state == "error"])
 
 

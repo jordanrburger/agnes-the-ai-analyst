@@ -387,7 +387,7 @@ def _step_codex_workspace(workspace: Path, *, report: list[dict]) -> None:
         return
     detail = f"{len(linked)} skills linked" + ("; instructions regenerated" if regenerated else "")
     detail += f"; {budget.detail}"
-    report.append({"stage": "codex", "status": "ok", "detail": detail})
+    report.append({"stage": "codex", "status": "error" if budget.state == "unknown" else "ok", "detail": detail})
 
 
 def _step_workspace(workspace: Path, *, server_url: str, token: str, report: list[dict]) -> None:

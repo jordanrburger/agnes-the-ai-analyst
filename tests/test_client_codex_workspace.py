@@ -596,3 +596,35 @@ def test_update_raises_the_limit_when_the_instructions_outgrow_it(tmp_path, monk
     _step_codex_workspace(ws, report=report)
     assert tomllib.loads((ws / ".codex" / "config.toml").read_text())["project_doc_max_bytes"] == 65536
     assert report[0]["status"] == "ok" and "65536" in report[0]["detail"]
+
+
+def test_removal_keeps_an_empty_config_agnes_never_wrote_to(tmp_path, monkeypatch):
+    _home, ws = _limit_workspace(tmp_path, monkeypatch, 2000)
+    (ws / ".codex").mkdir()
+    (ws / ".codex" / "config.toml").write_text("")
+    W.remove_files(ws)
+    assert (ws / ".codex" / "config.toml").exists()
+
+
+def test_update_reports_an_error_when_the_limit_cannot_be_raised(tmp_path, monkeypatch):
+    from cli.commands.update import _step_codex_workspace
+
+    home, ws = _limit_workspace(tmp_path, monkeypatch, 42000)
+    monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
+    (ws / ".codex").mkdir()
+    (ws / ".codex" / "config.toml").write_text("not = [toml\n")
+    report: list[dict] = []
+    _step_codex_workspace(ws, report=report)
+    assert report[0]["status"] == "error" and "cannot parse" in report[0]["detail"]
+
+
+def test_update_does_not_report_an_error_for_a_limit_the_user_owns(tmp_path, monkeypatch):
+    from cli.commands.update import _step_codex_workspace
+
+    home, ws = _limit_workspace(tmp_path, monkeypatch, 42000)
+    monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
+    (ws / ".codex").mkdir()
+    (ws / ".codex" / "config.toml").write_text("project_doc_max_bytes = 40000\n")
+    report: list[dict] = []
+    _step_codex_workspace(ws, report=report)
+    assert report[0]["status"] == "ok"
