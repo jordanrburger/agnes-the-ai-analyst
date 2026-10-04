@@ -24124,6 +24124,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/wallet/finance/people/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Wallet Person
+         * @description One person by id, whether or not they hold a Spending Allowance, a Spending Mandate or a purchase.
+         *
+         *     Answers `404 user_not_found` for an id no account has.
+         */
+        get: operations["get_wallet_person_api_v1_wallet_finance_people__user_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/wallet/finance/purchases": {
         parameters: {
             query?: never;
@@ -24518,9 +24540,9 @@ export interface paths {
          *
          *     `current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is
          *     null when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and
-         *     this month are dated by reservation date in UTC. `attention` lists live conditions first, then the newest open and
-         *     acknowledged notices of the attention window; `attention_truncated` is true when older ones were left out, and
-         *     `GET /api/v1/wallet/notices` lists them all.
+         *     this month are dated by reservation date in UTC. `attention` lists live conditions first, then open and acknowledged
+         *     notices newest first, whatever their age, up to a cap; `attention_truncated` is true when older ones were left
+         *     out, and `GET /api/v1/wallet/notices?status=open` lists them.
          */
         get: operations["wallet_overview_api_v1_wallet_overview_get"];
         put?: never;
@@ -88791,6 +88813,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MandateControlResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_wallet_person_api_v1_wallet_finance_people__user_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonRef"];
                 };
             };
             /** @description Not authenticated */

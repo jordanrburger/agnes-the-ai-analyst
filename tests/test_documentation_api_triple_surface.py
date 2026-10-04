@@ -1508,6 +1508,12 @@ _EXEMPT: dict[str, str] = {
         "'spending-authority writes are human-only' exemption in "
         "CONTRIBUTING.md"
     ),
+    "/api/v1/wallet/finance/people/{user_id}": (
+        "Identity lookup behind the /wallet person page, so a person with "
+        "no allowance, mandate or purchase still resolves — no CLI command "
+        "or MCP tool: every Agent Wallet record the CLI and MCP return "
+        "already carries each person's name and email"
+    ),
     "/api/v1/wallet/allowances/{user_id}": (
         "Spending Allowance write — CLI-reachable via `agnes admin wallet "
         "allowance set`, never MCP-exposed: spending authority; never MCP, "

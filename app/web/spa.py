@@ -206,7 +206,6 @@ def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
         return False
 
 
-
 def _wallet_person_exists(user_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, users_repo
 
@@ -232,6 +231,7 @@ def _wallet_mandate_exists(mandate_id: str, user: dict[str, Any]) -> bool:
         return wallet_repo().get_mandate(mandate_id) is not None
     except RequiresPostgresBackend:
         return False
+
 
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {

@@ -1108,6 +1108,19 @@ def list_merchants(_actor: dict = Depends(_wallet_reader)):
     return [_directory_merchant_view(r, snapshot.totals, snapshot.counts) for r in snapshot.rows]
 
 
+@router.get("/finance/people/{user_id}", response_model=PersonRef)
+def get_wallet_person(user_id: str, _actor: dict = Depends(_wallet_reader)):
+    """One person by id, whether or not they hold a Spending Allowance, a Spending Mandate or a purchase.
+
+    Answers `404 user_not_found` for an id no account has.
+    """
+    _wallets, people = wallet_repo().notice_references([], [user_id])
+    user = people.get(user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail={"code": "user_not_found"})
+    return PersonRef(id=user_id, name=user["name"], email=user["email"], deleted=False)
+
+
 @router.get("/notices", response_model=WalletNotices)
 def list_wallet_notices(
     limit: int = Query(50, ge=1, le=500),

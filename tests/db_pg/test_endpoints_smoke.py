@@ -3520,6 +3520,7 @@ class TestWalletMandates:
         "PUT /api/v1/wallet/finance/mandates/{mandate_id}/revocation",
         "GET /api/v1/wallet/people",
         "GET /api/v1/wallet/finance/funding-users",
+        "GET /api/v1/wallet/finance/people/{user_id}",
     }
 
     def test_round_trip_or_typed_501(self, seeded_app_both):
@@ -3536,6 +3537,7 @@ class TestWalletMandates:
         revocation = c.put("/api/v1/wallet/finance/mandates/missing/revocation", headers=h, json={"reason": "smoke"})
         people = c.get("/api/v1/wallet/people", headers=h, params={"q": "admin"})
         funding_users = c.get("/api/v1/wallet/finance/funding-users", headers=h, params={"q": "admin"})
+        person = c.get("/api/v1/wallet/finance/people/admin1", headers=h)
         create = c.post(
             "/api/v1/wallet/mandates",
             headers=h,
@@ -3549,7 +3551,7 @@ class TestWalletMandates:
         )
         assert create.status_code == 404
         if seeded_app_both["backend"] == "duckdb":
-            for r in (put, frozen, listed, mandates, revoked, finance_mandates, revocation, people, funding_users):
+            for r in (put, frozen, listed, mandates, revoked, finance_mandates, revocation, people, funding_users, person):
                 assert r.status_code == 501
                 assert r.json()["error"] == "requires_postgres_backend"
             return
@@ -3565,6 +3567,7 @@ class TestWalletMandates:
         assert "admin1" in [p["id"] for p in people.json()]
         assert funding_users.status_code == 200, funding_users.text
         assert [p["id"] for p in funding_users.json()] == ["admin1"]
+        assert person.status_code == 200 and person.json()["id"] == "admin1", person.text
 
 
 class TestWalletAccess:

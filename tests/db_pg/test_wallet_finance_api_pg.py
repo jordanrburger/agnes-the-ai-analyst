@@ -718,3 +718,13 @@ def test_notice_of_an_old_wallet_keeps_that_wallets_incident(env):
     assert f"overdue_settlement:wallet:{old}" in keys
     orphan = next(n for n in notices.values() if n["related"] is None)
     assert orphan["incident_key"] == f"notice:{orphan['id']}"
+
+
+def test_person_lookup_resolves_any_user(env):
+    reader = _reader(env)
+    r = env["client"].get(f"{API}/finance/people/fin1", headers=reader)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"id": "fin1", "name": "Fin", "email": "fin@test.com", "deleted": False}
+    missing = env["client"].get(f"{API}/finance/people/nobody", headers=reader)
+    assert missing.status_code == 404 and missing.json()["detail"]["code"] == "user_not_found"
+    assert env["client"].get(f"{API}/finance/people/fin1", headers=env["owner"]).status_code == 403

@@ -1281,6 +1281,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/wallet/finance/mandates": "wallet.mandates.finance.read",
     "GET /api/v1/wallet/finance/funding-users": "wallet.funding_users.read",
     "GET /api/v1/wallet/people": "wallet.people.read",
+    "GET /api/v1/wallet/finance/people/{user_id}": "wallet.person.read",
     "GET /api/v1/wallet/merchants": "wallet.merchant.read",
     "GET /api/v1/wallet/notices": "wallet.notices.read",
     "GET /api/v1/wallet/notices/{notice_id}": "wallet.notice.read",

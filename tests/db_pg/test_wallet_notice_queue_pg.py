@@ -260,6 +260,15 @@ def test_email_unavailable_without_smtp(env, mail, settings_client):
     assert mail["emails"] == []
 
 
+def test_settings_explanation_names_the_instance_brand(env, mail, settings_client, monkeypatch):
+    monkeypatch.setattr("app.api.wallet_notice_settings.get_instance_brand_short", lambda: "Acme")
+    settings_client.put(f"{API}/notice-settings", headers=env["fin"], json={"email_mode": "none"})
+    mail["smtp"] = False
+    body = settings_client.get(f"{API}/notice-settings", headers=env["fin"]).json()
+    assert "arrive in Acme." in body["explanation"] and "arrive in Acme only." in body["explanation"]
+    assert "Agnes" not in body["explanation"]
+
+
 def test_reader_not_grant_recipient_is_addressed_only(env, mail, settings_client):
     reader = _reader(env)
     body = settings_client.get(f"{API}/notice-settings", headers=reader).json()

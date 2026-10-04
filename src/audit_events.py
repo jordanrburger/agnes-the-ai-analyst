@@ -521,6 +521,9 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.people.read": AuditEvent(
         "wallet.people.read", "read", "The people directory was searched to assign a Spending Allowance."
     ),
+    "wallet.person.read": AuditEvent(
+        "wallet.person.read", "read", "One person was looked up by id for an Agent Wallet person page."
+    ),
     "wallet.funding_users.read": AuditEvent(
         "wallet.funding_users.read", "read", "Funding Users were searched to filter Agent Wallet records."
     ),

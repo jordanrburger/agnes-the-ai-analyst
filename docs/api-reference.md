@@ -3105,8 +3105,11 @@ mandate_not_active`. `GET /people` (manager, human credential; `q` of at least 2
 characters, `limit` 1..10) searches active people to assign an allowance to;
 `GET /finance/funding-users` (manager or Finance Reader, same parameters) finds
 only people who hold an allowance or funded a purchase. Both return people as
-`{id, name, email, deleted}`. The reads are on MCP as `wallet_mandates` and
-`wallet_funding_users`; `/people` and the writes are never MCP-exposed.
+`{id, name, email, deleted}`. `GET /finance/people/{user_id}` (manager or
+Finance Reader) returns one person by id whether or not they have any wallet
+record (`404 user_not_found`); the /wallet person page uses it. The reads are
+on MCP as `wallet_mandates` and `wallet_funding_users`; `/people`,
+`/finance/people/{user_id}` and the writes are never MCP-exposed.
 
 - /api/v1/wallet/allowances
 - /api/v1/wallet/allowances/{user_id}
@@ -3116,6 +3119,7 @@ only people who hold an allowance or funded a purchase. Both return people as
 - /api/v1/wallet/finance/mandates
 - /api/v1/wallet/finance/mandates/{mandate_id}/revocation
 - /api/v1/wallet/people
+- /api/v1/wallet/finance/people/{user_id}
 - /api/v1/wallet/finance/funding-users
 
 ### `/api/v1/wallet/overview`, `/finance/*`, `/merchants`, `/notices`, `/freeze` - Agent Wallet finance

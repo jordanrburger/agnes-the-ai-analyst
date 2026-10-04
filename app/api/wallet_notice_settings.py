@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from app.auth import _common
 from app.auth.dependencies import require_human_credential
+from app.instance_config import get_instance_brand_short
 from src.audit_helpers import log_safe
 from src.repositories import wallet_repo
 from src.repositories.wallet_pg import NOTICE_EMAIL_MODES
@@ -25,8 +26,8 @@ _ELIGIBILITY = {
 }
 _MODES = {
     "all": "Every notice you receive is also emailed.",
-    "urgent": "Only urgent notices are emailed; the rest arrive in Agnes.",
-    "none": "No notice is emailed; they arrive in Agnes.",
+    "urgent": "Only urgent notices are emailed; the rest arrive in {brand}.",
+    "none": "No notice is emailed; they arrive in {brand}.",
 }
 
 
@@ -44,11 +45,12 @@ class NoticeSettingsBody(BaseModel):
 def _settings(user: dict, mode: str) -> dict:
     eligible_for = notice_eligibility(user["id"])
     email_available = _common.smtp_configured()
-    parts = [_ELIGIBILITY[eligible_for], _MODES[mode]]
+    brand = get_instance_brand_short()
+    parts = [_ELIGIBILITY[eligible_for], _MODES[mode].format(brand=brand)]
     if not email_available:
-        parts.append("Email is not set up on this instance, so notices arrive in Agnes only.")
+        parts.append(f"Email is not set up on this instance, so notices arrive in {brand} only.")
     elif not user.get("email"):
-        parts.append("Your account has no email address, so notices arrive in Agnes only.")
+        parts.append(f"Your account has no email address, so notices arrive in {brand} only.")
     return {
         "email_mode": mode,
         "eligible_for": eligible_for,
