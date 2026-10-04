@@ -163,3 +163,97 @@ def test_merchant_controls_parity(wallet_cli):
         _cli("merchant", args[0], cli_m["id"], *args[1:])
         cli_state = (_merchant(env, cli_m["id"]), _audit("wallet.merchant.update"))
         assert cli_state == api_state, payload
+
+
+def _new_notice(env, key):
+    env["repo"].enqueue_notice(key, "wallet.topup", {"grant": "wallet"}, {"amount_atomic": USD})
+    return next(n["id"] for n in env["repo"].list_notices(limit=50) if n["dedupe_key"] == key)
+
+
+def _notice_state(env, notice_id):
+    body = env["client"].get(f"{API}/notices/{notice_id}", headers=env["admin"]).json()
+    return _strip(
+        {
+            k: body[k]
+            for k in ("status", "acknowledged_by", "acknowledged_at", "resolved_by", "resolved_at", "resolution_note")
+        }
+    )
+
+
+def _notice_audit(action):
+    from src.repositories import audit_repo
+
+    entries, _ = audit_repo().query(action_prefix=action, limit=50)
+    row = next(r for r in entries if r["action"] == action)
+    return _strip(json.loads(row["params"]) if isinstance(row["params"], str) else row["params"])
+
+
+def test_notice_acknowledge_parity(wallet_cli):
+    env, c = wallet_cli, wallet_cli["client"]
+    api_n, cli_n = _new_notice(env, "api"), _new_notice(env, "cli")
+
+    assert c.put(f"{API}/notices/{api_n}/acknowledgement", headers=env["admin"]).status_code == 200
+    api_state = (_notice_state(env, api_n), _notice_audit("wallet.notice.acknowledge"))
+    _cli("notice", "ack", cli_n)
+    cli_state = (_notice_state(env, cli_n), _notice_audit("wallet.notice.acknowledge"))
+
+    assert cli_state == api_state
+    assert api_state[0]["status"] == "acknowledged" and api_state[0]["acknowledged_by"]["deleted"] is False
+
+
+def test_notice_resolve_parity(wallet_cli):
+    env, c = wallet_cli, wallet_cli["client"]
+    api_n, cli_n = _new_notice(env, "api"), _new_notice(env, "cli")
+
+    r = c.put(f"{API}/notices/{api_n}/resolution", headers=env["admin"], json={"note": "checked the explorer"})
+    assert r.status_code == 200
+    api_state = (_notice_state(env, api_n), _notice_audit("wallet.notice.resolve"))
+    _cli("notice", "resolve", cli_n, "--note", "checked the explorer")
+    cli_state = (_notice_state(env, cli_n), _notice_audit("wallet.notice.resolve"))
+
+    assert cli_state == api_state
+    assert api_state[0]["resolution_note"] == "checked the explorer"
+    assert api_state[1]["reason"] == "checked the explorer"
+
+
+def _settings_audit():
+    from src.repositories import audit_repo
+
+    entries, _ = audit_repo().query(action_prefix="wallet.notice_settings.update", limit=50)
+    row = next(r for r in entries if r["action"] == "wallet.notice_settings.update")
+    params = json.loads(row["params"]) if isinstance(row["params"], str) else row["params"]
+    return row["user_id"], params
+
+
+def test_notice_settings_parity(wallet_cli, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api.wallet_notice_settings import router
+
+    env = wallet_cli
+    settings_app = FastAPI()
+    settings_app.include_router(router)
+    client = TestClient(settings_app)
+    token = env["admin"]["Authorization"].split(" ", 1)[1]
+    _patch_cli_to_testclient(monkeypatch, ["cli.commands.admin_wallet"], client, token)
+    admin_id = _admin_id(env)
+
+    assert client.put(f"{API}/notice-settings", headers=env["admin"], json={"email_mode": "urgent"}).status_code == 200
+    api_state = (env["repo"].get_notice_settings(admin_id), _settings_audit())
+    assert client.put(f"{API}/notice-settings", headers=env["admin"], json={"email_mode": "all"}).status_code == 200
+    _cli("notice-settings", "--email", "urgent")
+    cli_state = (env["repo"].get_notice_settings(admin_id), _settings_audit())
+
+    assert cli_state == (api_state[0], (admin_id, {"before": "all", "after": "urgent"}))
+    assert api_state == ("urgent", (admin_id, {"before": "all", "after": "urgent"}))
+
+    result = runner.invoke(cli_app, ["admin", "wallet", "notice-settings", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == client.get(f"{API}/notice-settings", headers=env["admin"]).json()
+
+
+def _admin_id(env):
+    from app.auth.jwt import verify_token
+
+    return verify_token(env["admin"]["Authorization"].split(" ", 1)[1])["sub"]
