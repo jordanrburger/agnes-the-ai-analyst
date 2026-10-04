@@ -56,7 +56,8 @@ logger = logging.getLogger(__name__)
 #: that one turn cannot be made arbitrarily expensive by a client that keeps
 #: appending to ``history``.
 MAX_HISTORY = 40
-MAX_MESSAGE_CHARS = 4000
+MAX_MESSAGE_CHARS = 20000
+MAX_HISTORY_MESSAGE_CHARS = 4000
 
 
 class BuilderMessage(BaseModel):
@@ -77,8 +78,8 @@ class BuilderMessage(BaseModel):
     @field_validator("text", mode="before")
     @classmethod
     def _clip(cls, v: Any) -> Any:
-        if isinstance(v, str) and len(v) > MAX_MESSAGE_CHARS:
-            return v[:MAX_MESSAGE_CHARS]
+        if isinstance(v, str) and len(v) > MAX_HISTORY_MESSAGE_CHARS:
+            return v[:MAX_HISTORY_MESSAGE_CHARS]
         return v
 
 

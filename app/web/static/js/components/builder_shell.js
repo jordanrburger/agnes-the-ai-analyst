@@ -759,7 +759,7 @@
      state.
 
      `MAX_*` mirror app/api/builder_core.py. The mirror tests pin them. */
-  var MAX_MSG_CHARS = 4000;
+  var MAX_MSG_CHARS = 20000;
   var MAX_HISTORY = 40;
   var TURN_TIMEOUT_MS = 60000;
 
