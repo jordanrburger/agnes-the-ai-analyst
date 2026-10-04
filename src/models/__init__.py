@@ -106,7 +106,7 @@ from src.models.mcp import (
     ToolRegistry,
 )
 from src.models.memory_detection_runs import MemoryDetectionRun
-from src.models.memory_signals import MemorySignal
+from src.models.memory_signals import MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
     PendingCode,
@@ -290,6 +290,7 @@ __all__ = [
     "MemoryDomain",
     "MemoryDomainSuggestion",
     "MemorySignal",
+    "MemorySignalCapture",
     "MetricDefinition",
     "NewsTemplate",
     "OAuthAccessToken",

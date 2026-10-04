@@ -2,13 +2,20 @@ from __future__ import annotations
 
 import json
 import secrets
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import Connection, Engine
 
-from src.models.memory_signals import MemorySignal
+from src.models.memory_signals import MemorySignal, MemorySignalCapture
+
+CAPTURE_COMPLETE = "complete"
+CAPTURE_PENDING = "pending"
+CAPTURE_ABANDONED = "abandoned"
+_CHUNK = 500
 
 _JSON_FIELDS = ("evidence_turn_ids", "entities", "pii_findings")
 
@@ -31,6 +38,55 @@ class MemorySignalsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
         self._table = MemorySignal.__table__
+        self._captures = MemorySignalCapture.__table__
+
+    def _lock(self, conn: Connection, source: str, thread_id: str) -> None:
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+            {"key": f"memory_signals:{source}:{thread_id}"},
+        )
+
+    def _capture_state(self, conn: Connection, source: str, thread_id: str, prompt_version: int) -> Any:
+        captures = self._captures
+        return conn.execute(
+            sa.select(captures.c.conversation_end, captures.c.status, captures.c.attempts).where(
+                captures.c.source == source,
+                captures.c.thread_id == thread_id,
+                captures.c.prompt_version == prompt_version,
+            )
+        ).first()
+
+    @staticmethod
+    def _is_stale(state: Any, conversation_end: datetime | None) -> bool:
+        if state is None or state.conversation_end is None:
+            return False
+        return conversation_end is None or conversation_end < state.conversation_end
+
+    def _write_capture_state(
+        self,
+        conn: Connection,
+        *,
+        source: str,
+        thread_id: str,
+        prompt_version: int,
+        conversation_end: datetime | None,
+        status: str,
+        attempts: int,
+        knowledge_signals: list[dict[str, Any]] | None,
+    ) -> None:
+        values = {
+            "conversation_end": conversation_end,
+            "status": status,
+            "attempts": attempts,
+            "knowledge_signals": knowledge_signals,
+            "updated_at": sa.func.now(),
+        }
+        stmt = pg_insert(self._captures).values(
+            source=source, thread_id=thread_id, prompt_version=prompt_version, **values
+        )
+        conn.execute(
+            stmt.on_conflict_do_update(constraint="pk_memory_signal_captures", set_=values)
+        )
 
     def replace_for_conversation(
         self,
@@ -48,14 +104,8 @@ class MemorySignalsPgRepository:
             table.c.prompt_version == prompt_version,
         )
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
-                {"key": f"memory_signals:{source}:{thread_id}"},
-            )
-            stored_end = conn.execute(
-                sa.select(sa.func.max(table.c.conversation_end)).where(same_conversation)
-            ).scalar()
-            if stored_end is not None and (conversation_end is None or conversation_end < stored_end):
+            self._lock(conn, source, thread_id)
+            if self._is_stale(self._capture_state(conn, source, thread_id, prompt_version), conversation_end):
                 return False
             conn.execute(sa.delete(table).where(same_conversation))
             for row in rows:
@@ -69,7 +119,89 @@ class MemorySignalsPgRepository:
                         **row,
                     )
                 )
+            self._write_capture_state(
+                conn,
+                source=source,
+                thread_id=thread_id,
+                prompt_version=prompt_version,
+                conversation_end=conversation_end,
+                status=CAPTURE_COMPLETE,
+                attempts=0,
+                knowledge_signals=None,
+            )
         return True
+
+    def record_incomplete(
+        self,
+        *,
+        source: str,
+        thread_id: str,
+        conversation_end: datetime | None,
+        prompt_version: int,
+        knowledge_signals: list[dict[str, Any]],
+        max_attempts: int,
+    ) -> str | None:
+        with self._engine.begin() as conn:
+            self._lock(conn, source, thread_id)
+            state = self._capture_state(conn, source, thread_id, prompt_version)
+            if self._is_stale(state, conversation_end):
+                return None
+            retrying = (
+                state is not None and state.status == CAPTURE_PENDING and state.conversation_end == conversation_end
+            )
+            attempts = state.attempts + 1 if retrying else 1
+            status = CAPTURE_ABANDONED if attempts >= max_attempts else CAPTURE_PENDING
+            self._write_capture_state(
+                conn,
+                source=source,
+                thread_id=thread_id,
+                prompt_version=prompt_version,
+                conversation_end=conversation_end,
+                status=status,
+                attempts=attempts,
+                knowledge_signals=knowledge_signals if status == CAPTURE_PENDING else None,
+            )
+        return status
+
+    def pending_captures(
+        self, *, source: str, prompt_version: int, thread_ids: Sequence[str]
+    ) -> dict[str, tuple[datetime | None, list[dict[str, Any]]]]:
+        wanted = list(dict.fromkeys(thread_id for thread_id in thread_ids if thread_id))
+        if not wanted:
+            return {}
+        captures = self._captures
+        found: dict[str, tuple[datetime | None, list[dict[str, Any]]]] = {}
+        with self._engine.connect() as conn:
+            for start in range(0, len(wanted), _CHUNK):
+                chunk = wanted[start : start + _CHUNK]
+                stmt = sa.select(captures.c.thread_id, captures.c.conversation_end, captures.c.knowledge_signals).where(
+                    captures.c.source == source,
+                    captures.c.prompt_version == prompt_version,
+                    captures.c.status == CAPTURE_PENDING,
+                    captures.c.thread_id.in_(chunk),
+                )
+                for row in conn.execute(stmt):
+                    refs = row.knowledge_signals
+                    if isinstance(refs, str):
+                        try:
+                            refs = json.loads(refs)
+                        except (TypeError, ValueError):
+                            refs = []
+                    found[row.thread_id] = (row.conversation_end, refs if isinstance(refs, list) else [])
+        return found
+
+    def delete_threads(self, keys: Sequence[tuple[str, str]]) -> int:
+        wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
+        table = self._table
+        captures = self._captures
+        deleted = 0
+        with self._engine.begin() as conn:
+            for start in range(0, len(wanted), _CHUNK):
+                chunk = wanted[start : start + _CHUNK]
+                conn.execute(sa.delete(captures).where(sa.tuple_(captures.c.source, captures.c.thread_id).in_(chunk)))
+                result = conn.execute(sa.delete(table).where(sa.tuple_(table.c.source, table.c.thread_id).in_(chunk)))
+                deleted += result.rowcount or 0
+        return deleted
 
     def list_signals(self, *, limit: int = 50, kind: str | None = None) -> list[dict[str, Any]]:
         table = self._table

@@ -5,7 +5,7 @@ from typing import Any
 
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMError
-from src.anonymization import find_contact_details
+from src.anonymization import find_contact_details, redact_contact_details
 from src.corporate_memory.excerpt import build_excerpt, excerpt_indices
 from src.corporate_memory.signal_prompt import AUDIENCE_HINTS, SIGNAL_SCHEMA, build_signal_prompt, system_prompt
 from src.observability.llm_context import llm_context
@@ -130,8 +130,8 @@ def run_signal_pass(
         signal_ordinal=ordinal,
         signal_kind=ref.kind,
         subject=ref.subject,
-        statement=statement,
-        evidence_quote=quote,
+        statement=redact_contact_details(statement),
+        evidence_quote=redact_contact_details(quote),
         evidence_turn_ids=ref.turn_ids,
         audience_hint=audience if audience in AUDIENCE_HINTS else FALLBACK_AUDIENCE,
         entities=_entities(payload.get("entities")),

@@ -87,6 +87,7 @@ __all__ = [
     "anonymize_markdown",
     "compile_custom_terms",
     "find_contact_details",
+    "redact_contact_details",
     "normalize",
     "pseudonym",
     "rules_from_config",
@@ -276,6 +277,12 @@ def find_contact_details(text: str) -> list[str]:
     if _PHONE_INTERNATIONAL_RE.search(text) or _PHONE_CZ_RE.search(text):
         found.append("phone")
     return found
+
+
+def redact_contact_details(text: str) -> str:
+    redacted = _EMAIL_RE.sub("[email]", text)
+    redacted = _PHONE_INTERNATIONAL_RE.sub(lambda m: "[phone]" + m.group(0)[len(m.group(0).rstrip(" .-\u00a0\u202f")) :], redacted)
+    return _PHONE_CZ_RE.sub("[phone]", redacted)
 
 
 #: IBAN, in its two written forms, as two branches that cannot both match

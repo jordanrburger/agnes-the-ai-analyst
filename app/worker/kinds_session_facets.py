@@ -59,7 +59,7 @@ from typing import Any
 
 from app.instance_config import get_session_analysis_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
-from src.corporate_memory.capture import capture_memory_signals
+from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
 from src.observability.llm_context import current_llm_context, llm_context
 from src.repositories import chat_message_feedback_repo, export_watermarks_repo, session_facets_repo
 from src.repository_errors import RequiresPostgresBackend
@@ -594,6 +594,7 @@ def run_session_facets(payload: dict) -> dict:
     # its docstring: exact-tuple equality made an old worker re-extract (and
     # pay for) conversations a newer one had already done, every tick.
     candidates = [r for r in page if not already_extracted(cached.get(r.thread_id), r.conversation_end)]
+    retry_refs = _pending_capture_refs(page, {r.thread_id for r in candidates})
 
     deadline = time.monotonic() + TICK_BUDGET_SECONDS
     processed = 0
@@ -651,10 +652,23 @@ def run_session_facets(payload: dict) -> dict:
             )
         else:
             try:
-                capture_memory_signals(result, extractor, model=model, deadline=deadline)
+                status = capture_memory_signals(result, extractor, model=model, deadline=deadline)
             except Exception:
                 logger.exception("memory-signals: capture failed for chat/%s", record.thread_id)
+                status = None
+            if status is CaptureStatus.PENDING:
+                return None
         return True
+
+    def _retry(record):
+        if deadline - time.monotonic() < MIN_CALL_TIMEOUT_SECONDS:
+            return None
+        try:
+            status = retry_capture(record, retry_refs[record.thread_id], extractor, model=model, deadline=deadline)
+        except Exception:
+            logger.exception("memory-signals: capture retry failed for chat/%s", record.thread_id)
+            return _RECAPTURED
+        return None if status is CaptureStatus.PENDING else _RECAPTURED
 
     # Carry the worker's LLM-call labels into the pool threads. The runtime
     # binds `job_id` (and friends) before calling this handler, and
@@ -672,11 +686,15 @@ def run_session_facets(payload: dict) -> dict:
 
     def _one_in_context(record):
         with llm_context(**parent_labels):
-            return _one(record)
+            return _retry(record) if record.thread_id in retry_refs else _one(record)
 
+    recaptured = 0
+    work = candidates + [r for r in page if r.thread_id in retry_refs]
     with ThreadPoolExecutor(max_workers=cfg["max_concurrent"]) as pool:
-        for outcome in pool.map(_one_in_context, candidates):
-            if outcome is None:
+        for outcome in pool.map(_one_in_context, work):
+            if outcome is _RECAPTURED:
+                recaptured += 1
+            elif outcome is None:
                 # Either the budget ran out before this record started, or it
                 # failed transiently. Both mean "come back to this page".
                 transient_failures += 1
@@ -737,8 +755,26 @@ def run_session_facets(payload: dict) -> dict:
         "processed": processed,
         "failed": failed,
         "skipped_cached": len(page) - len(candidates),
+        "signals_recaptured": recaptured,
         "budget_exhausted": exhausted,
         "feedback_refreshed": refreshed,
+    }
+
+
+_RECAPTURED = "recaptured"
+
+
+def _pending_capture_refs(page: list[ConversationRecord], candidate_ids: set[str]) -> dict[str, list[dict]]:
+    cached_ids = [r.thread_id for r in page if r.thread_id not in candidate_ids]
+    try:
+        pending = pending_captures("chat", cached_ids)
+    except Exception:
+        logger.exception("memory-signals: could not read pending captures for the chat page")
+        return {}
+    return {
+        r.thread_id: pending[r.thread_id][1]
+        for r in page
+        if r.thread_id in pending and r.thread_id not in candidate_ids and pending[r.thread_id][0] == r.conversation_end
     }
 
 

@@ -28,7 +28,7 @@ from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMTimeoutError
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
 from services.session_pipeline.lib import parse_jsonl
-from src.corporate_memory.capture import capture_memory_signals
+from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
 from src.session_analysis.extract import extract_facets
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import render_transcript
@@ -82,17 +82,40 @@ def _call_budget() -> float:
 
 
 def _capture_deadline() -> float:
-    """The absolute deadline ``capture_memory_signals`` should stop by.
-
-    Unlike ``_call_budget()`` this never raises: the facet call already spent
-    the budget check, and a spent tick budget here is not a capture failure —
-    it is ``capture_memory_signals``'s own ``MIN_SIGNAL_CALL_SECONDS`` check
-    that decides whether any lesson gets started, not this helper.
-    """
     tick_deadline = TICK_DEADLINE.get()
     if tick_deadline is not None:
         return tick_deadline
     return time.monotonic() + _LLM_CALL_TIMEOUT_S
+
+
+class MemoryCaptureIncomplete(RuntimeError):
+    pass
+
+
+def _guarded_capture(thread_id: str, capture: Callable[[], CaptureStatus]) -> CaptureStatus | None:
+    try:
+        return capture()
+    except Exception:
+        logger.exception("memory-signals: capture failed for analyst/%s", thread_id)
+        return None
+
+
+def _settle_capture(thread_id: str, status: CaptureStatus | None) -> None:
+    if status is CaptureStatus.PENDING:
+        raise MemoryCaptureIncomplete(
+            f"memory signals for analyst/{thread_id} are incomplete; the session is retried next tick"
+        )
+
+
+def _pending_refs(thread_id: str, conversation_end: Any) -> list[dict[str, Any]] | None:
+    try:
+        pending = pending_captures("analyst", [thread_id]).get(thread_id)
+    except Exception:
+        logger.exception("memory-signals: could not read capture state for analyst/%s", thread_id)
+        return None
+    if pending is None or pending[0] != conversation_end:
+        return None
+    return pending[1]
 
 
 def _content_text(content: Any) -> str:
@@ -325,6 +348,17 @@ class FacetsProcessor:
         # analyst key per candidate.
         cached = repo.get_cache_key("analyst", thread_id)
         if already_extracted(cached, record.conversation_end):
+            refs = _pending_refs(thread_id, record.conversation_end)
+            if refs is not None:
+                _settle_capture(
+                    thread_id,
+                    _guarded_capture(
+                        thread_id,
+                        lambda: retry_capture(
+                            record, refs, self._extractor, model=self._model, deadline=_capture_deadline()
+                        ),
+                    ),
+                )
             logger.debug("facets: %s unchanged, skipping", thread_id)
             return ProcessorResult(items_count=0)
 
@@ -341,10 +375,15 @@ class FacetsProcessor:
                 record.thread_id,
             )
         else:
-            try:
-                capture_memory_signals(facets, self._extractor, model=self._model, deadline=_capture_deadline())
-            except Exception:
-                logger.exception("memory-signals: capture failed for analyst/%s", record.thread_id)
+            _settle_capture(
+                record.thread_id,
+                _guarded_capture(
+                    record.thread_id,
+                    lambda: capture_memory_signals(
+                        facets, self._extractor, model=self._model, deadline=_capture_deadline()
+                    ),
+                ),
+            )
         return ProcessorResult(items_count=1)
 
 

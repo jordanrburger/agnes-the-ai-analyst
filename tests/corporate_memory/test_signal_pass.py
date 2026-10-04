@@ -131,6 +131,8 @@ def test_contact_details_in_the_statement_are_flagged():
     payload = dict(GOOD, statement="Ask jane.doe@example.com: bench is the is_bench flag.")
     draft = run_signal_pass(_record(), REF, 0, Fake(payload))
     assert draft.pii_findings == ("email",)
+    assert "jane.doe@example.com" not in draft.statement
+    assert "[email]" in draft.statement
 
 
 def test_contact_details_only_in_the_quote_are_flagged():
@@ -143,6 +145,7 @@ def test_contact_details_only_in_the_quote_are_flagged():
     draft = run_signal_pass(_record(messages), REF, 0, Fake(payload))
     assert draft is not None
     assert draft.pii_findings == ("email",)
+    assert draft.evidence_quote == "bench is the is_bench flag, ask [email] for details"
 
 
 def test_the_excerpt_never_reaches_the_system_channel():

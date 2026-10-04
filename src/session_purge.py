@@ -32,6 +32,7 @@ class PurgeReport:
     processor_state: int = 0
     annotations: int = 0
     facets: int = 0
+    memory_signals: int = 0
     agent_runs: int = 0
     llm_usage: int = 0
     llm_calls: int = 0
@@ -90,7 +91,13 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
     if not ids:
         return report
 
-    from src.repositories import agent_runs_repo, llm_usage_repo, session_facets_repo, usage_turns_repo
+    from src.repositories import (
+        agent_runs_repo,
+        llm_usage_repo,
+        memory_signals_repo,
+        session_facets_repo,
+        usage_turns_repo,
+    )
 
     if owner_user_id and _is_single_path_component(owner_user_id):
         exports = [f"{owner_user_id}/{chat_transcript_name(chat_id)}" for chat_id in ids]
@@ -100,12 +107,10 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
         "usage_turns",
         lambda: usage_turns_repo().delete_for_session_files([chat_transcript_name(chat_id) for chat_id in ids]),
     )
-    report.facets += _attempt(
-        report,
-        "session_facets",
-        lambda: session_facets_repo().delete_threads(
-            [(source, chat_id) for chat_id in ids for source in (CHAT_SOURCE, ANALYST_SOURCE)]
-        ),
+    thread_keys = [(source, chat_id) for chat_id in ids for source in (CHAT_SOURCE, ANALYST_SOURCE)]
+    report.facets += _attempt(report, "session_facets", lambda: session_facets_repo().delete_threads(thread_keys))
+    report.memory_signals += _attempt(
+        report, "memory_signals", lambda: memory_signals_repo().delete_threads(thread_keys)
     )
     report.agent_runs += _attempt(report, "agent_runs", lambda: agent_runs_repo().scrub_sessions(ids))
     report.llm_usage += _attempt(report, "llm_usage", lambda: llm_usage_repo().scrub_sessions(ids))
@@ -146,6 +151,7 @@ def purge_expired_transcripts(retention_days: int, *, now: datetime | None = Non
 
 def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_content: bool) -> PurgeReport:
     from src.repositories import (
+        memory_signals_repo,
         session_annotations_repo,
         session_facets_repo,
         session_processor_state_repo,
@@ -157,6 +163,9 @@ def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_c
     thread_ids = _unshared_thread_ids(report, keys) if thread_ids_from_content else keys
     facet_keys = [(ANALYST_SOURCE, thread_id) for thread_id in thread_ids]
     report.facets += _attempt(report, "session_facets", lambda: session_facets_repo().delete_threads(facet_keys))
+    report.memory_signals += _attempt(
+        report, "memory_signals", lambda: memory_signals_repo().delete_threads(facet_keys)
+    )
     report.usage_turns += _attempt(report, "usage_turns", lambda: usage_turns_repo().delete_for_session_files(keys))
     report.processor_state += _attempt(
         report, "session_processor_state", lambda: session_processor_state_repo().delete_for_session_files(keys)

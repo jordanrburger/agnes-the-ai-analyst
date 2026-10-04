@@ -60,15 +60,21 @@ class Sequenced:
 
 
 class FakeRepo:
-    def __init__(self, error=None):
+    def __init__(self, error=None, incomplete_status="pending"):
         self.calls = []
+        self.incomplete = []
         self.error = error
+        self.incomplete_status = incomplete_status
 
     def replace_for_conversation(self, **kwargs):
         if self.error:
             raise self.error
         self.calls.append(kwargs)
         return True
+
+    def record_incomplete(self, **kwargs):
+        self.incomplete.append(kwargs)
+        return self.incomplete_status
 
 
 def _record():
@@ -108,7 +114,8 @@ def test_memory_off_makes_no_calls_and_stores_nothing(monkeypatch):
     extractor = Sequenced(FACETS_REPLY)
     facets = _facets(extractor)
     repo = FakeRepo()
-    assert capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo) is None
+    status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
+    assert status is capture_mod.CaptureStatus.OFF
     assert extractor.calls == 1
     assert repo.calls == []
 
@@ -117,8 +124,8 @@ def test_each_excerptable_lesson_gets_one_call_and_missing_knowledge_gets_none(m
     extractor = Sequenced(FACETS_REPLY, SIGNAL_REPLY)
     facets = _facets(extractor)
     repo = FakeRepo()
-    stored = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
-    assert stored == 2
+    status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
+    assert status is capture_mod.CaptureStatus.STORED
     assert extractor.calls == 2
     call = repo.calls[0]
     assert call["source"] == "chat" and call["thread_id"] == "c1"
@@ -129,19 +136,61 @@ def test_each_excerptable_lesson_gets_one_call_and_missing_knowledge_gets_none(m
     assert call["rows"][0]["user_id"] == "u-7"
 
 
-def test_a_failed_signal_call_keeps_the_previously_stored_set(memory_on):
+def test_a_failed_signal_call_keeps_the_stored_set_and_records_a_pending_capture(memory_on):
     extractor = Sequenced(FACETS_REPLY, LLMError("boom"))
     facets = _facets(extractor)
     repo = FakeRepo()
-    assert capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo) is None
+    status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
+    assert status is capture_mod.CaptureStatus.PENDING
     assert repo.calls == []
+    pending = repo.incomplete[0]
+    assert pending["max_attempts"] == capture_mod.MAX_CAPTURE_ATTEMPTS
+    assert [ref["subject"] for ref in pending["knowledge_signals"]] == [
+        "definition of bench",
+        "where utilisation lives",
+    ]
+
+
+def test_a_capture_out_of_attempts_is_abandoned(memory_on):
+    extractor = Sequenced(FACETS_REPLY, LLMError("boom"))
+    facets = _facets(extractor)
+    repo = FakeRepo(incomplete_status="abandoned")
+    status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
+    assert status is capture_mod.CaptureStatus.ABANDONED
+
+
+def test_an_incomplete_capture_of_an_older_state_is_stale(memory_on):
+    extractor = Sequenced(FACETS_REPLY, LLMError("boom"))
+    facets = _facets(extractor)
+    repo = FakeRepo(incomplete_status=None)
+    status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
+    assert status is capture_mod.CaptureStatus.STALE
+
+
+def test_a_retry_rebuilds_the_lessons_from_the_stored_references(memory_on):
+    extractor = Sequenced(SIGNAL_REPLY)
+    repo = FakeRepo()
+    stored_refs = [
+        {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2]},
+        {"kind": "knowledge_missing", "subject": "where utilisation lives", "turn_ids": [3]},
+    ]
+    status = capture_mod.retry_capture(_record(), stored_refs, extractor, model="m", repo_factory=lambda: repo)
+    assert status is capture_mod.CaptureStatus.STORED
+    assert extractor.calls == 1
+    assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["user_corrected", "knowledge_missing"]
+
+
+def test_pending_captures_is_empty_when_memory_is_off(monkeypatch):
+    monkeypatch.setattr(capture_mod, "get_memory_config", lambda: None)
+    assert capture_mod.pending_captures("chat", ["c1"], repo_factory=FakeRepo) == {}
 
 
 def test_a_conversation_without_lessons_still_replaces_the_stored_set(memory_on):
     extractor = Sequenced(dict(FACETS_REPLY, knowledge_signals=[]))
     facets = _facets(extractor)
     repo = FakeRepo()
-    assert capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo) == 0
+    status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
+    assert status is capture_mod.CaptureStatus.STORED
     assert repo.calls[0]["rows"] == []
 
 
@@ -149,9 +198,9 @@ def test_a_spent_deadline_keeps_the_previously_stored_set(memory_on):
     extractor = Sequenced(FACETS_REPLY)
     facets = _facets(extractor)
     repo = FakeRepo()
-    stored = capture_mod.capture_memory_signals(facets, extractor, model="m", deadline=0.0, repo_factory=lambda: repo)
+    status = capture_mod.capture_memory_signals(facets, extractor, model="m", deadline=0.0, repo_factory=lambda: repo)
     assert extractor.calls == 1
-    assert stored is None
+    assert status is capture_mod.CaptureStatus.PENDING
     assert repo.calls == []
 
 
@@ -167,8 +216,8 @@ def test_a_personal_audience_signal_is_dropped_but_its_sibling_is_kept(memory_on
     extractor = Sequenced(facets_reply, SIGNAL_REPLY, personal_reply)
     facets = _facets(extractor)
     repo = FakeRepo()
-    stored = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
-    assert stored == 1
+    status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
+    assert status is capture_mod.CaptureStatus.STORED
     assert len(repo.calls) == 1
     kinds = [row["signal_kind"] for row in repo.calls[0]["rows"]]
     assert kinds == ["user_corrected"]
@@ -181,4 +230,5 @@ def test_a_duckdb_backend_is_a_quiet_no_op(memory_on):
     def _raise():
         raise RequiresPostgresBackend("memory_signals")
 
-    assert capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=_raise) is None
+    status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=_raise)
+    assert status is capture_mod.CaptureStatus.OFF

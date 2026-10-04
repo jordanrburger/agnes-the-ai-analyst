@@ -281,9 +281,6 @@ def test_processor_declares_name_cadence_and_version():
 
 
 def test_processor_version_tracks_prompt_version():
-    """The runner only re-offers every analyst file when `version` moves —
-    it must track `PROMPT_VERSION` exactly, not a separately-bumped constant
-    that can drift from it."""
     from src.session_analysis.record import PROMPT_VERSION
 
     assert FacetsProcessor.version == PROMPT_VERSION
