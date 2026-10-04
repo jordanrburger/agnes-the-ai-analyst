@@ -1,7 +1,7 @@
 # Artifact content systems — Design
 
-**Date:** 2026-10-04 (revision 3)
-**Status:** Revised after the opposition review with GPT-6 Astra and the product owner's decisions, both on issue #3381. The detailed plan is `docs/superpowers/plans/2026-10-04-artifact-content-systems.md`.
+**Date:** 2026-10-04 (revision 4)
+**Status:** Approved with conditions (issue #3381, comments 5979213496 and 5979252499). The conditions are folded in as §13, which takes precedence where it differs. Plan: `docs/superpowers/plans/2026-10-04-artifact-content-systems.md`.
 **Builds on:**
 - `docs/superpowers/specs/2026-09-15-publications-design.md` §12 (design systems);
 - `docs/STORE_GUARDRAILS.md`;
@@ -274,3 +274,27 @@ An admin telemetry view is a follow-up. The check result is not stored, so measu
 - An optional model-graded checklist, which needs its own cost decision.
 - A dedicated catalog page or editor.
 - Content-system writes from chat.
+
+## 13. Approval conditions (revision 4) — these take precedence
+
+1. **Two PRs.** PR 1 is the complete design-system ref contract: canonical refs, the backfill, one generic omit/clear/replace resolver from the base version, `design_system_unavailable`, the surfaces, migration of every caller, and HEAD-consistent artifact refs. PR 2 builds content systems on it, with its own migration.
+2. **HEAD consistency.** The artifact-level `design_system_ref` (and later `content_system_ref`) is derived from the actual HEAD version inside `recompute_head`. This covers publish, out-of-order finalize, pin, unpin and delete.
+3. **A generated `SKILL.md` is mechanically non-executable.**
+   - Its frontmatter comes from an allowlist and is serialised with safe YAML. It sets `disable-model-invocation: true` and a selection-only description.
+   - The fixed trusted rule follows as the first body block.
+   - Every rendered field refuses Claude Code dynamic-context syntax.
+   - The renderer inputs (`skill.name`, `skill.description`) are part of the payload, so a restore never depends on the item's current metadata. A generic rename of a content-system item is refused.
+4. **Store digest and version authorisation.**
+   - The pinned digest is the canonical-JSON sha256 of `content-system.json`, computed from the bytes on disk. On inherit it is re-verified.
+   - The **exact** pinned version must be acceptable: approved or overridden, or the owner's or a grantee's private version with deferred review.
+   - Provenance is derived from that version's review record, not assumed.
+5. **Integrity wiring.**
+   - The check feeds the content issues that `_reject_inline_or_continue` acts on.
+   - It runs before baking, and on the admin bundle import.
+   - Chat refusal threads `Request` into `deny_non_human(user, request)` on every write path that touches a content-system item.
+6. **Restricted agents.** A `selected`-scope agent may list, read and check the same content systems as its **owner** (`owner_user_id`), starters included. This is a narrow resolver-only exception that does not widen plugin delivery.
+   - **Consequence:** a shared agent can expose its owner's private content-system text to the person driving it.
+7. **Library.** The starters appear on the existing `artifact-publisher` plugin's detail page, rendered from `manifest.json`. The page tells "built in for everyone" apart from "in your stack".
+8. **Design-system example upgrade.** Only the digests of the currently shipped bundles are recognised. They are kept outside the examples directory and computed exactly as import computes them.
+9. **Checker rules.** These are fixed in the plan, Task P2-5, and copied here when implemented.
+10. **DuckDB.** The content-system routes raise the typed `RequiresPostgresBackend` explicitly. A check is audit-exempt as `ui_support`.
