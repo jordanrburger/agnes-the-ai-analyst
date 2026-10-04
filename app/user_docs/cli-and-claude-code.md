@@ -259,7 +259,7 @@ kept.
 
 - **Something seems broken or out of date?** Run `agnes update`. It is the
   standard repair command and is safe to run as often as you like.
-- **Does every command say the CLI can no longer upgrade itself?** It is
+- **Does a command say the CLI can no longer upgrade itself?** It is
   older than version 1.0.0 and needs one reinstall; see
   [The CLI is too old to upgrade itself](/documentation/troubleshooting#the-cli-is-too-old-to-upgrade-itself).
 - **Token expired?** Run `agnes auth login` to get a new one, or repeat

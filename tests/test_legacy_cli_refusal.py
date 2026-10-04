@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app.legacy_cli import ERROR_CODE, legacy_cli, upgrade_required_message
+from app.legacy_cli import ERROR_CODE, legacy_cli, safe_base_url, upgrade_required_message
 
 
 @pytest.fixture
@@ -61,20 +61,47 @@ def test_non_api_paths_stay_reachable_for_the_repair(client):
     assert client.get("/cli/install.sh", headers=headers).status_code == 200
 
 
-def test_windows_message_installs_the_served_wheel(monkeypatch, tmp_path):
-    wheel = tmp_path / "agnes_the_ai_analyst-1.4.0+2026.10.1-py3-none-any.whl"
-    monkeypatch.setattr("app.legacy_cli._find_wheel", lambda: wheel)
+def test_configured_public_url_wins_over_request_host(client, monkeypatch):
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
 
+    resp = client.get("/api/version", headers={"User-Agent": "agnes/0.95.0 (darwin)"})
+
+    detail = resp.json()["detail"]
+    assert "curl -fsSL https://agnes.example.com/cli/install.sh | bash" in detail
+    assert "testserver" not in detail
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    ["https://evil.example.com;rm -rf ~", "https://a.example.com/$(id)", "http://a b", "ftp://a.example.com", ""],
+)
+def test_unsafe_base_url_is_rejected(candidate):
+    assert safe_base_url(candidate) is None
+
+
+def test_unsafe_base_url_yields_no_shell_command():
+    message = upgrade_required_message("0.95.0", "darwin", None)
+
+    assert "curl" not in message
+    assert "Details: /documentation/troubleshooting#" in message
+
+
+def test_bracketed_host_is_quoted_for_the_shell():
+    message = upgrade_required_message("0.95.0", "linux", safe_base_url("http://[::1]:8000"))
+
+    assert "curl -fsSL 'http://[::1]:8000/cli/install.sh' | bash" in message
+
+
+def test_message_explains_a_shadowing_pip_or_pipx_install():
+    message = upgrade_required_message("0.95.0", "darwin", "https://agnes.example.com")
+
+    assert "pipx uninstall agnes-the-ai-analyst" in message
+    assert "pip uninstall agnes-the-ai-analyst" in message
+
+
+def test_windows_message_points_to_the_guided_setup():
     message = upgrade_required_message("0.95.0", "windows", "https://agnes.example.com")
 
-    assert f"uv tool install --force https://agnes.example.com/cli/wheel/{wheel.name}" in message
+    assert "https://agnes.example.com/how-it-works#cli" in message
+    assert "/cli/wheel/" not in message
     assert "install.sh" not in message
-
-
-def test_windows_message_without_a_served_wheel_points_to_the_docs(monkeypatch):
-    monkeypatch.setattr("app.legacy_cli._find_wheel", lambda: None)
-
-    message = upgrade_required_message("0.95.0", "windows", "https://agnes.example.com")
-
-    assert "uv tool install" not in message
-    assert "https://agnes.example.com/documentation/troubleshooting#" in message

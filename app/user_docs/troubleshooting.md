@@ -107,9 +107,10 @@ it using [How it works](/how-it-works#cli).
 
 A CLI older than version 1.0.0 cannot recognise newer versions on the server,
 so `agnes update` and `agnes self-upgrade` say it is up to date when it is
-not. {{ brand }} refuses such a CLI and every command fails with a message
-saying it can no longer upgrade itself. `agnes --version` shows which version
-you have.
+not. {{ brand }} refuses most requests from such a CLI. `agnes query`, for
+example, fails with a message saying the CLI can no longer upgrade itself.
+Some commands only report "426 Upgrade Required", and a few keep working,
+so check `agnes --version` whenever a command fails unexpectedly.
 
 Reinstall the CLI once. Your sign-in, settings and workspace stay as they
 are. On macOS or Linux:
@@ -118,9 +119,13 @@ are. On macOS or Linux:
 curl -fsSL {{ server_url }}/cli/install.sh | bash
 ```
 
-On Windows, run the `uv tool install --force …` command from the error
-message, which names the current version's file on this server. From then on
-the CLI upgrades itself again.
+On Windows, repeat the CLI step of the guided setup on
+[How it works](/how-it-works#cli).
+
+Then run `agnes --version`. If it still shows the old version, an older copy
+installed with pip or pipx comes first on your `PATH`. Remove it with
+`pipx uninstall agnes-the-ai-analyst` or `pip uninstall agnes-the-ai-analyst`
+and check again. From then on the CLI upgrades itself.
 
 ## Data looks stale, or the CLI won't sync
 

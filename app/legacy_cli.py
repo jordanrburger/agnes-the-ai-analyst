@@ -1,17 +1,20 @@
 import re
+import shlex
 
 from fastapi.responses import JSONResponse
 from packaging.version import InvalidVersion, Version
 from starlette.requests import Request
 
-from app.api.cli_artifacts import _find_wheel
-from app.instance_config import get_value
+from app.instance_config import get_public_url
 
 FIRST_SELF_UPGRADING_CLI = Version("1.0.0")
 ERROR_CODE = "cli_cannot_self_upgrade"
+DISTRIBUTION = "agnes-the-ai-analyst"
 DOCS_PATH = "/documentation/troubleshooting#the-cli-is-too-old-to-upgrade-itself"
+GUIDED_SETUP_PATH = "/how-it-works#cli"
 
 _USER_AGENT_RE = re.compile(r"^agnes/(?P<version>\S+)(?:\s+\((?P<os>[^)]*)\))?")
+_SAFE_BASE_URL_RE = re.compile(r"^https?://[A-Za-z0-9._\-\[\]:]+(/[A-Za-z0-9._\-/]*)?\Z")
 
 
 def legacy_cli(user_agent: str) -> tuple[str, str] | None:
@@ -28,38 +31,40 @@ def legacy_cli(user_agent: str) -> tuple[str, str] | None:
     return raw, (match.group("os") or "").strip().lower()
 
 
-def _base_url(request: Request) -> str:
+def safe_base_url(candidate: str) -> str | None:
+    base = (candidate or "").strip().rstrip("/")
+    return base if _SAFE_BASE_URL_RE.match(base) else None
+
+
+def _base_url(request: Request) -> str | None:
     try:
-        configured = str(get_value("server", "public_url", default="") or "").strip()
+        configured = get_public_url()
     except Exception:  # noqa: BLE001
         configured = ""
-    return configured.rstrip("/") or str(request.base_url).rstrip("/")
+    return safe_base_url(configured or str(request.base_url))
 
 
-def _repair_command(base_url: str, os_name: str) -> str | None:
-    if os_name != "windows":
-        return f"curl -fsSL {base_url}/cli/install.sh | bash"
-    wheel = _find_wheel()
-    if wheel is None:
-        return None
-    return f"uv tool install --force {base_url}/cli/wheel/{wheel.name}"
-
-
-def upgrade_required_message(version: str, os_name: str, base_url: str) -> str:
+def upgrade_required_message(version: str, os_name: str, base_url: str | None) -> str:
+    origin = base_url or ""
     lines = [
         (
             f"agnes {version} can no longer upgrade itself: `agnes self-upgrade` and "
             "`agnes update` report it as current although it is not, so this server no "
-            "longer accepts it."
+            "longer accepts it. Reinstall the CLI once; your sign-in and settings are kept."
         ),
     ]
-    command = _repair_command(base_url, os_name)
-    if command:
-        lines += [
-            "Reinstall the CLI once; your sign-in and settings are kept:",
-            f"  {command}",
-        ]
-    lines.append(f"Details: {base_url}{DOCS_PATH}")
+    if base_url and os_name != "windows":
+        lines.append(f"  curl -fsSL {shlex.quote(base_url + '/cli/install.sh')} | bash")
+    elif os_name == "windows":
+        lines.append(f"On Windows, repeat the CLI step of the guided setup: {origin}{GUIDED_SETUP_PATH}")
+    lines += [
+        (
+            f"If `agnes --version` still shows {version} afterwards, an older copy installed "
+            f"with pip or pipx comes first on your PATH: remove it with `pipx uninstall {DISTRIBUTION}` "
+            f"or `pip uninstall {DISTRIBUTION}`."
+        ),
+        f"Details: {origin}{DOCS_PATH}",
+    ]
     return "\n".join(lines)
 
 
