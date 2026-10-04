@@ -1,7 +1,32 @@
-import { fireEvent, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { OVERVIEW_HALTED, OVERVIEW_V2 as OVERVIEW } from '../../features/wallet/testing/fixtures'
-import { json, renderAt, stubFetch } from '../../features/wallet/testing/harness'
+import { createApiClient } from '../../api/client'
+import type { components } from '../../api/schema'
+import type { Bootstrap } from '../../bootstrap'
+import { WALLET_SECTIONS } from '../../features/wallet/shell/nav'
+import {
+  ADA,
+  LOW_BALANCE,
+  OVERVIEW_HALTED,
+  OVERVIEW_V2 as OVERVIEW,
+  PURCHASE,
+  PURCHASE_PAGE,
+  RESEARCH_AGENT,
+} from '../../features/wallet/testing/fixtures'
+import {
+  bodyOf,
+  handle,
+  json,
+  renderAt,
+  requestsTo,
+  stubFetch,
+  type Handler,
+} from '../../features/wallet/testing/harness'
+import { createAppRouter } from '../../router'
+
+type S = components['schemas']
 
 stubFetch()
 
@@ -220,3 +245,392 @@ describe('WalletPage overview', () => {
     )
   })
 })
+
+const LOW_BALANCE_NOTICE = {
+  source: 'notice',
+  key: 'notice:n1',
+  incident_key: 'low_balance:wallet:w1',
+  notice_id: 'n1',
+  kind: 'wallet.low_balance',
+  severity: 'warning',
+  status: 'open',
+  title: 'Balance low',
+  created_at: '2026-10-04T08:00:00Z',
+  acknowledged_by: null,
+  acknowledged_at: null,
+  resolved_by: null,
+  resolved_at: null,
+  related: null,
+} satisfies S['NoticeItemView']
+
+const UNRESOLVED_NOTICE = {
+  ...LOW_BALANCE_NOTICE,
+  key: 'notice:n2',
+  incident_key: 'purchase.unresolved:purchase:p9',
+  notice_id: 'n2',
+  kind: 'purchase.unresolved',
+  severity: 'urgent',
+  title: 'Purchase p9 unresolved',
+  created_at: '2026-10-04T07:00:00Z',
+} satisfies S['NoticeItemView']
+
+const OUTFLOW_NOTICE = {
+  ...LOW_BALANCE_NOTICE,
+  key: 'notice:n3',
+  incident_key: 'wallet.outflow_unexplained:wallet:w1',
+  notice_id: 'n3',
+  kind: 'wallet.outflow_unexplained',
+  severity: 'urgent',
+  title: 'Unexplained outflow',
+  created_at: '2026-10-04T06:00:00Z',
+} satisfies S['NoticeItemView']
+
+const WITH_QUEUE = {
+  ...OVERVIEW,
+  attention: [LOW_BALANCE, LOW_BALANCE_NOTICE, UNRESOLVED_NOTICE, OUTFLOW_NOTICE],
+} satisfies S['WalletOverview']
+
+const TREND = {
+  basis: 'reservation',
+  timezone: 'UTC',
+  as_of: '2026-10-04T10:00:00Z',
+  since: '2026-10-02',
+  until: '2026-10-05',
+  previous_since: '2026-09-29',
+  previous_until: '2026-10-02',
+  days: [
+    { day: '2026-10-02', settled_usd: '1.50', pending_usd: '0' },
+    { day: '2026-10-03', settled_usd: '0', pending_usd: '0' },
+    { day: '2026-10-04', settled_usd: '0.000001', pending_usd: '0.75' },
+  ],
+  total_usd: '1.500001',
+  pending_total_usd: '0.75',
+  previous_total_usd: '1.00',
+  change_pct: '50.0',
+  recorded_basis_entries: 0,
+} satisfies S['SpendTrend']
+
+const CHAIN_TREND = {
+  ...TREND,
+  basis: 'chain',
+  days: TREND.days.map((d) => ({ ...d, pending_usd: null })),
+  pending_total_usd: null,
+  recorded_basis_entries: 2,
+} satisfies S['SpendTrend']
+
+type Dimension = S['TopSpend']['dimension']
+
+function topOf(dimension: Dimension): S['TopSpend'] {
+  const ref =
+    dimension === 'merchant'
+      ? { merchant: { id: 'mer1', origin: 'https://api.example.com', display_name: 'Example API' } }
+      : dimension === 'person'
+        ? { person: ADA }
+        : { agent: RESEARCH_AGENT }
+  return {
+    dimension,
+    basis: 'reservation',
+    timezone: 'UTC',
+    as_of: '2026-10-04T10:00:00Z',
+    since: '2026-09-05',
+    until: '2026-10-05',
+    order_by: ['settled_desc', 'pending_desc', 'id_asc'],
+    rows: [{ ...ref, settled_usd: '12.00', pending_usd: '0.50', purchase_count: 4 }],
+  }
+}
+
+function workspace(overrides: Record<string, Handler> = {}): Record<string, Handler> {
+  return {
+    'GET /api/v1/wallet/finance/trend': (req) =>
+      json(new URL(req.url).searchParams.get('basis') === 'chain' ? CHAIN_TREND : TREND),
+    'GET /api/v1/wallet/finance/top': (req) =>
+      json(topOf(new URL(req.url).searchParams.get('dimension') as Dimension)),
+    ...overrides,
+  }
+}
+
+async function queueItem(name: string) {
+  const queue = await screen.findByRole('region', { name: 'Needs attention' })
+  return within(queue).findByRole('listitem', { name })
+}
+
+describe('overview attention queue', () => {
+  it('nests notices under the live condition with the same incident', async () => {
+    renderAt(PAGE, workspace({ 'GET /api/v1/wallet/overview': () => json(WITH_QUEUE) }))
+    const live = await queueItem('Agent Wallet balance is low')
+    expect(within(live).getByRole('listitem', { name: 'Low balance' })).toBeInTheDocument()
+    expect(within(live).queryByRole('listitem', { name: 'Unresolved purchase' })).toBeNull()
+    expect(await queueItem('Unresolved purchase')).toBeInTheDocument()
+  })
+
+  it('live conditions have no acknowledge', async () => {
+    renderAt(
+      PAGE,
+      workspace({
+        'GET /api/v1/wallet/overview': () => json({ ...OVERVIEW, attention: [LOW_BALANCE] }),
+      }),
+    )
+    const live = await queueItem('Agent Wallet balance is low')
+    expect(within(live).queryByRole('button', { name: 'Acknowledge' })).toBeNull()
+    expect(within(live).queryByRole('button', { name: 'Resolve' })).toBeNull()
+    expect(within(live).getByRole('link', { name: 'Fund the wallet' })).toHaveAttribute(
+      'href',
+      '/wallet/settings#funding',
+    )
+  })
+
+  it('acknowledging a notice keeps its live condition visible', async () => {
+    let current: S['WalletOverview'] = WITH_QUEUE
+    const acknowledged = {
+      ...LOW_BALANCE_NOTICE,
+      status: 'acknowledged',
+      acknowledged_by: ADA,
+      acknowledged_at: '2026-10-04T10:05:00Z',
+    } satisfies S['NoticeItemView']
+    renderAt(
+      PAGE,
+      workspace({
+        'GET /api/v1/wallet/overview': () => json(current),
+        'PUT /api/v1/wallet/notices/n1/acknowledgement': () => {
+          current = {
+            ...WITH_QUEUE,
+            attention: [LOW_BALANCE, acknowledged, UNRESOLVED_NOTICE, OUTFLOW_NOTICE],
+          }
+          return json({ before: {}, after: {}, after_is_current: true })
+        },
+      }),
+    )
+    const notice = await queueItem('Low balance')
+    fireEvent.click(within(notice).getByRole('button', { name: 'Acknowledge' }))
+    await waitFor(() =>
+      expect(requestsTo('PUT', '/api/v1/wallet/notices/n1/acknowledgement')).toHaveLength(1),
+    )
+    await waitFor(async () =>
+      expect(within(await queueItem('Low balance')).getByText(/Acknowledged by/)).toBeVisible(),
+    )
+    const after = await queueItem('Low balance')
+    expect(within(after).getByText('Ada Lovelace')).toBeInTheDocument()
+    expect(within(after).getByText(/2026-10-04 10:05:00 UTC/)).toBeInTheDocument()
+    expect(within(after).queryByRole('button', { name: 'Acknowledge' })).toBeNull()
+    expect(await queueItem('Agent Wallet balance is low')).toBeInTheDocument()
+  })
+
+  it('resolving one incident leaves others', async () => {
+    let current: S['WalletOverview'] = WITH_QUEUE
+    renderAt(
+      PAGE,
+      workspace({
+        'GET /api/v1/wallet/overview': () => json(current),
+        'PUT /api/v1/wallet/notices/n2/resolution': () => {
+          current = { ...WITH_QUEUE, attention: [LOW_BALANCE, LOW_BALANCE_NOTICE, OUTFLOW_NOTICE] }
+          return json({ before: {}, after: {}, after_is_current: true })
+        },
+      }),
+    )
+    const notice = await queueItem('Unresolved purchase')
+    fireEvent.click(within(notice).getByRole('button', { name: 'Resolve' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Resolve notice' })
+    const confirm = within(dialog).getByRole('button', { name: 'Resolve notice' })
+    expect(confirm).toBeDisabled()
+    fireEvent.change(within(dialog).getByLabelText('What was done (required)'), {
+      target: { value: 'Settled on chain after RPC recovery' },
+    })
+    fireEvent.click(confirm)
+    await waitFor(() =>
+      expect(requestsTo('PUT', '/api/v1/wallet/notices/n2/resolution')).toHaveLength(1),
+    )
+    expect(await bodyOf('PUT', '/api/v1/wallet/notices/n2/resolution')).toEqual({
+      note: 'Settled on chain after RPC recovery',
+    })
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('region', { name: 'Needs attention' })).queryByRole('listitem', {
+          name: 'Unresolved purchase',
+        }),
+      ).toBeNull(),
+    )
+    expect(await queueItem('Unexplained outflow')).toBeInTheDocument()
+    expect(await queueItem('Low balance')).toBeInTheDocument()
+  })
+
+  it('reader sees the queue without actions', async () => {
+    renderAt(
+      PAGE,
+      workspace({
+        'GET /api/v1/wallet/overview': () => json({ ...WITH_QUEUE, can_control: false }),
+      }),
+    )
+    expect(await queueItem('Unresolved purchase')).toBeInTheDocument()
+    const queue = within(screen.getByRole('region', { name: 'Needs attention' }))
+    expect(queue.queryByRole('button', { name: 'Acknowledge' })).toBeNull()
+    expect(queue.queryByRole('button', { name: 'Resolve' })).toBeNull()
+  })
+
+  it('an empty queue says nothing needs attention', async () => {
+    renderAt(PAGE, workspace())
+    const queue = within(await screen.findByRole('region', { name: 'Needs attention' }))
+    expect(queue.getByText('Nothing needs attention.')).toBeInTheDocument()
+  })
+
+  it('offers Explain this on attention items when chat is available', async () => {
+    renderWithChat(workspace({ 'GET /api/v1/wallet/overview': () => json(WITH_QUEUE) }))
+    const live = await queueItem('Agent Wallet balance is low')
+    const [link] = within(live).getAllByRole('link', { name: 'Explain this' })
+    const href = link?.getAttribute('href') ?? ''
+    expect(href).toMatch(/^\/chat\?q=/)
+    expect(decodeURIComponent(href)).not.toContain('Balance on chain is below')
+  })
+
+  it('hides Explain this without chat', async () => {
+    renderAt(PAGE, workspace({ 'GET /api/v1/wallet/overview': () => json(WITH_QUEUE) }))
+    const live = await queueItem('Agent Wallet balance is low')
+    expect(within(live).queryByRole('link', { name: 'Explain this' })).toBeNull()
+  })
+})
+
+describe('overview spend trend', () => {
+  it('chart has a table fallback', async () => {
+    renderAt(PAGE, workspace())
+    const trend = await screen.findByRole('region', { name: 'Daily spend' })
+    expect(await within(trend).findByRole('img', { name: /Daily spend/ })).toBeInTheDocument()
+    const table = within(trend).getByRole('table', { name: /Daily spend/ })
+    const rows = within(table).getAllByRole('row')
+    expect(rows).toHaveLength(4)
+    const [, , quiet, today] = rows.map((row) => within(row))
+    expect(today?.getByText('2026-10-04')).toBeInTheDocument()
+    expect(today?.getByText('$0.000001')).toBeInTheDocument()
+    expect(today?.getByText('$0.75')).toBeInTheDocument()
+    expect(quiet?.getAllByText('$0')).toHaveLength(2)
+  })
+
+  it('discloses the date basis and the comparable period', async () => {
+    renderAt(PAGE, workspace())
+    const trend = await screen.findByRole('region', { name: 'Daily spend' })
+    expect(
+      await within(trend).findByText(/By purchase date \(reservation\), UTC/),
+    ).toBeInTheDocument()
+    expect(within(trend).getByText('Settled, 2026-10-02 to 2026-10-04')).toBeInTheDocument()
+    expect(within(trend).getByText('Previous period, 2026-09-29 to 2026-10-01')).toBeInTheDocument()
+    expect(within(trend).getByText('+50.0%')).toBeInTheDocument()
+    expect(within(trend).getByText('$1.500001')).toBeInTheDocument()
+  })
+
+  it('basis toggle refetches', async () => {
+    renderAt(PAGE, workspace())
+    const trend = await screen.findByRole('region', { name: 'Daily spend' })
+    await within(trend).findByText(/By purchase date \(reservation\), UTC/)
+    fireEvent.click(within(trend).getByRole('radio', { name: 'Chain date' }))
+    await waitFor(() =>
+      expect(
+        requestsTo('GET', '/api/v1/wallet/finance/trend').map((r) =>
+          new URL(r.url).searchParams.get('basis'),
+        ),
+      ).toEqual(['reservation', 'chain']),
+    )
+    expect(await within(trend).findByText(/By chain date \(block time\), UTC/)).toBeInTheDocument()
+    expect(within(trend).getByText(/2 settlements dated by recording time/)).toBeInTheDocument()
+    const table = within(trend).getByRole('table', { name: /Daily spend/ })
+    expect(within(table).getAllByText('Not counted by chain date').length).toBeGreaterThan(0)
+  })
+
+  it('change shows unknown without a previous period', async () => {
+    renderAt(
+      PAGE,
+      workspace({
+        'GET /api/v1/wallet/finance/trend': () =>
+          json({ ...TREND, previous_total_usd: '0', change_pct: null }),
+      }),
+    )
+    const trend = await screen.findByRole('region', { name: 'Daily spend' })
+    expect(
+      await within(trend).findByText('Unknown (no spend in the previous period)'),
+    ).toBeInTheDocument()
+    expect(within(trend).queryByText(/0\.0%/)).toBeNull()
+  })
+
+  it('a failed trend is unknown, not zero', async () => {
+    renderAt(
+      PAGE,
+      workspace({
+        'GET /api/v1/wallet/finance/trend': () => json({ detail: { code: 'boom' } }, 500),
+      }),
+    )
+    const trend = await screen.findByRole('region', { name: 'Daily spend' })
+    expect(await within(trend).findByText(/Spend trend unknown/)).toBeInTheDocument()
+    expect(within(trend).queryByText('$0')).toBeNull()
+  })
+})
+
+describe('overview top spend', () => {
+  it('top lists link to filtered purchases', async () => {
+    renderAt(PAGE, workspace())
+    const merchants = await screen.findByRole('region', { name: 'Top merchants' })
+    expect(await within(merchants).findByRole('link', { name: 'Example API' })).toHaveAttribute(
+      'href',
+      '/wallet/purchases?merchant=mer1&since=2026-09-05&until=2026-10-04',
+    )
+    const people = screen.getByRole('region', { name: 'Top people' })
+    expect(await within(people).findByRole('link', { name: 'Ada Lovelace' })).toHaveAttribute(
+      'href',
+      '/wallet/purchases?user=user-ada&since=2026-09-05&until=2026-10-04',
+    )
+    const agents = screen.getByRole('region', { name: 'Top agents' })
+    expect(await within(agents).findByRole('link', { name: 'Research agent' })).toHaveAttribute(
+      'href',
+      '/wallet/purchases?agent=agent-research&since=2026-09-05&until=2026-10-04',
+    )
+    expect(within(agents).getByText('$12.00')).toBeInTheDocument()
+    expect(within(agents).getByText('4 purchases')).toBeInTheDocument()
+  })
+
+  it('largest purchases are ordered by amount descending', async () => {
+    const page = {
+      ...PURCHASE_PAGE,
+      purchases: [
+        { ...PURCHASE, id: 'p-small', amount_usd: '0.50' },
+        { ...PURCHASE, id: 'p-big', amount_usd: '12.000001' },
+        { ...PURCHASE, id: 'p-mid', amount_usd: '9.99' },
+      ],
+    } satisfies S['FinancePurchasePage']
+    renderAt(PAGE, workspace({ 'GET /api/v1/wallet/finance/purchases': () => json(page) }))
+    const largest = await screen.findByRole('region', { name: 'Largest purchases' })
+    await within(largest).findByText('$12.000001')
+    const links = within(largest)
+      .getAllByRole('link')
+      .map((a) => a.getAttribute('href'))
+      .filter((href) => href?.startsWith('/wallet/purchases/'))
+    expect(links).toEqual([
+      '/wallet/purchases/p-big',
+      '/wallet/purchases/p-mid',
+      '/wallet/purchases/p-small',
+    ])
+    const [request] = requestsTo('GET', '/api/v1/wallet/finance/purchases')
+    const query = new URL(request?.url ?? 'http://localhost').searchParams
+    expect(query.get('sort')).toBe('amount')
+    expect(query.get('order')).toBe('desc')
+    expect(query.get('limit')).toBe('5')
+  })
+})
+
+function renderWithChat(overrides: Record<string, Handler>) {
+  handle('GET', '/api/v1/wallet/finance/purchases', () => json(PURCHASE_PAGE))
+  for (const [key, fn] of Object.entries(overrides)) {
+    const [method = '', path = ''] = key.split(' ')
+    handle(method, path, fn)
+  }
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const api = createApiClient('csrf-test', 'http://localhost')
+  const bootstrap: Bootstrap = {
+    user: { id: '1', email: 'ada@example.com', name: 'Ada', is_admin: true, can_chat: true },
+    csrf_token: 'csrf-test',
+    instance: { name: 'Acme Analyst', brand: 'Agnes' },
+    route: PAGE,
+    routes: WALLET_SECTIONS.map((s) => ({ path: s.path, spa: true })),
+  }
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PAGE] }))
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+}
