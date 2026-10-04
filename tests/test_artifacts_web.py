@@ -2395,3 +2395,45 @@ def test_search_page_offers_and_keeps_best_match_sort(web_client, owner_headers,
     assert 'value="relevance"' in explicit
     plain = web_client.get("/artifacts", headers=owner_headers).text
     assert 'value="relevance"' not in plain
+
+
+@pytest.fixture
+def preview_on(monkeypatch):
+    state = {"on": True}
+    monkeypatch.setattr("app.api.ui_previews.preview_enabled", lambda key: state["on"] and key == "artifacts-list")
+    return state
+
+
+def test_banner_shown_when_switch_on(web_client, owner_headers, preview_on):
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert "Try the new Artifacts page." in text
+    assert "Open the new page" in text and "Not now" in text
+
+
+def test_banner_absent_when_switch_off(web_client, owner_headers, preview_on):
+    preview_on["on"] = False
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert "Try the new Artifacts page." not in text
+    assert 'id="preview-banner"' not in text
+
+
+def test_banner_link_preserves_filters(web_client, owner_headers, preview_on):
+    text = web_client.get("/artifacts?q=pricing&status=final&view=all", headers=owner_headers).text
+    assert 'href="/artifacts-preview?q=pricing&amp;status=final&amp;view=all"' in text
+
+
+def test_banner_link_maps_trashed_status_to_the_trash_view(web_client, owner_headers, preview_on):
+    text = web_client.get("/artifacts?q=old&status=trashed", headers=owner_headers).text
+    assert 'href="/artifacts-preview?q=old&amp;view=trash"' in text
+
+
+def test_banner_link_carries_label_topic_owner_and_watching(web_client, owner_headers, preview_on):
+    text = web_client.get(
+        "/artifacts?tag=to-read&keyword=pricing&owner=u-1&watching=1&live=1&status=draft",
+        headers=owner_headers,
+    ).text
+    assert (
+        'href="/artifacts-preview?status=draft&amp;view=watching&amp;label=to-read'
+        '&amp;topic=pricing&amp;owner=u-1"'
+    ) in text
+    assert "live=1" not in text.split('id="preview-banner"', 1)[1].split("</", 1)[0]

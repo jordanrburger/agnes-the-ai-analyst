@@ -3788,6 +3788,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "console UTF-8 setup the full CLI performs."
             ),
         },
+        "artifacts_list_preview": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifacts_list_preview", False),
+            "hint": (
+                "Offers every user the new artifacts list at /artifacts-preview: a "
+                "banner on /artifacts invites them and the preview collects visits and "
+                "a thumbs vote with an optional, admin-visible comment. OFF hides the "
+                "banner, the page and the feedback API. Requires artifacts and the "
+                "Postgres app-state backend."
+            ),
+        },
         "issue_reports_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "issue_reports_enabled", False),

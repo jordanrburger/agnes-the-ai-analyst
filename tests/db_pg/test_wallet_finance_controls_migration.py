@@ -6,8 +6,8 @@ import pytest
 import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-REVISION = "0191_wallet_finance_controls"
-PREVIOUS = "0190_artifact_content_systems"
+REVISION = "0192_wallet_finance_controls"
+PREVIOUS = "0191_ui_preview_feedback"
 
 NEW_COLUMNS = {
     "wallets": {"status_changed_by", "status_changed_at", "status_reason", "scan_checked_at"},

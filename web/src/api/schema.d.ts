@@ -11760,6 +11760,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/ui-previews/{key}/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Ui Preview Feedback Summary
+         * @description Visitors, returning visitors, votes and comments for one preview.
+         */
+        get: operations["get_ui_preview_feedback_summary_api_admin_ui_previews__key__feedback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/upgrade-freeze": {
         parameters: {
             query?: never;
@@ -12346,7 +12366,14 @@ export interface paths {
          *     Each row adds ``owner_name``, ``owner_email``, ``via_group_ids``,
          *     ``open_comments``, ``opens_total``/``opens_unique``
          *     (``null`` unless readership is on and the caller may see it),
-         *     ``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``.
+         *     ``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,
+         *     ``head_topics`` (up to two normalized topics), ``access_label`` and
+         *     ``created_by_agent_name``. ``keyword`` matches the normalized topic;
+         *     ``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the
+         *     caller's own artifacts made by an agent, ``watching`` the ones the
+         *     caller watches. ``id`` is an exact artifact id, still subject to the
+         *     caller's visibility. A restricted principal gets ``400 person_only_filter``
+         *     for ``tag``, ``watching`` and ``made_by_agents``.
          */
         get: operations["list_artifacts_api_artifacts_get"];
         put?: never;
@@ -12371,6 +12398,33 @@ export interface paths {
          *     a reader link points at — only when the caller may read it.
          */
         get: operations["resolve_share_id_api_artifacts_by_share__share_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/facets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Facets
+         * @description Counts for the list's sidebar, over exactly the rows ``GET /api/artifacts`` would page.
+         *
+         *     Takes the same filters as the list. Every count (topics, owners, agents,
+         *     ``made_by_my_agents``, ``my_labels``, ``total``) honours all of them; the
+         *     ``status`` counts ignore ``status`` and ``include_trashed`` so every state
+         *     shows at once. Topics are the head version's keywords, normalized, top 20,
+         *     counted per distinct artifact. ``my_labels`` is the caller's private labels
+         *     and is ``null`` for an agent or shared-session credential.
+         */
+        get: operations["list_facets_api_artifacts_facets_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -22086,6 +22140,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ui-previews/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Ui Preview
+         * @description Return this person's own feedback for the preview, if any. Read-only.
+         */
+        get: operations["get_ui_preview_api_ui_previews__key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ui-previews/{key}/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Ui Preview Feedback
+         * @description Store this person's thumbs vote and optional comment.
+         */
+        put: operations["put_ui_preview_feedback_api_ui_previews__key__feedback_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ui-previews/{key}/visit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Ui Preview Visit
+         * @description Record this person's visit (one more day only when the UTC date changed).
+         */
+        post: operations["post_ui_preview_visit_api_ui_previews__key__visit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/upload/artifacts": {
         parameters: {
             query?: never;
@@ -29246,6 +29360,66 @@ export interface components {
             /** Expires In */
             expires_in: number;
         };
+        /** ArtifactFacetAgent */
+        ArtifactFacetAgent: {
+            /** Agent Id */
+            agent_id: string;
+            /** Count */
+            count: number;
+            /** Name */
+            name?: string | null;
+        };
+        /** ArtifactFacetLabel */
+        ArtifactFacetLabel: {
+            /** Count */
+            count: number;
+            /** Tag */
+            tag: string;
+        };
+        /** ArtifactFacetOwner */
+        ArtifactFacetOwner: {
+            /** Count */
+            count: number;
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id: string;
+        };
+        /** ArtifactFacetStatus */
+        ArtifactFacetStatus: {
+            /** Draft */
+            draft: number;
+            /** Final */
+            final: number;
+            /** Trashed */
+            trashed: number;
+        };
+        /** ArtifactFacetTopic */
+        ArtifactFacetTopic: {
+            /** Count */
+            count: number;
+            /** Topic */
+            topic: string;
+        };
+        /** ArtifactFacetsResponse */
+        ArtifactFacetsResponse: {
+            /** Agents */
+            agents: components["schemas"]["ArtifactFacetAgent"][];
+            /** Made By My Agents */
+            made_by_my_agents: number;
+            /**
+             * My Labels
+             * @description The caller's private labels over the filtered rows; null for an agent credential.
+             */
+            my_labels?: components["schemas"]["ArtifactFacetLabel"][] | null;
+            /** Owners */
+            owners: components["schemas"]["ArtifactFacetOwner"][];
+            status: components["schemas"]["ArtifactFacetStatus"];
+            /** Topics */
+            topics: components["schemas"]["ArtifactFacetTopic"][];
+            /** Total */
+            total: number;
+        };
         /** ArtifactLinkItem */
         ArtifactLinkItem: {
             /** Created At */
@@ -29282,6 +29456,11 @@ export interface components {
          *     per-row projections (``null``/empty where the caller may not see them).
          */
         ArtifactListItem: {
+            /**
+             * Access Label
+             * @description Who can reach the artifact, derived server-side: public link, everyone on the instance, only the owner (no group, role or person grant), or selected people.
+             */
+            access_label?: ("only_owner" | "selected" | "everyone" | "public") | null;
             /** Chat Agent Id */
             chat_agent_id?: string | null;
             /** Chat Agent Name */
@@ -29302,6 +29481,11 @@ export interface components {
             created_at?: string | null;
             /** Created By Agent Id */
             created_by_agent_id?: string | null;
+            /**
+             * Created By Agent Name
+             * @description Name of the agent that created it, if any.
+             */
+            created_by_agent_name?: string | null;
             /** Created By Context */
             created_by_context?: {
                 [key: string]: unknown;
@@ -29340,6 +29524,11 @@ export interface components {
             head_summary?: string | null;
             /** Head Summary Source */
             head_summary_source?: string | null;
+            /**
+             * Head Topics
+             * @description Up to two normalized topics of the head version's keywords.
+             */
+            head_topics?: string[] | null;
             /** Head Version */
             head_version?: number | null;
             /** I Watch */
@@ -33811,6 +34000,19 @@ export interface components {
              */
             verdict: "up" | "down";
         };
+        /** FeedbackComment */
+        FeedbackComment: {
+            /** Comment */
+            comment: string;
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id: string;
+            /** Vote */
+            vote?: number | null;
+            /** Voted At */
+            voted_at?: string | null;
+        };
         /**
          * FeedbackCreate
          * @description One report. Only the question is required.
@@ -33831,6 +34033,16 @@ export interface components {
             question: string;
             /** Sql */
             sql?: string | null;
+        };
+        /** FeedbackRequest */
+        FeedbackRequest: {
+            /** Comment */
+            comment?: string | null;
+            /**
+             * Vote
+             * @enum {integer}
+             */
+            vote: -1 | 1;
         };
         /** FeedbackResolve */
         FeedbackResolve: {
@@ -36410,6 +36622,13 @@ export interface components {
             reason?: string | null;
             /** Scope */
             scope: string;
+        };
+        /** MyFeedback */
+        MyFeedback: {
+            /** Comment */
+            comment?: string | null;
+            /** Vote */
+            vote?: number | null;
         };
         /** MySecretBody */
         MySecretBody: {
@@ -40625,6 +40844,46 @@ export interface components {
             updated_at: string;
             /** Verifier */
             verifier: string;
+        };
+        /** UiPreviewFeedbackRow */
+        UiPreviewFeedbackRow: {
+            /** Comment */
+            comment?: string | null;
+            /** First Seen At */
+            first_seen_at?: string | null;
+            /** Last Seen At */
+            last_seen_at?: string | null;
+            /** Preview Key */
+            preview_key: string;
+            /** User Id */
+            user_id: string;
+            /** Visit Days */
+            visit_days: number;
+            /** Vote */
+            vote?: number | null;
+            /** Voted At */
+            voted_at?: string | null;
+        };
+        /** UiPreviewState */
+        UiPreviewState: {
+            /** Enabled */
+            enabled: boolean;
+            /** Key */
+            key: string;
+            my_feedback?: components["schemas"]["MyFeedback"] | null;
+        };
+        /** UiPreviewSummary */
+        UiPreviewSummary: {
+            /** Comments */
+            comments: components["schemas"]["FeedbackComment"][];
+            /** Down */
+            down: number;
+            /** Returning */
+            returning: number;
+            /** Up */
+            up: number;
+            /** Visitors */
+            visitors: number;
         };
         /** UnfreezeBody */
         UnfreezeBody: {
@@ -62640,6 +62899,55 @@ export interface operations {
             };
         };
     };
+    get_ui_preview_feedback_summary_api_admin_ui_previews__key__feedback_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UiPreviewSummary"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_freeze_api_admin_upgrade_freeze_get: {
         parameters: {
             query?: never;
@@ -64022,6 +64330,10 @@ export interface operations {
                 tag?: string | null;
                 keyword?: string | null;
                 owner?: string | null;
+                agent?: string | null;
+                id?: string | null;
+                made_by_agents?: boolean;
+                watching?: boolean;
                 has_live_data?: boolean | null;
                 include_trashed?: boolean;
                 sort?: ("updated" | "created" | "opens" | "title" | "relevance") | null;
@@ -64139,6 +64451,63 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactByShareResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_facets_api_artifacts_facets_get: {
+        parameters: {
+            query?: {
+                view?: "mine" | "shared" | "all" | "instance";
+                status?: ("draft" | "final" | "trashed") | null;
+                q?: string | null;
+                tag?: string | null;
+                keyword?: string | null;
+                owner?: string | null;
+                agent?: string | null;
+                made_by_agents?: boolean;
+                watching?: boolean;
+                has_live_data?: boolean | null;
+                include_trashed?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactFacetsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -82855,6 +83224,151 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_ui_preview_api_ui_previews__key__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UiPreviewState"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_ui_preview_feedback_api_ui_previews__key__feedback_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UiPreviewFeedbackRow"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_ui_preview_visit_api_ui_previews__key__visit_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UiPreviewState"];
+                };
             };
             /** @description Not authenticated */
             401: {

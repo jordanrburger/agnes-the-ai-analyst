@@ -159,6 +159,11 @@
     }
 
     if (openBtn) openBtn.addEventListener("click", function () { reset(); openModal(modal); fileInput.focus(); });
+    if (new URLSearchParams(window.location.search).get("new") === "1") {
+      reset();
+      openModal(modal);
+      fileInput.focus();
+    }
     if (cancelBtn) cancelBtn.addEventListener("click", function () { closeModal(modal); });
     modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(modal); });
     if (uploadModeBtn) uploadModeBtn.addEventListener("click", function () { setMode("upload"); });

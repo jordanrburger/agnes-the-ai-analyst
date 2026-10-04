@@ -28,4 +28,4 @@
 - A Finance Reader's halted-reconciliation banner offers "Open reconciliation settings", and the Mandates page refreshes each mandate's limits as soon as the wallet is frozen or unfrozen.
 
 ### Internal
-- Postgres migration `0191_wallet_finance_controls`, the `wallet_finance` read repository, a shared UI kit, and glossary terms.
+- Postgres migration `0192_wallet_finance_controls`, the `wallet_finance` read repository, a shared UI kit, and glossary terms.

@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppsRouteImport } from './routes/apps'
+import { Route as ArtifactsPreviewRouteImport } from './routes/artifacts-preview'
 import { Route as DocumentationRouteImport } from './routes/documentation'
 import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
 import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
@@ -45,6 +46,11 @@ import { Route as AdminStoreSubmissionsSubmission_idRouteImport } from './routes
 const AppsRoute = AppsRouteImport.update({
   id: '/apps',
   path: '/apps',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ArtifactsPreviewRoute = ArtifactsPreviewRouteImport.update({
+  id: '/artifacts-preview',
+  path: '/artifacts-preview',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DocumentationRoute = DocumentationRouteImport.update({
@@ -210,6 +216,7 @@ const AdminStoreSubmissionsSubmission_idRoute =
 
 export interface FileRoutesByFullPath {
   '/apps': typeof AppsRoute
+  '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/issues': typeof AdminIssuesRoute
@@ -244,6 +251,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/apps': typeof AppsRoute
+  '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/issues': typeof AdminIssuesRoute
@@ -279,6 +287,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/apps': typeof AppsRoute
+  '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/issues': typeof AdminIssuesRoute
@@ -315,6 +324,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/apps'
+    | '/artifacts-preview'
     | '/documentation'
     | '/admin/agents'
     | '/admin/issues'
@@ -349,6 +359,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/apps'
+    | '/artifacts-preview'
     | '/documentation'
     | '/admin/agents'
     | '/admin/issues'
@@ -383,6 +394,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/apps'
+    | '/artifacts-preview'
     | '/documentation'
     | '/admin/agents'
     | '/admin/issues'
@@ -418,6 +430,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   AppsRoute: typeof AppsRoute
+  ArtifactsPreviewRoute: typeof ArtifactsPreviewRoute
   DocumentationRoute: typeof DocumentationRoute
   AdminAgentsRoute: typeof AdminAgentsRoute
   AdminIssuesRoute: typeof AdminIssuesRoute
@@ -458,6 +471,13 @@ declare module '@tanstack/react-router' {
       path: '/apps'
       fullPath: '/apps'
       preLoaderRoute: typeof AppsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/artifacts-preview': {
+      id: '/artifacts-preview'
+      path: '/artifacts-preview'
+      fullPath: '/artifacts-preview'
+      preLoaderRoute: typeof ArtifactsPreviewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/documentation': {
@@ -682,6 +702,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   AppsRoute: AppsRoute,
+  ArtifactsPreviewRoute: ArtifactsPreviewRoute,
   DocumentationRoute: DocumentationRoute,
   AdminAgentsRoute: AdminAgentsRoute,
   AdminIssuesRoute: AdminIssuesRoute,

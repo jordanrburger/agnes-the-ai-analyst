@@ -888,6 +888,8 @@ POSTURE: dict[str, str] = {
     # -- app.api.artifacts / app.api.artifact_comments / design_systems /
     # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
     "POST /api/artifacts": "artifact.create",
+    "PUT /api/ui-previews/{key}/feedback": "ui_preview.feedback_submitted",
+    "POST /api/ui-previews/{key}/visit": "exempt:noise",
     "PATCH /api/artifacts/{artifact_id}": "artifact.settings.update",
     "PUT /api/artifacts/{artifact_id}/visibility": "artifact.visibility.update",
     "PUT /api/artifacts/{artifact_id}/password": "artifact.password.set",
@@ -1071,6 +1073,8 @@ EXEMPT_REASONS: frozenset[str] = frozenset(
 READ_POSTURE: dict[str, str] = {
     # -- app.api.access --
     "GET /api/admin/access-overview": "exempt:ui_support",
+    "GET /api/admin/ui-previews/{key}/feedback": "ui_preview.feedback_read",
+    "GET /api/ui-previews/{key}": "exempt:self",
     "GET /api/admin/access/resources/{resource_type}/search": "exempt:ui_support",
     "GET /api/admin/grants": "exempt:ui_support",
     "GET /api/admin/groups": "exempt:ui_support",
@@ -2048,6 +2052,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.artifacts / app.api.artifact_comments / design_systems /
     # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
     "GET /api/artifacts": "artifact.read",
+    "GET /api/artifacts/facets": "artifact.read",
     "GET /api/artifacts/tags": "exempt:self",
     "GET /api/artifacts/people": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}": "artifact.read",
@@ -2174,6 +2179,7 @@ READ_POSTURE: dict[str, str] = {
     # artifacts*` call would already return, so `ui_support` (same
     # reasoning as every other page-backing list/lookup read above).
     "GET /artifacts": "exempt:ui_support",
+    "GET /artifacts-preview": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",
@@ -2720,6 +2726,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_update": "artifact.version.submit",
     "artifact_get": "artifact.read",
     "artifact_list": "artifact.read",
+    "artifact_facets": "artifact.read",
     "artifact_versions": "artifact.read",
     "artifact_diff": "artifact.read",
     "artifact_comments": "artifact.read",
