@@ -122,6 +122,15 @@ def _headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {access.token}"}
 
 
+def _transport_label() -> str:
+    from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID
+
+    access = get_access_token()
+    if getattr(access, "client_id", None) == KAI_BROKER_CLIENT_ID:
+        return "kai"
+    return "mcp_streamable"
+
+
 def _current_caller_id() -> str | None:
     """Resolve the current request's caller user id from the verified access
     token, for passthrough tools to forward per-user identity into
@@ -667,7 +676,9 @@ def _make_streamable_app() -> ASGIApp:
 
     # ── tools ─────────────────────────────────────────────────────────────
     # Shared with the SSE server (mcp_http.py) — see foundation_tools.py.
-    register_foundation_tools(mcp, base_url=_BASE, headers_fn=_headers)
+    register_foundation_tools(
+        mcp, base_url=_BASE, headers_fn=_headers, transport="mcp_streamable", transport_fn=_transport_label
+    )
 
     _register_dynamic_tools(mcp)
 

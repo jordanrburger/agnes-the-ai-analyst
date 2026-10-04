@@ -328,8 +328,18 @@ def register_passthrough_tools(
     tools_repo = tool_registry_repo()
 
     owned = _owned_passthrough_names(mcp_instance)
+    from src.wallet.access_classify import SourceClassificationUnavailable, without_purchased
+
+    from app.api.mcp.foundation_tools import is_reserved_tool_name
+
+    candidates = tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True)
+    try:
+        tools = without_purchased(candidates, key="source_id")
+    except SourceClassificationUnavailable:
+        logger.warning("passthrough registration: source classification unavailable; each call re-checks it")
+        tools = candidates
     registered: List[str] = []
-    for tool in tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True):
+    for tool in tools:
         source = sources_repo.get(tool["source_id"])
         if source is None or not source.get("enabled", True):
             logger.warning(
@@ -339,8 +349,8 @@ def register_passthrough_tools(
 
         exposed = tool["exposed_name"]
         taken = mcp_instance._tool_manager.get_tool(exposed) is not None
-        if taken and (exposed in registered or exposed not in owned):
-            logger.warning("passthrough %s skipped — the name is already a registered tool", tool["exposed_name"])
+        if is_reserved_tool_name(exposed) or (taken and (exposed in registered or exposed not in owned)):
+            logger.warning("passthrough %s skipped — the name is reserved for an Agnes tool; rename it", exposed)
             continue
 
         input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
@@ -416,7 +426,9 @@ def _allowed_passthrough_names(caller_user_id: Optional[str], caller_agent_id: O
     authority = agent_call_authority(caller_user_id, caller_agent_id)
     repo = tool_registry_repo()
     if authority.is_admin:
-        rows = repo.list_by_mode(PASSTHROUGH, enabled_only=True)
+        from src.wallet.access_classify import without_purchased
+
+        rows = without_purchased(repo.list_by_mode(PASSTHROUGH, enabled_only=True), key="source_id")
     else:
         rows = repo.list_passthrough_for_groups(list(_user_group_ids(caller_user_id)))
         # TCRD-236: same ResourceType.MCP_SOURCE AND-gate _visible_passthrough_
@@ -540,6 +552,10 @@ def install_grant_filtered_list_tools(
             # yet, but log loudly: this is a security-visibility control.
             logger.exception("could not snapshot passthrough universe; tools/list filter disabled")
             universe = set()
+
+    from app.api.mcp.foundation_tools import is_reserved_tool_name
+
+    universe = {name for name in universe if not is_reserved_tool_name(name)}
 
     async def _filtered_list_tools():
         all_tools = await base_list_tools()

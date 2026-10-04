@@ -154,10 +154,11 @@ in the text too.
 3. **Publish the next version** with the accepted changes, following the
    update recipe in `artifact-publisher` (Versions): re-read `artifact_get`
    first (`status`, `head_version`, `head_mode`), send `base_version`,
-   `markdown_source` with HTML, `summary`, `keywords`, and the artifact's
-   `design_system` and live-data `queries` if it has them — a version
-   inherits none of these. If `head_version` moved since you read it, fold
-   that version's changes in first.
+   `markdown_source` with HTML, `summary` and `keywords` — a version
+   inherits none of these. Omit `design_system` and `queries`: the base
+   version's design system and live-data bundle are carried forward. If
+   `head_version` moved since you read it, fold that version's changes in
+   first.
 4. **Close the loop on every comment you handled:**
    - taken in: `artifact_comment_status(<id>, <thread_id>, "addressed",
      addressed_in_version=<new version>)` /

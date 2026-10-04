@@ -3032,7 +3032,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "object_store": {
             "kind": "object",
             "hint": (
-                "How the artifact store is reached. The bucket and prefix are set in "
+                "How an S3-compatible artifact store is reached; the gcs and local backends "
+                "ignore the endpoint and region. The bucket and prefix are set in "
                 "instance.yaml, because moving them strands every stored blob. The access key "
                 "and secret key are a separate vault secret (PUT/DELETE "
                 "/api/admin/artifacts/store-credentials), never a field here. An "
@@ -3244,6 +3245,61 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources",
             "hint": "x402 discovery catalog copied hourly by the wallet-catalog-sync job while the wallet is on, and searched by `agnes wallet discover` and the wallet_discover tool (public, no credentials). Must be a public https host; private and internal addresses are refused. To keep discovery traffic off the internet, block the host (searches then answer from the last copy) or leave the wallet off.",
+        },
+        "access_call_timeout_seconds": {
+            "kind": "int",
+            "default": 60,
+            "hint": "Timeout for one tool call through a Purchased Access.",
+        },
+        "access_provision_timeout_seconds": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Timeout for checking a newly bought Purchased Access before it is activated.",
+        },
+        "access_max_result_bytes": {
+            "kind": "int",
+            "default": 1048576,
+            "hint": "Largest tool result, in bytes, a Purchased Access call returns to the caller.",
+        },
+        "access_max_receive_bytes": {
+            "kind": "int",
+            "default": 4194304,
+            "hint": "Most bytes received from the Merchant per response stream of a Purchased Access call.",
+        },
+        "access_rate_limit_per_minute": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Calls per minute one person (and their agents) may make through one Purchased Access.",
+        },
+        "access_expiry_notice_hours": {
+            "kind": "int",
+            "default": 48,
+            "hint": "Hours before a Purchased Access expires that its managers are told.",
+        },
+        "access_low_balance_usd": {
+            "kind": "string",
+            "default": "0.5",
+            "hint": "Merchant-reported balance in USD below which a Purchased Access is flagged as low.",
+        },
+        "access_balance_poll_minutes": {
+            "kind": "int",
+            "default": 60,
+            "hint": "Minutes between balance checks of each active Purchased Access.",
+        },
+        "access_recovery_retention_days": {
+            "kind": "int",
+            "default": 15,
+            "hint": "Days the encrypted recovery copy of a purchase response is kept when provisioning did not finish.",
+        },
+        "access_usage_unknown_after_seconds": {
+            "kind": "int",
+            "default": 300,
+            "hint": "Seconds after which a dispatched call without a recorded outcome counts as unknown in Access Usage.",
+        },
+        "access_operation_lease_seconds": {
+            "kind": "int",
+            "default": 120,
+            "hint": "How long a purchase, renewal or reprovision holds the single provisioning slot of a Purchased Access.",
         },
     },
     "graph": {

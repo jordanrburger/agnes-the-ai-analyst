@@ -500,7 +500,7 @@
     // name/actions row is scrolled out of view.
     (function stickyBar() {
       const bar = $("pd-stickybar");
-      const heroBar = document.querySelector(".detail-hero__bar");
+      const heroBar = document.querySelector(".detail-hero__title-row");
       if (!bar || !heroBar || !("IntersectionObserver" in window)) return;
       new IntersectionObserver(function (entries) {
         const hidden = !entries[0].isIntersecting;

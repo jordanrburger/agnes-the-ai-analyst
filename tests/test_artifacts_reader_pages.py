@@ -1821,7 +1821,7 @@ def test_ask_helper_shares_the_flatten_logic_with_review_helper():
     same string from both. The two copies must not drift."""
     ask = _code(STATIC / "ask-helper.js")
     review = _code(STATIC / "review-helper.js")
-    for name in ("flatten", "offsetOf", "post"):
+    for name in ("flatten", "offsetOf", "locateLoose", "post"):
         assert _function_body(ask, name) == _function_body(review, name), name
 
 

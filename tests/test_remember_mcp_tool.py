@@ -123,7 +123,7 @@ def test_a_passthrough_tool_cannot_take_the_name_of_the_remember_tool(monkeypatc
     assert registered == []
     assert after.fn is foundation_fn
     assert after.parameters == foundation_parameters
-    assert set(after.parameters["properties"]) == {"content", "origin", "reason", "replaces"}
+    assert set(after.parameters["properties"]) == {"content", "origin", "reason", "replaces", "scope"}
 
 
 def _passthrough_row(tool_id, source_id, name, original="lookup"):

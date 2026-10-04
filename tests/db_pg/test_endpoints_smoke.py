@@ -3493,6 +3493,80 @@ class TestWalletMandates:
         assert revoked.status_code == 404
 
 
+class TestWalletAccess:
+    COVERED_ROUTES: ClassVar[set[str]] = {
+        "POST /api/v1/wallet/access",
+        "GET /api/v1/wallet/access",
+        "GET /api/v1/wallet/access/{access_id}",
+        "PUT /api/v1/wallet/access/{access_id}/sharing",
+        "GET /api/v1/wallet/access/{access_id}/usage",
+        "POST /api/v1/wallet/access/tools/{tool}/call",
+    }
+
+    def test_round_trip_or_typed_501(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        buy = c.post(
+            "/api/v1/wallet/access",
+            headers=h,
+            json={"adapter": "apify", "amount_usd": "1", "purpose": "p", "idempotency_key": "k"},
+        )
+        assert buy.status_code == 404
+        listed = c.get("/api/v1/wallet/access", headers=h)
+        one = c.get("/api/v1/wallet/access/missing", headers=h)
+        share = c.put("/api/v1/wallet/access/missing/sharing", headers=h, json={"sharing": ["self"]})
+        usage = c.get("/api/v1/wallet/access/missing/usage", headers=h)
+        call = c.post(
+            "/api/v1/wallet/access/tools/apify_search_actors/call",
+            headers=h,
+            json={"arguments": {"keywords": "maps"}},
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            for r in (listed, one, share, usage, call):
+                assert r.status_code == 501, r.text
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert listed.status_code == 200 and listed.json() == {"accesses": [], "next_offset": None}
+        for r in (one, share, usage):
+            assert r.status_code == 404, r.text
+            assert r.json()["error"] == "access_not_found"
+        assert call.status_code == 404
+        assert call.json()["error"] == "no_purchased_access"
+
+
+class TestWalletFinanceAccess:
+    COVERED_ROUTES: ClassVar[set[str]] = {
+        "GET /api/v1/wallet/finance/access",
+        "GET /api/v1/wallet/finance/access/usage",
+        "PUT /api/v1/wallet/finance/access/{access_id}/revocation",
+        "PUT /api/v1/wallet/finance/access/{access_id}/sharing",
+        "DELETE /api/v1/wallet/finance/access/{access_id}/sharing-lock",
+        "POST /api/v1/wallet/finance/access/{access_id}/provisioning",
+        "POST /api/v1/wallet/finance/access/{access_id}/test-calls",
+    }
+
+    def test_round_trip_or_typed_501(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        base = "/api/v1/wallet/finance/access"
+        listed = c.get(base, headers=h)
+        usage = c.get(f"{base}/usage", headers=h)
+        writes = (
+            c.put(f"{base}/missing/revocation", headers=h, json={"reason": "r"}),
+            c.put(f"{base}/missing/sharing", headers=h, json={"sharing": ["self"]}),
+            c.delete(f"{base}/missing/sharing-lock", headers=h),
+            c.post(f"{base}/missing/provisioning", headers=h),
+            c.post(f"{base}/missing/test-calls", headers=h, json={"tool": "apify_search_actors", "arguments": {}}),
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            for r in (listed, usage, *writes):
+                assert r.status_code == 501, r.text
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert listed.status_code == 200 and listed.json() == {"accesses": [], "next_offset": None}
+        assert usage.status_code == 200 and usage.json()["rows"] == []
+        for r in writes:
+            assert r.status_code == 404, r.text
+
+
 class TestWalletPurchases:
     COVERED_ROUTES: ClassVar[set[str]] = {
         "POST /api/v1/wallet/purchases",
@@ -3579,6 +3653,7 @@ class TestWalletFinance:
         "GET /api/v1/wallet/overview",
         "GET /api/v1/wallet/finance/purchases",
         "GET /api/v1/wallet/merchants",
+        "GET /api/v1/wallet/notices",
         "PATCH /api/v1/wallet/merchants/{merchant_id}",
         "POST /api/v1/wallet/freeze",
         "POST /api/v1/wallet/unfreeze",
@@ -3592,6 +3667,7 @@ class TestWalletFinance:
             c.get("/api/v1/wallet/finance/purchases", headers=h),
             c.get("/api/v1/wallet/merchants", headers=h),
             c.patch("/api/v1/wallet/merchants/missing", headers=h, json={"status": "observed"}),
+            c.get("/api/v1/wallet/notices", headers=h),
             c.post("/api/v1/wallet/freeze", headers=h),
             c.post("/api/v1/wallet/unfreeze", headers=h),
             c.post("/api/v1/wallet/resume-scan", headers=h),
@@ -3601,7 +3677,8 @@ class TestWalletFinance:
                 assert r.status_code == 501
                 assert r.json()["error"] == "requires_postgres_backend"
             return
-        overview, purchases, merchants, patched, freeze, unfreeze, resume = responses
+        overview, purchases, merchants, patched, notices, freeze, unfreeze, resume = responses
+        assert notices.status_code == 200 and notices.json() == {"notices": []}
         assert overview.status_code == 404
         assert purchases.status_code == 200 and purchases.json() == []
         assert merchants.status_code == 200 and merchants.json() == []
@@ -4687,6 +4764,7 @@ KNOWN_UNTESTED = {
     "GET /api/chat/sessions/{chat_id}/files/download",
     "GET /api/chat/sessions/{chat_id}/files/preview",
     "GET /api/chat/sessions/{chat_id}/files/raw",
+    "GET /api/chat/sessions/{chat_id}/files/thumb",
     "POST /api/chat/sessions/{chat_id}/files/save-artefact",
     # Chat deck preview (2026-09-25 design) — the same owner-scoped read over
     # the caller's own session dir, one call further: `.../files/deck` renders

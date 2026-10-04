@@ -945,8 +945,9 @@ SWITCHES: tuple[Switch, ...] = (
             "Agent Wallet: agents pay x402 services from the instance's operating wallet "
             "within a Spending Mandate a user gives them. Gates only NEW spending "
             "authority (creating mandates and purchases): reconciliation, finance views, "
-            "freezes and key provisioning keep working when it is off. Postgres-only "
-            "(A3 ratchet). Experimental - off by default."
+            "freezes and key provisioning keep working when it is off, and the Wallet page "
+            "stays visible to grant holders once a wallet has ever been provisioned. "
+            "Postgres-only (A3 ratchet). Experimental - off by default."
         ),
     ),
     Switch(

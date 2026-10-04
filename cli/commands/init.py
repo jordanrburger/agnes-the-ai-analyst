@@ -1309,6 +1309,11 @@ def init(
         welcome_content = welcome_resp.json().get("content", "")
         claude_md.write_text(welcome_content, encoding="utf-8")
 
+    from cli.profile import active_profile, sync_workspace_claude_md_block
+
+    _bind_workspace_to_profile(workspace, server_url)
+    sync_workspace_claude_md_block(workspace, active_profile(), server_url)
+
     if not override_active:
         # ------------------------------------------------------------------
         # Step 5 (DEFAULT mode only): seed first-run model + permissions when
@@ -1549,13 +1554,7 @@ def init(
     # delete it once init has consumed it. Best-effort: a removal failure
     # must never fail an otherwise-successful init. (#580, Finding 1.)
     # ------------------------------------------------------------------
-    _bootstrap_token = Path(os.path.expanduser("~/.agnes/token"))
-    try:
-        _bootstrap_token.unlink()
-    except FileNotFoundError:
-        pass
-    except OSError:
-        pass
+    _remove_bootstrap_token()
 
     # NOTE: the bootstrap session is deliberately NOT auto-marked private.
     # An earlier revision did that (#753/#771) to keep the PAT pasted by the
@@ -1618,3 +1617,28 @@ def init(
         _report_client_problems(client_problems)
         raise typer.Exit(1)
     typer.echo("Try: agnes catalog")
+
+
+def _remove_bootstrap_token() -> None:
+    from cli.profile import bootstrap_token_path
+
+    try:
+        bootstrap_token_path().unlink()
+    except OSError:
+        pass
+
+
+def _bind_workspace_to_profile(workspace: Path, server_url: str) -> None:
+    from cli.profile import WorkspaceProfileMismatch, active_profile, bind_workspace, display, read_marker
+
+    name = active_profile()
+    try:
+        previous = read_marker(workspace)
+    except WorkspaceProfileMismatch:
+        previous = None
+    if previous and (previous["profile"], previous["server"]) != (name, server_url):
+        typer.echo(
+            f"Rebinding workspace: profile {display(previous['profile'])} ({display(previous['server'])}) "
+            f"-> {name} ({display(server_url)})"
+        )
+    bind_workspace(workspace, name, server_url)

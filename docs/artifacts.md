@@ -1095,7 +1095,8 @@ relevance` without a `q` falls back to `updated`). Each row carries
 `search_snippet`: a short excerpt of the body around the match, HTML-escaped,
 the matched words wrapped in `<mark>` — `null` when the hit was in the title or
 summary. The artifact's recorded decisions (title, statement, rationale,
-superseded ones too) are indexed with the body, so a topic found only in a
+superseded ones too) are indexed ahead of the body text (so a decision match is
+centred in its own words, not buried under the document), so a topic found only in a
 decision is searchable and its snippet may quote the decision; recording,
 editing or deleting a decision re-indexes the artifact. The same access filter
 as the list applies, so a body is never searchable by someone who cannot read the artifact.
@@ -1601,7 +1602,33 @@ never does.
 | Reader host | `POST /p/{share_id}/comments` (`exact` → passage, else document) | `GET /p/{share_id}/comments` | — | `POST /p/{share_id}/comments/{thread_id}/status` |
 | CLI | `agnes artifact comment <id\|link> --file x.md [--title]` · `--quote Q --version N --body B` | `agnes artifact comments <id\|link> [--status open] [--kind document]` | `… comments <id\|link> --thread T` | `agnes artifact comment-status <id\|link> <thread> --addressed-in N \| --dismiss [--note] \| --reopen` |
 | MCP | `artifact_comment` (`quote=` for a passage) | `artifact_comments` | `artifact_comment_get` | `artifact_comment_status` |
-| Web | review page (select text, or the document-comment box) · *Write a document comment* on `/artifacts/{id}` | *Comments* panel with Open / Addressed / Dismissed filter | expand a card | *Mark addressed in vN* / *Dismiss* / *Withdraw* / *Reopen* · *Incorporate into a new version* (below) |
+| Web | review page (select text, or the document-comment box) · *Write a document comment* on `/artifacts/{id}` | *Comments* panel with Open / Addressed / Dismissed filter; the review page's thread list (below) | expand a card | *Mark addressed in vN* / *Dismiss* / *Withdraw* / *Reopen* · *Incorporate into a new version* (below) |
+
+**The review page's thread list.** `GET /p/{share_id}/comments` returns every
+thread the caller may see; which of them the page shows is decided in the
+browser (`app/web/static/artifacts/review.js`). It opens on the `open` ones:
+an addressed or dismissed thread is hidden, card and in-document highlight
+alike, until the reader picks another status or *Clear filters*. Status,
+order, the People filter and *Clear filters* sit in one menu behind the
+*Filter and sort threads* icon button (`rv-filter-btn` → `rv-filter-pop`),
+which carries a dot while a filter hides a thread, so the only things above
+the list are the count and that button; the people list is a dropdown that
+hangs under the *People* field (`rv-people-field`), over the menu rather than
+inside its layout, rendered when the reader enters the field (focus, click or
+typing) and closed when a click or the focus goes anywhere else in the menu. The menu closes on a click outside it, listened for
+in the capture phase: the comment fields stop click propagation for their
+mention picker, so a bubbling listener on the document never saw a click into
+them. The count
+reads "N of M threads" whenever something is hidden, and a page whose threads
+are all resolved says how many are hidden instead of looking empty. A fragment
+link (`#rv-thread-<id>`, `#rv-reply-<id>`) to a hidden thread switches that
+page load to *All statuses* without touching the remembered choice, so a link
+from a notification or the chat agent never lands on nothing. The list is
+newest first, or oldest first on request; under oldest first a just-posted
+comment is scrolled into view. Status and order are remembered per browser in
+`localStorage` on the reader host (`agnes.review.status-filter`,
+`agnes.review.thread-order`), validated against the known values on read; a
+browser that refuses storage simply gets the defaults every time.
 
 **Incorporate into a new version.** On `/artifacts/{id}` every OPEN comment
 offers an Editor one more button, *Incorporate into a new version*, shown
@@ -1777,7 +1804,11 @@ open that thread themselves — the artifact visible to them and, unless
 `comments_visible` is on, an Editor or the thread's author. A new thread is
 judged as if written by its author. The same function filters the `@`
 autocomplete, validates the write (`422 mention_not_allowed` naming the person,
-nothing written) and re-checks at delivery. The sender is never notified of
+nothing written) and re-checks at delivery. The autocomplete alone applies
+`own_access_only`: an instance Admin is suggested only with access of their own
+(owner, person share, group share; Editor level on a private thread), because
+Admin is god-mode and would otherwise head every list. Typing an Admin in by
+hand is still accepted. The sender is never notified of
 their own mention, and there is no "share first" flow. The autocomplete is
 `GET /api/artifacts/{id}/comments/mentionable?q=&thread=` (reader host:
 `GET /p/{share_id}/comments/mentionable`), web UI only.
@@ -2149,7 +2180,8 @@ A versioned bundle of design tokens, role aliases, guidance text and
 reusable components (`agnes design-system …`, `GET/POST /api/design-
 systems`). Immutable per version; forking records `forked_from` so
 provenance survives even after the original is deleted (an artifact's
-`design_system: "<ds_id>@<n>"` reference simply stops resolving). Every
+`design_system: "<ds_id>@<n>"` reference simply stops resolving — see
+[Design system on a version](#design-system-on-a-version)). Every
 component's HTML/CSS is validated to carry **no executable content** —
 `<script`, `on*=` handlers, `javascript:`, `<iframe`, `<object`,
 `expression(` are all rejected (`422 component_executable`) — since
@@ -2165,6 +2197,35 @@ provider. Limits: `artifacts.design_systems.*` in
 `config/instance.yaml.example` (bundle size, tokens, components, versions
 per owner, versions per day, etc.) — set in `instance.yaml` (see
 [Limits and usage](#limits-and-usage)).
+
+### Design system on a version
+
+A version's `design_system_ref` is provenance: which design-system version
+the document was authored against. It follows one contract on every surface
+(issue #3381):
+
+| The publish sends | The version stores |
+|---|---|
+| nothing (REST: field absent; MCP/CLI: no flag) | the **base version's** reference, unchanged |
+| `null` (MCP `clear_design_system=true`, CLI `--no-design-system`) | no reference; the document is unchanged |
+| `<id-or-slug>@<n>` | that reference, canonical: `ds_<id>@<n>` |
+
+- A first version without one has none.
+- Inheriting re-checks the reference. If the design system or that version
+  was deleted, or the reference is a legacy slug the migration could not
+  prove (`design_system_ref_state = 'unresolved'`), the publish is refused
+  with `409 design_system_unavailable` and nothing is written. The caller
+  sends a new reference or clears it; Agnes never substitutes the head.
+- References are stored by id because a slug can be reused: once a design
+  system is deleted, another owner may create one with the same slug, and a
+  stored `slug@n` would silently bind to it.
+- `artifacts.design_system_ref` is not written by a publish. It is
+  recomputed with HEAD (`ArtifactsPgRepository.recompute_head`), so it always
+  names the reference of the version readers are served — after a late
+  upload, a publish while HEAD is pinned, a pin, an unpin or a delete.
+- Migration `0188` rewrote stored slug references to ids only when the
+  system holding the slug was created at or before the version; every other
+  slug reference is marked `unresolved` and keeps its text.
 
 ### Fonts
 
@@ -2562,10 +2623,12 @@ card, bounded (`QUERY_SQL_MAX_CHARS`, at most `LIVE_DATA_MAX_QUERIES` listed,
 the rest counted, each with its description and "Up to N rows"). When the
 head's bundle cannot be read the card does not
 guess: "could not be compared — review before allowing". `design_system` is
-compared with the artifact's `design_system_ref` and an omitted reference
-over a branded artifact is said as clearing it (a blank or unknown reference
-is a refusal: the dry run runs the write's own `_check_design_system_ref`
-against the same design-systems repository). A Markdown update over an
+said as `inherited` (kept from the base version), `replaced` or `cleared`
+(`clear_design_system`), beside the base version's and the artifact's
+current reference; a blank or unknown reference is a refusal (the dry run
+runs the write's own `_check_design_system_ref` against the same
+design-systems repository), and so is an inherited one that no longer
+resolves (`ArtifactsService.resolve_design_system_ref`). A Markdown update over an
 HTML-only head (which keeps no source, `source_bytes` 0) is sized against
 the HTML page and says so, never "0 B". `ChatManager._pump_frames` derives
 the `preview` in one place for both providers (`app/chat/approval_preview.py`),

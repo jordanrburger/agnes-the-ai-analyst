@@ -270,6 +270,7 @@ def _submit_version(
     note: str | None,
     base_version: int,
     design_system: str | None,
+    clear_design_system: bool = False,
     queries: Path | None = None,
     summary: str | None = None,
     summary_file: Path | None = None,
@@ -285,8 +286,13 @@ def _submit_version(
         body["title"] = title
     if note is not None:
         body["note"] = note
+    if design_system is not None and clear_design_system:
+        typer.echo("Error: use either --design-system or --no-design-system, not both", err=True)
+        raise typer.Exit(2)
     if design_system is not None:
         body["design_system"] = design_system
+    elif clear_design_system:
+        body["design_system"] = None
     q = _queries_body(queries)
     if q is not None:
         body["queries"] = q
@@ -317,7 +323,10 @@ def update(
         None,
         "--design-system",
         help="Design system version: <id or slug>@<version> (the @<version> is required). "
-        "Omitting it clears the artifact's design system, so resend its current one.",
+        "Omitted, the base version's design system is kept.",
+    ),
+    clear_design_system: bool = typer.Option(
+        False, "--no-design-system", help="Remove the design system from this version (the document is unchanged)"
     ),
     queries: Path | None = typer.Option(
         None,
@@ -350,6 +359,7 @@ def update(
         note=note,
         base_version=base_version,
         design_system=design_system,
+        clear_design_system=clear_design_system,
         queries=queries,
         summary=summary,
         summary_file=summary_file,

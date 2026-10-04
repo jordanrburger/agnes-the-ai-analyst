@@ -551,7 +551,9 @@ def agent_runs(
     # never synced to a laptop), so there is no local/server fork to choose
     # — but silence would leave the reader to assume, which is the thing the
     # standard exists to prevent. stderr, so `--json` stays pipeable.
-    typer.echo("[scope] server — run history is server-side only", err=True)
+    from cli.query_hints import scope_line
+
+    typer.echo(scope_line("server — run history is server-side only"), err=True)
     if not rows:
         if attention:
             typer.echo("Nothing is waiting on you.")
@@ -614,7 +616,9 @@ def agent_run_show(
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    typer.echo("[scope] server — run history is server-side only", err=True)
+    from cli.query_hints import scope_line
+
+    typer.echo(scope_line("server — run history is server-side only"), err=True)
     typer.echo(f"id:          {body.get('id')}")
     typer.echo(f"status:      {body.get('status')}")
     typer.echo(

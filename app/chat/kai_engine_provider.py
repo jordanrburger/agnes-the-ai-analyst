@@ -246,7 +246,21 @@ _PLAN_EXIT_TOOL = "ExitPlanMode"
 _PLAN_MAX_CHARS = runner._PLAN_MAX_CHARS
 
 _MANDATE_AUTHORIZED_TOOLS = frozenset(
-    f"mcp__{KAI_HOST_MCP_SERVER}__{name}" for name in ("wallet_paid_fetch", "wallet_status", "wallet_discover")
+    f"mcp__{KAI_HOST_MCP_SERVER}__{name}"
+    for name in (
+        "wallet_paid_fetch",
+        "wallet_status",
+        "wallet_discover",
+        "wallet_buy_access",
+        "wallet_access_list",
+        "wallet_access_share",
+        "wallet_access_usage",
+        "apify_search_actors",
+        "apify_fetch_actor_details",
+        "apify_call_actor",
+        "apify_get_actor_run",
+        "apify_get_dataset_items",
+    )
 )
 
 
