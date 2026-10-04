@@ -5,8 +5,8 @@
   if (!root) return;
 
   var NODE_TYPES = {
-    artifact: { shape: "ellipse", color: "--ds-primary", label: "Artifact" },
-    decision: { shape: "diamond", color: "--ds-text-muted", label: "Decision", outcomes: { accepted: "--ds-accent-success-ink", rejected: "--ds-accent-danger-ink", deferred: "--ds-accent-warn-ink" } },
+    artifact: { shape: "ellipse", color: "--ds-text-primary", label: "Artifact" },
+    decision: { shape: "diamond", color: "--ds-accent-info-ink", label: "Decision", outcomes: { accepted: "--ds-accent-success-ink", rejected: "--ds-accent-danger-ink", deferred: "--ds-accent-warn-ink" } },
   };
   var FALLBACK_TYPE = { shape: "ellipse", color: "--ds-text-muted", label: "Item" };
   var EDGE_KINDS = {
@@ -15,6 +15,7 @@
     decision: { style: "dotted", arrow: "none", label: "Decision" },
     supersedes: { style: "dashed", arrow: "triangle", label: "Supersedes" },
   };
+  var LAYOUT_KEY = "agnes.artifact.connections.layout";
   var FIT_PADDING = 48;
   var FIT_MAX_ZOOM = 1.3;
 
@@ -32,6 +33,23 @@
   var picked = null;
   var counts = null;
   var edgeKinds = [];
+
+  function rememberedLayout() {
+    try {
+      var v = window.localStorage.getItem(LAYOUT_KEY);
+      return v === "rings" || v === "force" ? v : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function rememberLayout(rings) {
+    try {
+      window.localStorage.setItem(LAYOUT_KEY, rings ? "rings" : "force");
+    } catch (e) {
+      return;
+    }
+  }
 
   function token(name) {
     return getComputedStyle(root).getPropertyValue(name).trim();
@@ -106,7 +124,7 @@
       });
     });
     sheet.push({ selector: 'node[type = "decision"]', style: { width: 22, height: 22 } });
-    sheet.push({ selector: "node[?isDraft]", style: { "background-opacity": 0.35 } });
+    sheet.push({ selector: "node[?isDraft]", style: { "background-opacity": 0, "border-style": "dashed", "border-width": 2, "border-color": token("--ds-text-secondary") } });
     sheet.push({ selector: "node[?superseded]", style: { "background-color": muted, "background-opacity": 0.35, "border-color": muted, color: muted } });
     sheet.push({ selector: "node[?isCenter]", style: { shape: "round-rectangle", width: 26, height: 26, "background-color": accent, "background-opacity": 1, "font-weight": "bold", "font-size": 12 } });
     sheet.push({ selector: "edge", style: { width: 1, "line-color": muted, "target-arrow-color": muted, "arrow-scale": 0.8, "curve-style": "bezier", opacity: 0.8 } });
@@ -182,7 +200,7 @@
 
   function mark(colorName, modifiers) {
     var m = el("span", "pd-context__mark" + (modifiers || []).map(function (x) { return " pd-context__mark--" + x; }).join(""));
-    m.style.background = "var(" + colorName + ")";
+    if ((modifiers || []).indexOf("draft") < 0) m.style.background = "var(" + colorName + ")";
     return m;
   }
 
@@ -221,6 +239,7 @@
       b.addEventListener("click", function () {
         if (ringsOn === opt[1]) return;
         ringsOn = opt[1];
+        rememberLayout(ringsOn);
         renderSide();
         if (cy) runLayout();
       });
@@ -427,7 +446,8 @@
       emptyEl.hidden = false;
       return;
     }
-    ringsOn = nodes.length > 10;
+    var layoutChoice = rememberedLayout();
+    ringsOn = layoutChoice ? layoutChoice === "rings" : nodes.length > 10;
     stageEl.hidden = false;
     var elements = nodes.map(function (n) {
       var label = n.superseded ? n.title + " (superseded)" : n.title;

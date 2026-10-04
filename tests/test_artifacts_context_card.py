@@ -101,3 +101,22 @@ def test_stale_hover_highlight_is_cleared_when_the_panel_rebuilds():
     js = Path("app/web/static/js/artifact_context.js").read_text(encoding="utf-8")
     assert 'cy.nodes().removeClass("hot")' in js
     assert 'removeClass("faded picked lit hot")' in js
+
+
+def test_pinned_header_copy_link_has_the_same_menu(web_client, owner_headers, fake_service):  # noqa: F811
+    pub = _make_pub(fake_service, "Pinned doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    bar = text.split('id="pd-stickybar"', 1)[1].split("</div>\n</div>", 1)[0]
+    assert "pd-split__caret" in bar and 'aria-haspopup="menu"' in bar
+    for label in ("reader", "review", "presentation", "raw"):
+        assert f"Copy {label} link" in bar
+    assert 'getElementById("pd-copy-caret")' not in Path("app/web/static/js/artifact_copy_menu.js").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_knowledge_map_remembers_the_layout_and_uses_distinct_node_looks():
+    js = Path("app/web/static/js/artifact_context.js").read_text(encoding="utf-8")
+    assert "agnes.artifact.connections.layout" in js and "rememberLayout(ringsOn)" in js
+    assert 'layoutChoice ? layoutChoice === "rings" : nodes.length > 10' in js
+    assert '"border-style": "dashed"' in js
