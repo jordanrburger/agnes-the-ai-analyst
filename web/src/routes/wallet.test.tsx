@@ -737,6 +737,23 @@ describe('WalletPage access', () => {
     })
   })
 
+  it('shows each purchased access once when a newer purchase shifts the pages', async () => {
+    mountAccess(ACCESS, {
+      [`GET ${ACCESS_PATH}`]: (r) =>
+        new URL(r.url).searchParams.get('offset') === '100'
+          ? json({
+              accesses: [ACCESS, { ...ACCESS, access_id: 'acc2', buying_agent_name: 'Older bot' }],
+              next_offset: null,
+            })
+          : json({ accesses: [ACCESS], next_offset: 100 }),
+    })
+    await openTab('Access')
+    await screen.findByText('Research bot')
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    await screen.findByText('Older bot')
+    expect(screen.getAllByText('Research bot')).toHaveLength(1)
+  })
+
   it('loads more purchased access and keeps finance actions on older rows', async () => {
     mountAccess(ACCESS, {
       [`GET ${ACCESS_PATH}`]: (r) =>

@@ -268,7 +268,9 @@ export function AccessPanel({ client, toast }: { client: WalletApi; toast: Toast
     initialPageParam: 0,
     getNextPageParam: (last) => last.next_offset ?? undefined,
   })
-  const rows = accesses.data?.pages.flatMap((page) => page.accesses)
+  const rows = accesses.data?.pages
+    .flatMap((page) => page.accesses)
+    .filter((row, index, all) => all.findIndex((r) => r.access_id === row.access_id) === index)
 
   const act = useMutation({
     mutationFn: async ({ access, action }: Pending): Promise<void> => {
