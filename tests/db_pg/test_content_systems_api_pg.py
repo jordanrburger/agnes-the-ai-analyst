@@ -107,3 +107,16 @@ def test_an_unknown_content_system_refuses_the_artifact(state_backend, seeded_ap
     c, tok = _client(state_backend, seeded_app_both)
     resp = c.post("/api/artifacts", json={"markdown": "# Q3", "content_system": "agnes/nope@1"}, headers=tok)
     assert resp.status_code == 422, resp.text
+
+
+def test_the_duckdb_backend_answers_the_typed_501(state_backend, seeded_app_both):
+    if state_backend == "pg":
+        pytest.skip("the DuckDB side of the contract")
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    for resp in (
+        c.get("/api/content-systems", headers=tok),
+        c.get(f"/api/content-systems/{_ref()}", headers=tok),
+        c.post("/api/content-systems/check", json={"content_system": _ref(), "markdown": "# x"}, headers=tok),
+    ):
+        assert resp.status_code == 501, resp.text
+        assert resp.json()["error"] == "requires_postgres_backend"

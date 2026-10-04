@@ -3168,8 +3168,14 @@ async def update_content_system(
         raise HTTPException(status_code=404, detail="entity_not_found")
     if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
         raise HTTPException(status_code=404, detail="entity_not_found")
-    if entity.get("type") != "skill":
-        raise HTTPException(status_code=409, detail={"code": "not_a_content_system"})
+    if entity.get("type") != "skill" or not content_system_check.carries_payload(_entity_dir(entity_id)):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "not_a_content_system",
+                "message": "This Store item is not a content system. Publish a new one instead.",
+            },
+        )
     payload, upload = _content_system_upload(body.payload)
     return await update_entity(
         entity_id,

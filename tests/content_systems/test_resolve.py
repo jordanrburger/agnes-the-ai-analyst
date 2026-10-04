@@ -103,3 +103,27 @@ def test_listing_offers_starters_and_visible_store_content_systems(client):  # n
     refs = [item["ref"] for item in resolve.list_available(user_id)]
     assert {s.ref for s in starters.latest_versions()} <= set(refs)
     assert f"{entity_id}@1" in refs
+
+
+def test_a_restricted_agent_never_inherits_its_owners_admin_reach(client, monkeypatch):  # noqa: F811
+    from tests.test_store_content_systems import _login as login
+
+    author_id, headers = _login(client)
+    entity_id = _publish(client, headers, access="private")
+    _set_status(entity_id, 1, "unpublished")
+    admin_id, _ = login(client, email="boss@example.com")
+    monkeypatch.setattr("app.auth.access.is_user_admin", lambda user_id, *a, **k: user_id == admin_id)
+    assert resolve.resolve(f"{entity_id}@1", admin_id).kind == "store"
+    principal = AgentPrincipal(
+        session_id="s", agent_id="a", owner_user_id=admin_id, owner_email="boss@example.com", intersection={}
+    )
+    with pytest.raises(resolve.ContentSystemNotFound):
+        resolve.resolve(f"{entity_id}@1", resolve.viewer_user_id(principal))
+
+
+def test_an_archived_private_content_system_is_not_public(client):  # noqa: F811
+    _, headers = _login(client)
+    entity_id = _publish(client, headers, access="private")
+    entity = store_entities_repo().get(entity_id)
+    entity["visibility_status"] = "archived"
+    assert not resolve._visible(entity, "someone-else")

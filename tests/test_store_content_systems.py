@@ -272,3 +272,22 @@ def test_an_imported_bundle_with_a_tampered_content_system_is_refused(tmp_path):
         _require_valid_imported_content_systems("e1", tmp_path, "skill")
     assert refused.value.detail["code"] == "content_system_invalid"
     assert refused.value.detail["tree"] == "plugin"
+
+
+def test_an_ordinary_skill_cannot_be_overwritten_as_a_content_system(client):
+    _, headers = _login(client)
+    plain = client.post(
+        "/api/store/entities/from-markdown",
+        json={
+            "name": "plain-skill",
+            "description": "Use when checking that an ordinary skill stays ordinary after an edit attempt",
+            "skill_md": "Body line explaining the skill. " * 12,
+        },
+        headers=headers,
+    )
+    assert plain.status_code == 201, plain.text
+    resp = client.put(
+        f"/api/store/entities/{plain.json()['id']}/content-system", json={"payload": _payload()}, headers=headers
+    )
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "not_a_content_system"

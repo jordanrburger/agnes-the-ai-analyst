@@ -57,15 +57,24 @@ class ResolvedContentSystem:
         }
 
 
+class Viewer(str):
+    restricted: bool = False
+
+    def __new__(cls, user_id: str, *, restricted: bool = False) -> Viewer:
+        viewer = super().__new__(cls, user_id)
+        viewer.restricted = restricted
+        return viewer
+
+
 def viewer_user_id(actor: Any) -> str:
     from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
 
     if isinstance(actor, AgentPrincipal):
-        return str(actor.owner_user_id)
+        return Viewer(str(actor.owner_user_id), restricted=True)
     if isinstance(actor, DataAppViewerPrincipal):
-        return str(actor.viewer_user_id)
+        return Viewer(str(actor.viewer_user_id), restricted=True)
     if isinstance(actor, SessionPrincipal):
-        return str(actor.participant_user_ids[0])
+        return Viewer(str(actor.participant_user_ids[0]), restricted=True)
     if isinstance(actor, dict):
         return str(actor["id"])
     return str(actor)
@@ -107,9 +116,11 @@ def _visible(entity: dict, viewer: str) -> bool:
     from app.auth.access import can_access, is_user_admin
     from app.resource_types import ResourceType
 
-    if entity.get("visibility_status") in ("approved", "archived"):
+    if entity.get("visibility_status") == "approved":
         return True
-    if entity.get("owner_user_id") == viewer or is_user_admin(viewer):
+    if entity.get("owner_user_id") == viewer:
+        return True
+    if not getattr(viewer, "restricted", False) and is_user_admin(viewer):
         return True
     return can_access(viewer, ResourceType.STORE_ENTITY.value, str(entity["id"]))
 
