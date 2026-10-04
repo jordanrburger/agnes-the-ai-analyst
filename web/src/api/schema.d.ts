@@ -23734,11 +23734,40 @@ export interface paths {
          * @description Set a user's Spending Allowance: daily and monthly USD ceilings and the freeze flag.
          *
          *     `user_id` is a user id or an email; an unknown one answers `404 user_not_found`. Freezing a
-         *     person who is not frozen needs `frozen_reason` (`422 reason_required`). Answers the allowance
-         *     before and after the change and the person's Remaining Exposure before and after it, each with its
-         *     own `as_of`.
+         *     person who is not frozen needs `frozen_reason` (`422 reason_required`). Pass the `updated_at` you
+         *     edited as `expected_updated_at`: when the allowance changed since (or does not exist yet), the
+         *     write is refused with `409 allowance_changed` so a stale edit cannot revert someone else's. Answers
+         *     the allowance before and after the change and the person's Remaining Exposure before and after it,
+         *     each with its own `as_of`. To freeze or unfreeze without touching the limits, use
+         *     `PUT /allowances/{user_id}/freeze`.
          */
         put: operations["set_allowance_api_v1_wallet_allowances__user_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/allowances/{user_id}/freeze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Allowance Frozen
+         * @description Freeze or unfreeze a person's spending without touching their limits.
+         *
+         *     `user_id` is a user id or an email (`404 user_not_found`); a person without a Spending Allowance answers
+         *     `404 allowance_not_found`. Freezing a person who is not frozen needs `reason` (`422 reason_required`);
+         *     unfreezing takes an optional one. Only the freeze changes, under the same lock as every allowance write, so
+         *     limits someone else just set are kept. Answers the allowance before and after and the person's Remaining
+         *     Exposure before and after, each with its own `as_of`.
+         */
+        put: operations["set_allowance_frozen_api_v1_wallet_allowances__user_id__freeze_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -23812,7 +23841,8 @@ export interface paths {
          *     Merchant's response already captured and moves no money. Refused with `nothing_to_reprovision` when
          *     nothing paid is waiting (an unpaid failure, an active access, or a captured response past
          *     retention). A retry that does not activate the access answers `503 reprovision_failed` naming the
-         *     failure, and the access stays reprovisionable. Human credential required. Reached by
+         *     failure, and the access stays reprovisionable. A `reason` is required (`422 reason_required`); the audit
+         *     record of the retry carries it with the state before and after. Human credential required. Reached by
          *     `agnes admin wallet access reprovision`.
          */
         post: operations["post_access_provisioning_api_v1_wallet_finance_access__access_id__provisioning_post"];
@@ -23856,9 +23886,10 @@ export interface paths {
         /**
          * Put Finance Access Sharing
          * @description Narrow who may call a Purchased Access and lock it, in one step: `self`, `group:<id>` for groups it
-         *     is already shared with, or `everyone` only when it already is. Widening is refused
-         *     (`finance_can_only_narrow`). While locked, managers may still narrow but not widen until finance
-         *     unlocks it. Human credential required. Reached by `agnes admin wallet access narrow`.
+         *     is already shared with, or `everyone` only when it already is, with a required `reason`
+         *     (`422 reason_required`). Widening is refused (`finance_can_only_narrow`). While locked, managers may still
+         *     narrow but not widen until finance unlocks it. The audit record carries the reason and the sharing before and
+         *     after. Human credential required. Reached by `agnes admin wallet access narrow`.
          */
         put: operations["put_finance_access_sharing_api_v1_wallet_finance_access__access_id__sharing_put"];
         post?: never;
@@ -23880,8 +23911,9 @@ export interface paths {
         post?: never;
         /**
          * Delete Access Sharing Lock
-         * @description Lift finance's lock on a Purchased Access's sharing, so its managers may widen it again. Unlocking
-         *     an access that is not locked changes nothing. Human credential required. Reached by
+         * @description Lift finance's lock on a Purchased Access's sharing, so its managers may widen it again; `reason` is
+         *     required (`422 reason_required`). Unlocking an access that is not locked changes nothing. The audit record
+         *     carries the reason and the sharing before and after. Human credential required. Reached by
          *     `agnes admin wallet access unlock`.
          */
         delete: operations["delete_access_sharing_lock_api_v1_wallet_finance_access__access_id__sharing_lock_delete"];
@@ -23975,8 +24007,9 @@ export interface paths {
          *
          *     Each entry carries its chain date (`occurred_at`), when it was recorded and which of the two dates it is based
          *     on (`time_basis`). Pages are bound to their filters: a cursor reused under other filters is refused with
-         *     `invalid_cursor`. `format=csv` streams every matching entry from one snapshot, with no cap; `X-Export-As-Of`
-         *     says when that snapshot was taken.
+         *     `invalid_cursor`. Paging is a live view: an entry reconciliation records later with an earlier chain date can
+         *     land on a page already read and be missed. `format=csv` streams every matching entry from one snapshot, with no
+         *     cap, and is the complete record; `X-Export-As-Of` says when that snapshot was taken.
          */
         get: operations["wallet_ledger_api_v1_wallet_finance_ledger_get"];
         put?: never;
@@ -24104,11 +24137,15 @@ export interface paths {
          *     `period` is history: opening + deposits − settled outflows − unexplained outflows + adjustments = closing,
          *     dated by the block that moved the cash; `recorded_basis_entries` counts entries dated only by when they were
          *     recorded. A figure without data is null, never zero. `period` never contains current pending:
-         *     `period.as_of` is when it was read: a period that has not ended (`complete: false`) is "to date",
-         *     and `bridge.reserved_in_settled_after_usd` and `bridge.reserved_in_still_pending_usd` change with time and
-         *     are as of `period.as_of`. All bounds are returned in UTC. `current` is always
-         *     now: the ledger position from one snapshot, the live chain balance with its own observation time, and how far
-         *     reconciliation has got (`reconciled_through_block` with `scan_checked_at`).
+         *     `period.as_of` is when it was read. `complete` is true only once the period has ended and reconciliation has
+         *     read the chain through its end (`reconciled_through`, the time of the last block read, is at or after `until`);
+         *     until then the period is "to date", and `bridge.reserved_in_settled_after_usd` and
+         *     `bridge.reserved_in_still_pending_usd` change with time and are as of `period.as_of`. All bounds are returned
+         *     in UTC. `current` is always now: the ledger position from one snapshot, the live chain balance with its own
+         *     observation time, and how far reconciliation has got (`reconciled_through_block` with `scan_checked_at`).
+         *     `unreconciled_difference_usd` (chain minus ledger) is given only while reconciliation is current; otherwise it is
+         *     null and `unreconciled_difference_unknown_reason` says why. While purchases are pending or a deposit has not been
+         *     read yet, a non-zero difference is expected and is not money gone missing.
          */
         get: operations["wallet_reconciliation_api_v1_wallet_finance_reconciliation_get"];
         put?: never;
@@ -24202,8 +24239,8 @@ export interface paths {
          * @description Every Merchant an agent has paid or tried to pay, with its status, spend and purchase counts.
          *
          *     `spent_today_usd` and `spent_month_usd` are settled Wallet Purchases in the current UTC day and month;
-         *     `pending_usd` is reserved or signed and not yet settled. `display_name` and `origin` are untrusted text a
-         *     Merchant supplied.
+         *     `pending_usd` is reserved or signed and not yet settled. Amounts and counts are read from one snapshot.
+         *     `display_name` and `origin` are untrusted text a Merchant supplied.
          */
         get: operations["list_merchants_api_v1_wallet_merchants_get"];
         put?: never;
@@ -24354,7 +24391,8 @@ export interface paths {
          * @description Resume halted reconciliation of a wallet (default: the live one) after someone checked the chain.
          *
          *     The next reconciliation run re-validates the scan cursor against the chain and halts again if it still disagrees.
-         *     New Wallet Purchases are refused (`wallet_halted`) while a wallet is halted. The reason is optional.
+         *     New Wallet Purchases are refused (`wallet_halted`) while a wallet is halted. A reason (what was checked) is
+         *     required: `422 reason_required` without one.
          */
         post: operations["resume_wallet_scan_api_v1_wallet_resume_scan_post"];
         delete?: never;
@@ -28636,6 +28674,8 @@ export interface components {
         AllowanceBody: {
             /** Daily Usd */
             daily_usd: string;
+            /** Expected Updated At */
+            expected_updated_at?: string | null;
             /**
              * Frozen
              * @default false
@@ -28654,6 +28694,13 @@ export interface components {
             before: components["schemas"]["AllowanceState"] | null;
             exposure: components["schemas"]["ExposureView"];
             exposure_before: components["schemas"]["ExposureView"];
+        };
+        /** AllowanceFreezeBody */
+        AllowanceFreezeBody: {
+            /** Frozen */
+            frozen: boolean;
+            /** Reason */
+            reason?: string | null;
         };
         /** AllowanceState */
         AllowanceState: {
@@ -34346,6 +34393,13 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** FinanceSharingBody */
+        FinanceSharingBody: {
+            /** Reason */
+            reason?: string | null;
+            /** Sharing */
+            sharing: string[];
+        };
         /**
          * FollowUpIn
          * @description One follow-up: the prompt and the typed catalog refs it applies to
@@ -37912,6 +37966,11 @@ export interface components {
             /** Vote */
             vote: number;
         };
+        /** ReasonBody */
+        ReasonBody: {
+            /** Reason */
+            reason?: string | null;
+        };
         /** ReattachRequest */
         ReattachRequest: {
             /**
@@ -38005,8 +38064,10 @@ export interface components {
             signed_count: number;
             /** Signed Pending Usd */
             signed_pending_usd: string;
-            /** Unexplained Difference Usd */
-            unexplained_difference_usd: string | null;
+            /** Unreconciled Difference Unknown Reason */
+            unreconciled_difference_unknown_reason: ("reconciliation_not_current" | "chain_balance_unknown" | "ledger_balance_unknown") | null;
+            /** Unreconciled Difference Usd */
+            unreconciled_difference_usd: string | null;
         };
         /** ReconciliationPeriod */
         ReconciliationPeriod: {
@@ -38037,6 +38098,8 @@ export interface components {
             opening_unknown_reason: "no_journal_entries_before_bound" | null;
             /** Opening Usd */
             opening_usd: string | null;
+            /** Reconciled Through */
+            reconciled_through: string | null;
             /** Recorded Basis Entries */
             recorded_basis_entries: number;
             /** Settled Count */
@@ -87456,6 +87519,57 @@ export interface operations {
             };
         };
     };
+    set_allowance_frozen_api_v1_wallet_allowances__user_id__freeze_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AllowanceFreezeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllowanceControlResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_finance_access_api_v1_wallet_finance_access_get: {
         parameters: {
             query?: {
@@ -87577,7 +87691,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ReasonBody"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -87713,7 +87831,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SharingBody"];
+                "application/json": components["schemas"]["FinanceSharingBody"];
             };
         };
         responses: {
@@ -87773,7 +87891,10 @@ export interface operations {
     };
     delete_access_sharing_lock_api_v1_wallet_finance_access__access_id__sharing_lock_delete: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Why the lock is lifted; kept in the audit */
+                reason?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };

@@ -118,7 +118,7 @@ def set_sharing(access_id: str, spec: SharingSpec, caller: WalletCaller) -> Shar
     )
 
 
-def finance_narrow(access_id: str, spec: SharingSpec, by: str) -> SharingResult:
+def finance_narrow(access_id: str, spec: SharingSpec, by: str, *, audit: ControlAudit | None = None) -> SharingResult:
     return _sharing_outcome(
         _repo().apply_sharing(
             access_id,
@@ -128,12 +128,13 @@ def finance_narrow(access_id: str, spec: SharingSpec, by: str) -> SharingResult:
             actor="finance",
             lock=True,
             reach_group_ids=None,
+            audit=audit,
         )
     )
 
 
-def finance_unlock(access_id: str) -> bool:
-    return bool(_repo().unlock_sharing(access_id))
+def finance_unlock(access_id: str, *, audit: ControlAudit | None = None) -> bool:
+    return bool(_repo().unlock_sharing(access_id, audit=audit))
 
 
 def finance_revoke(access_id: str, by: str, reason: str, *, audit: ControlAudit | None = None) -> bool:

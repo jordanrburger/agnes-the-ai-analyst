@@ -140,12 +140,7 @@ function PurchaseContainment({ purchase }: { purchase: PurchaseDetail }) {
         }
       }
       if (!allowance) throw new Error('This Funding User has no Spending Allowance.')
-      const r = await allowancesApi(api).set(purchase.funding_user.id, {
-        daily_usd: allowance.daily_usd,
-        monthly_usd: allowance.monthly_usd,
-        frozen: true,
-        frozen_reason: reason,
-      })
+      const r = await allowancesApi(api).freeze(purchase.funding_user.id, { frozen: true, reason })
       return {
         title: 'Funding User frozen',
         before: allowanceState(r.before),

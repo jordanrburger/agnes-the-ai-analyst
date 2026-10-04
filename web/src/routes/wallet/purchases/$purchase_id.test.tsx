@@ -309,7 +309,7 @@ describe('Wallet purchase detail', () => {
       set_by: allowance.set_by,
     }
     renderDetail({
-      'PUT /api/v1/wallet/allowances/user-ada': () =>
+      'PUT /api/v1/wallet/allowances/user-ada/freeze': () =>
         json({
           before: state,
           after: { ...state, frozen: true, frozen_reason: 'Leaked token' },
@@ -325,12 +325,31 @@ describe('Wallet purchase detail', () => {
     })
     fireEvent.click(dialog.getByRole('button', { name: 'Freeze allowance' }))
     expect(await screen.findByRole('dialog', { name: 'Funding User frozen' })).toBeInTheDocument()
-    expect(await bodyOf('PUT', '/api/v1/wallet/allowances/user-ada')).toEqual({
-      daily_usd: allowance.daily_usd,
-      monthly_usd: allowance.monthly_usd,
+    expect(await bodyOf('PUT', '/api/v1/wallet/allowances/user-ada/freeze')).toEqual({
       frozen: true,
-      frozen_reason: 'Leaked token',
+      reason: 'Leaked token',
     })
+    expect(requestsTo('PUT', '/api/v1/wallet/allowances/user-ada')).toHaveLength(0)
+  })
+
+  it('offers no mandate revocation for an expired mandate', async () => {
+    renderDetail({
+      [`GET ${DETAIL_PATH}`]: () =>
+        json({
+          ...PURCHASE_DETAIL,
+          mandate: PURCHASE_DETAIL.mandate && { ...PURCHASE_DETAIL.mandate, status: 'expired' },
+        }),
+    })
+    const actions = await section('Stop further spending')
+    await actions.findByRole('button', { name: 'Freeze Funding User' })
+    expect(actions.queryByRole('button', { name: 'Revoke mandate' })).not.toBeInTheDocument()
+  })
+
+  it('the mandate link navigates inside the app', async () => {
+    renderDetail()
+    const who = await section('Who')
+    const link = who.getByRole('link', { name: PURCHASE_DETAIL.mandate?.task ?? 'm1' })
+    expect(fireEvent.click(link)).toBe(false)
   })
 
   it('containment actions need control rights', async () => {

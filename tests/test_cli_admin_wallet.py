@@ -544,6 +544,7 @@ _RECON = {
         "basis": "chain_date",
         "as_of": AS_OF,
         "complete": False,
+        "reconciled_through": "2026-10-20T08:00:00Z",
         "opening_usd": None,
         "opening_unknown_reason": "no_journal_entries_before_bound",
         "deposits_usd": "50",
@@ -576,7 +577,8 @@ _RECON = {
         "chain_balance_usd": None,
         "chain_observed_at": None,
         "chain_error": "not_configured",
-        "unexplained_difference_usd": None,
+        "unreconciled_difference_usd": None,
+        "unreconciled_difference_unknown_reason": "chain_balance_unknown",
         "reconciled_through_block": 7,
         "scan_checked_at": AS_OF,
         "reconciliation_status": "current",
@@ -600,10 +602,11 @@ def test_reconciliation_passes_period_and_shows_unknowns():
     out = result.output
     assert "opening: unknown (no_journal_entries_before_bound)" in out
     assert "settled outflows: $0.000001 (1)" in out
-    assert "period incomplete" in out
+    assert "period incomplete; reconciled through 2026-10-20T08:00:00Z" in out
     assert "recorded-time entries: 2" in out
     assert "chain balance: unknown (not_configured)" in out
-    assert "unexplained difference: unknown" in out
+    assert "unreconciled difference: unknown (chain_balance_unknown)" in out
+    assert "unexplained difference" not in out
 
 
 def test_reconciliation_json_defaults():
@@ -797,25 +800,27 @@ def test_control_warns_when_the_row_changed_after():
     assert "changed again" in result.output
 
 
-def test_unfreeze_and_resume_scan_send_optional_reason():
+def test_unfreeze_sends_optional_reason_and_resume_scan_a_required_one():
     body = _control(_wallet_state("frozen"), _wallet_state("active"))
     with patch("cli.commands.admin_wallet.api_post", return_value=_resp(200, body)) as post:
         runner.invoke(app, ["admin", "wallet", "unfreeze"])
         runner.invoke(app, ["admin", "wallet", "unfreeze", "--reason", "fixed"])
-        runner.invoke(app, ["admin", "wallet", "resume-scan", "--yes"])
+        missing = runner.invoke(app, ["admin", "wallet", "resume-scan", "--yes"])
+        runner.invoke(app, ["admin", "wallet", "resume-scan", "--reason", "explorer", "--yes"])
         runner.invoke(app, ["admin", "wallet", "resume-scan", "--wallet-id", "w0", "--reason", "checked", "--yes"])
+    assert missing.exit_code != 0
     calls = [(c.args[0], c.kwargs.get("json")) for c in post.call_args_list]
     assert calls == [
         (f"{_FIN}/unfreeze", {}),
         (f"{_FIN}/unfreeze", {"reason": "fixed"}),
-        (f"{_FIN}/resume-scan", {}),
+        (f"{_FIN}/resume-scan", {"reason": "explorer"}),
         (f"{_FIN}/resume-scan", {"wallet_id": "w0", "reason": "checked"}),
     ]
 
 
 def test_resume_scan_without_yes_asks_first():
     with patch("cli.commands.admin_wallet.api_post") as post:
-        result = runner.invoke(app, ["admin", "wallet", "resume-scan"], input="n\n")
+        result = runner.invoke(app, ["admin", "wallet", "resume-scan", "--reason", "checked"], input="n\n")
     assert result.exit_code != 0
     post.assert_not_called()
 
@@ -862,6 +867,22 @@ def test_allowance_set_sends_frozen_reason_and_prints_exposure():
     out = result.output
     assert "User One <u1@example.com>" in out and "active → frozen" in out
     assert "exposure after: reserved $0.000001" in out
+
+
+def test_allowance_freeze_and_unfreeze_touch_only_the_freeze():
+    body = {"before": _allowance_state(), "after": _allowance_state(True, "abuse"), "exposure": _exposure("user", "u1")}
+    with patch("cli.commands.admin_wallet.api_put", return_value=_resp(200, body)) as put:
+        frozen = runner.invoke(app, ["admin", "wallet", "allowance", "freeze", "u1@example.com", "--reason", "abuse"])
+        thawed = runner.invoke(app, ["admin", "wallet", "allowance", "unfreeze", "u1"])
+        missing = runner.invoke(app, ["admin", "wallet", "allowance", "freeze", "u1"])
+    assert frozen.exit_code == 0, frozen.output
+    assert thawed.exit_code == 0, thawed.output
+    assert missing.exit_code != 0
+    assert [(c.args[0], c.kwargs["json"]) for c in put.call_args_list] == [
+        ("/api/v1/wallet/allowances/u1@example.com/freeze", {"frozen": True, "reason": "abuse"}),
+        ("/api/v1/wallet/allowances/u1/freeze", {"frozen": False}),
+    ]
+    assert "active → frozen" in frozen.output and "exposure after" in frozen.output
 
 
 def test_allowance_set_first_time_has_no_before():
@@ -1095,26 +1116,40 @@ def test_access_revoke_narrow_unlock_reprovision():
     view = {**_FIN_VIEW, "status": "revoked"}
     with patch("cli.commands.admin_wallet.api_put", return_value=_resp(200, view)) as put:
         revoked = runner.invoke(app, ["admin", "wallet", "access", "revoke", "acc1", "--reason", "left", "--yes"])
-        narrowed = runner.invoke(app, ["admin", "wallet", "access", "narrow", "acc1", "--share", "group:g1"])
+        narrowed = runner.invoke(
+            app, ["admin", "wallet", "access", "narrow", "acc1", "--share", "group:g1", "--reason", "too wide"]
+        )
     assert revoked.exit_code == 0 and narrowed.exit_code == 0, revoked.output + narrowed.output
     assert put.call_args_list[0].args[0] == f"{_ACCESS}/acc1/revocation"
     assert put.call_args_list[0].kwargs["json"] == {"reason": "left"}
-    assert put.call_args_list[1].kwargs["json"] == {"sharing": ["group:g1"]}
+    assert put.call_args_list[1].kwargs["json"] == {"sharing": ["group:g1"], "reason": "too wide"}
     with patch("cli.commands.admin_wallet.api_delete", return_value=_resp(204)) as delete:
-        unlocked = runner.invoke(app, ["admin", "wallet", "access", "unlock", "acc1"])
-    delete.assert_called_once_with(f"{_ACCESS}/acc1/sharing-lock")
+        unlocked = runner.invoke(app, ["admin", "wallet", "access", "unlock", "acc1", "--reason", "reviewed"])
+    delete.assert_called_once_with(f"{_ACCESS}/acc1/sharing-lock", params={"reason": "reviewed"})
     assert unlocked.exit_code == 0 and "unlocked" in unlocked.output
     with patch("cli.commands.admin_wallet.api_post", return_value=_resp(200, _FIN_VIEW)) as post:
-        again = runner.invoke(app, ["admin", "wallet", "access", "reprovision", "acc1"])
-    post.assert_called_once_with(f"{_ACCESS}/acc1/provisioning")
+        again = runner.invoke(app, ["admin", "wallet", "access", "reprovision", "acc1", "--reason", "fixed"])
+    post.assert_called_once_with(f"{_ACCESS}/acc1/provisioning", json={"reason": "fixed"})
     assert again.exit_code == 0 and "acc1" in again.output
 
 
 def test_access_narrow_without_share_means_self():
     with patch("cli.commands.admin_wallet.api_put", return_value=_resp(200, _FIN_VIEW)) as put:
-        result = runner.invoke(app, ["admin", "wallet", "access", "narrow", "acc1"])
+        result = runner.invoke(app, ["admin", "wallet", "access", "narrow", "acc1", "--reason", "r"])
     assert result.exit_code == 0, result.output
-    assert put.call_args.kwargs["json"] == {"sharing": ["self"]}
+    assert put.call_args.kwargs["json"] == {"sharing": ["self"], "reason": "r"}
+
+
+def test_access_narrow_unlock_reprovision_need_a_reason():
+    with (
+        patch("cli.commands.admin_wallet.api_put") as put,
+        patch("cli.commands.admin_wallet.api_delete") as delete,
+        patch("cli.commands.admin_wallet.api_post") as post,
+    ):
+        for command in ("narrow", "unlock", "reprovision"):
+            result = runner.invoke(app, ["admin", "wallet", "access", command, "acc1"])
+            assert result.exit_code != 0, command
+    assert not put.called and not delete.called and not post.called
 
 
 def test_access_revoke_asks_first():
@@ -1151,7 +1186,7 @@ def test_access_test_call_rejects_non_object_arguments():
 def test_access_refusal_prints_code_and_exits_nonzero():
     resp = _resp(409, {"error": "nothing_to_reprovision"})
     with patch("cli.commands.admin_wallet.api_post", return_value=resp):
-        result = runner.invoke(app, ["admin", "wallet", "access", "reprovision", "acc1"])
+        result = runner.invoke(app, ["admin", "wallet", "access", "reprovision", "acc1", "--reason", "r"])
     assert result.exit_code == 2
     assert "nothing_to_reprovision" in result.output
 
@@ -1159,7 +1194,7 @@ def test_access_refusal_prints_code_and_exits_nonzero():
 def test_failed_reprovision_exits_nonzero():
     resp = _resp(503, {"error": "reprovision_failed", "detail": "The retry did not activate the access."})
     with patch("cli.commands.admin_wallet.api_post", return_value=resp):
-        result = runner.invoke(app, ["admin", "wallet", "access", "reprovision", "acc1"])
+        result = runner.invoke(app, ["admin", "wallet", "access", "reprovision", "acc1", "--reason", "r"])
     assert result.exit_code != 0
     assert "reprovision_failed" in result.output
     assert "active" not in result.output.replace("activate", "")
@@ -1170,11 +1205,11 @@ def test_access_writes_offer_json():
         revoked = runner.invoke(
             app, ["admin", "wallet", "access", "revoke", "acc1", "--reason", "r", "--yes", "--json"]
         )
-        narrowed = runner.invoke(app, ["admin", "wallet", "access", "narrow", "acc1", "--json"])
+        narrowed = runner.invoke(app, ["admin", "wallet", "access", "narrow", "acc1", "--reason", "r", "--json"])
     with patch("cli.commands.admin_wallet.api_post", return_value=_resp(200, _FIN_VIEW)):
-        again = runner.invoke(app, ["admin", "wallet", "access", "reprovision", "acc1", "--json"])
+        again = runner.invoke(app, ["admin", "wallet", "access", "reprovision", "acc1", "--reason", "r", "--json"])
     with patch("cli.commands.admin_wallet.api_delete", return_value=_resp(204)):
-        unlocked = runner.invoke(app, ["admin", "wallet", "access", "unlock", "acc1", "--json"])
+        unlocked = runner.invoke(app, ["admin", "wallet", "access", "unlock", "acc1", "--reason", "r", "--json"])
     for result in (revoked, narrowed, again):
         assert result.exit_code == 0, result.output
         assert json.loads(result.output)["access_id"] == "acc1"

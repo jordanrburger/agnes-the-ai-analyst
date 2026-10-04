@@ -1,4 +1,5 @@
-import type { LedgerKind, PeriodBounds } from '../api/reconciliation'
+import type { LedgerKind, PeriodBounds, ReconciliationPeriod } from '../api/reconciliation'
+import { utcText } from '../ui'
 
 export interface ReconciliationSearch {
   since?: string
@@ -105,6 +106,16 @@ export function dayAfter(date: string): string {
   const day = new Date(`${date}T00:00:00Z`)
   day.setUTCDate(day.getUTCDate() + 1)
   return isoDay(day)
+}
+
+export function completenessText(period: ReconciliationPeriod): string {
+  const through = period.reconciled_through ? utcText(period.reconciled_through) : null
+  if (period.complete) return `Complete: reconciled through ${through ?? 'the period end'}.`
+  if (new Date(period.until) <= new Date(period.as_of))
+    return through
+      ? `Not complete yet: reconciled through ${through}, before the end of this period.`
+      : 'Not complete yet: the period has ended, but reconciliation has not read the chain yet.'
+  return through ? `Reconciled through ${through}.` : 'Reconciliation has not read the chain yet.'
 }
 
 export function periodText(period: PeriodBounds, complete: boolean): string {

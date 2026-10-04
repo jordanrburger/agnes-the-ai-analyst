@@ -15,8 +15,8 @@ export function controlsApi(api: ApiClient) {
       call(api.POST('/api/v1/wallet/freeze', { body: { reason: reason.trim() } })),
     unfreeze: (reason?: string): Promise<WalletControlResult> =>
       call(api.POST('/api/v1/wallet/unfreeze', { body: optionalReason(reason) })),
-    resumeScan: (reason?: string): Promise<WalletControlResult> =>
-      call(api.POST('/api/v1/wallet/resume-scan', { body: optionalReason(reason) })),
+    resumeScan: (reason: string): Promise<WalletControlResult> =>
+      call(api.POST('/api/v1/wallet/resume-scan', { body: { reason: reason.trim() } })),
   }
 }
 

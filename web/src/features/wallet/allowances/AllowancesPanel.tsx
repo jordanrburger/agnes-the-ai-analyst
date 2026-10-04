@@ -29,6 +29,14 @@ interface Saving {
   draft: AllowanceDraft
   reason?: string
   wasFrozen: boolean
+  expected?: string
+  freezeOnly?: boolean
+}
+
+interface Freezing {
+  draft: AllowanceDraft
+  expected?: string
+  freezeOnly: boolean
 }
 
 interface Shown {
@@ -55,23 +63,26 @@ export function AllowancesPanel({
   const [filter, setFilter] = useState('')
   const [editing, setEditing] = useState<Editing | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
-  const [freezing, setFreezing] = useState<AllowanceDraft | null>(null)
+  const [freezing, setFreezing] = useState<Freezing | null>(null)
   const [shown, setShown] = useState<Shown | null>(null)
   const allowances = useQuery({ queryKey: allowancesKeys.all, queryFn: client.list })
   const exposure = useQuery({
-    queryKey: exposureKeys.get('user', freezing?.user.id ?? ''),
-    queryFn: () => exposureApi(api).get('user', freezing?.user.id ?? ''),
+    queryKey: exposureKeys.get('user', freezing?.draft.user.id ?? ''),
+    queryFn: () => exposureApi(api).get('user', freezing?.draft.user.id ?? ''),
     enabled: freezing !== null,
   })
 
   const save = useMutation({
-    mutationFn: ({ draft, reason }: Saving) =>
-      client.set(draft.user.id, {
-        daily_usd: draft.daily_usd,
-        monthly_usd: draft.monthly_usd,
-        frozen: draft.frozen,
-        ...(reason ? { frozen_reason: reason } : {}),
-      }),
+    mutationFn: ({ draft, reason, expected, freezeOnly }: Saving) =>
+      freezeOnly
+        ? client.freeze(draft.user.id, { frozen: true, reason: reason ?? null })
+        : client.set(draft.user.id, {
+            daily_usd: draft.daily_usd,
+            monthly_usd: draft.monthly_usd,
+            frozen: draft.frozen,
+            ...(reason ? { frozen_reason: reason } : {}),
+            ...(expected ? { expected_updated_at: expected } : {}),
+          }),
     onSuccess: (result, { reason, wasFrozen }) => {
       setEditing(null)
       setFreezing(null)
@@ -92,17 +103,18 @@ export function AllowancesPanel({
     setEditing({ allowance })
   }
 
-  const startFreeze = (draft: AllowanceDraft) => {
+  const startFreeze = (draft: AllowanceDraft, freezeOnly: boolean, expected?: string) => {
     save.reset()
     setEditing(null)
-    setFreezing({ ...draft, frozen: true })
+    setFreezing({ draft: { ...draft, frozen: true }, freezeOnly, expected })
   }
 
   const submit = (draft: AllowanceDraft, current: Allowance | null) => {
     setFormError(null)
     const wasFrozen = current?.frozen ?? false
-    if (draft.frozen && !wasFrozen) startFreeze(draft)
-    else save.mutate({ draft, wasFrozen })
+    const expected = current?.updated_at
+    if (draft.frozen && !wasFrozen) startFreeze(draft, false, expected)
+    else save.mutate({ draft, wasFrozen, expected })
   }
 
   const cancelFreeze = useCallback(() => {
@@ -162,12 +174,15 @@ export function AllowancesPanel({
                             label: 'Freeze',
                             title: `Freeze the allowance of ${personLabel(a.user)}`,
                             onClick: () =>
-                              startFreeze({
-                                user: a.user,
-                                daily_usd: a.daily_usd,
-                                monthly_usd: a.monthly_usd,
-                                frozen: true,
-                              }),
+                              startFreeze(
+                                {
+                                  user: a.user,
+                                  daily_usd: a.daily_usd,
+                                  monthly_usd: a.monthly_usd,
+                                  frozen: true,
+                                },
+                                true,
+                              ),
                           },
                         ]),
                   ]}
@@ -207,14 +222,22 @@ export function AllowancesPanel({
         <ContainmentDialog
           open
           control="freeze_person"
-          scopeLabel={`${personLabel(freezing.user)}’s Spending Allowance`}
+          scopeLabel={`${personLabel(freezing.draft.user)}’s Spending Allowance`}
           exposure={exposure.data}
           exposureError={exposure.isError ? errorText(exposure.error) : null}
           reasonRequired
           busy={save.isPending}
           error={save.isError ? errorText(save.error) : null}
           onCancel={cancelFreeze}
-          onConfirm={(reason) => save.mutate({ draft: freezing, reason, wasFrozen: false })}
+          onConfirm={(reason) =>
+            save.mutate({
+              draft: freezing.draft,
+              reason,
+              wasFrozen: false,
+              expected: freezing.expected,
+              freezeOnly: freezing.freezeOnly,
+            })
+          }
         />
       )}
       {shown && (

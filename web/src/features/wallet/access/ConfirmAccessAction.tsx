@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { ConfirmAction } from '../../../patterns'
 import type { AccessApi, AccessView, FinanceAccess } from '../api/access'
 import { errorText } from '../format'
+import { ReasonField, reasonIsValid } from '../ui'
 import { AtStake } from './AtStake'
 import { accessName, sharingChoices } from './model'
 
@@ -80,16 +81,17 @@ export function ConfirmAccessAction({
   onFailed,
 }: ConfirmAccessActionProps) {
   const [kept, setKept] = useState(() => sharingChoices(access).map((c) => c.value))
+  const [reason, setReason] = useState('')
   const copy = COPY[action]
   const run = useMutation({
-    mutationFn: async (): Promise<AccessView | null> => {
+    mutationFn: async (text: string): Promise<AccessView | null> => {
       if (action === 'narrow')
-        return client.narrowAccess(access.access_id, kept.length > 0 ? kept : ['self'])
+        return client.narrowAccess(access.access_id, kept.length > 0 ? kept : ['self'], text)
       if (action === 'unlock') {
-        await client.unlockAccess(access.access_id)
+        await client.unlockAccess(access.access_id, text)
         return null
       }
-      return client.reprovisionAccess(access.access_id)
+      return client.reprovisionAccess(access.access_id, text)
     },
     onSuccess: (view) => onDone(copy.done, view),
     onError: (e: Error) => onFailed(`${copy.label} failed: ${errorText(e)}`),
@@ -106,13 +108,15 @@ export function ConfirmAccessAction({
             <span>{copy.effect}</span>
           )}
           <AtStake access={access} />
+          <ReasonField value={reason} required onChange={setReason} />
         </span>
       }
       confirmLabel={copy.label}
       busy={run.isPending}
+      confirmDisabled={!reasonIsValid(reason)}
       tone="primary"
       onCancel={onCancel}
-      onConfirm={() => run.mutate()}
+      onConfirm={() => run.mutate(reason.trim())}
     />
   )
 }

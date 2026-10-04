@@ -89,3 +89,81 @@ def test_owner_revoke_redirects_a_manager_found_by_group_resync(env, monkeypatch
     _grant_wallet_on_resync(monkeypatch, "other1")
     r = env["client"].delete(f"{API}/mandates/{mandate['id']}", headers=env["other"])
     assert r.status_code == 403 and r.json()["detail"]["code"] == "finance_revocation_required"
+
+
+def _set_allowance(env, daily, monthly, **extra):
+    return env["client"].put(
+        f"{API}/allowances/owner1",
+        headers=env["admin"],
+        json={"daily_usd": daily, "monthly_usd": monthly, "frozen": False, **extra},
+    )
+
+
+def test_freezing_a_person_keeps_limits_someone_else_just_set(env):
+    from src.repositories import audit_repo, wallet_repo
+
+    assert _set_allowance(env, "2", "10").status_code == 200
+    assert _set_allowance(env, "5", "20").status_code == 200
+    r = env["client"].put(
+        f"{API}/allowances/owner1/freeze", headers=env["admin"], json={"frozen": True, "reason": "lost laptop"}
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["before"]["frozen"] is False and body["after"]["frozen"] is True
+    assert body["after"]["frozen_reason"] == "lost laptop"
+    assert (body["after"]["daily_usd"], body["after"]["monthly_usd"]) == ("5", "20")
+    assert body["exposure"]["scope"] == "user"
+    row = wallet_repo().get_allowance("owner1")
+    assert (row["daily_atomic"], row["monthly_atomic"], row["frozen"]) == (5 * USD, 20 * USD, True)
+    entries, _ = audit_repo().query(action_prefix="wallet.allowance.freeze", limit=10)
+    params = [e["params"] for e in entries if e["action"] == "wallet.allowance.freeze"]
+    assert len(params) == 1 and params[0]["reason"] == "lost laptop"
+    assert params[0]["before"]["frozen"] is False and params[0]["after"]["frozen"] is True
+    r = env["client"].put(f"{API}/allowances/owner1/freeze", headers=env["admin"], json={"frozen": False})
+    assert r.status_code == 200, r.text
+    after = r.json()["after"]
+    assert after["frozen"] is False and after["frozen_reason"] is None and after["daily_usd"] == "5"
+
+
+def test_person_freeze_refusals(env, monkeypatch):
+    from src.repositories import wallet_repo
+
+    url = f"{API}/allowances/owner1/freeze"
+    r = env["client"].put(url, headers=env["admin"], json={"frozen": True, "reason": "x"})
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "allowance_not_found"
+    r = env["client"].put(f"{API}/allowances/nobody/freeze", headers=env["admin"], json={"frozen": True, "reason": "x"})
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "user_not_found"
+    assert _set_allowance(env, "2", "10").status_code == 200
+    r = env["client"].put(url, headers=env["admin"], json={"frozen": True, "reason": "  "})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "reason_required"
+    assert env["client"].put(url, headers=env["owner"], json={"frozen": True, "reason": "x"}).status_code == 403
+    _audit_down(monkeypatch)
+    r = env["client"].put(url, headers=env["admin"], json={"frozen": True, "reason": "x"})
+    assert r.status_code == 503 and r.json()["detail"]["code"] == "control_audit_failed"
+    assert wallet_repo().get_allowance("owner1")["frozen"] is False
+
+
+def test_stale_allowance_edit_is_refused(env):
+    from src.repositories import wallet_repo
+
+    first = _set_allowance(env, "2", "10").json()["after"]
+    assert _set_allowance(env, "5", "20").status_code == 200
+    stale = _set_allowance(env, "3", "30", expected_updated_at=first["updated_at"])
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "allowance_changed"
+    row = wallet_repo().get_allowance("owner1")
+    assert (row["daily_atomic"], row["monthly_atomic"]) == (5 * USD, 20 * USD)
+    current = env["client"].get(f"{API}/allowances", headers=env["admin"]).json()
+    fresh = next(a for a in current if a["user"]["id"] == "owner1")["updated_at"]
+    ok = _set_allowance(env, "3", "30", expected_updated_at=fresh)
+    assert ok.status_code == 200, ok.text
+    new = _set_allowance(env, "1", "1", expected_updated_at=None)
+    assert new.status_code == 200
+    from src.repositories import users_repo
+
+    users_repo().create(id="fresh1", email="fresh@test.com", name="Fresh")
+    r = env["client"].put(
+        f"{API}/allowances/fresh1",
+        headers=env["admin"],
+        json={"daily_usd": "1", "monthly_usd": "1", "frozen": False, "expected_updated_at": fresh},
+    )
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "allowance_changed"

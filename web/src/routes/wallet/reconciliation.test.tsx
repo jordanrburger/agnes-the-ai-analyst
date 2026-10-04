@@ -17,6 +17,7 @@ const PAST_PERIOD = {
     since: '2026-09-01T00:00:00Z',
     until: '2026-10-01T00:00:00Z',
     complete: true,
+    reconciled_through: '2026-10-01T00:05:00Z',
     opening_usd: '10.00',
     deposits_usd: '50.00',
     deposit_count: 2,
@@ -49,7 +50,7 @@ describe('reconciliation', () => {
     expect(screen.getAllByText(/to date/).length).toBeGreaterThan(0)
   })
 
-  it('shows unknown opening and closing with the reason', async () => {
+  it('says a period without earlier entries has no opening balance to check', async () => {
     renderAt(SEPTEMBER, {
       [RECONCILIATION_API]: () =>
         json({
@@ -64,12 +65,46 @@ describe('reconciliation', () => {
         }),
     })
     const statement = await screen.findByRole('region', { name: 'Period statement' })
-    expect(within(statement).getAllByText(/^Unknown \(/).length).toBe(2)
+    const opening = within(statement).getByText('The wallet had no entries before this period')
+    expect(opening.closest('[style]')).toBeNull()
+    expect(within(statement).queryByText(/^Unknown/)).toBeNull()
+    expect(within(statement).queryByText(/gives the closing ledger balance/)).toBeNull()
+    expect(
+      within(statement).getByText(/no opening balance to check the totals against/),
+    ).toBeInTheDocument()
     const bounds = within(statement)
       .getAllByRole('row')
       .filter((r) => /Opening|Ledger balance to date/.test(r.textContent ?? ''))
     expect(bounds).toHaveLength(2)
     for (const row of bounds) expect(row.textContent).not.toContain('$')
+  })
+
+  it('an ended period stays incomplete while reconciliation lags behind it', async () => {
+    renderAt(SEPTEMBER, {
+      [RECONCILIATION_API]: () =>
+        json({
+          ...PAST_PERIOD,
+          period: {
+            ...PAST_PERIOD.period,
+            complete: false,
+            reconciled_through: '2026-09-28T12:00:00Z',
+          },
+        }),
+    })
+    const statement = await screen.findByRole('region', { name: 'Period statement' })
+    expect(
+      within(statement).getByText(/reconciled through 2026-09-28 12:00:00 UTC/i),
+    ).toBeInTheDocument()
+    expect(within(statement).getByText('Ledger balance to date')).toBeInTheDocument()
+  })
+
+  it('a complete period names how far reconciliation has read', async () => {
+    renderAt(SEPTEMBER, { [RECONCILIATION_API]: () => json(PAST_PERIOD) })
+    const statement = await screen.findByRole('region', { name: 'Period statement' })
+    expect(
+      within(statement).getByText(/reconciled through 2026-10-01 00:05:00 UTC/i),
+    ).toBeInTheDocument()
+    expect(within(statement).getByText('Closing ledger balance')).toBeInTheDocument()
   })
 
   it('keeps current pending out of a past period', async () => {
@@ -93,22 +128,70 @@ describe('reconciliation', () => {
             chain_balance_usd: null,
             chain_observed_at: null,
             chain_error: 'chain_unavailable',
-            unexplained_difference_usd: null,
+            unreconciled_difference_usd: null,
+            unreconciled_difference_unknown_reason: 'chain_balance_unknown',
           },
         }),
     })
     const now = await screen.findByRole('region', { name: 'Now' })
-    const difference = within(now).getByText('Unexplained difference').closest('div')
+    const difference = within(now).getByText('Unreconciled difference').closest('div')
     expect(difference).not.toBeNull()
     expect(within(difference as HTMLElement).getByText(/Unknown \(chain unavailable\)/))
     expect(within(now).queryByText('$0')).toBeNull()
     expect(within(now).queryByText('$3.00')).toBeNull()
   })
 
+  it('a difference while purchases are pending is not a warning', async () => {
+    renderAt(PAGE)
+    const now = await screen.findByRole('region', { name: 'Now' })
+    const value = within(now).getByText(/\$3\.00/)
+    expect(value.textContent).toMatch(/movements Agnes has not processed yet/)
+    expect(value.closest('[data-tone="warn"]')).toBeNull()
+    expect(within(now).queryByText(/Unexplained difference/)).toBeNull()
+  })
+
+  it('a difference with nothing pending is a warning', async () => {
+    renderAt(PAGE, {
+      [RECONCILIATION_API]: () =>
+        json({
+          ...RECONCILIATION,
+          current: {
+            ...RECONCILIATION.current,
+            pending_count: 0,
+            pending_usd: '0',
+            signed_count: 0,
+            signed_pending_usd: '0',
+          },
+        }),
+    })
+    const now = await screen.findByRole('region', { name: 'Now' })
+    const value = within(now).getByText('$3.00')
+    expect(value.closest('[data-tone="warn"]')).not.toBeNull()
+  })
+
+  it('no difference is shown while reconciliation is not current', async () => {
+    renderAt(PAGE, {
+      [RECONCILIATION_API]: () =>
+        json({
+          ...RECONCILIATION,
+          current: {
+            ...RECONCILIATION.current,
+            reconciliation_status: 'delayed',
+            unreconciled_difference_usd: null,
+            unreconciled_difference_unknown_reason: 'reconciliation_not_current',
+          },
+        }),
+    })
+    const now = await screen.findByRole('region', { name: 'Now' })
+    const value = within(now).getByText(/movements Agnes has not processed yet/)
+    expect(value.closest('[data-tone="warn"]')).toBeNull()
+    expect(within(now).queryByText('$3.00')).toBeNull()
+  })
+
   it('shows the difference and when the chain was read', async () => {
     renderAt(PAGE)
     const now = await screen.findByRole('region', { name: 'Now' })
-    expect(within(now).getByText('$3.00')).toBeInTheDocument()
+    expect(within(now).getByText(/\$3\.00/)).toBeInTheDocument()
     expect(within(now).getByText(/Read from the chain 2026-10-04 10:00:00 UTC/)).toBeInTheDocument()
     expect(within(now).getByText(/123456/)).toBeInTheDocument()
   })
@@ -194,10 +277,9 @@ describe('reconciliation', () => {
     expect(within(ledger).getByText('2026-10-02 10:00:30 UTC')).toBeInTheDocument()
     expect(within(ledger).getByText(/Recording time/)).toBeInTheDocument()
     expect(within(ledger).getByText('-$0.50')).toBeInTheDocument()
-    expect(within(ledger).getByRole('link', { name: 'p1' })).toHaveAttribute(
-      'href',
-      '/wallet/purchases/p1',
-    )
+    const purchase = within(ledger).getByRole('link', { name: 'p1' })
+    expect(purchase).toHaveAttribute('href', '/wallet/purchases/p1')
+    expect(fireEvent.click(purchase)).toBe(false)
   })
 
   it('ledger drill-down pages', async () => {
@@ -215,6 +297,10 @@ describe('reconciliation', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Load more' }))
     expect(await screen.findByRole('link', { name: 'p0' })).toBeInTheDocument()
     expect(screen.getByText('All loaded')).toBeInTheDocument()
+    expect(
+      screen.getByText(/may miss an entry recorded later with an earlier chain date/),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/the CSV export is the complete record/)).toBeInTheDocument()
     const cursors = requestsTo('GET', '/api/v1/wallet/finance/ledger').map((r) =>
       queryOf(r).get('cursor'),
     )

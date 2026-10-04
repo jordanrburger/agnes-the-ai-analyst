@@ -142,6 +142,25 @@ def _control_row(conn: Connection, access_id: str) -> dict[str, Any] | None:
     )
 
 
+def _sharing_state(conn: Connection, access_id: str) -> dict[str, Any] | None:
+    access = conn.execute(
+        sa.text(
+            "SELECT id, share_everyone, sharing_locked_by, sharing_locked_at FROM purchased_access"
+            " WHERE id = :id FOR UPDATE"
+        ),
+        {"id": access_id},
+    ).first()
+    if access is None:
+        return None
+    groups = sorted(
+        r.group_id
+        for r in conn.execute(
+            sa.text("SELECT group_id FROM purchased_access_groups WHERE access_id = :id"), {"id": access_id}
+        )
+    )
+    return {**dict(access._mapping), "group_ids": groups}
+
+
 def _rows(rows: Iterable[Any]) -> list[dict[str, Any]]:
     return [dict(r._mapping) for r in rows]
 
@@ -376,7 +395,9 @@ class WalletAccessPgRepository:
             )
         return True
 
-    def claim_operation(self, credential_id: str, *, from_statuses: set[str]) -> str | None:
+    def claim_operation(
+        self, credential_id: str, *, from_statuses: set[str], audit: ControlAudit | None = None
+    ) -> str | None:
         lease_s = int(get_value("wallet", "access_operation_lease_seconds", default=120))
         with self._engine.begin() as conn:
             row = self._lock_credential(conn, credential_id)
@@ -397,6 +418,7 @@ class WalletAccessPgRepository:
                 ),
                 {"token": token, "lease": now + timedelta(seconds=lease_s), "id": credential_id},
             )
+            access_status = row.access_status
             if row.access_status == "provisioning_failed":
                 conn.execute(
                     sa.text(
@@ -404,6 +426,13 @@ class WalletAccessPgRepository:
                         " WHERE id = :id"
                     ),
                     {"id": row.access_id},
+                )
+                access_status = "provisioning"
+            if audit is not None:
+                audit.write(
+                    conn,
+                    {"id": row.access_id, "status": row.access_status, "credential_status": row.status},
+                    {"id": row.access_id, "status": access_status, "credential_status": "pending"},
                 )
         return token
 
@@ -613,6 +642,7 @@ class WalletAccessPgRepository:
         actor: Literal["manager", "finance"],
         lock: bool,
         reach_group_ids: frozenset[str] | None,
+        audit: ControlAudit | None = None,
     ) -> SharingResult:
         if actor not in ("manager", "finance"):
             raise ValueError(actor)
@@ -637,6 +667,13 @@ class WalletAccessPgRepository:
             )
             if refusal is not None:
                 return SharingResult(False, refusal, access.share_everyone, current_groups, locked)
+            before = {
+                "id": access_id,
+                "share_everyone": access.share_everyone,
+                "group_ids": sorted(current_groups),
+                "sharing_locked_by": access.sharing_locked_by,
+                "sharing_locked_at": access.sharing_locked_at,
+            }
             conn.execute(
                 sa.text(
                     "UPDATE purchased_access SET share_everyone = :everyone,"
@@ -652,10 +689,13 @@ class WalletAccessPgRepository:
                     {"a": access_id, "g": removed},
                 )
             self._add_groups(conn, access_id, spec_groups - current_groups, by)
+            if audit is not None:
+                audit.write(conn, before, _sharing_state(conn, access_id))
         return SharingResult(True, None, spec_everyone, spec_groups, locked or lock)
 
-    def unlock_sharing(self, access_id: str) -> bool:
+    def unlock_sharing(self, access_id: str, *, audit: ControlAudit | None = None) -> bool:
         with self._engine.begin() as conn:
+            before = _sharing_state(conn, access_id) if audit is not None else None
             result = conn.execute(
                 sa.text(
                     "UPDATE purchased_access SET sharing_locked_by = NULL, sharing_locked_at = NULL,"
@@ -664,6 +704,8 @@ class WalletAccessPgRepository:
                 ),
                 {"id": access_id},
             )
+            if audit is not None and before is not None:
+                audit.write(conn, before, _sharing_state(conn, access_id))
         return result.rowcount > 0
 
     def revoke(self, access_id: str, by: str, reason: str, *, audit: ControlAudit | None = None) -> bool:

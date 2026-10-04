@@ -343,6 +343,10 @@ _Avoid_: Success, result, delivery status
 Proving the Agent Wallet's ledger against the chain for a period: opening balance plus deposits, minus settled and unexplained outflows, plus or minus adjustments, gives the closing balance, dated by the chain and compared with the balance the chain reports.
 _Avoid_: Balance check, audit
 
+**Unreconciled Difference**:
+The chain balance minus the ledger balance, given only while Wallet Reconciliation is current; pending purchases and deposits not read yet make it non-zero without any money being lost.
+_Avoid_: Unexplained difference, discrepancy
+
 **Wallet Notice**:
 A recorded alert about the Agent Wallet that a person acknowledges and resolves; it stays until someone resolves it.
 _Avoid_: Alert (alone), notification (the delivery of a notice)

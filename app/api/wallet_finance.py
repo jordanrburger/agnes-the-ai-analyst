@@ -38,7 +38,7 @@ from src.wallet.attention import live_conditions, notice_incident_key, notice_se
 from src.wallet.chain import ChainUnavailable, chain_client
 from src.wallet.control_audit import ControlAudit, ControlAuditFailed
 from src.wallet.cursor import InvalidCursor, decode_cursor, encode_cursor, filters_hash
-from src.wallet.mandates import MandateRefused, parse_usd
+from src.wallet.mandates import MandateRefused, effective_status, parse_usd
 from src.wallet.networks import BASE
 from src.wallet.notices import render_notice
 from src.wallet.purchase_semantics import DeliveryOutcome, PaymentState, delivery_outcome
@@ -401,7 +401,7 @@ def _purchase_detail(row: dict[str, Any]) -> dict[str, Any]:
             "amount_usd": atomic_to_usd(mandate["amount_atomic"]),
             "period": mandate["period"],
             "expires_at": mandate["expires_at"],
-            "status": mandate["status"],
+            "status": effective_status(mandate),
         },
         "timeline": _timeline(row),
         "settlement": None
@@ -931,14 +931,12 @@ def list_merchants(_actor: dict = Depends(_wallet_reader)):
     """Every Merchant an agent has paid or tried to pay, with its status, spend and purchase counts.
 
     `spent_today_usd` and `spent_month_usd` are settled Wallet Purchases in the current UTC day and month;
-    `pending_usd` is reserved or signed and not yet settled. `display_name` and `origin` are untrusted text a
-    Merchant supplied.
+    `pending_usd` is reserved or signed and not yet settled. Amounts and counts are read from one snapshot.
+    `display_name` and `origin` are untrusted text a Merchant supplied.
     """
-    repo = wallet_repo()
-    totals = repo.merchant_totals(datetime.now(UTC))
-    counts = wallet_finance_repo().merchant_counts()
+    snapshot = wallet_finance_repo().merchant_snapshot(datetime.now(UTC))
     identities = _Identities()
-    return [_merchant_view(r, totals, counts, identities) for r in repo.list_merchants()]
+    return [_merchant_view(r, snapshot.totals, snapshot.counts, identities) for r in snapshot.rows]
 
 
 @router.get("/notices", response_model=WalletNotices)
@@ -1085,15 +1083,18 @@ def resume_wallet_scan(
     """Resume halted reconciliation of a wallet (default: the live one) after someone checked the chain.
 
     The next reconciliation run re-validates the scan cursor against the chain and halts again if it still disagrees.
-    New Wallet Purchases are refused (`wallet_halted`) while a wallet is halted. The reason is optional.
+    New Wallet Purchases are refused (`wallet_halted`) while a wallet is halted. A reason (what was checked) is
+    required: `422 reason_required` without one.
     """
     repo = wallet_repo()
+    reason = _reason(body.reason if body is not None else None)
+    if not reason:
+        raise HTTPException(status_code=422, detail={"code": "reason_required"})
     wallet_id = body.wallet_id if body is not None else None
     if wallet_id is None:
         wallet_id = _live_wallet(repo)["id"]
     elif repo.get_wallet(wallet_id) is None:
         raise HTTPException(status_code=404, detail={"code": "wallet_not_found"})
-    reason = _reason(body.reason if body is not None else None)
     exposure_before = _exposure("wallet", wallet_id)
     try:
         resumed = repo.resume_scan(wallet_id, audit=ControlAudit(actor["id"], "wallet.scan.resume", "wallet", reason))

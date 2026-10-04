@@ -194,7 +194,7 @@ def test_api_controls_audit_before_after(env):
     from src.repositories.wallet_pg import NoticeDraft
 
     env["repo"].halt_scan(wallet_id, "reorg", NoticeDraft("k1", "wallet.scan_halted", {}, {}))
-    assert c.post(f"{API}/resume-scan", headers=env["admin"]).status_code == 200
+    assert c.post(f"{API}/resume-scan", headers=env["admin"], json={"reason": "checked"}).status_code == 200
     resumed = _audit("wallet.scan.resume")[0]
     assert resumed["before"]["scan_halted_reason"] == "reorg" and resumed["after"]["scan_halted_reason"] is None
 

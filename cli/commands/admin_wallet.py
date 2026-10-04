@@ -296,6 +296,43 @@ def allowance_set(
     _print_exposure(body)
 
 
+def _allowance_freeze(user: str, payload: dict, as_json: bool) -> None:
+    resp = api_put(f"{_FINANCE}/allowances/{quote(user, safe='@')}/freeze", json=payload)
+    if resp.status_code != 200:
+        _fail_with_hint(resp, "find the person with `agnes admin wallet people <name or email>`.")
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    after = body["after"]
+    typer.echo(f"Spending Allowance of {_who(after['user'])}:")
+    for line in _allowance_change(body["before"], after):
+        typer.echo(f"  {line}")
+    if after["frozen"] and after.get("frozen_reason"):
+        typer.echo(f"  frozen reason: {_plain(after['frozen_reason'])}")
+    _print_exposure(body)
+
+
+@admin_wallet_allowance_app.command("freeze")
+def allowance_freeze(
+    user: str = typer.Argument(..., help="User id or email"),
+    reason: str = typer.Option(..., "--reason", help="Why the person is frozen; kept in the audit"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Freeze a person's spending without touching their limits (needs your interactive login or own full-surface PAT)."""
+    _allowance_freeze(user, {"frozen": True, "reason": reason}, as_json)
+
+
+@admin_wallet_allowance_app.command("unfreeze")
+def allowance_unfreeze(
+    user: str = typer.Argument(..., help="User id or email"),
+    reason: str | None = typer.Option(None, "--reason", help="Why; kept in the audit"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Unfreeze a person's spending without touching their limits."""
+    _allowance_freeze(user, {"frozen": False} if reason is None else {"frozen": False, "reason": reason}, as_json)
+
+
 @admin_wallet_allowance_app.command("list")
 def allowance_list(
     limit: int | None = typer.Option(None, "--limit", min=1, help="Show at most this many; default all"),
@@ -505,7 +542,8 @@ def reconciliation(
         typer.echo(json.dumps(body, indent=2))
         return
     period, bridge, current = body["period"], body["period"]["bridge"], body["current"]
-    complete = "" if period["complete"] else "; period incomplete"
+    through = period.get("reconciled_through")
+    complete = "" if period["complete"] else f"; period incomplete; reconciled through {through or 'nothing yet'}"
     typer.echo(
         f"period: {period['since']} → {period['until']} (UTC, chain date, {body['asset']} on {body['network']}), "
         f"as of {period['as_of']}{complete}"
@@ -534,9 +572,14 @@ def reconciliation(
         typer.echo(f"  chain balance: ${current['chain_balance_usd']} (observed {current['chain_observed_at']})")
     else:
         typer.echo(f"  chain balance: {_known(None, current['chain_error'])}")
-    difference = current["unexplained_difference_usd"]
+    difference = current["unreconciled_difference_usd"]
     typer.echo(
-        f"  unexplained difference: {_usd(difference) if difference is not None else 'unknown (chain or ledger unknown)'}"
+        "  unreconciled difference: "
+        + (
+            _usd(difference)
+            if difference is not None
+            else _known(None, current["unreconciled_difference_unknown_reason"])
+        )
     )
     typer.echo(
         "  reconciliation: "
@@ -858,7 +901,7 @@ def unfreeze(
 @admin_wallet_app.command("resume-scan")
 def resume_scan(
     wallet_id: str | None = typer.Option(None, "--wallet-id", help="A retired wallet's id; default the live wallet"),
-    reason: str | None = typer.Option(None, "--reason", help="What you checked on the chain; kept in the audit"),
+    reason: str = typer.Option(..., "--reason", help="What you checked on the chain; kept in the audit"),
     yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
@@ -867,8 +910,8 @@ def resume_scan(
         typer.confirm(
             "Resume reconciliation? Do this only after checking the chain; the next run re-validates it.", abort=True
         )
-    payload = {} if wallet_id is None else {"wallet_id": wallet_id}
-    _wallet_control("resume-scan", _with_reason(payload, reason), as_json)
+    payload = {"reason": reason} if wallet_id is None else {"wallet_id": wallet_id, "reason": reason}
+    _wallet_control("resume-scan", payload, as_json)
 
 
 _ACCESS = f"{_FINANCE}/finance/access"
@@ -1038,10 +1081,11 @@ def access_narrow(
     share: list[str] = typer.Option(
         [], "--share", help="Keep sharing with: everyone or group:<id> (repeatable); none means self only"
     ),
+    reason: str = typer.Option(..., "--reason", help="Why the sharing is narrowed; kept in the audit"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Narrow who may call a Purchased Access and lock it until finance unlocks it."""
-    resp = api_put(_access_path(access_id, "sharing"), json={"sharing": list(share) or ["self"]})
+    resp = api_put(_access_path(access_id, "sharing"), json={"sharing": list(share) or ["self"], "reason": reason})
     if resp.status_code != 200:
         _access_fail(resp)
     _echo_view(resp.json(), as_json)
@@ -1050,10 +1094,11 @@ def access_narrow(
 @admin_wallet_access_app.command("unlock")
 def access_unlock(
     access_id: str = typer.Argument(..., help="Purchased Access id"),
+    reason: str = typer.Option(..., "--reason", help="Why the lock is lifted; kept in the audit"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Lift finance's sharing lock so the access's managers may widen it again."""
-    resp = api_delete(_access_path(access_id, "sharing-lock"))
+    resp = api_delete(_access_path(access_id, "sharing-lock"), params={"reason": reason})
     if resp.status_code not in (200, 204):
         _access_fail(resp)
     if as_json:
@@ -1065,10 +1110,11 @@ def access_unlock(
 @admin_wallet_access_app.command("reprovision")
 def access_reprovision(
     access_id: str = typer.Argument(..., help="Purchased Access id"),
+    reason: str = typer.Option(..., "--reason", help="Why provisioning is re-run; kept in the audit"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Re-run provisioning of a paid access whose newest generation failed; moves no money."""
-    resp = api_post(_access_path(access_id, "provisioning"))
+    resp = api_post(_access_path(access_id, "provisioning"), json={"reason": reason})
     if resp.status_code != 200:
         _access_fail(resp)
     _echo_view(resp.json(), as_json)

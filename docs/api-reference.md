@@ -3076,7 +3076,12 @@ the `wallet` switch is off; listing and revoking keep working. Never MCP-exposed
 `PUT /allowances/{user_id}` takes a user id or an email (`404 user_not_found`
 when neither matches) and `{daily_usd, monthly_usd, frozen, frozen_reason?}`;
 freezing a person who is not frozen yet needs `frozen_reason` (`422
-reason_required`). It returns `{before, after, exposure_before, exposure}`, where
+reason_required`). An edit sends the `updated_at` it started from as
+`expected_updated_at`; when the allowance changed since, the write is `409
+allowance_changed` instead of reverting the other change. `PUT
+/allowances/{user_id}/freeze` (`agnes admin wallet allowance freeze|unfreeze`)
+takes `{frozen, reason?}` and changes only the freeze (a reason is required to
+freeze, `404 allowance_not_found` for a person without an allowance). Both return `{before, after, exposure_before, exposure}`, where
 `before` and `after` carry the person as `{id, name, email, deleted}`, who froze
 them and why, and the two exposures are the person's Remaining Exposure just
 before and after the change, each with its own `as_of`. `GET /allowances` (manager or Finance Reader) adds `used_today_usd`,
@@ -3105,6 +3110,7 @@ only people who hold an allowance or funded a purchase. Both return people as
 
 - /api/v1/wallet/allowances
 - /api/v1/wallet/allowances/{user_id}
+- /api/v1/wallet/allowances/{user_id}/freeze
 - /api/v1/wallet/mandates
 - /api/v1/wallet/mandates/{mandate_id}
 - /api/v1/wallet/finance/mandates
@@ -3148,11 +3154,23 @@ and technical fields (`404 purchase_not_found`).
 returns the period's cash by chain date (`opening_usd`, deposits, settled and
 unexplained outflows, `closing_ledger_usd`, the count of entries dated by
 recording time, and a bridge from reservation-date spending) apart from the
-`current` figures and the chain balance, with `unexplained_difference_usd`
-(`404 wallet_not_provisioned` without a wallet). `GET /finance/ledger`
-(`since`, `until`, `kind`, `cursor`, `limit` 1..200) returns journal entries
-newest chain date first, each with `occurred_at`, `recorded_at` and
-`time_basis`; `format=csv` streams them like the purchases export. `GET
+`current` figures and the chain balance (`404 wallet_not_provisioned` without
+a wallet). `period.complete` is true only once the period has ended and
+reconciliation has read the chain through its end; `period.reconciled_through`
+is the time of the last block it read. `current.unreconciled_difference_usd`
+(chain minus ledger) is given only while reconciliation is current, otherwise it
+is null and `unreconciled_difference_unknown_reason` says why
+(`reconciliation_not_current`, `chain_balance_unknown`, `ledger_balance_unknown`);
+pending purchases and deposits not yet read explain a non-zero value. `GET
+/finance/ledger` (`since`, `until`, `kind`, `cursor`, `limit` 1..200) returns
+journal entries newest chain date first, each with `occurred_at`, `recorded_at`
+and `time_basis`. Paging is a live view: an entry recorded later with an earlier
+chain date can land on a page already read; `format=csv` streams every entry
+from one snapshot like the purchases export and is the complete record. A
+server streams at most `wallet.export_max_concurrent` CSV exports at once (more
+are `429 export_busy` with `Retry-After`), and an export that waits longer than
+`wallet.export_timeout_seconds` on a database read or a stalled download is cut
+off. `GET
 /finance/exposure` (`scope` `wallet|user|mandate|merchant`, `id`, required
 except for the wallet) returns the Remaining Exposure of that scope with its
 `as_of` (`404 exposure_scope_not_found`).
@@ -3165,8 +3183,8 @@ cursor `before` plus `before_id`) returns `{notices}`, each with `severity`,
 
 `PATCH /merchants/{merchant_id}` takes `{status: observed|blocked|promoted,
 reason?, daily_usd?, monthly_usd?}` (`reason` required to block, both amounts to
-promote). `POST /freeze` takes `{reason}` (`422 reason_required`), `POST
-/unfreeze` and `POST /resume-scan` take an optional `reason` (`resume-scan`
+promote). `POST /freeze` and `POST /resume-scan` take `{reason}` (`422
+reason_required`), `POST /unfreeze` takes an optional `reason` (`resume-scan`
 also an optional `wallet_id`, default the live wallet); a reason longer than
 500 characters is `422 reason_too_long`. Freeze and unfreeze answer `409` when
 the wallet is already there; resume-scan answers `409 scan_not_halted` when it
@@ -3375,18 +3393,24 @@ kept on the access, and the audit record carries who revoked it, the reason
 and the state before and after, like every wallet control.
 
 `PUT /finance/access/{access_id}/sharing` (`agnes admin wallet access narrow`)
-takes `{sharing: [...]}`, narrows and locks in one step, and returns the view.
+takes `{sharing: [...], reason}`, narrows and locks in one step, and returns the view.
 Widening is `403 finance_can_only_narrow`, a revoked access `409
 access_revoked`, a malformed value `422 invalid_sharing`. While locked, a
 manager may narrow but widening is `403 sharing_locked`.
-`DELETE /finance/access/{access_id}/sharing-lock` (`agnes admin wallet access
+`DELETE /finance/access/{access_id}/sharing-lock?reason=...` (`agnes admin wallet access
 unlock`) lifts the lock (`204`; a revoked access is `409 access_revoked`).
 
 `POST /finance/access/{access_id}/provisioning` (`agnes admin wallet access
-reprovision`) re-runs provisioning from the Merchant's captured response and
-moves no money. It is `409 nothing_to_reprovision` when nothing paid is
+reprovision`) takes `{reason}`, re-runs provisioning from the Merchant's captured
+response and moves no money. It is `409 nothing_to_reprovision` when nothing paid is
 waiting, `409 renewal_in_flight` while a generation is being provisioned, and
 `409 access_revoked` for a revoked access.
+
+Narrow, unlock and reprovision each need a reason (`422 reason_required`) and,
+like revoke, are audited with the reason and the state before and after. Every
+wallet control writes its audit record in the same transaction as the change:
+when the record cannot be written the change is rolled back and the call answers
+`503 control_audit_failed`.
 
 `POST /finance/access/{access_id}/test-calls` (`agnes admin wallet access
 test`) takes `{tool, arguments}` and calls one read-only tool through the same

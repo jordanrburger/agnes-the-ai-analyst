@@ -399,6 +399,21 @@ def test_scan_is_bounded_per_window(env, monkeypatch):
     assert _wallet(env)["scan_cursor_block"] == 20
 
 
+def test_scan_records_the_time_of_the_block_it_read_through(env):
+    chain = env["chain"]
+    _run(env)
+    started = _wallet(env)
+    assert started["scan_cursor_time"] == datetime.fromtimestamp(
+        chain.blocks[started["scan_cursor_block"]].timestamp, UTC
+    )
+    stamp = int(datetime(2026, 3, 1, tzinfo=UTC).timestamp())
+    for number in range(started["scan_cursor_block"] + 1, started["scan_cursor_block"] + 4):
+        chain.add_block(number, timestamp=stamp + number)
+    _run(env)
+    moved = _wallet(env)
+    assert moved["scan_cursor_time"] == datetime.fromtimestamp(stamp + moved["scan_cursor_block"], UTC)
+
+
 def test_incoming_transfer_records_topup_once(env):
     chain = env["chain"]
     _run(env)

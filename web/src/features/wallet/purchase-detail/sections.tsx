@@ -1,5 +1,6 @@
 import { FactList, type DetailSection, type Fact } from '../../../patterns'
 import { shortHash } from '../format'
+import { SpaLink } from '../purchases/SpaLink'
 import { networkLabel, txExplorerUrl } from '../shell/network'
 import {
   AgentName,
@@ -58,9 +59,9 @@ function whoSection(p: PurchaseDetail): DetailSection {
     {
       label: 'Spending Mandate',
       value: (
-        <a href={`/wallet/mandates?mandate=${encodeURIComponent(p.mandate_id)}`}>
+        <SpaLink href={`/wallet/mandates?mandate=${encodeURIComponent(p.mandate_id)}`}>
           {p.mandate?.task || p.mandate_id}
-        </a>
+        </SpaLink>
       ),
     },
     {

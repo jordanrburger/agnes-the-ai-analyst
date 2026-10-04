@@ -317,6 +317,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/wallet/key": "wallet.key.delete",
     "PUT /api/admin/wallet/rpc-url": "wallet.rpc.set",
     "PUT /api/v1/wallet/allowances/{user_id}": "wallet.allowance.set",
+    "PUT /api/v1/wallet/allowances/{user_id}/freeze": "wallet.allowance.freeze",
     "POST /api/v1/wallet/mandates": "wallet.mandate.create",
     "DELETE /api/v1/wallet/mandates/{mandate_id}": "wallet.mandate.revoke",
     "PUT /api/v1/wallet/finance/mandates/{mandate_id}/revocation": "wallet.mandate.revoke",

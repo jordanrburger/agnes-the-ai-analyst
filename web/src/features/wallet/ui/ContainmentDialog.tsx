@@ -7,6 +7,7 @@ import type { ExposureView } from './types'
 export type ContainmentControl =
   | 'freeze_wallet'
   | 'unfreeze_wallet'
+  | 'resume_reconciliation'
   | 'freeze_person'
   | 'revoke_mandate'
   | 'block_merchant'
@@ -35,6 +36,14 @@ export const CONTAINMENT_COPY: Record<ContainmentControl, ControlCopy> = {
     confirm: 'Unfreeze wallet',
     tone: 'primary',
     stops: () => 'Nothing stops. Agents can buy again within their limits.',
+    continues: [SIGNED_CONTINUE],
+  },
+  resume_reconciliation: {
+    title: 'Resume wallet reconciliation',
+    confirm: 'Resume reconciliation',
+    tone: 'primary',
+    stops: () =>
+      'Nothing stops. Purchases are accepted again; the next run checks the chain and halts again if it still disagrees.',
     continues: [SIGNED_CONTINUE],
   },
   freeze_person: {

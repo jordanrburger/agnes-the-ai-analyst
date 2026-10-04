@@ -120,7 +120,7 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
   (balance, pending and available to spend), Purchases (Wallet Purchases with
   filters and a CSV export; each purchase has its own page at
   `/wallet/purchases/<purchase id>`), Reconciliation (ledger against the
-  chain, unexplained differences), Allowances (Spending Allowances), Mandates
+  chain, unreconciled differences), Allowances (Spending Allowances), Mandates
   (agent Mandates and their usage), Merchants (merchant limits or block),
   Access (purchased access), Notices (the notice history) and Settings
   (freeze/unfreeze, resume reconciliation, funding). Send the user straight to

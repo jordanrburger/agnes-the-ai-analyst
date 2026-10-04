@@ -425,6 +425,17 @@ def test_purchase_detail_delivery_cases(env):
     assert body["payment_state"] == "settled" and body["delivery"]["outcome"] == "merchant_error"
 
 
+def test_purchase_detail_reports_the_effective_mandate_status(env):
+    purchase = _signed(env)
+    assert _detail(env, purchase)["mandate"]["status"] == "active"
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE spending_mandates SET expires_at = :t WHERE id = :i"),
+            {"t": datetime.now(UTC) - timedelta(minutes=1), "i": env["mandate"]["id"]},
+        )
+    assert _detail(env, purchase)["mandate"]["status"] == "expired"
+
+
 def test_purchase_detail_404(env):
     r = env["client"].get(f"{API}/finance/purchases/missing", headers=env["fin"])
     assert r.status_code == 404 and r.json()["detail"]["code"] == "purchase_not_found"
@@ -454,6 +465,19 @@ def test_merchant_counts_and_refs(env):
     idle, _ = env["repo"].upsert_merchant("https://idle.example", "0x" + "ee" * 20, "base-sepolia", "a1")
     rows = {r["id"]: r for r in env["client"].get(f"{API}/merchants", headers=env["fin"]).json()}
     assert rows[idle["id"]]["purchase_count"] == 0 and rows[idle["id"]]["status_changed_by"] is None
+
+
+def test_merchant_list_reads_amounts_and_counts_from_one_snapshot(env, monkeypatch):
+    signed = _signed(env, amount=2 * USD)
+    _commit_after_as_of(
+        monkeypatch,
+        lambda: env["repo"].mark_settled(signed["id"], uuid.uuid4().hex, "0x" + uuid.uuid4().hex, 100),
+    )
+    rows = {r["id"]: r for r in env["client"].get(f"{API}/merchants", headers=env["fin"]).json()}
+    row = rows[env["merchant"]["id"]]
+    assert env["repo"].get_purchase(signed["id"])["state"] == "settled"
+    assert row["pending_usd"] == "2" and row["spent_today_usd"] == "0"
+    assert row["purchase_count"] == 1 and row["settled_count"] == 0
 
 
 def test_merchant_update_returns_before_after_exposure_and_audits(env):
@@ -506,7 +530,7 @@ def test_freeze_unfreeze_resume_return_before_after_exposure(env):
     r = c.post(f"{API}/unfreeze", headers=env["fin"], json={"reason": "again"})
     assert r.status_code == 409
     _halt(env)
-    r = c.post(f"{API}/resume-scan", headers=env["fin"])
+    r = c.post(f"{API}/resume-scan", headers=env["fin"], json={"reason": "checked"})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["before"]["scan_halted_reason"] and body["after"]["scan_halted_reason"] is None

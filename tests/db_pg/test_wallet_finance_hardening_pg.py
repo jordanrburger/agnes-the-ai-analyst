@@ -185,7 +185,7 @@ def test_merchant_block_is_rolled_back_when_its_audit_record_fails(env, monkeypa
 def test_resume_scan_is_rolled_back_when_its_audit_record_fails(env, monkeypatch):
     _halt(env)
     _audit_down(monkeypatch)
-    r = env["client"].post(f"{API}/resume-scan", headers=env["fin"])
+    r = env["client"].post(f"{API}/resume-scan", headers=env["fin"], json={"reason": "checked"})
     assert r.status_code == 503 and r.json()["detail"]["code"] == "control_audit_failed"
     assert env["repo"].get_wallet(env["wallet"]["id"])["scan_halted_reason"]
 

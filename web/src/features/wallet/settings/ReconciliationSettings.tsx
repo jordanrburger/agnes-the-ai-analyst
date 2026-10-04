@@ -1,7 +1,7 @@
-import { Badge, Button, Textarea } from '@keboola/design'
+import { Badge, Button } from '@keboola/design'
 import { useMutation } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useCallback, useId, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { FactList, Note } from '../../../patterns'
 import { SectionCard } from '../../../patterns/SectionCard'
 import { controlsApi, type WalletControlResult } from '../api/controls'
@@ -11,8 +11,9 @@ import { reasonText } from '../reconciliation/text'
 import { ControlResultDialog, walletControlState } from '../shell/ControlResultDialog'
 import { useWalletApi } from '../shell/useWalletOverview'
 import { freshnessText } from '../shell/WalletStatusLine'
-import { useInvalidateWallet } from '../shell/WalletHeaderActions'
-import { money, REASON_MAX, utcText } from '../ui'
+import { useInvalidateWallet, useWalletExposure } from '../shell/WalletHeaderActions'
+import { networkLabel } from '../shell/network'
+import { ContainmentDialog, money, utcText } from '../ui'
 
 type Status = WalletOverview['reconciliation']['status']
 
@@ -41,46 +42,54 @@ function chainBalance(chain: WalletOverview['chain']): string {
   return at ? `${money(chain.balance_usd)} (observed ${at})` : money(chain.balance_usd)
 }
 
-function ResumeForm() {
+function ResumeForm({ network }: { network: string }) {
   const api = useWalletApi()
   const client = useMemo(() => controlsApi(api), [api])
   const invalidate = useInvalidateWallet()
-  const reasonId = useId()
-  const [reason, setReason] = useState('')
+  const [open, setOpen] = useState(false)
   const [result, setResult] = useState<WalletControlResult | null>(null)
+  const exposure = useWalletExposure(open)
   const resume = useMutation({
     mutationFn: (text: string) => client.resumeScan(text),
     onSuccess: (data) => {
+      setOpen(false)
       setResult(data)
-      setReason('')
       return invalidate()
     },
   })
+  const cancel = useCallback(() => {
+    setOpen(false)
+    resume.reset()
+  }, [resume])
   const close = useCallback(() => setResult(null), [])
-  const tooLong = reason.trim().length > REASON_MAX
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
-      <label htmlFor={reasonId}>Reason (optional)</label>
-      <Textarea
-        id={reasonId}
-        value={reason}
-        onValueChange={setReason}
-        minRows={2}
-        state={tooLong ? 'error' : 'default'}
-        aria-invalid={tooLong}
-      />
-      {tooLong && <span role="alert">{`The reason is longer than ${REASON_MAX} characters.`}</span>}
-      <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+      <span>
         <Button
           type="button"
           variant="primary"
-          disabled={resume.isPending || tooLong}
-          onClick={() => resume.mutate(reason)}
+          onClick={() => {
+            resume.reset()
+            setOpen(true)
+          }}
         >
-          {resume.isPending ? 'Resuming…' : 'Resume reconciliation'}
+          Resume reconciliation
         </Button>
-        {resume.isError && <span role="alert">{errorText(resume.error)}</span>}
       </span>
+      {open && (
+        <ContainmentDialog
+          open
+          control="resume_reconciliation"
+          scopeLabel={`The Agent Wallet on ${networkLabel(network)}`}
+          exposure={exposure.data}
+          exposureError={exposure.isError ? errorText(exposure.error) : null}
+          reasonRequired
+          busy={resume.isPending}
+          error={resume.isError ? errorText(resume.error) : null}
+          onCancel={cancel}
+          onConfirm={(reason) => resume.mutate(reason)}
+        />
+      )}
       {result && (
         <ControlResultDialog
           title="Reconciliation resumed"
@@ -147,7 +156,7 @@ export function ReconciliationSettings({ overview }: { overview: WalletOverview 
             <div className="tw:flex tw:flex-col tw:gap-2">
               <span>{HALTED_EFFECT}</span>
               {overview.can_control ? (
-                <ResumeForm />
+                <ResumeForm network={overview.network} />
               ) : (
                 <span>Someone who manages the Agent Wallet must resume reconciliation.</span>
               )}
@@ -156,7 +165,7 @@ export function ReconciliationSettings({ overview }: { overview: WalletOverview 
         )}
         <p className="tw:m-0">
           <Link to="/wallet/reconciliation">Open the reconciliation view</Link> for the ledger, the
-          period statement and the unexplained difference.
+          period statement and the unreconciled difference.
         </p>
       </div>
     </SectionCard>

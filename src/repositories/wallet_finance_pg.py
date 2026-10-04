@@ -9,6 +9,7 @@ from typing import Any, Literal, get_args
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.repositories.wallet_pg import merchant_totals_in
 from src.wallet.limits import day_bounds, month_bounds
 
 MAX_PAGE = 200
@@ -176,6 +177,20 @@ def _bound_export(conn: Connection, timeout_ms: int | None) -> None:
     )
 
 
+def _merchant_counts(conn: Connection) -> dict[str, dict[str, int]]:
+    rows = conn.execute(
+        sa.text(
+            "SELECT merchant_id, COUNT(*) AS total,"
+            " COUNT(*) FILTER (WHERE state = 'settled') AS settled,"
+            f" COUNT(*) FILTER (WHERE state IN {_PENDING_STATES}) AS pending,"
+            " COUNT(*) FILTER (WHERE state = 'released') AS released,"
+            " COUNT(*) FILTER (WHERE state = 'refused') AS refused"
+            " FROM wallet_purchases WHERE merchant_id IS NOT NULL GROUP BY merchant_id"
+        )
+    ).all()
+    return {r.merchant_id: {k: int(v) for k, v in r._mapping.items() if k != "merchant_id"} for r in rows}
+
+
 def _as_of(conn: Connection) -> datetime:
     return conn.execute(sa.text("SELECT transaction_timestamp()")).scalar_one()
 
@@ -232,8 +247,17 @@ class FinanceSnapshot:
     scan_checked_at: datetime | None
     scan_initialized: bool
     cursor_block: int | None
+    cursor_time: datetime | None
     halted_reason: str | None
     ledger_unknown_reason: Literal["no_journal_entries"] | None
+
+
+@dataclass(frozen=True)
+class MerchantSnapshot:
+    as_of: datetime
+    rows: list[dict[str, Any]]
+    totals: dict[str, dict[str, int]]
+    counts: dict[str, dict[str, int]]
 
 
 @dataclass(frozen=True)
@@ -536,8 +560,8 @@ class WalletFinancePgRepository:
             pending = _pending_figures(conn, wallet_id, now)
             wallet = conn.execute(
                 sa.text(
-                    "SELECT scan_checked_at, scan_cursor_block, scan_cursor_hash, scan_halted_reason"
-                    " FROM wallets WHERE id = :w"
+                    "SELECT scan_checked_at, scan_cursor_block, scan_cursor_hash, scan_cursor_time,"
+                    " scan_halted_reason FROM wallets WHERE id = :w"
                 ),
                 {"w": wallet_id},
             ).first()
@@ -566,6 +590,7 @@ class WalletFinancePgRepository:
             scan_checked_at=wallet.scan_checked_at,
             scan_initialized=wallet.scan_cursor_hash is not None,
             cursor_block=None if wallet.scan_cursor_hash is None else int(wallet.scan_cursor_block),
+            cursor_time=None if wallet.scan_cursor_hash is None else wallet.scan_cursor_time,
             halted_reason=wallet.scan_halted_reason,
             ledger_unknown_reason="no_journal_entries" if ledger_balance is None else None,
         )
@@ -866,14 +891,16 @@ class WalletFinancePgRepository:
 
     def merchant_counts(self) -> dict[str, dict[str, int]]:
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    "SELECT merchant_id, COUNT(*) AS total,"
-                    " COUNT(*) FILTER (WHERE state = 'settled') AS settled,"
-                    f" COUNT(*) FILTER (WHERE state IN {_PENDING_STATES}) AS pending,"
-                    " COUNT(*) FILTER (WHERE state = 'released') AS released,"
-                    " COUNT(*) FILTER (WHERE state = 'refused') AS refused"
-                    " FROM wallet_purchases WHERE merchant_id IS NOT NULL GROUP BY merchant_id"
-                )
-            ).all()
-        return {r.merchant_id: {k: int(v) for k, v in r._mapping.items() if k != "merchant_id"} for r in rows}
+            return _merchant_counts(conn)
+
+    def merchant_snapshot(self, now: datetime) -> MerchantSnapshot:
+        _aware(now, "now")
+        with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
+            as_of = _as_of(conn)
+            rows = [
+                dict(r._mapping)
+                for r in conn.execute(sa.text("SELECT * FROM merchants ORDER BY created_at DESC, id")).all()
+            ]
+            totals = merchant_totals_in(conn, now)
+            counts = _merchant_counts(conn)
+        return MerchantSnapshot(as_of=as_of, rows=rows, totals=totals, counts=counts)

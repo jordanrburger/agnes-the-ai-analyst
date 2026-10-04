@@ -3511,6 +3511,7 @@ class TestAdminWalletSecrets:
 class TestWalletMandates:
     COVERED_ROUTES: ClassVar[set[str]] = {
         "PUT /api/v1/wallet/allowances/{user_id}",
+        "PUT /api/v1/wallet/allowances/{user_id}/freeze",
         "GET /api/v1/wallet/allowances",
         "POST /api/v1/wallet/mandates",
         "GET /api/v1/wallet/mandates",
@@ -3525,6 +3526,9 @@ class TestWalletMandates:
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         body = {"daily_usd": "2", "monthly_usd": "10", "frozen": False}
         put = c.put("/api/v1/wallet/allowances/admin1", json=body, headers=h)
+        frozen = c.put(
+            "/api/v1/wallet/allowances/admin1/freeze", json={"frozen": True, "reason": "smoke"}, headers=h
+        )
         listed = c.get("/api/v1/wallet/allowances", headers=h)
         mandates = c.get("/api/v1/wallet/mandates", headers=h)
         revoked = c.delete("/api/v1/wallet/mandates/missing", headers=h)
@@ -3547,11 +3551,12 @@ class TestWalletMandates:
         )
         assert create.status_code == 404
         if seeded_app_both["backend"] == "duckdb":
-            for r in (put, listed, mandates, revoked, finance_mandates, revocation, people, funding_users):
+            for r in (put, frozen, listed, mandates, revoked, finance_mandates, revocation, people, funding_users):
                 assert r.status_code == 501
                 assert r.json()["error"] == "requires_postgres_backend"
             return
         assert put.status_code == 200, put.text
+        assert frozen.status_code == 200 and frozen.json()["after"]["frozen"] is True, frozen.text
         assert [a["user"]["id"] for a in listed.json()] == ["admin1"]
         assert mandates.json() == []
         assert revoked.status_code == 404
@@ -3622,9 +3627,9 @@ class TestWalletFinanceAccess:
         usage = c.get(f"{base}/usage", headers=h)
         writes = (
             c.put(f"{base}/missing/revocation", headers=h, json={"reason": "r"}),
-            c.put(f"{base}/missing/sharing", headers=h, json={"sharing": ["self"]}),
-            c.delete(f"{base}/missing/sharing-lock", headers=h),
-            c.post(f"{base}/missing/provisioning", headers=h),
+            c.put(f"{base}/missing/sharing", headers=h, json={"sharing": ["self"], "reason": "r"}),
+            c.delete(f"{base}/missing/sharing-lock", headers=h, params={"reason": "r"}),
+            c.post(f"{base}/missing/provisioning", headers=h, json={"reason": "r"}),
             c.post(f"{base}/missing/test-calls", headers=h, json={"tool": "apify_search_actors", "arguments": {}}),
         )
         if seeded_app_both["backend"] == "duckdb":
@@ -3745,7 +3750,7 @@ class TestWalletFinance:
             c.get("/api/v1/wallet/notices", headers=h),
             c.post("/api/v1/wallet/freeze", headers=h, json={"reason": "smoke"}),
             c.post("/api/v1/wallet/unfreeze", headers=h, json={}),
-            c.post("/api/v1/wallet/resume-scan", headers=h, json={}),
+            c.post("/api/v1/wallet/resume-scan", headers=h, json={"reason": "smoke"}),
             c.get("/api/v1/wallet/finance/purchases/missing", headers=h),
             c.get("/api/v1/wallet/finance/reconciliation", headers=h),
             c.get("/api/v1/wallet/finance/ledger", headers=h),

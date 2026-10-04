@@ -515,31 +515,39 @@ def test_resume_scan_clears_the_halt_of_the_live_wallet(env):
     with pytest.raises(WalletRefused) as exc:
         _reserve(env)
     assert exc.value.code == Refusal.wallet_halted
-    r = env["client"].post(f"{API}/resume-scan", headers=env["fin"])
+    r = env["client"].post(f"{API}/resume-scan", headers=env["fin"], json={"reason": "checked"})
     assert r.status_code == 200, r.text
     assert r.json()["after"]["id"] == env["wallet"]["id"]
     assert env["repo"].get_wallet(env["wallet"]["id"])["scan_halted_reason"] is None
     assert _reserve(env)["state"] == "reserved"
-    again = env["client"].post(f"{API}/resume-scan", headers=env["fin"])
+    again = env["client"].post(f"{API}/resume-scan", headers=env["fin"], json={"reason": "checked"})
     assert again.status_code == 409
     assert again.json()["detail"]["code"] == "scan_not_halted"
+
+
+def test_resume_scan_needs_a_reason(env):
+    _halt(env)
+    for body in (None, {}, {"reason": "   "}):
+        r = env["client"].post(f"{API}/resume-scan", headers=env["fin"], json=body)
+        assert r.status_code == 422 and r.json()["detail"]["code"] == "reason_required"
+    assert env["repo"].get_wallet(env["wallet"]["id"])["scan_halted_reason"]
 
 
 def test_resume_scan_of_a_retired_wallet_by_id(env):
     env["repo"].create_wallet("0x" + "ef" * 20, "base-sepolia", ASSET)
     _halt(env)
-    r = env["client"].post(f"{API}/resume-scan", headers=env["fin"], json={"wallet_id": env["wallet"]["id"]})
+    r = env["client"].post(f"{API}/resume-scan", headers=env["fin"], json={"wallet_id": env["wallet"]["id"], "reason": "checked"})
     assert r.status_code == 200, r.text
     assert r.json()["after"]["status"] == "retired"
     assert env["repo"].get_wallet(env["wallet"]["id"])["scan_halted_reason"] is None
 
 
 def test_resume_scan_unknown_wallet_is_404(env):
-    r = env["client"].post(f"{API}/resume-scan", headers=env["fin"], json={"wallet_id": "missing"})
+    r = env["client"].post(f"{API}/resume-scan", headers=env["fin"], json={"wallet_id": "missing", "reason": "checked"})
     assert r.status_code == 404
     assert r.json()["detail"]["code"] == "wallet_not_found"
     env["repo"].retire_live_wallet()
-    r = env["client"].post(f"{API}/resume-scan", headers=env["fin"])
+    r = env["client"].post(f"{API}/resume-scan", headers=env["fin"], json={"reason": "checked"})
     assert r.status_code == 404
     assert r.json()["detail"]["code"] == "wallet_not_provisioned"
 
@@ -548,10 +556,10 @@ def test_resume_scan_needs_the_grant_and_a_human_credential(env):
     from src.repositories import agents_repo
 
     _halt(env)
-    assert env["client"].post(f"{API}/resume-scan", headers=env["owner"]).status_code == 403
+    assert env["client"].post(f"{API}/resume-scan", headers=env["owner"], json={"reason": "checked"}).status_code == 403
     agent = agents_repo().get_or_create_default("fin1")
     h = _agent_pat("fin1", "fin@test.com", agent["id"])
-    assert env["client"].post(f"{API}/resume-scan", headers=h).status_code in (401, 403)
+    assert env["client"].post(f"{API}/resume-scan", headers=h, json={"reason": "checked"}).status_code in (401, 403)
     assert env["repo"].get_wallet(env["wallet"]["id"])["scan_halted_reason"] is not None
 
 
@@ -559,7 +567,7 @@ def test_resume_scan_is_audited(env):
     from src.repositories import audit_repo
 
     _halt(env)
-    env["client"].post(f"{API}/resume-scan", headers=env["fin"])
+    env["client"].post(f"{API}/resume-scan", headers=env["fin"], json={"reason": "checked"})
     rows = audit_repo().query(action_prefix="wallet.scan.resume", limit=10)[0]
     assert [r["action"] for r in rows] == ["wallet.scan.resume"]
     assert rows[0]["resource"] == f"wallet:{env['wallet']['id']}"

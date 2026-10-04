@@ -188,11 +188,17 @@ describe('Wallet purchased access', () => {
     const dialog = dialogNamed(/Narrow who may call Apify access/)
     expect(within(dialog).queryByLabelText('Everyone')).toBeNull()
     fireEvent.click(within(dialog).getByLabelText('Operations'))
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Narrow and lock' }))
+    const confirm = within(dialog).getByRole('button', { name: 'Narrow and lock' })
+    expect(confirm).toBeDisabled()
+    fireEvent.change(within(dialog).getByLabelText('Reason (required)'), {
+      target: { value: 'Too wide' },
+    })
+    fireEvent.click(confirm)
     const result = await screen.findByRole('dialog', { name: 'Sharing narrowed and locked' })
     expect(within(result).getByText('Groups: Sales')).toBeInTheDocument()
     expect(await bodyOf('PUT', `${ACCESS_PATH}/acc1/sharing`)).toEqual({
       sharing: ['group:grp-sales'],
+      reason: 'Too wide',
     })
   })
 
@@ -207,10 +213,15 @@ describe('Wallet purchased access', () => {
       },
     })
     fireEvent.click((await row()).getByRole('button', { name: 'Unlock' }))
-    fireEvent.click(
-      within(dialogNamed(/Unlock sharing of Apify access/)).getByRole('button', { name: 'Unlock' }),
-    )
+    const dialog = within(dialogNamed(/Unlock sharing of Apify access/))
+    expect(dialog.getByRole('button', { name: 'Unlock' })).toBeDisabled()
+    fireEvent.change(dialog.getByLabelText('Reason (required)'), {
+      target: { value: 'Reviewed' },
+    })
+    fireEvent.click(dialog.getByRole('button', { name: 'Unlock' }))
     const result = await screen.findByRole('dialog', { name: 'Sharing unlocked' })
+    const unlock = requestsTo('DELETE', `${ACCESS_PATH}/acc1/sharing-lock`)
+    expect(new URL(unlock[0]!.url).searchParams.get('reason')).toBe('Reviewed')
     expect(within(result).getByText('Yes')).toBeInTheDocument()
     expect(within(result).getByText('No')).toBeInTheDocument()
   })
@@ -229,10 +240,16 @@ describe('Wallet purchased access', () => {
     const r = await row()
     expect(r.getByText(/setup failed at the merchant/)).toBeInTheDocument()
     fireEvent.click(r.getByRole('button', { name: 'Reprovision' }))
-    fireEvent.click(
-      within(dialogNamed(/Reprovision Apify access/)).getByRole('button', { name: 'Reprovision' }),
-    )
+    const dialog = within(dialogNamed(/Reprovision Apify access/))
+    expect(dialog.getByRole('button', { name: 'Reprovision' })).toBeDisabled()
+    fireEvent.change(dialog.getByLabelText('Reason (required)'), {
+      target: { value: 'Merchant fixed' },
+    })
+    fireEvent.click(dialog.getByRole('button', { name: 'Reprovision' }))
     const result = await screen.findByRole('dialog', { name: 'Access reprovisioned' })
+    expect(await bodyOf('POST', `${ACCESS_PATH}/acc1/provisioning`)).toEqual({
+      reason: 'Merchant fixed',
+    })
     expect(within(result).getByText('Setup failed')).toBeInTheDocument()
     expect(within(result).getByText('Active')).toBeInTheDocument()
   })
@@ -253,6 +270,9 @@ describe('Wallet purchased access', () => {
     )
     fireEvent.click((await row()).getByRole('button', { name: 'Reprovision' }))
     const dialog = dialogNamed(/Reprovision Apify access/)
+    fireEvent.change(within(dialog).getByLabelText('Reason (required)'), {
+      target: { value: 'Retry' },
+    })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Reprovision' }))
     expect(
       await screen.findByText(/Reprovision failed: Reprovisioning failed at the merchant/),
