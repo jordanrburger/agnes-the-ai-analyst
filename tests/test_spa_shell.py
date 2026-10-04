@@ -280,6 +280,46 @@ def test_wallet_purchase_entity_404(monkeypatch: pytest.MonkeyPatch) -> None:
     assert lookup.exists("pur_1", user) is False
 
 
+def test_wallet_detail_entities_404(monkeypatch: pytest.MonkeyPatch) -> None:
+    import src.repositories as repositories
+    from src.repositories import RequiresPostgresBackend
+
+    user = {"id": "u1", "email": "u1@example.com"}
+
+    class _Users:
+        def get_by_id(self, user_id: str) -> dict | None:
+            return {"id": user_id} if user_id == "u_known" else None
+
+    class _Wallet:
+        def list_merchants(self) -> list[dict]:
+            return [{"id": "m_known"}]
+
+        def get_mandate(self, mandate_id: str) -> dict | None:
+            return {"id": mandate_id} if mandate_id == "md_known" else None
+
+    monkeypatch.setattr(repositories, "users_repo", lambda: _Users())
+    monkeypatch.setattr(repositories, "wallet_repo", lambda: _Wallet())
+
+    cases = [
+        ("wallet_person", "user_not_found", "u_known", "u_gone"),
+        ("wallet_merchant", "merchant_not_found", "m_known", "m_gone"),
+        ("wallet_mandate", "mandate_not_found", "md_known", "md_gone"),
+    ]
+    for name, code, known, gone in cases:
+        lookup = ENTITIES[name]
+        assert lookup.not_found == code
+        assert lookup.exists(known, user) is True
+        assert lookup.exists(gone, user) is False
+
+    def _duckdb() -> None:
+        raise RequiresPostgresBackend("wallet")
+
+    monkeypatch.setattr(repositories, "wallet_repo", _duckdb)
+    monkeypatch.setattr(repositories, "users_repo", _duckdb)
+    for name, _code, known, _gone in cases:
+        assert ENTITIES[name].exists(known, user) is False
+
+
 # ---------------------------------------------------------------- brand tokens
 
 
