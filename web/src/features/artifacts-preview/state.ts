@@ -10,9 +10,10 @@ function text(raw: unknown): string | undefined {
 export function validateSearch(raw: Record<string, unknown>): PreviewSearch {
   const out: PreviewSearch = {}
   const view = COLLECTIONS.find((c) => c === raw.view)
-  if (view && view !== 'all') out.view = view
+  if (raw.status === 'trashed') out.view = 'trash'
+  else if (view && view !== 'all') out.view = view
   const status = STATUSES.find((s) => s === raw.status)
-  if (status && status !== 'all') out.status = status
+  if (status && status !== 'all' && out.view !== 'trash') out.status = status
   for (const key of ['q', 'topic', 'owner', 'agent', 'label', 'sel'] as const) {
     const value = text(raw[key])
     if (value !== undefined) out[key] = value
@@ -80,9 +81,12 @@ export function currentPageLink(search: PreviewSearch): string {
   const params = new URLSearchParams()
   if (search.q) params.set('q', search.q)
   const collection = collectionOf(search)
-  if (collection === 'mine' || collection === 'shared') params.set('view', collection)
-  const status = statusOf(search)
-  if (status === 'final' || status === 'draft') params.set('status', status)
+  if (collection === 'trash') params.set('status', 'trashed')
+  else {
+    if (collection === 'mine' || collection === 'shared') params.set('view', collection)
+    const status = statusOf(search)
+    if (status === 'final' || status === 'draft') params.set('status', status)
+  }
   const qs = params.toString()
   return qs ? `/artifacts?${qs}` : '/artifacts'
 }

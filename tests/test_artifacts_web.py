@@ -2418,3 +2418,8 @@ def test_banner_absent_when_switch_off(web_client, owner_headers, preview_on):
 def test_banner_link_preserves_filters(web_client, owner_headers, preview_on):
     text = web_client.get("/artifacts?q=pricing&status=final&view=all", headers=owner_headers).text
     assert 'href="/artifacts-preview?q=pricing&amp;status=final&amp;view=all"' in text
+
+
+def test_banner_link_maps_trashed_status_to_the_trash_view(web_client, owner_headers, preview_on):
+    text = web_client.get("/artifacts?q=old&status=trashed", headers=owner_headers).text
+    assert 'href="/artifacts-preview?q=old&amp;view=trash"' in text

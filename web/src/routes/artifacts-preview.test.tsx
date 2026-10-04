@@ -359,6 +359,13 @@ describe('ArtifactsPreviewPage', () => {
     expect(link).toHaveAttribute('href', '/artifacts?q=roadmap&view=mine&status=final')
   })
 
+  it('a legacy status=trashed link opens the trash view and links back to it', async () => {
+    mount({}, '/artifacts-preview?status=trashed&q=old')
+    await waitFor(() => expect(listRequests('trashed').length).toBeGreaterThan(0))
+    const link = await screen.findByRole('link', { name: 'Back to the current page' })
+    expect(link).toHaveAttribute('href', '/artifacts?q=old&status=trashed')
+  })
+
   it('trash lists trashed artifacts only', async () => {
     mount({}, '/artifacts-preview?view=trash')
     await waitFor(() => expect(listRequests('trashed').length).toBeGreaterThan(0))
