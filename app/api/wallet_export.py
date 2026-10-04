@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager
-from typing import Any
+from typing import Any, TypeVar
 
 from fastapi import HTTPException
 from starlette.concurrency import iterate_in_threadpool
@@ -58,7 +58,10 @@ def export_slot() -> Iterator[None]:
             _running -= 1
 
 
-def open_export[T](source: Callable[[int], AbstractContextManager[T]]) -> tuple[ExitStack, T]:
+_T = TypeVar("_T")
+
+
+def open_export(source: Callable[[int], AbstractContextManager[_T]]) -> tuple[ExitStack, _T]:
     stack = ExitStack()
     try:
         stack.enter_context(export_slot())

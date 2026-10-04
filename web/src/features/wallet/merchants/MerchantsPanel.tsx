@@ -48,7 +48,10 @@ export function bodyFor(action: MerchantAction, reason: string): MerchantStatusB
 function StatusLegend() {
   return (
     <section aria-label="What the merchant limits mean" className="tw:flex tw:flex-col tw:gap-1">
-      <dl className="tw:m-0 tw:grid tw:gap-x-4 tw:gap-y-1 tw:text-sm tw:md:grid-cols-[max-content_1fr]">
+      <dl
+        className="tw:m-0 tw:grid tw:gap-x-4 tw:gap-y-1 tw:text-sm"
+        style={{ gridTemplateColumns: 'max-content 1fr' }}
+      >
         {MERCHANT_STATUSES.map((status) => (
           <div key={status} className="tw:contents">
             <dt className="tw:font-semibold">{MERCHANT_STATUS_TEXT[status]}</dt>
