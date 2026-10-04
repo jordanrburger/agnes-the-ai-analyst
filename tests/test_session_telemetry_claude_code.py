@@ -169,3 +169,26 @@ def test_odd_span_values_never_sink_the_batch():
     assert {e.event_key for e in events} == {"t:9", "r:9", "t:ok", "r:ok"}
     by_key = {e.event_key: e for e in events}
     assert by_key["t:9"].attrs == {"command": '{"argv": ["ls"]}'} and by_key["t:9"].tool_name == "3"
+
+
+def _tool_ids(path):
+    lines = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    return {
+        block["id"]
+        for line in lines
+        if line.get("type") == "assistant"
+        for block in line["message"]["content"]
+        if isinstance(block, dict) and block.get("type") == "tool_use"
+    }
+
+
+def test_a_subagents_tool_calls_carry_the_agent():
+    from src.session_telemetry.legacy_turns import rows_from_events
+
+    rows = rows_from_events(_events("claude_subagent_tool"), source="telemetry")
+    tools = [r for r in rows if r["kind"] in ("tool_call", "tool_result")]
+    main = _tool_ids(fixture_dir("claude_subagent_tool") / "transcript.jsonl")
+    sub = _tool_ids(fixture_dir("claude_subagent_tool") / "subagent-1.jsonl")
+    assert main and sub and {r["ref"] for r in tools} == main | sub
+    assert {r["ref"] for r in tools if r["agent"]} == sub
+    assert len([r for r in tools if r["agent"]]) == 2 * len(sub)

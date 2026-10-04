@@ -181,6 +181,7 @@ def events_from_spans(spans: Iterable[Span]) -> list[SessionEvent]:
         command = as_text(a.get("full_command"))
         attrs = {"command": command} if command else {}
         tool_name = as_id(a.get("tool_name"))
+        agent = as_id(a.get("agent_id"))
         out.append(
             make_event(
                 CLIENT,
@@ -190,6 +191,7 @@ def events_from_spans(spans: Iterable[Span]) -> list[SessionEvent]:
                 start,
                 tool_name=tool_name,
                 ref=tool_id,
+                agent=agent,
                 attrs=attrs,
             )
         )
@@ -202,6 +204,7 @@ def events_from_spans(spans: Iterable[Span]) -> list[SessionEvent]:
                 end,
                 tool_name=tool_name,
                 ref=tool_id,
+                agent=agent,
                 content=_output(span),
                 is_error=failed,
             )

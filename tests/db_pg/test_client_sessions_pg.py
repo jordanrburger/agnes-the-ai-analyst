@@ -521,7 +521,7 @@ def _telemetry_of(signal, body):
 
 
 @pytest.mark.parametrize("with_file", [False, True])
-@pytest.mark.parametrize("name", ["codex_basic", "codex_multi"])
+@pytest.mark.parametrize("name", ["codex_basic", "codex_multi", "claude_subagent_tool"])
 def test_a_captured_session_through_the_store_keeps_the_files_summary(repo, name, with_file):
     from services.session_pipeline.codex_rollout import convert
     from services.session_processors.usage_lib import compute_summary, iter_events

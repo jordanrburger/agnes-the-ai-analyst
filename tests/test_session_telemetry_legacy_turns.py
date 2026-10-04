@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 
 from services.session_pipeline.codex_rollout import convert
@@ -8,7 +9,7 @@ from src.session_telemetry.events import make_event
 from src.session_telemetry.legacy_turns import legacy_turns, rows_from_events
 from src.session_telemetry.otlp import decode_logs, decode_traces
 from src.session_telemetry.transcript import events_from_transcript
-from tests.session_telemetry_fixtures import batches, transcript_lines
+from tests.session_telemetry_fixtures import batches, fixture_dir, transcript_lines
 
 FIELDS = (
     "assistant_messages",
@@ -43,7 +44,7 @@ def _telemetry_turns(name, include_agents):
 
 
 def test_summary_from_telemetry_equals_summary_from_the_file():
-    for name in ("claude_rich", "claude_slash"):
+    for name in ("claude_rich", "claude_slash", "claude_subagent_tool"):
         from_file = _summary(transcript_lines(name))
         from_telemetry = _summary(_telemetry_turns(name, include_agents=False))
         assert {k: from_telemetry[k] for k in FIELDS} == {k: from_file[k] for k in FIELDS}, name
@@ -64,6 +65,16 @@ def test_codex_summary_from_telemetry_equals_summary_from_the_file():
         from_file = _summary(convert(transcript_lines(name)))
         from_telemetry = _summary(_telemetry_turns(name, include_agents=False))
         assert {k: from_telemetry[k] for k in fields} == {k: from_file[k] for k in fields}, name
+
+
+def test_with_agents_the_tool_calls_are_the_main_and_the_subagent_files():
+    directory = fixture_dir("claude_subagent_tool")
+    files = [transcript_lines("claude_subagent_tool")]
+    for path in sorted(directory.glob("subagent-*.jsonl")):
+        files.append([json.loads(line) for line in path.read_text().splitlines() if line.strip()])
+    expected = sum(_summary(lines)["tool_calls"] for lines in files)
+    assert len(files) == 2
+    assert _summary(_telemetry_turns("claude_subagent_tool", include_agents=True))["tool_calls"] == expected
 
 
 def test_subagent_calls_add_tokens_and_turns():
