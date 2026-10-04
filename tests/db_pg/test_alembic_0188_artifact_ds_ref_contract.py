@@ -96,6 +96,10 @@ def test_backfill_resolves_only_what_provenance_proves(pg_engine):
                 (5, "ds_gone@1", "2026-04-03T00:00:00Z"),
                 (6, None, "2026-04-04T00:00:00Z"),
                 (7, "gone@1", "2026-04-05T00:00:00Z"),
+                (8, "brand@02", "2026-04-06T00:00:00Z"),
+                (9, "ds_kept@01", "2026-04-07T00:00:00Z"),
+                (10, " brand@1 ", "2026-04-08T00:00:00Z"),
+                (11, "not a ref", "2026-04-09T00:00:00Z"),
             ],
             head=1,
         )
@@ -111,6 +115,10 @@ def test_backfill_resolves_only_what_provenance_proves(pg_engine):
         assert _version(conn, "pub1", 5) == ("ds_gone@1", "unresolved")
         assert _version(conn, "pub1", 6) == (None, None)
         assert _version(conn, "pub1", 7) == ("gone@1", "unresolved")
+        assert _version(conn, "pub1", 8) == ("ds_old@2", "resolved")
+        assert _version(conn, "pub1", 9) == ("ds_kept@1", "resolved")
+        assert _version(conn, "pub1", 10) == ("ds_old@1", "resolved")
+        assert _version(conn, "pub1", 11) == ("not a ref", "unresolved")
         heads = dict(conn.execute(sa.text("SELECT id, design_system_ref FROM artifacts")).all())
     assert heads == {"pub1": "ds_old@1", "pub2": "fresh@1"}
 

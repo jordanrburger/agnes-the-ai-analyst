@@ -7474,12 +7474,11 @@ def register_foundation_tools(
             payload["title"] = title
         if note is not None:
             payload["note"] = note
-        if design_system is not None and clear_design_system:
-            raise ValueError("send either design_system or clear_design_system, not both")
-        if design_system is not None:
-            payload["design_system"] = design_system
-        elif clear_design_system:
-            payload["design_system"] = None
+        from src.artifacts.service import RefChange
+
+        design_change = RefChange.from_tool_args(design_system, clear_design_system)
+        if design_change.kind != "omitted":
+            payload["design_system"] = design_change.value
         if queries is not None:
             payload["queries"] = queries
         if require_head:

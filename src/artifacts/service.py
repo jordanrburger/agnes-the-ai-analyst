@@ -323,6 +323,14 @@ class RefChange:
         return cls("replace", raw)
 
     @classmethod
+    def from_tool_args(cls, value: Any, clear: bool) -> RefChange:
+        if value is not None and clear:
+            raise ValueError("send either design_system or clear_design_system, not both")
+        if clear:
+            return cls("clear")
+        return cls.of(value)
+
+    @classmethod
     def from_request(cls, fields_set: set[str] | frozenset[str], field: str, value: Any) -> RefChange:
         if field not in fields_set:
             return cls("omitted")

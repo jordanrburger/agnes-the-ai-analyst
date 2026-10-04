@@ -1474,15 +1474,17 @@ def test_an_explicit_clear_removes_the_design_system_and_keeps_the_document(svc,
     assert _submit(svc, pub, base_version=2)["design_system_ref"] is None
 
 
-def test_an_inherited_design_system_that_is_gone_refuses_the_publish_atomically(svc):
+def test_an_inherited_design_system_that_is_gone_refuses_the_publish_atomically(svc, store):
     from src.artifacts.service import RefChange
 
     a = _named_design_system(svc, "brand-a")
     pub = _create(svc, design_system_ref=f"{a}@1")
     svc.design_systems.delete(a)
+    blobs = dict(store.objects)
     with pytest.raises(ArtifactError) as exc:
         _submit(svc, pub)
     assert exc.value.code == "design_system_unavailable" and exc.value.status == 409
+    assert store.objects == blobs
     assert [v["number"] for v in svc.repo.list_versions(pub["id"], states=("live", "reserved"))] == [1]
     assert _submit(svc, pub, design_system_ref=RefChange("clear"))["design_system_ref"] is None
 
@@ -1524,33 +1526,44 @@ def test_the_artifacts_design_system_ref_follows_the_served_head(svc):
     assert svc.repo.get(pub["id"])["design_system_ref"] == f"{c}@1"
 
 
-def test_a_late_finalize_never_relabels_the_head_with_its_design_system(svc):
+def _during_upload_of(store, monkeypatch, version: int, action):
+    original = store.put_bytes
+    fired = {"done": False}
+
+    def put_bytes(key, data, md5):
+        if not fired["done"] and f"/v{version}/" in key:
+            fired["done"] = True
+            action()
+        return original(key, data, md5)
+
+    monkeypatch.setattr(store, "put_bytes", put_bytes)
+    return fired
+
+
+def test_a_late_finalize_through_the_service_never_relabels_the_head(svc, store, monkeypatch):
     a = _named_design_system(svc, "brand-a")
     b = _named_design_system(svc, "brand-b")
     pub = _create(svc)
-    repo = svc.repo
-    with repo.engine.begin() as conn:
-        late = repo.allocate_version_number(conn, pub["id"])
-        repo.reserve_version(
-            conn,
-            pub["id"],
-            late,
-            author_user_id="u1",
-            author_agent_id=None,
-            title="late",
-            note=None,
-            base_version=1,
-            source_type="html",
-            html_key=f"artifacts/{pub['id']}/v{late}/index.html",
-            source_key=None,
-            design_system_ref=f"{a}@1",
-        )
+    fired = _during_upload_of(
+        store, monkeypatch, 2, lambda: _submit(svc, pub, design_system_ref=f"{b}@1", content={"html": "<p>v3</p>"})
+    )
+    late = _submit(svc, pub, design_system_ref=f"{a}@1")
+    assert fired["done"] and late["number"] == 2
+    artifact = svc.repo.get(pub["id"])
+    assert artifact["head_version"] == 3
+    assert artifact["design_system_ref"] == f"{b}@1"
+
+
+def test_overlapping_publishes_each_inherit_their_own_base(svc, store, monkeypatch):
+    a = _named_design_system(svc, "brand-a")
+    b = _named_design_system(svc, "brand-b")
+    pub = _create(svc, design_system_ref=f"{a}@1")
     _submit(svc, pub, design_system_ref=f"{b}@1")
-    with repo.engine.begin() as conn:
-        repo.finalize_version(conn, pub["id"], late, state="live", html_bytes=1, source_bytes=0, html_sha256=None)
-        head = repo.recompute_head(conn, pub["id"])
-    assert head != late
-    assert repo.get(pub["id"])["design_system_ref"] == f"{b}@1"
+    inner: dict = {}
+    _during_upload_of(store, monkeypatch, 3, lambda: inner.update(_submit(svc, pub, base_version=2)))
+    outer = _submit(svc, pub, base_version=1)
+    assert outer["number"] == 3 and outer["design_system_ref"] == f"{a}@1"
+    assert inner["number"] == 4 and inner["design_system_ref"] == f"{b}@1"
 
 
 def test_reader_urls_cover_the_five_reader_entry_points(svc):
@@ -2512,6 +2525,7 @@ def test_the_approval_card_agrees_with_the_real_write_on_a_valid_design_system(s
         "base": None,
         "current": None,
         "changed": True,
+        "verified": True,
     }
     version = _submit(svc, pub, content={"markdown": "# x"}, design_system_ref=ref)
     assert svc.repo.get_version(pub["id"], version["number"])["design_system_ref"] == ref
