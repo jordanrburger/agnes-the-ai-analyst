@@ -1,3 +1,0 @@
-### Changed
-
-- The Allowances section of `/wallet` picks the person from a directory search (name and email, keyboard operable, your own account included) instead of a typed email, and shows each Spending Allowance with today's and this month's usage (used plus pending against the limit, by purchase date in UTC) and what is left, stating that what is left is not guaranteed because Spending Mandates, merchant limits and the wallet balance also apply. "Set by" and "Frozen by" show a person, not an ID. Freezing a person is a visibly labelled control that asks for a reason, shows the Remaining Exposure before the action and what changed after it; a Freeze action also sits on each row. Finance Readers see the list without any action.

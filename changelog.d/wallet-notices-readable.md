@@ -1,3 +1,0 @@
-### Changed
-
-- The Wallet's Notices section at `/wallet/notices` reads as a notice log instead of a list of raw event tags. Each notice shows its severity, a readable event name with a one-line explanation of what that kind of event means, the message as plain text, a link to the related record (such as the purchase) and when it was raised and sent; the raw kind and identifiers sit under "Technical detail". Wallet addresses and transaction hashes are shortened with a copy button. The kind filter lives in the URL so a filtered view can be shared, "Clear filters" resets it, and a note separates the live conditions shown at the top of the page from the log, which also keeps notices whose condition has ended. A sent notice is not marked as handled.

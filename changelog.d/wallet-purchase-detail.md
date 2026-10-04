@@ -1,3 +1,0 @@
-### Added
-
-- Every Wallet Purchase has its own page at `/wallet/purchases/<id>`: who funded it, which agent made it under which Spending Mandate, the Merchant, the purpose and expected deliverable as the agent stated them, the Payment State beside the Delivery Outcome, a timeline of the events Agnes recorded (a missing time reads "Time not recorded"), the settlement transaction on the purchase's own network, and collapsed technical details holding the HTTP status, hashes and nonce. People who can control the wallet can revoke the mandate, block the Merchant or freeze the Funding User from the page, each with a reason, the Remaining Exposure before the action and what changed after it.
