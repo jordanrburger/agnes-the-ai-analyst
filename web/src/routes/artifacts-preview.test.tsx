@@ -137,6 +137,23 @@ describe('ArtifactsPreviewPage', () => {
     expect(screen.getByRole('heading', { name: 'Drafts' })).toBeInTheDocument()
   })
 
+  it('drops the owner and access columns on a narrow screen', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({
+      matches: q === '(max-width: 900px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    mount()
+    await screen.findByText('Rough notes')
+    expect(screen.queryByText('Grace Hopper')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Copy link to/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Rough notes' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: 'Watch' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Copy link' })).toBeInTheDocument()
+    vi.unstubAllGlobals()
+  })
+
   it('records the visit once on load with a POST, never on the GET', async () => {
     mount()
     await screen.findByText('Quarterly review')
@@ -289,6 +306,19 @@ describe('ArtifactsPreviewPage', () => {
     expect(link).toHaveAttribute('href', '/me/artifact-watches')
   })
 
+  it('shows channel setup inside the open inspector when Watch there fails', async () => {
+    handlers.set('POST /api/artifacts/f1/watches', () =>
+      json({ detail: { error: 'no_default_channel', message: 'no default' } }, 409),
+    )
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Quarterly review' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Watch' }))
+    expect(
+      await within(dialog).findByRole('link', { name: 'Set up a watch channel' }),
+    ).toHaveAttribute('href', '/me/artifact-watches')
+  })
+
   it('feedback popover sends vote and comment', async () => {
     let body: unknown = null
     handlers.set('PUT /api/ui-previews/artifacts-list/feedback', async (req) => {
@@ -343,9 +373,14 @@ describe('ArtifactsPreviewPage', () => {
       total: 0,
     })
     expect(await screen.findByText('No artifacts yet. Publish your first one.')).toBeInTheDocument()
-    const links = screen.getAllByRole('link', { name: 'New artifact' })
-    expect(links).toHaveLength(2)
-    for (const link of links) expect(link).toHaveAttribute('href', '/artifacts?new=1')
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+    const buttons = screen.getAllByRole('button', { name: 'New artifact' })
+    expect(buttons).toHaveLength(2)
+    for (const button of buttons) fireEvent.click(button)
+    expect(assign).toHaveBeenCalledTimes(2)
+    expect(assign).toHaveBeenCalledWith('/artifacts?new=1')
+    vi.unstubAllGlobals()
   })
 
   it('shows nothing-found for a search with a clear action', async () => {

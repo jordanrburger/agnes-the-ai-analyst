@@ -2,7 +2,7 @@ import { Button, TextInput } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { FactList, SidePanel, StateView, type Fact } from '../../patterns'
-import { KEYS, type PreviewApi } from './api'
+import { KEYS, WATCH_CHANNELS_PATH, type PreviewApi } from './api'
 import { accessCopy, editedText } from './format'
 import type { AccessLabel, ArtifactRowData } from './types'
 
@@ -51,9 +51,22 @@ interface InspectorProps {
   currentUserId: string | null
   onClose: () => void
   onTag: (id: string, body: { add?: string[]; remove?: string[] }) => void
+  onWatch: (row: ArtifactRowData) => void
+  onCopyLink: (row: ArtifactRowData) => void
+  needsChannel?: boolean
 }
 
-export function Inspector({ id, row, api, currentUserId, onClose, onTag }: InspectorProps) {
+export function Inspector({
+  id,
+  row,
+  api,
+  currentUserId,
+  onClose,
+  onTag,
+  onWatch,
+  onCopyLink,
+  needsChannel = false,
+}: InspectorProps) {
   const [label, setLabel] = useState('')
   const fetched = useQuery({
     queryKey: KEYS.detail(id),
@@ -94,19 +107,35 @@ export function Inspector({ id, row, api, currentUserId, onClose, onTag }: Inspe
       title={model?.title ?? 'Artifact'}
       subtitle={model?.summary ?? undefined}
       footer={
-        model?.url ? (
-          <Button asChild>
-            <a href={model.url}>Open</a>
-          </Button>
+        source ? (
+          <div className="tw:flex tw:gap-2">
+            <Button type="button" variant="outline" onClick={() => onWatch(source)}>
+              {source.i_watch ? 'Unwatch' : 'Watch'}
+            </Button>
+            <Button type="button" variant="outline" onClick={() => onCopyLink(source)}>
+              Copy link
+            </Button>
+            {model?.url && (
+              <Button asChild>
+                <a href={model.url}>Open</a>
+              </Button>
+            )}
+          </div>
         ) : undefined
       }
     >
+      {needsChannel && (
+        <div role="alert" className="tw:mb-3 tw:text-sm">
+          Watching needs a place to send updates first.{' '}
+          <a href={WATCH_CHANNELS_PATH}>Set up a watch channel</a>
+        </div>
+      )}
       {!model && fetched.isPending && <StateView state="loading" message="Loading artifact…" />}
       {!model && (fetched.isError || fetched.data === null) && (
         <StateView state="not_found" message="This artifact is not available to you." />
       )}
       {model && (
-        <div className="tw:flex tw:flex-col tw:gap-5">
+        <div className="tw:flex tw:flex-col tw:gap-4">
           <FactList facts={facts} />
           <section aria-label="Topics">
             <h3 className="tw:mb-1 tw:text-xs tw:font-semibold tw:uppercase" style={MUTED}>

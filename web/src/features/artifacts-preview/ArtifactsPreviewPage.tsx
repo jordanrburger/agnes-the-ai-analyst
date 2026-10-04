@@ -18,7 +18,7 @@ import {
   artifactsPreviewApi,
   type PreviewApi,
 } from './api'
-import { ArtifactRow, ROW_GRID } from './ArtifactRow'
+import { ArtifactRow, ROW_GRID, rowColumns } from './ArtifactRow'
 import { FeedbackButton } from './FeedbackButton'
 import { plural } from './format'
 import { Inspector } from './Inspector'
@@ -77,6 +77,22 @@ function usePaged(
     },
     enabled,
   })
+}
+
+const NARROW_QUERY = '(max-width: 900px)'
+
+function useNarrow(): boolean {
+  const query = () =>
+    typeof window.matchMedia === 'function' && window.matchMedia(NARROW_QUERY).matches
+  const [narrow, setNarrow] = useState(query)
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const list = window.matchMedia(NARROW_QUERY)
+    const onChange = () => setNarrow(list.matches)
+    list.addEventListener?.('change', onChange)
+    return () => list.removeEventListener?.('change', onChange)
+  }, [])
+  return narrow
 }
 
 function rowsOf(data: InfiniteData<ArtifactListPage> | undefined): ArtifactRowData[] {
@@ -175,6 +191,7 @@ export function ArtifactsPreviewPage({
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEYS.all })
   const [needsChannel, setNeedsChannel] = useState(false)
+  const narrow = useNarrow()
   const fail = (error: unknown) =>
     isNoDefaultChannel(error)
       ? setNeedsChannel(true)
@@ -220,6 +237,7 @@ export function ArtifactsPreviewPage({
       onTopic={(topic) => patch({ topic })}
       onWatch={(r) => watch.mutate(r)}
       onCopyLink={copyLink}
+      compact={narrow}
     />
   )
 
@@ -294,8 +312,8 @@ export function ArtifactsPreviewPage({
           state="empty"
           message="No artifacts yet. Publish your first one."
           action={
-            <Button asChild size="small">
-              <a href="/artifacts?new=1">New artifact</a>
+            <Button size="small" onClick={() => window.location.assign('/artifacts?new=1')}>
+              New artifact
             </Button>
           }
         />
@@ -385,8 +403,8 @@ export function ArtifactsPreviewPage({
               initial={state.data?.my_feedback}
               onSend={(body) => feedback.mutateAsync(body)}
             />
-            <Button asChild size="small">
-              <a href="/artifacts?new=1">New artifact</a>
+            <Button size="small" onClick={() => window.location.assign('/artifacts?new=1')}>
+              New artifact
             </Button>
           </>
         }
@@ -395,7 +413,10 @@ export function ArtifactsPreviewPage({
         You are trying the new Artifacts page ·{' '}
         <a href={currentPageLink(search)}>Back to the current page</a>
       </p>
-      <div className="tw:grid tw:grid-cols-[220px_minmax(0,1fr)] tw:gap-8">
+      <div
+        className="tw:grid tw:gap-8"
+        style={{ gridTemplateColumns: narrow ? 'minmax(0,1fr)' : '220px minmax(0,1fr)' }}
+      >
         <aside>
           <Sidebar
             collection={collection}
@@ -437,11 +458,11 @@ export function ArtifactsPreviewPage({
           <div
             aria-hidden="true"
             className={`${ROW_GRID} tw:border-b tw:px-3 tw:py-2 tw:text-xs tw:font-semibold tw:uppercase`}
-            style={{ ...MUTED, borderColor: 'var(--ds-border)' }}
+            style={{ ...MUTED, ...rowColumns(narrow), borderColor: 'var(--ds-border)' }}
           >
             <span>Name</span>
-            <span>Owner</span>
-            <span>Access</span>
+            {!narrow && <span>Owner</span>}
+            {!narrow && <span>Access</span>}
             <span>Edited</span>
           </div>
           {needsChannel && (
@@ -462,6 +483,9 @@ export function ArtifactsPreviewPage({
           currentUserId={currentUserId}
           onClose={() => onSearch({ ...search, sel: undefined })}
           onTag={(id, tagBody) => tags.mutate({ id, body: tagBody })}
+          onWatch={(r) => watch.mutate(r)}
+          onCopyLink={copyLink}
+          needsChannel={needsChannel}
         />
       )}
       <ToastStack toasts={toasts} />
