@@ -12,7 +12,7 @@ PAYLOAD_FILE = "content-system.json"
 SKILL_FILE = "SKILL.md"
 SYNTH_MANIFEST = Path(".claude-plugin") / "plugin.json"
 JUNK_NAMES = {".DS_Store"}
-_NAME_LINE_RE = re.compile(r'^name: "?[a-z0-9][a-z0-9-]{0,99}"?$', re.MULTILINE)
+_NAME_LINE_RE = re.compile(r'^name: "?[a-z0-9][a-z0-9-]*"?$', re.MULTILINE)
 
 
 def _issue(file: str, code: str, hint: str) -> dict[str, Any]:

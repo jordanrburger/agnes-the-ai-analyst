@@ -317,3 +317,12 @@ def test_an_imported_tree_missing_its_skill_md_is_refused_not_crashed(tmp_path):
     with pytest.raises(HTTPException) as refused:
         _require_valid_imported_content_systems("e1", tmp_path, "skill")
     assert refused.value.detail["issues"][0]["code"] == "content_system_layout"
+
+
+def test_a_long_skill_name_and_a_long_owner_still_publish(client):
+    _, headers = _login(client, email=("o" * 60) + "@example.com")
+    long_name = "content-system-" + "x" * 49
+    resp = client.post(
+        "/api/store/entities/content-system", json={"payload": _payload(name=long_name)}, headers=headers
+    )
+    assert resp.status_code == 201, resp.text
