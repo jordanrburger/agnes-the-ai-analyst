@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import html
 import logging
+from datetime import datetime
 from typing import Any
 
+from src.wallet.access_adapters import ADAPTERS
 from src.wallet.units import atomic_to_usd
 
 logger = logging.getLogger(__name__)
@@ -11,6 +13,14 @@ logger = logging.getLogger(__name__)
 GRANT_RECIPIENTS: dict[str, Any] = {"grant": "wallet"}
 WALLET_GRANT_ID = "default"
 DELIVERY_BATCH = 100
+ACCESS_NOTICE_KINDS = (
+    "access.delivery_unrecoverable",
+    "access.provisioning_failed",
+    "access.expiring",
+    "access.expired",
+    "access.low_balance",
+    "access.delivery_recovered",
+)
 
 
 def _usd(payload: dict[str, Any], key: str) -> str:
@@ -18,7 +28,70 @@ def _usd(payload: dict[str, Any], key: str) -> str:
     return atomic_to_usd(int(value)) if isinstance(value, int) else "?"
 
 
+def _access_expiry(payload: dict[str, Any]) -> str:
+    value = payload.get("expires_at")
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value).isoformat()
+        except ValueError:
+            pass
+    return "an unknown time"
+
+
+def _access_subject(payload: dict[str, Any]) -> str:
+    key = str(payload.get("adapter") or "unknown")
+    adapter = ADAPTERS.get(key)
+    merchant = adapter.display_name if adapter else key
+    return f"Purchased Access {payload.get('access_id', 'unknown')} from {merchant}"
+
+
+def _render_access(kind: str, payload: dict[str, Any]) -> tuple[str, str]:
+    subject = _access_subject(payload)
+    if kind == "access.delivery_unrecoverable":
+        return (
+            "Purchased Access paid but not delivered",
+            (
+                f"{subject} was paid ({_usd(payload, 'amount_atomic')} USD) but the Merchant's response was lost"
+                " and cannot be requested again. Contact the Merchant with Wallet Purchase"
+                f" {payload.get('purchase_id', 'unknown')}"
+                f" (transaction {payload.get('tx_hash') or 'unknown'})."
+            ),
+        )
+    if kind == "access.delivery_recovered":
+        return (
+            "Purchased Access delivered after all",
+            (
+                f"{subject} is active: the Merchant's response for Wallet Purchase"
+                f" {payload.get('purchase_id', 'unknown')} arrived late and was used."
+                " The earlier paid-but-not-delivered notice no longer applies."
+            ),
+        )
+    if kind == "access.provisioning_failed":
+        return (
+            "Purchased Access could not be provisioned",
+            (
+                f"{subject} was paid ({_usd(payload, 'amount_atomic')} USD) but could not be set up."
+                " Finance can re-run provisioning."
+            ),
+        )
+    if kind == "access.expiring":
+        return (
+            "Purchased Access expires soon",
+            f"{subject} expires at {_access_expiry(payload)}. Renew it to keep using it.",
+        )
+    if kind == "access.expired":
+        return "Purchased Access expired", f"{subject} has expired and can no longer be used."
+    return (
+        "Purchased Access balance is low",
+        (f"{subject} has {_usd(payload, 'balance_atomic')} USD left, below {_usd(payload, 'threshold_atomic')} USD."),
+    )
+
+
 def render(kind: str, payload: dict[str, Any]) -> tuple[str, str]:
+    if kind in ACCESS_NOTICE_KINDS:
+        return _render_access(kind, payload)
     if kind == "purchase.unresolved":
         return (
             "Wallet Purchase unresolved",

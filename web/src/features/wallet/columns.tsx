@@ -17,6 +17,11 @@ const STATE_COLOR: Record<string, BadgeColor> = {
   promoted: 'green-inverse',
   observed: 'gray-inverse',
   blocked: 'red',
+  provisioning: 'amber-inverse',
+  provisioning_failed: 'red',
+  failed: 'red',
+  expired: 'gray-inverse',
+  revoked: 'red',
 }
 
 export function StatusBadge({ value }: { value: string }) {

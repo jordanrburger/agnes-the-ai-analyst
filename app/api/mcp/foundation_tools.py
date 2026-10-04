@@ -572,9 +572,19 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "metric_get",
     "wallet_overview",
     "wallet_purchases",
+    "wallet_access_overview",
     "wallet_paid_fetch",
     "wallet_status",
     "wallet_discover",
+    "wallet_buy_access",
+    "wallet_access_list",
+    "wallet_access_share",
+    "wallet_access_usage",
+    "apify_search_actors",
+    "apify_fetch_actor_details",
+    "apify_call_actor",
+    "apify_get_actor_run",
+    "apify_get_dataset_items",
     # Open semantic-layer contract (Task 12) — read-only search + get over
     # canonical Ossie semantic models. Triple-surface with
     # GET /api/semantic-models/search + GET /api/semantic-models/{slug}.yaml
@@ -1182,6 +1192,8 @@ RETIRED_TOOL_ALIASES: dict[str, str] = {
 }
 RETIRED_TOOL_NAMES: frozenset[str] = frozenset(RETIRED_TOOL_ALIASES)
 
+_RESERVED_TOOL_NAMES: frozenset[str] = frozenset(FOUNDATION_TOOL_NAMES) | RETIRED_TOOL_NAMES
+
 
 ADMIN_TOOL_NAMES: frozenset[str] = frozenset(n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_"))
 
@@ -1228,7 +1240,16 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
     (ARTIFACT_TOOL_NAMES, "artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
     (
-        frozenset({"wallet_overview", "wallet_purchases", "wallet_paid_fetch", "wallet_status", "wallet_discover"}),
+        frozenset(
+            {
+                "wallet_overview",
+                "wallet_purchases",
+                "wallet_paid_fetch",
+                "wallet_status",
+                "wallet_discover",
+                "wallet_buy_access",
+            }
+        ),
         "wallet",
         "enabled",
         "",
@@ -1240,6 +1261,42 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
 _WALLET_DISCOVER_NOTE = (
     "Listed services are not an endorsement; quote one with wallet_paid_fetch quote_only before buying."
 )
+
+
+def _adapter_description(exposed_name: str) -> Callable[[Callable], Callable]:
+    from src.wallet.access_adapters import adapter_tool
+
+    found = adapter_tool(exposed_name)
+    if found is None:
+        raise LookupError(exposed_name)
+    description = found[1].description
+
+    def apply(fn: Callable) -> Callable:
+        fn.__doc__ = description
+        return fn
+
+    return apply
+
+
+def _advertise_pinned_adapter_schemas(mcp: FastMCP) -> None:
+    from app.chat.runner import adapter_tool_schema
+    from src.wallet.access_adapters import ADAPTERS
+
+    tool_manager = getattr(mcp, "_tool_manager", None)
+    if tool_manager is None:
+        return
+    for adapter in ADAPTERS.values():
+        for adapter_tool in adapter.tools:
+            registered = tool_manager.get_tool(adapter_tool.exposed_name)
+            if registered is None:
+                raise LookupError(adapter_tool.exposed_name)
+            registered.parameters = adapter_tool_schema(adapter_tool.input_schema)
+
+
+def is_reserved_tool_name(name: str) -> bool:
+    from src.wallet.access_adapters import adapter_tool
+
+    return name in _RESERVED_TOOL_NAMES or adapter_tool(name) is not None
 
 
 def feature_hidden_tool_names() -> frozenset[str]:
@@ -1391,6 +1448,8 @@ def register_foundation_tools(
     *,
     base_url: str,
     headers_fn: Callable[[], dict[str, str]],
+    transport: str = "mcp",
+    transport_fn: Callable[[], str] | None = None,
 ) -> list[str]:
     """Register all foundation tools onto ``mcp``. Returns the registered names.
 
@@ -1955,7 +2014,9 @@ def register_foundation_tools(
         Each entry carries `id`, `reserved_at`, `funding_user_id`, `agent_id`,
         `session_id`, `turn_id`, `merchant_origin`, `url`, `purpose`,
         `amount_usd`, `state` (`reserved`, `signed`, `settled`, `released` or
-        `refused`), `refusal`, `tx_hash` and `response_status`.
+        `refused`), `refusal`, `tx_hash`, `response_status`, `kind` (`fetch`
+        for a paid fetch, `access` for a Purchased Access), `response_size`
+        and `response_sha256`. A response body is never listed.
 
         Args:
             user_id: Only purchases funded by this Funding User.
@@ -1988,6 +2049,76 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             rows = r.json()
         return {"purchases": rows, "count": len(rows)}
+
+    @tool(read_only=True)
+    async def wallet_access_overview(
+        status: str = "",
+        adapter: str = "",
+        funding_user_id: str = "",
+        usage_group_by: str = "user",
+        since: str = "",
+        until: str = "",
+        limit: int = 100,
+        offset: int = 0,
+    ) -> dict:
+        """Review every Purchased Access and its Access Usage. For finance: an Admin or a holder of the Agent Wallet grant.
+
+        An agent sees the accesses it may use with `wallet_access_list`, not
+        here: a 403 from this tool means the caller is not finance, which is
+        expected and not a fault.
+
+        Returns `accesses` (newest first) and `usage`. Each access carries
+        `access_id`, `adapter`, `buying_agent_id`, `funding_user_id`,
+        `status` (`provisioning`, `active`, `provisioning_failed`, `failed`,
+        `expired` or `revoked`), `expires_at`, `balance_usd` with
+        `balance_status` (`unknown` when the balance could not be read, never
+        zero), `sharing` with its finance `locked` flag, its Access Usage
+        counted per outcome, every credential `generations` entry with an
+        `outcome` (`failed_unpaid`, `failed_paid`, or `paid_lost_activation`
+        when a paid generation lost to a newer one), and `reprovisionable`.
+        `usage.rows` count calls per outcome grouped by `usage_group_by`; a
+        call allowed through several groups counts in each, so `group`
+        totals overlap. Never a credential, argument or result. Read-only:
+        revoking, narrowing and re-provisioning are human actions with no
+        tool.
+
+        Args:
+            status: Only accesses in this status.
+            adapter: Only this Access Adapter, e.g. apify.
+            funding_user_id: Only accesses of this Funding User.
+            usage_group_by: user (default), agent, group, access or tool.
+            since: ISO-8601 timestamp; only usage started at or after it.
+            until: ISO-8601 timestamp; only usage started before it.
+            limit: Max accesses (default 100, at most 500).
+            offset: Accesses to skip; pass the previous answer's `next_offset` for the next page.
+
+        Mirrors ``GET /api/v1/wallet/finance/access``, ``GET /api/v1/wallet/finance/access/usage``
+        and ``agnes admin wallet access list|usage``.
+        """
+        filters = {
+            "status": status,
+            "adapter": adapter,
+            "funding_user_id": funding_user_id,
+            "limit": limit,
+            "offset": offset,
+        }
+        usage_params = {"group_by": usage_group_by, "since": since, "until": until}
+        async with httpx.AsyncClient() as c:
+            listed = await c.get(
+                f"{base_url}/api/v1/wallet/finance/access",
+                headers=headers_fn(),
+                params={k: v for k, v in filters.items() if v != ""},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(listed)
+            usage = await c.get(
+                f"{base_url}/api/v1/wallet/finance/access/usage",
+                headers=headers_fn(),
+                params={k: v for k, v in usage_params.items() if v != ""},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(usage)
+        return {**listed.json(), "usage": usage.json()}
 
     @tool(read_only=False, destructive=True, open_world=True)
     @_with_paid_fetch_guidance
@@ -2089,14 +2220,182 @@ def register_foundation_tools(
             return chat_runner.wallet_error(status, data)
         return {**data, "note": _WALLET_DISCOVER_NOTE}
 
+    @tool(read_only=False, destructive=True, open_world=True)
+    async def wallet_buy_access(
+        adapter: str,
+        amount_usd: str,
+        purpose: str,
+        sharing: list[str] | None = None,
+        renew_access_id: str = "",
+        idempotency_key: str = "",
+        quote_only: bool = False,
+    ) -> dict:
+        """Buy prepaid Purchased Access to a reviewed Merchant's tools (release one: adapter `apify`) from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. The credential stays in Agnes and is never shown. Quote first with quote_only true. Retry with the same idempotency_key, never re-buy.
+
+        Once bought, call the Merchant's tools (`apify_search_actors`,
+        `apify_call_actor`, ...) directly; Agnes picks the access. Works only
+        inside an agent run that holds a Spending Mandate; any other caller is
+        refused with `wallet_requires_agent`. A refusal returns `error` naming
+        the reason.
+
+        Args:
+            adapter: The Access Adapter, e.g. "apify".
+            amount_usd: Whole USD of prepaid credit to buy, e.g. "1".
+            purpose: Why this purchase serves the mandate's task.
+            sharing: Who else may use it: "self", "everyone" or "group:<id>".
+            renew_access_id: Buy the next generation of this access instead of a new one.
+            idempotency_key: Key of an earlier call to retry; minted when empty.
+            quote_only: true returns the Merchant's price without paying.
+
+        Mirrors ``POST /api/v1/wallet/access`` and ``agnes wallet access buy``.
+        """
+        import uuid
+
+        from app.chat import runner as chat_runner
+
+        key = idempotency_key or uuid.uuid4().hex
+        payload: dict[str, Any] = {
+            "adapter": adapter,
+            "amount_usd": amount_usd,
+            "purpose": purpose,
+            "sharing": [str(item) for item in (sharing or [])],
+            "idempotency_key": key,
+            "quote_only": bool(quote_only),
+        }
+        if renew_access_id:
+            payload["renew_access_id"] = renew_access_id
+        status, data = await _wallet_call("POST", "/api/v1/wallet/access", json_body=payload)
+        return chat_runner.present_access_buy(status, data, key)
+
+    @tool(read_only=True)
+    async def wallet_access_list(adapter: str = "", limit: int = 50, offset: int = 0) -> dict:
+        """List the Purchased Access you may use or manage: your own and what others shared with you, with status, expiry, balance, sharing and the tool names each one offers. Free and read-only.
+
+        Args:
+            adapter: Only this Access Adapter, e.g. "apify".
+            limit: Most accesses returned (1-200, default 50), newest first.
+            offset: Accesses to skip; pass the previous page's next_offset.
+
+        Mirrors ``GET /api/v1/wallet/access`` and ``agnes wallet access list``.
+        """
+        from app.chat import runner as chat_runner
+
+        params: dict[str, Any] = {"limit": max(1, min(200, int(limit))), "offset": max(0, int(offset))}
+        if adapter:
+            params = {"adapter": adapter, **params}
+        status, data = await _wallet_call("GET", "/api/v1/wallet/access", params=params)
+        return data if status == 200 else chat_runner.wallet_error(status, data)
+
+    @tool(read_only=False, idempotent=True, open_world=True)
+    async def wallet_access_share(access_id: str, sharing: list[str]) -> dict:
+        """Set who else may use a Purchased Access you manage: "self" for nobody else, "everyone", or "group:<id>" for groups its Funding User belongs to. Replaces the whole list; finance may lock or narrow it. Runs without a prompt.
+
+        Args:
+            access_id: The Purchased Access, as `wallet_access_list` names it.
+            sharing: The new sharing list.
+
+        Mirrors ``PUT /api/v1/wallet/access/{access_id}/sharing`` and ``agnes wallet access share``.
+        """
+        from app.chat import runner as chat_runner
+
+        path = f"/api/v1/wallet/access/{_path_segment(access_id)}/sharing"
+        status, data = await _wallet_call("PUT", path, json_body={"sharing": [str(item) for item in sharing]})
+        return data if status == 200 else chat_runner.wallet_error(status, data)
+
+    @tool(read_only=True)
+    async def wallet_access_usage(access_id: str, since: str = "", group_by: str = "user") -> dict:
+        """Count the calls made through a Purchased Access you manage, grouped by user, agent, group or tool, with how many succeeded, were denied or failed. Free and read-only.
+
+        Args:
+            access_id: The Purchased Access, as `wallet_access_list` names it.
+            since: ISO-8601 timestamp; only calls started at or after it.
+            group_by: "user", "agent", "group" or "tool".
+
+        Mirrors ``GET /api/v1/wallet/access/{access_id}/usage`` and ``agnes wallet access usage``.
+        """
+        from app.chat import runner as chat_runner
+
+        params: dict[str, Any] = {"group_by": group_by or "user"}
+        if since:
+            params["since"] = since
+        path = f"/api/v1/wallet/access/{_path_segment(access_id)}/usage"
+        status, data = await _wallet_call("GET", path, params=params)
+        return data if status == 200 else chat_runner.wallet_error(status, data)
+
+    @tool(read_only=True, open_world=True)
+    @_adapter_description("apify_search_actors")
+    async def apify_search_actors(
+        keywords: str | None = None, limit: int | None = None, offset: int | None = None, access_id: str = ""
+    ) -> dict:
+        return await _access_tool_call(
+            "apify_search_actors", {"keywords": keywords, "limit": limit, "offset": offset}, access_id
+        )
+
+    @tool(read_only=True, open_world=True)
+    @_adapter_description("apify_fetch_actor_details")
+    async def apify_fetch_actor_details(actor: str, access_id: str = "") -> dict:
+        return await _access_tool_call("apify_fetch_actor_details", {"actor": actor}, access_id)
+
+    @tool(read_only=False, open_world=True)
+    @_adapter_description("apify_call_actor")
+    async def apify_call_actor(
+        actor: str,
+        input: dict[str, Any],
+        waitSecs: int | None = None,
+        callOptions: dict[str, Any] | None = None,
+        access_id: str = "",
+    ) -> dict:
+        return await _access_tool_call(
+            "apify_call_actor",
+            {"actor": actor, "input": input, "waitSecs": waitSecs, "callOptions": callOptions},
+            access_id,
+        )
+
+    @tool(read_only=True, open_world=True)
+    @_adapter_description("apify_get_actor_run")
+    async def apify_get_actor_run(runId: str, waitSecs: int | None = None, access_id: str = "") -> dict:
+        return await _access_tool_call("apify_get_actor_run", {"runId": runId, "waitSecs": waitSecs}, access_id)
+
+    @tool(read_only=True, open_world=True)
+    @_adapter_description("apify_get_dataset_items")
+    async def apify_get_dataset_items(
+        datasetId: str,
+        limit: int | None = None,
+        offset: int | None = None,
+        access_id: str = "",
+    ) -> dict:
+        return await _access_tool_call(
+            "apify_get_dataset_items", {"datasetId": datasetId, "limit": limit, "offset": offset}, access_id
+        )
+
+    async def _access_tool_call(exposed_name: str, arguments: dict[str, Any], access_id: str) -> dict:
+        from app.chat import runner as chat_runner
+
+        payload: dict[str, Any] = {"arguments": {k: v for k, v in arguments.items() if v is not None}}
+        if access_id:
+            payload["access_id"] = access_id
+        status, data = await _wallet_call(
+            "POST",
+            f"/api/v1/wallet/access/tools/{_path_segment(exposed_name)}/call",
+            json_body=payload,
+            headers_extra={"X-Agnes-Transport": transport_fn() if transport_fn else transport},
+        )
+        return chat_runner.present_access_call(status, data)
+
     async def _wallet_call(
-        method: str, path: str, *, json_body: dict | None = None, params: dict | None = None
+        method: str,
+        path: str,
+        *,
+        json_body: dict | None = None,
+        params: dict | None = None,
+        headers_extra: dict[str, str] | None = None,
     ) -> tuple[int | None, dict]:
         timeout = httpx.Timeout(connect=15.0, read=180.0, write=30.0, pool=15.0)
         try:
+            headers = {**headers_fn(), **(headers_extra or {})}
             async with httpx.AsyncClient() as c:
                 r = await c.request(
-                    method, f"{base_url}{path}", headers=headers_fn(), json=json_body, params=params, timeout=timeout
+                    method, f"{base_url}{path}", headers=headers, json=json_body, params=params, timeout=timeout
                 )
             data = r.json()
         except (httpx.HTTPError, ValueError) as exc:
@@ -9682,4 +9981,5 @@ def register_foundation_tools(
     for _old_name, _new_name in RETIRED_TOOL_ALIASES.items():
         _register_retired_alias(mcp, _old_name, locals()[_new_name])
 
+    _advertise_pinned_adapter_schemas(mcp)
     return list(FOUNDATION_TOOL_NAMES)

@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
+
 import pytest
 
 
@@ -31,6 +35,19 @@ def test_spending_data_present_when_switch_on(page, monkeypatch):
     assert resp.status_code == 200
     assert 'id="ag-wallet-data"' in resp.text
     assert "js/agents_spending.js" in resp.text
+
+
+def test_connection_picker_offers_usable_purchased_access(page, monkeypatch):
+    _switch(monkeypatch, False)
+    resp = page()
+    assert resp.status_code == 200
+    assert "fetch('/api/v1/wallet/access?limit=200&offset=' + offset" in resp.text
+    assert "'Purchased access: ' + a.adapter + ' (expires '" in resp.text
+    assert "a.status === 'active'" in resp.text
+    assert "id: a.mcp_source_id" in resp.text
+    assert "(a.mutating_tools || []).indexOf(n) >= 0" in resp.text
+    assert "Spends prepaid credit" in resp.text
+    assert "use up the access’s prepaid credit" in resp.text
 
 
 def test_wallet_spending_context_reports_missing_allowance(monkeypatch):
@@ -85,6 +102,9 @@ _WALLET_MUTATIONS = [
     ("post", "/api/v1/agents/some-agent/tokens"),
     ("post", "/api/v1/wallet/mandates"),
     ("delete", "/api/v1/wallet/mandates/some-mandate"),
+    ("post", "/api/v1/wallet/access"),
+    ("put", "/api/v1/wallet/access/some-access/sharing"),
+    ("post", "/api/v1/wallet/access/tools/apify_search_actors/call"),
 ]
 
 
@@ -99,3 +119,51 @@ def test_cookie_session_cross_site_wallet_mutation_is_refused(seeded_app, method
         client.cookies.clear()
     assert refused.status_code == 403
     assert same_origin.status_code != 403 or same_origin.json() != refused.json()
+
+
+_PICKER_HARNESS = """
+const pages = %s;
+const urls = [];
+global.fetch = (url) => {
+  urls.push(url);
+  const offset = Number(new URL(url, 'http://x').searchParams.get('offset'));
+  const page = pages[String(offset)] || pages.loop;
+  return Promise.resolve({ ok: true, json: () => Promise.resolve(page) });
+};
+%s
+loadPurchasedAccess().then((out) => console.log(JSON.stringify({ urls, ids: out.map((c) => c.id) })));
+"""
+
+
+def _active(i):
+    return {"mcp_source_id": f"s{i}", "adapter": "apify", "status": "active", "expires_at": None, "tools": []}
+
+
+def _run_picker(page, monkeypatch, pages):
+    _switch(monkeypatch, False)
+    text = page().text
+    start = text.index("function loadPurchasedAccess()")
+    end = text.index("function loadMarketplace()")
+    script = _PICKER_HARNESS % (json.dumps(pages), text[start:end])
+    done = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30, check=True)
+    return json.loads(done.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_connection_picker_reads_every_page_of_purchased_access(page, monkeypatch):
+    pages = {
+        "0": {"accesses": [_active(1), {**_active(9), "status": "expired"}], "next_offset": 200},
+        "200": {"accesses": [_active(2)], "next_offset": 400},
+        "400": {"accesses": [_active(3)], "next_offset": None},
+    }
+    out = _run_picker(page, monkeypatch, pages)
+    assert out["ids"] == ["s1", "s2", "s3"]
+    assert out["urls"] == [f"/api/v1/wallet/access?limit=200&offset={n}" for n in (0, 200, 400)]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_connection_picker_paging_is_bounded(page, monkeypatch):
+    out = _run_picker(
+        page, monkeypatch, {"loop": {"accesses": [], "next_offset": 1}, "0": {"accesses": [], "next_offset": 1}}
+    )
+    assert len(out["urls"]) == 25
