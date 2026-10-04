@@ -482,7 +482,7 @@ def test_key_delete_and_set_keeps_a_frozen_wallet_frozen(env, vault):
     from src.repositories import wallet_repo
 
     c = env["client"]
-    assert c.post(f"{API}/freeze", headers=env["admin"]).status_code == 200
+    assert c.post(f"{API}/freeze", headers=env["admin"], json={"reason": "test"}).status_code == 200
     assert c.delete("/api/admin/wallet/key", headers=env["admin"]).status_code == 204
     put = c.put("/api/admin/wallet/key", headers=env["admin"], json={"private_key": "0x" + "22" * 32})
     assert put.status_code == 200, put.text

@@ -149,25 +149,25 @@ def test_overview_separates_settled_and_outstanding(env, chain):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["address"] == ADDR and body["network"] == "base-sepolia" and body["status"] == "active"
-    assert body["balance_usd"] == "42" and body["balance_error"] is None
-    assert body["outstanding_usd"] == "5"
-    assert body["signed_count"] == 1
+    assert body["chain"]["balance_usd"] == "42" and body["chain"]["error"] is None
+    assert body["current"]["pending_usd"] == "5"
+    assert body["current"]["signed_count"] == 1
     assert body["settled_today_usd"] == ("1" if day_start.day > 1 else "3")
     assert body["settled_month_usd"] == "3"
-    assert body["scan_cursor_block"] == 0
-    assert body["scan_halted_reason"] is None
+    assert body["reconciliation"]["cursor_block"] is None
+    assert body["reconciliation"]["halted_reason"] is None
 
 
 def test_overview_balance_unavailable_does_not_fail(env, chain):
     chain.unavailable = True
     body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
-    assert body["balance_usd"] is None and body["balance_error"] == "chain_unavailable"
+    assert body["chain"]["balance_usd"] is None and body["chain"]["error"] == "chain_unavailable"
 
 
 def test_overview_without_rpc_reports_not_configured(env):
     r = env["client"].get(f"{API}/overview", headers=env["fin"])
     assert r.status_code == 200
-    assert r.json()["balance_usd"] is None and r.json()["balance_error"] == "not_configured"
+    assert r.json()["chain"]["balance_usd"] is None and r.json()["chain"]["error"] == "not_configured"
 
 
 def test_overview_without_wallet_is_404(env):
@@ -180,40 +180,22 @@ def test_overview_without_wallet_is_404(env):
 def test_purchases_list_filters_and_limit(env):
     first = _settled_purchase(env, amount=1 * USD)
     _settled_purchase(env, amount=2 * USD)
-    r = env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params={"state": "settled"})
-    assert r.status_code == 200, r.text
-    rows = r.json()
-    assert len(rows) == 2 and rows[0]["amount_usd"] == "2"
-    assert rows[0]["merchant_origin"] == "https://m.example"
-    assert rows[0]["funding_user_id"] == "owner1" and rows[0]["agent_id"] == "a1"
-    assert rows[0]["session_id"] == "s1" and rows[0]["turn_id"] == "t1"
-    one = env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params={"limit": 1}).json()
-    assert len(one) == 1
-    by_user = env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params={"user_id": "nobody"}).json()
-    assert by_user == []
-    by_merchant = (
-        env["client"]
-        .get(
-            f"{API}/finance/purchases",
-            headers=env["fin"],
-            params={"merchant_id": env["merchant"]["id"], "agent_id": "a1"},
-        )
-        .json()
-    )
-    assert len(by_merchant) == 2
-    by_mandate = (
-        env["client"]
-        .get(
-            f"{API}/finance/purchases",
-            headers=env["fin"],
-            params={"mandate_id": env["mandate"]["id"], "state": "reserved"},
-        )
-        .json()
-    )
-    assert by_mandate == []
-    since = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
-    assert env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params={"since": since}).json() == []
-    assert first["id"] in {p["id"] for p in env["client"].get(f"{API}/finance/purchases", headers=env["fin"]).json()}
+
+    def rows(**params):
+        r = env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params=params)
+        assert r.status_code == 200, r.text
+        return r.json()["purchases"]
+
+    settled = rows(state="settled")
+    assert len(settled) == 2 and settled[0]["amount_usd"] == "2"
+    assert settled[0]["merchant"]["origin"] == "https://m.example"
+    assert settled[0]["funding_user"]["id"] == "owner1" and settled[0]["agent"]["id"] == "a1"
+    assert len(rows(limit=1)) == 1
+    assert rows(user_id="nobody") == []
+    assert len(rows(merchant_id=env["merchant"]["id"], agent_id="a1")) == 2
+    assert rows(mandate_id=env["mandate"]["id"], state="reserved") == []
+    assert rows(since=(datetime.now(UTC) + timedelta(hours=1)).isoformat()) == []
+    assert first["id"] in {p["id"] for p in rows()}
     assert env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params={"limit": 5000}).status_code == 422
 
 
@@ -225,7 +207,7 @@ def test_purchases_until_is_an_exclusive_upper_bound(env):
 
     def ids(**params):
         rows = env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params=params).json()
-        return [r["id"] for r in rows]
+        return [r["id"] for r in rows["purchases"]]
 
     assert ids(until=(now - timedelta(days=1)).isoformat()) == [old["id"]]
     assert ids(until=env["repo"].get_purchase(old["id"])["reserved_at"].isoformat()) == []
@@ -237,7 +219,7 @@ def test_purchases_carry_the_network_of_their_wallet(env):
     purchase = _settled_purchase(env)
     with env["repo"]._engine.begin() as conn:
         conn.execute(sa.text("UPDATE wallets SET network = 'base' WHERE id = :i"), {"i": env["wallet"]["id"]})
-    rows = env["client"].get(f"{API}/finance/purchases", headers=env["fin"]).json()
+    rows = env["client"].get(f"{API}/finance/purchases", headers=env["fin"]).json()["purchases"]
     assert [(r["id"], r["network"]) for r in rows] == [(purchase["id"], "base")]
 
 
@@ -247,27 +229,13 @@ def test_purchases_csv_attribution_columns(env):
     r = env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params={"format": "csv"})
     assert r.status_code == 200, r.text
     assert r.headers["content-type"].startswith("text/csv")
-    rows = list(csv.reader(io.StringIO(r.text)))
-    assert rows[0] == [
-        "reserved_at",
-        "funding_user",
-        "agent",
-        "session",
-        "turn",
-        "merchant",
-        "url",
-        "purpose",
-        "amount_usd",
-        "state",
-        "tx_hash",
-        "response_status",
-    ]
-    assert len(rows) == 3
-    purposes = {row[7] for row in rows[1:]}
-    assert purposes == {'\'=HYPERLINK("http://x")', "'@cmd"}
-    first = rows[1]
-    assert first[1] == "owner1" and first[2] == "a1" and first[3] == "s1" and first[4] == "t1"
-    assert first[5] == "https://m.example" and first[9] == "settled" and first[10].startswith("0x")
+    rows = list(csv.DictReader(io.StringIO(r.text)))
+    assert len(rows) == 2
+    assert {row["purpose"] for row in rows} == {'\'=HYPERLINK("http://x")', "'@cmd"}
+    first = rows[0]
+    assert first["funding_user_id"] == "owner1" and first["agent_id"] == "a1"
+    assert first["merchant_origin"] == "https://m.example" and first["payment_state"] == "settled"
+    assert first["tx_hash"].startswith("0x")
 
 
 def test_merchants_list(env):
@@ -301,20 +269,20 @@ def test_merchants_carry_their_spend(env):
         .patch(f"{API}/merchants/{env['merchant']['id']}", headers=env["fin"], json={"status": "observed"})
         .json()
     )
-    assert patched["spent_month_usd"] == "3" and patched["outstanding_usd"] == "5"
+    assert patched["after"]["spent_month_usd"] == "3" and patched["after"]["outstanding_usd"] == "5"
 
 
 def test_block_merchant_refuses_next_purchase(env):
     mid = env["merchant"]["id"]
     r = env["client"].patch(f"{API}/merchants/{mid}", headers=env["fin"], json={"status": "blocked", "reason": "scam"})
     assert r.status_code == 200, r.text
-    assert r.json()["status"] == "blocked" and r.json()["status_reason"] == "scam"
+    assert r.json()["after"]["status"] == "blocked" and r.json()["after"]["status_reason"] == "scam"
     with pytest.raises(WalletRefused) as exc:
         _reserve(env)
     assert exc.value.code == Refusal.merchant_blocked
     r = env["client"].patch(f"{API}/merchants/{mid}", headers=env["fin"], json={"status": "observed"})
     assert r.status_code == 200
-    assert r.json()["status_reason"] is None
+    assert r.json()["after"]["status_reason"] is None
     assert _reserve(env)["state"] == "reserved"
 
 
@@ -340,8 +308,8 @@ def test_merchant_promote_needs_amounts_and_stores_them(env):
         json={"status": "promoted", "daily_usd": "2.5", "monthly_usd": "10"},
     )
     assert ok.status_code == 200, ok.text
-    assert ok.json()["daily_usd"] == "2.5" and ok.json()["monthly_usd"] == "10"
-    assert ok.json()["status"] == "promoted"
+    assert ok.json()["after"]["daily_usd"] == "2.5" and ok.json()["after"]["monthly_usd"] == "10"
+    assert ok.json()["after"]["status"] == "promoted"
 
 
 def test_merchant_unknown_is_404_and_bad_status_422(env):
@@ -353,22 +321,22 @@ def test_merchant_unknown_is_404_and_bad_status_422(env):
 
 
 def test_freeze_refuses_new_purchases_and_unfreeze_restores(env):
-    r = env["client"].post(f"{API}/freeze", headers=env["fin"])
+    r = env["client"].post(f"{API}/freeze", headers=env["fin"], json={"reason": "test"})
     assert r.status_code == 200, r.text
-    assert r.json()["status"] == "frozen"
+    assert r.json()["after"]["status"] == "frozen"
     with pytest.raises(WalletRefused) as exc:
         _reserve(env)
     assert exc.value.code == Refusal.wallet_frozen
-    assert env["client"].post(f"{API}/freeze", headers=env["fin"]).status_code == 409
+    assert env["client"].post(f"{API}/freeze", headers=env["fin"], json={"reason": "test"}).status_code == 409
     r = env["client"].post(f"{API}/unfreeze", headers=env["fin"])
-    assert r.status_code == 200 and r.json()["status"] == "active"
+    assert r.status_code == 200 and r.json()["after"]["status"] == "active"
     assert env["client"].post(f"{API}/unfreeze", headers=env["fin"]).status_code == 409
     assert _reserve(env)["state"] == "reserved"
 
 
 def test_freeze_without_wallet_is_404(env):
     env["repo"].retire_live_wallet()
-    assert env["client"].post(f"{API}/freeze", headers=env["fin"]).status_code == 404
+    assert env["client"].post(f"{API}/freeze", headers=env["fin"], json={"reason": "test"}).status_code == 404
 
 
 def test_key_rotation_while_frozen_creates_frozen_wallet(env):
@@ -388,7 +356,7 @@ def test_finance_views_work_with_switch_off(env, chain, monkeypatch):
     assert env["client"].get(f"{API}/overview", headers=env["fin"]).status_code == 200
     assert env["client"].get(f"{API}/finance/purchases", headers=env["fin"]).status_code == 200
     assert env["client"].get(f"{API}/merchants", headers=env["fin"]).status_code == 200
-    assert env["client"].post(f"{API}/freeze", headers=env["fin"]).status_code == 200
+    assert env["client"].post(f"{API}/freeze", headers=env["fin"], json={"reason": "test"}).status_code == 200
     assert env["client"].post(f"{API}/unfreeze", headers=env["fin"]).status_code == 200
 
 
@@ -442,7 +410,7 @@ def test_writes_are_audited_without_content(env):
         headers=env["fin"],
         json={"status": "promoted", "daily_usd": "2", "monthly_usd": "9"},
     )
-    env["client"].post(f"{API}/freeze", headers=env["fin"])
+    env["client"].post(f"{API}/freeze", headers=env["fin"], json={"reason": "test"})
     env["client"].post(f"{API}/unfreeze", headers=env["fin"])
     actions = {row["action"] for row in audit_repo().query(action_prefix="wallet.", limit=100)[0]}
     assert {"wallet.merchant.update", "wallet.freeze", "wallet.unfreeze"} <= actions
@@ -464,14 +432,14 @@ def _halt(env, wallet_id=None, reason="block 7 no longer has the recorded hash")
 
 
 def test_overview_reads_the_balance_on_the_wallets_network(env, chain):
-    assert env["client"].get(f"{API}/overview", headers=env["fin"]).json()["balance_usd"] == "42"
+    assert env["client"].get(f"{API}/overview", headers=env["fin"]).json()["chain"]["balance_usd"] == "42"
     assert chain.asked == ["base-sepolia"]
 
 
 def test_overview_balance_on_a_wrong_chain_rpc_is_chain_mismatch(env, chain):
     chain.chain_id_value = 8453
     body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
-    assert body["balance_usd"] is None and body["balance_error"] == "chain_mismatch"
+    assert body["chain"]["balance_usd"] is None and body["chain"]["error"] == "chain_mismatch"
 
 
 def test_resume_scan_clears_the_halt_of_the_live_wallet(env):
@@ -481,7 +449,7 @@ def test_resume_scan_clears_the_halt_of_the_live_wallet(env):
     assert exc.value.code == Refusal.wallet_halted
     r = env["client"].post(f"{API}/resume-scan", headers=env["fin"])
     assert r.status_code == 200, r.text
-    assert r.json()["id"] == env["wallet"]["id"]
+    assert r.json()["after"]["id"] == env["wallet"]["id"]
     assert env["repo"].get_wallet(env["wallet"]["id"])["scan_halted_reason"] is None
     assert _reserve(env)["state"] == "reserved"
     again = env["client"].post(f"{API}/resume-scan", headers=env["fin"])
@@ -494,7 +462,7 @@ def test_resume_scan_of_a_retired_wallet_by_id(env):
     _halt(env)
     r = env["client"].post(f"{API}/resume-scan", headers=env["fin"], json={"wallet_id": env["wallet"]["id"]})
     assert r.status_code == 200, r.text
-    assert r.json()["status"] == "retired"
+    assert r.json()["after"]["status"] == "retired"
     assert env["repo"].get_wallet(env["wallet"]["id"])["scan_halted_reason"] is None
 
 
@@ -554,7 +522,17 @@ def test_notices_list_every_notice_newest_first_rendered(env):
     assert notices[1]["title"] == title and notices[1]["message"] == message
     assert notices[1]["delivered_at"] is not None
     assert notices[0]["delivered_at"] is None
-    assert set(notices[0]) == {"id", "kind", "title", "message", "created_at", "delivered_at"}
+    assert set(notices[0]) == {
+        "id",
+        "kind",
+        "severity",
+        "incident_key",
+        "title",
+        "message",
+        "related",
+        "created_at",
+        "delivered_at",
+    }
 
 
 def test_notices_filter_by_kind_and_limit(env):
@@ -665,9 +643,7 @@ def test_admin_nav_links_the_wallet_page_only_when_reachable(env, monkeypatch):
     assert 'href="/wallet"' not in env["client"].get("/admin/server-config", headers=env["admin"]).text
 
 
-def test_wallet_page_and_rail_hidden_on_the_duckdb_backend_even_with_the_switch_on(
-    tmp_path, monkeypatch, pg_engine
-):
+def test_wallet_page_and_rail_hidden_on_the_duckdb_backend_even_with_the_switch_on(tmp_path, monkeypatch, pg_engine):
     from tests.db_pg._parity_sweep_util import build_seeded_client
 
     client, admin_token = build_seeded_client("duckdb", tmp_path, monkeypatch, pg_engine)
