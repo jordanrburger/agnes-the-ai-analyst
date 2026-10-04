@@ -529,6 +529,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifacts_list_preview",
+        config_keys=("features", "artifacts_list_preview"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Offers every user the new artifacts list at /artifacts-preview: a banner on "
+            "/artifacts invites them and the preview collects visits and a thumbs vote with "
+            "an optional, admin-visible comment. Off hides the banner, the page and the "
+            "feedback API. Requires artifacts and the Postgres app-state backend."
+        ),
+    ),
+    Switch(
         name="library_show_unverified_trust",
         config_keys=("library", "show_unverified_trust"),
         env_var="AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST",

@@ -244,5 +244,6 @@
 0188_artifact_ds_ref_contract
 0189_wallet_purchased_access
 0190_artifact_content_systems
-0191_facets_knowledge_signals
-0192_memory_signals
+0191_ui_preview_feedback
+0192_facets_knowledge_signals
+0193_memory_signals

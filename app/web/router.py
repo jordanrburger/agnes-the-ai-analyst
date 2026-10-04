@@ -15599,6 +15599,22 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
                     break
 
     design_systems = svc.design_systems.list()
+    from app.api.ui_previews import preview_enabled
+
+    preview_banner = preview_enabled("artifacts-list")
+    preview_url = "/artifacts-preview"
+    if preview_banner:
+        from urllib.parse import urlencode
+
+        carried = (
+            {"q": q, "view": "trash"} if status == "trashed" else {"q": q, "status": status, "view": view}
+        )
+        if watching and status != "trashed":
+            carried["view"] = "watching"
+        carried.update({"label": tag, "topic": keyword, "owner": owner})
+        qs = urlencode({k: v for k, v in carried.items() if v})
+        preview_url = f"/artifacts-preview?{qs}" if qs else preview_url
+
     from src.content_systems.resolve import list_available
 
     content_systems = list_available(str(user["id"]), limit=200)
@@ -15607,6 +15623,8 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         "artifacts.html",
         {
             **_chrome_ctx(request, user),
+            "preview_banner": preview_banner,
+            "preview_url": preview_url,
             "artifacts": artifacts,
             "groups": groups,
             "grouped": grouped,

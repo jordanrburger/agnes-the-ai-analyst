@@ -746,6 +746,7 @@ class TestToolRegistration:
             "artifact_update",
             "artifact_get",
             "artifact_list",
+            "artifact_facets",
             "artifact_tag",
             "artifact_set_summary",
             "artifact_suggest_summary",

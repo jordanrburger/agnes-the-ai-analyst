@@ -77,6 +77,8 @@ def _run(state: dict) -> dict:
             # scenarios have an upload racing the send, so it always reads
             # as "nothing in flight".
             "let _pendingUploadChatId = null;",
+            "const _artifactBound = typeof ARTIFACT_BOUND !== 'undefined' && ARTIFACT_BOUND;",
+            "function _boundDiscussMeta() { return _artifactBound ? {artifact_chat: {bound: true}} : null; }",
             "async function newChat(slug) {",
             "  calls.newChat.push(slug === undefined ? null : slug);",
             "  currentChatId = 'session-new'; _currentAgentId = "
@@ -286,3 +288,14 @@ class TestTheSwapReleasesTheSessionItLeaves:
         out = _run(_landing())
         assert out["newChat"] == []
         assert out["released"] == []
+
+
+class TestAnArtifactBoundConversationIgnoresThePicker:
+    def test_a_pick_cannot_swap_an_artifact_bound_session(self):
+        calls = _run(_landing(ARTIFACT_BOUND=True, **_picked("revenue", "a-rev")))
+        assert calls["newChat"] == []
+        assert calls["boundTo"] == "a-default"
+
+    def test_the_same_pick_still_swaps_an_ordinary_session(self):
+        calls = _run(_landing(ARTIFACT_BOUND=False, **_picked("revenue", "a-rev")))
+        assert calls["newChat"] == ["revenue"]
