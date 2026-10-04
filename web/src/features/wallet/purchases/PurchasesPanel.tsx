@@ -1,136 +1,130 @@
-import { Button, FormGroup, Label, Select, type SelectItem } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
-import { IndexSection, Note } from '../../../patterns'
+import { Button } from '@keboola/design'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useRouter } from '@tanstack/react-router'
+import { useMemo, useState } from 'react'
+import { IndexSection } from '../../../patterns'
+import type { FundingUsersApi } from '../api/fundingUsers'
+import { merchantsKeys, type MerchantsApi } from '../api/merchants'
 import {
-  EMPTY_FILTERS,
-  PURCHASE_LIMIT,
   purchasesCsvUrl,
   purchasesKeys,
-  type PurchaseFilters,
+  type FinancePurchase,
+  type PurchaseSort,
   type PurchasesApi,
 } from '../api/purchases'
 import { errorText } from '../format'
-import { PURCHASE_COLUMNS } from './columns'
+import { AsOf, agentLabel, personLabel } from '../ui'
+import { nextOrder, purchaseColumns, purchaseHref, type SortState } from './columns'
+import { PurchaseFilters, type FilterNames } from './PurchaseFilters'
+import { DEFAULT_ORDER, DEFAULT_SORT, type PurchaseIdKey, type PurchaseSearch } from './search'
 
-const ANY_STATE = 'any'
+export interface PurchasesPanelProps {
+  client: PurchasesApi
+  fundingUsers: FundingUsersApi
+  merchants: MerchantsApi
+  search: PurchaseSearch
+  onSearch: (search: PurchaseSearch) => void
+}
 
-const STATE_ITEMS: SelectItem[] = [
-  { value: ANY_STATE, label: 'Any state' },
-  { value: 'reserved', label: 'Reserved' },
-  { value: 'signed', label: 'Signed' },
-  { value: 'settled', label: 'Settled' },
-  { value: 'released', label: 'Released' },
-  { value: 'refused', label: 'Refused' },
-]
+function namesFromRows(rows: FinancePurchase[]): FilterNames {
+  const names: Required<FilterNames> = { user: {}, agent: {}, merchant: {}, mandate: {} }
+  for (const p of rows) {
+    names.user[p.funding_user.id] = personLabel(p.funding_user)
+    names.agent[p.agent.id] = agentLabel(p.agent)
+    if (p.merchant)
+      names.merchant[p.merchant.id] = p.merchant.display_name || p.merchant.origin || p.merchant.id
+  }
+  return names
+}
 
-const TEXT_FILTERS: { key: keyof PurchaseFilters; label: string }[] = [
-  { key: 'user_id', label: 'User' },
-  { key: 'agent_id', label: 'Agent' },
-  { key: 'merchant_id', label: 'Merchant' },
-  { key: 'mandate_id', label: 'Mandate' },
-]
+function totalText(total: number): string {
+  return `${total} matching ${total === 1 ? 'purchase' : 'purchases'}`
+}
 
-export function PurchasesPanel({ client }: { client: PurchasesApi }) {
-  const [draft, setDraft] = useState<PurchaseFilters>(EMPTY_FILTERS)
-  const [applied, setApplied] = useState<PurchaseFilters>(EMPTY_FILTERS)
-  const purchases = useQuery({
-    queryKey: purchasesKeys.list(applied),
-    queryFn: () => client.list(applied),
+export function PurchasesPanel({
+  client,
+  fundingUsers,
+  merchants,
+  search,
+  onSearch,
+}: PurchasesPanelProps) {
+  const router = useRouter()
+  const [picked, setPicked] = useState<FilterNames>({})
+  const purchases = useInfiniteQuery({
+    queryKey: purchasesKeys.list(search),
+    queryFn: ({ pageParam }) => client.list(search, pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => (last.last_page ? undefined : (last.next_cursor ?? undefined)),
   })
-  const capped = purchases.data ? !purchases.data.last_page : false
-  const set = (key: keyof PurchaseFilters) => (value: string) =>
-    setDraft((current) => ({ ...current, [key]: value }))
+  const merchantList = useQuery({ queryKey: merchantsKeys.all, queryFn: () => merchants.list() })
+  const pages = useMemo(() => purchases.data?.pages ?? [], [purchases.data])
+  const rows = useMemo(() => pages.flatMap((page) => page.purchases), [pages])
+  const first = pages[0]
+  const last = pages[pages.length - 1]
+
+  const names = useMemo(() => {
+    const fromRows = namesFromRows(rows)
+    const fromMerchants: Record<string, string> = {}
+    for (const m of merchantList.data ?? [])
+      fromMerchants[m.id] = m.display_name || m.origin || m.id
+    const merged: FilterNames = {}
+    for (const key of ['user', 'agent', 'merchant', 'mandate'] as const)
+      merged[key] = {
+        ...fromRows[key],
+        ...(key === 'merchant' ? fromMerchants : {}),
+        ...picked[key],
+      }
+    return merged
+  }, [rows, merchantList.data, picked])
+
+  const onName = (key: PurchaseIdKey, id: string, name: string) =>
+    setPicked((current) => ({ ...current, [key]: { ...current[key], [id]: name } }))
+
+  const sortState: SortState = {
+    sort: search.sort ?? DEFAULT_SORT,
+    order: search.order ?? DEFAULT_ORDER,
+    onSort: (sort: PurchaseSort) =>
+      onSearch({ ...search, sort, order: nextOrder(sort, sortState) }),
+  }
+  const columns = purchaseColumns(sortState)
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
-      <form
-        aria-label="Filter purchases"
-        className="tw:flex tw:flex-wrap tw:items-end tw:gap-3"
-        onSubmit={(e) => {
-          e.preventDefault()
-          setApplied(draft)
-        }}
-      >
-        {TEXT_FILTERS.map(({ key, label }) => (
-          <FormGroup key={key}>
-            <Label htmlFor={`wallet-filter-${key}`}>{label}</Label>
-            <FormGroup.TextInput
-              id={`wallet-filter-${key}`}
-              autoComplete="off"
-              value={draft[key]}
-              onValueChange={set(key)}
-            />
-          </FormGroup>
-        ))}
-        <FormGroup>
-          <Label htmlFor="wallet-filter-state">State</Label>
-          <Select
-            id="wallet-filter-state"
-            aria-label="State"
-            sizing="small"
-            items={STATE_ITEMS}
-            value={draft.state || ANY_STATE}
-            onValueChange={(value) => set('state')(value === ANY_STATE ? '' : value)}
-          />
-        </FormGroup>
-        <FormGroup>
-          <Label htmlFor="wallet-filter-since">From</Label>
-          <FormGroup.TextInput
-            id="wallet-filter-since"
-            type="date"
-            value={draft.since}
-            onValueChange={set('since')}
-          />
-        </FormGroup>
-        <FormGroup>
-          <Label htmlFor="wallet-filter-to">To</Label>
-          <FormGroup.TextInput
-            id="wallet-filter-to"
-            type="date"
-            value={draft.to}
-            onValueChange={set('to')}
-          />
-        </FormGroup>
-        <Button type="submit" variant="primary">
-          Apply filters
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => {
-            setDraft(EMPTY_FILTERS)
-            setApplied(EMPTY_FILTERS)
-          }}
-        >
-          Reset
-        </Button>
-      </form>
-      {capped && (
-        <Note tone="neutral">
-          Showing the newest {PURCHASE_LIMIT} matching purchases — narrow the date range to see
-          older ones. The CSV holds every matching purchase.
-        </Note>
-      )}
+      <PurchaseFilters
+        search={search}
+        onChange={onSearch}
+        names={names}
+        onName={onName}
+        fundingUsers={fundingUsers}
+        merchants={merchantList.data}
+      />
       <IndexSection
         title="Purchases"
+        meta={
+          first ? (
+            <span className="tw:inline-flex tw:flex-wrap tw:gap-2">
+              <span>{totalText(first.total)}</span>
+              <AsOf at={first.as_of} />
+            </span>
+          ) : undefined
+        }
         actions={
           <Button asChild variant="outline" size="small">
-            <a href={purchasesCsvUrl(applied)} download>
+            <a href={purchasesCsvUrl(search)} download>
               Download CSV
             </a>
           </Button>
         }
         query={{
-          data: purchases.data?.purchases,
+          data: purchases.data ? rows : undefined,
           isPending: purchases.isPending,
           isError: purchases.isError,
           error: purchases.error,
         }}
-        count={{ noun: 'purchase' }}
         body={{
-          columns: PURCHASE_COLUMNS,
+          columns,
           rowKey: (p) => p.id,
+          onRowActivate: (p) => void router.navigate({ href: purchaseHref(p.id) }),
           messages: {
             loading: 'Loading purchases…',
             empty: 'No purchases match these filters.',
@@ -138,6 +132,33 @@ export function PurchasesPanel({ client }: { client: PurchasesApi }) {
               ? 'Failed to load purchases: ' + errorText(purchases.error)
               : undefined,
           },
+          footer:
+            rows.length > 0 ? (
+              <div className="tw:flex tw:items-center tw:gap-3 tw:py-3">
+                {purchases.hasNextPage ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="small"
+                    disabled={purchases.isFetchingNextPage}
+                    onClick={() => void purchases.fetchNextPage()}
+                  >
+                    {purchases.isFetchingNextPage ? 'Loading…' : 'Load more'}
+                  </Button>
+                ) : (
+                  last?.last_page && (
+                    <span className="tw:text-muted-foreground" role="status">
+                      All loaded
+                    </span>
+                  )
+                )}
+                {purchases.isFetchNextPageError && (
+                  <span role="alert" className="tw:text-destructive">
+                    Failed to load more purchases: {errorText(purchases.error)}
+                  </span>
+                )}
+              </div>
+            ) : undefined,
         }}
       />
     </div>
