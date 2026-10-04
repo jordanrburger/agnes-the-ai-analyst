@@ -74,6 +74,10 @@ class RenewalInFlight(Exception):
     pass
 
 
+class OperationLost(Exception):
+    pass
+
+
 @dataclass(frozen=True)
 class SharingResult:
     ok: bool
@@ -363,7 +367,7 @@ class WalletAccessPgRepository:
         with self._engine.begin() as conn:
             row = self._lock_credential(conn, credential_id)
             if not _fenced(row, operation_token):
-                return False
+                raise OperationLost()
             kept = row.recovery_status
             if kept is not None and (_is_2xx(kept) or not _is_2xx(status)):
                 return False
@@ -444,11 +448,22 @@ class WalletAccessPgRepository:
             )
         return True
 
-    def fail_credential(self, credential_id: str, operation_token: str, reason: str) -> bool:
+    def fail_credential(
+        self, credential_id: str, operation_token: str, reason: str, *, discard_recovery: bool = False
+    ) -> bool:
         with self._engine.begin() as conn:
             row = self._lock_credential(conn, credential_id)
             if not _fenced(row, operation_token):
                 return False
+            if discard_recovery and row.recovery_status is not None:
+                system_secrets_repo().delete(recovery_secret_name(credential_id), conn=conn)
+                conn.execute(
+                    sa.text(
+                        "UPDATE access_credentials SET recovery_status = NULL, recovery_expires_at = NULL"
+                        " WHERE id = :id"
+                    ),
+                    {"id": credential_id},
+                )
             conn.execute(
                 sa.text(
                     "UPDATE access_credentials SET status = 'failed', failure_reason = :reason,"
