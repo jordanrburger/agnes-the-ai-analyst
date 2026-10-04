@@ -1,4 +1,5 @@
-import { Button, Select, Switch, ToggleGroup } from '@keboola/design'
+import { Button, DropdownMenu, Select, Switch, ToggleGroup } from '@keboola/design'
+import { EllipsisIcon } from '@keboola/design/icons'
 import {
   useInfiniteQuery,
   useMutation,
@@ -209,6 +210,9 @@ export function ArtifactsPreviewPage({
   const rowEls = useRef(new Map<string, HTMLElement>())
   const width = useContentWidth(rootRef)
   const layout = layoutFor(width)
+  const narrow = layout === 'narrow'
+  const [overflowPanel, setOverflowPanel] = useState<'feedback' | 'explainer' | null>(null)
+  const moreRef = useRef<HTMLButtonElement | null>(null)
 
   const state = useQuery({
     queryKey: KEYS.state,
@@ -554,7 +558,121 @@ export function ArtifactsPreviewPage({
 
   const paneStyle: CSSProperties = { minWidth: 0 }
 
-  const header = (
+  const sendFeedback = (fb: { vote: -1 | 1; comment?: string | null }) => feedback.mutateAsync(fb)
+
+  const titleBlock = (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'baseline',
+        gap: SPACE.sm,
+        minWidth: 0,
+        flex: '0 1 auto',
+      }}
+    >
+      <h1 style={{ ...TYPE.pageTitle, margin: 0, ...ellipsis }}>{COLLECTION_TITLES[collection]}</h1>
+      {total !== undefined && (
+        <span style={{ ...TYPE.meta, flex: 'none' }} aria-label={plural(total, 'artifact')}>
+          {total}
+        </span>
+      )}
+    </div>
+  )
+
+  const newArtifact = (
+    <Button size="small" onClick={() => window.location.assign(NEW_ARTIFACT_PATH)}>
+      New artifact
+    </Button>
+  )
+
+  const setPanel = (panel: 'feedback' | 'explainer') => (open: boolean) => {
+    setOverflowPanel(open ? panel : null)
+    if (!open) setTimeout(() => moreRef.current?.focus(), 0)
+  }
+
+  const moreMenu = (
+    <div style={{ position: 'relative', flex: 'none' }}>
+      <DropdownMenu>
+        <DropdownMenu.Trigger asChild>
+          <Button
+            ref={moreRef}
+            type="button"
+            variant="outline"
+            size="small"
+            aria-label="More"
+            style={{ gap: SPACE.xs }}
+          >
+            <EllipsisIcon size={14} aria-hidden="true" />
+            More
+          </Button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content
+          align="end"
+          onCloseAutoFocus={(event) => {
+            if (overflowPanel) event.preventDefault()
+          }}
+        >
+          <DropdownMenu.Item onSelect={() => setOverflowPanel('feedback')}>
+            Feedback
+          </DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => setOverflowPanel('explainer')}>
+            What artifacts are for
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu>
+      <FeedbackButton
+        anchorOnly
+        open={overflowPanel === 'feedback'}
+        onOpenChange={setPanel('feedback')}
+        initial={state.data?.my_feedback}
+        onSend={sendFeedback}
+      />
+      <Explainer
+        anchorOnly
+        open={overflowPanel === 'explainer'}
+        onOpenChange={setPanel('explainer')}
+      />
+    </div>
+  )
+
+  const searchField = (
+    <SearchTokens
+      search={search}
+      facets={collectionFacets.data}
+      onChange={patch}
+      inputRef={searchRef}
+    />
+  )
+
+  const header = narrow ? (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: SPACE.sm,
+        boxSizing: 'border-box',
+        padding: `${SPACE.sm}px ${SPACE.lg}px`,
+        borderBottom: `1px solid ${T.border}`,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.sm }}>
+        {titleBlock}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: SPACE.sm,
+            flex: 'none',
+            marginLeft: 'auto',
+          }}
+        >
+          {newArtifact}
+          {moreMenu}
+        </div>
+      </div>
+      <div style={{ minWidth: 0 }}>{searchField}</div>
+    </div>
+  ) : (
     <div
       style={{
         display: 'flex',
@@ -567,39 +685,12 @@ export function ArtifactsPreviewPage({
         borderBottom: `1px solid ${T.border}`,
       }}
     >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'baseline',
-          gap: SPACE.sm,
-          minWidth: 0,
-          flex: '0 1 auto',
-        }}
-      >
-        <h1 style={{ ...TYPE.pageTitle, margin: 0, ...ellipsis }}>
-          {COLLECTION_TITLES[collection]}
-        </h1>
-        {total !== undefined && (
-          <span style={{ ...TYPE.meta, flex: 'none' }} aria-label={plural(total, 'artifact')}>
-            {total}
-          </span>
-        )}
-      </div>
-      <SearchTokens
-        search={search}
-        facets={collectionFacets.data}
-        onChange={patch}
-        inputRef={searchRef}
-      />
+      {titleBlock}
+      {searchField}
       <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.sm, flex: 'none' }}>
         <Explainer />
-        <FeedbackButton
-          initial={state.data?.my_feedback}
-          onSend={(fb) => feedback.mutateAsync(fb)}
-        />
-        <Button size="small" onClick={() => window.location.assign(NEW_ARTIFACT_PATH)}>
-          New artifact
-        </Button>
+        <FeedbackButton initial={state.data?.my_feedback} onSend={sendFeedback} />
+        {newArtifact}
       </div>
     </div>
   )
@@ -653,7 +744,14 @@ export function ArtifactsPreviewPage({
           ))}
         </ToggleGroup>
       )}
-      <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.lg }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: SPACE.lg,
+          ...(narrow ? { flex: '1 1 100%', justifyContent: 'space-between' } : null),
+        }}
+      >
         <Switch
           size="small"
           checked={Boolean(search.live)}
@@ -699,7 +797,7 @@ export function ArtifactsPreviewPage({
     </div>
   )
 
-  const narrowSelector = layout === 'narrow' && (
+  const narrowSelector = narrow && (
     <div
       style={{ padding: `${SPACE.sm}px ${SPACE.lg}px`, borderBottom: `1px solid ${T.borderLight}` }}
     >
@@ -743,9 +841,9 @@ export function ArtifactsPreviewPage({
   return (
     <div ref={rootRef} style={{ fontFamily: T.font, minWidth: 0 }}>
       <p style={{ ...TYPE.meta, margin: `0 0 ${SPACE.sm}px` }}>
-        You are trying the new Artifacts page ·{' '}
+        {narrow ? 'New Artifacts page' : 'You are trying the new Artifacts page'} ·{' '}
         <a href={currentPageLink(search)} style={{ color: T.link }}>
-          Back to the current page
+          {narrow ? 'Back to current' : 'Back to the current page'}
         </a>
       </p>
       <div
@@ -758,7 +856,7 @@ export function ArtifactsPreviewPage({
           minHeight: 560,
         }}
       >
-        {layout !== 'narrow' && (
+        {!narrow && (
           <aside
             data-pane="sidebar"
             style={{

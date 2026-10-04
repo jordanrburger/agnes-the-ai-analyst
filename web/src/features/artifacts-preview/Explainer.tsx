@@ -1,4 +1,5 @@
 import { Button, Popover } from '@keboola/design'
+import { PopoverAnchor } from './PopoverAnchor'
 import { SPACE, T, TYPE } from './styles'
 
 export const NEW_ARTIFACT_PATH = '/artifacts?new=1'
@@ -42,25 +43,35 @@ export const SITUATIONS = [
   },
 ] as const
 
-export function Explainer() {
+interface ExplainerProps {
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  anchorOnly?: boolean
+}
+
+export function Explainer({ open, onOpenChange, anchorOnly = false }: ExplainerProps) {
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={onOpenChange}>
       <Popover.Trigger asChild>
-        <Button type="button" variant="outline" size="small" aria-label="What artifacts are for">
-          <svg
-            width={14}
-            height={14}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <circle cx="12" cy="12" r="9" />
-            <path d="M12 11v5M12 8h.01" />
-          </svg>
-        </Button>
+        {anchorOnly ? (
+          <PopoverAnchor />
+        ) : (
+          <Button type="button" variant="outline" size="small" aria-label="What artifacts are for">
+            <svg
+              width={14}
+              height={14}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 11v5M12 8h.01" />
+            </svg>
+          </Button>
+        )}
       </Popover.Trigger>
       <Popover.Content align="end" style={{ width: 380, maxHeight: '70vh', overflowY: 'auto' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: SPACE.md }}>

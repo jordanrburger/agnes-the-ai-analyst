@@ -176,6 +176,34 @@ describe('ArtifactsPreviewPage', () => {
     expect(pane('sidebar')).toBeNull()
   })
 
+  it('shortens the note and folds Feedback and the explainer into More on a narrow page', async () => {
+    mockWidth(600)
+    mount()
+    await screen.findByText('Rough notes')
+    expect(screen.getByRole('link', { name: 'Back to current' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Back to the current page' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'New artifact' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Feedback' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'What artifacts are for' })).toBeNull()
+    const header = screen.getByRole('heading', { level: 1 }).parentElement!.parentElement!
+      .parentElement!
+    expect(header.contains(screen.getByRole('searchbox', { name: 'Search artifacts' }))).toBe(true)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Feedback' }))
+    expect(await screen.findByText('How is the new Artifacts page?')).toBeInTheDocument()
+  })
+
+  it('opens the explainer from More on a narrow page', async () => {
+    mockWidth(600)
+    mount()
+    await screen.findByText('Rough notes')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'What artifacts are for' }))
+    expect(await screen.findByText('Meeting prep that becomes the deck')).toBeInTheDocument()
+  })
+
   it('shows three panes on a wide page once something is selected', async () => {
     mockWidth(1300)
     mount()
@@ -698,10 +726,36 @@ describe('Inspector', () => {
     renderInspector()
     expect(screen.getByRole('complementary', { name: 'Artifact details' })).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).toBeNull()
-    const preview = screen.getByRole('figure', { name: 'Summary preview' })
-    expect(preview).toBeInTheDocument()
-    expect(preview.style.height).toBe('104px')
-    expect(preview.style.aspectRatio).toBe('')
+    expect(screen.queryByRole('figure', { name: 'Summary preview' })).toBeNull()
+    expect(screen.getAllByText('Quarterly review')).toHaveLength(1)
+  })
+
+  it('keeps the comment switches behind a collapsed disclosure', async () => {
+    const user = userEvent.setup()
+    renderInspector()
+    const toggle = screen.getByRole('button', { name: 'Comment settings' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('switch', { name: 'Anyone who can open it may comment' })).toBeNull()
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('switch', { name: 'Anyone who can open it may comment' })).toBeChecked()
+    expect(
+      screen.getByRole('switch', { name: 'Comments visible to everyone who can open it' }),
+    ).toBeChecked()
+    await user.click(toggle)
+    expect(screen.queryByRole('switch', { name: 'Anyone who can open it may comment' })).toBeNull()
+  })
+
+  it('groups the facts into two sets', () => {
+    renderInspector({ created_by_agent_name: 'Scout', data_mode: 'viewer' })
+    const groups = Array.from(
+      document.querySelectorAll('dl[aria-label="Details"] > div'),
+    ) as HTMLElement[]
+    expect(groups).toHaveLength(2)
+    const labels = (el: HTMLElement) =>
+      Array.from(el.querySelectorAll('dt')).map((d) => d.textContent)
+    expect(labels(groups[0]!)).toEqual(['Status', 'Owner', 'Made by', 'Access'])
+    expect(labels(groups[1]!)).toEqual(['Ask Agnes', 'Readers', 'Comments', 'Version', 'Live data'])
   })
 
   it('renders the sheet presentation as a dialog', async () => {

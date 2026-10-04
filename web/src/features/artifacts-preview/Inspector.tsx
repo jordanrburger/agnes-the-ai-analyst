@@ -1,5 +1,7 @@
 import { Button, ButtonInline, DropdownMenu, Link, Sheet, Switch, TextInput } from '@keboola/design'
 import {
+  ChevronDownIcon,
+  ChevronRightIcon,
   EllipsisIcon,
   GlobeIcon,
   LinkIcon,
@@ -8,11 +10,10 @@ import {
   XIcon,
 } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
-import { useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { StateView } from '../../patterns'
 import { KEYS, WATCH_CHANNELS_PATH, type PreviewApi } from './api'
 import { accessCopy, editedText, plural } from './format'
-import { InspectorPreview } from './InspectorPreview'
 import { RADIUS, SPACE, T, TYPE } from './styles'
 import type { AccessLabel, ArtifactPatch, ArtifactRowData, InspectorPresentation } from './types'
 
@@ -26,6 +27,12 @@ const TOPIC_STOPLIST = new Set([
   'within',
 ])
 const SHEET_WIDTH = 360
+const FACT_GRID: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: '80px minmax(0,1fr)',
+  columnGap: SPACE.sm,
+  rowGap: SPACE.sm,
+}
 
 export function normalizeTopics(keywords: readonly string[] | null | undefined): string[] {
   const out: string[] = []
@@ -177,6 +184,7 @@ export function Inspector({
   needsChannel = false,
 }: InspectorProps) {
   const [label, setLabel] = useState('')
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [pending, setPending] = useState<Record<string, boolean>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [applied, setApplied] = useState<{ base: ArtifactRowData | null; values: ArtifactPatch }>({
@@ -284,7 +292,6 @@ export function Inspector({
       )}
       {model && view && (
         <>
-          <InspectorPreview title={model.title} summary={model.summary} />
           <div style={{ display: 'flex', flexDirection: 'column', gap: SPACE.xs }}>
             <h2
               style={{
@@ -305,129 +312,168 @@ export function Inspector({
           </div>
           <dl
             aria-label="Details"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '80px minmax(0,1fr)',
-              columnGap: SPACE.sm,
-              rowGap: SPACE.sm,
-              margin: 0,
-            }}
+            style={{ display: 'flex', flexDirection: 'column', gap: SPACE.md, margin: 0 }}
           >
-            <Fact label="Status">
-              <Line>
-                <span>{trashed ? 'Trashed' : view.status === 'final' ? 'Final' : 'Draft'}</span>
-                {canEdit && !trashed && (
-                  <ButtonInline
-                    type="button"
-                    disabled={pending.status === true}
-                    onClick={() =>
-                      change('status', { status: view.status === 'final' ? 'draft' : 'final' })
-                    }
-                  >
-                    {view.status === 'final' ? 'Reopen as draft' : 'Mark as final'}
-                  </ButtonInline>
-                )}
-              </Line>
-              <FieldError message={errors.status} />
-            </Fact>
-            <Fact label="Owner">{model.mine ? 'You' : (model.ownerName ?? '—')}</Fact>
-            {model.madeBy && <Fact label="Made by">{model.madeBy}</Fact>}
-            <Fact label="Access">
-              <Line>
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: SPACE.xs,
-                    color: model.access === 'public' ? T.warnInk : T.text,
-                  }}
-                >
-                  {AccessIcon && <AccessIcon size={13} aria-hidden="true" />}
-                  {accessCopy(model.access, model.mine)}
-                </span>
-                {canShare && (
-                  <Link href={detailHref(model.id, 'pd-access-panel')}>Change sharing…</Link>
-                )}
-              </Line>
-            </Fact>
-            <Fact label="Ask Agnes">
-              {canEdit && chatOnInstance ? (
+            <div style={FACT_GRID}>
+              <Fact label="Status">
                 <Line>
-                  {toggle('chat', 'Ask Agnes', view.chat_enabled === true, 'chat_enabled')}
-                  <Muted>{view.chat_enabled ? 'On' : 'Off'}</Muted>
-                </Line>
-              ) : chatOnInstance ? (
-                <Muted>{view.chat_enabled ? 'On' : 'Off'}</Muted>
-              ) : (
-                <Muted>Not available on this instance</Muted>
-              )}
-            </Fact>
-            <Fact label="Readers">
-              {canEdit ? (
-                <Line>
-                  {toggle(
-                    'readers',
-                    'Track reading stats',
-                    view.readership_enabled === true,
-                    'readership_enabled',
+                  <span>{trashed ? 'Trashed' : view.status === 'final' ? 'Final' : 'Draft'}</span>
+                  {canEdit && !trashed && (
+                    <ButtonInline
+                      type="button"
+                      disabled={pending.status === true}
+                      onClick={() =>
+                        change('status', { status: view.status === 'final' ? 'draft' : 'final' })
+                      }
+                    >
+                      {view.status === 'final' ? 'Reopen as draft' : 'Mark as final'}
+                    </ButtonInline>
                   )}
-                  <span>{readership}</span>
                 </Line>
-              ) : (
-                readership
-              )}
-            </Fact>
-            <Fact label="Comments">
-              <Line>
-                <span>{`${model.openComments ?? 0} open`}</span>
-                {view.review_url && <Link href={view.review_url}>Review →</Link>}
-              </Line>
-            </Fact>
-            <Fact label="Version">
-              <Line>
-                <span>
-                  {model.version === null ? '—' : `v${model.version}`} ·{' '}
-                  {editedText(model.updatedAt)}
-                </span>
-                {view.versions_url && <Link href={view.versions_url}>History →</Link>}
-              </Line>
-            </Fact>
-            {view.data_mode && view.data_mode !== 'none' && (
-              <Fact label="Live data">
+                <FieldError message={errors.status} />
+              </Fact>
+              <Fact label="Owner">{model.mine ? 'You' : (model.ownerName ?? '—')}</Fact>
+              {model.madeBy && <Fact label="Made by">{model.madeBy}</Fact>}
+              <Fact label="Access">
                 <Line>
-                  <span>
-                    {view.data_mode === 'viewer'
-                      ? 'Each reader sees their own'
-                      : 'Same for everyone'}
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: SPACE.xs,
+                      color: model.access === 'public' ? T.warnInk : T.text,
+                    }}
+                  >
+                    {AccessIcon && <AccessIcon size={13} aria-hidden="true" />}
+                    {accessCopy(model.access, model.mine)}
                   </span>
-                  <Link href={detailHref(model.id, 'pd-data')}>Data settings →</Link>
+                  {canShare && (
+                    <Link href={detailHref(model.id, 'pd-access-panel')}>Change sharing…</Link>
+                  )}
                 </Line>
               </Fact>
-            )}
+            </div>
+            <div
+              style={{
+                ...FACT_GRID,
+                borderTop: `1px solid ${T.borderLight}`,
+                paddingTop: SPACE.md,
+              }}
+            >
+              <Fact label="Ask Agnes">
+                {canEdit && chatOnInstance ? (
+                  <Line>
+                    {toggle('chat', 'Ask Agnes', view.chat_enabled === true, 'chat_enabled')}
+                    <Muted>{view.chat_enabled ? 'On' : 'Off'}</Muted>
+                  </Line>
+                ) : chatOnInstance ? (
+                  <Muted>{view.chat_enabled ? 'On' : 'Off'}</Muted>
+                ) : (
+                  <Muted>Not available on this instance</Muted>
+                )}
+              </Fact>
+              <Fact label="Readers">
+                {canEdit ? (
+                  <Line>
+                    {toggle(
+                      'readers',
+                      'Track reading stats',
+                      view.readership_enabled === true,
+                      'readership_enabled',
+                    )}
+                    <span>{readership}</span>
+                  </Line>
+                ) : (
+                  readership
+                )}
+              </Fact>
+              <Fact label="Comments">
+                <Line>
+                  <span>{`${model.openComments ?? 0} open`}</span>
+                  {view.review_url && <Link href={view.review_url}>Review →</Link>}
+                </Line>
+              </Fact>
+              <Fact label="Version">
+                <Line>
+                  <span>
+                    {model.version === null ? '—' : `v${model.version}`} ·{' '}
+                    {editedText(model.updatedAt)}
+                  </span>
+                  {view.versions_url && <Link href={view.versions_url}>History →</Link>}
+                </Line>
+              </Fact>
+              {view.data_mode && view.data_mode !== 'none' && (
+                <Fact label="Live data">
+                  <Line>
+                    <span>
+                      {view.data_mode === 'viewer'
+                        ? 'Each reader sees their own'
+                        : 'Same for everyone'}
+                    </span>
+                    <Link href={detailHref(model.id, 'pd-data')}>Data settings →</Link>
+                  </Line>
+                </Fact>
+              )}
+            </div>
           </dl>
           {canEdit && (
             <section aria-label="Comment settings">
-              <SectionTitle>Comment settings</SectionTitle>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: SPACE.sm }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.sm, ...TYPE.body }}>
-                  {toggle(
-                    'commentsOpen',
-                    'Anyone who can open it may comment',
-                    view.comments_open !== false,
-                    'comments_open',
-                  )}
-                  <span>Anyone who can open it may comment</span>
+              <Button
+                type="button"
+                variant="invisible"
+                size="small"
+                aria-expanded={settingsOpen}
+                aria-controls="comment-settings-panel"
+                onClick={() => setSettingsOpen((open) => !open)}
+                style={{
+                  display: 'flex',
+                  width: '100%',
+                  justifyContent: 'space-between',
+                  color: T.textSecondary,
+                  padding: `0 ${SPACE.xs}px`,
+                }}
+              >
+                <span>Comment settings</span>
+                {settingsOpen ? (
+                  <ChevronDownIcon size={14} aria-hidden="true" />
+                ) : (
+                  <ChevronRightIcon size={14} aria-hidden="true" />
+                )}
+              </Button>
+              {settingsOpen && (
+                <div
+                  id="comment-settings-panel"
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: SPACE.sm,
+                    padding: `${SPACE.sm}px ${SPACE.xs}px 0`,
+                  }}
+                >
+                  <div
+                    style={{ display: 'flex', alignItems: 'center', gap: SPACE.sm, ...TYPE.body }}
+                  >
+                    {toggle(
+                      'commentsOpen',
+                      'Anyone who can open it may comment',
+                      view.comments_open !== false,
+                      'comments_open',
+                    )}
+                    <span>Anyone who can open it may comment</span>
+                  </div>
+                  <div
+                    style={{ display: 'flex', alignItems: 'center', gap: SPACE.sm, ...TYPE.body }}
+                  >
+                    {toggle(
+                      'commentsVisible',
+                      'Comments visible to everyone who can open it',
+                      view.comments_visible !== false,
+                      'comments_visible',
+                    )}
+                    <span>Comments visible to everyone who can open it</span>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.sm, ...TYPE.body }}>
-                  {toggle(
-                    'commentsVisible',
-                    'Comments visible to everyone who can open it',
-                    view.comments_visible !== false,
-                    'comments_visible',
-                  )}
-                  <span>Comments visible to everyone who can open it</span>
-                </div>
-              </div>
+              )}
             </section>
           )}
           <section aria-label="Topics">
