@@ -391,9 +391,9 @@ await _adoptOrCreateBoundArtifactChat('shr_q3', { version: 2 });
 _syncSubjectLine(SUBJECT);
 console.log(JSON.stringify({ text: ver.textContent }));
 """,
-        extra="const SUBJECT_TITLE_MAX = 120;\nfunction _syncFoldCommentNote() {}\nfunction _syncArtifactStarterChips() {}\n" + _function("_syncSubjectLine"),
+        extra="const SUBJECT_TITLE_MAX = 120;\nfunction _syncFoldCommentNote() {}\nfunction _syncArtifactStarterChips() {}\nfunction _syncAgentSelect() {}\nfunction _syncAgentIdentity() {}\n" + _function("_syncSubjectLine"),
     )
-    assert out["text"] == "(v2)"
+    assert out["text"] == "· v2"
 
 
 def test_a_requested_version_does_not_leak_into_a_later_conversation():
