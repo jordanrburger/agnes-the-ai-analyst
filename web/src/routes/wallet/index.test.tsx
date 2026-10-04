@@ -1,7 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import {
-  ADDRESS,
   FREEZE_RESULT,
   OVERVIEW_HALTED,
   OVERVIEW_V2 as OVERVIEW,
@@ -53,22 +52,66 @@ describe('wallet sections', () => {
 })
 
 describe('WalletPage overview', () => {
-  it('shows balance, spend, address with explorer link and status', async () => {
+  const metric = (name: string) => screen.findByRole('region', { name })
+
+  it('labels every metric with its definition', async () => {
     renderAt(PAGE)
-    expect(await screen.findByText('$125.50')).toBeInTheDocument()
-    expect(screen.getByText('$2.25')).toBeInTheDocument()
-    expect(screen.getByText('$1.25')).toBeInTheDocument()
-    expect(screen.getByText('$40.00')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'View on Basescan' })).toHaveAttribute(
+    for (const label of [
+      'Chain balance',
+      'Available to spend',
+      'Pending Purchases',
+      'Signed, not settled',
+      'Settled today',
+      'Settled this month',
+      'Wallet Reconciliation',
+    ]) {
+      expect(await screen.findByRole('button', { name: label })).toHaveAttribute(
+        'aria-expanded',
+        'false',
+      )
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Pending Purchases' }))
+    expect(
+      screen.getByText(/Purchases reserved or signed but neither settled nor released/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'More about this figure' })).toHaveAttribute(
       'href',
-      `https://sepolia.basescan.org/address/${ADDRESS}`,
+      '/documentation/agent-wallet#pending-purchases',
     )
-    expect(screen.getByText(ADDRESS)).toBeInTheDocument()
-    expect(screen.getByText('active')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Copy address' })).toBeInTheDocument()
   })
 
-  it('shows the balance as unknown when the chain cannot be read', async () => {
+  it('shows every figure with its time basis', async () => {
+    renderAt(PAGE)
+    const balance = await metric('Chain balance')
+    expect(within(balance).getByText('$125.50')).toBeInTheDocument()
+    expect(
+      within(balance).getByText('Read from the chain 2026-10-04 10:00:00 UTC'),
+    ).toBeInTheDocument()
+    const available = await metric('Available to spend')
+    expect(within(available).getByText('$120.25')).toBeInTheDocument()
+    expect(
+      within(available).getByText('From the ledger, as of 2026-10-04 10:00:00 UTC'),
+    ).toBeInTheDocument()
+    const today = await metric('Settled today')
+    expect(within(today).getByText('$1.25')).toBeInTheDocument()
+    expect(within(today).getByText('By purchase date, UTC')).toBeInTheDocument()
+    const month = await metric('Settled this month')
+    expect(within(month).getByText('$40.00')).toBeInTheDocument()
+  })
+
+  it('pending shows signed as a subset not a sum', async () => {
+    renderAt(PAGE)
+    const pending = await metric('Pending Purchases')
+    expect(within(pending).getByText('$2.25')).toBeInTheDocument()
+    expect(within(pending).getByText('3 purchases')).toBeInTheDocument()
+    const signed = within(pending).getByRole('group', { name: 'Signed, not settled' })
+    expect(within(signed).getByText(/^of which/)).toBeInTheDocument()
+    expect(within(signed).getByText('$1.50')).toBeInTheDocument()
+    expect(within(signed).getByText('2 purchases')).toBeInTheDocument()
+    expect(screen.queryByText('$3.75')).toBeNull()
+  })
+
+  it('shows the balance as unknown and keeps ledger-based available', async () => {
     renderAt(PAGE, {
       'GET /api/v1/wallet/overview': () =>
         json({
@@ -76,18 +119,79 @@ describe('WalletPage overview', () => {
           chain: { balance_usd: null, error: 'chain_unavailable', observed_at: null },
         }),
     })
-    expect(await screen.findByText('Unknown (chain unavailable)')).toBeInTheDocument()
+    const balance = await metric('Chain balance')
+    expect(within(balance).getByText('Unknown (chain unavailable)')).toBeInTheDocument()
+    expect(within(balance).queryByText('$0')).toBeNull()
+    const available = await metric('Available to spend')
+    expect(within(available).getByText('$120.25')).toBeInTheDocument()
   })
 
-  it('links mainnet Base addresses to basescan.org', async () => {
-    renderAt(PAGE, { 'GET /api/v1/wallet/overview': () => json({ ...OVERVIEW, network: 'base' }) })
-    expect(await screen.findByRole('link', { name: 'View on Basescan' })).toHaveAttribute(
+  it('available is unknown without a ledger', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/overview': () =>
+        json({
+          ...OVERVIEW,
+          current: {
+            ...OVERVIEW.current,
+            ledger_balance_usd: null,
+            ledger_unknown_reason: 'no_journal_entries',
+            available_usd: null,
+          },
+        }),
+    })
+    const available = await metric('Available to spend')
+    expect(within(available).getByText('Unknown (no ledger entries yet)')).toBeInTheDocument()
+    expect(within(available).queryByText(/\$0/)).toBeNull()
+  })
+
+  it('shows reconciliation status before the block', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/overview': () => json(OVERVIEW_HALTED),
+    })
+    const recon = await metric('Wallet Reconciliation')
+    expect(within(recon).getByText('Halted')).toBeInTheDocument()
+    expect(within(recon).getByText('Reason: RPC mismatch')).toBeInTheDocument()
+    expect(within(recon).getByText('Last checked 2026-10-04 09:00:00 UTC')).toBeInTheDocument()
+    const technical = within(recon).getByText('Technical details')
+    expect(technical.closest('details')).not.toHaveAttribute('open')
+    expect(within(recon).getByText('Scanned up to block 123400')).toBeInTheDocument()
+  })
+
+  it('metrics drill into filtered purchases', async () => {
+    renderAt(PAGE)
+    expect(await screen.findByRole('link', { name: 'View pending purchases' })).toHaveAttribute(
       'href',
-      `https://basescan.org/address/${ADDRESS}`,
+      '/wallet/purchases?state=reserved&state=signed',
+    )
+    expect(screen.getByRole('link', { name: 'View signed purchases' })).toHaveAttribute(
+      'href',
+      '/wallet/purchases?state=signed',
+    )
+    expect(screen.getByRole('link', { name: "View today's settled purchases" })).toHaveAttribute(
+      'href',
+      '/wallet/purchases?state=settled&since=2026-10-04',
+    )
+    expect(
+      screen.getByRole('link', { name: "View this month's settled purchases" }),
+    ).toHaveAttribute('href', '/wallet/purchases?state=settled&since=2026-10-01')
+    expect(screen.getByRole('link', { name: 'Explain the balance' })).toHaveAttribute(
+      'href',
+      '/wallet/reconciliation',
+    )
+    expect(screen.getByRole('link', { name: 'Open reconciliation' })).toHaveAttribute(
+      'href',
+      '/wallet/reconciliation',
     )
   })
 
-  it('explains an instance with no wallet', async () => {
+  it('places funding guidance on the overview', async () => {
+    renderAt(PAGE)
+    const funding = await screen.findByRole('region', { name: 'Fund the wallet' })
+    expect(within(funding).getByText('Send USDC on Base Sepolia')).toBeInTheDocument()
+    expect(within(funding).getByRole('button', { name: 'Copy address' })).toBeInTheDocument()
+  })
+
+  it('no wallet explains provisioning', async () => {
     renderAt(PAGE, {
       'GET /api/v1/wallet/overview': () =>
         json({ detail: { code: 'wallet_not_provisioned' } }, 404),
@@ -95,6 +199,11 @@ describe('WalletPage overview', () => {
     expect(
       await screen.findByText('No Agent Wallet is provisioned on this instance.'),
     ).toBeInTheDocument()
+    expect(screen.getByText(/agnes admin wallet key generate/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'How to set up the Agent Wallet' })).toHaveAttribute(
+      'href',
+      '/documentation/agent-wallet#for-finance-and-admins',
+    )
   })
 
   it('shows a halted banner and resumes the scan', async () => {
