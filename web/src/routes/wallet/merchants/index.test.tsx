@@ -127,8 +127,9 @@ describe('Wallet merchants', () => {
     })
     fireEvent.click(confirm)
     const shown = await screen.findByRole('dialog', { name: 'Merchant blocked' })
+    expect(within(shown).getByText('Remaining Exposure before the action')).toBeInTheDocument()
     expect(within(shown).getByText('Remaining Exposure after the action')).toBeInTheDocument()
-    expect(within(shown).getByText('$0.25')).toBeInTheDocument()
+    expect(within(shown).getAllByText('$0.25').length).toBeGreaterThan(0)
     expect(await bodyOf('PATCH', '/api/v1/wallet/merchants/mer1')).toEqual({
       status: 'blocked',
       reason: 'overcharging',

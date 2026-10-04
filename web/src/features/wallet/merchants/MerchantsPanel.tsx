@@ -238,6 +238,7 @@ export function MerchantsPanel({ client, canControl, search, onSearch }: Merchan
           title={shown.title}
           before={merchantControlState(shown.result.before)}
           after={merchantControlState(shown.result.after)}
+          exposureBefore={shown.result.exposure_before}
           exposure={shown.result.exposure}
           afterIsCurrent={shown.result.after_is_current}
           onClose={closeResult}

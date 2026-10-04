@@ -173,23 +173,16 @@ describe('wallet banners', () => {
     expect(within(elsewhere).queryByRole('link')).not.toBeInTheDocument()
   })
 
-  it('halted banner resumes reconciliation', async () => {
-    renderAt(PAGE, {
-      [OVERVIEW]: () => json(OVERVIEW_HALTED),
-      'POST /api/v1/wallet/resume-scan': () =>
-        json({
-          ...FREEZE_RESULT,
-          before: { ...WALLET_STATE, scan_halted_reason: 'rpc_mismatch' },
-          after: WALLET_STATE,
-        }),
-    })
+  it('halted banner links to the one resume form in settings', async () => {
+    renderAt(PAGE, { [OVERVIEW]: () => json(OVERVIEW_HALTED) })
     const banner = within(await screen.findByRole('region', { name: 'Reconciliation halted' }))
     expect(banner.getByText(/rpc_mismatch/)).toBeInTheDocument()
     expect(screen.getAllByRole('region', { name: 'Reconciliation halted' })).toHaveLength(1)
-    fireEvent.click(banner.getByRole('button', { name: 'Resume reconciliation' }))
-    const result = within(await screen.findByRole('dialog', { name: 'Reconciliation resumed' }))
-    expect(result.getByText('rpc_mismatch')).toBeInTheDocument()
-    expect(await bodyOf('POST', '/api/v1/wallet/resume-scan')).toEqual({})
+    expect(banner.queryByRole('button')).not.toBeInTheDocument()
+    expect(banner.getByRole('link', { name: 'Resume reconciliation' })).toHaveAttribute(
+      'href',
+      '/wallet/settings#reconciliation',
+    )
   })
 
   it('reader sees the halted banner without the resume action', async () => {

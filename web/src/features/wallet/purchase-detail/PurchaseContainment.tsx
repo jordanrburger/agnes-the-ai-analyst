@@ -35,6 +35,7 @@ interface Shown {
   title: string
   before: ControlState
   after: ControlState
+  exposureBefore: ExposureView | null
   exposure: ExposureView
   afterIsCurrent: boolean
 }
@@ -109,7 +110,15 @@ function PurchaseContainment({ purchase }: { purchase: PurchaseDetail }) {
   })
 
   const run = useMutation({
-    mutationFn: async ({ kind, reason }: { kind: Control; reason: string }): Promise<Shown> => {
+    mutationFn: async ({
+      kind,
+      reason,
+      exposureBefore,
+    }: {
+      kind: Control
+      reason: string
+      exposureBefore: ExposureView | null
+    }): Promise<Shown> => {
       if (kind === 'revoke_mandate') {
         const r: MandateControlResult = await purchaseDetailApi(api).revokeMandate(
           purchase.mandate_id,
@@ -119,6 +128,7 @@ function PurchaseContainment({ purchase }: { purchase: PurchaseDetail }) {
           title: 'Mandate revoked',
           before: mandateState(r.before),
           after: mandateState(r.after),
+          exposureBefore,
           exposure: r.exposure,
           afterIsCurrent: true,
         }
@@ -132,6 +142,7 @@ function PurchaseContainment({ purchase }: { purchase: PurchaseDetail }) {
           title: 'Merchant blocked',
           before: merchantState(r.before),
           after: merchantState(r.after),
+          exposureBefore: r.exposure_before,
           exposure: r.exposure,
           afterIsCurrent: r.after_is_current,
         }
@@ -147,6 +158,7 @@ function PurchaseContainment({ purchase }: { purchase: PurchaseDetail }) {
         title: 'Funding User frozen',
         before: allowanceState(r.before),
         after: allowanceState(r.after),
+        exposureBefore,
         exposure: r.exposure,
         afterIsCurrent: true,
       }
@@ -223,7 +235,9 @@ function PurchaseContainment({ purchase }: { purchase: PurchaseDetail }) {
           busy={run.isPending}
           error={run.isError ? errorText(run.error) : null}
           onCancel={cancel}
-          onConfirm={(reason) => run.mutate({ kind: control, reason })}
+          onConfirm={(reason) =>
+            run.mutate({ kind: control, reason, exposureBefore: exposure.data ?? null })
+          }
         />
       )}
       {shown && (
@@ -231,6 +245,7 @@ function PurchaseContainment({ purchase }: { purchase: PurchaseDetail }) {
           title={shown.title}
           before={shown.before}
           after={shown.after}
+          exposureBefore={shown.exposureBefore}
           exposure={shown.exposure}
           afterIsCurrent={shown.afterIsCurrent}
           onClose={closeResult}

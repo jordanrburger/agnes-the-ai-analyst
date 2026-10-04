@@ -257,6 +257,23 @@ describe('ControlResult', () => {
     expect(screen.getByText('$0.25')).toBeInTheDocument()
   })
 
+  it('ControlResult shows exposure before and after the action', () => {
+    render(
+      <ControlResult
+        before={{ status: 'active' }}
+        after={{ status: 'frozen' }}
+        exposureBefore={{ ...EXPOSURE, signed_usd: '7.25', count: 9 }}
+        exposure={EXPOSURE}
+      />,
+    )
+    const before = screen.getByRole('region', { name: 'Remaining Exposure before the action' })
+    const after = screen.getByRole('region', { name: 'Remaining Exposure after the action' })
+    expect(within(before).getByText('$7.25')).toBeInTheDocument()
+    expect(within(before).getByText('9')).toBeInTheDocument()
+    expect(within(after).getByText('$1.000001')).toBeInTheDocument()
+    expect(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('ControlResult says when nothing changed', () => {
     render(
       <ControlResult

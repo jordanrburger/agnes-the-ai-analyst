@@ -1,15 +1,8 @@
-import { Badge, Button } from '@keboola/design'
-import { useMutation } from '@tanstack/react-query'
-import { useCallback, useMemo, useState } from 'react'
+import { Badge } from '@keboola/design'
 import { Note } from '../../../patterns'
-import { controlsApi, type WalletControlResult } from '../api/controls'
 import type { WalletOverview } from '../api/overview'
-import { errorText } from '../format'
 import { PersonName, utcText } from '../ui'
-import { ControlResultDialog, walletControlState } from './ControlResultDialog'
 import { isWalletHref } from './network'
-import { useWalletApi } from './useWalletOverview'
-import { useInvalidateWallet } from './WalletHeaderActions'
 
 type AttentionItem = WalletOverview['attention'][number]
 export type LiveCondition = Extract<AttentionItem, { source: 'live' }>
@@ -70,53 +63,10 @@ function FrozenBanner({ overview }: { overview: WalletOverview }) {
   )
 }
 
-function ResumeReconciliation() {
-  const api = useWalletApi()
-  const client = useMemo(() => controlsApi(api), [api])
-  const invalidate = useInvalidateWallet()
-  const [result, setResult] = useState<WalletControlResult | null>(null)
-  const resume = useMutation({
-    mutationFn: () => client.resumeScan(),
-    onSuccess: (data) => {
-      setResult(data)
-      return invalidate()
-    },
-  })
-  const close = useCallback(() => setResult(null), [])
-  return (
-    <>
-      <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-        <Button
-          type="button"
-          size="small"
-          variant="primary"
-          disabled={resume.isPending}
-          onClick={() => resume.mutate()}
-        >
-          {resume.isPending ? 'Resuming…' : 'Resume reconciliation'}
-        </Button>
-        {resume.isError && <span role="alert">{errorText(resume.error)}</span>}
-      </span>
-      {result && (
-        <ControlResultDialog
-          title="Reconciliation resumed"
-          before={walletControlState(result.before)}
-          after={walletControlState(result.after)}
-          exposure={result.exposure}
-          afterIsCurrent={result.after_is_current}
-          onClose={close}
-        />
-      )}
-    </>
-  )
-}
-
-function ConditionBanner({ item, canControl }: { item: LiveCondition; canControl: boolean }) {
-  const resumable = item.kind === 'reconciliation_halted' && canControl
-  const action =
-    !resumable && isWalletHref(item.action_href)
-      ? { label: item.action_label, href: item.action_href, variant: 'primary' as const }
-      : undefined
+function ConditionBanner({ item }: { item: LiveCondition }) {
+  const action = isWalletHref(item.action_href)
+    ? { label: item.action_label, href: item.action_href, variant: 'primary' as const }
+    : undefined
   return (
     <section aria-label={item.title}>
       <Note tone="warn" action={action}>
@@ -129,7 +79,6 @@ function ConditionBanner({ item, canControl }: { item: LiveCondition; canControl
           </span>
           <span>{item.detail}</span>
           {item.kind === 'reconciliation_halted' && <span>{HALTED_EFFECT}</span>}
-          {resumable && <ResumeReconciliation />}
         </div>
       </Note>
     </section>
@@ -145,7 +94,7 @@ export function WalletBanners({ overview }: { overview: WalletOverview | undefin
     <div className="tw:mb-4 tw:flex tw:flex-col tw:gap-2">
       {frozen && <FrozenBanner overview={overview} />}
       {conditions.map((item) => (
-        <ConditionBanner key={item.key} item={item} canControl={overview.can_control} />
+        <ConditionBanner key={item.key} item={item} />
       ))}
     </div>
   )

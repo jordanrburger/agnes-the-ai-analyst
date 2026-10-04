@@ -86,6 +86,7 @@ function ResumeForm() {
           title="Reconciliation resumed"
           before={walletControlState(result.before)}
           after={walletControlState(result.after)}
+          exposureBefore={result.exposure_before}
           exposure={result.exposure}
           afterIsCurrent={result.after_is_current}
           onClose={close}
