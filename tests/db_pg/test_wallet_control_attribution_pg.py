@@ -176,7 +176,7 @@ def test_api_controls_audit_before_after(env):
     r = c.put(
         f"{API}/allowances/owner1",
         headers=env["admin"],
-        json={"daily_usd": "2", "monthly_usd": "10", "frozen": True},
+        json={"daily_usd": "2", "monthly_usd": "10", "frozen": True, "frozen_reason": "audit check"},
     )
     assert r.status_code == 200
     allowance = _audit("wallet.allowance.set")[0]
