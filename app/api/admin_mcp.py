@@ -892,6 +892,14 @@ def _mutable_source(source_id: str, user: dict = Depends(require_admin)) -> None
     refuse_purchased_access_source(source_id)
 
 
+def _mutable_tool(tool_id: str, user: dict = Depends(require_admin)) -> None:
+    from app.api.mcp_policy import refuse_purchased_access_source
+
+    tool = tool_registry_repo().get(tool_id)
+    if tool is not None:
+        refuse_purchased_access_source(tool.get("source_id"))
+
+
 @router.post("/mcp-sources", status_code=201)
 async def create_mcp_source(
     payload: CreateMCPSourceRequest,
@@ -2307,7 +2315,7 @@ async def get_mcp_tool(
     return out
 
 
-@router.put("/mcp-tools/{tool_id}")
+@router.put("/mcp-tools/{tool_id}", dependencies=[Depends(_mutable_tool)])
 async def update_mcp_tool(
     tool_id: str,
     payload: UpdateToolRequest,
@@ -2322,6 +2330,9 @@ async def update_mcp_tool(
 
     # If source_id is being changed, validate the new source exists.
     if payload.source_id and payload.source_id != existing.get("source_id"):
+        from app.api.mcp_policy import refuse_purchased_access_source
+
+        refuse_purchased_access_source(payload.source_id)
         if not mcp_sources_repo().get(payload.source_id):
             raise HTTPException(status_code=404, detail="mcp_source_not_found")
 
@@ -2362,7 +2373,7 @@ class ProjectionMapRequest(BaseModel):
     projection_map: dict[str, str] | None = None
 
 
-@router.put("/mcp-tools/{tool_id}/projection-map")
+@router.put("/mcp-tools/{tool_id}/projection-map", dependencies=[Depends(_mutable_tool)])
 async def set_mcp_tool_projection_map(
     tool_id: str,
     payload: ProjectionMapRequest,
@@ -2402,7 +2413,7 @@ async def set_mcp_tool_projection_map(
     return _serialize_tool(fresh) if fresh else {"tool_id": tool_id}
 
 
-@router.delete("/mcp-tools/{tool_id}", status_code=204)
+@router.delete("/mcp-tools/{tool_id}", status_code=204, dependencies=[Depends(_mutable_tool)])
 async def delete_mcp_tool(
     tool_id: str,
     user: dict = Depends(require_admin),
@@ -2592,7 +2603,7 @@ class MCPToolGrantResult(BaseModel):
     allow_mutating: bool
 
 
-@router.post("/mcp-tools/{tool_id}/grants", response_model=MCPToolGrantResult)
+@router.post("/mcp-tools/{tool_id}/grants", response_model=MCPToolGrantResult, dependencies=[Depends(_mutable_tool)])
 async def add_mcp_tool_grant(
     tool_id: str,
     payload: AddGrantRequest,
@@ -2640,7 +2651,7 @@ async def add_mcp_tool_grant(
     }
 
 
-@router.delete("/mcp-tools/{tool_id}/grants/{group_id}", status_code=204)
+@router.delete("/mcp-tools/{tool_id}/grants/{group_id}", status_code=204, dependencies=[Depends(_mutable_tool)])
 async def remove_mcp_tool_grant(
     tool_id: str,
     group_id: str,

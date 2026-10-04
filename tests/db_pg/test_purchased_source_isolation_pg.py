@@ -185,6 +185,38 @@ def test_admin_routes_refuse_purchased_source(env, method, path, body):
     assert not shared_secrets_repo().has(env["sid"])
 
 
+_TOOL_ROUTES = [
+    ("put", "/api/admin/mcp-tools/t-{sid}", {"description": "x"}),
+    ("put", "/api/admin/mcp-tools/t-{sid}/projection-map", {"projection_map": {"id": "a"}}),
+    ("delete", "/api/admin/mcp-tools/t-{sid}", None),
+    ("post", "/api/admin/mcp-tools/t-{sid}/grants", {"group_id": "{g1}"}),
+    ("delete", "/api/admin/mcp-tools/t-{sid}/grants/{g1}", None),
+    ("put", "/api/admin/mcp-tools/t-ordinary", {"source_id": "{sid}"}),
+]
+
+
+@pytest.mark.parametrize(("method", "path", "body"), _TOOL_ROUTES, ids=[f"{m} {p}" for m, p, _ in _TOOL_ROUTES])
+def test_tool_routes_refuse_purchased_source(env, method, path, body):
+    from src.repositories import tool_registry_repo
+
+    kwargs = {"headers": env["admin"]}
+    if body is not None:
+        kwargs["json"] = _fill(body, env)
+    response = env["client"].request(method.upper(), _fill(path, env), **kwargs)
+    assert response.status_code == 409, response.text
+    assert _error_code(response) == PURCHASED_CODE
+    purchased_tool = tool_registry_repo().get(f"t-{env['sid']}")
+    assert purchased_tool is not None
+    assert purchased_tool.get("description") is None
+    assert tool_registry_repo().grants_for_tool(f"t-{env['sid']}") == []
+    assert tool_registry_repo().get("t-ordinary")["source_id"] == "ordinary"
+
+
+def test_tool_routes_still_work_on_ordinary_source(env):
+    response = env["client"].put("/api/admin/mcp-tools/t-ordinary", json={"description": "x"}, headers=env["admin"])
+    assert response.status_code == 200, response.text
+
+
 def test_admin_routes_refuse_non_admin_before_classification(env):
     from app.auth.jwt import create_access_token
 
