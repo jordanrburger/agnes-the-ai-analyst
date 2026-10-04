@@ -819,19 +819,19 @@ def test_two_concurrent_resumes_one_claims(repo, access_repo, world, account):
     service = _service(repo, merchant, account, signer=signer)
     _, cred = _buy(service, access_repo)
     _expire_lease(access_repo, cred["id"])
-    barrier = threading.Barrier(2)
-    results: list[Any] = []
+    second: list[str] = []
+    redeliver = service.redeliver
 
-    def run():
-        barrier.wait(5)
-        results.append(_resume(cred, service=service).status)
+    async def redeliver_after_a_competing_resume(*args, **kwargs):
+        if not second:
+            competitor = threading.Thread(target=lambda: second.append(_resume(cred, service=service).status))
+            competitor.start()
+            competitor.join(30)
+        return await redeliver(*args, **kwargs)
 
-    threads = [threading.Thread(target=run) for _ in range(2)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(30)
-    assert sorted(results) == ["active", "in_progress"]
+    service.redeliver = redeliver_after_a_competing_resume
+    first = _resume(cred, service=service).status
+    assert (first, second) == ("active", ["in_progress"])
     assert signer.calls == 1
     _assert_active_and_projected(access_repo, cred)
 
@@ -873,3 +873,34 @@ def test_sync_marks_only_the_credential_seen_under_the_lock(repo, access_repo, w
     assert current["status"] == "active" and current["projection_done"] is False
     assert _source(access_repo.get_access(cred["access_id"]))["enabled"] is False
     assert [c["id"] for c in access_repo.projection_pending()] == [cred["id"]]
+
+
+def test_late_paid_copy_after_delivery_unrecoverable_recovers(repo, access_repo, world, account):
+    from src.wallet.access_provision import RecoveryCapture
+    from tests.db_pg.test_wallet_access_purchase_pg import _purchase_body
+
+    cred, service, _, signer = _settled_without_copy(repo, access_repo, account)
+    _expire_lease(access_repo, cred["id"])
+    assert _resume(cred, service=service).reason == "delivery_unrecoverable"
+    purchase = repo.purchase_for_credential(cred["id"])
+    stale = RecoveryCapture(cred["id"], cred["operation_token"])
+    with pytest.raises(WalletRefused):
+        stale.capture(purchase["id"], 201, _purchase_body())
+    assert _recovery(cred["id"])["status"] == 201
+    assert _resume(cred, service=service).status == "active"
+    _assert_active_and_projected(access_repo, cred)
+    assert signer.calls == 1
+    recovered = _notices(repo, "access.delivery_recovered")
+    assert len(recovered) == 1 and recovered[0]["recipients"] == {"grant": "wallet"}
+    assert recovered[0]["payload"]["purchase_id"] == purchase["id"]
+    assert _resume(cred, service=service).status == "active"
+    assert len(_notices(repo, "access.delivery_recovered")) == 1
+
+
+def test_failed_credential_without_paid_copy_stays_failed(repo, access_repo, world, account):
+    cred, service, _, _ = _settled_without_copy(repo, access_repo, account)
+    _expire_lease(access_repo, cred["id"])
+    assert _resume(cred, service=service).reason == "delivery_unrecoverable"
+    result = _resume(cred, service=service)
+    assert (result.status, result.reason) == ("failed", "delivery_unrecoverable")
+    assert access_repo.credential(cred["id"])["status"] == "failed"

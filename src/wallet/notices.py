@@ -19,6 +19,7 @@ ACCESS_NOTICE_KINDS = (
     "access.expiring",
     "access.expired",
     "access.low_balance",
+    "access.delivery_recovered",
 )
 
 
@@ -56,6 +57,15 @@ def _render_access(kind: str, payload: dict[str, Any]) -> tuple[str, str]:
                 " and cannot be requested again. Contact the Merchant with Wallet Purchase"
                 f" {payload.get('purchase_id', 'unknown')}"
                 f" (transaction {payload.get('tx_hash') or 'unknown'})."
+            ),
+        )
+    if kind == "access.delivery_recovered":
+        return (
+            "Purchased Access delivered after all",
+            (
+                f"{subject} is active: the Merchant's response for Wallet Purchase"
+                f" {payload.get('purchase_id', 'unknown')} arrived late and was used."
+                " The earlier paid-but-not-delivered notice no longer applies."
             ),
         )
     if kind == "access.provisioning_failed":

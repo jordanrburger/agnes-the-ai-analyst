@@ -235,6 +235,27 @@ async def _fail_resume(
     return ResumeResult("failed", reason)
 
 
+def _late_delivery(credential: dict[str, Any]) -> bool:
+    return (
+        credential["status"] == "failed"
+        and credential["failure_reason"] == "delivery_unrecoverable"
+        and _is_2xx(credential["recovery_status"])
+    )
+
+
+async def _recover_late_delivery(credential: dict[str, Any], inner: Any) -> ResumeResult:
+    repo = wallet_access_repo()
+    token = await asyncio.to_thread(lambda: repo.claim_operation(credential["id"], from_statuses={"failed"}))
+    if token is None:
+        return ResumeResult("in_progress")
+    result = await provision(credential["id"], token, inner=inner)
+    if result.status == "active":
+        access = await asyncio.to_thread(repo.get_access, credential["access_id"])
+        purchase = await asyncio.to_thread(wallet_repo().purchase_for_credential, credential["id"])
+        await asyncio.to_thread(_notify, "access.delivery_recovered", credential, access, purchase, None)
+    return _as_resume(result)
+
+
 async def resume(credential_id: str, *, inner: Any = None, service: Any = None) -> ResumeResult:
     repo = wallet_access_repo()
     credential = await asyncio.to_thread(repo.credential, credential_id)
@@ -242,6 +263,8 @@ async def resume(credential_id: str, *, inner: Any = None, service: Any = None) 
         return ResumeResult("lost_race")
     if credential["status"] == "active":
         return await _settle_active(credential)
+    if _late_delivery(credential):
+        return await _recover_late_delivery(credential, inner)
     if credential["status"] != "pending":
         return ResumeResult("failed", credential["failure_reason"])
     token = await asyncio.to_thread(lambda: repo.claim_operation(credential_id, from_statuses={"pending"}))
