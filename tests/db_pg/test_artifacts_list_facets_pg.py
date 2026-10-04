@@ -191,6 +191,21 @@ def test_access_label_mapping(repos, pg_engine):
     }
 
 
+def test_scope_everyone_grant_is_labelled_everyone(repos, pg_engine):
+    repo, _tags = repos
+    art = _art(repo, "u1", "Org wide", audience="shared")
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO resource_grants (id, group_id, resource_type, resource_id, scope) "
+                "VALUES ('rg-ev', 'g1', 'artifact', :i, 'everyone')"
+            ),
+            {"i": art["id"]},
+        )
+    labels = {r["id"]: r["access_label"] for r in _list(repo, view="mine")[0]}
+    assert labels[art["id"]] == "everyone"
+
+
 def test_facets_empty_instance(repos):
     repo, _tags = repos
     assert _facets(repo) == {

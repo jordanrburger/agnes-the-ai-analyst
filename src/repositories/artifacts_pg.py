@@ -223,6 +223,7 @@ _SEARCH_JOIN = "LEFT JOIN artifact_search_index si ON si.artifact_id = p.id AND 
 _ACCESS_LABEL = """CASE
   WHEN p.visibility = 'public' THEN 'public'
   WHEN p.visibility = 'instance' AND p.instance_audience = 'everyone' THEN 'everyone'
+  WHEN EXISTS (SELECT 1 FROM resource_grants eg WHERE eg.resource_type = 'artifact' AND eg.resource_id = p.id AND eg.scope = 'everyone') THEN 'everyone'
   WHEN NOT EXISTS (SELECT 1 FROM resource_grants lg WHERE lg.resource_type = 'artifact' AND lg.resource_id = p.id)
    AND NOT EXISTS (SELECT 1 FROM artifact_grants lag WHERE lag.artifact_id = p.id)
    AND NOT EXISTS (SELECT 1 FROM artifact_user_grants lug WHERE lug.artifact_id = p.id)
