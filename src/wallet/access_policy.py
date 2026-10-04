@@ -12,6 +12,7 @@ from src.wallet.refusals import Refusal, WalletRefused
 if TYPE_CHECKING:
     from app.api.wallet_caller import WalletCaller
     from src.repositories.wallet_access_pg import SharingResult
+    from src.wallet.control_audit import ControlAudit
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +118,7 @@ def set_sharing(access_id: str, spec: SharingSpec, caller: WalletCaller) -> Shar
     )
 
 
-def finance_narrow(access_id: str, spec: SharingSpec, by: str) -> SharingResult:
+def finance_narrow(access_id: str, spec: SharingSpec, by: str, *, audit: ControlAudit | None = None) -> SharingResult:
     return _sharing_outcome(
         _repo().apply_sharing(
             access_id,
@@ -127,18 +128,19 @@ def finance_narrow(access_id: str, spec: SharingSpec, by: str) -> SharingResult:
             actor="finance",
             lock=True,
             reach_group_ids=None,
+            audit=audit,
         )
     )
 
 
-def finance_unlock(access_id: str) -> bool:
-    return bool(_repo().unlock_sharing(access_id))
+def finance_unlock(access_id: str, *, audit: ControlAudit | None = None) -> bool:
+    return bool(_repo().unlock_sharing(access_id, audit=audit))
 
 
-def finance_revoke(access_id: str, by: str, reason: str) -> bool:
+def finance_revoke(access_id: str, by: str, reason: str, *, audit: ControlAudit | None = None) -> bool:
     from src.wallet import access_provision
 
-    revoked = bool(_repo().revoke(access_id, by, reason))
+    revoked = bool(_repo().revoke(access_id, by, reason, audit=audit))
     try:
         access_provision.sync_projection(access_id)
     except Exception as exc:  # noqa: BLE001

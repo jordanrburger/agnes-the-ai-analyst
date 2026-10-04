@@ -92,12 +92,13 @@ afterwards.
 
 Finance can revoke an access for good. The next call is refused
 (`access_revoked`), and neither sharing nor a renewal undoes it. Revoking does
-not refund anything.
+not refund anything. Revoking asks for a reason; the audit log records who
+revoked it, the reason and the access's state before and after.
 
 ## Usage and balance
 
 `wallet_access_usage` or `agnes wallet access usage <id>` shows, to the managers
-and to finance, how many calls each person, agent, group or tool made and how
+and to finance (Finance Readers included), how many calls each person, agent, group or tool made and how
 each ended. It counts calls, not money, and never records what was asked or
 returned.
 
@@ -107,15 +108,19 @@ was read. When the service cannot be reached the balance is shown as
 
 ## For finance
 
-Finance (an admin or a member of a group with the Agent Wallet grant) sees
-every access on the finance list: `agnes admin wallet access list`. With a
+Finance sees every access on the [Access](/wallet/access) page of the Wallet:
+who bought it, whose allowance paid, its status, the balance at the merchant,
+expiry, who may call it and its calls. Admins and members of a group with the
+Agent Wallet grant can act on it; Finance Readers can read and export it.
+From the terminal, `agnes admin wallet access list` shows the same list. With a
 person's own login, not an agent token, finance can:
 
 - **revoke** an access: `agnes admin wallet access revoke <id> --reason ...`;
 - **narrow** its sharing and lock it, or **unlock** it:
-  `agnes admin wallet access narrow <id> --share ...` or `unlock <id>`;
+  `agnes admin wallet access narrow <id> --share ... --reason ...` or
+  `unlock <id> --reason ...`;
 - **re-run provisioning** of an access that was paid but never became usable:
-  `agnes admin wallet access reprovision <id>`. This moves no money;
+  `agnes admin wallet access reprovision <id> --reason ...`. This moves no money;
 - **test** a tool: `agnes admin wallet access test <id> <tool>`. Only
   read-only tools can be tested, because a test call would otherwise spend a
   person's prepaid credit with no budget behind it;

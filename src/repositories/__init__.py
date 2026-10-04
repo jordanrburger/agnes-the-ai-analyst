@@ -59,7 +59,7 @@ from __future__ import annotations
 
 import os
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 # Re-exports of the legacy DuckDB connection helpers — many callers
 # still ``from src.repositories import get_system_db``. Keep them here
@@ -71,6 +71,9 @@ from src.db import get_analytics_db, get_system_db
 # a new class and silently unbind the app-wide 501 handler. See
 # ``src/repository_errors.py``.
 from src.repository_errors import PoliciedRowDistributionError, RequiresPostgresBackend
+
+if TYPE_CHECKING:
+    from src.repositories.wallet_finance_pg import WalletFinancePgRepository
 
 __all__ = [
     "get_system_db",
@@ -261,6 +264,7 @@ __all__ = [
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
     "wallet_repo",
+    "wallet_finance_repo",
     "wallet_access_repo",
     "ui_preview_feedback_repo",
     # Session-analysis clustering (0146_session_topics) — Postgres-only
@@ -975,6 +979,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "wallet": {
         PG: ("src.repositories.wallet_pg", "WalletPgRepository"),
+    },
+    "wallet_finance": {
+        PG: ("src.repositories.wallet_finance_pg", "WalletFinancePgRepository"),
     },
     "wallet_access": {
         PG: ("src.repositories.wallet_access_pg", "WalletAccessPgRepository"),
@@ -1693,6 +1700,11 @@ def agent_credentials_repo() -> Any:
 
 def wallet_repo() -> Any:
     return _build("wallet")
+
+
+def wallet_finance_repo() -> WalletFinancePgRepository:
+    repo: WalletFinancePgRepository = _build("wallet_finance")
+    return repo
 
 
 def wallet_access_repo() -> Any:

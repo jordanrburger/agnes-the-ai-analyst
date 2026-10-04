@@ -1019,3 +1019,26 @@ def test_halt_during_the_first_send_stops_the_remaining_attempts(repo, world, ac
         }[halt]
     )
     assert _row(repo, outcome.purchase_id)["send_attempts"] == 1
+
+
+def test_send_timestamps_follow_the_injected_clock(repo, world, account):
+    from src.wallet.service import WalletService
+
+    fixed = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=30)
+    merchant = FakeMerchant()
+    service = WalletService(
+        repo=repo,
+        http_client_factory=merchant.client,
+        chain=FakeChain(),
+        signer=CountingSigner(account),
+        manifest_fetcher=merchant.fetch_manifest,
+        intent_check=Intent(),
+        spending_enabled=lambda: True,
+        turn_reader=lambda session_id: None,
+        clock=lambda: fixed,
+    )
+
+    outcome = _purchase(service, _request())
+
+    row = _row(repo, outcome.purchase_id)
+    assert (row["signed_at"], row["first_sent_at"], row["last_sent_at"]) == (fixed, fixed, fixed)

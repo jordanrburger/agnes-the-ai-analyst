@@ -53,6 +53,12 @@ _COHORT: dict[str, tuple[str, str]] = {
     # search/neighbors/claims siblings on all three surfaces.
     "/api/v1/wallet/overview": ("admin wallet overview", "wallet_overview"),
     "/api/v1/wallet/finance/purchases": ("admin wallet purchases", "wallet_purchases"),
+    "/api/v1/wallet/finance/purchases/{purchase_id}": ("admin wallet purchase", "wallet_purchase"),
+    "/api/v1/wallet/finance/reconciliation": ("admin wallet reconciliation", "wallet_reconciliation"),
+    "/api/v1/wallet/finance/ledger": ("admin wallet ledger", "wallet_ledger"),
+    "/api/v1/wallet/finance/exposure": ("admin wallet exposure", "wallet_exposure"),
+    "/api/v1/wallet/finance/mandates": ("admin wallet mandates", "wallet_mandates"),
+    "/api/v1/wallet/finance/funding-users": ("admin wallet funding-users", "wallet_funding_users"),
     "/api/v1/wallet/finance/access": ("admin wallet access list", "wallet_access_overview"),
     "/api/v1/wallet/finance/access/usage": ("admin wallet access usage", "wallet_access_overview"),
     "/api/v1/wallet/purchases": ("wallet buy", "wallet_paid_fetch"),
@@ -1482,11 +1488,32 @@ _EXEMPT: dict[str, str] = {
         "never MCP, per the standing 'spending-authority writes are "
         "human-only' exemption in CONTRIBUTING.md"
     ),
+    "/api/v1/wallet/finance/mandates/{mandate_id}/revocation": (
+        "Spending Mandate revocation by a wallet manager, with a required "
+        "reason — CLI-reachable via `agnes admin wallet mandate revoke`, never "
+        "MCP-exposed: spending authority; never MCP, per the standing "
+        "'spending-authority writes are human-only' exemption in "
+        "CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/people": (
+        "People directory for assigning a Spending Allowance — CLI-reachable "
+        "via `agnes admin wallet people`, manager-only with a human "
+        "credential and never MCP-exposed: it exists only to prepare a "
+        "Spending Allowance write, so it follows the standing "
+        "'spending-authority writes are human-only' exemption in "
+        "CONTRIBUTING.md"
+    ),
     "/api/v1/wallet/allowances/{user_id}": (
         "Spending Allowance write — CLI-reachable via `agnes admin wallet "
         "allowance set`, never MCP-exposed: spending authority; never MCP, "
         "per the standing 'spending-authority writes are human-only' "
         "exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/allowances/{user_id}/freeze": (
+        "Spending Allowance freeze/unfreeze — CLI-reachable via `agnes admin "
+        "wallet allowance freeze|unfreeze`, never MCP-exposed: spending "
+        "authority; never MCP, per the standing 'spending-authority writes are "
+        "human-only' exemption in CONTRIBUTING.md"
     ),
     "/api/v1/wallet/mandates": (
         "Spending Mandate create and list — CLI-reachable via `agnes wallet "

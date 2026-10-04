@@ -301,14 +301,14 @@ def test_reprovision_racing_completed_renewal_restores_failure(repo, access_repo
     original = WalletAccessPgRepository.claim_operation
     raced: dict = {}
 
-    def renew_first(self, credential_id, *, from_statuses):
+    def renew_first(self, credential_id, *, from_statuses, audit=None):
         if not raced:
             worker = threading.Thread(
                 target=lambda: raced.update(result=_buy(service, _request(renew=view.access_id, amount="2")))
             )
             worker.start()
             worker.join(60)
-        return original(self, credential_id, from_statuses=from_statuses)
+        return original(self, credential_id, from_statuses=from_statuses, audit=audit)
 
     monkeypatch.setattr(WalletAccessPgRepository, "claim_operation", renew_first)
     fake = ScriptedApify(token=TOKEN)
