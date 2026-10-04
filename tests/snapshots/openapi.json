@@ -112368,7 +112368,7 @@
     },
     "/api/v1/wallet/notices": {
       "get": {
-        "description": "Every Agent Wallet notice, delivered or not, newest first.\n\nThis list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and\nemail goes out only where the instance has mail configured. `kind` narrows it to one notice kind and `status` to\n`open`, `acknowledged` or `resolved`. `before` (with `before_id` to break a tie) is an exclusive keyset cursor:\npass the `created_at` and `id` of the last notice of the previous page to get the next, older one.\n`incident_key` groups a notice with the live condition it belongs to; `related` links the record it is about.\nTitle, message and resolution note may quote untrusted text.",
+        "description": "Every Agent Wallet notice, delivered or not, newest first.\n\nThis list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and\nemail goes out only where the instance has mail configured. `kind` narrows it to one notice kind and `status` to\n`open`, `acknowledged`, `resolved` or `unresolved` (open and acknowledged together). `before` (with `before_id` to break a tie) is an exclusive keyset cursor:\npass the `created_at` and `id` of the last notice of the previous page to get the next, older one.\n`incident_key` groups a notice with the live condition it belongs to; `related` links the record it is about.\nTitle, message and resolution note may quote untrusted text.",
         "operationId": "list_wallet_notices_api_v1_wallet_notices_get",
         "parameters": [
           {

@@ -7,7 +7,7 @@ import { NotificationSettings } from '../../features/wallet/settings/Notificatio
 import { ReconciliationSettings } from '../../features/wallet/settings/ReconciliationSettings'
 import { SecurityPanel } from '../../features/wallet/settings/SecurityPanel'
 import { useWalletShell } from '../../features/wallet/shell/useWalletShell'
-import { IndexPage } from '../../patterns'
+import { IndexPage, StateView } from '../../patterns'
 
 export const Route = createFileRoute('/wallet/settings')({
   component: WalletSettingsRoute,
@@ -18,6 +18,8 @@ function WalletSettingsRoute() {
   const overview = shell.overview.data
   const personalOnly =
     shell.overview.error instanceof ApiError && shell.overview.error.status === 403
+
+  if (shell.overview.isPending) return <StateView state="loading" message="Loading…" />
 
   if (personalOnly)
     return (

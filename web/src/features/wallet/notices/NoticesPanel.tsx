@@ -13,6 +13,7 @@ const ANY_STATUS = 'all'
 
 const STATUS_LABELS: Record<NoticeStatus, string> = {
   open: 'Open',
+  unresolved: 'Unresolved',
   acknowledged: 'Acknowledged',
   resolved: 'Resolved',
 }

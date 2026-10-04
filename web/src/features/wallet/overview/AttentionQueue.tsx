@@ -288,12 +288,12 @@ export function AttentionQueue({ overview, canChat }: AttentionQueueProps) {
           <Note
             tone="warn"
             action={{
-              label: 'View open notices',
-              href: '/wallet/notices?status=open',
+              label: 'View unresolved notices',
+              href: '/wallet/notices?status=unresolved',
               variant: 'secondary',
             }}
           >
-            More open notices need attention than this list shows.
+            More unresolved notices need attention than this list shows.
           </Note>
         )}
         <a href="/wallet/notices" className="tw:text-sm">

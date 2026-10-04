@@ -114,6 +114,16 @@ describe('WalletPage readable notices', () => {
     expect(screen.getByRole('combobox', { name: 'Notice kind' }).textContent).toContain('Top-up')
   })
 
+  it('the unresolved status filter lives in the URL and reaches the API', async () => {
+    renderAt(`${PAGE}?status=unresolved`)
+    await waitFor(() =>
+      expect(noticeRequests().some((p) => p.get('status') === 'unresolved')).toBe(true),
+    )
+    expect(screen.getByRole('combobox', { name: 'Notice status' }).textContent).toContain(
+      'Unresolved',
+    )
+  })
+
   it('drops an unknown kind from the URL', async () => {
     renderAt(`${PAGE}?kind=bogus`)
     await screen.findByText('Newer notice')

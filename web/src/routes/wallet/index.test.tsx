@@ -147,6 +147,14 @@ describe('WalletPage overview', () => {
     expect(screen.queryByText('$3.75')).toBeNull()
   })
 
+  it('the truncation banner links to every unresolved notice', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/overview': () => json({ ...OVERVIEW, attention_truncated: true }),
+    })
+    const link = await screen.findByRole('link', { name: 'View unresolved notices' })
+    expect(link.getAttribute('href')).toBe('/wallet/notices?status=unresolved')
+  })
+
   it('shows the balance as unknown and keeps ledger-based available', async () => {
     renderAt(PAGE, {
       'GET /api/v1/wallet/overview': () =>

@@ -24445,7 +24445,7 @@ export interface paths {
          *
          *     This list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and
          *     email goes out only where the instance has mail configured. `kind` narrows it to one notice kind and `status` to
-         *     `open`, `acknowledged` or `resolved`. `before` (with `before_id` to break a tie) is an exclusive keyset cursor:
+         *     `open`, `acknowledged`, `resolved` or `unresolved` (open and acknowledged together). `before` (with `before_id` to break a tie) is an exclusive keyset cursor:
          *     pass the `created_at` and `id` of the last notice of the previous page to get the next, older one.
          *     `incident_key` groups a notice with the live condition it belongs to; `related` links the record it is about.
          *     Title, message and resolution note may quote untrusted text.

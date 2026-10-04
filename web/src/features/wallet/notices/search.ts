@@ -1,6 +1,6 @@
 import { NOTICE_KIND_IDS } from './kinds'
 
-export const NOTICE_STATUSES = ['open', 'acknowledged', 'resolved'] as const
+export const NOTICE_STATUSES = ['open', 'unresolved', 'acknowledged', 'resolved'] as const
 
 export type NoticeStatus = (typeof NOTICE_STATUSES)[number]
 

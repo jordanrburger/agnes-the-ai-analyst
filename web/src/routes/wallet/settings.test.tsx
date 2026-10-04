@@ -231,6 +231,17 @@ describe('WalletPage settings', () => {
     expect(document.getElementById('funding')).toBeNull()
   })
 
+  it('shows no manager header or tabs while access is still unknown', async () => {
+    renderAt(PAGE, {
+      ...noticeSettings({ eligible_for: 'addressed_only' }),
+      'GET /api/v1/wallet/overview': () => new Promise<Response>(() => {}),
+    })
+    expect(await screen.findByText('Loading…')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Purchases' })).toBeNull()
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Notifications' })).toBeNull()
+  })
+
   it('shows email unavailable without smtp', async () => {
     renderAt(PAGE, noticeSettings({ email_available: false }))
     await screen.findByRole('heading', { name: 'Notifications' })

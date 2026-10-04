@@ -100,6 +100,7 @@ NOTICE_STATUS_SQL = {
     "open": "(acknowledged_at IS NULL AND resolved_at IS NULL)",
     "acknowledged": "(acknowledged_at IS NOT NULL AND resolved_at IS NULL)",
     "resolved": "(resolved_at IS NOT NULL)",
+    "unresolved": "(resolved_at IS NULL)",
 }
 NOTICE_EMAIL_MODES = ("all", "urgent", "none")
 

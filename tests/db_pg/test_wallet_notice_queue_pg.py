@@ -105,6 +105,17 @@ def test_acknowledge_records_who_when_before_after(env):
     assert _ack(env, "missing").json()["detail"]["code"] == "notice_not_found"
 
 
+def test_unresolved_filter_lists_open_and_acknowledged_but_not_resolved(env):
+    open_id = _notice(env, "u1", "wallet.topup", {"amount_atomic": USD})
+    acked_id = _notice(env, "u2", "wallet.topup", {"amount_atomic": USD})
+    resolved_id = _notice(env, "u3", "wallet.topup", {"amount_atomic": USD})
+    assert _ack(env, acked_id).status_code == 200
+    assert _resolve(env, resolved_id, {"note": "done"}).status_code == 200
+    listed = env["client"].get(f"{API}/notices?status=unresolved", headers=env["fin"])
+    assert listed.status_code == 200, listed.text
+    assert {n["id"] for n in listed.json()["notices"]} == {open_id, acked_id}
+
+
 def test_resolve_requires_note(env):
     nid = _notice(env, "n1", "wallet.topup", {"amount_atomic": USD})
     for body in ({}, {"note": "   "}, {"note": 5}, {"note": ["x"]}):
