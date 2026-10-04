@@ -104,10 +104,19 @@ describe('WalletPage settings', () => {
     expect(reconciliation.getByText('Halted')).toBeInTheDocument()
     expect(reconciliation.getByText('RPC mismatch')).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Resume reconciliation' })).toHaveLength(1)
-    fireEvent.change(reconciliation.getByLabelText('Reason (optional)'), {
+    fireEvent.click(reconciliation.getByRole('button', { name: 'Resume reconciliation' }))
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'Resume wallet reconciliation' }),
+    )
+    await dialog.findByText(/Remaining Exposure/)
+    const exposure = requestsTo('GET', '/api/v1/wallet/finance/exposure')
+    expect(new URL(exposure[0]!.url).searchParams.get('scope')).toBe('wallet')
+    const confirm = dialog.getByRole('button', { name: 'Resume reconciliation' })
+    expect(confirm).toBeDisabled()
+    fireEvent.change(dialog.getByLabelText('Reason (required)'), {
       target: { value: 'Checked the RPC node' },
     })
-    fireEvent.click(reconciliation.getByRole('button', { name: 'Resume reconciliation' }))
+    fireEvent.click(confirm)
     expect(
       await screen.findByRole('dialog', { name: 'Reconciliation resumed' }),
     ).toBeInTheDocument()
@@ -125,6 +134,13 @@ describe('WalletPage settings', () => {
     fireEvent.click(
       section('reconciliation').getByRole('button', { name: 'Resume reconciliation' }),
     )
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'Resume wallet reconciliation' }),
+    )
+    fireEvent.change(dialog.getByLabelText('Reason (required)'), {
+      target: { value: 'Checked' },
+    })
+    fireEvent.click(dialog.getByRole('button', { name: 'Resume reconciliation' }))
     expect(
       await screen.findByText('Reconciliation is not halted (scan_not_halted)'),
     ).toBeInTheDocument()

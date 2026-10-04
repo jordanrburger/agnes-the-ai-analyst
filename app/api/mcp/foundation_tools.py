@@ -2115,13 +2115,19 @@ def register_foundation_tools(
 
         Dates are UTC ISO-8601 with an offset; `since` is inclusive and
         `until` is exclusive, defaulting to the current UTC month. `period`
-        carries `timezone`, `basis` (`chain_date`), `as_of` and `complete`
-        (false while the period has not ended, so its figures are "to
+        carries `timezone`, `basis` (`chain_date`), `as_of`,
+        `reconciled_through` (time of the last block reconciliation read) and
+        `complete` (true only once the period has ended and
+        `reconciled_through` reaches its end; until then its figures are "to
         date"); `recorded_basis_entries` counts entries dated only by when
         they were recorded. `current` is the position now with its own
-        `as_of`, the reconciliation lag and the last reconciled block. A
-        figure without data is null, never zero. This tool cannot change any
-        control.
+        `as_of`, the reconciliation lag and the last reconciled block.
+        `unreconciled_difference_usd` (chain minus ledger) is null unless
+        reconciliation is current, with the reason in
+        `unreconciled_difference_unknown_reason`; pending purchases and
+        deposits not yet read explain a non-zero value, so it is not a loss on
+        its own. A figure without data is null, never zero. This tool cannot
+        change any control.
 
         Args:
             since: Period start, UTC ISO-8601 (inclusive).
@@ -2145,7 +2151,11 @@ def register_foundation_tools(
         `last_page` true means paging is exhausted; a full set needs the same
         filters from the first page on, and a cursor reused under other
         filters is refused with `invalid_cursor`. `total` counts every match
-        at `as_of`. This tool cannot change any control.
+        at `as_of`. Paging is a live view: an entry recorded later with an
+        earlier chain date can fall on a page already read and be missed; the
+        CSV export (`agnes admin wallet ledger --csv` or `format=csv` on the
+        REST route) is the complete snapshot. This tool cannot change any
+        control.
 
         Args:
             since: Chain-date start, UTC ISO-8601 (inclusive).

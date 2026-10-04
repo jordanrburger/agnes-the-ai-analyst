@@ -71,6 +71,13 @@ describe('wallet header', () => {
     expect(screen.queryByRole('button', { name: 'Unfreeze wallet' })).not.toBeInTheDocument()
   })
 
+  it('offers neither freeze nor unfreeze for a wallet that is neither active nor frozen', async () => {
+    renderAt(PAGE, { [OVERVIEW]: () => json({ ...OVERVIEW_V2, status: 'retired' }) })
+    await (await header()).findByText('Test funds')
+    expect(screen.queryByRole('button', { name: 'Freeze wallet' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Unfreeze wallet' })).not.toBeInTheDocument()
+  })
+
   it('freeze asks for a reason, shows exposure before and the result after', async () => {
     renderAt(PAGE, { 'POST /api/v1/wallet/freeze': () => json(FREEZE_RESULT) })
     fireEvent.click(await (await header()).findByRole('button', { name: 'Freeze wallet' }))

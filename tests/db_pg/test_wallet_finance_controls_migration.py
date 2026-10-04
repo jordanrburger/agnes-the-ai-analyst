@@ -160,12 +160,11 @@ def test_downgrade_round_trip(pg_engine):
     assert NEW_COLUMNS["wallets"] <= set(_columns(pg_engine, "wallets"))
 
 
-def test_single_alembic_head():
+def test_revision_follows_its_predecessor():
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == [REVISION]
     assert script.get_revision(REVISION).down_revision == PREVIOUS

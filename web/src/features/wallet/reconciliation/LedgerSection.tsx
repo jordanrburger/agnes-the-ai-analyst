@@ -12,6 +12,7 @@ import {
   type PeriodBounds,
 } from '../api/reconciliation'
 import { errorText } from '../format'
+import { SpaLink } from '../purchases/SpaLink'
 import { useWalletApi } from '../shell/useWalletOverview'
 import { AsOf, money, shortAddress, utcText } from '../ui'
 import { LEDGER_KINDS } from './period'
@@ -47,7 +48,9 @@ const LEDGER_COLUMNS: Column<LedgerEntry>[] = [
     header: 'Purchase',
     cell: (e) =>
       e.purchase_id ? (
-        <a href={`/wallet/purchases/${encodeURIComponent(e.purchase_id)}`}>{e.purchase_id}</a>
+        <SpaLink href={`/wallet/purchases/${encodeURIComponent(e.purchase_id)}`}>
+          {e.purchase_id}
+        </SpaLink>
       ) : (
         ''
       ),
@@ -139,7 +142,13 @@ export function LedgerSection({ period, kind, onKind }: LedgerSectionProps) {
                     Load more
                   </Button>
                 ) : (
-                  <span>All loaded</span>
+                  <>
+                    <span>All loaded</span>
+                    <span>
+                      This list is a live view and may miss an entry recorded later with an earlier
+                      chain date; the CSV export is the complete record.
+                    </span>
+                  </>
                 )}
                 {ledger.isFetchNextPageError && (
                   <span role="alert">

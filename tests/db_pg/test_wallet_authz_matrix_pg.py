@@ -194,6 +194,12 @@ CONTROLS = {
         {"json": {"daily_usd": "1", "monthly_usd": "5", "frozen": False}},
         HUMAN_MANAGERS,
     ),
+    "allowance_freeze": (
+        "PUT",
+        "/allowances/manager1/freeze",
+        {"json": {"frozen": True, "reason": "matrix"}},
+        HUMAN_MANAGERS,
+    ),
     "merchant_patch": (
         "PATCH",
         "/merchants/{merchant}",

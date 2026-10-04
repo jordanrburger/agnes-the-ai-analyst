@@ -166,7 +166,7 @@ describe('Wallet allowances', () => {
   it('freezing asks for a reason and shows the server exposure before and after', async () => {
     renderAt(PAGE, {
       'GET /api/v1/wallet/finance/exposure': () => json(USER_EXPOSURE),
-      'PUT /api/v1/wallet/allowances/user-ada': () =>
+      'PUT /api/v1/wallet/allowances/user-ada/freeze': () =>
         json({
           before: { ...FROZEN_STATE, frozen: false, frozen_reason: null, frozen_by: null },
           after: FROZEN_STATE,
@@ -195,11 +195,29 @@ describe('Wallet allowances', () => {
     expect(before.queryByText('$0.40')).not.toBeInTheDocument()
     expect(within(result).getByText('Remaining Exposure after the action')).toBeInTheDocument()
     expect(within(result).getByText('$0.30')).toBeInTheDocument()
-    expect(await bodyOf('PUT', '/api/v1/wallet/allowances/user-ada')).toEqual({
-      daily_usd: '5.00',
-      monthly_usd: '50.00',
+    expect(await bodyOf('PUT', '/api/v1/wallet/allowances/user-ada/freeze')).toEqual({
       frozen: true,
-      frozen_reason: 'Runaway agent',
+      reason: 'Runaway agent',
+    })
+    expect(requestsTo('PUT', '/api/v1/wallet/allowances/user-ada')).toHaveLength(0)
+  })
+
+  it('an edit sends the version it started from and says when someone changed it since', async () => {
+    renderAt(PAGE, {
+      'PUT /api/v1/wallet/allowances/user-ada': () =>
+        json({ detail: { code: 'allowance_changed' } }, 409),
+    })
+    await screen.findByText('Ada Lovelace')
+    fireEvent.click(rowWith('Ada Lovelace').getByRole('button', { name: 'Edit' }))
+    fillLimits('7', '70')
+    fireEvent.click(await screen.findByRole('button', { name: 'Save allowance' }))
+    expect(
+      await screen.findByText(/changed this allowance since you opened it/),
+    ).toBeInTheDocument()
+    expect(await bodyOf('PUT', '/api/v1/wallet/allowances/user-ada')).toMatchObject({
+      daily_usd: '7',
+      monthly_usd: '70',
+      expected_updated_at: ALLOWANCE.updated_at,
     })
   })
 
@@ -227,6 +245,7 @@ describe('Wallet allowances', () => {
     expect(await bodyOf('PUT', '/api/v1/wallet/allowances/user-ada')).toMatchObject({
       frozen: true,
       frozen_reason: 'Audit',
+      expected_updated_at: ALLOWANCE.updated_at,
     })
   })
 

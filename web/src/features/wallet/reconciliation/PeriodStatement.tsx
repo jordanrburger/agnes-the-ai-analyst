@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { IndexBody, Note, type Column } from '../../../patterns'
 import type { LedgerKind, PeriodBounds, ReconciliationPeriod } from '../api/reconciliation'
 import { AsOf, money } from '../ui'
-import { periodText } from './period'
+import { completenessText, periodText } from './period'
 import { countText } from './text'
 
 interface StatementLine {
@@ -14,11 +14,11 @@ interface StatementLine {
   drill?: { kind: LedgerKind; label: string }
 }
 
-const BOUND_REASON_TEXT: Record<string, { opening: string; closing: string }> = {
-  no_journal_entries_before_bound: {
-    opening: 'no ledger entries before the period starts',
-    closing: 'no ledger entries by the period end',
-  },
+const NO_ENTRIES = 'no_journal_entries_before_bound'
+
+const NO_ENTRIES_TEXT = {
+  opening: 'The wallet had no entries before this period',
+  closing: 'The wallet had no entries by the end of this period',
 }
 
 function boundText(
@@ -27,8 +27,13 @@ function boundText(
   side: 'opening' | 'closing',
 ): string {
   if (usd !== null) return money(usd)
+  if (reason === NO_ENTRIES) return NO_ENTRIES_TEXT[side]
   if (!reason) return 'Unknown'
-  return `Unknown (${BOUND_REASON_TEXT[reason]?.[side] ?? reason.replace(/_/g, ' ')})`
+  return `Unknown (${reason.replace(/_/g, ' ')})`
+}
+
+function unknownBound(usd: string | null, reason: string | null | undefined): boolean {
+  return usd === null && reason !== NO_ENTRIES
 }
 
 function statementLines(period: ReconciliationPeriod): StatementLine[] {
@@ -37,7 +42,7 @@ function statementLines(period: ReconciliationPeriod): StatementLine[] {
       key: 'opening',
       label: 'Opening ledger balance',
       amount: boundText(period.opening_usd, period.opening_unknown_reason, 'opening'),
-      unknown: period.opening_usd === null,
+      unknown: unknownBound(period.opening_usd, period.opening_unknown_reason),
     },
     {
       key: 'deposits',
@@ -69,7 +74,7 @@ function statementLines(period: ReconciliationPeriod): StatementLine[] {
       key: 'closing',
       label: period.complete ? 'Closing ledger balance' : 'Ledger balance to date',
       amount: boundText(period.closing_ledger_usd, period.closing_unknown_reason, 'closing'),
-      unknown: period.closing_ledger_usd === null,
+      unknown: unknownBound(period.closing_ledger_usd, period.closing_unknown_reason),
     },
   ]
 }
@@ -113,9 +118,11 @@ export function PeriodStatement({ period, bounds }: PeriodStatementProps) {
     <section aria-label="Period statement" className="tw:flex tw:flex-col tw:gap-3">
       <p className="tw:m-0">
         {`${periodText(bounds, period.complete)}. Dated by chain date: when the block that moved the money was mined. `}
-        Opening balance plus deposits, minus settled and unexplained outflows, plus or minus
-        adjustments, gives the closing ledger balance.
+        {period.opening_usd === null || period.closing_ledger_usd === null
+          ? 'Deposits, settled and unexplained outflows and adjustments are listed, but there is no opening balance to check the totals against.'
+          : 'Opening balance plus deposits, minus settled and unexplained outflows, plus or minus adjustments, gives the closing ledger balance.'}
       </p>
+      <p className="tw:m-0">{completenessText(period)}</p>
       <AsOf at={period.as_of} timezone={period.timezone} />
       {period.recorded_basis_entries > 0 && (
         <Note tone="warn">

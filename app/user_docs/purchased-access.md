@@ -117,9 +117,10 @@ person's own login, not an agent token, finance can:
 
 - **revoke** an access: `agnes admin wallet access revoke <id> --reason ...`;
 - **narrow** its sharing and lock it, or **unlock** it:
-  `agnes admin wallet access narrow <id> --share ...` or `unlock <id>`;
+  `agnes admin wallet access narrow <id> --share ... --reason ...` or
+  `unlock <id> --reason ...`;
 - **re-run provisioning** of an access that was paid but never became usable:
-  `agnes admin wallet access reprovision <id>`. This moves no money;
+  `agnes admin wallet access reprovision <id> --reason ...`. This moves no money;
 - **test** a tool: `agnes admin wallet access test <id> <tool>`. Only
   read-only tools can be tested, because a test call would otherwise spend a
   person's prepaid credit with no budget behind it;

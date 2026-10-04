@@ -484,6 +484,11 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.allowance.set": AuditEvent(
         "wallet.allowance.set", "mutation", "A user's Agent Wallet Spending Allowance was set or changed."
     ),
+    "wallet.allowance.freeze": AuditEvent(
+        "wallet.allowance.freeze",
+        "mutation",
+        "A person's Agent Wallet Spending Allowance was frozen or unfrozen, its limits unchanged.",
+    ),
     "wallet.allowance.read": AuditEvent(
         "wallet.allowance.read", "read", "The Agent Wallet Spending Allowances were listed."
     ),

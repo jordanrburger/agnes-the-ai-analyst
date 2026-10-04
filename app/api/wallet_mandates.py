@@ -6,10 +6,11 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
+from app.api.wallet_finance import control_audit_failed
 from app.api.wallet_refs import AgentRef, ExposureView, PersonRef, agent_ref, exposure_view, person_ref
 from app.auth.access import (
     WALLET_READ_IDS,
-    can_access,
+    has_resource_access,
     require_any_resource_access,
     require_resource_access,
     require_wallet_spending_enabled,
@@ -20,10 +21,17 @@ from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.repositories import users_repo, wallet_finance_repo, wallet_repo
 from src.repositories.wallet_finance_pg import InvalidFinanceQuery, MandateFilter
-from src.repositories.wallet_pg import FreezeReasonRequired
-from src.wallet.control_audit import control_state, log_control_change
+from src.repositories.wallet_pg import AllowanceChanged, FreezeReasonRequired
+from src.wallet.control_audit import ControlAudit, ControlAuditFailed, control_state
 from src.wallet.cursor import InvalidCursor, decode_cursor, encode_cursor, filters_hash
-from src.wallet.mandates import MandateRefused, MandateSpec, create_mandate_for, mandate_view, parse_usd
+from src.wallet.mandates import (
+    MandateRefused,
+    MandateSpec,
+    create_mandate_for,
+    effective_status,
+    mandate_view,
+    parse_usd,
+)
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 
 router = APIRouter(prefix="/api/v1/wallet", tags=["wallet-mandates"])
@@ -39,6 +47,12 @@ class AllowanceBody(BaseModel):
     monthly_usd: str
     frozen: bool = False
     frozen_reason: str | None = Field(None, max_length=500)
+    expected_updated_at: datetime | None = None
+
+
+class AllowanceFreezeBody(BaseModel):
+    frozen: bool
+    reason: str | None = Field(None, max_length=500)
 
 
 class AllowanceState(BaseModel):
@@ -253,9 +267,12 @@ def set_allowance(
     """Set a user's Spending Allowance: daily and monthly USD ceilings and the freeze flag.
 
     `user_id` is a user id or an email; an unknown one answers `404 user_not_found`. Freezing a
-    person who is not frozen needs `frozen_reason` (`422 reason_required`). Answers the allowance
-    before and after the change and the person's Remaining Exposure before and after it, each with its
-    own `as_of`.
+    person who is not frozen needs `frozen_reason` (`422 reason_required`). Pass the `updated_at` you
+    edited as `expected_updated_at`: when the allowance changed since (or does not exist yet), the
+    write is refused with `409 allowance_changed` so a stale edit cannot revert someone else's. Answers
+    the allowance before and after the change and the person's Remaining Exposure before and after it,
+    each with its own `as_of`. To freeze or unfreeze without touching the limits, use
+    `PUT /allowances/{user_id}/freeze`.
     """
     repo = wallet_repo()
     wallet_finance_repo()
@@ -276,21 +293,68 @@ def set_allowance(
             actor["id"],
             frozen_reason=reason if body.frozen else None,
             require_freeze_reason=True,
+            expected_updated_at=body.expected_updated_at,
+            audit=ControlAudit(
+                actor["id"], "wallet.allowance.set", "allowance", reason, resource=f"user:{target['id']}"
+            ),
         )
     except FreezeReasonRequired:
         raise _reason_required() from None
-    log_control_change(
-        actor["id"],
-        "wallet.allowance.set",
-        f"user:{target['id']}",
-        control_state("allowance", before),
-        control_state("allowance", row),
-        reason,
-    )
+    except AllowanceChanged:
+        raise HTTPException(status_code=409, detail={"code": "allowance_changed"}) from None
+    except ControlAuditFailed:
+        raise control_audit_failed() from None
     user = person_ref(target["id"], name=target.get("name"), email=target.get("email"), exists=True)
     assert user is not None
     return AllowanceControlResult(
         before=_allowance_state(before, user) if before else None,
+        after=_allowance_state(row, user),
+        exposure_before=exposure_before,
+        exposure=_exposure("user", target["id"]),
+        after_is_current=_is_current("allowance", repo.get_allowance(target["id"]), row),
+    )
+
+
+@router.put("/allowances/{user_id}/freeze", response_model=AllowanceControlResult)
+def set_allowance_frozen(
+    user_id: str,
+    body: AllowanceFreezeBody,
+    _human: dict = Depends(require_human_credential),
+    actor: dict = Depends(_wallet_manager),
+):
+    """Freeze or unfreeze a person's spending without touching their limits.
+
+    `user_id` is a user id or an email (`404 user_not_found`); a person without a Spending Allowance answers
+    `404 allowance_not_found`. Freezing a person who is not frozen needs `reason` (`422 reason_required`);
+    unfreezing takes an optional one. Only the freeze changes, under the same lock as every allowance write, so
+    limits someone else just set are kept. Answers the allowance before and after and the person's Remaining
+    Exposure before and after, each with its own `as_of`.
+    """
+    repo = wallet_repo()
+    target = _resolve_user(user_id)
+    reason = (body.reason or "").strip() or None
+    exposure_before = _exposure("user", target["id"])
+    try:
+        changed = repo.set_allowance_frozen(
+            target["id"],
+            body.frozen,
+            actor["id"],
+            reason=reason if body.frozen else None,
+            audit=ControlAudit(
+                actor["id"], "wallet.allowance.freeze", "allowance", reason, resource=f"user:{target['id']}"
+            ),
+        )
+    except FreezeReasonRequired:
+        raise _reason_required() from None
+    except ControlAuditFailed:
+        raise control_audit_failed() from None
+    if changed is None:
+        raise HTTPException(status_code=404, detail={"code": "allowance_not_found"})
+    before, row = changed
+    user = person_ref(target["id"], name=target.get("name"), email=target.get("email"), exists=True)
+    assert user is not None
+    return AllowanceControlResult(
+        before=_allowance_state(before, user),
         after=_allowance_state(row, user),
         exposure_before=exposure_before,
         exposure=_exposure("user", target["id"]),
@@ -355,7 +419,7 @@ def list_mandates(
     repo = wallet_repo()
     filters: dict[str, str] = {}
     if all:
-        if not can_access(user["id"], ResourceType.WALLET.value, "default"):
+        if not has_resource_access(user, ResourceType.WALLET, "default"):
             raise HTTPException(status_code=403, detail={"code": "wallet_grant_required"})
     else:
         filters["funding_user_id"] = user["id"]
@@ -383,7 +447,7 @@ def revoke_mandate(
     if row is None:
         raise HTTPException(status_code=404, detail={"code": "mandate_not_found"})
     if row["funding_user_id"] != user["id"]:
-        if can_access(user["id"], ResourceType.WALLET.value, "default"):
+        if has_resource_access(user, ResourceType.WALLET, "default"):
             raise HTTPException(
                 status_code=403,
                 detail={
@@ -394,20 +458,16 @@ def revoke_mandate(
             )
         raise HTTPException(status_code=403, detail={"code": "not_mandate_owner"})
     note = (reason or "").strip() or None
-    revoked = repo.revoke_mandate(mandate_id, user["id"], note)
+    try:
+        revoked = repo.revoke_mandate(
+            mandate_id, user["id"], note, audit=ControlAudit(user["id"], "wallet.mandate.revoke", "mandate", note)
+        )
+    except ControlAuditFailed:
+        raise control_audit_failed() from None
     if revoked is None:
         current = repo.get_mandate(mandate_id)
         if current is None or current["status"] != "revoked":
             raise HTTPException(status_code=409, detail={"code": "mandate_not_active"})
-    else:
-        log_control_change(
-            user["id"],
-            "wallet.mandate.revoke",
-            f"mandate:{mandate_id}",
-            control_state("mandate", revoked[0]),
-            control_state("mandate", revoked[1]),
-            note,
-        )
     return Response(status_code=204)
 
 
@@ -586,16 +646,10 @@ def _ceiling_usd() -> str:
         ) from None
 
 
-def _effective_status(row: dict) -> str:
-    if row["status"] == "active" and row["expires_at"] <= datetime.now(UTC):
-        return "expired"
-    return row["status"]
-
-
 def _mandate_state(row: dict) -> MandateState:
     return MandateState(
         id=row["id"],
-        status=_effective_status(row),
+        status=effective_status(row),
         revoked_by=_person(row.get("revoked_by")),
         revoked_at=row.get("revoked_at"),
         revoke_reason=row.get("revoke_reason"),
@@ -623,22 +677,19 @@ def revoke_finance_mandate(
     current = repo.get_mandate(mandate_id)
     if current is None:
         raise HTTPException(status_code=404, detail={"code": "mandate_not_found"})
-    if _effective_status(current) != "active":
+    if effective_status(current) != "active":
         raise _not_active(current)
     exposure_before = _exposure("mandate", mandate_id)
-    revoked = repo.revoke_mandate(mandate_id, actor["id"], reason)
+    try:
+        revoked = repo.revoke_mandate(
+            mandate_id, actor["id"], reason, audit=ControlAudit(actor["id"], "wallet.mandate.revoke", "mandate", reason)
+        )
+    except ControlAuditFailed:
+        raise control_audit_failed() from None
     if revoked is None:
         latest = repo.get_mandate(mandate_id)
         raise _not_active(latest or current)
     before, after = revoked
-    log_control_change(
-        actor["id"],
-        "wallet.mandate.revoke",
-        f"mandate:{mandate_id}",
-        control_state("mandate", before),
-        control_state("mandate", after),
-        reason,
-    )
     return MandateControlResult(
         before=_mandate_state(before),
         after=_mandate_state(after),
@@ -649,7 +700,7 @@ def revoke_finance_mandate(
 
 
 def _not_active(row: dict) -> HTTPException:
-    return HTTPException(status_code=409, detail={"code": "mandate_not_active", "status": _effective_status(row)})
+    return HTTPException(status_code=409, detail={"code": "mandate_not_active", "status": effective_status(row)})
 
 
 def _search_term(q: str) -> str | None:

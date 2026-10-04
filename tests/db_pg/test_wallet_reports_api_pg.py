@@ -169,14 +169,14 @@ def _settle(env, purchase, occurred_at):
     _post(env, "purchase", -purchase["amount_atomic"], occurred_at, purchase_id=purchase["id"])
 
 
-def _set_scan(env, *, block, checked_at, halted=None):
+def _set_scan(env, *, block, checked_at, halted=None, cursor_time=None):
     with env["repo"]._engine.begin() as conn:
         conn.execute(
             sa.text(
                 "UPDATE wallets SET scan_cursor_block = :b, scan_cursor_hash = '0xhash', scan_checked_at = :c,"
-                " scan_halted_reason = :h WHERE id = :w"
+                " scan_halted_reason = :h, scan_cursor_time = :t WHERE id = :w"
             ),
-            {"b": block, "c": checked_at, "h": halted, "w": env["wallet"]["id"]},
+            {"b": block, "c": checked_at, "h": halted, "t": cursor_time, "w": env["wallet"]["id"]},
         )
 
 
@@ -250,18 +250,20 @@ def test_no_journal_opening_closing_null(env, chain):
     assert body["period"]["closing_ledger_usd"] is None
     assert body["current"]["ledger_balance_usd"] is None
     assert body["current"]["available_usd"] is None
-    assert body["current"]["unexplained_difference_usd"] is None
+    assert body["current"]["unreconciled_difference_usd"] is None
     assert body["current"]["ledger_unknown_reason"] == "no_journal_entries"
 
 
 def test_current_chain_unknown_difference_null(env, chain):
     _post(env, "topup", 40 * USD, JAN)
+    _set_scan(env, block=1, checked_at=datetime.now(UTC))
     chain.unavailable = True
     current = env["client"].get(f"{API}/reconciliation", headers=env["fin"], params=PERIOD).json()["current"]
     assert current["chain_balance_usd"] is None
     assert current["chain_error"] == "chain_unavailable"
     assert current["chain_observed_at"] is None
-    assert current["unexplained_difference_usd"] is None
+    assert current["unreconciled_difference_usd"] is None
+    assert current["unreconciled_difference_unknown_reason"] == "chain_balance_unknown"
     assert current["ledger_balance_usd"] == "40"
 
 
@@ -272,7 +274,8 @@ def test_current_chain_has_observation_time_and_lag(env, chain):
     before = datetime.now(UTC)
     current = env["client"].get(f"{API}/reconciliation", headers=env["fin"], params=PERIOD).json()["current"]
     assert current["chain_balance_usd"] == "42"
-    assert current["unexplained_difference_usd"] == "2"
+    assert current["unreconciled_difference_usd"] is None
+    assert current["unreconciled_difference_unknown_reason"] == "reconciliation_not_current"
     assert datetime.fromisoformat(current["chain_observed_at"]) >= before
     assert current["reconciled_through_block"] == 1234
     assert datetime.fromisoformat(current["scan_checked_at"]) == checked
@@ -427,9 +430,42 @@ def test_period_carries_as_of_and_running_period_is_incomplete(env, chain):
     c = env["client"]
     running = c.get(f"{API}/reconciliation", headers=env["fin"]).json()["period"]
     assert running["complete"] is False and running["as_of"]
+    _set_scan(env, block=50, checked_at=datetime.now(UTC), cursor_time=FEB + timedelta(hours=1))
     past = c.get(f"{API}/reconciliation", headers=env["fin"], params=PERIOD).json()["period"]
     assert past["complete"] is True
     assert datetime.fromisoformat(past["as_of"]) > FEB
+    assert datetime.fromisoformat(past["reconciled_through"]) == FEB + timedelta(hours=1)
+
+
+def test_ended_period_is_incomplete_while_reconciliation_lags_behind_it(env, chain):
+    c = env["client"]
+    unscanned = c.get(f"{API}/reconciliation", headers=env["fin"], params=PERIOD).json()["period"]
+    assert unscanned["complete"] is False and unscanned["reconciled_through"] is None
+    _set_scan(env, block=40, checked_at=datetime.now(UTC), cursor_time=FEB - timedelta(days=1))
+    lagging = c.get(f"{API}/reconciliation", headers=env["fin"], params=PERIOD).json()["period"]
+    assert lagging["complete"] is False
+    assert datetime.fromisoformat(lagging["reconciled_through"]) == FEB - timedelta(days=1)
+
+
+def test_unreconciled_difference_is_shown_only_while_reconciliation_is_current(env, chain):
+    _post(env, "topup", 40 * USD, JAN)
+    _set_scan(env, block=1234, checked_at=datetime.now(UTC), cursor_time=datetime.now(UTC))
+    current = env["client"].get(f"{API}/reconciliation", headers=env["fin"], params=PERIOD).json()["current"]
+    assert current["reconciliation_status"] == "current"
+    assert current["unreconciled_difference_usd"] == "2"
+    assert current["unreconciled_difference_unknown_reason"] is None
+    assert "unexplained_difference_usd" not in current
+    _set_scan(env, block=1234, checked_at=datetime.now(UTC), halted="rpc_mismatch")
+    current = env["client"].get(f"{API}/reconciliation", headers=env["fin"], params=PERIOD).json()["current"]
+    assert current["unreconciled_difference_usd"] is None
+    assert current["unreconciled_difference_unknown_reason"] == "reconciliation_not_current"
+
+
+def test_unreconciled_difference_without_ledger_names_the_reason(env, chain):
+    _set_scan(env, block=1234, checked_at=datetime.now(UTC))
+    current = env["client"].get(f"{API}/reconciliation", headers=env["fin"]).json()["current"]
+    assert current["unreconciled_difference_usd"] is None
+    assert current["unreconciled_difference_unknown_reason"] == "ledger_balance_unknown"
 
 
 def test_null_opening_and_closing_carry_a_reason(env, chain):

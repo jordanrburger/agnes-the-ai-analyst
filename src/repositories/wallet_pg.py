@@ -5,7 +5,7 @@ import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
@@ -23,6 +23,9 @@ from src.wallet.merchants import ManifestFacts, canonical_origin
 from src.wallet.networks import network_for
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.storable import storable_json, storable_text
+
+if TYPE_CHECKING:
+    from src.wallet.control_audit import ControlAudit
 
 _MANDATE_FIELDS = frozenset(
     {
@@ -344,6 +347,10 @@ class FreezeReasonRequired(Exception):
     pass
 
 
+class AllowanceChanged(Exception):
+    pass
+
+
 class AllowanceFrozen(Exception):
     pass
 
@@ -359,6 +366,31 @@ class PurchasesInFlight(Exception):
 _OPEN_PURCHASES_SQL = (
     "SELECT 1 FROM wallet_purchases WHERE wallet_id = ANY(:ids) AND state IN ('reserved', 'signed') LIMIT 1"
 )
+
+
+def merchant_totals_in(conn: Connection, now: datetime) -> dict[str, dict[str, int]]:
+    day_start, day_end = day_bounds(now)
+    month_start, month_end = month_bounds(now)
+    rows = conn.execute(
+        sa.text(
+            "SELECT merchant_id,"
+            " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'"
+            " AND reserved_at >= :ds AND reserved_at < :de), 0) AS settled_today,"
+            " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'"
+            " AND reserved_at >= :ms AND reserved_at < :me), 0) AS settled_month,"
+            " COALESCE(SUM(amount_atomic) FILTER (WHERE state IN ('reserved', 'signed')), 0) AS outstanding"
+            " FROM wallet_purchases WHERE merchant_id IS NOT NULL GROUP BY merchant_id"
+        ),
+        {"ds": day_start, "de": day_end, "ms": month_start, "me": month_end},
+    ).all()
+    return {
+        r.merchant_id: {
+            "settled_today": int(r.settled_today),
+            "settled_month": int(r.settled_month),
+            "outstanding": int(r.outstanding),
+        }
+        for r in rows
+    }
 
 
 class WalletPgRepository:
@@ -467,6 +499,8 @@ class WalletPgRepository:
         *,
         frozen_reason: str | None = None,
         require_freeze_reason: bool = False,
+        expected_updated_at: datetime | None = None,
+        audit: ControlAudit | None = None,
     ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
         with self._engine.begin() as conn:
             conn.execute(
@@ -474,6 +508,8 @@ class WalletPgRepository:
                 {"u": user_id},
             )
             before = _lock(conn, "wallet_allowances", "user_id", user_id)
+            if expected_updated_at is not None and (before is None or before["updated_at"] != expected_updated_at):
+                raise AllowanceChanged(user_id)
             already_frozen = before is not None and bool(before["frozen"])
             if require_freeze_reason and frozen and frozen_reason is None and not already_frozen:
                 raise FreezeReasonRequired(user_id)
@@ -503,7 +539,47 @@ class WalletPgRepository:
                     "reason": frozen_reason,
                 },
             ).one()
-        return before, dict(row._mapping)
+            after = dict(row._mapping)
+            if audit is not None:
+                audit.write(conn, before, after)
+        return before, after
+
+    def set_allowance_frozen(
+        self,
+        user_id: str,
+        frozen: bool,
+        by: str,
+        *,
+        reason: str | None = None,
+        audit: ControlAudit | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext('wallet_allowance:' || CAST(:u AS text)))"),
+                {"u": user_id},
+            )
+            before = _lock(conn, "wallet_allowances", "user_id", user_id)
+            if before is None:
+                return None
+            if frozen and reason is None and not before["frozen"]:
+                raise FreezeReasonRequired(user_id)
+            row = conn.execute(
+                sa.text(
+                    "UPDATE wallet_allowances SET frozen = :frozen, updated_at = CURRENT_TIMESTAMP,"
+                    " frozen_by = CASE WHEN NOT :frozen THEN NULL WHEN frozen THEN frozen_by"
+                    " ELSE CAST(:by AS varchar) END,"
+                    " frozen_at = CASE WHEN NOT :frozen THEN NULL WHEN frozen THEN frozen_at"
+                    " ELSE CURRENT_TIMESTAMP END,"
+                    " frozen_reason = CASE WHEN NOT :frozen THEN NULL WHEN frozen THEN frozen_reason"
+                    " ELSE CAST(:reason AS text) END"
+                    " WHERE user_id = :u RETURNING *"
+                ),
+                {"frozen": frozen, "by": by, "reason": reason, "u": user_id},
+            ).one()
+            after = dict(row._mapping)
+            if audit is not None:
+                audit.write(conn, before, after)
+        return before, after
 
     def get_allowance(self, user_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -629,7 +705,7 @@ class WalletPgRepository:
         return [dict(r._mapping) for r in rows]
 
     def revoke_mandate(
-        self, mandate_id: str, by: str, reason: str | None = None
+        self, mandate_id: str, by: str, reason: str | None = None, *, audit: ControlAudit | None = None
     ) -> tuple[dict[str, Any], dict[str, Any]] | None:
         with self._engine.begin() as conn:
             before = _lock(conn, "spending_mandates", "id", mandate_id)
@@ -642,7 +718,10 @@ class WalletPgRepository:
                 ),
                 {"by": by, "reason": reason, "id": mandate_id},
             ).one()
-        return before, dict(row._mapping)
+            after = dict(row._mapping)
+            if audit is not None:
+                audit.write(conn, before, after)
+        return before, after
 
     def origin_blocked(self, origin: str) -> bool:
         origin = canonical_origin(origin)
@@ -708,6 +787,7 @@ class WalletPgRepository:
         monthly_atomic: int | None,
         *,
         by: str | None = None,
+        audit: ControlAudit | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]] | None:
         with self._engine.begin() as conn:
             conn.execute(sa.text("SELECT id FROM wallets WHERE status IN ('active', 'frozen') FOR UPDATE"))
@@ -733,10 +813,19 @@ class WalletPgRepository:
                     "id": merchant_id,
                 },
             ).one()
-        return before, dict(row._mapping)
+            after = dict(row._mapping)
+            if audit is not None:
+                audit.write(conn, before, after)
+        return before, after
 
     def transition_live_wallet(
-        self, from_status: str, to_status: str, *, by: str | None = None, reason: str | None = None
+        self,
+        from_status: str,
+        to_status: str,
+        *,
+        by: str | None = None,
+        reason: str | None = None,
+        audit: ControlAudit | None = None,
     ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, bool]:
         with self._engine.begin() as conn:
             live = conn.execute(
@@ -755,7 +844,10 @@ class WalletPgRepository:
                 ),
                 {"to": to_status, "from": from_status, "by": by, "reason": reason, "id": live.id},
             ).one()
-        return before, dict(row._mapping), True
+            after = dict(row._mapping)
+            if audit is not None:
+                audit.write(conn, before, after)
+        return before, after, True
 
     def wallet_totals(self, wallet_id: str, now: datetime) -> dict[str, int]:
         day_start, day_end = day_bounds(now)
@@ -777,29 +869,8 @@ class WalletPgRepository:
         return {k: int(v) for k, v in row._mapping.items()}
 
     def merchant_totals(self, now: datetime) -> dict[str, dict[str, int]]:
-        day_start, day_end = day_bounds(now)
-        month_start, month_end = month_bounds(now)
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    "SELECT merchant_id,"
-                    " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'"
-                    " AND reserved_at >= :ds AND reserved_at < :de), 0) AS settled_today,"
-                    " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'"
-                    " AND reserved_at >= :ms AND reserved_at < :me), 0) AS settled_month,"
-                    " COALESCE(SUM(amount_atomic) FILTER (WHERE state IN ('reserved', 'signed')), 0) AS outstanding"
-                    " FROM wallet_purchases WHERE merchant_id IS NOT NULL GROUP BY merchant_id"
-                ),
-                {"ds": day_start, "de": day_end, "ms": month_start, "me": month_end},
-            ).all()
-        return {
-            r.merchant_id: {
-                "settled_today": int(r.settled_today),
-                "settled_month": int(r.settled_month),
-                "outstanding": int(r.outstanding),
-            }
-            for r in rows
-        }
+            return merchant_totals_in(conn, now)
 
     def list_purchases(
         self,
@@ -1314,14 +1385,16 @@ class WalletPgRepository:
             ).all()
         return {r[0].lower() for r in rows}
 
-    def init_scan_cursor(self, wallet_id: str, block_number: int, block_hash: str) -> bool:
+    def init_scan_cursor(
+        self, wallet_id: str, block_number: int, block_hash: str, block_time: datetime | None = None
+    ) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
-                    "UPDATE wallets SET scan_cursor_block = :b, scan_cursor_hash = :h, updated_at = CURRENT_TIMESTAMP"
-                    " WHERE id = :id AND scan_cursor_hash IS NULL"
+                    "UPDATE wallets SET scan_cursor_block = :b, scan_cursor_hash = :h, scan_cursor_time = :t,"
+                    " updated_at = CURRENT_TIMESTAMP WHERE id = :id AND scan_cursor_hash IS NULL"
                 ),
-                {"b": block_number, "h": block_hash, "id": wallet_id},
+                {"b": block_number, "h": block_hash, "t": block_time, "id": wallet_id},
             )
         return result.rowcount == 1
 
@@ -1339,7 +1412,9 @@ class WalletPgRepository:
             _insert_notice(conn, notice)
         return True
 
-    def resume_scan(self, wallet_id: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    def resume_scan(
+        self, wallet_id: str, *, audit: ControlAudit | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
         with self._engine.begin() as conn:
             before = _lock(conn, "wallets", "id", wallet_id)
             if before is None or not before["scan_halted_reason"]:
@@ -1351,7 +1426,10 @@ class WalletPgRepository:
                 ),
                 {"id": wallet_id},
             ).one()
-        return before, dict(row._mapping)
+            after = dict(row._mapping)
+            if audit is not None:
+                audit.write(conn, before, after)
+        return before, after
 
     def mark_scan_checked(self, wallet_id: str, block_number: int, block_hash: str, now: datetime) -> bool:
         with self._engine.begin() as conn:
@@ -1376,6 +1454,7 @@ class WalletPgRepository:
         to_hash: str,
         plan: Callable[[Any, str], tuple[list[JournalEntry], list[NoticeDraft]]],
         now: datetime | None = None,
+        to_time: datetime | None = None,
     ) -> ScanResult | None:
         with self._engine.begin() as conn:
             siblings = {
@@ -1434,10 +1513,10 @@ class WalletPgRepository:
                 notices += sum(1 for draft in drafts if _insert_notice(conn, draft))
             conn.execute(
                 sa.text(
-                    "UPDATE wallets SET scan_cursor_block = :b, scan_cursor_hash = :h, updated_at = CURRENT_TIMESTAMP,"
-                    " scan_checked_at = COALESCE(:now, CURRENT_TIMESTAMP) WHERE id = :id"
+                    "UPDATE wallets SET scan_cursor_block = :b, scan_cursor_hash = :h, scan_cursor_time = :t,"
+                    " updated_at = CURRENT_TIMESTAMP, scan_checked_at = COALESCE(:now, CURRENT_TIMESTAMP) WHERE id = :id"
                 ),
-                {"b": to_block, "h": to_hash, "now": now, "id": wallet_id},
+                {"b": to_block, "h": to_hash, "t": to_time, "now": now, "id": wallet_id},
             )
         return ScanResult(inserted=inserted, journal_kinds=tuple(kinds), notices=notices)
 
@@ -1507,7 +1586,9 @@ class WalletPgRepository:
         with self._engine.connect() as conn:
             return _row(conn.execute(sa.text("SELECT * FROM wallet_notices WHERE id = :id"), {"id": notice_id}).first())
 
-    def acknowledge_notice(self, notice_id: str, by: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    def acknowledge_notice(
+        self, notice_id: str, by: str, *, audit: ControlAudit | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
         with self._engine.begin() as conn:
             before = _lock(conn, "wallet_notices", "id", notice_id)
             if before is None:
@@ -1523,9 +1604,13 @@ class WalletPgRepository:
                     {"id": notice_id, "by": by},
                 ).first()
             )
+            if audit is not None and after is not None:
+                audit.write(conn, before, after)
         return before, after or before
 
-    def resolve_notice(self, notice_id: str, by: str, note: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    def resolve_notice(
+        self, notice_id: str, by: str, note: str, *, audit: ControlAudit | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
         with self._engine.begin() as conn:
             before = _lock(conn, "wallet_notices", "id", notice_id)
             if before is None:
@@ -1541,6 +1626,8 @@ class WalletPgRepository:
                     {"id": notice_id, "by": by, "note": note},
                 ).first()
             )
+            if audit is not None and after is not None:
+                audit.write(conn, before, after)
         return before, after or before
 
     def get_notice_settings(self, user_id: str) -> str:

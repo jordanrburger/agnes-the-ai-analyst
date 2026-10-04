@@ -4,7 +4,7 @@ import hashlib
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
 
@@ -119,6 +119,10 @@ def _halt(repo: Any, wallet: dict[str, Any], reason: str, report: ReconcileRepor
     raise _Halted()
 
 
+def _block_time(block: Block) -> datetime:
+    return datetime.fromtimestamp(block.timestamp, UTC)
+
+
 def _initial_cursor(chain: ChainClient, finalized: Block, created_at: datetime) -> Block:
     created = int(created_at.timestamp()) - CLOCK_SKEW_MARGIN_S
     block = finalized
@@ -132,7 +136,7 @@ def _initial_cursor(chain: ChainClient, finalized: Block, created_at: datetime) 
 def _cursor(repo: Any, chain: ChainClient, wallet: dict[str, Any], report: ReconcileReport) -> tuple[Block, bool]:
     if wallet["scan_cursor_hash"] is None:
         start = _initial_cursor(chain, chain.finalized_block(), wallet["created_at"])
-        if not repo.init_scan_cursor(wallet["id"], start.number, start.hash):
+        if not repo.init_scan_cursor(wallet["id"], start.number, start.hash, _block_time(start)):
             raise ChainUnavailable("scan cursor moved concurrently")
         return start, True
     block = chain.block(wallet["scan_cursor_block"])
@@ -179,6 +183,7 @@ def _scan(
             to_hash=to_block.hash,
             plan=partial(_postings, wallet["id"], explained=explained),
             now=now,
+            to_time=_block_time(to_block),
         )
         if result is None:
             raise ChainUnavailable("scan cursor moved concurrently")

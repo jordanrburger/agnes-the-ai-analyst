@@ -18,24 +18,29 @@ function chainFact(now: ReconciliationNow): Fact {
   }
 }
 
+const UNPROCESSED = 'movements Agnes has not processed yet'
+
 function differenceReason(now: ReconciliationNow): string | null {
   if (now.chain_balance_usd === null) return now.chain_error ?? 'chain_unavailable'
   if (now.ledger_balance_usd === null) return now.ledger_unknown_reason ?? 'no_journal_entries'
-  return null
+  return now.unreconciled_difference_unknown_reason ?? null
 }
 
 function differenceFact(now: ReconciliationNow): Fact {
-  if (now.unexplained_difference_usd === null)
-    return {
-      label: 'Unexplained difference',
-      value: unknownText(differenceReason(now)),
-      tone: 'warn',
-    }
-  return {
-    label: 'Unexplained difference',
-    value: money(now.unexplained_difference_usd),
-    tone: Number(now.unexplained_difference_usd) === 0 ? undefined : 'warn',
+  const label = 'Unreconciled difference'
+  const difference = now.unreconciled_difference_usd
+  if (difference === null) {
+    if (now.unreconciled_difference_unknown_reason === 'reconciliation_not_current')
+      return {
+        label,
+        value: `Not worked out while reconciliation is ${STATUS_TEXT[now.reconciliation_status].toLowerCase()}: there may be ${UNPROCESSED}`,
+      }
+    return { label, value: unknownText(differenceReason(now)), tone: 'warn' }
   }
+  if (Number(difference) === 0) return { label, value: money(difference) }
+  if (now.pending_count > 0)
+    return { label, value: `${money(difference)} · likely ${UNPROCESSED} (pending purchases)` }
+  return { label, value: money(difference), tone: 'warn' }
 }
 
 function reconciliationFact(now: ReconciliationNow): Fact {
@@ -85,9 +90,10 @@ export function NowFacts({ now }: { now: ReconciliationNow }) {
   return (
     <section aria-label="Now" className="tw:flex tw:flex-col tw:gap-3">
       <p className="tw:m-0">
-        Current figures, not part of the period above. Unexplained difference is the chain balance
-        minus the ledger balance: zero means every movement the chain shows is in the ledger.
-        Anything else means money moved that Agnes has not explained yet.
+        Current figures, not part of the period above. Unreconciled difference is the chain balance
+        minus the ledger balance, worked out only while reconciliation is current: zero means every
+        movement the chain shows is in the ledger. While purchases are pending or a deposit has not
+        been read yet, a difference is expected.
       </p>
       <AsOf at={now.as_of} />
       <FactList facts={facts} />

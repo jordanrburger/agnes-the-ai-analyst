@@ -26,23 +26,24 @@ export function accessApi(api: ApiClient) {
           body: { reason },
         }),
       ),
-    narrowAccess: (access_id: string, sharing: string[]): Promise<AccessView> =>
+    narrowAccess: (access_id: string, sharing: string[], reason: string): Promise<AccessView> =>
       call(
         api.PUT('/api/v1/wallet/finance/access/{access_id}/sharing', {
           params: { path: { access_id } },
-          body: { sharing },
+          body: { sharing, reason },
         }),
       ),
-    unlockAccess: (access_id: string): Promise<void> =>
+    unlockAccess: (access_id: string, reason: string): Promise<void> =>
       call(
         api.DELETE('/api/v1/wallet/finance/access/{access_id}/sharing-lock', {
-          params: { path: { access_id } },
+          params: { path: { access_id }, query: { reason } },
         }),
       ),
-    reprovisionAccess: (access_id: string): Promise<AccessView> =>
+    reprovisionAccess: (access_id: string, reason: string): Promise<AccessView> =>
       call(
         api.POST('/api/v1/wallet/finance/access/{access_id}/provisioning', {
           params: { path: { access_id } },
+          body: { reason },
         }),
       ),
   }

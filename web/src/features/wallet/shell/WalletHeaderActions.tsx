@@ -61,6 +61,7 @@ export function WalletHeaderActions({ overview }: { overview: WalletOverview | u
   const closeResult = useCallback(() => setResult(null), [])
 
   if (!overview?.can_control) return null
+  if (overview.status !== 'active' && overview.status !== 'frozen') return null
   return (
     <>
       <Button

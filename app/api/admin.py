@@ -3352,6 +3352,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 120,
             "hint": "How long a purchase, renewal or reprovision holds the single provisioning slot of a Purchased Access.",
         },
+        "export_max_concurrent": {
+            "kind": "int",
+            "default": 4,
+            "hint": "How many wallet CSV exports (purchases, ledger) one server process streams at once; more are refused with 429 export_busy.",
+        },
+        "export_timeout_seconds": {
+            "kind": "int",
+            "default": 120,
+            "hint": "Longest a wallet CSV export may wait on one database read or on a stalled download before it is cut off.",
+        },
     },
     "graph": {
         "enabled": {

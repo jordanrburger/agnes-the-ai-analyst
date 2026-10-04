@@ -5,14 +5,15 @@ import io
 import json
 import logging
 from collections.abc import Iterator
-from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 
+from app.api.wallet_export import CsvExport, open_export, stream_export
 from app.api.wallet_refs import (
     AgentRef,
     AttentionView,
@@ -45,9 +46,9 @@ from src.wallet.attention import (
     reconciliation_status,
 )
 from src.wallet.chain import ChainUnavailable, chain_client
-from src.wallet.control_audit import control_state, log_control_change
+from src.wallet.control_audit import ControlAudit, ControlAuditFailed
 from src.wallet.cursor import InvalidCursor, decode_cursor, encode_cursor, filters_hash
-from src.wallet.mandates import MandateRefused, parse_usd
+from src.wallet.mandates import MandateRefused, effective_status, parse_usd
 from src.wallet.networks import BASE
 from src.wallet.notices import render_notice
 from src.wallet.purchase_semantics import DeliveryOutcome, PaymentState, delivery_outcome
@@ -431,7 +432,7 @@ def _purchase_detail(row: dict[str, Any]) -> dict[str, Any]:
             "amount_usd": atomic_to_usd(mandate["amount_atomic"]),
             "period": mandate["period"],
             "expires_at": mandate["expires_at"],
-            "status": mandate["status"],
+            "status": effective_status(mandate),
         },
         "timeline": _timeline(row),
         "settlement": None
@@ -643,42 +644,52 @@ def _invalid_query(exc: InvalidFinanceQuery) -> HTTPException:
     return HTTPException(status_code=422, detail={"code": "invalid_query", "message": str(exc)})
 
 
+def _open_purchases_export(
+    purchase_filter: PurchaseFilter,
+    sort: Literal["reserved_at", "amount"],
+    order: Literal["desc", "asc"],
+    applied: dict[str, Any],
+) -> tuple[str, CsvExport]:
+    finance = wallet_finance_repo()
+    try:
+        stack, (as_of, rows) = open_export(
+            lambda timeout_ms: finance.export_purchases(purchase_filter, sort=sort, order=order, timeout_ms=timeout_ms)
+        )
+    except InvalidFinanceQuery as exc:
+        raise _invalid_query(exc) from None
+    as_of_text = as_of.isoformat()
+    export_filters = json.dumps(
+        {k: _iso(v) if isinstance(v, datetime) else v for k, v in applied.items()}, sort_keys=True
+    )
+
+    def lines() -> Iterator[str]:
+        yield _csv_line(list(_CSV_COLUMNS))
+        for row in rows:
+            yield _csv_line(_csv_record(row, export_filters, as_of_text))
+
+    return as_of_text, CsvExport(stack, lines())
+
+
 def _stream_purchases(
     purchase_filter: PurchaseFilter,
     sort: Literal["reserved_at", "amount"],
     order: Literal["desc", "asc"],
     applied: dict[str, Any],
 ) -> StreamingResponse:
-    stack = ExitStack()
-    try:
-        as_of, rows = stack.enter_context(
-            wallet_finance_repo().export_purchases(purchase_filter, sort=sort, order=order)
-        )
-    except InvalidFinanceQuery as exc:
-        stack.close()
-        raise _invalid_query(exc) from None
-    except BaseException:
-        stack.close()
-        raise
-    as_of_text = as_of.isoformat()
-    export_filters = json.dumps(
-        {k: _iso(v) if isinstance(v, datetime) else v for k, v in applied.items()}, sort_keys=True
-    )
-
-    def body() -> Iterator[str]:
-        with stack:
-            yield _csv_line(list(_CSV_COLUMNS))
-            for row in rows:
-                yield _csv_line(_csv_record(row, export_filters, as_of_text))
-
+    as_of_text, export = _open_purchases_export(purchase_filter, sort, order, applied)
     return StreamingResponse(
-        body(),
+        stream_export(export),
         media_type="text/csv",
         headers={
             "Content-Disposition": f'attachment; filename="{_export_filename(purchase_filter.since, purchase_filter.until)}"',
             "X-Export-As-Of": as_of_text,
         },
+        background=BackgroundTask(export.close),
     )
+
+
+def control_audit_failed() -> HTTPException:
+    return HTTPException(status_code=503, detail={"code": "control_audit_failed"})
 
 
 def _live_wallet(repo) -> dict[str, Any]:
@@ -784,23 +795,24 @@ def _wallet_state(row: dict[str, Any]) -> dict[str, Any]:
 def _transition(
     repo: Any, from_status: str, to_status: str, action: str, actor: dict, reason: str | None
 ) -> dict[str, Any]:
-    live = repo.get_active_wallet()
-    exposure_before = _exposure("wallet", live["id"]) if live is not None else None
-    before, wallet, changed = repo.transition_live_wallet(from_status, to_status, by=actor["id"], reason=reason)
-    if before is None or exposure_before is None:
+    live = _live_wallet(repo)
+    exposure_before = _exposure("wallet", live["id"])
+    try:
+        before, wallet, changed = repo.transition_live_wallet(
+            from_status,
+            to_status,
+            by=actor["id"],
+            reason=reason,
+            audit=ControlAudit(actor["id"], action, "wallet", reason),
+        )
+    except ControlAuditFailed:
+        raise control_audit_failed() from None
+    if before is None:
         raise HTTPException(status_code=404, detail={"code": "wallet_not_provisioned"})
     if not changed or wallet is None:
         raise HTTPException(status_code=409, detail={"code": f"wallet_not_{from_status}"})
     if exposure_before.id != before["id"]:
         exposure_before = _exposure("wallet", before["id"])
-    log_control_change(
-        actor["id"],
-        action,
-        f"wallet:{wallet['id']}",
-        control_state("wallet", before),
-        control_state("wallet", wallet),
-        reason,
-    )
     exposure = _exposure("wallet", wallet["id"])
     return {
         "before": _wallet_state(before),
@@ -813,7 +825,6 @@ def _transition(
 
 _MAX_NOTE = 1000
 _NOTICE_CONTROL_FIELDS = ("acknowledged_by", "acknowledged_at", "resolved_by", "resolved_at", "resolution_note")
-_NOTICE_AUDIT_FIELDS = ("acknowledged_by", "acknowledged_at", "resolved_by", "resolved_at")
 _ATTENTION_NOTICE_LIMIT = 200
 
 
@@ -899,9 +910,6 @@ def _notice_control(
     repo: Any,
     notice_id: str,
     changed: tuple[dict[str, Any], dict[str, Any]] | None,
-    action: str,
-    actor: dict,
-    note: str | None,
 ) -> dict[str, Any]:
     if changed is None:
         raise HTTPException(status_code=404, detail={"code": "notice_not_found"})
@@ -910,14 +918,6 @@ def _notice_control(
         raise HTTPException(status_code=409, detail={"code": "notice_already_resolved"})
     if all(before.get(f) == after.get(f) for f in _NOTICE_CONTROL_FIELDS):
         raise HTTPException(status_code=409, detail={"code": "notice_already_acknowledged"})
-    log_control_change(
-        actor["id"],
-        action,
-        f"notice:{notice_id}",
-        {f: before.get(f) for f in _NOTICE_AUDIT_FIELDS},
-        {f: after.get(f) for f in _NOTICE_AUDIT_FIELDS},
-        note,
-    )
     context = _NoticeContext(repo)
     return {
         "before": context.view(before),
@@ -1099,14 +1099,11 @@ def list_merchants(_actor: dict = Depends(_wallet_reader)):
     """Every Merchant an agent has paid or tried to pay, with its status, spend and purchase counts.
 
     `spent_today_usd` and `spent_month_usd` are settled Wallet Purchases in the current UTC day and month;
-    `pending_usd` is reserved or signed and not yet settled. `display_name` and `origin` are untrusted text a
-    Merchant supplied.
+    `pending_usd` is reserved or signed and not yet settled. Amounts and counts are read from one snapshot.
+    `display_name` and `origin` are untrusted text a Merchant supplied.
     """
-    repo = wallet_repo()
-    totals = repo.merchant_totals(datetime.now(UTC))
-    finance = wallet_finance_repo()
-    counts = finance.merchant_counts()
-    return [_directory_merchant_view(r, totals, counts) for r in finance.merchant_directory()]
+    snapshot = wallet_finance_repo().merchant_snapshot(datetime.now(UTC))
+    return [_directory_merchant_view(r, snapshot.totals, snapshot.counts) for r in snapshot.rows]
 
 
 @router.get("/notices", response_model=WalletNotices)
@@ -1161,8 +1158,12 @@ def acknowledge_wallet_notice(
     nothing to acknowledge.
     """
     repo = wallet_repo()
-    changed = repo.acknowledge_notice(notice_id, actor["id"])
-    return _notice_control(repo, notice_id, changed, "wallet.notice.acknowledge", actor, None)
+    audit = ControlAudit(actor["id"], "wallet.notice.acknowledge", "notice", None, f"notice:{notice_id}")
+    try:
+        changed = repo.acknowledge_notice(notice_id, actor["id"], audit=audit)
+    except ControlAuditFailed:
+        raise control_audit_failed() from None
+    return _notice_control(repo, notice_id, changed)
 
 
 @router.put("/notices/{notice_id}/resolution", response_model=NoticeControlResult)
@@ -1184,8 +1185,12 @@ def resolve_wallet_notice(
     if len(note) > _MAX_NOTE:
         raise HTTPException(status_code=422, detail={"code": "note_too_long", "max_length": _MAX_NOTE})
     repo = wallet_repo()
-    changed = repo.resolve_notice(notice_id, actor["id"], note)
-    return _notice_control(repo, notice_id, changed, "wallet.notice.resolve", actor, note)
+    audit = ControlAudit(actor["id"], "wallet.notice.resolve", "notice", note, f"notice:{notice_id}")
+    try:
+        changed = repo.resolve_notice(notice_id, actor["id"], note, audit=audit)
+    except ControlAuditFailed:
+        raise control_audit_failed() from None
+    return _notice_control(repo, notice_id, changed)
 
 
 @router.patch("/merchants/{merchant_id}", response_model=MerchantControlResult)
@@ -1219,18 +1224,21 @@ def set_merchant_status(
         except MandateRefused as exc:
             raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)}) from None
     exposure_before = _exposure("merchant", merchant_id)
-    changed = repo.update_merchant(merchant_id, body.status, reason, daily, monthly, by=actor["id"])
+    try:
+        changed = repo.update_merchant(
+            merchant_id,
+            body.status,
+            reason,
+            daily,
+            monthly,
+            by=actor["id"],
+            audit=ControlAudit(actor["id"], "wallet.merchant.update", "merchant", audit_reason),
+        )
+    except ControlAuditFailed:
+        raise control_audit_failed() from None
     if changed is None:
         raise HTTPException(status_code=404, detail={"code": "merchant_not_found"})
     before, row = changed
-    log_control_change(
-        actor["id"],
-        "wallet.merchant.update",
-        f"merchant:{merchant_id}",
-        control_state("merchant", before),
-        control_state("merchant", row),
-        audit_reason,
-    )
     exposure = _exposure("merchant", merchant_id)
     current = next((m for m in repo.list_merchants() if m["id"] == merchant_id), None)
     totals = repo.merchant_totals(datetime.now(UTC))
@@ -1283,28 +1291,26 @@ def resume_wallet_scan(
     """Resume halted reconciliation of a wallet (default: the live one) after someone checked the chain.
 
     The next reconciliation run re-validates the scan cursor against the chain and halts again if it still disagrees.
-    New Wallet Purchases are refused (`wallet_halted`) while a wallet is halted. The reason is optional.
+    New Wallet Purchases are refused (`wallet_halted`) while a wallet is halted. A reason (what was checked) is
+    required: `422 reason_required` without one.
     """
     repo = wallet_repo()
+    reason = _reason(body.reason if body is not None else None)
+    if not reason:
+        raise HTTPException(status_code=422, detail={"code": "reason_required"})
     wallet_id = body.wallet_id if body is not None else None
     if wallet_id is None:
         wallet_id = _live_wallet(repo)["id"]
     elif repo.get_wallet(wallet_id) is None:
         raise HTTPException(status_code=404, detail={"code": "wallet_not_found"})
-    reason = _reason(body.reason if body is not None else None)
     exposure_before = _exposure("wallet", wallet_id)
-    resumed = repo.resume_scan(wallet_id)
+    try:
+        resumed = repo.resume_scan(wallet_id, audit=ControlAudit(actor["id"], "wallet.scan.resume", "wallet", reason))
+    except ControlAuditFailed:
+        raise control_audit_failed() from None
     if resumed is None:
         raise HTTPException(status_code=409, detail={"code": "scan_not_halted"})
     before, wallet = resumed
-    log_control_change(
-        actor["id"],
-        "wallet.scan.resume",
-        f"wallet:{wallet_id}",
-        control_state("wallet", before),
-        control_state("wallet", wallet),
-        reason,
-    )
     exposure = _exposure("wallet", wallet_id)
     return {
         "before": _wallet_state(before),

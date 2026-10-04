@@ -147,30 +147,45 @@ def test_revoke_stops_next_call_and_is_sticky(env):
 def test_narrow_is_atomic_with_lock(env):
     access = _access(everyone=True, groups=[env["g1"]])
     url = f"{_FIN}/{access['id']}/sharing"
-    r = env["client"].put(url, headers=env["admin"], json={"sharing": [f"group:{env['g1']}"]})
+    r = env["client"].put(url, headers=env["admin"], json={"sharing": [f"group:{env['g1']}"], "reason": "too wide"})
     assert r.status_code == 200, r.text
     assert r.json()["sharing"] == {"everyone": False, "group_ids": [env["g1"]], "locked": True}
     widen = env["client"].put(
         f"/api/v1/wallet/access/{access['id']}/sharing", headers=_agent_pat(), json={"sharing": ["everyone"]}
     )
     assert widen.status_code == 403 and widen.json()["error"] == "sharing_locked"
-    unlock = env["client"].delete(f"{_FIN}/{access['id']}/sharing-lock", headers=env["admin"])
+    unlock = env["client"].delete(
+        f"{_FIN}/{access['id']}/sharing-lock", headers=env["admin"], params={"reason": "reviewed"}
+    )
     assert unlock.status_code == 204, unlock.text
     widened = env["client"].put(
         f"/api/v1/wallet/access/{access['id']}/sharing", headers=_agent_pat(), json={"sharing": ["everyone"]}
     )
     assert widened.status_code == 200, widened.text
-    assert [row["params"]["access_id"] for row in _audit(env, "wallet.access.narrow")] == [access["id"]]
-    assert [row["params"]["changed"] for row in _audit(env, "wallet.access.unlock")] == [True]
-    bad = env["client"].put(url, headers=env["admin"], json={"sharing": ["nobody"]})
+    narrowed = _audit(env, "wallet.access.narrow")
+    assert [row["resource"] for row in narrowed] == [f"purchased_access:{access['id']}"]
+    params = narrowed[0]["params"]
+    assert params["reason"] == "too wide"
+    assert params["before"]["share_everyone"] is True and params["before"]["sharing_locked_by"] is None
+    assert params["after"]["share_everyone"] is False and params["after"]["group_ids"] == [env["g1"]]
+    assert params["after"]["sharing_locked_by"]
+    unlocked = _audit(env, "wallet.access.unlock")
+    assert [row["params"]["reason"] for row in unlocked] == ["reviewed"]
+    assert (
+        unlocked[0]["params"]["before"]["sharing_locked_by"]
+        and unlocked[0]["params"]["after"]["sharing_locked_by"] is None
+    )
+    bad = env["client"].put(url, headers=env["admin"], json={"sharing": ["nobody"], "reason": "x"})
     assert bad.status_code == 422 and bad.json()["error"] == "invalid_sharing"
-    gone = env["client"].delete(f"{_FIN}/nope/sharing-lock", headers=env["admin"])
+    gone = env["client"].delete(f"{_FIN}/nope/sharing-lock", headers=env["admin"], params={"reason": "x"})
     assert gone.status_code == 404
 
 
 def test_finance_cannot_widen(env):
     access = _access()
-    r = env["client"].put(f"{_FIN}/{access['id']}/sharing", headers=env["admin"], json={"sharing": ["everyone"]})
+    r = env["client"].put(
+        f"{_FIN}/{access['id']}/sharing", headers=env["admin"], json={"sharing": ["everyone"], "reason": "x"}
+    )
     assert r.status_code == 403 and r.json()["error"] == "finance_can_only_narrow"
     listing = env["client"].get(_FIN, headers=env["admin"])
     assert _entry(listing, access["id"])["sharing"] == {"everyone": False, "group_ids": [], "locked": False}
@@ -188,17 +203,28 @@ def test_provisioning_route_reprovisions(env, monkeypatch):
     assert entry["generations"][0]["outcome"] == "failed_paid"
     assert entry["generations"][0]["failure_reason"] == "validation_failed"
     _apify(monkeypatch, ScriptedApify(token=TOKEN))
-    fixed = env["client"].post(f"{_FIN}/{access_id}/provisioning", headers=env["admin"])
+    fixed = env["client"].post(
+        f"{_FIN}/{access_id}/provisioning", headers=env["admin"], json={"reason": "merchant fixed"}
+    )
     assert fixed.status_code == 200, fixed.text
     assert fixed.json()["status"] == "active"
-    again = env["client"].post(f"{_FIN}/{access_id}/provisioning", headers=env["admin"])
+    again = env["client"].post(
+        f"{_FIN}/{access_id}/provisioning", headers=env["admin"], json={"reason": "merchant fixed"}
+    )
     assert again.status_code == 409 and again.json()["error"] == "nothing_to_reprovision"
     assert env["signer"].calls == 1
-    assert [row["params"].get("refusal") for row in _audit(env, "wallet.access.reprovision")] == [
+    reprovisions = _audit(env, "wallet.access.reprovision")
+    claimed = [row["params"] for row in reprovisions if "before" in row["params"]]
+    assert claimed[0]["reason"] == "merchant fixed"
+    assert claimed[0]["before"]["credential_status"] == "failed"
+    assert claimed[0]["after"]["credential_status"] == "pending"
+    assert [row["params"].get("refusal") for row in reprovisions if "before" not in row["params"]] == [
         None,
         "nothing_to_reprovision",
     ]
-    assert env["client"].post(f"{_FIN}/nope/provisioning", headers=env["admin"]).status_code == 404
+    assert (
+        env["client"].post(f"{_FIN}/nope/provisioning", headers=env["admin"], json={"reason": "x"}).status_code == 404
+    )
 
 
 def test_provisioning_route_reports_a_failed_retry(env, monkeypatch):
@@ -206,11 +232,13 @@ def test_provisioning_route_reports_a_failed_retry(env, monkeypatch):
     _apify(monkeypatch, ScriptedApify(token=TOKEN, missing_tool=True))
     bought = env["client"].post("/api/v1/wallet/access", headers=_agent_pat(), json=_buy_body())
     access_id = bought.json()["access_id"]
-    retried = env["client"].post(f"{_FIN}/{access_id}/provisioning", headers=env["admin"])
+    retried = env["client"].post(
+        f"{_FIN}/{access_id}/provisioning", headers=env["admin"], json={"reason": "merchant fixed"}
+    )
     assert retried.status_code == 503, retried.text
     assert retried.json()["error"] == "reprovision_failed"
     assert "validation_failed" in retried.json()["detail"]
-    audits = _audit(env, "wallet.access.reprovision")
+    audits = [row for row in _audit(env, "wallet.access.reprovision") if "before" not in row["params"]]
     assert [(row["params"].get("refusal"), row["params"].get("reason")) for row in audits] == [
         ("reprovision_failed", "validation_failed")
     ]
@@ -279,7 +307,7 @@ def test_failed_unpaid_access_shows_failed_status(env):
     entry = _entry(env["client"].get(_FIN, headers=env["admin"]), cred["access_id"])
     assert entry["status"] == "failed" and entry["reprovisionable"] is False
     assert entry["generations"][0]["outcome"] == "failed_unpaid" and entry["generations"][0]["paid"] is False
-    r = env["client"].post(f"{_FIN}/{cred['access_id']}/provisioning", headers=env["admin"])
+    r = env["client"].post(f"{_FIN}/{cred['access_id']}/provisioning", headers=env["admin"], json={"reason": "x"})
     assert r.status_code == 409 and r.json()["error"] == "nothing_to_reprovision"
 
 
@@ -327,9 +355,9 @@ def _all_routes(access_id: str):
         ("GET", _FIN, {}),
         ("GET", f"{_FIN}/usage", {}),
         ("PUT", f"{_FIN}/{access_id}/revocation", {"json": {"reason": "r"}}),
-        ("PUT", f"{_FIN}/{access_id}/sharing", {"json": {"sharing": ["self"]}}),
-        ("DELETE", f"{_FIN}/{access_id}/sharing-lock", {}),
-        ("POST", f"{_FIN}/{access_id}/provisioning", {}),
+        ("PUT", f"{_FIN}/{access_id}/sharing", {"json": {"sharing": ["self"], "reason": "r"}}),
+        ("DELETE", f"{_FIN}/{access_id}/sharing-lock", {"params": {"reason": "r"}}),
+        ("POST", f"{_FIN}/{access_id}/provisioning", {"json": {"reason": "r"}}),
         ("POST", f"{_FIN}/{access_id}/test-calls", {"json": {"tool": "apify_search_actors", "arguments": {}}}),
     )
 
@@ -507,9 +535,9 @@ def test_finance_refusals_are_audited(env):
     access = _access()
     env["client"].put(f"{_FIN}/{access['id']}/revocation", headers=env["admin"], json={"reason": "   "})
     env["client"].put(f"{_FIN}/nope/revocation", headers=env["admin"], json={"reason": "r"})
-    env["client"].delete(f"{_FIN}/nope/sharing-lock", headers=env["admin"])
+    env["client"].delete(f"{_FIN}/nope/sharing-lock", headers=env["admin"], params={"reason": "r"})
     env["client"].put(f"{_FIN}/{access['id']}/revocation", headers=env["admin"], json={"reason": "r"})
-    env["client"].delete(f"{_FIN}/{access['id']}/sharing-lock", headers=env["admin"])
+    env["client"].delete(f"{_FIN}/{access['id']}/sharing-lock", headers=env["admin"], params={"reason": "r"})
     revoke = [row["params"].get("refusal") for row in _audit(env, "wallet.access.revoke")]
     assert "reason_required" in revoke and "access_not_found" in revoke
     unlock = [row["params"].get("refusal") for row in _audit(env, "wallet.access.unlock")]
@@ -534,3 +562,58 @@ def test_finance_list_names_people_agents_groups_and_merchant(env):
     assert entry["funding_user_name"] == "ua"
     assert entry["group_names"] == {env["g1"]: "g1"}
     assert entry["merchant_name"] == "Apify"
+
+
+def test_revoke_is_rolled_back_when_its_audit_record_fails(env, monkeypatch):
+    from src.repositories import wallet_access_repo
+    from src.wallet import control_audit
+
+    access = _access()
+
+    def broken(*_a, **_k):
+        raise RuntimeError("audit store down")
+
+    monkeypatch.setattr(control_audit, "insert_audit_row", broken)
+    r = env["client"].put(f"{_FIN}/{access['id']}/revocation", headers=env["admin"], json={"reason": "r"})
+    assert r.status_code == 503 and r.json()["error"] == "control_audit_failed"
+    assert wallet_access_repo().get_access(access["id"])["status"] == access["status"]
+
+
+def test_narrow_unlock_and_reprovision_need_a_reason(env):
+    access = _access(everyone=True, groups=[env["g1"]])
+    base = f"{_FIN}/{access['id']}"
+    for reason in (None, "   "):
+        body = {"sharing": [f"group:{env['g1']}"]} if reason is None else {"sharing": ["self"], "reason": reason}
+        r = env["client"].put(f"{base}/sharing", headers=env["admin"], json=body)
+        assert r.status_code == 422 and r.json()["error"] == "reason_required"
+        params = {} if reason is None else {"reason": reason}
+        r = env["client"].delete(f"{base}/sharing-lock", headers=env["admin"], params=params)
+        assert r.status_code == 422 and r.json()["error"] == "reason_required"
+        r = env["client"].post(f"{base}/provisioning", headers=env["admin"], json=params)
+        assert r.status_code == 422 and r.json()["error"] == "reason_required"
+    listing = env["client"].get(_FIN, headers=env["admin"])
+    assert _entry(listing, access["id"])["sharing"] == {"everyone": True, "group_ids": [env["g1"]], "locked": False}
+
+
+def test_narrow_and_unlock_are_rolled_back_when_their_audit_record_fails(env, monkeypatch):
+    from src.wallet import control_audit
+
+    access = _access(everyone=True, groups=[env["g1"]])
+    base = f"{_FIN}/{access['id']}"
+    assert (
+        env["client"]
+        .put(f"{base}/sharing", headers=env["admin"], json={"sharing": ["self"], "reason": "r"})
+        .status_code
+        == 200
+    )
+
+    def broken(*_a, **_k):
+        raise RuntimeError("audit store down")
+
+    monkeypatch.setattr(control_audit, "insert_audit_row", broken)
+    r = env["client"].delete(f"{base}/sharing-lock", headers=env["admin"], params={"reason": "r"})
+    assert r.status_code == 503 and r.json()["error"] == "control_audit_failed"
+    r = env["client"].put(f"{base}/sharing", headers=env["admin"], json={"sharing": ["self"], "reason": "r"})
+    assert r.status_code == 503 and r.json()["error"] == "control_audit_failed"
+    listing = env["client"].get(_FIN, headers=env["admin"])
+    assert _entry(listing, access["id"])["sharing"] == {"everyone": False, "group_ids": [], "locked": True}

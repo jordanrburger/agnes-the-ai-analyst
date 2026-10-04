@@ -9,6 +9,7 @@ from typing import Any, Literal, get_args
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.repositories.wallet_pg import merchant_totals_in
 from src.wallet.limits import day_bounds, month_bounds
 
 MAX_PAGE = 200
@@ -164,6 +165,47 @@ def _repeatable(conn: Connection) -> Connection:
     return conn.execution_options(isolation_level="REPEATABLE READ")
 
 
+def _bound_export(conn: Connection, timeout_ms: int | None) -> None:
+    if timeout_ms is None:
+        return
+    conn.execute(
+        sa.text(
+            "SELECT set_config('statement_timeout', :t, true),"
+            " set_config('idle_in_transaction_session_timeout', :t, true)"
+        ),
+        {"t": f"{int(timeout_ms)}ms"},
+    )
+
+
+def _merchant_counts(conn: Connection) -> dict[str, dict[str, int]]:
+    rows = conn.execute(
+        sa.text(
+            "SELECT merchant_id, COUNT(*) AS total,"
+            " COUNT(*) FILTER (WHERE state = 'settled') AS settled,"
+            f" COUNT(*) FILTER (WHERE state IN {_PENDING_STATES}) AS pending,"
+            " COUNT(*) FILTER (WHERE state = 'released') AS released,"
+            " COUNT(*) FILTER (WHERE state = 'refused') AS refused"
+            " FROM wallet_purchases WHERE merchant_id IS NOT NULL GROUP BY merchant_id"
+        )
+    ).all()
+    return {r.merchant_id: {k: int(v) for k, v in r._mapping.items() if k != "merchant_id"} for r in rows}
+
+
+def _merchant_directory_rows(conn: Connection) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        sa.text(
+            "SELECT m.*, ag.name AS first_seen_agent_name,"
+            " (ag.id IS NOT NULL AND ag.deleted_at IS NULL) AS first_seen_agent_exists,"
+            " u.name AS status_changed_by_name, u.email AS status_changed_by_email,"
+            " (u.id IS NOT NULL) AS status_changed_by_exists"
+            " FROM merchants m LEFT JOIN agents ag ON ag.id = m.first_seen_agent_id"
+            " LEFT JOIN users u ON u.id = m.status_changed_by"
+            " ORDER BY m.created_at DESC, m.id"
+        )
+    ).all()
+    return [dict(r._mapping) for r in rows]
+
+
 def _as_of(conn: Connection) -> datetime:
     return conn.execute(sa.text("SELECT transaction_timestamp()")).scalar_one()
 
@@ -220,8 +262,17 @@ class FinanceSnapshot:
     scan_checked_at: datetime | None
     scan_initialized: bool
     cursor_block: int | None
+    cursor_time: datetime | None
     halted_reason: str | None
     ledger_unknown_reason: Literal["no_journal_entries"] | None
+
+
+@dataclass(frozen=True)
+class MerchantSnapshot:
+    as_of: datetime
+    rows: list[dict[str, Any]]
+    totals: dict[str, dict[str, int]]
+    counts: dict[str, dict[str, int]]
 
 
 @dataclass(frozen=True)
@@ -507,13 +558,14 @@ class WalletFinancePgRepository:
 
     @contextmanager
     def export_purchases(
-        self, f: PurchaseFilter, *, sort: PurchaseSort, order: SortOrder
+        self, f: PurchaseFilter, *, sort: PurchaseSort, order: SortOrder, timeout_ms: int | None = None
     ) -> Iterator[tuple[datetime, Iterator[dict[str, Any]]]]:
         _check_sort(sort, order)
         clauses, params = _purchase_where(f)
         column = _SORT_COLUMNS[sort]
         sql = f"SELECT {_PURCHASE_COLUMNS}{_PURCHASE_FROM}{_where_sql(clauses)}{_order_sql(column, 'p.id', order)}"
         with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
+            _bound_export(conn, timeout_ms)
             as_of = _as_of(conn)
             result = conn.execution_options(stream_results=True, yield_per=_EXPORT_BATCH).execute(
                 _bind(sql, params), params
@@ -588,8 +640,8 @@ class WalletFinancePgRepository:
             pending = _pending_figures(conn, wallet_id, now)
             wallet = conn.execute(
                 sa.text(
-                    "SELECT scan_checked_at, scan_cursor_block, scan_cursor_hash, scan_halted_reason"
-                    " FROM wallets WHERE id = :w"
+                    "SELECT scan_checked_at, scan_cursor_block, scan_cursor_hash, scan_cursor_time,"
+                    " scan_halted_reason FROM wallets WHERE id = :w"
                 ),
                 {"w": wallet_id},
             ).first()
@@ -618,6 +670,7 @@ class WalletFinancePgRepository:
             scan_checked_at=wallet.scan_checked_at,
             scan_initialized=wallet.scan_cursor_hash is not None,
             cursor_block=None if wallet.scan_cursor_hash is None else int(wallet.scan_cursor_block),
+            cursor_time=None if wallet.scan_cursor_hash is None else wallet.scan_cursor_time,
             halted_reason=wallet.scan_halted_reason,
             ledger_unknown_reason="no_journal_entries" if ledger_balance is None else None,
         )
@@ -733,11 +786,13 @@ class WalletFinancePgRepository:
         until: datetime | None,
         kind: LedgerKind | None,
         order: SortOrder = "desc",
+        timeout_ms: int | None = None,
     ) -> Iterator[tuple[datetime, Iterator[dict[str, Any]]]]:
         _check_sort("reserved_at", order)
         clauses, params = _ledger_where(wallet_id, since, until, kind)
         sql = f"SELECT {_LEDGER_COLUMNS}{_LEDGER_FROM}{_where_sql(clauses)}{_order_sql('j.occurred_at', 'j.id', order)}"
         with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
+            _bound_export(conn, timeout_ms)
             as_of = _as_of(conn)
             result = conn.execution_options(stream_results=True, yield_per=_EXPORT_BATCH).execute(sa.text(sql), params)
             try:
@@ -916,17 +971,7 @@ class WalletFinancePgRepository:
 
     def merchant_counts(self) -> dict[str, dict[str, int]]:
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    "SELECT merchant_id, COUNT(*) AS total,"
-                    " COUNT(*) FILTER (WHERE state = 'settled') AS settled,"
-                    f" COUNT(*) FILTER (WHERE state IN {_PENDING_STATES}) AS pending,"
-                    " COUNT(*) FILTER (WHERE state = 'released') AS released,"
-                    " COUNT(*) FILTER (WHERE state = 'refused') AS refused"
-                    " FROM wallet_purchases WHERE merchant_id IS NOT NULL GROUP BY merchant_id"
-                )
-            ).all()
-        return {r.merchant_id: {k: int(v) for k, v in r._mapping.items() if k != "merchant_id"} for r in rows}
+            return _merchant_counts(conn)
 
     def daily_spend(self, wallet_id: str, since: date, until: date, basis: SpendBasis) -> DailySpend:
         _day_range(since, until)
@@ -987,15 +1032,13 @@ class WalletFinancePgRepository:
 
     def merchant_directory(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    "SELECT m.*, ag.name AS first_seen_agent_name,"
-                    " (ag.id IS NOT NULL AND ag.deleted_at IS NULL) AS first_seen_agent_exists,"
-                    " u.name AS status_changed_by_name, u.email AS status_changed_by_email,"
-                    " (u.id IS NOT NULL) AS status_changed_by_exists"
-                    " FROM merchants m LEFT JOIN agents ag ON ag.id = m.first_seen_agent_id"
-                    " LEFT JOIN users u ON u.id = m.status_changed_by"
-                    " ORDER BY m.created_at DESC, m.id"
-                )
-            ).all()
-        return [dict(r._mapping) for r in rows]
+            return _merchant_directory_rows(conn)
+
+    def merchant_snapshot(self, now: datetime) -> MerchantSnapshot:
+        _aware(now, "now")
+        with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
+            as_of = _as_of(conn)
+            rows = _merchant_directory_rows(conn)
+            totals = merchant_totals_in(conn, now)
+            counts = _merchant_counts(conn)
+        return MerchantSnapshot(as_of=as_of, rows=rows, totals=totals, counts=counts)

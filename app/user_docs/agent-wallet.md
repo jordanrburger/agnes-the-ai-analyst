@@ -74,7 +74,7 @@ email, about a low balance, a signed purchase that stays unresolved, a deposit,
 and an outflow that no purchase explains. A mismatch between the chain and the
 ledger halts the wallet: reconciliation stops and every new purchase is refused
 (`wallet_halted`). Check the wallet on a block explorer, then run
-`agnes admin wallet resume-scan`; the next run checks the chain again and halts
+`agnes admin wallet resume-scan --reason ...` with what you checked; the next run checks the chain again and halts
 again if it still disagrees. An RPC URL that points at the wrong chain does not
 halt anything: that network's wallets are not reconciled and purchases are
 refused (`chain_unavailable`) until the URL is fixed, and you get a notice
@@ -274,10 +274,20 @@ The same for the current calendar month, UTC.
 The check that {{ brand }}'s books and the chain agree. Opening balance, plus
 deposits, minus settled purchases and outflows nobody can explain, plus or
 minus adjustments, gives the closing balance, which is compared with the
-balance the chain reports. A difference means money moved that no purchase
-explains; the wallet is halted until a person checks the chain and resumes
-it. The status is current, delayed (the last check is older than
-`wallet.reconciliation_stale_minutes`, 30 by default) or halted.
+balance the chain reports. The status is current, delayed (the last check is
+older than `wallet.reconciliation_stale_minutes`, 30 by default) or halted.
+
+The unreconciled difference (chain minus ledger) is shown only while the
+status is current. A non-zero difference then usually means movements
+{{ brand }} has not processed yet: pending purchases settling, or a deposit not
+read yet. A mismatch reconciliation cannot explain halts the wallet until a
+person checks the chain and resumes it.
+
+A period is complete only once it has ended and reconciliation has read the
+chain through its last day; until then the page shows how far it has read
+("reconciled through"). A period with no ledger entries before it starts says
+so instead of an opening balance, and its totals cannot be checked against an
+opening figure.
 
 #### Mandate remaining
 
@@ -347,17 +357,25 @@ agent credential never gets a control, whoever owns it.
 ### Exports
 
 Download CSV on Purchases and on Reconciliation (the ledger) exports every
-matching row with no row limit, read from one consistent snapshot. Each row
+matching row with no row limit, read from one consistent snapshot. The ledger
+table on the page is a live view that can miss an entry recorded later with an
+earlier chain date; the CSV export is the complete record. Each row
 carries the filters that were applied and the `as_of` time of that snapshot,
 also sent as the `X-Export-As-Of` header. The same export is available as
 `agnes admin wallet purchases --csv`.
+
+A server streams only a few exports at once (`wallet.export_max_concurrent`,
+four by default); one more is refused with `429 export_busy` and can be
+retried shortly. An export whose download stalls, or whose database read takes
+longer than `wallet.export_timeout_seconds` (two minutes by default), is cut
+off. Both are set on [Server configuration](/admin/server-config).
 
 ### From the terminal
 
 `agnes admin wallet` mirrors the page: `overview`, `purchases`, `purchase
 <id>`, `reconciliation`, `ledger`, `exposure --scope --id`, `mandates`,
 `merchants`, `allowance list`, `notices`, `funding-users <q>` and `people <q>`
-read; `freeze --reason ...`, `unfreeze`, `resume-scan`, `allowance set`,
+read; `freeze --reason ...`, `unfreeze`, `resume-scan --reason ...`, `allowance set`, `allowance freeze|unfreeze`,
 `merchant block|unblock|promote` and `mandate revoke <id> --reason ...` act.
 Reads take `--json`; lists take `--limit`, `--cursor` and `--all`. A manager
 revokes someone else's mandate with `agnes admin wallet mandate revoke`; the
@@ -382,6 +400,10 @@ An agent run by a finance member can read `wallet_overview`,
 `wallet_exposure`, `wallet_mandates` and `wallet_funding_users` over MCP, summarise the wallet every day, and propose that
 a merchant be blocked or the wallet frozen. It cannot do either, and no agent credential can reach a control: every write
 stays with a person on [Wallet](/wallet).
+
+This split is deliberate: reads need no human credential, so the agent reads
+with its owner's grant (Agent Wallet or Finance Reader) through MCP or an
+agent token, while every control needs a person signed in.
 
 ## Mainnet
 

@@ -1514,6 +1514,12 @@ _EXEMPT: dict[str, str] = {
         "per the standing 'spending-authority writes are human-only' "
         "exemption in CONTRIBUTING.md"
     ),
+    "/api/v1/wallet/allowances/{user_id}/freeze": (
+        "Spending Allowance freeze/unfreeze — CLI-reachable via `agnes admin "
+        "wallet allowance freeze|unfreeze`, never MCP-exposed: spending "
+        "authority; never MCP, per the standing 'spending-authority writes are "
+        "human-only' exemption in CONTRIBUTING.md"
+    ),
     "/api/v1/wallet/mandates": (
         "Spending Mandate create and list — CLI-reachable via `agnes wallet "
         "mandate create|list`, never MCP-exposed: spending authority; never "

@@ -122,7 +122,7 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
   spenders, and funding with a QR code of the wallet address), Purchases
   (Wallet Purchases with filters and a CSV export; each purchase has its own
   page at `/wallet/purchases/<purchase id>`), Reconciliation (ledger against
-  the chain, unexplained differences), Allowances (Spending Allowances with
+  the chain, unreconciled differences), Allowances (Spending Allowances with
   utilisation against each limit; each person has a page at
   `/wallet/allowances/<user id>`), Mandates (agent Mandates and their usage;
   each mandate has a page at `/wallet/mandates/<mandate id>`), Merchants

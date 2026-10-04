@@ -3,8 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
-from collections.abc import AsyncIterator, Iterator
-from contextlib import ExitStack
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any, Literal
@@ -13,8 +12,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
-from starlette.concurrency import iterate_in_threadpool
 
+from app.api.wallet_export import CsvExport, open_export, stream_export
 from app.api.wallet_finance import _balance
 from app.api.wallet_refs import (
     AgentRef,
@@ -63,6 +62,7 @@ _LEDGER_CSV_COLUMNS = (
 
 LedgerKind = Literal["topup", "purchase", "outflow_unexplained"]
 BoundUnknownReason = Literal["no_journal_entries_before_bound"]
+DifferenceUnknownReason = Literal["reconciliation_not_current", "chain_balance_unknown", "ledger_balance_unknown"]
 
 
 class ReconciliationBridge(BaseModel):
@@ -80,6 +80,7 @@ class ReconciliationPeriod(BaseModel):
     basis: Literal["chain_date"]
     as_of: datetime
     complete: bool
+    reconciled_through: datetime | None
     opening_usd: str | None
     opening_unknown_reason: BoundUnknownReason | None
     deposits_usd: str
@@ -107,7 +108,8 @@ class ReconciliationCurrent(BaseModel):
     chain_balance_usd: str | None
     chain_observed_at: datetime | None
     chain_error: str | None
-    unexplained_difference_usd: str | None
+    unreconciled_difference_usd: str | None
+    unreconciled_difference_unknown_reason: DifferenceUnknownReason | None
     reconciled_through_block: int | None
     scan_checked_at: datetime | None
     reconciliation_status: Literal["current", "delayed", "halted"]
@@ -206,6 +208,18 @@ def _stale_after() -> timedelta:
     return timedelta(minutes=minutes if minutes > 0 else default)
 
 
+def _unreconciled_difference(
+    chain: int | None, ledger: int | None, status: str
+) -> tuple[int | None, DifferenceUnknownReason | None]:
+    if status != "current":
+        return None, "reconciliation_not_current"
+    if chain is None:
+        return None, "chain_balance_unknown"
+    if ledger is None:
+        return None, "ledger_balance_unknown"
+    return chain - ledger, None
+
+
 @router.get("/reconciliation", response_model=WalletReconciliation)
 def wallet_reconciliation(
     since: datetime | None = Query(
@@ -221,11 +235,15 @@ def wallet_reconciliation(
     `period` is history: opening + deposits − settled outflows − unexplained outflows + adjustments = closing,
     dated by the block that moved the cash; `recorded_basis_entries` counts entries dated only by when they were
     recorded. A figure without data is null, never zero. `period` never contains current pending:
-    `period.as_of` is when it was read: a period that has not ended (`complete: false`) is "to date",
-    and `bridge.reserved_in_settled_after_usd` and `bridge.reserved_in_still_pending_usd` change with time and
-    are as of `period.as_of`. All bounds are returned in UTC. `current` is always
-    now: the ledger position from one snapshot, the live chain balance with its own observation time, and how far
-    reconciliation has got (`reconciled_through_block` with `scan_checked_at`).
+    `period.as_of` is when it was read. `complete` is true only once the period has ended and reconciliation has
+    read the chain through its end (`reconciled_through`, the time of the last block read, is at or after `until`);
+    until then the period is "to date", and `bridge.reserved_in_settled_after_usd` and
+    `bridge.reserved_in_still_pending_usd` change with time and are as of `period.as_of`. All bounds are returned
+    in UTC. `current` is always now: the ledger position from one snapshot, the live chain balance with its own
+    observation time, and how far reconciliation has got (`reconciled_through_block` with `scan_checked_at`).
+    `unreconciled_difference_usd` (chain minus ledger) is given only while reconciliation is current; otherwise it is
+    null and `unreconciled_difference_unknown_reason` says why. While purchases are pending or a deposit has not been
+    read yet, a non-zero difference is expected and is not money gone missing.
     """
     now = datetime.now(UTC)
     start, end = _period(since, until, now)
@@ -239,10 +257,9 @@ def wallet_reconciliation(
     if snapshot is None:
         raise HTTPException(status_code=404, detail={"code": "wallet_not_provisioned"})
     chain_atomic, observed_at, chain_error = _chain_reading(wallet)
-    difference = (
-        None if chain_atomic is None or snapshot.ledger_balance is None else chain_atomic - snapshot.ledger_balance
-    )
-    stale_after = _stale_after()
+    status = reconciliation_status(snapshot.halted_reason, snapshot.scan_checked_at, _stale_after(), now)
+    difference, difference_reason = _unreconciled_difference(chain_atomic, snapshot.ledger_balance, status)
+    reconciled_through = snapshot.cursor_time
     bridge = cash.bridge
     return {
         "period": {
@@ -251,7 +268,8 @@ def wallet_reconciliation(
             "timezone": "UTC",
             "basis": "chain_date",
             "as_of": cash.as_of,
-            "complete": end <= cash.as_of,
+            "complete": end <= cash.as_of and reconciled_through is not None and reconciled_through >= end,
+            "reconciled_through": reconciled_through,
             "opening_usd": _usd(cash.opening),
             "opening_unknown_reason": _bound_reason(cash.opening),
             "deposits_usd": atomic_to_usd(cash.deposits),
@@ -284,12 +302,11 @@ def wallet_reconciliation(
             "chain_balance_usd": _usd(chain_atomic),
             "chain_observed_at": observed_at,
             "chain_error": chain_error,
-            "unexplained_difference_usd": _usd(difference),
+            "unreconciled_difference_usd": _usd(difference),
+            "unreconciled_difference_unknown_reason": difference_reason,
             "reconciled_through_block": snapshot.cursor_block,
             "scan_checked_at": snapshot.scan_checked_at,
-            "reconciliation_status": reconciliation_status(
-                snapshot.halted_reason, snapshot.scan_checked_at, stale_after, now
-            ),
+            "reconciliation_status": status,
             "halted_reason": snapshot.halted_reason,
         },
         "asset": ASSET,
@@ -347,14 +364,6 @@ def _ledger_csv(rows: Iterator[dict[str, Any]], network: str, filters: str, as_o
     yield out.getvalue()
 
 
-async def _closing(chunks: Iterator[str], stack: ExitStack) -> AsyncIterator[str]:
-    try:
-        async for chunk in iterate_in_threadpool(chunks):
-            yield chunk
-    finally:
-        stack.close()
-
-
 def _file_stamp(value: datetime | None, fallback: str) -> str:
     return fallback if value is None else value.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
@@ -373,8 +382,9 @@ def wallet_ledger(
 
     Each entry carries its chain date (`occurred_at`), when it was recorded and which of the two dates it is based
     on (`time_basis`). Pages are bound to their filters: a cursor reused under other filters is refused with
-    `invalid_cursor`. `format=csv` streams every matching entry from one snapshot, with no cap; `X-Export-As-Of`
-    says when that snapshot was taken.
+    `invalid_cursor`. Paging is a live view: an entry reconciliation records later with an earlier chain date can
+    land on a page already read and be missed. `format=csv` streams every matching entry from one snapshot, with no
+    cap, and is the complete record; `X-Export-As-Of` says when that snapshot was taken.
     """
     start, end = _aware(since), _aware(until)
     if start is not None and end is not None and end <= start:
@@ -385,17 +395,21 @@ def wallet_ledger(
     applied = {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in filters.items() if v is not None}
     finance = wallet_finance_repo()
     if format == "csv":
-        stack = ExitStack()
-        as_of, rows = stack.enter_context(finance.export_ledger(wallet["id"], since=start, until=end, kind=kind))
+        stack, (as_of, rows) = open_export(
+            lambda timeout_ms: finance.export_ledger(
+                wallet["id"], since=start, until=end, kind=kind, timeout_ms=timeout_ms
+            )
+        )
+        export = CsvExport(stack, _ledger_csv(rows, network, json.dumps(applied, sort_keys=True), as_of))
         filename = f"wallet-ledger_{_file_stamp(start, 'all')}_{_file_stamp(end, 'now')}.csv"
         return StreamingResponse(
-            _closing(_ledger_csv(rows, network, json.dumps(applied, sort_keys=True), as_of), stack),
+            stream_export(export),
             media_type="text/csv; charset=utf-8",
             headers={
                 "Content-Disposition": f'attachment; filename="{filename}"',
                 "X-Export-As-Of": as_of.isoformat(),
             },
-            background=BackgroundTask(stack.close),
+            background=BackgroundTask(export.close),
         )
     digest = filters_hash(filters)
     after = None
