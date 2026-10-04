@@ -1,7 +1,7 @@
 """memory_signals: what session analysis found users teaching, correcting or missing, and per-conversation capture state
 
-Revision ID: 0193_memory_signals
-Revises: 0192_facets_knowledge_signals
+Revision ID: 0194_memory_signals
+Revises: 0193_facets_knowledge_signals
 Create Date: 2026-10-02
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0193_memory_signals"
-down_revision: str | None = "0192_facets_knowledge_signals"
+revision: str = "0194_memory_signals"
+down_revision: str | None = "0193_facets_knowledge_signals"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
