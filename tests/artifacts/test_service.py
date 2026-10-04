@@ -2506,7 +2506,13 @@ def test_the_approval_card_agrees_with_the_real_write_on_a_valid_design_system(s
     ref = f"{ds['id']}@1"
     pub = _create(svc)
     card = _card(monkeypatch, svc, pub, "artifact_update", {"base_version": 1, "markdown": "# x", "design_system": ref})
-    assert card["refusals"] == [] and card["design_system"] == {"new": ref, "current": None, "changed": True}
+    assert card["refusals"] == [] and card["design_system"] == {
+        "change": "replaced",
+        "new": ref,
+        "base": None,
+        "current": None,
+        "changed": True,
+    }
     version = _submit(svc, pub, content={"markdown": "# x"}, design_system_ref=ref)
     assert svc.repo.get_version(pub["id"], version["number"])["design_system_ref"] == ref
 

@@ -606,9 +606,9 @@ def test_the_discuss_persona_pages_the_source_and_carries_the_version_forward():
     most 40 000 characters per call, so the source must be paged with
     `offset=next_offset` until `truncated` is false — publishing a partial
     page would truncate the document; and `artifact_update` stores only what
-    it is given, so the head's design system and summary/keywords must be
-    re-sent or they are dropped — while the live-data queries are the one
-    thing the server carries forward when the call omits them."""
+    it is given, so the head's summary/keywords must be re-sent or they are
+    dropped — while the design system and the live-data queries are carried
+    forward by the server when the call omits them."""
     from app.chat.profiles import get_profile
 
     p = get_profile("artifact-discuss")
@@ -620,7 +620,7 @@ def test_the_discuss_persona_pages_the_source_and_carries_the_version_forward():
         # Carry-forward, with the tool that exposes each piece; `queries` is
         # omitted, never rebuilt (see the next test).
         assert "queries" in fold and "carried forward" in fold
-        assert "design_system_ref" in fold and "design_system" in fold
+        assert "OMIT `design_system`" in fold or "Do NOT send `design_system`" in fold
         assert "head_summary" in fold and "keywords" in fold
         assert "artifact_update" in fold
 
