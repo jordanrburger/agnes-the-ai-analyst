@@ -9,6 +9,10 @@ const compiled = readFileSync(
   'utf8',
 )
 
+const selectors = new Set(
+  Array.from(compiled.matchAll(/\.(tw\\:(?:\\.|[\w-])+)/g), (m) => m[1] ?? ''),
+)
+
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name)
@@ -24,7 +28,7 @@ describe('tw: utilities', () => {
       const text = readFileSync(file, 'utf8')
       for (const match of text.matchAll(/tw:[\w:./[\](),%#-]+/g)) {
         const escaped = match[0].replace(/[:./[\](),%#]/g, (ch) => `\\${ch}`)
-        if (!compiled.includes(`.${escaped}`)) missing.push(`${relative(WEB, file)}: ${match[0]}`)
+        if (!selectors.has(escaped)) missing.push(`${relative(WEB, file)}: ${match[0]}`)
       }
     }
     expect(missing).toEqual([])

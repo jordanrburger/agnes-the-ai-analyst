@@ -137,6 +137,18 @@ describe('ArtifactsPreviewPage', () => {
     expect(screen.getByRole('heading', { name: 'Drafts' })).toBeInTheDocument()
   })
 
+  it('drops the owner and access columns on a narrow screen', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({
+      matches: q === '(max-width: 900px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    mount()
+    await screen.findByText('Rough notes')
+    expect(screen.queryByText('Grace Hopper')).not.toBeInTheDocument()
+    vi.unstubAllGlobals()
+  })
+
   it('records the visit once on load with a POST, never on the GET', async () => {
     mount()
     await screen.findByText('Quarterly review')
