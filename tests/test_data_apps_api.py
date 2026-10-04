@@ -2569,6 +2569,7 @@ class TestDeployWaitsForReadiness:
 
         monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
         monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.05)
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_DEAD_GRACE_S", 0.0)
 
     def test_healthy_container_is_running_and_ready(
         self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait
@@ -2658,7 +2659,7 @@ class TestDeployWaitsForReadiness:
 
         monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
         monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 5.0)
-        answers = iter([{"container": "stopped", "ready": False}] * (data_apps_api._DEPLOY_DEAD_CONFIRMATIONS - 1))
+        answers = iter([{"container": "stopped", "ready": False}] * 3)
         fake_runner.status = lambda slug: next(answers, {"container": "running", "ready": True})
 
         r = client_as_user.post("/api/data-apps/sapp/deploy", json={})

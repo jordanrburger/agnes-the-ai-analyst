@@ -401,7 +401,7 @@ def _deploy_check_mode() -> str:
 _DEPLOY_WAIT_MAX_S = 120.0
 _DEPLOY_WAIT_DEFAULT_S = 30.0
 _DEPLOY_POLL_INTERVAL_S = 1.0
-_DEPLOY_DEAD_CONFIRMATIONS = 3
+_DEPLOY_DEAD_GRACE_S = 5.0
 
 
 def _deploy_wait_seconds() -> float:
@@ -419,7 +419,7 @@ def _await_container_ready(slug: str, budget_s: float) -> str:
     if budget_s <= 0:
         return "starting"
     deadline = time.monotonic() + budget_s
-    dead_reads = 0
+    dead_since: float | None = None
     while True:
         try:
             status = _runner().status(slug)
@@ -428,11 +428,12 @@ def _await_container_ready(slug: str, budget_s: float) -> str:
         if status is not None and status.get("ready"):
             return "ready"
         if status is not None and status.get("container") in ("stopped", "absent"):
-            dead_reads += 1
-            if dead_reads >= _DEPLOY_DEAD_CONFIRMATIONS:
+            now = time.monotonic()
+            dead_since = now if dead_since is None else dead_since
+            if now - dead_since >= _DEPLOY_DEAD_GRACE_S:
                 return "failed"
         else:
-            dead_reads = 0
+            dead_since = None
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return "starting"
