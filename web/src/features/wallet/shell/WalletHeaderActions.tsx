@@ -86,6 +86,7 @@ export function WalletHeaderActions({ overview }: { overview: WalletOverview | u
           title={result.after.status === 'frozen' ? 'Wallet frozen' : 'Wallet unfrozen'}
           before={walletControlState(result.before)}
           after={walletControlState(result.after)}
+          exposureBefore={result.exposure_before}
           exposure={result.exposure}
           afterIsCurrent={result.after_is_current}
           onClose={closeResult}

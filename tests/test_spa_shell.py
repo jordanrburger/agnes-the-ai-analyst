@@ -223,6 +223,29 @@ def test_mcp_source_exists_is_scoped_to_the_caller(monkeypatch: pytest.MonkeyPat
     assert spa._mcp_source_exists("src_hidden", user) is False
 
 
+def test_wallet_purchase_entity_404(monkeypatch: pytest.MonkeyPatch) -> None:
+    import src.repositories as repositories
+    from src.repositories import RequiresPostgresBackend
+
+    lookup = ENTITIES["wallet_purchase"]
+    assert lookup.not_found == "purchase_not_found"
+    user = {"id": "u1", "email": "u1@example.com"}
+
+    class _Repo:
+        def get_purchase(self, purchase_id: str) -> dict | None:
+            return {"id": purchase_id} if purchase_id == "pur_1" else None
+
+    monkeypatch.setattr(repositories, "wallet_repo", lambda: _Repo())
+    assert lookup.exists("pur_1", user) is True
+    assert lookup.exists("pur_gone", user) is False
+
+    def _duckdb() -> None:
+        raise RequiresPostgresBackend("wallet")
+
+    monkeypatch.setattr(repositories, "wallet_repo", _duckdb)
+    assert lookup.exists("pur_1", user) is False
+
+
 # ---------------------------------------------------------------- brand tokens
 
 

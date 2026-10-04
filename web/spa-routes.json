@@ -203,6 +203,34 @@
       "legacy": false
     },
     {
+      "path": "/wallet/purchases/{purchase_id}",
+      "spa": true,
+      "title": "Wallet purchase",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "entity": "wallet_purchase",
+      "legacy": false
+    },
+    {
+      "path": "/wallet/reconciliation",
+      "spa": true,
+      "title": "Wallet reconciliation",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/mandates",
+      "spa": true,
+      "title": "Wallet mandates",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
       "path": "/wallet/merchants",
       "spa": true,
       "title": "Wallet merchants",

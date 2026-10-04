@@ -17,6 +17,7 @@ export interface ControlResultDialogProps {
   title: string
   before: ControlState
   after: ControlState
+  exposureBefore?: ExposureView | null
   exposure: ExposureView | null | undefined
   afterIsCurrent?: boolean
   onClose: () => void
@@ -26,6 +27,7 @@ export function ControlResultDialog({
   title,
   before,
   after,
+  exposureBefore,
   exposure,
   afterIsCurrent = true,
   onClose,
@@ -48,7 +50,12 @@ export function ControlResultDialog({
     >
       <div className="modal-card tw:flex tw:flex-col tw:gap-3">
         <h3 id={titleId}>{title}</h3>
-        <ControlResult before={before} after={after} exposure={exposure} />
+        <ControlResult
+          before={before}
+          after={after}
+          exposureBefore={exposureBefore}
+          exposure={exposure}
+        />
         {!afterIsCurrent && (
           <p role="alert">
             The record changed again right after this action. Reload the page to see its latest

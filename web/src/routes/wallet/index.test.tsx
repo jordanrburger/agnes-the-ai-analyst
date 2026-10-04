@@ -1,18 +1,21 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import {
-  FREEZE_RESULT,
-  OVERVIEW_HALTED,
-  OVERVIEW_V2 as OVERVIEW,
-  WALLET_STATE,
-} from '../../features/wallet/testing/fixtures'
-import { bodyOf, json, renderAt, stubFetch } from '../../features/wallet/testing/harness'
+import { OVERVIEW_HALTED, OVERVIEW_V2 as OVERVIEW } from '../../features/wallet/testing/fixtures'
+import { json, renderAt, stubFetch } from '../../features/wallet/testing/harness'
 
 stubFetch()
 
 const PAGE = '/wallet'
 
 describe('wallet sections', () => {
+  it('the current section reads in body text, not the ink meant for a filled button', async () => {
+    renderAt(PAGE)
+    const nav = await screen.findByRole('navigation', { name: 'Wallet sections' })
+    const current = within(nav).getByRole('link', { name: 'Overview' })
+    expect(current).toHaveAttribute('aria-current', 'page')
+    expect(current.style.color).toBe('var(--ds-text-primary)')
+  })
+
   it('each section has its own URL', async () => {
     renderAt(PAGE)
     const nav = await screen.findByRole('navigation', { name: 'Wallet sections' })
@@ -207,35 +210,13 @@ describe('WalletPage overview', () => {
     )
   })
 
-  it('shows a halted banner and resumes the scan', async () => {
-    let halted = true
-    renderAt(PAGE, {
-      'GET /api/v1/wallet/overview': () => json(halted ? OVERVIEW_HALTED : OVERVIEW),
-      'POST /api/v1/wallet/resume-scan': () => {
-        halted = false
-        return json({
-          ...FREEZE_RESULT,
-          before: { ...WALLET_STATE, scan_halted_reason: 'rpc_mismatch' },
-          after: WALLET_STATE,
-        })
-      },
-    })
-    expect(await screen.findByRole('region', { name: 'Reconciliation halted' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Resume reconciliation' }))
-    await waitFor(() =>
-      expect(screen.queryByRole('region', { name: 'Reconciliation halted' })).toBeNull(),
+  it('shows a halted banner that links to the resume form', async () => {
+    renderAt(PAGE, { 'GET /api/v1/wallet/overview': () => json(OVERVIEW_HALTED) })
+    const banner = within(await screen.findByRole('region', { name: 'Reconciliation halted' }))
+    expect(screen.queryByRole('button', { name: 'Resume reconciliation' })).toBeNull()
+    expect(banner.getByRole('link', { name: 'Resume reconciliation' })).toHaveAttribute(
+      'href',
+      '/wallet/settings#reconciliation',
     )
-    expect(await bodyOf('POST', '/api/v1/wallet/resume-scan')).toEqual({})
-  })
-
-  it('reads a resume-scan refusal readably', async () => {
-    renderAt(PAGE, {
-      'GET /api/v1/wallet/overview': () => json(OVERVIEW_HALTED),
-      'POST /api/v1/wallet/resume-scan': () => json({ detail: { code: 'scan_not_halted' } }, 409),
-    })
-    fireEvent.click(await screen.findByRole('button', { name: 'Resume reconciliation' }))
-    expect(
-      await screen.findByText('Reconciliation is not halted (scan_not_halted)'),
-    ).toBeInTheDocument()
   })
 })

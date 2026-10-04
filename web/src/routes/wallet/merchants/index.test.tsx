@@ -86,6 +86,12 @@ describe('Wallet merchants', () => {
     expect(within(menu).getByRole('menuitem', { name: 'Set merchant limits' })).toBeVisible()
   })
 
+  it('keeps the row actions pinned while the table scrolls', async () => {
+    renderAt(PAGE)
+    await screen.findByText('Example API')
+    expect(screen.getByRole('table')).toHaveClass('data-table--pinned-actions')
+  })
+
   it('shows purchase count', async () => {
     renderAt(PAGE)
     await screen.findByText('Example API')
@@ -127,8 +133,9 @@ describe('Wallet merchants', () => {
     })
     fireEvent.click(confirm)
     const shown = await screen.findByRole('dialog', { name: 'Merchant blocked' })
+    expect(within(shown).getByText('Remaining Exposure before the action')).toBeInTheDocument()
     expect(within(shown).getByText('Remaining Exposure after the action')).toBeInTheDocument()
-    expect(within(shown).getByText('$0.25')).toBeInTheDocument()
+    expect(within(shown).getAllByText('$0.25').length).toBeGreaterThan(0)
     expect(await bodyOf('PATCH', '/api/v1/wallet/merchants/mer1')).toEqual({
       status: 'blocked',
       reason: 'overcharging',

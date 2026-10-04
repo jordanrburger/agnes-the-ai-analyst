@@ -50,7 +50,7 @@ export const MERCHANT_COLUMNS: Column<Merchant>[] = [
     id: 'merchant',
     header: 'Merchant',
     cell: (m) => (
-      <div className="tw:flex tw:flex-col tw:gap-1">
+      <div className="tw:flex tw:min-w-48 tw:flex-col tw:gap-1">
         {m.display_name && <span>{m.display_name}</span>}
         <Origin origin={m.origin} />
       </div>

@@ -3,7 +3,7 @@ import { WALLET_SECTIONS, type WalletSection } from './nav'
 const LINK = 'tw:rounded-md tw:px-3 tw:py-1.5 tw:no-underline'
 const CURRENT = {
   background: 'var(--ds-primary-light)',
-  color: 'var(--ds-primary-ink)',
+  color: 'var(--ds-text-primary)',
   fontWeight: 600,
 }
 const OTHER = { color: 'var(--ds-text-secondary)' }

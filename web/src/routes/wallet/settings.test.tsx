@@ -92,6 +92,7 @@ describe('WalletPage settings', () => {
     const reconciliation = section('reconciliation')
     expect(reconciliation.getByText('Halted')).toBeInTheDocument()
     expect(reconciliation.getByText('RPC mismatch')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Resume reconciliation' })).toHaveLength(1)
     fireEvent.change(reconciliation.getByLabelText('Reason (optional)'), {
       target: { value: 'Checked the RPC node' },
     })
@@ -102,6 +103,20 @@ describe('WalletPage settings', () => {
     expect(await bodyOf('POST', '/api/v1/wallet/resume-scan')).toEqual({
       reason: 'Checked the RPC node',
     })
+  })
+
+  it('reads a resume-scan refusal readably', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/overview': () => json(OVERVIEW_HALTED),
+      'POST /api/v1/wallet/resume-scan': () => json({ detail: { code: 'scan_not_halted' } }, 409),
+    })
+    await screen.findByRole('heading', { name: 'Reconciliation' })
+    fireEvent.click(
+      section('reconciliation').getByRole('button', { name: 'Resume reconciliation' }),
+    )
+    expect(
+      await screen.findByText('Reconciliation is not halted (scan_not_halted)'),
+    ).toBeInTheDocument()
   })
 
   it('a reader cannot resume reconciliation', async () => {

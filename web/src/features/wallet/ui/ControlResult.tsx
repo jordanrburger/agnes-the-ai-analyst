@@ -34,9 +34,10 @@ export interface ControlResultProps {
   before: ControlState
   after: ControlState
   exposure: ExposureView | null | undefined
+  exposureBefore?: ExposureView | null
 }
 
-export function ControlResult({ before, after, exposure }: ControlResultProps) {
+export function ControlResult({ before, after, exposure, exposureBefore }: ControlResultProps) {
   const changes = controlChanges(before, after)
   return (
     <div role="status" className="tw:flex tw:flex-col tw:gap-3">
@@ -59,6 +60,9 @@ export function ControlResult({ before, after, exposure }: ControlResultProps) {
           </dl>
         )}
       </section>
+      {exposureBefore !== undefined && (
+        <ExposureFacts title="Remaining Exposure before the action" exposure={exposureBefore} />
+      )}
       <ExposureFacts title="Remaining Exposure after the action" exposure={exposure} />
     </div>
   )
