@@ -214,6 +214,14 @@ def test_buy_other_error_exits_1():
     assert "wallet_requires_agent" in result.stderr
 
 
+def test_buy_by_a_person_prints_how_to_buy_through_an_agent():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(403, {"detail": {"code": "wallet_requires_agent"}})):
+        result = runner.invoke(app, _buy())
+    assert result.exit_code == 1
+    assert "Only an agent can buy" in result.stderr
+    assert "agent token" in result.stderr and "/agents" in result.stderr
+
+
 def test_buy_undelivered_exits_1_but_prints_key():
     undelivered = {**OUTCOME, "status": 500, "delivered": False, "body_base64": None}
     with patch("cli.commands.wallet.api_post", return_value=_resp(200, undelivered)) as post:

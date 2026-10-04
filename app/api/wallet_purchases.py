@@ -129,8 +129,18 @@ def wallet_service() -> WalletService:
     return WalletService()
 
 
+AGENT_ONLY_MESSAGE = (
+    "Only an agent can buy with the Agent Wallet. Use an agent token (create one in the agent's Spending section"
+    " on /agents) or ask the agent in chat."
+)
+_REFUSAL_MESSAGES = {"wallet_requires_agent": AGENT_ONLY_MESSAGE}
+
+
 def _refuse(code: str) -> HTTPException:
-    return HTTPException(status_code=403, detail={"code": code})
+    detail = {"code": code}
+    if code in _REFUSAL_MESSAGES:
+        detail["message"] = _REFUSAL_MESSAGES[code]
+    return HTTPException(status_code=403, detail=detail)
 
 
 def _agent_pat_spender(request: Request, agent_id: str) -> Spender:

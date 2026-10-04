@@ -27,6 +27,8 @@ class AllowanceBody(BaseModel):
 
 class AllowanceView(BaseModel):
     user_id: str
+    email: str | None
+    name: str | None
     daily_usd: str
     monthly_usd: str
     frozen: bool
@@ -63,12 +65,22 @@ def _refusal(exc: MandateRefused) -> HTTPException:
 def _allowance_view(row: dict) -> dict:
     return {
         "user_id": row["user_id"],
+        "email": row.get("email"),
+        "name": row.get("name"),
         "daily_usd": atomic_to_usd(row["daily_atomic"]),
         "monthly_usd": atomic_to_usd(row["monthly_atomic"]),
         "frozen": row["frozen"],
         "set_by": row["set_by"],
         "updated_at": row["updated_at"],
     }
+
+
+def _resolve_user(ref: str) -> dict:
+    users = users_repo()
+    found = users.get_by_email_ci(ref) if "@" in ref else users.get_by_id(ref)
+    if found is None:
+        raise HTTPException(status_code=404, detail={"code": "user_not_found"})
+    return found
 
 
 @router.put("/allowances/{user_id}", response_model=AllowanceView)
@@ -78,23 +90,25 @@ def set_allowance(
     _human: dict = Depends(require_human_credential),
     actor: dict = Depends(_wallet_manager),
 ):
-    """Set a user's Spending Allowance: daily and monthly USD ceilings and the freeze flag."""
+    """Set a user's Spending Allowance: daily and monthly USD ceilings and the freeze flag.
+
+    `user_id` is a user id or an email; an unknown one answers `404 user_not_found`.
+    """
     repo = wallet_repo()
     try:
         daily = parse_usd(body.daily_usd, "daily_usd", allow_zero=True)
         monthly = parse_usd(body.monthly_usd, "monthly_usd", allow_zero=True)
     except MandateRefused as exc:
         raise _refusal(exc) from None
-    if users_repo().get_by_id(user_id) is None:
-        raise HTTPException(status_code=404, detail={"code": "user_not_found"})
-    row = repo.upsert_allowance(user_id, daily, monthly, body.frozen, actor["id"])
-    view = _allowance_view(row)
+    target = _resolve_user(user_id)
+    row = repo.upsert_allowance(target["id"], daily, monthly, body.frozen, actor["id"])
+    view = _allowance_view({**row, "email": target.get("email"), "name": target.get("name")})
     log_safe(
         user_id=actor["id"],
         action="wallet.allowance.set",
-        resource=f"user:{user_id}",
+        resource=f"user:{target['id']}",
         params={
-            "user_id": user_id,
+            "user_id": target["id"],
             "daily_usd": view["daily_usd"],
             "monthly_usd": view["monthly_usd"],
             "frozen": view["frozen"],
@@ -105,7 +119,7 @@ def set_allowance(
 
 @router.get("/allowances", response_model=list[AllowanceView])
 def list_allowances(_actor: dict = Depends(_wallet_manager)):
-    """Every user's Spending Allowance."""
+    """Every user's Spending Allowance, with the person's email and name."""
     return [_allowance_view(r) for r in wallet_repo().list_allowances()]
 
 

@@ -121,3 +121,15 @@ def test_drafts_matching_a_recorded_title_are_dropped():
 def test_nothing_is_dropped_when_nothing_is_recorded():
     drafts = [_draft(title="One"), _draft(title="Two")]
     assert drop_recorded(drafts, []) == drafts
+
+
+def test_non_latin_titles_are_compared_too():
+    recorded = [{"title": "承認する", "source_thread_ids": []}]
+    drafts = [_draft(title="承認する", source_thread_ids=[]), _draft(title="却下する", source_thread_ids=[])]
+    assert [d["title"] for d in drop_recorded(drafts, recorded)] == ["却下する"]
+
+
+def test_older_recorded_decisions_stay_in_the_prompt_as_titles():
+    recorded = [{"title": f"Decision {n}", "statement": "text"} for n in range(60)]
+    prompt = build_prompt("Policy", 2, note="Changed", diff="", document="", threads=[], recorded=recorded)
+    assert "- Decision 59\n" in prompt and "Decision 59: text" not in prompt and "Decision 0: text" in prompt

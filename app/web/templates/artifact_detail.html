@@ -441,6 +441,37 @@
   {'label': 'Raw', 'url': pub.raw_url},
 ] if pub.url else [] %}
 
+<div class="pd-stickybar" id="pd-stickybar" inert>
+  <div class="pd-stickybar__inner">
+    <span class="pd-stickybar__title">{{ pub.title }}</span>
+    <span class="pd-stickybar__actions">
+      {% if pub.url %}
+      <a class="btn btn-primary btn-sm" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
+      <span class="pd-split">
+        <button type="button" class="btn btn-secondary btn-sm pd-copy pd-split__main" data-copy="{{ pub.url }}">Copy link</button>
+        <button type="button" class="btn btn-secondary btn-sm pd-split__caret" aria-haspopup="menu" aria-expanded="false" aria-label="More links to copy">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <ul class="pd-split__menu" role="menu" hidden>
+          {% for link in share_links %}
+          <li role="none"><button type="button" role="menuitem" class="pd-copy" data-copy="{{ link.url }}">Copy {{ link.label | lower }} link</button></li>
+          {% endfor %}
+        </ul>
+      </span>
+      {% endif %}
+      {% if ask_url %}
+      <a class="btn btn-secondary btn-sm" href="{{ ask_url }}">Ask {{ instance_brand_short or 'Agnes' }}</a>
+      {% endif %}
+      {% if can_manage and pub.status == 'trashed' %}
+      <button type="button" class="btn btn-primary btn-sm" data-pd-restore>Restore from trash</button>
+      {% endif %}
+      {% if can_owner and pub.status != 'trashed' %}
+      <a class="btn btn-secondary btn-sm" href="#pd-access" data-access-jump>Share</a>
+      {% endif %}
+    </span>
+  </div>
+</div>
+
 {% call detail.hero(
      kind='file', glyph='doc', name=pub.title, compact=True,
      type_label='Artifact', menu=_menu|trim,
@@ -478,40 +509,6 @@
   <a class="btn btn-secondary" href="#pd-access" data-access-jump>Share</a>
   {% endif %}
 {% endcall %}
-
-{# Compact copy of the header's name + actions, shown only while the header
-   itself is scrolled out of view (js/artifacts.js). `inert` keeps its
-   buttons out of the tab order while it is hidden. #}
-<div class="pd-stickybar" id="pd-stickybar" inert>
-  <div class="pd-stickybar__inner">
-    <span class="pd-stickybar__title">{{ pub.title }}</span>
-    <span class="pd-stickybar__actions">
-      {% if pub.url %}
-      <a class="btn btn-primary btn-sm" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
-      <span class="pd-split">
-        <button type="button" class="btn btn-secondary btn-sm pd-copy pd-split__main" data-copy="{{ pub.url }}">Copy link</button>
-        <button type="button" class="btn btn-secondary btn-sm pd-split__caret" aria-haspopup="menu" aria-expanded="false" aria-label="More links to copy">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-        <ul class="pd-split__menu" role="menu" hidden>
-          {% for link in share_links %}
-          <li role="none"><button type="button" role="menuitem" class="pd-copy" data-copy="{{ link.url }}">Copy {{ link.label | lower }} link</button></li>
-          {% endfor %}
-        </ul>
-      </span>
-      {% endif %}
-      {% if ask_url %}
-      <a class="btn btn-secondary btn-sm" href="{{ ask_url }}">Ask {{ instance_brand_short or 'Agnes' }}</a>
-      {% endif %}
-      {% if can_manage and pub.status == 'trashed' %}
-      <button type="button" class="btn btn-primary btn-sm" data-pd-restore>Restore from trash</button>
-      {% endif %}
-      {% if can_owner and pub.status != 'trashed' %}
-      <a class="btn btn-secondary btn-sm" href="#pd-access" data-access-jump>Share</a>
-      {% endif %}
-    </span>
-  </div>
-</div>
 
 <div class="artifact-detail-page" data-pub-id="{{ pub.id }}" data-pub-level="{{ level }}"
      data-reader-url="{{ pub.url or '' }}" data-head-version="{{ pub.head_version or '' }}">

@@ -406,3 +406,13 @@ def test_the_reader_host_payload_carries_names_only():
     assert out["mentions"] == [{"name": "Bob Reader"}]
     assert out["replies"][0]["mentions"] == [{"name": "Carol Editor"}]
     assert "bob1" not in str(out) and "carol1" not in str(out)
+
+
+def test_admin_is_not_suggested_on_an_instance_wide_artifact_without_own_access(env):
+    patched = env["c"].patch(
+        f"/api/artifacts/{env['id']}",
+        json={"visibility": "instance", "instance_audience": "everyone"},
+        headers=env["owner"],
+    )
+    assert patched.status_code == 200, patched.text
+    assert _suggested(env) == set()

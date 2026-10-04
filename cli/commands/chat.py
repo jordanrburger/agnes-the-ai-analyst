@@ -2525,6 +2525,10 @@ _TOOL_LABELS: dict[str, str] = {
     "fact_edges": "Listed relationships",
     "fact_claims": "Read the evidence",
     "delegate_to_agent": "Delegating to another agent",
+    "wallet_discover": "Search paid services (x402 catalog)",
+    "wallet_paid_fetch": "Buy with company wallet",
+    "paid_fetch": "Buy with company wallet",
+    "wallet_status": "Check my spending budget",
 }
 
 # Twin of chat.js's `_BASH_COMMAND_LABELS` — order matters, first prefix

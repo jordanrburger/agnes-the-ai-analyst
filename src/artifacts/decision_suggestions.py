@@ -20,7 +20,8 @@ MAX_THREADS = 25
 MAX_THREAD_CHARS = 600
 MAX_NOTE_CHARS = 1_000
 MAX_DRAFT_TEXT_CHARS = 2_000
-MAX_RECORDED = 40
+MAX_RECORDED = 500
+MAX_RECORDED_WITH_STATEMENT = 40
 MAX_RECORDED_STATEMENT_CHARS = 300
 TITLE_MATCH = 0.85
 TITLE_MATCH_SHARED_SOURCE = 0.6
@@ -102,14 +103,18 @@ def _thread_block(thread: dict) -> str:
 
 def _recorded_block(recorded: list[dict]) -> str:
     lines = []
-    for row in recorded[:MAX_RECORDED]:
-        statement = str(row.get("statement") or "")[:MAX_RECORDED_STATEMENT_CHARS]
+    for position, row in enumerate(recorded[:MAX_RECORDED]):
+        statement = (
+            str(row.get("statement") or "")[:MAX_RECORDED_STATEMENT_CHARS]
+            if position < MAX_RECORDED_WITH_STATEMENT
+            else ""
+        )
         lines.append(f"- {row.get('title')}" + (f": {statement}" if statement else ""))
     return "<already_recorded>\n" + "\n".join(lines) + "\n</already_recorded>"
 
 
 def _normalized(text: Any) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower()))
+    return " ".join(re.findall(r"[^\W_]+", str(text or "").lower()))
 
 
 def drop_recorded(drafts: list[dict], recorded: list[dict]) -> list[dict]:

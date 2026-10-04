@@ -34,8 +34,9 @@ def user_can_read_thread(
     row = users_repo().get_by_id(user_id)
     if not _is_person(row):
         return False
-    is_admin = False if own_access_only else is_user_admin(user_id)
-    level = effective_level({**row, "is_admin": is_admin}, artifact)
+    is_admin = is_user_admin(user_id)
+    judged = {**artifact, "visibility": "private"} if own_access_only and is_admin else artifact
+    level = effective_level({**row, "is_admin": False if own_access_only else is_admin}, judged)
     if level is None:
         return False
     return may_see_all_comments(level, artifact) or (author_user_id is not None and author_user_id == user_id)

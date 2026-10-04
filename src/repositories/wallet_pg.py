@@ -314,6 +314,10 @@ class WalletPgRepository:
             ).first()
         return _row(row)
 
+    def any_wallet_exists(self) -> bool:
+        with self._engine.connect() as conn:
+            return conn.execute(sa.text("SELECT EXISTS (SELECT 1 FROM wallets)")).scalar() is True
+
     def wallets_to_scan(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -492,7 +496,12 @@ class WalletPgRepository:
 
     def list_allowances(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.text("SELECT * FROM wallet_allowances ORDER BY user_id")).all()
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.*, u.email, u.name FROM wallet_allowances a"
+                    " LEFT JOIN users u ON u.id = a.user_id ORDER BY u.email, a.user_id"
+                )
+            ).all()
         return [dict(r._mapping) for r in rows]
 
     def get_mandate(self, mandate_id: str) -> dict[str, Any] | None:
@@ -657,6 +666,31 @@ class WalletPgRepository:
             ).one()
         return {k: int(v) for k, v in row._mapping.items()}
 
+    def merchant_totals(self, now: datetime) -> dict[str, dict[str, int]]:
+        day_start, day_end = day_bounds(now)
+        month_start, month_end = month_bounds(now)
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT merchant_id,"
+                    " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'"
+                    " AND reserved_at >= :ds AND reserved_at < :de), 0) AS settled_today,"
+                    " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'"
+                    " AND reserved_at >= :ms AND reserved_at < :me), 0) AS settled_month,"
+                    " COALESCE(SUM(amount_atomic) FILTER (WHERE state IN ('reserved', 'signed')), 0) AS outstanding"
+                    " FROM wallet_purchases WHERE merchant_id IS NOT NULL GROUP BY merchant_id"
+                ),
+                {"ds": day_start, "de": day_end, "ms": month_start, "me": month_end},
+            ).all()
+        return {
+            r.merchant_id: {
+                "settled_today": int(r.settled_today),
+                "settled_month": int(r.settled_month),
+                "outstanding": int(r.outstanding),
+            }
+            for r in rows
+        }
+
     def list_purchases(
         self,
         *,
@@ -666,6 +700,7 @@ class WalletPgRepository:
         mandate_id: str | None = None,
         state: str | None = None,
         since: datetime | None = None,
+        until: datetime | None = None,
         limit: int = 100,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = []
@@ -683,14 +718,18 @@ class WalletPgRepository:
         if since is not None:
             clauses.append("p.reserved_at >= :since")
             params["since"] = since
+        if until is not None:
+            clauses.append("p.reserved_at < :until")
+            params["until"] = until
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     "SELECT p.id, p.reserved_at, p.funding_user_id, p.agent_id, p.session_id, p.turn_id,"
                     " p.mandate_id, p.merchant_id, m.origin AS merchant_origin, p.url, p.purpose,"
-                    " p.amount_atomic, p.state, p.refusal, p.tx_hash, p.response_status"
+                    " p.amount_atomic, p.state, p.refusal, p.tx_hash, p.response_status, w.network"
                     " FROM wallet_purchases p LEFT JOIN merchants m ON m.id = p.merchant_id"
+                    " JOIN wallets w ON w.id = p.wallet_id"
                     f"{where} ORDER BY p.reserved_at DESC, p.id LIMIT :limit"
                 ),
                 params,
@@ -1237,6 +1276,28 @@ class WalletPgRepository:
             rows = conn.execute(
                 sa.text(f"SELECT * FROM wallet_notices WHERE {_NOTICE_CLAIMABLE} ORDER BY created_at, id LIMIT :n"),
                 {"n": limit, **_NOTICE_CLAIM_PARAMS},
+            ).all()
+        return [dict(r._mapping) for r in rows]
+
+    def list_notices(
+        self,
+        limit: int = 50,
+        kind: str | None = None,
+        before: datetime | None = None,
+        before_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses = []
+        if kind:
+            clauses.append("kind = :kind")
+        if before is not None and before_id:
+            clauses.append("(created_at, id) < (:before, :before_id)")
+        elif before is not None:
+            clauses.append("created_at < :before")
+        where = f"WHERE {' AND '.join(clauses)} " if clauses else ""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(f"SELECT * FROM wallet_notices {where}ORDER BY created_at DESC, id DESC LIMIT :n"),
+                {"n": limit, "kind": kind, "before": before, "before_id": before_id},
             ).all()
         return [dict(r._mapping) for r in rows]
 
