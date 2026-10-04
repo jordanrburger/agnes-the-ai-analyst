@@ -3370,6 +3370,8 @@ let _composerHeld = false;
  *  socket. Clearing it up front read as "sent" and, when the reconnect then
  *  failed seconds later, as "your message was thrown away" — even though the
  *  catch refilled it. */
+let _composerClears = 0;
+
 function _holdComposer(ta) {
   _composerHeld = true;
   ta.readOnly = true;
@@ -12260,10 +12262,12 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // session, an agent swap — still clears at once: its wait is the runner
   // booting, and the cleared box is the feedback that the send registered.
   const holdComposer = !!(ta && !keepComposer && currentChatId && hadTurns && !(ws && ws.readyState === 1));
+  let clearedAt = -1;
   if (holdComposer) {
     _holdComposer(ta);
   } else if (ta && !keepComposer) {
     ta.value = "";
+    clearedAt = ++_composerClears;
     autosizeComposer();
     // The box is empty but the message has not left the tab yet: keep the
     // draft until the socket settles, so a reload in that window loses nothing.
@@ -12316,7 +12320,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
       // the text was not written for it, so nothing is sent — it stays in the
       // composer, unlocked, with what was attached, for the reader to decide.
       _releaseComposer(ta, null);
-      if (ta && !keepComposer && !ta.value) {
+      if (!ready && clearedAt === _composerClears && ta && !ta.value) {
         ta.value = text;
         autosizeComposer();
       }

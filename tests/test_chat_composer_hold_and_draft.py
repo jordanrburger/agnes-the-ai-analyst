@@ -263,7 +263,7 @@ def test_submit_releases_the_hold_on_both_outcomes():
 
 def test_a_cleared_first_message_keeps_its_draft_until_the_socket_settles():
     head = _submit_head()
-    clear = head.index('    ta.value = "";\n    autosizeComposer();\n    // The box is empty but')
+    clear = head.index('    ta.value = "";\n    clearedAt = ++_composerClears;\n    autosizeComposer();\n    // The box is empty but')
     assert head.index("_saveComposerDraft(text);", clear) > clear
     # Once the socket is up the draft still holds the typed text — unless the
     # reader has typed something new meanwhile — because the runner may be
@@ -344,5 +344,8 @@ def test_a_superseded_swap_gives_the_cleared_text_back_before_returning():
     head = _submit_head()
     bail = head.index("if (!ready || (holdComposer && submitChatId !== heldChatId)) {")
     branch = head[bail : head.index("return;", bail)]
-    restore = branch.index("if (ta && !keepComposer && !ta.value) {")
-    assert branch.index("ta.value = text;", restore) - restore < 80
+    restore = branch.index("if (!ready && clearedAt === _composerClears && ta && !ta.value) {")
+    assert branch.index("ta.value = text;", restore) - restore < 90
+    clear = head.index('    ta.value = "";\n')
+    assert head.index("clearedAt = ++_composerClears;", clear) - clear < 40
+    assert "let _composerClears = 0;" in _read()
