@@ -243,19 +243,34 @@ def tool_history_at_or_before(cursor_id: str, recent_messages: list[Any]) -> tup
     bound) — the residual gap a very long chat's delta fetch is left with,
     same as the cursor-paged transcript export already has.
     """
-    cursor = next((m for m in recent_messages if m.id == cursor_id), None)
-    if cursor is None:
-        return [], []
-    at_or_before = [
-        m
-        for m in recent_messages
-        if m.created_at < cursor.created_at or (m.created_at == cursor.created_at and m.id <= cursor.id)
-    ]
+    at_or_before = _at_or_before(cursor_id, recent_messages)
     tool_calls: list[Any] = []
     tool_results: list[Any] = []
     for m in reversed(at_or_before):
         extend_tool_history(m, tool_calls, tool_results)
     return tool_calls, tool_results
+
+
+def _at_or_before(cursor_id: str, recent_messages: list[Any]) -> list[Any]:
+    cursor = next((m for m in recent_messages if m.id == cursor_id), None)
+    if cursor is None:
+        return []
+    return [
+        m
+        for m in recent_messages
+        if m.created_at < cursor.created_at or (m.created_at == cursor.created_at and m.id <= cursor.id)
+    ]
+
+
+def artifact_read_uses_at_or_before(cursor_id: str, recent_messages: list[Any]) -> list[Any]:
+    from app.chat.artifact_sources import artifact_uses, read_uses
+
+    return [
+        use
+        for m in reversed(_at_or_before(cursor_id, recent_messages))
+        if getattr(m, "role", None) == "assistant"
+        for use in read_uses(artifact_uses(getattr(m, "parts", None)))
+    ]
 
 
 def parts_to_content(parts: list[dict] | None) -> str:

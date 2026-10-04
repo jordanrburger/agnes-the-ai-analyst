@@ -1066,7 +1066,7 @@ def test_the_reload_path_threads_the_selection_and_prior_reads(monkeypatch):
     seen: list[dict] = []
 
     def fake_attach(sources, parts, user, **kw):
-        seen.append({**kw, "prior_parts": list(kw["prior_parts"])})
+        seen.append({**kw, "prior_uses": list(kw["prior_uses"])})
         return sources
 
     monkeypatch.setattr(chat_api, "attach_artifact_sources", fake_attach)
@@ -1095,8 +1095,8 @@ def test_the_reload_path_threads_the_selection_and_prior_reads(monkeypatch):
     ]
     chat_api._message_rows(rows, USER, subject_ref="shr_1", stamp_artifacts=False)
 
-    assert seen[0]["user_text"] == selection_text and seen[0]["prior_parts"] == []
-    assert seen[1]["user_text"] == "and then?" and seen[1]["prior_parts"] == [read]
+    assert seen[0]["user_text"] == selection_text and seen[0]["prior_uses"] == []
+    assert seen[1]["user_text"] == "and then?" and [(u.ref, u.version) for u in seen[1]["prior_uses"]] == [("shr_1", 2)]
     assert seen[1]["subject_ref"] == "shr_1" and seen[1]["content"] == "b"
 
 
@@ -1180,3 +1180,55 @@ def test_a_title_two_read_artifacts_share_is_not_a_mention_of_either():
 
     assert refs("Infra cost, last 6 months shows a decrease.") == []
     assert refs("See [Infra cost, last 6 months](https://a.example.com/p/shr_9).") == ["art9"]
+
+
+def test_a_current_read_labels_the_version_even_when_an_earlier_turn_read_a_newer_one():
+    prior = [[_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 5}, _read_result())]]
+    current = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []}, current, USER, resolver=_resolver, prior_parts=prior, content=""
+    )
+
+    assert [(c["ref"], c["version"]) for c in out["claims"]] == [("art1", 2)]
+
+
+def test_prior_uses_can_be_passed_already_derived():
+    from app.chat.artifact_sources import ArtifactUse, ROLE_READ
+
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []},
+        None,
+        USER,
+        resolver=_resolver,
+        prior_uses=[ArtifactUse(ref="shr_1", role=ROLE_READ, version=2)],
+        content="See [Infra cost, last 6 months](https://a.example.com/p/shr_1).",
+    )
+
+    assert [(c["ref"], c["version"]) for c in out["claims"]] == [("art1", 2)]
+
+
+def test_a_delta_fetch_derives_prior_artifact_reads_from_rows_before_the_slice(monkeypatch):
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+
+    from app.chat.message_parts import artifact_read_uses_at_or_before
+
+    read = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]
+    t0 = datetime(2026, 1, 1)
+
+    def row(i, role, parts=None):
+        return SimpleNamespace(id=str(i), role=role, parts=parts, created_at=t0 + timedelta(seconds=i))
+
+    newest_first = [row(4, "assistant"), row(3, "user"), row(2, "assistant", read), row(1, "user")]
+    assert [(u.ref, u.version) for u in artifact_read_uses_at_or_before("3", newest_first)] == [("shr_1", 2)]
+    assert artifact_read_uses_at_or_before("1", newest_first) == []
+    assert artifact_read_uses_at_or_before("missing", newest_first) == []
+
+
+def test_a_legacy_rich_verdict_wording_is_still_a_grounded_target():
+    from app.chat.artifact_selection import BLOCK_LEAD, grounded_target_of
+
+    legacy = f"{BLOCK_LEAD} — verified: its text occurs in version 3 of the artifact shr_1.\n\nq"
+    legacy_unverified = f"{BLOCK_LEAD} — unverified: its text occurs in version 3 of the artifact shr_1.\n\nq"
+    assert grounded_target_of(legacy) == ("shr_1", 3)
+    assert grounded_target_of(legacy_unverified) is None

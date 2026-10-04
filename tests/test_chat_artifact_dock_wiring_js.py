@@ -218,9 +218,9 @@ console.log(JSON.stringify({ chipShown, wire: taken.wire, chipAfter, restored, u
         ([{"id": "old", "artifact_chat": {"bound": True}, "subject": None}], [["openSession", "old"]]),
         (
             [{"id": "old", "artifact_chat": {"bound": True, "refused": "companion_pin_changed"}}],
-            [["newChat", None, "shr_q3", {"ask": True}]],
+            [["newChat", None, "shr_q3", {"ask": True, "dockVersion": None}]],
         ),
-        ([], [["newChat", None, "shr_q3", {"ask": True}]]),
+        ([], [["newChat", None, "shr_q3", {"ask": True, "dockVersion": None}]]),
     ],
 )
 def test_ask_deep_link_adopts_the_newest_bound_conversation_or_creates_one(rows, expected):
@@ -330,7 +330,7 @@ const res = await _adoptOrCreateBoundArtifactChat('shr_q3', { fresh: true });
 console.log(JSON.stringify({ res, calls }));
 """
     )
-    assert out["calls"] == [["newChat", None, "shr_q3", {"ask": True}]]
+    assert out["calls"] == [["newChat", None, "shr_q3", {"ask": True, "dockVersion": None}]]
     assert out["res"] == {"sessionId": "new-1", "created": True}
 
 
@@ -346,7 +346,7 @@ const res = await _adoptOrCreateBoundArtifactChat('shr_q3');
 console.log(JSON.stringify({ res, calls: calls.slice(1) }));
 """,
     )
-    assert out["calls"] == [["newChat", None, "shr_q3", {"ask": True}], ["newChat", None, "shr_q3", None]]
+    assert out["calls"] == [["newChat", None, "shr_q3", {"ask": True, "dockVersion": None}], ["newChat", None, "shr_q3", None]]
     assert out["res"] == {"sessionId": "plain-1", "created": True}
 
 
@@ -679,3 +679,18 @@ def test_show_beside_chat_reopens_the_docked_version_not_the_head():
     start = src.index("reopen.addEventListener(\"click\"")
     handler = src[start : src.index("});", start)]
     assert "_showBesideChat(_dockedSubject(meta.subject))" in handler
+
+
+def test_a_requested_version_is_docked_only_in_the_chat_it_was_requested_for():
+    out = _node(
+        """
+_pendingDockVersion = { chatId: 'b1', version: 2 };
+currentChatId = 'o1';
+const other = _takePendingDockVersion();
+currentChatId = 'b1';
+const own = _takePendingDockVersion();
+const again = _takePendingDockVersion();
+console.log(JSON.stringify({ other, own, again }));
+"""
+    )
+    assert out == {"other": None, "own": 2, "again": None}

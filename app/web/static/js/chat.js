@@ -1652,9 +1652,10 @@ function _dockedSubject(subject) {
 }
 
 function _takePendingDockVersion() {
-  const version = _pendingDockVersion;
+  const pending = _pendingDockVersion;
+  if (!pending || pending.chatId !== currentChatId) return null;
   _pendingDockVersion = null;
-  return version;
+  return pending.version;
 }
 
 function _syncArtifactDock(subject) {
@@ -1747,19 +1748,19 @@ async function _adoptOrCreateBoundArtifactChat(ref, { fresh = false, version = n
     }
   }
   const row = Array.isArray(rows) ? rows.find(r => r && r.id && r.artifact_chat && r.artifact_chat.bound === true) : null;
-  _pendingDockVersion = Number.isInteger(version) && version >= 1 ? version : null;
+  const dockVersion = Number.isInteger(version) && version >= 1 ? version : null;
   try {
     if (row && !row.artifact_chat.refused) {
       if (!_sessionsCache.some(s => s.id === row.id)) _sessionsCache.unshift(row);
+      if (dockVersion) _pendingDockVersion = { chatId: row.id, version: dockVersion };
       await openSession(row.id);
       return { sessionId: row.id, created: false };
     }
     let sessionId;
     try {
-      sessionId = await newChat(null, ref, { ask: true });
+      sessionId = await newChat(null, ref, { ask: true, dockVersion });
     } catch (err) {
       if (!err || err.status !== 501) throw err;
-      _pendingDockVersion = null;
       return { sessionId: await newChat(null, ref), created: true };
     }
     return { sessionId, created: true };
@@ -5544,7 +5545,7 @@ async function _releaseEmptyCurrentSession() {
   }
 }
 
-async function newChat(agentSlug, artifactId, { ask = false } = {}) {
+async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null } = {}) {
   await _releaseEmptyCurrentSession();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
@@ -5590,6 +5591,7 @@ async function newChat(agentSlug, artifactId, { ask = false } = {}) {
   });
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
+  if (dockVersion) _pendingDockVersion = { chatId: created.id, version: dockVersion };
   openSession(created.id, created.ws_url);
   // `openSession` claimed `chat_new` for this generation before its first await.
   const openGen = _openGeneration;

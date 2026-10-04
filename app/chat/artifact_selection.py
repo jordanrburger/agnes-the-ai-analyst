@@ -338,7 +338,7 @@ def split_grounded(text: str) -> tuple[str, str] | None:
 
 
 _VERDICT_TARGET = re.compile(
-    r"(?<!un)verified: (?:this passage )?occurs (?:\d+ times )?in version (\d+) of the artifact"
+    r"(?<!un)verified: (?:this passage |its text )?occurs (?:\d+ times )?in version (\d+) of the artifact"
     r"(?: ([A-Za-z0-9_-]{1,64})(?=[.;]))?"
 )
 

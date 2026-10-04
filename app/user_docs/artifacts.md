@@ -358,7 +358,8 @@ chat history like any other.
 **The document beside the chat.** The docked pane shows the document at its
 current version (or the version you were reading when you chose Ask
 {{ brand }} — the conversation opens on that version, and the *Discussing:*
-line names it). **Show beside chat** — on an artifact in the conversation's
+line names it; reloading the page shows the current version again).
+**Show beside chat** — on an artifact in the conversation's
 artifact strip, or on an artifact chip you attached — puts any artifact you
 can read there instead. The pane has its own **Select** control:
 

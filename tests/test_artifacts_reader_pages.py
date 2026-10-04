@@ -325,7 +325,7 @@ def test_menu_js_offers_open_in_agnes_chat_only_when_the_discuss_attribute_is_pr
 
 
 def test_menu_js_discuss_link_has_no_target_blank():
-    """ "Open in Agnes chat" navigates the top document rather than opening a
+    """"Open in Agnes chat" navigates the top document rather than opening a
     new tab (spec §5.7, PM decision). It was also the workaround for a tab
     opened from the sandboxed document inheriting origin null, which
     ``allow-popups-to-escape-sandbox`` has since fixed; the same-tab

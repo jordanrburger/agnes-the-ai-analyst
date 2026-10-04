@@ -547,6 +547,10 @@ def artifact_refs_in_calls(tool_calls: Iterable[Any] | None) -> set[str]:
     return refs
 
 
+def read_uses(uses: Iterable[ArtifactUse]) -> list[ArtifactUse]:
+    return [u for u in uses if u.role in (ROLE_READ, ROLE_QUERIED)]
+
+
 def has_artifact_uses(parts: Any) -> bool:
     """Whether :func:`artifact_uses` would find anything — the guard both
     call sites use before paying for a repository lookup. Cheaper than the
@@ -680,6 +684,7 @@ def attach_artifact_sources(
     cache: ArtifactResolver | None = None,
     user_text: str | None = None,
     prior_parts: Iterable[Any] | None = None,
+    prior_uses: Iterable[ArtifactUse] | None = None,
     content: str | None = None,
     subject_ref: str | None = None,
 ) -> dict[str, Any]:
@@ -713,9 +718,9 @@ def attach_artifact_sources(
     claims = list(sources.get("claims") or [])
     declared = [c for c in claims if c.get("kind") == "artifact"]
     selected = grounded_target_of(user_text)
-    prior_reads = [
-        u for p in (prior_parts or ()) for u in artifact_uses(p) if u.role in (ROLE_READ, ROLE_QUERIED)
-    ]
+    prior_reads = (
+        list(prior_uses) if prior_uses is not None else read_uses(u for p in (prior_parts or ()) for u in artifact_uses(p))
+    )
     if not reads and not declared and selected is None and not prior_reads:
         return sources
     resolve = cache or ArtifactResolver(user, resolver)
@@ -727,6 +732,11 @@ def attach_artifact_sources(
     versions: dict[str, int | None] = {}
     queries: dict[str, dict[str, str | None]] = {}
     current_read_refs = {u.ref for u in reads if u.role == ROLE_READ}
+    current_read_aids: set[str] = set()
+    for use in reads:
+        known = resolve(use.ref) if use.role == ROLE_READ else None
+        if known and known.get("artifact_id"):
+            current_read_aids.add(known["artifact_id"])
     answer = (content or "").lower()
     declared_refs = {str(c.get("ref") or "").strip().lower() for c in declared}
 
@@ -764,6 +774,8 @@ def attach_artifact_sources(
         aid = res["artifact_id"]
         by_artifact.setdefault(aid, res)
         if use.role == ROLE_READ:
+            if is_prior and aid in current_read_aids:
+                continue
             seen = versions.get(aid)
             if use.version is not None and (seen is None or use.version > seen):
                 versions[aid] = use.version
@@ -937,5 +949,6 @@ __all__ = [
     "drop_artifact_claims",
     "has_artifact_uses",
     "resolve_artifact",
+    "read_uses",
     "strip_prior_parts",
 ]

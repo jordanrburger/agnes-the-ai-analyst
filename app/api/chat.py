@@ -31,10 +31,11 @@ from app.chat.artifact_companion import CompanionRefused
 from app.chat.artifact_sources import (
     ARTIFACTS_WINDOW,
     ArtifactResolver,
+    artifact_uses,
     attach_artifact_sources,
     conversation_artifacts,
     derivation_guard,
-    has_artifact_uses,
+    read_uses,
 )
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
@@ -50,7 +51,12 @@ from app.chat.manager import (
     UserMessageClaimBusy,
     UserMessagePersistedButUndelivered,
 )
-from app.chat.message_parts import extend_tool_history, parts_to_tool_results, tool_history_at_or_before
+from app.chat.message_parts import (
+    artifact_read_uses_at_or_before,
+    extend_tool_history,
+    parts_to_tool_results,
+    tool_history_at_or_before,
+)
 from app.chat.next_actions_memory import follow_ups_for_turn
 from app.chat.persistence import ChatRepository
 from app.chat.profile_context import (
@@ -2496,7 +2502,7 @@ def _message_sources(
     prior_tool_results: list[Any] | None = None,
     artifact_cache: ArtifactResolver | None = None,
     user_text: str | None = None,
-    prior_parts: list[Any] | None = None,
+    prior_uses: list[Any] | None = None,
     subject_ref: str | None = None,
 ) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
@@ -2534,7 +2540,7 @@ def _message_sources(
             user,
             cache=artifact_cache,
             user_text=user_text,
-            prior_parts=prior_parts,
+            prior_uses=prior_uses,
             content=m.content,
             subject_ref=subject_ref,
         )
@@ -2572,7 +2578,7 @@ def _message_row(
     prior_tool_results: list[Any] | None = None,
     artifact_cache: ArtifactResolver | None = None,
     user_text: str | None = None,
-    prior_parts: list[Any] | None = None,
+    prior_uses: list[Any] | None = None,
     subject_ref: str | None = None,
 ) -> dict:
     return {
@@ -2622,7 +2628,7 @@ def _message_row(
                     prior_tool_results,
                     artifact_cache,
                     user_text,
-                    prior_parts,
+                    prior_uses,
                     subject_ref,
                 )
             }
@@ -2638,6 +2644,7 @@ def _message_rows(
     seed_tool_calls: list[Any] | None = None,
     seed_tool_results: list[Any] | None = None,
     *,
+    seed_artifact_uses: list[Any] | None = None,
     history_rows: list[Any] | None = None,
     subject_ref: str | None = None,
     stamp_artifacts: bool = True,
@@ -2677,19 +2684,19 @@ def _message_rows(
     prior_tool_results: list[Any] = list(seed_tool_results or [])
     artifact_cache = ArtifactResolver(user)
     out: list[dict] = []
-    prior_parts: list[Any] = []
+    prior_uses: list[Any] = list(seed_artifact_uses or [])
     user_text: str | None = None
     for m in rows:
         out.append(
             _message_row(
-                m, user, prior_tool_calls, prior_tool_results, artifact_cache, user_text, prior_parts, subject_ref
+                m, user, prior_tool_calls, prior_tool_results, artifact_cache, user_text, prior_uses, subject_ref
             )
         )
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
         if m.role == "user":
             user_text = m.content
-        elif m.role == "assistant" and has_artifact_uses(getattr(m, "parts", None)):
-            prior_parts.append(m.parts)
+        elif m.role == "assistant":
+            prior_uses.extend(read_uses(artifact_uses(getattr(m, "parts", None))))
     last_assistant = next((row for row in reversed(out) if row.get("role") == "assistant"), None)
     if stamp_artifacts and last_assistant is not None:
         history = rows if history_rows is None else history_rows
@@ -2798,6 +2805,7 @@ async def list_messages(
             # one's context, in order, same as the plain and live paths.
             recent = repo.list_recent_messages(chat_id)
             seed_tool_calls, seed_tool_results = tool_history_at_or_before(after_id, recent)
+            seed_artifact_uses = artifact_read_uses_at_or_before(after_id, recent)
             # The artifact strip is aggregated over the newest
             # ARTIFACTS_WINDOW messages (the live path's window), not the
             # delta — `recent` is newest-first, the aggregate wants
@@ -2808,6 +2816,7 @@ async def list_messages(
                 user,
                 seed_tool_calls,
                 seed_tool_results,
+                seed_artifact_uses=seed_artifact_uses,
                 history_rows=list(reversed(recent)),
                 subject_ref=_artifact_subject_ref(s),
             )
