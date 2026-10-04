@@ -253,6 +253,18 @@ _Avoid_: Knowledge graph (that is a different thing), Links (alone), context, re
 The control on an Artifact's review page that narrows the comment threads to those the chosen people wrote or replied to; a mention alone does not count. It combines with the status filter and works only over the comments the viewer may already see.
 _Avoid_: Author filter (a person who only replied also matches), user filter
 
+**Topic**:
+A subject an Artifact is about, taken from the keywords of its latest version, lower-cased and tidied, with a few filler words ignored. A list row shows at most two Topics, and filtering by one narrows the list to the Artifacts that carry it.
+_Avoid_: Tag or Label (a Label is private to one person and set by them; a Topic comes from the document), keyword (as the name shown to users)
+
+**Made by my agents**:
+The Artifacts list view of everything that one of your own agents published. It appears only when you have at least one such Artifact.
+_Avoid_: Agent artifacts, bot artifacts
+
+**UI preview**:
+An opt-in alternative version of a page that an admin can switch on, which people try beside the current page and rate with a thumbs up or down and an optional comment. The Artifacts list preview is the first one; the current page stays available throughout.
+_Avoid_: Beta, experiment, feature flag (a UI preview is one page, and the rating is part of it)
+
 **Mention**:
 A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
 _Avoid_: Tag, ping
