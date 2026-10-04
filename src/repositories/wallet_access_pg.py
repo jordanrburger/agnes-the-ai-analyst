@@ -639,7 +639,7 @@ class WalletAccessPgRepository:
             self._add_groups(conn, access_id, spec_groups - current_groups, by)
         return SharingResult(True, None, spec_everyone, spec_groups, locked or lock)
 
-    def unlock_sharing(self, access_id: str, by: str) -> bool:
+    def unlock_sharing(self, access_id: str) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
@@ -699,9 +699,12 @@ class WalletAccessPgRepository:
         adapter: str | None = None,
         statuses: Iterable[str] | None = None,
         funding_user_id: str | None = None,
+        newest_first: bool = False,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         clauses = ["TRUE"]
-        params: dict[str, Any] = {}
+        params: dict[str, Any] = {"offset": offset}
         if adapter is not None:
             clauses.append("a.adapter = :adapter")
             params["adapter"] = adapter
@@ -711,9 +714,14 @@ class WalletAccessPgRepository:
         if funding_user_id is not None:
             clauses.append("a.funding_user_id = :user")
             params["user"] = funding_user_id
+        order = "a.created_at DESC, a.id DESC" if newest_first else "a.created_at, a.id"
+        page = ""
+        if limit is not None:
+            page = " LIMIT :limit OFFSET :offset"
+            params["limit"] = limit
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text(f"{_ACCESS_SELECT} WHERE {' AND '.join(clauses)} ORDER BY a.created_at, a.id"), params
+                sa.text(f"{_ACCESS_SELECT} WHERE {' AND '.join(clauses)} ORDER BY {order}{page}"), params
             ).all()
         return _rows(rows)
 
@@ -846,6 +854,7 @@ class WalletAccessPgRepository:
         since: datetime | None = None,
         until: datetime | None = None,
         group_by: Literal["user", "agent", "group", "access", "tool"],
+        access_ids: Iterable[str] | None = None,
     ) -> list[dict[str, Any]]:
         key = _SUMMARY_KEYS[group_by]
         clauses = ["TRUE"]
@@ -853,6 +862,9 @@ class WalletAccessPgRepository:
         if access_id is not None:
             clauses.append("u.access_id = :access")
             params["access"] = access_id
+        if access_ids is not None:
+            clauses.append("u.access_id = ANY(:access_ids)")
+            params["access_ids"] = sorted(set(access_ids))
         if since is not None:
             clauses.append("u.started_at >= :since")
             params["since"] = since

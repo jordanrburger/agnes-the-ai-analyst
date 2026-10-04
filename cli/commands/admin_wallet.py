@@ -381,7 +381,7 @@ def _access_fail(resp) -> None:
     fail(resp)
 
 
-def _finance_access_lines(view: dict) -> list[str]:
+def _view_lines(view: dict) -> list[str]:
     balance = f"${view['balance_usd']}" if view.get("balance_status") == "ok" else "unknown"
     lines = [
         (
@@ -394,6 +394,19 @@ def _finance_access_lines(view: dict) -> list[str]:
     shared += [f"group:{g}" for g in sharing.get("group_ids") or []]
     locked = " (locked by finance)" if sharing.get("locked") else ""
     lines.append(f"  sharing: {', '.join(shared) or 'self only'}{locked}")
+    return lines
+
+
+def _echo_view(view: dict, as_json: bool) -> None:
+    if as_json:
+        typer.echo(json.dumps(view, indent=2))
+        return
+    for line in _view_lines(view):
+        typer.echo(line)
+
+
+def _finance_access_lines(view: dict) -> list[str]:
+    lines = _view_lines(view)
     usage = view.get("usage") or {}
     others = ", ".join(
         f"{name} {usage[name]}"
@@ -494,6 +507,7 @@ def access_revoke(
     access_id: str = typer.Argument(..., help="Purchased Access id"),
     reason: str = typer.Option(..., "--reason", help="Why the access is revoked"),
     yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Revoke a Purchased Access for good (needs your interactive login or own full-surface PAT)."""
     if not yes:
@@ -501,6 +515,9 @@ def access_revoke(
     resp = api_put(_access_path(access_id, "revocation"), json={"reason": reason})
     if resp.status_code != 200:
         _access_fail(resp)
+    if as_json:
+        typer.echo(json.dumps(resp.json(), indent=2))
+        return
     typer.echo(f"Access {access_id} is {resp.json()['status']}.")
 
 
@@ -510,31 +527,40 @@ def access_narrow(
     share: list[str] = typer.Option(
         [], "--share", help="Keep sharing with: everyone or group:<id> (repeatable); none means self only"
     ),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Narrow who may call a Purchased Access and lock it until finance unlocks it."""
     resp = api_put(_access_path(access_id, "sharing"), json={"sharing": list(share) or ["self"]})
     if resp.status_code != 200:
         _access_fail(resp)
-    for line in _finance_access_lines(resp.json())[:2]:
-        typer.echo(line)
+    _echo_view(resp.json(), as_json)
 
 
 @admin_wallet_access_app.command("unlock")
-def access_unlock(access_id: str = typer.Argument(..., help="Purchased Access id")):
+def access_unlock(
+    access_id: str = typer.Argument(..., help="Purchased Access id"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
     """Lift finance's sharing lock so the access's managers may widen it again."""
     resp = api_delete(_access_path(access_id, "sharing-lock"))
     if resp.status_code not in (200, 204):
         _access_fail(resp)
+    if as_json:
+        typer.echo(json.dumps({"access_id": access_id, "locked": False}, indent=2))
+        return
     typer.echo(f"Sharing of access {access_id} unlocked.")
 
 
 @admin_wallet_access_app.command("reprovision")
-def access_reprovision(access_id: str = typer.Argument(..., help="Purchased Access id")):
+def access_reprovision(
+    access_id: str = typer.Argument(..., help="Purchased Access id"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
     """Re-run provisioning of a paid access whose newest generation failed; moves no money."""
     resp = api_post(_access_path(access_id, "provisioning"))
     if resp.status_code != 200:
         _access_fail(resp)
-    typer.echo(_finance_access_lines(resp.json())[0])
+    _echo_view(resp.json(), as_json)
 
 
 @admin_wallet_access_app.command("test")
@@ -544,7 +570,7 @@ def access_test(
     args: str = typer.Option("{}", "--args", help="Tool arguments as a JSON object"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Make a test call to a Purchased Access tool as finance; recorded as Access Usage and may spend its credit."""
+    """Make a test call to a read-only Purchased Access tool as finance; recorded as Access Usage."""
     try:
         arguments = json.loads(args)
     except ValueError:

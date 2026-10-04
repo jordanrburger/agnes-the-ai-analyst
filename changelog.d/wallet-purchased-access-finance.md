@@ -8,7 +8,7 @@
   as JSON or CSV (`agnes admin wallet access usage`). With a human credential,
   finance can revoke an access for good, narrow and lock its sharing, unlock
   it, re-run provisioning of a paid access whose newest generation failed, and
-  make a test call (`agnes admin wallet access
+  test a read-only tool (`agnes admin wallet access
   revoke|narrow|unlock|reprovision|test`). The reads are on MCP as
   `wallet_access_overview`. None of it is gated by the `wallet` switch.
   Postgres only.

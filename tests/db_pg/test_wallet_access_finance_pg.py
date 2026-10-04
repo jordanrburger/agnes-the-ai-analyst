@@ -4,6 +4,7 @@ import asyncio
 import csv
 import io
 import json
+from dataclasses import replace
 from datetime import timedelta
 
 import httpx
@@ -369,3 +370,120 @@ def test_usage_group_by_values(env, group_by):
     r = env["client"].get(f"{_FIN}/usage", headers=env["admin"], params={"group_by": group_by})
     assert r.status_code == 200, r.text
     assert r.json()["group_by"] == group_by
+
+
+def _finance_caller(user_id: str = "admin1", kind: str = "admin_test"):
+    from app.api.mcp_policy import CallerAuthority
+    from app.api.wallet_caller import WalletCaller
+
+    return WalletCaller(
+        user_id=user_id,
+        agent_id=None,
+        funding_user_id=user_id,
+        human=True,
+        session_id=None,
+        turn_id=None,
+        credential_kind=kind,
+        authority=CallerAuthority(user_id=user_id, agent_id=None, restricted=False),
+    )
+
+
+def test_admin_test_label_grants_no_reach(env):
+    from datetime import UTC, datetime
+
+    from src.wallet.access_policy import AccessDenied, authorize_call, reachable_accesses, usable_accesses, within_reach
+
+    other = _access(agent="ag_b", funder="ud")
+    caller = _finance_caller()
+    assert usable_accesses(caller) == []
+    assert reachable_accesses([other], caller) == []
+    assert within_reach(other, caller) is False
+    with pytest.raises(AccessDenied):
+        authorize_call(other, caller, datetime.now(UTC))
+    basis = authorize_call(other, caller, datetime.now(UTC), finance_test=True)
+    assert basis.kind == "finance"
+    agent = replace(caller, agent_id="ag_x")
+    with pytest.raises(AccessDenied):
+        authorize_call(other, agent, datetime.now(UTC), finance_test=True)
+
+
+def test_test_calls_refuse_spending_tools(env):
+    other = _access(agent="ag_b", funder="ud")
+    r = env["client"].post(
+        f"{_FIN}/{other['id']}/test-calls",
+        headers=env["admin"],
+        json={"tool": "apify_call_actor", "arguments": {"actor": "apify/hello-world"}},
+    )
+    assert r.status_code == 403, r.text
+    assert r.json()["error"] == "access_tool_not_testable"
+    assert _rows(env, "SELECT id FROM access_usage") == []
+    assert env["apify"].rpc_methods().count("tools/call") == 0
+    for tool in ("apify_fetch_actor_details", "apify_get_dataset_items", "apify_get_actor_run"):
+        listed = env["client"].post(f"{_FIN}/{other['id']}/test-calls", headers=env["admin"], json={"tool": tool})
+        assert listed.status_code != 403 or listed.json()["error"] != "access_tool_not_testable", tool
+    refusals = [row["params"].get("refusal") for row in _audit(env, "wallet.access.test")]
+    assert [r for r in refusals if r] == ["access_tool_not_testable"]
+
+
+def test_finance_list_pages_in_sql(env, monkeypatch):
+    from src.repositories.wallet_access_pg import WalletAccessPgRepository
+
+    ids = [_access(groups=[env["g1"]])["id"] for _ in range(3)]
+    assert _call(env, _person("ub"), access_id=ids[0]).status_code == 200
+    seen: dict = {}
+    real_list = WalletAccessPgRepository.list_accesses
+    real_usage = WalletAccessPgRepository.usage_summary
+
+    def spy_list(self, **kw):
+        seen.setdefault("list", []).append(kw)
+        return real_list(self, **kw)
+
+    def spy_usage(self, **kw):
+        seen.setdefault("usage", []).append(kw)
+        return real_usage(self, **kw)
+
+    monkeypatch.setattr(WalletAccessPgRepository, "list_accesses", spy_list)
+    monkeypatch.setattr(WalletAccessPgRepository, "usage_summary", spy_usage)
+    first = env["client"].get(_FIN, headers=env["admin"], params={"limit": 2}).json()
+    assert [a["access_id"] for a in first["accesses"]] == [ids[2], ids[1]] and first["next_offset"] == 2
+    assert all(a["usage"]["total"] == 0 for a in first["accesses"])
+    assert seen["list"][0]["limit"] == 3 and seen["list"][0]["offset"] == 0 and seen["list"][0]["newest_first"] is True
+    assert sorted(seen["usage"][0]["access_ids"]) == sorted([ids[2], ids[1]])
+    last = env["client"].get(_FIN, headers=env["admin"], params={"limit": 2, "offset": 2}).json()
+    assert [(a["access_id"], a["usage"]["ok"]) for a in last["accesses"]] == [(ids[0], 1)]
+    assert last["next_offset"] is None
+
+
+def test_repo_list_accesses_limit_and_usage_ids(env):
+    from src.repositories import wallet_access_repo
+
+    ids = [_access(groups=[env["g1"]])["id"] for _ in range(3)]
+    assert _call(env, _person("ub"), access_id=ids[0]).status_code == 200
+    repo = wallet_access_repo()
+    assert [a["id"] for a in repo.list_accesses(newest_first=True, limit=2, offset=1)] == [ids[1], ids[0]]
+    assert [a["id"] for a in repo.list_accesses()] == ids
+    assert repo.usage_summary(group_by="access", access_ids=[ids[1]]) == []
+    assert [row["key"] for row in repo.usage_summary(group_by="access", access_ids=ids)] == [ids[0]]
+
+
+def test_finance_refusals_are_audited(env):
+    access = _access()
+    env["client"].put(f"{_FIN}/{access['id']}/revocation", headers=env["admin"], json={"reason": "   "})
+    env["client"].put(f"{_FIN}/nope/revocation", headers=env["admin"], json={"reason": "r"})
+    env["client"].delete(f"{_FIN}/nope/sharing-lock", headers=env["admin"])
+    env["client"].put(f"{_FIN}/{access['id']}/revocation", headers=env["admin"], json={"reason": "r"})
+    env["client"].delete(f"{_FIN}/{access['id']}/sharing-lock", headers=env["admin"])
+    revoke = [row["params"].get("refusal") for row in _audit(env, "wallet.access.revoke")]
+    assert "reason_required" in revoke and "access_not_found" in revoke
+    unlock = [row["params"].get("refusal") for row in _audit(env, "wallet.access.unlock")]
+    assert unlock == ["access_not_found", "access_revoked"]
+
+
+def test_re_revoke_retries_projection_sync(env, monkeypatch):
+    access = _access()
+    calls: list = []
+    monkeypatch.setattr("src.wallet.access_provision.sync_projection", lambda access_id: calls.append(access_id))
+    for _ in range(2):
+        r = env["client"].put(f"{_FIN}/{access['id']}/revocation", headers=env["admin"], json={"reason": "r"})
+        assert r.status_code == 200
+    assert calls == [access["id"], access["id"]]

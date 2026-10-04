@@ -505,3 +505,19 @@ def test_access_refusal_prints_code_and_exits_nonzero():
         result = runner.invoke(app, ["admin", "wallet", "access", "reprovision", "acc1"])
     assert result.exit_code == 2
     assert "nothing_to_reprovision" in result.output
+
+
+def test_access_writes_offer_json():
+    with patch("cli.commands.admin_wallet.api_put", return_value=_resp(200, _FIN_VIEW)):
+        revoked = runner.invoke(
+            app, ["admin", "wallet", "access", "revoke", "acc1", "--reason", "r", "--yes", "--json"]
+        )
+        narrowed = runner.invoke(app, ["admin", "wallet", "access", "narrow", "acc1", "--json"])
+    with patch("cli.commands.admin_wallet.api_post", return_value=_resp(200, _FIN_VIEW)):
+        again = runner.invoke(app, ["admin", "wallet", "access", "reprovision", "acc1", "--json"])
+    with patch("cli.commands.admin_wallet.api_delete", return_value=_resp(204)):
+        unlocked = runner.invoke(app, ["admin", "wallet", "access", "unlock", "acc1", "--json"])
+    for result in (revoked, narrowed, again):
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["access_id"] == "acc1"
+    assert json.loads(unlocked.output) == {"access_id": "acc1", "locked": False}

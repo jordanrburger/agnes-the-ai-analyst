@@ -1997,10 +1997,11 @@ def register_foundation_tools(
         status: str = "",
         adapter: str = "",
         funding_user_id: str = "",
-        usage_group_by: str = "access",
+        usage_group_by: str = "user",
         since: str = "",
         until: str = "",
         limit: int = 100,
+        offset: int = 0,
     ) -> dict:
         """Review every Purchased Access and its Access Usage. For finance: an Admin or a holder of the Agent Wallet grant.
 
@@ -2027,15 +2028,22 @@ def register_foundation_tools(
             status: Only accesses in this status.
             adapter: Only this Access Adapter, e.g. apify.
             funding_user_id: Only accesses of this Funding User.
-            usage_group_by: user, agent, group, access (default) or tool.
+            usage_group_by: user (default), agent, group, access or tool.
             since: ISO-8601 timestamp; only usage started at or after it.
             until: ISO-8601 timestamp; only usage started before it.
             limit: Max accesses (default 100, at most 500).
+            offset: Accesses to skip; pass the previous answer's `next_offset` for the next page.
 
         Mirrors ``GET /api/v1/wallet/finance/access``, ``GET /api/v1/wallet/finance/access/usage``
         and ``agnes admin wallet access list|usage``.
         """
-        filters = {"status": status, "adapter": adapter, "funding_user_id": funding_user_id, "limit": limit}
+        filters = {
+            "status": status,
+            "adapter": adapter,
+            "funding_user_id": funding_user_id,
+            "limit": limit,
+            "offset": offset,
+        }
         usage_params = {"group_by": usage_group_by, "since": since, "until": until}
         async with httpx.AsyncClient() as c:
             listed = await c.get(

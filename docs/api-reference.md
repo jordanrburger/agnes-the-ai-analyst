@@ -3324,10 +3324,12 @@ waiting, `409 renewal_in_flight` while a generation is being provisioned, and
 `409 access_revoked` for a revoked access.
 
 `POST /finance/access/{access_id}/test-calls` (`agnes admin wallet access
-test`) takes `{tool, arguments}` and calls one tool through the same executor
-as every other call, under the finance person's own identity with the
-credential kind `admin_test`. It answers like `POST
-/access/tools/{tool}/call`, and a paid tool spends the access's credit.
+test`) takes `{tool, arguments}` and calls one read-only tool through the same
+executor as every other call, under the finance person's own identity with the
+credential kind `admin_test`. A tool that runs a paid action at the Merchant
+(`apify_call_actor`) is `403 access_tool_not_testable`, so a test call never
+spends prepaid credit. Otherwise it answers like `POST
+/access/tools/{tool}/call`.
 
 The two reads are on MCP as `wallet_access_overview`; the writes are never
 MCP-exposed. Finance alerts about Purchased Access (`access.expiring`,

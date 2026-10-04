@@ -23670,8 +23670,9 @@ export interface paths {
          * Post Access Test Call
          * @description Call one tool of a Purchased Access as finance, to check it works. It runs through the same
          *     executor as every other call and is recorded as Access Usage under the finance person with the
-         *     credential kind `admin_test`; a revoked or expired access is refused as for anyone. A paid tool
-         *     spends the access's prepaid credit. Human credential required. Reached by
+         *     credential kind `admin_test`; a revoked or expired access is refused as for anyone. Only tools that
+         *     spend nothing can be tested: a tool that runs a paid action at the Merchant (`apify_call_actor`) is
+         *     refused with `access_tool_not_testable`. Human credential required. Reached by
          *     `agnes admin wallet access test`.
          */
         post: operations["post_access_test_call_api_v1_wallet_finance_access__access_id__test_calls_post"];

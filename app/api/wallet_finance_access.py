@@ -34,7 +34,7 @@ from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, wallet_access_repo
 from src.wallet.access import access_view, finance_views, reprovision
-from src.wallet.access_adapters import adapter_for
+from src.wallet.access_adapters import adapter_for, adapter_tool
 from src.wallet.access_executor import execute
 from src.wallet.access_policy import finance_narrow, finance_revoke, finance_unlock, parse_sharing
 from src.wallet.refusals import Refusal, WalletRefused
@@ -87,11 +87,18 @@ def _finance_list(
 ) -> FinanceAccessList:
     repo = wallet_access_repo()
     key = adapter_for(adapter).key if adapter else None
-    rows = repo.list_accesses(adapter=key, statuses={status} if status else None, funding_user_id=funding_user_id)
-    rows.sort(key=lambda access: (access["created_at"], access["id"]), reverse=True)
-    page = rows[offset : offset + limit]
-    next_offset = offset + limit if len(rows) > offset + limit else None
-    usage = {row["key"]: row for row in repo.usage_summary(group_by="access")} if page else {}
+    rows = repo.list_accesses(
+        adapter=key,
+        statuses={status} if status else None,
+        funding_user_id=funding_user_id,
+        newest_first=True,
+        limit=limit + 1,
+        offset=offset,
+    )
+    page = rows[:limit]
+    next_offset = offset + limit if len(rows) > limit else None
+    ids = [access["id"] for access in page]
+    usage = {row["key"]: row for row in repo.usage_summary(group_by="access", access_ids=ids)} if ids else {}
     return FinanceAccessList(accesses=finance_views(page, caller, usage), next_offset=next_offset)
 
 
@@ -143,6 +150,7 @@ async def get_finance_access_usage(
     until: datetime | None = Query(None, description="Only calls started before this time"),
     group_by: FinanceUsageGroupBy = Query("user", description="user, agent, group, access or tool"),
     format: Literal["json", "csv"] = Query("json", description="json, or csv for a spreadsheet"),
+    _caller: WalletCaller = Depends(resolve_wallet_caller),
 ):
     """Access Usage across every Purchased Access, counted per outcome and grouped by calling person,
     agent, group, access or tool, as JSON or CSV. For finance. A call allowed through several groups
@@ -167,6 +175,15 @@ async def get_finance_access_usage(
     )
 
 
+def _untestable(tool: str, caller: WalletCaller) -> str | None:
+    if caller.agent_id is not None or not caller.human:
+        return Refusal.caller_unresolved.value
+    found = adapter_tool(tool)
+    if found is not None and found[1].mutating:
+        return Refusal.access_tool_not_testable.value
+    return None
+
+
 def _exists(access_id: str) -> bool:
     return wallet_access_repo().get_access(access_id) is not None
 
@@ -189,8 +206,10 @@ async def put_access_revocation(
     `agnes admin wallet access revoke`."""
     reason = body.reason.strip()
     if not reason:
+        await _audit(actor, "wallet.access.revoke", access_id, {"refusal": "reason_required"})
         return _error(422, "reason_required")
     if not await asyncio.to_thread(_exists, access_id):
+        await _audit(actor, "wallet.access.revoke", access_id, {"refusal": Refusal.access_not_found.value})
         return _error(404, Refusal.access_not_found.value)
     changed = await asyncio.to_thread(finance_revoke, access_id, actor["id"], reason)
     await _audit(actor, "wallet.access.revoke", access_id, {"changed": changed})
@@ -241,16 +260,21 @@ async def put_finance_access_sharing(
 async def delete_access_sharing_lock(
     access_id: AccessIdPath,
     actor: dict = Depends(require_human_credential),
+    _caller: WalletCaller = Depends(resolve_wallet_caller),
 ):
     """Lift finance's lock on a Purchased Access's sharing, so its managers may widen it again. Unlocking
     an access that is not locked changes nothing. Human credential required. Reached by
     `agnes admin wallet access unlock`."""
     access = await asyncio.to_thread(wallet_access_repo().get_access, access_id)
+    refusal = None
     if access is None:
-        return _error(404, Refusal.access_not_found.value)
-    if access["status"] == "revoked":
-        return _error(409, Refusal.access_revoked.value)
-    changed = await asyncio.to_thread(finance_unlock, access_id, actor["id"])
+        refusal = Refusal.access_not_found
+    elif access["status"] == "revoked":
+        refusal = Refusal.access_revoked
+    if refusal is not None:
+        await _audit(actor, "wallet.access.unlock", access_id, {"refusal": refusal.value})
+        return _error(_STATUS[refusal], refusal.value)
+    changed = await asyncio.to_thread(finance_unlock, access_id)
     await _audit(actor, "wallet.access.unlock", access_id, {"changed": changed})
     return Response(status_code=204)
 
@@ -308,14 +332,22 @@ async def post_access_test_call(
 ):
     """Call one tool of a Purchased Access as finance, to check it works. It runs through the same
     executor as every other call and is recorded as Access Usage under the finance person with the
-    credential kind `admin_test`; a revoked or expired access is refused as for anyone. A paid tool
-    spends the access's prepaid credit. Human credential required. Reached by
+    credential kind `admin_test`; a revoked or expired access is refused as for anyone. Only tools that
+    spend nothing can be tested: a tool that runs a paid action at the Merchant (`apify_call_actor`) is
+    refused with `access_tool_not_testable`. Human credential required. Reached by
     `agnes admin wallet access test`."""
     wallet_access_repo()
-    if caller.agent_id is not None or not caller.human:
-        return _error(403, Refusal.caller_unresolved.value)
+    refusal = _untestable(body.tool, caller)
+    if refusal is not None:
+        await _audit(
+            actor,
+            "wallet.access.test",
+            access_id,
+            {"tool": body.tool, "ok": False, "error": refusal, "refusal": refusal},
+        )
+        return _error(403, refusal)
     tester = replace(caller, credential_kind="admin_test")
-    result = await execute(body.tool, body.arguments, tester, access_id=access_id)
+    result = await execute(body.tool, body.arguments, tester, access_id=access_id, finance_test=True)
     await _audit(
         actor,
         "wallet.access.test",
