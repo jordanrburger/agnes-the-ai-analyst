@@ -583,3 +583,13 @@ def test_last_resort_handler_contained():
     install_log_containment()
     assert logging.lastResort is not None
     assert "_ContainmentFilter" in [type(f).__name__ for f in logging.lastResort.filters]
+
+
+def test_outer_cancellation_wins_over_recorded_refusal():
+    async def check():
+        cancelled = asyncio.CancelledError()
+        assert mcp_client._contained_outcome(cancelled, DestinationRefused("origin")) is cancelled
+        interrupted = KeyboardInterrupt()
+        assert mcp_client._contained_outcome(interrupted, ResponseTooLarge()) is interrupted
+
+    _run(check())

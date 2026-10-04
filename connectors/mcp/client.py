@@ -812,10 +812,10 @@ class _CallerAbort(Exception):
 def _contained_outcome(exc: BaseException, failure: Optional[BaseException]) -> BaseException:
     from src.wallet.access_network import DestinationRefused, ResponseTooLarge, UpstreamFailure
 
-    if failure is not None:
-        return failure
     if isinstance(exc, (anyio.get_cancelled_exc_class(), KeyboardInterrupt, SystemExit, GeneratorExit)):
         return exc
+    if failure is not None:
+        return failure
     leaf = _single_leaf(exc)
     if isinstance(leaf, (_CallerAbort, DestinationRefused, ResponseTooLarge, TimeoutError, UpstreamFailure)):
         return leaf
