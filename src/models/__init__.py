@@ -176,10 +176,15 @@ from src.models.wallet import (
     WalletNotice,
     WalletPurchase,
 )
+from src.models.wallet_access import AccessCredential, AccessUsage, PurchasedAccess, PurchasedAccessGroup
 from src.models.web_journeys import WebJourneySample
 from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "AccessCredential",
+    "AccessUsage",
+    "PurchasedAccess",
+    "PurchasedAccessGroup",
     "Merchant",
     "SpendingMandate",
     "Wallet",

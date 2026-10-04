@@ -242,4 +242,5 @@
 0186_x402_services
 0187_artifact_form_responses
 0188_artifact_ds_ref_contract
-0189_ui_preview_feedback
+0189_wallet_purchased_access
+0190_ui_preview_feedback

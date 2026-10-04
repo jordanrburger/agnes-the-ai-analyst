@@ -301,3 +301,17 @@ def scope_line(text: str) -> str:
     from cli.profile import scope_prefix
 
     return f"[scope] {scope_prefix()}{text}"
+
+
+_PURCHASED_ACCESS_HINTS = {
+    "access_not_found": "No Purchased Access with that id that you can use. List yours: agnes wallet access list",
+    "no_purchased_access": (
+        "No Purchased Access you can use for this tool. Ask its manager to share one with you,"
+        " or have an agent buy one: agnes wallet access buy"
+    ),
+    "access_tool_unknown": "Unknown tool. See an access's tools: agnes wallet access show <access_id>",
+}
+
+
+def purchased_access_hint(code: str) -> str | None:
+    return _PURCHASED_ACCESS_HINTS.get(code)

@@ -401,3 +401,8 @@ def test_every_shipped_page_fits_in_one_documentation_list_call():
         "the /documentation React index lists pages with one GET /api/documentation call capped at "
         f"{MAX_LIST_LIMIT}; add pagination to the endpoint before shipping more pages"
     )
+
+
+def test_purchased_access_page_follows_the_wallet_switch():
+    pages = {p.slug: p for p in documentation.all_pages()}
+    assert pages["purchased-access"].requires == "wallet"

@@ -12,6 +12,10 @@ export type Merchant = components['schemas']['MerchantView']
 export type WalletNotice = components['schemas']['WalletNoticeView']
 export type WalletNoticesResponse = components['schemas']['WalletNotices']
 
+export type FinanceAccess = components['schemas']['FinanceAccessView']
+export type FinanceAccessList = components['schemas']['FinanceAccessList']
+export type AccessView = components['schemas']['AccessView']
+
 export interface PurchaseFilters {
   user_id: string
   agent_id: string
@@ -33,6 +37,6 @@ export const EMPTY_FILTERS: PurchaseFilters = {
 }
 
 export type WalletTab =
-  'overview' | 'purchases' | 'merchants' | 'allowances' | 'notices' | 'security'
+  'overview' | 'purchases' | 'merchants' | 'allowances' | 'access' | 'notices' | 'security'
 
 export type Toast = (text: string, kind?: 'success' | 'error' | '') => void

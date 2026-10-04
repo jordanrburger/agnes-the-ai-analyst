@@ -1066,8 +1066,9 @@ def _mcp_source_blocks() -> list[Block]:
     ``mcp_sources.id``.
     """
     from src.repositories import mcp_sources_repo
+    from src.wallet.access_classify import without_purchased
 
-    rows = mcp_sources_repo().list_all()
+    rows = without_purchased(mcp_sources_repo().list_all())
     if not rows:
         return []
     return [
