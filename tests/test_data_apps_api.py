@@ -2569,7 +2569,7 @@ class TestDeployWaitsForReadiness:
 
         monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
         monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.05)
-        monkeypatch.setattr(data_apps_api, "_DEPLOY_DEAD_GRACE_S", 0.0)
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_DEAD_GRACE_S", 0.01)
 
     def test_healthy_container_is_running_and_ready(
         self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait
@@ -2664,6 +2664,31 @@ class TestDeployWaitsForReadiness:
 
         r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
         assert r.status_code == 200, r.text
+
+    def test_dead_for_longer_than_the_grace_fails_the_deploy(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.005)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 5.0)
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_DEAD_GRACE_S", 0.05)
+        fake_runner._status = {"container": "stopped", "ready": False}
+
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 502, r.text
+
+    def test_a_wait_shorter_than_the_grace_still_catches_a_dead_container(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.2)
+        fake_runner._status = {"container": "stopped", "ready": False}
+
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 502, r.text
 
     def test_row_is_deploying_while_the_wait_runs(
         self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch

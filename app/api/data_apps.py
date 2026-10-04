@@ -419,6 +419,7 @@ def _await_container_ready(slug: str, budget_s: float) -> str:
     if budget_s <= 0:
         return "starting"
     deadline = time.monotonic() + budget_s
+    dead_grace = min(_DEPLOY_DEAD_GRACE_S, budget_s / 2)
     dead_since: float | None = None
     while True:
         try:
@@ -430,7 +431,7 @@ def _await_container_ready(slug: str, budget_s: float) -> str:
         if status is not None and status.get("container") in ("stopped", "absent"):
             now = time.monotonic()
             dead_since = now if dead_since is None else dead_since
-            if now - dead_since >= _DEPLOY_DEAD_GRACE_S:
+            if now - dead_since >= dead_grace:
                 return "failed"
         else:
             dead_since = None
