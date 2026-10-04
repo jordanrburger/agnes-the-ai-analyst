@@ -740,6 +740,7 @@ from app.api.wallet_finance import router as wallet_finance_router
 from app.api.wallet_finance_access import router as wallet_finance_access_router
 from app.api.wallet_mandates import router as wallet_mandates_router
 from app.api.wallet_purchases import router as wallet_purchases_router
+from app.api.wallet_reports import router as wallet_reports_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_source_connections import router as source_connections_admin_router
@@ -3426,6 +3427,7 @@ def create_app() -> FastAPI:
     app.include_router(wallet_mandates_router)
     app.include_router(wallet_finance_router)
     app.include_router(wallet_purchases_router)
+    app.include_router(wallet_reports_router)
     app.include_router(wallet_access_router)
     app.include_router(wallet_finance_access_router)
     app.include_router(admin_support_secrets_router)

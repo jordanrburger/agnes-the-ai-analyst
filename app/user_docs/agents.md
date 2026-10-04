@@ -17,6 +17,12 @@ Two rules hold for every agent:
 - **It can never see more than you.** An agent works on *your* access,
   narrowed to what you attach to it. If you lose access to a table, your
   agent loses it too, straight away.
+- **The builder sees what you see; the agent sees what you attach.** The
+  conversation that helps you build an agent works on your whole access, like
+  your chat. The finished agent reaches only the data packages, memory and
+  files you attach under **Data & resources**, plus the semantic models you
+  hold or that belong to an attached data package. Data you can see in chat
+  but did not attach is out of its reach.
 - **Outside its scope it says it cannot help**, rather than guessing from
   data it was not given.
 

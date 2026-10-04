@@ -1,0 +1,67 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ADDRESS, OVERVIEW_V2, TX } from '../testing/fixtures'
+import { FundingGuidance, type FundingGuidanceProps } from './FundingGuidance'
+
+const PROPS: FundingGuidanceProps = {
+  network: OVERVIEW_V2.network,
+  funds: OVERVIEW_V2.funds,
+  asset: OVERVIEW_V2.asset,
+  address: OVERVIEW_V2.address,
+  last_deposit: OVERVIEW_V2.last_deposit,
+  low_balance_threshold_usd: OVERVIEW_V2.low_balance_threshold_usd,
+}
+
+afterEach(() => vi.restoreAllMocks())
+
+describe('FundingGuidance', () => {
+  it('funding guidance copies the address', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    render(<FundingGuidance {...PROPS} />)
+    expect(screen.getByText('Send USDC on Base Sepolia')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy address' }))
+    expect(writeText).toHaveBeenCalledWith(ADDRESS)
+    expect(await screen.findByText('Copied')).toBeInTheDocument()
+  })
+
+  it('warns that test funds have no value', () => {
+    render(<FundingGuidance {...PROPS} />)
+    expect(screen.getByText(/test network/)).toBeInTheDocument()
+    expect(screen.getByText(/no real value/)).toBeInTheDocument()
+  })
+
+  it('warns that real funds sent elsewhere are lost', () => {
+    render(<FundingGuidance {...PROPS} network="base" funds="real" />)
+    expect(screen.getByText('Send USDC on Base')).toBeInTheDocument()
+    expect(screen.getByText(/Real funds/)).toBeInTheDocument()
+    expect(screen.getByText(/another network or as another token is lost/)).toBeInTheDocument()
+  })
+
+  it('shows the last deposit with its explorer link', () => {
+    render(<FundingGuidance {...PROPS} />)
+    expect(screen.getByText('$100.00')).toBeInTheDocument()
+    expect(screen.getByText(/2026-10-01 12:00:00 UTC/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'View deposit on explorer' })).toHaveAttribute(
+      'href',
+      `https://sepolia.basescan.org/tx/${TX}`,
+    )
+  })
+
+  it('says when no deposit is recorded', () => {
+    render(<FundingGuidance {...PROPS} last_deposit={null} />)
+    expect(screen.getByText('No deposit recorded yet')).toBeInTheDocument()
+  })
+
+  it('shows the low-balance threshold exactly', () => {
+    render(<FundingGuidance {...PROPS} low_balance_threshold_usd="0.000001" />)
+    expect(
+      screen.getByText('Warns when the balance on chain falls below $0.000001'),
+    ).toBeInTheDocument()
+  })
+
+  it('says when no low-balance warning is set', () => {
+    render(<FundingGuidance {...PROPS} low_balance_threshold_usd={null} />)
+    expect(screen.getByText('No low-balance warning is set')).toBeInTheDocument()
+  })
+})

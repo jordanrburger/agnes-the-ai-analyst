@@ -12,7 +12,6 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppsRouteImport } from './routes/apps'
 import { Route as ArtifactsPreviewRouteImport } from './routes/artifacts-preview'
 import { Route as DocumentationRouteImport } from './routes/documentation'
-import { Route as WalletRouteImport } from './routes/wallet'
 import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
 import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
 import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
@@ -23,6 +22,11 @@ import { Route as AdminSyncRouteImport } from './routes/admin/sync'
 import { Route as AdminTokensRouteImport } from './routes/admin/tokens'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
+import { Route as WalletIndexRouteImport } from './routes/wallet/index'
+import { Route as WalletAccessRouteImport } from './routes/wallet/access'
+import { Route as WalletNoticesRouteImport } from './routes/wallet/notices'
+import { Route as WalletReconciliationRouteImport } from './routes/wallet/reconciliation'
+import { Route as WalletSettingsRouteImport } from './routes/wallet/settings'
 import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
 import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
 import { Route as AdminStoreIndexRouteImport } from './routes/admin/store/index'
@@ -30,6 +34,11 @@ import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
 import { Route as AdminStudioSuggestionsRouteImport } from './routes/admin/studio/suggestions'
 import { Route as CatalogPSlugRouteImport } from './routes/catalog/p/$slug'
 import { Route as CatalogTTable_idRouteImport } from './routes/catalog/t/$table_id'
+import { Route as WalletAllowancesIndexRouteImport } from './routes/wallet/allowances/index'
+import { Route as WalletMandatesIndexRouteImport } from './routes/wallet/mandates/index'
+import { Route as WalletMerchantsIndexRouteImport } from './routes/wallet/merchants/index'
+import { Route as WalletPurchasesIndexRouteImport } from './routes/wallet/purchases/index'
+import { Route as WalletPurchasesPurchase_idRouteImport } from './routes/wallet/purchases/$purchase_id'
 import { Route as AdminMcpToolsTool_idGrantsRouteImport } from './routes/admin/mcp-tools/$tool_id/grants'
 import { Route as AdminStoreSubmissionsIndexRouteImport } from './routes/admin/store/submissions/index'
 import { Route as AdminStoreSubmissionsSubmission_idRouteImport } from './routes/admin/store/submissions/$submission_id'
@@ -47,11 +56,6 @@ const ArtifactsPreviewRoute = ArtifactsPreviewRouteImport.update({
 const DocumentationRoute = DocumentationRouteImport.update({
   id: '/documentation',
   path: '/documentation',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const WalletRoute = WalletRouteImport.update({
-  id: '/wallet',
-  path: '/wallet',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminAgentsRoute = AdminAgentsRouteImport.update({
@@ -104,6 +108,31 @@ const MeMemoryMiningRoute = MeMemoryMiningRouteImport.update({
   path: '/me/memory-mining',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WalletIndexRoute = WalletIndexRouteImport.update({
+  id: '/wallet/',
+  path: '/wallet/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WalletAccessRoute = WalletAccessRouteImport.update({
+  id: '/wallet/access',
+  path: '/wallet/access',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WalletNoticesRoute = WalletNoticesRouteImport.update({
+  id: '/wallet/notices',
+  path: '/wallet/notices',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WalletReconciliationRoute = WalletReconciliationRouteImport.update({
+  id: '/wallet/reconciliation',
+  path: '/wallet/reconciliation',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WalletSettingsRoute = WalletSettingsRouteImport.update({
+  id: '/wallet/settings',
+  path: '/wallet/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminDataPackagesIndexRoute = AdminDataPackagesIndexRouteImport.update({
   id: '/admin/data-packages/',
   path: '/admin/data-packages/',
@@ -140,6 +169,32 @@ const CatalogTTable_idRoute = CatalogTTable_idRouteImport.update({
   path: '/catalog/t/$table_id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WalletAllowancesIndexRoute = WalletAllowancesIndexRouteImport.update({
+  id: '/wallet/allowances/',
+  path: '/wallet/allowances/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WalletMandatesIndexRoute = WalletMandatesIndexRouteImport.update({
+  id: '/wallet/mandates/',
+  path: '/wallet/mandates/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WalletMerchantsIndexRoute = WalletMerchantsIndexRouteImport.update({
+  id: '/wallet/merchants/',
+  path: '/wallet/merchants/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WalletPurchasesIndexRoute = WalletPurchasesIndexRouteImport.update({
+  id: '/wallet/purchases/',
+  path: '/wallet/purchases/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WalletPurchasesPurchase_idRoute =
+  WalletPurchasesPurchase_idRouteImport.update({
+    id: '/wallet/purchases/$purchase_id',
+    path: '/wallet/purchases/$purchase_id',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AdminMcpToolsTool_idGrantsRoute =
   AdminMcpToolsTool_idGrantsRouteImport.update({
     id: '/admin/mcp-tools/$tool_id/grants',
@@ -163,7 +218,6 @@ export interface FileRoutesByFullPath {
   '/apps': typeof AppsRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
-  '/wallet': typeof WalletRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
@@ -174,13 +228,23 @@ export interface FileRoutesByFullPath {
   '/admin/tokens': typeof AdminTokensRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
+  '/wallet/access': typeof WalletAccessRoute
+  '/wallet/notices': typeof WalletNoticesRoute
+  '/wallet/reconciliation': typeof WalletReconciliationRoute
+  '/wallet/settings': typeof WalletSettingsRoute
+  '/wallet/': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
+  '/wallet/allowances/': typeof WalletAllowancesIndexRoute
+  '/wallet/mandates/': typeof WalletMandatesIndexRoute
+  '/wallet/merchants/': typeof WalletMerchantsIndexRoute
+  '/wallet/purchases/': typeof WalletPurchasesIndexRoute
   '/admin/mcp-tools/$tool_id/grants': typeof AdminMcpToolsTool_idGrantsRoute
   '/admin/store/submissions/$submission_id': typeof AdminStoreSubmissionsSubmission_idRoute
   '/admin/store/submissions/': typeof AdminStoreSubmissionsIndexRoute
@@ -189,7 +253,6 @@ export interface FileRoutesByTo {
   '/apps': typeof AppsRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
-  '/wallet': typeof WalletRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
@@ -200,13 +263,23 @@ export interface FileRoutesByTo {
   '/admin/tokens': typeof AdminTokensRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
+  '/wallet/access': typeof WalletAccessRoute
+  '/wallet/notices': typeof WalletNoticesRoute
+  '/wallet/reconciliation': typeof WalletReconciliationRoute
+  '/wallet/settings': typeof WalletSettingsRoute
+  '/wallet': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/data-packages': typeof AdminDataPackagesIndexRoute
   '/admin/store': typeof AdminStoreIndexRoute
+  '/wallet/allowances': typeof WalletAllowancesIndexRoute
+  '/wallet/mandates': typeof WalletMandatesIndexRoute
+  '/wallet/merchants': typeof WalletMerchantsIndexRoute
+  '/wallet/purchases': typeof WalletPurchasesIndexRoute
   '/admin/mcp-tools/$tool_id/grants': typeof AdminMcpToolsTool_idGrantsRoute
   '/admin/store/submissions/$submission_id': typeof AdminStoreSubmissionsSubmission_idRoute
   '/admin/store/submissions': typeof AdminStoreSubmissionsIndexRoute
@@ -216,7 +289,6 @@ export interface FileRoutesById {
   '/apps': typeof AppsRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
-  '/wallet': typeof WalletRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
@@ -227,13 +299,23 @@ export interface FileRoutesById {
   '/admin/tokens': typeof AdminTokensRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
+  '/wallet/access': typeof WalletAccessRoute
+  '/wallet/notices': typeof WalletNoticesRoute
+  '/wallet/reconciliation': typeof WalletReconciliationRoute
+  '/wallet/settings': typeof WalletSettingsRoute
+  '/wallet/': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
+  '/wallet/allowances/': typeof WalletAllowancesIndexRoute
+  '/wallet/mandates/': typeof WalletMandatesIndexRoute
+  '/wallet/merchants/': typeof WalletMerchantsIndexRoute
+  '/wallet/purchases/': typeof WalletPurchasesIndexRoute
   '/admin/mcp-tools/$tool_id/grants': typeof AdminMcpToolsTool_idGrantsRoute
   '/admin/store/submissions/$submission_id': typeof AdminStoreSubmissionsSubmission_idRoute
   '/admin/store/submissions/': typeof AdminStoreSubmissionsIndexRoute
@@ -244,7 +326,6 @@ export interface FileRouteTypes {
     | '/apps'
     | '/artifacts-preview'
     | '/documentation'
-    | '/wallet'
     | '/admin/agents'
     | '/admin/issues'
     | '/admin/knowledge-digests'
@@ -255,13 +336,23 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/connections/$source_id'
     | '/me/memory-mining'
+    | '/wallet/access'
+    | '/wallet/notices'
+    | '/wallet/reconciliation'
+    | '/wallet/settings'
+    | '/wallet/'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/catalog/p/$slug'
     | '/catalog/t/$table_id'
+    | '/wallet/purchases/$purchase_id'
     | '/admin/data-packages/'
     | '/admin/store/'
+    | '/wallet/allowances/'
+    | '/wallet/mandates/'
+    | '/wallet/merchants/'
+    | '/wallet/purchases/'
     | '/admin/mcp-tools/$tool_id/grants'
     | '/admin/store/submissions/$submission_id'
     | '/admin/store/submissions/'
@@ -270,7 +361,6 @@ export interface FileRouteTypes {
     | '/apps'
     | '/artifacts-preview'
     | '/documentation'
-    | '/wallet'
     | '/admin/agents'
     | '/admin/issues'
     | '/admin/knowledge-digests'
@@ -281,13 +371,23 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/connections/$source_id'
     | '/me/memory-mining'
+    | '/wallet/access'
+    | '/wallet/notices'
+    | '/wallet/reconciliation'
+    | '/wallet/settings'
+    | '/wallet'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/catalog/p/$slug'
     | '/catalog/t/$table_id'
+    | '/wallet/purchases/$purchase_id'
     | '/admin/data-packages'
     | '/admin/store'
+    | '/wallet/allowances'
+    | '/wallet/mandates'
+    | '/wallet/merchants'
+    | '/wallet/purchases'
     | '/admin/mcp-tools/$tool_id/grants'
     | '/admin/store/submissions/$submission_id'
     | '/admin/store/submissions'
@@ -296,7 +396,6 @@ export interface FileRouteTypes {
     | '/apps'
     | '/artifacts-preview'
     | '/documentation'
-    | '/wallet'
     | '/admin/agents'
     | '/admin/issues'
     | '/admin/knowledge-digests'
@@ -307,13 +406,23 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/connections/$source_id'
     | '/me/memory-mining'
+    | '/wallet/access'
+    | '/wallet/notices'
+    | '/wallet/reconciliation'
+    | '/wallet/settings'
+    | '/wallet/'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/catalog/p/$slug'
     | '/catalog/t/$table_id'
+    | '/wallet/purchases/$purchase_id'
     | '/admin/data-packages/'
     | '/admin/store/'
+    | '/wallet/allowances/'
+    | '/wallet/mandates/'
+    | '/wallet/merchants/'
+    | '/wallet/purchases/'
     | '/admin/mcp-tools/$tool_id/grants'
     | '/admin/store/submissions/$submission_id'
     | '/admin/store/submissions/'
@@ -323,7 +432,6 @@ export interface RootRouteChildren {
   AppsRoute: typeof AppsRoute
   ArtifactsPreviewRoute: typeof ArtifactsPreviewRoute
   DocumentationRoute: typeof DocumentationRoute
-  WalletRoute: typeof WalletRoute
   AdminAgentsRoute: typeof AdminAgentsRoute
   AdminIssuesRoute: typeof AdminIssuesRoute
   AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
@@ -334,13 +442,23 @@ export interface RootRouteChildren {
   AdminTokensRoute: typeof AdminTokensRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
   MeMemoryMiningRoute: typeof MeMemoryMiningRoute
+  WalletAccessRoute: typeof WalletAccessRoute
+  WalletNoticesRoute: typeof WalletNoticesRoute
+  WalletReconciliationRoute: typeof WalletReconciliationRoute
+  WalletSettingsRoute: typeof WalletSettingsRoute
+  WalletIndexRoute: typeof WalletIndexRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
   AdminStoreLintRoute: typeof AdminStoreLintRoute
   AdminStudioSuggestionsRoute: typeof AdminStudioSuggestionsRoute
   CatalogPSlugRoute: typeof CatalogPSlugRoute
   CatalogTTable_idRoute: typeof CatalogTTable_idRoute
+  WalletPurchasesPurchase_idRoute: typeof WalletPurchasesPurchase_idRoute
   AdminDataPackagesIndexRoute: typeof AdminDataPackagesIndexRoute
   AdminStoreIndexRoute: typeof AdminStoreIndexRoute
+  WalletAllowancesIndexRoute: typeof WalletAllowancesIndexRoute
+  WalletMandatesIndexRoute: typeof WalletMandatesIndexRoute
+  WalletMerchantsIndexRoute: typeof WalletMerchantsIndexRoute
+  WalletPurchasesIndexRoute: typeof WalletPurchasesIndexRoute
   AdminMcpToolsTool_idGrantsRoute: typeof AdminMcpToolsTool_idGrantsRoute
   AdminStoreSubmissionsSubmission_idRoute: typeof AdminStoreSubmissionsSubmission_idRoute
   AdminStoreSubmissionsIndexRoute: typeof AdminStoreSubmissionsIndexRoute
@@ -367,13 +485,6 @@ declare module '@tanstack/react-router' {
       path: '/documentation'
       fullPath: '/documentation'
       preLoaderRoute: typeof DocumentationRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/wallet': {
-      id: '/wallet'
-      path: '/wallet'
-      fullPath: '/wallet'
-      preLoaderRoute: typeof WalletRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/agents': {
@@ -446,6 +557,41 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MeMemoryMiningRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/wallet/': {
+      id: '/wallet/'
+      path: '/wallet'
+      fullPath: '/wallet/'
+      preLoaderRoute: typeof WalletIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/wallet/access': {
+      id: '/wallet/access'
+      path: '/wallet/access'
+      fullPath: '/wallet/access'
+      preLoaderRoute: typeof WalletAccessRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/wallet/notices': {
+      id: '/wallet/notices'
+      path: '/wallet/notices'
+      fullPath: '/wallet/notices'
+      preLoaderRoute: typeof WalletNoticesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/wallet/reconciliation': {
+      id: '/wallet/reconciliation'
+      path: '/wallet/reconciliation'
+      fullPath: '/wallet/reconciliation'
+      preLoaderRoute: typeof WalletReconciliationRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/wallet/settings': {
+      id: '/wallet/settings'
+      path: '/wallet/settings'
+      fullPath: '/wallet/settings'
+      preLoaderRoute: typeof WalletSettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/data-packages/': {
       id: '/admin/data-packages/'
       path: '/admin/data-packages'
@@ -495,6 +641,41 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CatalogTTable_idRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/wallet/allowances/': {
+      id: '/wallet/allowances/'
+      path: '/wallet/allowances'
+      fullPath: '/wallet/allowances/'
+      preLoaderRoute: typeof WalletAllowancesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/wallet/mandates/': {
+      id: '/wallet/mandates/'
+      path: '/wallet/mandates'
+      fullPath: '/wallet/mandates/'
+      preLoaderRoute: typeof WalletMandatesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/wallet/merchants/': {
+      id: '/wallet/merchants/'
+      path: '/wallet/merchants'
+      fullPath: '/wallet/merchants/'
+      preLoaderRoute: typeof WalletMerchantsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/wallet/purchases/': {
+      id: '/wallet/purchases/'
+      path: '/wallet/purchases'
+      fullPath: '/wallet/purchases/'
+      preLoaderRoute: typeof WalletPurchasesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/wallet/purchases/$purchase_id': {
+      id: '/wallet/purchases/$purchase_id'
+      path: '/wallet/purchases/$purchase_id'
+      fullPath: '/wallet/purchases/$purchase_id'
+      preLoaderRoute: typeof WalletPurchasesPurchase_idRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/mcp-tools/$tool_id/grants': {
       id: '/admin/mcp-tools/$tool_id/grants'
       path: '/admin/mcp-tools/$tool_id/grants'
@@ -523,7 +704,6 @@ const rootRouteChildren: RootRouteChildren = {
   AppsRoute: AppsRoute,
   ArtifactsPreviewRoute: ArtifactsPreviewRoute,
   DocumentationRoute: DocumentationRoute,
-  WalletRoute: WalletRoute,
   AdminAgentsRoute: AdminAgentsRoute,
   AdminIssuesRoute: AdminIssuesRoute,
   AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
@@ -534,13 +714,23 @@ const rootRouteChildren: RootRouteChildren = {
   AdminTokensRoute: AdminTokensRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
   MeMemoryMiningRoute: MeMemoryMiningRoute,
+  WalletAccessRoute: WalletAccessRoute,
+  WalletNoticesRoute: WalletNoticesRoute,
+  WalletReconciliationRoute: WalletReconciliationRoute,
+  WalletSettingsRoute: WalletSettingsRoute,
+  WalletIndexRoute: WalletIndexRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
   AdminStoreLintRoute: AdminStoreLintRoute,
   AdminStudioSuggestionsRoute: AdminStudioSuggestionsRoute,
   CatalogPSlugRoute: CatalogPSlugRoute,
   CatalogTTable_idRoute: CatalogTTable_idRoute,
+  WalletPurchasesPurchase_idRoute: WalletPurchasesPurchase_idRoute,
   AdminDataPackagesIndexRoute: AdminDataPackagesIndexRoute,
   AdminStoreIndexRoute: AdminStoreIndexRoute,
+  WalletAllowancesIndexRoute: WalletAllowancesIndexRoute,
+  WalletMandatesIndexRoute: WalletMandatesIndexRoute,
+  WalletMerchantsIndexRoute: WalletMerchantsIndexRoute,
+  WalletPurchasesIndexRoute: WalletPurchasesIndexRoute,
   AdminMcpToolsTool_idGrantsRoute: AdminMcpToolsTool_idGrantsRoute,
   AdminStoreSubmissionsSubmission_idRoute:
     AdminStoreSubmissionsSubmission_idRoute,

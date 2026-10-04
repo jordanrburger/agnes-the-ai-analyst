@@ -1487,6 +1487,35 @@ def test_tables_delete_without_yes_prompts():
     mock_delete.assert_not_called()
 
 
+def test_share_broad_share_with_row_policy_packages_prints_the_server_hint():
+    groups = _mock_response(200, _SHARE_GROUPS)
+    put_resp = _mock_response(
+        409,
+        {
+            "detail": {
+                "error": "broad_share_needs_confirmation",
+                "data_package_ids": ["pkg_sales", "pkg_kpi"],
+                "rls_package_ids": ["pkg_sales"],
+                "hint": (
+                    "This app is shared broadly while still in 'owner' data identity. "
+                    "Row-level access policies apply to: pkg_sales. "
+                    "Resend with confirm_broad_share=true to share anyway."
+                ),
+            }
+        },
+    )
+    with (
+        patch("cli.commands.data_apps.api_get", return_value=groups),
+        patch("cli.commands.data_apps.api_put", return_value=put_resp),
+    ):
+        result = runner.invoke(app, ["app", "share", "kbc-x", "--group", "analysts"])
+    assert result.exit_code != 0
+    output = result.output + str(result.stderr_bytes or b"")
+    assert "pkg_sales" in output
+    assert "--confirm-broad-share" in output
+    assert "confirm_broad_share=true" not in output
+
+
 def test_show_prefers_the_friendly_state_label():
     fake = _mock_response(
         200,

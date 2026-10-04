@@ -251,6 +251,8 @@ def _detail(resp) -> str:
         # can actually paste (Devin Review, round 2).
         if code == "recipient_missing_package_grant" and detail.get("hint"):
             return detail["hint"].replace("confirm_broad_share=true", "--confirm-broad-share")
+        if code == "broad_share_needs_confirmation" and detail.get("rls_package_ids") and detail.get("hint"):
+            return detail["hint"].replace("confirm_broad_share=true", "--confirm-broad-share")
         # Deploy-time exposure scan (#1946): a structured `{"error": ...}`
         # detail rather than a bare string — look up the code, findings (if
         # any) are printed separately by the caller.

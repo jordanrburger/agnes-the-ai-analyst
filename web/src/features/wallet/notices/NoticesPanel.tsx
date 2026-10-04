@@ -1,0 +1,117 @@
+import { Button, Select, type SelectItem } from '@keboola/design'
+import { useInfiniteQuery } from '@tanstack/react-query'
+import { useMemo } from 'react'
+import { IndexSection, Note } from '../../../patterns'
+import { NOTICE_LIMIT, noticesKeys, type NoticeCursor, type NoticesApi } from '../api/notices'
+import { errorText } from '../format'
+import { noticeColumns } from './columns'
+import { NOTICE_KINDS } from './kinds'
+import type { NoticeSearch } from './search'
+
+const ANY_KIND = 'any'
+
+const KIND_ITEMS: SelectItem[] = [
+  { value: ANY_KIND, label: 'Any kind' },
+  ...Object.entries(NOTICE_KINDS).map(([value, text]) => ({ value, label: text.label })),
+]
+
+export interface NoticesPanelProps {
+  client: NoticesApi
+  search: NoticeSearch
+  onSearch: (next: NoticeSearch) => void
+  network?: string | null
+  liveCount?: number
+}
+
+function LiveNote({ liveCount }: { liveCount?: number }) {
+  const live =
+    liveCount === undefined
+      ? 'Live conditions appear at the top of the page while they last.'
+      : liveCount === 0
+        ? 'No live conditions right now.'
+        : `${liveCount} live ${liveCount === 1 ? 'condition is' : 'conditions are'} shown at the top of the page while ${liveCount === 1 ? 'it lasts' : 'they last'}.`
+  return (
+    <section aria-label="Live conditions and the notice log">
+      <Note tone="neutral">
+        <span>
+          {live} The log below keeps every notice that was raised, including those whose condition
+          has ended. A notice that was sent is not the same as handled.
+        </span>
+      </Note>
+    </section>
+  )
+}
+
+export function NoticesPanel({ client, search, onSearch, network, liveCount }: NoticesPanelProps) {
+  const kind = search.kind ?? ''
+  const columns = useMemo(() => noticeColumns(network), [network])
+  const notices = useInfiniteQuery({
+    queryKey: noticesKeys.list(kind),
+    queryFn: ({ pageParam }) => client.list(kind, pageParam),
+    initialPageParam: undefined as NoticeCursor | undefined,
+    getNextPageParam: (last) => {
+      const oldest = last[last.length - 1]
+      return last.length === NOTICE_LIMIT && oldest
+        ? { before: oldest.created_at, id: oldest.id }
+        : undefined
+    },
+  })
+  const rows = notices.data?.pages.flat()
+  return (
+    <>
+      <LiveNote liveCount={liveCount} />
+      <IndexSection
+        title="Notice log"
+        actions={
+          <div className="tw:flex tw:items-center tw:gap-2">
+            <Select
+              id="wallet-notice-kind"
+              aria-label="Notice kind"
+              sizing="small"
+              items={KIND_ITEMS}
+              value={kind || ANY_KIND}
+              onValueChange={(value) => onSearch(value === ANY_KIND ? {} : { kind: value })}
+            />
+            {kind && (
+              <Button type="button" variant="outline" size="small" onClick={() => onSearch({})}>
+                Clear filters
+              </Button>
+            )}
+          </div>
+        }
+        query={{
+          data: rows,
+          isPending: notices.isPending,
+          isError: notices.isError && !notices.isFetchNextPageError,
+          error: notices.isFetchNextPageError ? null : notices.error,
+        }}
+        count={{ noun: 'notice' }}
+        body={{
+          columns,
+          rowKey: (n) => n.id,
+          messages: {
+            loading: 'Loading notices…',
+            empty: kind ? 'No notices of the selected kind.' : 'No wallet notices yet.',
+            failed: notices.error
+              ? 'Failed to load notices: ' + errorText(notices.error)
+              : undefined,
+          },
+        }}
+      />
+      {notices.isFetchNextPageError && (
+        <p role="alert">Failed to load older notices: {errorText(notices.error)}</p>
+      )}
+      {notices.hasNextPage && (
+        <Button
+          type="button"
+          variant="outline"
+          size="small"
+          disabled={notices.isFetchingNextPage}
+          onClick={() => void notices.fetchNextPage()}
+        >
+          {notices.isFetchingNextPage ? 'Loading…' : 'Load older'}
+        </Button>
+      )}
+    </>
+  )
+}
