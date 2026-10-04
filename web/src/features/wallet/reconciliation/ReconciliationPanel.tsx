@@ -13,6 +13,7 @@ import { useWalletApi } from '../shell/useWalletOverview'
 import { DateBridge } from './DateBridge'
 import { LedgerSection } from './LedgerSection'
 import { NowFacts } from './NowFacts'
+import { dayBefore } from './period'
 import { PeriodPicker } from './PeriodPicker'
 import { PeriodStatement } from './PeriodStatement'
 
@@ -24,7 +25,7 @@ export interface ReconciliationPanelProps {
 }
 
 function purchasesHref(period: PeriodBounds): string {
-  return `/wallet/purchases?${new URLSearchParams({ since: period.since, until: period.until }).toString()}`
+  return `/wallet/purchases?${new URLSearchParams({ since: period.since, until: dayBefore(period.until) }).toString()}`
 }
 
 export function ReconciliationPanel({ period, kind, onPeriod, onKind }: ReconciliationPanelProps) {

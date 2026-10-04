@@ -234,7 +234,13 @@ describe('reconciliation', () => {
   it('links the period to its purchases', async () => {
     renderAt(SEPTEMBER)
     const link = await screen.findByRole('link', { name: 'View purchases reserved in this period' })
-    expect(link.getAttribute('href')).toBe('/wallet/purchases?since=2026-09-01&until=2026-10-01')
+    expect(link.getAttribute('href')).toBe('/wallet/purchases?since=2026-09-01&until=2026-09-30')
+  })
+
+  it('purchases link sends the inclusive last day of a custom range', async () => {
+    renderAt(`${PAGE}?since=2026-08-01&until=2026-08-16`)
+    const link = await screen.findByRole('link', { name: 'View purchases reserved in this period' })
+    expect(link.getAttribute('href')).toBe('/wallet/purchases?since=2026-08-01&until=2026-08-15')
   })
 
   it('ledger csv link carries the period', async () => {
