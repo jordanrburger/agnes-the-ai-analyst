@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../api/client'
 import type { Bootstrap } from '../bootstrap'
@@ -82,6 +82,7 @@ function mount(
   overrides: Record<string, Handler> = {},
   url = '/artifacts-preview',
   facets: Record<string, unknown> = FACETS,
+  isAdmin = false,
 ) {
   handlers.set('GET /api/artifacts', listHandler())
   handlers.set('GET /api/artifacts/facets', () => json(facets))
@@ -97,7 +98,7 @@ function mount(
   })
   const api = createApiClient('csrf-test', 'http://localhost')
   const bootstrap: Bootstrap = {
-    user: { id: 'u-me', email: 'ada@example.com', name: 'Ada', is_admin: false },
+    user: { id: 'u-me', email: 'ada@example.com', name: 'Ada', is_admin: isAdmin },
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: '/artifacts-preview',
@@ -108,6 +109,28 @@ function mount(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
+  )
+}
+
+function mockWidth(width: number) {
+  class FakeResizeObserver {
+    constructor(private readonly callback: (entries: unknown[]) => void) {}
+    observe(target: Element) {
+      this.callback([{ contentRect: { width }, target }])
+    }
+    unobserve() {}
+    disconnect() {}
+  }
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+}
+
+function pane(name: string) {
+  return document.querySelector(`[data-pane="${name}"]`)
+}
+
+function facetRequests() {
+  return requests.filter(
+    (r) => r.method === 'GET' && new URL(r.url).pathname === '/api/artifacts/facets',
   )
 }
 
@@ -133,25 +156,44 @@ describe('ArtifactsPreviewPage', () => {
     expect(listRequests('final')[0]?.url).toContain('limit=5')
     expect(listRequests('draft')[0]?.url).toContain('limit=25')
     expect(new URL(listRequests('final')[0]!.url).searchParams.get('include_trashed')).toBe('false')
-    expect(screen.getByRole('heading', { name: 'Final' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Drafts' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /^Final/ })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /^Drafts/ })).toBeInTheDocument()
   })
 
   it('drops the owner and access columns on a narrow screen', async () => {
-    vi.stubGlobal('matchMedia', (q: string) => ({
-      matches: q === '(max-width: 900px)',
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }))
+    mockWidth(600)
     mount()
     await screen.findByText('Rough notes')
+    expect(screen.getByRole('combobox', { name: 'Collection' })).toBeInTheDocument()
     expect(screen.queryByText('Grace Hopper')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Copy link to/ })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Rough notes' }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByRole('button', { name: 'Watch' })).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Copy link' })).toBeInTheDocument()
-    vi.unstubAllGlobals()
+    expect(pane('sidebar')).toBeNull()
+  })
+
+  it('shows three panes on a wide page once something is selected', async () => {
+    mockWidth(1300)
+    mount()
+    await screen.findByText('Rough notes')
+    expect(pane('sidebar')).not.toBeNull()
+    expect(pane('list')).not.toBeNull()
+    expect(pane('inspector')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Rough notes' }))
+    await screen.findByRole('dialog')
+    expect(pane('inspector')).not.toBeNull()
+  })
+
+  it('keeps the inspector out of the layout on a medium page', async () => {
+    mockWidth(900)
+    mount()
+    await screen.findByText('Rough notes')
+    expect(pane('sidebar')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Rough notes' }))
+    await screen.findByRole('dialog')
+    expect(pane('inspector')).toBeNull()
   })
 
   it('records the visit once on load with a POST, never on the GET', async () => {
@@ -357,12 +399,122 @@ describe('ArtifactsPreviewPage', () => {
     )
   })
 
-  it('empty final shows view drafts', async () => {
+  it('hides the Final section entirely when it has no rows', async () => {
     mount({ 'GET /api/artifacts': listHandler([], DRAFT_ROWS) })
+    expect(await screen.findByText('Rough notes')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /^Final/ })).toBeNull()
+    expect(screen.getByRole('heading', { name: /^Drafts/ })).toBeInTheDocument()
+  })
+
+  it('empty final tab shows view drafts', async () => {
+    mount({ 'GET /api/artifacts': listHandler([], DRAFT_ROWS) }, '/artifacts-preview?status=final')
     expect(await screen.findByText('No final documents yet.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'View drafts' }))
     await waitFor(() => expect(screen.queryByText('No final documents yet.')).toBeNull())
     expect(await screen.findByText('Rough notes')).toBeInTheDocument()
+  })
+
+  it('offers to show all final documents beyond the first five', async () => {
+    mount({
+      'GET /api/artifacts': (req) => {
+        const status = new URL(req.url).searchParams.get('status')
+        const data = status === 'final' ? FINAL_ROWS : status === 'draft' ? DRAFT_ROWS : []
+        const total = status === 'final' ? 7 : data.length
+        return json({ data, total, limit: 25, offset: 0, view: 'all' })
+      },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all 7 final →' }))
+    await waitFor(() =>
+      expect(listRequests('final').some((r) => r.url.includes('limit=25'))).toBe(true),
+    )
+  })
+
+  it('shows skeleton rows while the list loads', async () => {
+    mount({ 'GET /api/artifacts': () => new Promise<Response>(() => {}) })
+    expect(await screen.findByLabelText('Loading artifacts')).toBeInTheDocument()
+    expect(screen.queryByText('Quarterly review')).toBeNull()
+  })
+
+  it('carries sort and live data in the URL, the requests and the facets', async () => {
+    mount({}, '/artifacts-preview?sort=title&live=true')
+    await screen.findByText('Quarterly review')
+    for (const status of ['final', 'draft']) {
+      const params = new URL(listRequests(status)[0]!.url).searchParams
+      expect(params.get('sort')).toBe('title')
+      expect(params.get('has_live_data')).toBe('true')
+    }
+    expect(
+      facetRequests().some((r) => new URL(r.url).searchParams.get('has_live_data') === 'true'),
+    ).toBe(true)
+    expect(screen.getByRole('switch', { name: 'Live data' })).toBeChecked()
+  })
+
+  it('the live data switch refetches with has_live_data', async () => {
+    mount()
+    await screen.findByText('Quarterly review')
+    expect(new URL(listRequests('final')[0]!.url).searchParams.has('has_live_data')).toBe(false)
+    fireEvent.click(screen.getByRole('switch', { name: 'Live data' }))
+    await waitFor(() =>
+      expect(
+        listRequests('final').some(
+          (r) => new URL(r.url).searchParams.get('has_live_data') === 'true',
+        ),
+      ).toBe(true),
+    )
+  })
+
+  it('lists All on instance for admins only', async () => {
+    mount()
+    await screen.findByText('Quarterly review')
+    expect(screen.queryByRole('button', { name: /All on instance/ })).toBeNull()
+    cleanup()
+    mount({}, '/artifacts-preview', FACETS, true)
+    expect(await screen.findByRole('button', { name: /All on instance/ })).toBeInTheDocument()
+  })
+
+  it('the instance view asks the API for view=instance', async () => {
+    mount({}, '/artifacts-preview?view=instance', FACETS, true)
+    await screen.findByText('Quarterly review')
+    expect(new URL(listRequests('final')[0]!.url).searchParams.get('view')).toBe('instance')
+  })
+
+  it('arrow keys move the selection and Escape closes the inspector', async () => {
+    mount()
+    await screen.findByText('Quarterly review')
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' })
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getAllByText('Quarterly review').length).toBeGreaterThan(0)
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' })
+    await waitFor(() =>
+      expect(within(screen.getByRole('dialog')).getAllByText('Rough notes').length).toBeGreaterThan(
+        0,
+      ),
+    )
+    fireEvent.keyDown(document.body, { key: 'ArrowUp' })
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('dialog')).getAllByText('Quarterly review').length,
+      ).toBeGreaterThan(0),
+    )
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('the slash key focuses the search field', async () => {
+    mount()
+    await screen.findByText('Quarterly review')
+    fireEvent.keyDown(document.body, { key: '/' })
+    expect(screen.getByRole('searchbox', { name: 'Search artifacts' })).toHaveFocus()
+  })
+
+  it('explains what artifacts are for with a way to try it', async () => {
+    mount()
+    await screen.findByText('Quarterly review')
+    fireEvent.click(screen.getByRole('button', { name: 'What artifacts are for' }))
+    expect(await screen.findByText('Meeting prep that becomes the deck')).toBeInTheDocument()
+    const links = screen.getAllByRole('link', { name: /^Try it/ })
+    expect(links).toHaveLength(6)
+    expect(links[0]).toHaveAttribute('href', '/artifacts?new=1')
   })
 
   it('shows the empty-instance state with a way to publish', async () => {
@@ -418,16 +570,10 @@ describe('ArtifactsPreviewPage', () => {
         }),
       ]),
     })
-    const mark = await screen.findByText('pricing')
+    const mark = await screen.findByText('pricing', { selector: 'mark' })
     expect(mark.tagName).toBe('MARK')
     expect(screen.getByText(/a <b>/)).toBeInTheDocument()
   })
-
-  function facetRequests() {
-    return requests.filter(
-      (r) => r.method === 'GET' && new URL(r.url).pathname === '/api/artifacts/facets',
-    )
-  }
 
   it('the All collection fetches facets once', async () => {
     mount()
