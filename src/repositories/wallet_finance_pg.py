@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
@@ -45,6 +45,18 @@ _DETAIL_COLUMNS = (
 )
 
 
+_PURCHASE_STATES = frozenset({"reserved", "signed", "settled", "released", "refused"})
+
+
+class InvalidFinanceQuery(ValueError):
+    pass
+
+
+def _aware(value: datetime | None, name: str) -> None:
+    if value is not None and (not isinstance(value, datetime) or value.tzinfo is None):
+        raise InvalidFinanceQuery(f"{name} must be a timezone-aware datetime")
+
+
 @dataclass(frozen=True)
 class PurchaseFilter:
     user_id: str | None = None
@@ -66,14 +78,14 @@ class PurchasePage:
 
 def _check_limit(limit: int) -> None:
     if limit < 1 or limit > MAX_PAGE:
-        raise ValueError(f"limit must be between 1 and {MAX_PAGE}")
+        raise InvalidFinanceQuery(f"limit must be between 1 and {MAX_PAGE}")
 
 
 def _check_sort(sort: str, order: str) -> None:
     if sort not in _SORT_COLUMNS:
-        raise ValueError(f"unknown sort: {sort}")
+        raise InvalidFinanceQuery(f"unknown sort: {sort}")
     if order not in ("asc", "desc"):
-        raise ValueError(f"unknown order: {order}")
+        raise InvalidFinanceQuery(f"unknown order: {order}")
 
 
 def _purchase_where(f: PurchaseFilter) -> tuple[list[str], dict[str, Any]]:
@@ -88,6 +100,11 @@ def _purchase_where(f: PurchaseFilter) -> tuple[list[str], dict[str, Any]]:
         if value is not None:
             clauses.append(f"{column} = :{name}")
             params[name] = value
+    unknown = set(f.states) - _PURCHASE_STATES
+    if unknown:
+        raise InvalidFinanceQuery(f"unknown purchase state: {sorted(unknown)}")
+    _aware(f.since, "since")
+    _aware(f.until, "until")
     if f.states:
         clauses.append("p.state IN :states")
         params["states"] = tuple(f.states)
@@ -104,9 +121,23 @@ def _where_sql(clauses: list[str]) -> str:
     return f" WHERE {' AND '.join(clauses)}" if clauses else ""
 
 
-def _keyset(column: str, id_column: str, order: str, after: tuple[Any, str] | None) -> tuple[list[str], dict[str, Any]]:
+def _check_position(after: Any, value_type: Literal["time", "int"]) -> None:
+    if not isinstance(after, tuple) or len(after) != 2 or not isinstance(after[1], str):
+        raise InvalidFinanceQuery("position must be a (value, id) pair")
+    value = after[0]
+    if value_type == "time":
+        if not isinstance(value, datetime) or value.tzinfo is None:
+            raise InvalidFinanceQuery("position value must be a timezone-aware datetime")
+    elif not isinstance(value, int) or isinstance(value, bool):
+        raise InvalidFinanceQuery("position value must be an integer")
+
+
+def _keyset(
+    column: str, id_column: str, order: str, after: tuple[Any, str] | None, value_type: Literal["time", "int"]
+) -> tuple[list[str], dict[str, Any]]:
     if after is None:
         return [], {}
+    _check_position(after, value_type)
     op = "<" if order == "desc" else ">"
     return [f"({column}, {id_column}) {op} (:after_value, :after_id)"], {
         "after_value": after[0],
@@ -172,8 +203,10 @@ class FinanceSnapshot:
     settled_month: int
     last_deposit: dict[str, Any] | None
     scan_checked_at: datetime | None
-    cursor_block: int
+    scan_initialized: bool
+    cursor_block: int | None
     halted_reason: str | None
+    ledger_unknown_reason: Literal["no_journal_entries"] | None
 
 
 @dataclass(frozen=True)
@@ -239,6 +272,10 @@ def _pending_figures(conn: Connection, wallet_id: str, now: datetime) -> dict[st
 def _ledger_where(
     wallet_id: str, since: datetime | None, until: datetime | None, kind: str | None
 ) -> tuple[list[str], dict[str, Any]]:
+    if kind is not None and kind not in get_args(LedgerKind):
+        raise InvalidFinanceQuery(f"unknown ledger kind: {kind}")
+    _aware(since, "since")
+    _aware(until, "until")
     clauses = ["j.account = :account"]
     params: dict[str, Any] = {"account": _account(wallet_id)}
     if since is not None:
@@ -268,16 +305,19 @@ _MANDATE_COLUMNS = (
     " (u.id IS NOT NULL) AS funding_user_exists, sm.agent_id, ag.name AS agent_name,"
     " (ag.id IS NOT NULL AND ag.deleted_at IS NULL) AS agent_exists, sm.session_id, sm.task, sm.amount_atomic,"
     " sm.period, sm.per_purchase_cap_atomic, sm.expires_at, sm.status,"
-    f" {_EFFECTIVE_STATUS} AS effective_status, sm.revoked_by, sm.revoked_at, sm.revoke_reason,"
+    f" {_EFFECTIVE_STATUS} AS effective_status, sm.revoked_by, rb.email AS revoked_by_email,"
+    " rb.name AS revoked_by_name, (rb.id IS NOT NULL) AS revoked_by_exists, sm.revoked_at, sm.revoke_reason,"
     " sm.created_at, sm.updated_at,"
     " CASE WHEN sm.period = 'monthly' THEN CAST(:ms AS timestamptz) END AS usage_window_start,"
     " CASE WHEN sm.period = 'monthly' THEN CAST(:me AS timestamptz) END AS usage_window_end,"
     " us.settled_atomic, us.pending_atomic,"
-    " GREATEST(sm.amount_atomic - us.settled_atomic - us.pending_atomic, 0) AS remaining_atomic"
+    f" CASE WHEN {_EFFECTIVE_STATUS} = 'active'"
+    " THEN GREATEST(sm.amount_atomic - us.settled_atomic - us.pending_atomic, 0) END AS remaining_atomic"
 )
 _MANDATE_FROM = (
     " FROM spending_mandates sm LEFT JOIN users u ON u.id = sm.funding_user_id"
     " LEFT JOIN agents ag ON ag.id = sm.agent_id"
+    " LEFT JOIN users rb ON rb.id = sm.revoked_by"
 )
 
 
@@ -308,6 +348,8 @@ def _mandate_where(f: MandateFilter) -> tuple[list[str], dict[str, Any]]:
         if value is not None:
             clauses.append(f"{column} = :{name}")
             params[name] = value
+    if f.status is not None and f.status not in get_args(MandateStatus):
+        raise InvalidFinanceQuery(f"unknown mandate status: {f.status}")
     if f.status is not None:
         clauses.append(f"{_EFFECTIVE_STATUS} = :status")
         params["status"] = f.status
@@ -315,11 +357,13 @@ def _mandate_where(f: MandateFilter) -> tuple[list[str], dict[str, Any]]:
 
 
 def _window_params(now: datetime) -> dict[str, Any]:
+    _aware(now, "now")
     month_start, month_end = month_bounds(now)
     return {"now": now, "ms": month_start, "me": month_end}
 
 
 def _usage_by_user(conn: Connection, now: datetime, user_id: str | None = None) -> dict[str, dict[str, int]]:
+    _aware(now, "now")
     day_start, day_end = day_bounds(now)
     month_start, month_end = month_bounds(now)
     scope = "" if user_id is None else " WHERE ids.id = :user"
@@ -359,7 +403,7 @@ class WalletFinancePgRepository:
         _check_limit(limit)
         clauses, params = _purchase_where(f)
         column = _SORT_COLUMNS[sort]
-        page_clauses, page_params = _keyset(column, "p.id", order, after)
+        page_clauses, page_params = _keyset(column, "p.id", order, after, "int" if sort == "amount" else "time")
         with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
             as_of = _as_of(conn)
             total = conn.execute(
@@ -460,12 +504,16 @@ class WalletFinancePgRepository:
         return [dict(r._mapping) for r in rows]
 
     def finance_snapshot(self, wallet_id: str, now: datetime) -> FinanceSnapshot | None:
+        _aware(now, "now")
         with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
             as_of = _as_of(conn)
             ledger_balance, entries = _ledger_figures(conn, wallet_id)
             pending = _pending_figures(conn, wallet_id, now)
             wallet = conn.execute(
-                sa.text("SELECT scan_checked_at, scan_cursor_block, scan_halted_reason FROM wallets WHERE id = :w"),
+                sa.text(
+                    "SELECT scan_checked_at, scan_cursor_block, scan_cursor_hash, scan_halted_reason"
+                    " FROM wallets WHERE id = :w"
+                ),
                 {"w": wallet_id},
             ).first()
             if wallet is None:
@@ -491,13 +539,17 @@ class WalletFinancePgRepository:
             settled_month=pending["settled_month"],
             last_deposit=dict(deposit._mapping) if deposit is not None else None,
             scan_checked_at=wallet.scan_checked_at,
-            cursor_block=int(wallet.scan_cursor_block),
+            scan_initialized=wallet.scan_cursor_hash is not None,
+            cursor_block=None if wallet.scan_cursor_hash is None else int(wallet.scan_cursor_block),
             halted_reason=wallet.scan_halted_reason,
+            ledger_unknown_reason="no_journal_entries" if ledger_balance is None else None,
         )
 
     def period_cash(self, wallet_id: str, since: datetime, until: datetime) -> PeriodCash:
+        _aware(since, "since")
+        _aware(until, "until")
         if until <= since:
-            raise ValueError("until must be after since")
+            raise InvalidFinanceQuery("until must be after since")
         params = {"a": _account(wallet_id), "w": wallet_id, "since": since, "until": until}
         in_period = "occurred_at >= :since AND occurred_at < :until"
         with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
@@ -572,7 +624,7 @@ class WalletFinancePgRepository:
         _check_limit(limit)
         _check_sort("reserved_at", order)
         clauses, params = _ledger_where(wallet_id, since, until, kind)
-        page_clauses, page_params = _keyset("j.occurred_at", "j.id", order, after)
+        page_clauses, page_params = _keyset("j.occurred_at", "j.id", order, after, "time")
         query_params = {**params, **page_params, "limit": limit + 1}
         with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
             as_of = _as_of(conn)
@@ -616,20 +668,27 @@ class WalletFinancePgRepository:
             finally:
                 result.close()
 
-    def exposure(self, scope: ExposureScope, scope_id: str) -> dict[str, int]:
+    def exposure(self, scope: ExposureScope, scope_id: str) -> dict[str, Any]:
         column = _EXPOSURE_COLUMNS.get(scope)
         if column is None:
-            raise ValueError(f"unknown exposure scope: {scope}")
+            raise InvalidFinanceQuery(f"unknown exposure scope: {scope}")
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
                     "SELECT COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'reserved'), 0) AS reserved,"
                     " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'signed'), 0) AS signed,"
-                    f" COUNT(*) AS count FROM wallet_purchases WHERE {column} = :i AND state IN {_PENDING_STATES}"
+                    " COUNT(*) AS count, transaction_timestamp() AS as_of"
+                    f" FROM wallet_purchases WHERE {column} = :i AND state IN {_PENDING_STATES}"
                 ),
                 {"i": scope_id},
             ).one()
-        return {k: int(v) for k, v in row._mapping.items()}
+        figures = row._mapping
+        return {
+            "reserved": int(figures["reserved"]),
+            "signed": int(figures["signed"]),
+            "count": int(figures["count"]),
+            "as_of": figures["as_of"],
+        }
 
     def mandate_page(
         self,
@@ -642,7 +701,7 @@ class WalletFinancePgRepository:
         _check_limit(limit)
         clauses, params = _mandate_where(f)
         params.update(_window_params(now))
-        page_clauses, page_params = _keyset("sm.created_at", "sm.id", "desc", after)
+        page_clauses, page_params = _keyset("sm.created_at", "sm.id", "desc", after, "time")
         query_params = {**params, **page_params, "limit": limit + 1}
         with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
             as_of = _as_of(conn)
@@ -666,7 +725,9 @@ class WalletFinancePgRepository:
             next_after = (rows[-1]["created_at"], rows[-1]["id"])
         return MandatePage(rows=rows, next_after=next_after, total=int(total), as_of=as_of)
 
-    def mandate_limits(self, mandate_id: str, now: datetime) -> dict[str, Any] | None:
+    def mandate_limits(
+        self, mandate_id: str, now: datetime, *, max_purchase_atomic: int | None = None
+    ) -> dict[str, Any] | None:
         params = {**_window_params(now), "mandate_id": mandate_id}
         day_start, day_end = day_bounds(now)
         with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
@@ -688,15 +749,16 @@ class WalletFinancePgRepository:
                     m["funding_user_id"],
                     {"today_settled": 0, "today_pending": 0, "month_settled": 0, "month_pending": 0},
                 )
+                frozen = bool(allowance_row.frozen)
                 allowance = {
                     **dict(allowance_row._mapping),
                     **used,
-                    "daily_remaining": max(
-                        allowance_row.daily_atomic - used["today_settled"] - used["today_pending"], 0
-                    ),
-                    "monthly_remaining": max(
-                        allowance_row.monthly_atomic - used["month_settled"] - used["month_pending"], 0
-                    ),
+                    "daily_remaining": 0
+                    if frozen
+                    else max(allowance_row.daily_atomic - used["today_settled"] - used["today_pending"], 0),
+                    "monthly_remaining": 0
+                    if frozen
+                    else max(allowance_row.monthly_atomic - used["month_settled"] - used["month_pending"], 0),
                 }
             merchants = conn.execute(
                 sa.text(
@@ -718,8 +780,19 @@ class WalletFinancePgRepository:
             wallet_status = conn.execute(
                 sa.text("SELECT status FROM wallets WHERE id = :w"), {"w": m["wallet_id"]}
             ).scalar_one_or_none()
+        blocks: list[str] = []
+        if m["effective_status"] != "active":
+            blocks.append("mandate_not_active")
+        if allowance is None:
+            blocks.append("no_allowance")
+        elif allowance["frozen"]:
+            blocks.append("user_frozen")
+        if wallet_status != "active":
+            blocks.append("wallet_not_active")
         return {
             "as_of": as_of,
+            "blocks": blocks,
+            "instance_ceiling_atomic": max_purchase_atomic,
             "mandate": m,
             "allowance": allowance,
             "merchant_limits": [dict(r._mapping) for r in merchants],
@@ -737,6 +810,7 @@ class WalletFinancePgRepository:
             return _usage_by_user(conn, now)
 
     def overdue_signed(self, wallet_id: str, older_than: datetime) -> dict[str, Any]:
+        _aware(older_than, "older_than")
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
@@ -749,6 +823,7 @@ class WalletFinancePgRepository:
         return {"count": int(row._mapping["count"]), "amount": int(row.amount), "oldest_at": row.oldest_at}
 
     def unexplained_since(self, wallet_id: str, since: datetime) -> dict[str, Any]:
+        _aware(since, "since")
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(

@@ -59,7 +59,7 @@ from __future__ import annotations
 
 import os
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 # Re-exports of the legacy DuckDB connection helpers — many callers
 # still ``from src.repositories import get_system_db``. Keep them here
@@ -71,6 +71,9 @@ from src.db import get_analytics_db, get_system_db
 # a new class and silently unbind the app-wide 501 handler. See
 # ``src/repository_errors.py``.
 from src.repository_errors import PoliciedRowDistributionError, RequiresPostgresBackend
+
+if TYPE_CHECKING:
+    from src.repositories.wallet_finance_pg import WalletFinancePgRepository
 
 __all__ = [
     "get_system_db",
@@ -1691,8 +1694,9 @@ def wallet_repo() -> Any:
     return _build("wallet")
 
 
-def wallet_finance_repo() -> Any:
-    return _build("wallet_finance")
+def wallet_finance_repo() -> WalletFinancePgRepository:
+    repo: WalletFinancePgRepository = _build("wallet_finance")
+    return repo
 
 
 # Session-analysis clustering (0146_session_topics) — POSTGRES-ONLY, same as

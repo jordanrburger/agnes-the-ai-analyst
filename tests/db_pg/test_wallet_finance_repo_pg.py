@@ -32,8 +32,8 @@ def seeded(engine):
     with engine.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO wallets (id, address, network, chain_id, asset, status, scan_cursor_block)"
-                " VALUES (:w, '0xabc', 'base-sepolia', 84532, '0xasset', 'active', 77)"
+                "INSERT INTO wallets (id, address, network, chain_id, asset, status, scan_cursor_block,"
+                " scan_cursor_hash) VALUES (:w, '0xabc', 'base-sepolia', 84532, '0xasset', 'active', 77, '0xh77')"
             ),
             {"w": WALLET},
         )
@@ -308,7 +308,7 @@ def test_export_streams_all_rows_from_one_snapshot(repo, seeded):
         assert as_of is not None
         first = [next(rows) for _ in range(10)]
         _settle(seeded, "p02400", NOW)
-        _purchase(seeded, pid="late", reserved_at=NOW + timedelta(hours=1))
+        _purchase(seeded, pid="late", reserved_at=NOW - timedelta(days=1))
         rest = list(rows)
     exported = first + rest
     assert len(exported) == 2500
@@ -404,6 +404,8 @@ def test_snapshot_without_journal_is_null(repo, seeded):
     assert snap.pending_count == 1
     assert snap.last_deposit is None
     assert snap.cursor_block == 77
+    assert snap.scan_initialized is True
+    assert snap.ledger_unknown_reason == "no_journal_entries"
     assert snap.halted_reason is None
     assert snap.scan_checked_at is None
     assert snap.as_of is not None
@@ -571,13 +573,19 @@ def test_exposure_per_scope_reserved_and_signed(repo, seeded):
     _purchase(seeded, amount=200, state="signed")
     _purchase(seeded, amount=400, state="signed", user="u2", agent="a2", mandate="md2", merchant="m2")
     _purchase(seeded, amount=999, state="released")
-    assert repo.exposure("wallet", WALLET) == {"reserved": 100, "signed": 600, "count": 3}
-    assert repo.exposure("user", "u1") == {"reserved": 100, "signed": 200, "count": 2}
-    assert repo.exposure("mandate", "md2") == {"reserved": 0, "signed": 400, "count": 1}
-    assert repo.exposure("merchant", "m1") == {"reserved": 100, "signed": 200, "count": 2}
-    assert repo.exposure("merchant", "none") == {"reserved": 0, "signed": 0, "count": 0}
+    wallet_exposure = repo.exposure("wallet", WALLET)
+    assert wallet_exposure.pop("as_of") is not None
+    assert wallet_exposure == {"reserved": 100, "signed": 600, "count": 3}
+    assert _without_as_of(repo.exposure("user", "u1")) == {"reserved": 100, "signed": 200, "count": 2}
+    assert _without_as_of(repo.exposure("mandate", "md2")) == {"reserved": 0, "signed": 400, "count": 1}
+    assert _without_as_of(repo.exposure("merchant", "m1")) == {"reserved": 100, "signed": 200, "count": 2}
+    assert _without_as_of(repo.exposure("merchant", "none")) == {"reserved": 0, "signed": 0, "count": 0}
     with pytest.raises(ValueError):
         repo.exposure("agent", "a1")
+
+
+def _without_as_of(result):
+    return {k: v for k, v in result.items() if k != "as_of"}
 
 
 def test_ledger_page_keyset_and_kind_filter(repo, seeded):
@@ -664,6 +672,9 @@ def test_expired_and_revoked_mandates_listed_with_usage(repo, seeded):
     assert every["md_old"]["status"] == "active"
     assert every["md_old"]["effective_status"] == "expired"
     assert every["md_old"]["pending_atomic"] == 60
+    assert every["md_rev"]["remaining_atomic"] is None
+    assert every["md_old"]["remaining_atomic"] is None
+    assert every["md1"]["remaining_atomic"] == 50_000_000
     assert set(_mandate_rows(repo, MandateFilter(status="expired"))) == {"md_old"}
     assert set(_mandate_rows(repo, MandateFilter(status="active"))) == {"md1", "md2"}
     assert set(_mandate_rows(repo, MandateFilter(user_id="u2"))) == {"md2", "md_old"}
@@ -789,3 +800,132 @@ def test_merchant_counts(repo, seeded):
         "m1": {"total": 5, "settled": 0, "pending": 3, "released": 1, "refused": 1},
         "m2": {"total": 1, "settled": 1, "pending": 0, "released": 0, "refused": 0},
     }
+
+
+def test_snapshot_uninitialized_scan_has_null_cursor(repo, seeded):
+    with seeded.begin() as conn:
+        conn.execute(sa.text("UPDATE wallets SET scan_cursor_hash = NULL, scan_cursor_block = 0"))
+    _topup(seeded, 100, NOW)
+    snap = repo.finance_snapshot(WALLET, NOW)
+    assert snap.cursor_block is None
+    assert snap.scan_initialized is False
+    assert snap.ledger_unknown_reason is None
+    assert snap.ledger_balance == 100
+
+
+def test_revoked_by_resolves_identity_and_keeps_id(repo, seeded):
+    from src.repositories.wallet_finance_pg import MandateFilter
+
+    with seeded.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE spending_mandates SET status = 'revoked', revoked_by = 'u2', revoked_at = :t WHERE id = 'md1'"
+            ),
+            {"t": NOW},
+        )
+    row = _mandate_rows(repo, MandateFilter(mandate_id="md1"))["md1"]
+    assert row["revoked_by"] == "u2"
+    assert row["revoked_by_name"] == "Bob"
+    assert row["revoked_by_email"] == "bob@example.com"
+    assert row["revoked_by_exists"] is True
+    with seeded.begin() as conn:
+        conn.execute(sa.text("DELETE FROM users WHERE id = 'u2'"))
+    row = _mandate_rows(repo, MandateFilter(mandate_id="md1"))["md1"]
+    assert row["revoked_by"] == "u2"
+    assert row["revoked_by_exists"] is False
+    assert row["revoked_by_name"] is None
+    active = _mandate_rows(repo, MandateFilter(mandate_id="md2"))["md2"]
+    assert active["revoked_by"] is None
+    assert active["revoked_by_exists"] is False
+
+
+def test_unknown_filter_values_raise_typed_error(repo, seeded):
+    from src.repositories.wallet_finance_pg import InvalidFinanceQuery, MandateFilter, PurchaseFilter
+
+    with pytest.raises(InvalidFinanceQuery):
+        repo.purchase_page(PurchaseFilter(states=("bogus",)), sort="reserved_at", order="desc", after=None, limit=5)
+    with pytest.raises(InvalidFinanceQuery):
+        repo.purchase_page(PurchaseFilter(), sort="price", order="desc", after=None, limit=5)
+    with pytest.raises(InvalidFinanceQuery):
+        repo.purchase_page(PurchaseFilter(), sort="amount", order="up", after=None, limit=5)
+    with pytest.raises(InvalidFinanceQuery):
+        repo.ledger_page(WALLET, since=None, until=None, kind="refund", after=None, limit=5)
+    with pytest.raises(InvalidFinanceQuery):
+        repo.mandate_page(MandateFilter(status="paused"), now=NOW, after=None, limit=5)
+    with pytest.raises(InvalidFinanceQuery):
+        repo.exposure("agent", "a1")
+    with pytest.raises(InvalidFinanceQuery):
+        repo.purchase_page(PurchaseFilter(), sort="amount", order="desc", after=None, limit=500)
+
+
+@pytest.mark.parametrize(
+    ("sort", "after"),
+    [
+        ("reserved_at", ("2026-10-02", "x")),
+        ("reserved_at", (NOW.replace(tzinfo=None), "x")),
+        ("reserved_at", (NOW, 5)),
+        ("amount", ("10", "x")),
+        ("amount", (True, "x")),
+        ("amount", (10,)),
+        ("amount", "notatuple"),
+    ],
+)
+def test_cursor_positions_are_type_checked(repo, seeded, sort, after):
+    from src.repositories.wallet_finance_pg import InvalidFinanceQuery, PurchaseFilter
+
+    with pytest.raises(InvalidFinanceQuery):
+        repo.purchase_page(PurchaseFilter(), sort=sort, order="desc", after=after, limit=5)
+
+
+def test_cursor_positions_type_checked_for_ledger_and_mandates(repo, seeded):
+    from src.repositories.wallet_finance_pg import InvalidFinanceQuery, MandateFilter, PurchaseFilter
+
+    with pytest.raises(InvalidFinanceQuery):
+        repo.ledger_page(WALLET, since=None, until=None, kind=None, after=(7, "x"), limit=5)
+    with pytest.raises(InvalidFinanceQuery):
+        repo.mandate_page(MandateFilter(), now=NOW, after=("yesterday", "x"), limit=5)
+    page = repo.purchase_page(PurchaseFilter(), sort="amount", order="desc", after=(10, "x"), limit=5)
+    assert page.rows == []
+
+
+def test_naive_datetimes_are_refused(repo, seeded):
+    from src.repositories.wallet_finance_pg import InvalidFinanceQuery, MandateFilter, PurchaseFilter
+
+    naive = NOW.replace(tzinfo=None)
+    calls = [
+        lambda: repo.purchase_page(PurchaseFilter(since=naive), sort="amount", order="desc", after=None, limit=5),
+        lambda: repo.export_purchases(PurchaseFilter(until=naive), sort="amount", order="desc").__enter__(),
+        lambda: repo.period_cash(WALLET, naive, NOW),
+        lambda: repo.period_cash(WALLET, NOW, naive),
+        lambda: repo.ledger_page(WALLET, since=naive, until=None, kind=None, after=None, limit=5),
+        lambda: repo.export_ledger(WALLET, since=None, until=naive, kind=None).__enter__(),
+        lambda: repo.overdue_signed(WALLET, naive),
+        lambda: repo.unexplained_since(WALLET, naive),
+        lambda: repo.finance_snapshot(WALLET, naive),
+        lambda: repo.mandate_page(MandateFilter(), now=naive, after=None, limit=5),
+        lambda: repo.mandate_limits("md1", naive),
+        lambda: repo.allowance_usage(naive),
+    ]
+    for call in calls:
+        with pytest.raises(InvalidFinanceQuery):
+            call()
+
+
+def test_mandate_limits_frozen_allowance_and_blocks(repo, seeded):
+    with seeded.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO wallet_allowances (id, user_id, daily_atomic, monthly_atomic, frozen, set_by)"
+                " VALUES ('al1', 'u1', 1000, 20000, TRUE, 'u2')"
+            )
+        )
+        conn.execute(sa.text("UPDATE wallets SET status = 'frozen'"))
+        conn.execute(sa.text("UPDATE spending_mandates SET status = 'revoked' WHERE id = 'md1'"))
+    limits = repo.mandate_limits("md1", NOW, max_purchase_atomic=5_000_000)
+    assert limits["allowance"]["daily_remaining"] == 0
+    assert limits["allowance"]["monthly_remaining"] == 0
+    assert limits["instance_ceiling_atomic"] == 5_000_000
+    assert set(limits["blocks"]) == {"user_frozen", "wallet_not_active", "mandate_not_active"}
+    clear = repo.mandate_limits("md2", NOW)
+    assert clear["blocks"] == ["no_allowance", "wallet_not_active"]
+    assert clear["instance_ceiling_atomic"] is None
