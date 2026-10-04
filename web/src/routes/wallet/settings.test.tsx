@@ -1,11 +1,35 @@
 import { fireEvent, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { FREEZE_RESULT, OVERVIEW_FROZEN } from '../../features/wallet/testing/fixtures'
-import { bodyOf, json, renderAt, stubFetch } from '../../features/wallet/testing/harness'
+import {
+  FREEZE_RESULT,
+  LOW_BALANCE,
+  OVERVIEW_FROZEN,
+  OVERVIEW_HALTED,
+  OVERVIEW_READER,
+  OVERVIEW_V2,
+  WALLET_STATE,
+} from '../../features/wallet/testing/fixtures'
+import {
+  bodyOf,
+  json,
+  renderAt,
+  requestsTo,
+  stubFetch,
+} from '../../features/wallet/testing/harness'
 
 stubFetch()
 
 const PAGE = '/wallet/settings'
+
+function section(id: string) {
+  return within(document.getElementById(id) as HTMLElement)
+}
+
+const RESUME_RESULT = {
+  ...FREEZE_RESULT,
+  before: { ...WALLET_STATE, scan_halted_reason: 'rpc_mismatch' },
+  after: WALLET_STATE,
+}
 
 describe('WalletPage settings', () => {
   it('freezes the wallet with a reason', async () => {
@@ -24,9 +48,99 @@ describe('WalletPage settings', () => {
   it('shows who froze the wallet, when and why', async () => {
     renderAt(PAGE, { 'GET /api/v1/wallet/overview': () => json(OVERVIEW_FROZEN) })
     await screen.findByRole('heading', { name: 'Freeze the wallet' })
-    const security = within(document.getElementById('security') as HTMLElement)
+    const security = section('security')
     expect(security.getByText('Ada Lovelace')).toBeInTheDocument()
     expect(security.getByText('2026-10-03 09:00:00 UTC')).toBeInTheDocument()
     expect(security.getByText('Unknown merchant charged twice')).toBeInTheDocument()
+  })
+
+  it('points to narrower controls for one person or agent', async () => {
+    renderAt(PAGE)
+    await screen.findByRole('heading', { name: 'Freeze the wallet' })
+    const security = section('security')
+    expect(security.getByRole('link', { name: 'Allowances' })).toHaveAttribute(
+      'href',
+      '/wallet/allowances',
+    )
+    expect(security.getByRole('link', { name: 'Mandates' })).toHaveAttribute(
+      'href',
+      '/wallet/mandates',
+    )
+  })
+
+  it('shows block detail only here', async () => {
+    renderAt(PAGE)
+    await screen.findByRole('heading', { name: 'Reconciliation' })
+    const reconciliation = section('reconciliation')
+    expect(reconciliation.getByText('Current')).toBeInTheDocument()
+    expect(reconciliation.getByText('123,456')).toBeInTheDocument()
+    expect(
+      reconciliation.getByText('$125.50 (observed 2026-10-04 10:00:00 UTC)'),
+    ).toBeInTheDocument()
+    expect(
+      reconciliation.getByRole('link', { name: 'Open the reconciliation view' }),
+    ).toHaveAttribute('href', '/wallet/reconciliation')
+    expect(reconciliation.queryByRole('button', { name: 'Resume reconciliation' })).toBeNull()
+  })
+
+  it('resume needs control rights and shows the result', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/overview': () => json(OVERVIEW_HALTED),
+      'POST /api/v1/wallet/resume-scan': () => json(RESUME_RESULT),
+    })
+    await screen.findByRole('heading', { name: 'Reconciliation' })
+    const reconciliation = section('reconciliation')
+    expect(reconciliation.getByText('Halted')).toBeInTheDocument()
+    expect(reconciliation.getByText('RPC mismatch')).toBeInTheDocument()
+    fireEvent.change(reconciliation.getByLabelText('Reason (optional)'), {
+      target: { value: 'Checked the RPC node' },
+    })
+    fireEvent.click(reconciliation.getByRole('button', { name: 'Resume reconciliation' }))
+    expect(
+      await screen.findByRole('dialog', { name: 'Reconciliation resumed' }),
+    ).toBeInTheDocument()
+    expect(await bodyOf('POST', '/api/v1/wallet/resume-scan')).toEqual({
+      reason: 'Checked the RPC node',
+    })
+  })
+
+  it('a reader cannot resume reconciliation', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/overview': () => json({ ...OVERVIEW_HALTED, can_control: false }),
+    })
+    await screen.findByRole('heading', { name: 'Reconciliation' })
+    const reconciliation = section('reconciliation')
+    expect(reconciliation.queryByRole('button', { name: 'Resume reconciliation' })).toBeNull()
+    expect(
+      reconciliation.getByText('Someone who manages the Agent Wallet must resume reconciliation.'),
+    ).toBeInTheDocument()
+    expect(requestsTo('POST', '/api/v1/wallet/resume-scan')).toHaveLength(0)
+  })
+
+  it('explains reader access', async () => {
+    renderAt(PAGE, { 'GET /api/v1/wallet/overview': () => json(OVERVIEW_READER) })
+    await screen.findByRole('heading', { name: 'Who has access' })
+    const access = section('access')
+    expect(
+      access.getByText('Finance Readers can read and export; grant it in Access.'),
+    ).toBeInTheDocument()
+    expect(access.getByText('Agent Wallet finance reader')).toBeInTheDocument()
+    expect(access.getByRole('link', { name: 'Open Access' })).toHaveAttribute(
+      'href',
+      '/admin/access',
+    )
+    expect(access.getByText('You can read and export, but not use controls.')).toBeInTheDocument()
+  })
+
+  it('funding section is the low-balance banner target', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/overview': () => json({ ...OVERVIEW_V2, attention: [LOW_BALANCE] }),
+    })
+    const link = await screen.findByRole('link', { name: 'Fund the wallet' })
+    const target = link.getAttribute('href')?.split('#')[1] ?? ''
+    expect(target).toBe('funding')
+    const funding = section(target)
+    expect(funding.getByRole('region', { name: 'Fund the wallet' })).toBeInTheDocument()
+    expect(funding.getByRole('button', { name: 'Copy address' })).toBeInTheDocument()
   })
 })
