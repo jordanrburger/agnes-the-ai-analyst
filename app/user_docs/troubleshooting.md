@@ -103,6 +103,30 @@ Claude Code session.
 If `agnes` isn't found at all, add `~/.local/bin` to your `PATH` or reinstall
 it using [How it works](/how-it-works#cli).
 
+## The CLI is too old to upgrade itself
+
+A CLI older than version 1.0.0 cannot recognise newer versions on the server,
+so `agnes update` and `agnes self-upgrade` say it is up to date when it is
+not. {{ brand }} refuses most requests from such a CLI. `agnes query`, for
+example, fails with a message saying the CLI can no longer upgrade itself.
+Some commands only report "426 Upgrade Required", and a few keep working,
+so check `agnes --version` whenever a command fails unexpectedly.
+
+Reinstall the CLI once. Your sign-in, settings and workspace stay as they
+are. On macOS or Linux:
+
+```bash
+curl -fsSL {{ server_url }}/cli/install.sh | bash
+```
+
+On Windows, repeat the CLI step of the guided setup on
+[How it works](/how-it-works#cli).
+
+Then run `agnes --version`. If it still shows the old version, an older copy
+installed with pip or pipx comes first on your `PATH`. Remove it with
+`pipx uninstall agnes-the-ai-analyst` or `pip uninstall agnes-the-ai-analyst`
+and check again. From then on the CLI upgrades itself.
+
 ## Data looks stale, or the CLI won't sync
 
 - Run `agnes status` to see when your data last synced, then `agnes pull` to

@@ -67,6 +67,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.legacy_cli import upgrade_required_response
 from app.middleware.request_id import RequestIdMiddleware
 
 
@@ -814,6 +815,7 @@ from app.api.semantic_sources_refresh import router as semantic_sources_refresh_
 from app.api.semantic_layer_coverage import router as semantic_layer_coverage_router
 from app.api.semantic_feedback import router as semantic_feedback_router
 from app.api.issues import router as issues_router
+from app.api.ui_previews import router as ui_previews_router
 from app.api.support import router as support_router
 from app.api.activity import router as activity_router
 from app.api.observability import router as observability_router
@@ -2752,6 +2754,14 @@ def create_app() -> FastAPI:
             response.headers["Cache-Control"] = "no-store"
         return response
 
+    @app.middleware("http")
+    async def _refuse_cli_that_cannot_self_upgrade(request, call_next):
+        if request.url.path.startswith("/api/"):
+            refusal = upgrade_required_response(request)
+            if refusal is not None:
+                return refusal
+        return await call_next(request)
+
     # FastAPI debug toolbar — only when DEBUG=1 in env. Injects per-request
     # HTML overlay (headers, routes, timer, profiling, logs) on any HTML
     # response; harmless on JSON. Inner try/except is for the import only:
@@ -3548,6 +3558,7 @@ def create_app() -> FastAPI:
     # is open to any signed-in caller, only the queue and resolve are admin.
     app.include_router(semantic_feedback_router)
     app.include_router(issues_router)
+    app.include_router(ui_previews_router)
     # Artifacts (spec 2026-09-15, plan Task 6) -- PG-only, same
     # registration shape as issues_router just above: unconditional, the
     # PG-only repos answer the typed 501 on a DuckDB-backed instance.

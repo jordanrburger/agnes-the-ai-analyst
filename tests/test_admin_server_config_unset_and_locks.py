@@ -134,8 +134,6 @@ def test_locked_switch_refusal_names_the_lock(seeded_app, name):
 
 def test_locked_switch_set_covers_the_reported_switches():
     assert {
-        "data_apps",
-        "data_apps_allow_same_origin",
         "agent_inbound_triggers",
         "agent_profiles",
         "kai_broker_mcp_enabled",
@@ -149,9 +147,9 @@ def test_a_typo_section_is_still_an_unknown_section(seeded_app):
 
 
 def test_a_locked_and_a_typo_section_together_name_the_lock(seeded_app):
-    response = _post(seeded_app, {"data_apps": {"enabled": True}, "thmee": {"x": 1}})
+    response = _post(seeded_app, {"agent_profiles": {"enabled": True}, "thmee": {"x": 1}})
     assert response.status_code == 422
-    assert response.json()["detail"]["field"] == "data_apps.enabled"
+    assert response.json()["detail"]["field"] == "agent_profiles.enabled"
 
 
 @pytest.mark.parametrize(
