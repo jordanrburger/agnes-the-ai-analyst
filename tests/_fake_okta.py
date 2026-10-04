@@ -137,15 +137,20 @@ class FakeOkta:
         if path == "/api/v1/users":
             if not self.sees_users:
                 return httpx.Response(200, json=[])
-            wanted = request.url.params.get("filter", "")
-            if not wanted:
-                limit = int(request.url.params.get("limit", "200"))
+            params = request.url.params
+            expression = params.get("search") or params.get("filter") or ""
+            if not expression:
+                limit = int(params.get("limit", "200"))
                 return httpx.Response(200, json=list(self.users.values())[:limit])
             prefix, suffix = 'profile.login eq "', '"'
-            if not (wanted.startswith(prefix) and wanted.endswith(suffix)):
+            if not (expression.startswith(prefix) and expression.endswith(suffix)):
                 return httpx.Response(400, json={"errorCode": "E0000031"})
-            login = wanted[len(prefix) : -len(suffix)].lower()
-            return httpx.Response(200, json=[u for u in self.users.values() if u["profile"]["login"].lower() == login])
+            login = expression[len(prefix) : -len(suffix)]
+            if params.get("search"):
+                return httpx.Response(
+                    200, json=[u for u in self.users.values() if u["profile"]["login"].lower() == login.lower()]
+                )
+            return httpx.Response(200, json=[u for u in self.users.values() if u["profile"]["login"] == login])
         parts = path.strip("/").split("/")
         if not self.sees_users:
             return httpx.Response(404, json={"errorCode": "E0000007"})

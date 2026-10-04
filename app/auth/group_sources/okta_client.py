@@ -192,7 +192,7 @@ class OktaClient:
     def find_by_login(self, login: str) -> list[OktaUser]:
         if not login or '"' in login or "\\" in login:
             return []
-        response = self._get("/api/v1/users", {"filter": f'profile.login eq "{login}"', "limit": "10"})
+        response = self._get("/api/v1/users", {"search": f'profile.login eq "{login}"', "limit": "10"})
         try:
             users = [self._user(raw) for raw in response.json()]
         except (ValueError, KeyError, TypeError) as exc:

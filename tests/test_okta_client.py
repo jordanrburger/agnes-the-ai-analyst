@@ -67,6 +67,11 @@ def test_find_by_login_ignores_case_and_returns_every_hit(okta, signing_key):
     assert client.find_by_login("nobody@example.com") == []
 
 
+def test_a_login_differing_only_in_case_is_found(okta, signing_key):
+    client = _client(okta, signing_key)
+    assert [u.id for u in client.find_by_login("ALICE@EXAMPLE.COM")] == ["00u1"]
+
+
 def test_a_login_that_could_break_the_filter_is_never_sent(okta, signing_key):
     client = _client(okta, signing_key)
     assert client.find_by_login('a" or profile.login sw "') == []
