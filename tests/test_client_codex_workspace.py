@@ -9,6 +9,11 @@ from cli.clients import _codex_workspace as W
 from tests._cli import CliRunner
 
 
+@pytest.fixture(autouse=True)
+def _isolated_codex_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+
+
 def test_split_instructions_keeps_imports_in_claude_md():
     a, c = W.split_instructions("# Agnes\n\nbody\n\n@.claude/CLAUDE.local.md\n")
     assert a == "# Agnes\n\nbody\n\n" and c == "@AGENTS.md\n@.claude/CLAUDE.local.md\n"
@@ -105,9 +110,10 @@ def test_marker_hazard_finds_home_marker(tmp_path, monkeypatch):
 
 
 def test_instruction_budget(tmp_path):
-    assert W.instruction_budget_left(tmp_path) == 0
+    user_config = tmp_path / "home/.codex/config.toml"
+    assert W.instruction_budget_left(tmp_path, user_config=user_config) == 0
     (tmp_path / "AGENTS.md").write_bytes(b"x" * 100)
-    assert W.instruction_budget_left(tmp_path) == 32768 - 100
+    assert W.instruction_budget_left(tmp_path, user_config=user_config) == 32768 - 100
 
 
 def test_restore_undoes_a_split_agnes_made_and_drops_only_generated_agents_md(tmp_path):
@@ -260,6 +266,7 @@ def test_status_reports_hazard_and_budget(tmp_path, monkeypatch):
     rows = {r.capability: r for r in W.status_files(ws, user_config=home / ".codex/config.toml")}
     assert rows["root-marker"].state == "drifted" and str(home / ".agnes/workspace.json") in rows["root-marker"].detail
     assert rows["instruction-budget"].state == "degraded"
+    assert rows["instruction-budget"].hint == "agnes update"
 
 
 def test_add_client_to_an_initialized_workspace_needs_no_force(init_workspace_default_mode, tmp_path):
@@ -466,3 +473,158 @@ def test_a_fresh_init_whose_client_setup_fails_does_not_announce_success(init_wo
     assert result.exit_code == 1, result.output
     assert "Workspace ready." not in result.output and "Try: agnes catalog" not in result.output
     assert "client setup incomplete" in result.output and "codex/cli_access" in result.output
+
+
+def _limit_workspace(tmp_path, monkeypatch, size):
+    home, ws = tmp_path / "home", tmp_path / "ws"
+    (home / ".codex").mkdir(parents=True)
+    ws.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    (ws / "CLAUDE.md").write_text("@AGENTS.md\n")
+    (ws / "AGENTS.md").write_bytes(b"x" * size)
+    return home, ws
+
+
+def _budget_row(ws, home):
+    rows = W.status_files(ws, user_config=home / ".codex" / "config.toml")
+    return next(r for r in rows if r.capability == "instruction-budget")
+
+
+def test_a_long_agents_md_raises_the_codex_limit_for_the_workspace(tmp_path, monkeypatch):
+    home, ws = _limit_workspace(tmp_path, monkeypatch, 42000)
+    report = _converge(ws, home)
+    assert tomllib.loads((ws / ".codex" / "config.toml").read_text())["project_doc_max_bytes"] == 65536
+    row = next(r for r in report.rows if r.capability == "instruction-budget")
+    assert row.state == "ok" and "65536" in row.detail
+    assert _budget_row(ws, home).state == "ok"
+    assert "project_doc_max_bytes" not in (home / ".codex" / "config.toml").read_text()
+
+
+def test_a_short_agents_md_leaves_the_codex_limit_alone(tmp_path, monkeypatch):
+    home, ws = _limit_workspace(tmp_path, monkeypatch, 2000)
+    _converge(ws, home)
+    assert "project_doc_max_bytes" not in (ws / ".codex" / "config.toml").read_text()
+    assert not (ws / W.LIMIT_RECORD).exists()
+    assert _budget_row(ws, home).detail == f"{32768 - 2000} bytes left of 32768"
+
+
+def test_a_limit_the_user_set_for_the_workspace_is_left_alone(tmp_path, monkeypatch):
+    home, ws = _limit_workspace(tmp_path, monkeypatch, 42000)
+    (ws / ".codex").mkdir()
+    (ws / ".codex" / "config.toml").write_text("project_doc_max_bytes = 40000\n")
+    _converge(ws, home)
+    assert tomllib.loads((ws / ".codex" / "config.toml").read_text())["project_doc_max_bytes"] == 40000
+    assert not (ws / W.LIMIT_RECORD).exists()
+    row = _budget_row(ws, home)
+    assert row.state == "degraded" and "project_doc_max_bytes" in row.hint
+    W.remove_files(ws)
+    assert tomllib.loads((ws / ".codex" / "config.toml").read_text())["project_doc_max_bytes"] == 40000
+
+
+def test_a_value_codex_would_reject_is_still_the_users_to_fix(tmp_path, monkeypatch):
+    home, ws = _limit_workspace(tmp_path, monkeypatch, 42000)
+    (ws / ".codex").mkdir()
+    (ws / ".codex" / "config.toml").write_text('project_doc_max_bytes = "big"\n')
+    _converge(ws, home)
+    assert tomllib.loads((ws / ".codex" / "config.toml").read_text())["project_doc_max_bytes"] == "big"
+    assert not (ws / W.LIMIT_RECORD).exists()
+    assert "project_doc_max_bytes" in _budget_row(ws, home).hint
+
+
+def test_a_limit_in_the_user_config_counts_and_nothing_is_written(tmp_path, monkeypatch):
+    home, ws = _limit_workspace(tmp_path, monkeypatch, 42000)
+    (home / ".codex" / "config.toml").write_text("project_doc_max_bytes = 100000\n")
+    _converge(ws, home)
+    assert "project_doc_max_bytes" not in (ws / ".codex" / "config.toml").read_text()
+    assert _budget_row(ws, home).detail == f"{100000 - 42000} bytes left of 100000"
+
+
+def test_a_user_limit_that_is_too_small_is_overridden_for_the_workspace_only(tmp_path, monkeypatch):
+    home, ws = _limit_workspace(tmp_path, monkeypatch, 42000)
+    (home / ".codex" / "config.toml").write_text("project_doc_max_bytes = 20000\n")
+    _converge(ws, home)
+    assert tomllib.loads((ws / ".codex" / "config.toml").read_text())["project_doc_max_bytes"] == 65536
+    assert tomllib.loads((home / ".codex" / "config.toml").read_text())["project_doc_max_bytes"] == 20000
+
+
+def test_removal_takes_back_the_limit_agnes_set(tmp_path, monkeypatch):
+    home, ws = _limit_workspace(tmp_path, monkeypatch, 42000)
+    _converge(ws, home)
+    assert (ws / W.LIMIT_RECORD).exists()
+    W.remove_files(ws)
+    assert not (ws / ".codex").exists() and not (ws / ".agnes").exists()
+
+
+def test_removal_keeps_a_limit_the_user_changed_after_agnes_set_it(tmp_path, monkeypatch):
+    home, ws = _limit_workspace(tmp_path, monkeypatch, 42000)
+    _converge(ws, home)
+    config = ws / ".codex" / "config.toml"
+    config.write_text(config.read_text().replace("65536", "131072"))
+    W.remove_files(ws)
+    assert tomllib.loads(config.read_text()) == {"project_doc_max_bytes": 131072}
+    assert not (ws / W.LIMIT_RECORD).exists()
+
+
+def test_a_file_past_the_raised_limit_is_reported_not_hidden(tmp_path, monkeypatch):
+    home, ws = _limit_workspace(tmp_path, monkeypatch, 70000)
+    report = _converge(ws, home)
+    assert tomllib.loads((ws / ".codex" / "config.toml").read_text())["project_doc_max_bytes"] == 65536
+    row = next(r for r in report.rows if r.capability == "instruction-budget")
+    assert row.state == "degraded" and "shorten" in row.hint
+    assert not report.errors
+
+
+def test_an_unparseable_workspace_config_is_left_untouched(tmp_path, monkeypatch):
+    home, ws = _limit_workspace(tmp_path, monkeypatch, 42000)
+    (ws / ".codex").mkdir()
+    (ws / ".codex" / "config.toml").write_text("not = [toml\n")
+    row = W.converge_instruction_limit(ws, user_config=home / ".codex" / "config.toml")
+    assert row.state == "unknown"
+    assert (ws / ".codex" / "config.toml").read_text() == "not = [toml\n"
+    assert not (ws / W.LIMIT_RECORD).exists()
+
+
+def test_update_raises_the_limit_when_the_instructions_outgrow_it(tmp_path, monkeypatch):
+    from cli.commands.update import _step_codex_workspace
+
+    home, ws = _limit_workspace(tmp_path, monkeypatch, 2000)
+    monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
+    _step_codex_workspace(ws, report=[])
+    assert not (ws / ".codex" / "config.toml").exists()
+    (ws / "AGENTS.md").write_bytes(b"x" * 42000)
+    report: list[dict] = []
+    _step_codex_workspace(ws, report=report)
+    assert tomllib.loads((ws / ".codex" / "config.toml").read_text())["project_doc_max_bytes"] == 65536
+    assert report[0]["status"] == "ok" and "65536" in report[0]["detail"]
+
+
+def test_removal_keeps_an_empty_config_agnes_never_wrote_to(tmp_path, monkeypatch):
+    _home, ws = _limit_workspace(tmp_path, monkeypatch, 2000)
+    (ws / ".codex").mkdir()
+    (ws / ".codex" / "config.toml").write_text("")
+    W.remove_files(ws)
+    assert (ws / ".codex" / "config.toml").exists()
+
+
+def test_update_reports_an_error_when_the_limit_cannot_be_raised(tmp_path, monkeypatch):
+    from cli.commands.update import _step_codex_workspace
+
+    home, ws = _limit_workspace(tmp_path, monkeypatch, 42000)
+    monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
+    (ws / ".codex").mkdir()
+    (ws / ".codex" / "config.toml").write_text("not = [toml\n")
+    report: list[dict] = []
+    _step_codex_workspace(ws, report=report)
+    assert report[0]["status"] == "error" and "cannot parse" in report[0]["detail"]
+
+
+def test_update_does_not_report_an_error_for_a_limit_the_user_owns(tmp_path, monkeypatch):
+    from cli.commands.update import _step_codex_workspace
+
+    home, ws = _limit_workspace(tmp_path, monkeypatch, 42000)
+    monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
+    (ws / ".codex").mkdir()
+    (ws / ".codex" / "config.toml").write_text("project_doc_max_bytes = 40000\n")
+    report: list[dict] = []
+    _step_codex_workspace(ws, report=report)
+    assert report[0]["status"] == "ok"

@@ -260,6 +260,53 @@ def _top_level_span(lines: list[str], key: str) -> tuple[int, int] | None:
     return None
 
 
+def _insert_top_level(lines: list[str], line: str) -> list[str]:
+    first_header = next((i for i, ln in enumerate(lines) if _HEADER_RE.match(ln)), None)
+    if first_header is None:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        return lines + ([] if not lines else ["\n"]) + [line]
+    pos = first_header
+    while pos > 0 and (not lines[pos - 1].strip() or lines[pos - 1].lstrip().startswith("#")):
+        pos -= 1
+    return lines[:pos] + [line, "\n"] + lines[pos:]
+
+
+def set_top_level_value(path: Path, key: str, value: Any) -> None:
+    original = _read_text(path)
+    lines = original.splitlines(keepends=True)
+    line = f"{key} = {_render_value(value)}\n"
+    if key in _parse(original, path):
+        span = _top_level_span(lines, key)
+        if span is None:
+            raise TomlEditError(f"{path}: cannot locate top-level {key}")
+        new_lines = lines[: span[0]] + [line] + lines[span[1] :]
+    else:
+        new_lines = _insert_top_level(lines, line)
+    new = "".join(new_lines)
+    if _parse(new, path).get(key) != value:
+        raise TomlEditError(f"{path}: {key} did not round-trip")
+    _atomic_write(path, new)
+
+
+def remove_top_level_key(path: Path, key: str) -> bool:
+    original = _read_text(path)
+    lines = original.splitlines(keepends=True)
+    span = _top_level_span(lines, key) if key in _parse(original, path) else None
+    if span is None:
+        return False
+    start, end = span
+    if end < len(lines) and not lines[end].strip():
+        end += 1
+    elif end == len(lines) and start > 0 and not lines[start - 1].strip():
+        start -= 1
+    new = "".join(lines[:start] + lines[end:])
+    if key in _parse(new, path):
+        raise TomlEditError(f"{path}: {key} is still set after removal")
+    _atomic_write(path, new)
+    return True
+
+
 def ensure_top_level_list_values(path: Path, key: str, values: list[str], *, default: list[str] | None = None) -> None:
     original = _read_text(path)
     data = _parse(original, path)
@@ -277,17 +324,7 @@ def ensure_top_level_list_values(path: Path, key: str, values: list[str], *, def
         new_lines = lines[: span[0]] + [f"{key} = {_render_value(merged)}\n"] + lines[span[1] :]
     else:
         merged = list(dict.fromkeys([*(default or []), *values]))
-        line = f"{key} = {_render_value(merged)}\n"
-        first_header = next((i for i, ln in enumerate(lines) if _HEADER_RE.match(ln)), None)
-        if first_header is None:
-            if lines and not lines[-1].endswith("\n"):
-                lines[-1] += "\n"
-            new_lines = lines + ([] if not lines else ["\n"]) + [line]
-        else:
-            pos = first_header
-            while pos > 0 and (not lines[pos - 1].strip() or lines[pos - 1].lstrip().startswith("#")):
-                pos -= 1
-            new_lines = lines[:pos] + [line, "\n"] + lines[pos:]
+        new_lines = _insert_top_level(lines, f"{key} = {_render_value(merged)}\n")
     new = "".join(new_lines)
     if _parse(new, path).get(key) != merged:
         raise TomlEditError(f"{path}: {key} did not round-trip")
