@@ -499,6 +499,7 @@ CATALOG: dict[str, AuditEvent] = {
         "wallet.purchases.read", "read", "The Wallet Purchases list or CSV export was read."
     ),
     "wallet.merchant.read": AuditEvent("wallet.merchant.read", "read", "The Agent Wallet Merchants were listed."),
+    "wallet.notices.read": AuditEvent("wallet.notices.read", "read", "The Agent Wallet notices were listed."),
     "wallet.merchant.update": AuditEvent(
         "wallet.merchant.update", "mutation", "A Merchant was blocked, promoted or reset."
     ),

@@ -252,6 +252,19 @@ def test_resolver_admits_the_two_wallet_routes(env, method, path):
     assert reason is None and user["id"] == "owner1"
 
 
+def test_refusal_tells_a_person_only_an_agent_can_buy(env):
+    for method, path, kw in (
+        ("POST", "/api/v1/wallet/purchases", {"json": _body()}),
+        ("GET", "/api/v1/wallet/status", {}),
+    ):
+        r = env["client"].request(method, path, headers=env["admin"], **kw)
+        assert r.status_code == 403, (path, r.text)
+        detail = r.json()["detail"]
+        assert detail["code"] == "wallet_requires_agent"
+        assert "agent token" in detail["message"] and "/agents" in detail["message"]
+        assert "chat" in detail["message"]
+
+
 def test_user_pat_and_browser_session_cannot_buy(env):
     _standing("owner1", "ag_buyer")
     user_pat, _ = _pat(agent_id=None)

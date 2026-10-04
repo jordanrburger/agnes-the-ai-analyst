@@ -1484,6 +1484,13 @@ _EXEMPT: dict[str, str] = {
         "'spending-authority writes are human-only' exemption in "
         "CONTRIBUTING.md; finance reads the Merchants only to decide one"
     ),
+    "/api/v1/wallet/notices": (
+        "Agent Wallet notice list — CLI-reachable via `agnes admin wallet "
+        "notices` and shown on the /wallet page, no MCP tool: it is the "
+        "finance people's lasting record of alerts the wallet already "
+        "pushed to them in-app and by email; an agent reads its own budget "
+        "through `wallet_status`"
+    ),
     "/api/v1/wallet/merchants/{merchant_id}": (
         "Merchant block, promote and reset — CLI-reachable via `agnes admin "
         "wallet merchant block|promote|unblock`, never MCP-exposed: spending "

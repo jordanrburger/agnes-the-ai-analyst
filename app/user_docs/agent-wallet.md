@@ -44,8 +44,9 @@ surface can never set a key, an allowance or a limit.
 3. **Fund the address.** Send USDC to the wallet address on the wallet's
    network: test USDC on Base Sepolia, real USDC on Base mainnet.
    A deposit is noticed and journaled automatically.
-4. **Give people an allowance.** `agnes admin wallet allowance set <user-id>
-   --daily 2 --monthly 20` sets a user's ceilings in USD; `--frozen` stops that
+4. **Give people an allowance.** `agnes admin wallet allowance set <email>
+   --daily 2 --monthly 20` (an email or a user id) sets a user's ceilings in
+   USD, as does the Allowances tab of [Wallet](/wallet); `--frozen` stops that
    user's spending. `agnes admin wallet allowance list` shows them. A user with
    no allowance cannot give an agent any budget.
 5. **Watch it.** `agnes admin wallet overview` shows the balance, what is
@@ -90,6 +91,48 @@ limit what agents can do through {{ brand }}; they do not protect against
 someone who holds the key. Keep only what you are willing to lose in the
 wallet. If a key leaks, run `agnes admin
 wallet key delete`, move any funds out, and generate a new key.
+
+## The Wallet page
+
+Finance works in the browser on [Wallet](/wallet), the "Wallet" item in the
+side rail. It is shown to admins and to members of a group that holds the
+Agent Wallet grant, while the `wallet` switch is on or once a wallet has ever
+been set up on this instance, so finance can still follow and freeze an old
+wallet after the switch goes off. Anyone else does not see the item and the
+page answers 403. It has six tabs:
+
+- **Overview**: the balance, what is outstanding and settled, and the wallet's
+  state.
+- **Purchases**: every Wallet Purchase, with filters and a date range, and a
+  CSV export of what the filters show. The table shows the newest 500 matches
+  and the CSV at most 1000; narrow the date range to reach older ones.
+- **Merchants**: each merchant an agent has paid, its spend today and this
+  month, and the controls to block, unblock or set ceilings.
+- **Allowances**: each person's daily and monthly ceilings and their freeze,
+  set by their email.
+- **Notices**: every wallet notice, delivered or not, newest first. This is the
+  only place notices persist: the in-app pop-up reaches only people who are
+  online at that moment, and email goes out only where the instance has SMTP
+  configured.
+- **Security**: freezing the wallet, and resuming reconciliation after a halt.
+
+## Set up a Finance group
+
+1. On [Access](/admin/access), create a group, for example "Finance", and add
+   the people to it.
+2. Grant that group the **Agent Wallet** resource.
+
+Or from the CLI: `agnes admin group create Finance`, `agnes admin group
+add-member Finance <email>`, then `agnes admin grant create Finance wallet
+default`. Members can then use the [Wallet](/wallet) page and the
+`agnes admin wallet` commands without being admins.
+
+## A finance agent
+
+An agent run by a finance member can read `wallet_overview` and
+`wallet_purchases` over MCP, summarise the wallet every day, and propose that
+a merchant be blocked or the wallet frozen. It cannot do either: every write
+stays with a person on [Wallet](/wallet).
 
 ## Mainnet
 

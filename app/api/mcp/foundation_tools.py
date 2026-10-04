@@ -1915,7 +1915,11 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def wallet_overview() -> dict:
-        """Read the Agent Wallet's finance overview (needs the Agent Wallet grant).
+        """Read the Agent Wallet's finance overview. For finance: an Admin or a holder of the Agent Wallet grant.
+
+        An agent checks its own budget with `wallet_status`, not here: a 403
+        from this tool means the caller is not finance, which is expected and
+        not a fault.
 
         Returns `address`, `network`, `status` (`active` or `frozen`),
         `balance_usd` (null with a `balance_error` of `not_configured` or
@@ -1942,7 +1946,11 @@ def register_foundation_tools(
         since: str = "",
         limit: int = 100,
     ) -> dict:
-        """List Wallet Purchases across every user, newest first (needs the Agent Wallet grant).
+        """List Wallet Purchases across every user, newest first. For finance: an Admin or a holder of the Agent Wallet grant.
+
+        An agent checks its own purchases and remaining budget with
+        `wallet_status`, not here: a 403 from this tool means the caller is
+        not finance, which is expected and not a fault.
 
         Each entry carries `id`, `reserved_at`, `funding_user_id`, `agent_id`,
         `session_id`, `turn_id`, `merchant_origin`, `url`, `purpose`,
