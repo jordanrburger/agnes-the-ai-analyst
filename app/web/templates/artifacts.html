@@ -123,6 +123,7 @@
   /* The head version's summary (wave 3): one muted line, the full text on hover. */
   .art-snippet { margin: 2px 0 0; min-width: 0; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .art-snippet mark { background: var(--ds-warning-light, var(--ds-primary-light)); color: var(--ds-text-primary); font-weight: 600; border-radius: 2px; padding: 0 2px; }
+  .art-summary mark, .art-title mark { background: var(--ds-warning-light, var(--ds-primary-light)); color: inherit; font-weight: 600; border-radius: 2px; padding: 0 2px; }
   .art-summary { margin: 2px 0 0; min-width: 0; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* One compact meta line: status, live data, my tags, "+ tag" — inline,
      wrapping only when the row genuinely runs out of room. */
@@ -412,8 +413,8 @@
       {% for p in rows %}
       <tr data-artifact-id="{{ p.id }}">
         <td class="art-title-cell">
-          <a class="art-title" href="/artifacts/{{ p.id }}" title="{{ p.title }}">{{ p.title }}</a>
-          {% if p.head_summary %}<p class="art-summary" title="{{ p.head_summary }}">{{ p.head_summary }}</p>{% endif %}
+          <a class="art-title" href="/artifacts/{{ p.id }}" title="{{ p.title }}">{{ p.title_html or p.title }}</a>
+          {% if p.head_summary %}<p class="art-summary" title="{{ p.head_summary }}">{{ p.head_summary_html or p.head_summary }}</p>{% endif %}
           {% if p.search_snippet %}<p class="art-snippet">{{ p.search_snippet }}</p>{% endif %}
           <div class="art-meta">
             {% if p.status == 'final' %}<span class="badge badge--success">final</span>

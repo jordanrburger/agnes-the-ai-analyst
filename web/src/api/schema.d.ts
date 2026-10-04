@@ -39321,7 +39321,10 @@ export interface components {
         VersionSubmit: {
             /** Base Version */
             base_version: number;
-            /** Design System */
+            /**
+             * Design System
+             * @description The design system this version follows, as '<id-or-slug>@<n>' (stored as 'ds_<id>@<n>'). Omitted keeps the base version's design system; null removes it; a value replaces it.
+             */
             design_system?: string | null;
             /** Html */
             html?: string | null;
