@@ -783,4 +783,30 @@ describe('WalletPage access', () => {
       true,
     )
   })
+
+  it('reports a failed reprovision as failed, never as reprovisioned', async () => {
+    mountAccess(
+      { ...ACCESS, status: 'provisioning_failed', reprovisionable: true },
+      {
+        [`POST ${ACCESS_PATH}/acc1/provisioning`]: () =>
+          json(
+            {
+              error: 'reprovision_failed',
+              detail: 'The retry did not activate the access (validation_failed).',
+            },
+            503,
+          ),
+      },
+    )
+    await openTab('Access')
+    await screen.findByText('Research bot')
+    fireEvent.click(rowWith('Research bot').getByRole('button', { name: 'Reprovision' }))
+    const dialog = screen.getByRole('dialog', { name: /Reprovision Apify access/ })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Reprovision' }))
+    expect(
+      (await screen.findAllByText(/Reprovision failed: Reprovisioning failed at the merchant/))
+        .length,
+    ).toBeGreaterThan(0)
+    expect(screen.queryByText(/Access reprovisioned/)).toBeNull()
+  })
 })

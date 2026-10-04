@@ -3269,7 +3269,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "access_rate_limit_per_minute": {
             "kind": "int",
             "default": 30,
-            "hint": "Calls per minute one Purchased Access accepts.",
+            "hint": "Calls per minute one person (and their agents) may make through one Purchased Access.",
         },
         "access_expiry_notice_hours": {
             "kind": "int",

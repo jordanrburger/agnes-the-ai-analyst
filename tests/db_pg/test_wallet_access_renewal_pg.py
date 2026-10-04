@@ -214,6 +214,34 @@ def test_reprovision_recovers_failed_generation(repo, access_repo, world, accoun
     assert signer.calls == 1
 
 
+def test_failed_reprovision_is_reported_as_failed(repo, access_repo, world, account):
+    from src.wallet.access import ReprovisionFailed
+
+    view, _, signer = _failed_first(repo, access_repo, account)
+    with pytest.raises(ReprovisionFailed) as exc:
+        _reprovision(view.access_id, ScriptedApify(token=TOKEN, missing_tool=True))
+    assert exc.value.reason == "validation_failed"
+    cred = access_repo.credentials(view.access_id)[0]
+    assert (cred["status"], cred["failure_reason"]) == ("failed", "validation_failed")
+    assert signer.calls == 1
+
+
+def test_failed_renewal_reprovision_is_not_reported_active(repo, access_repo, world, account):
+    from src.wallet.access import ReprovisionFailed
+
+    signer = CountingSigner(account)
+    service = _service(repo, account, signer=signer)
+    first, _ = _buy(service, _request())
+    renewal, _ = _buy(
+        service, _request(renew=first.access_id, amount="2"), fake=ScriptedApify(token=TOKEN, missing_tool=True)
+    )
+    assert renewal.status == "active"
+    with pytest.raises(ReprovisionFailed):
+        _reprovision(first.access_id, ScriptedApify(token=TOKEN, missing_tool=True))
+    gen1, gen2 = access_repo.credentials(first.access_id)
+    assert (gen1["status"], gen2["status"]) == ("active", "failed")
+
+
 def test_reprovision_allowed_while_wallet_halted(repo, access_repo, world, account):
     view, _, signer = _failed_first(repo, access_repo, account)
     _sql(repo._engine, "UPDATE wallets SET scan_halted_reason = 'test', status = 'frozen'")
@@ -375,8 +403,7 @@ def test_revoke_during_reprovision_validation_prevents_activation(repo, access_r
 
     view, _, _ = _failed_first(repo, access_repo, account)
     fake = ScriptedApify(token=TOKEN, on_list=lambda: finance_revoke(view.access_id, "fin", "test"))
-    result = _reprovision(view.access_id, fake)
-    assert result.status == "revoked"
+    assert _refused(lambda: _reprovision(view.access_id, fake)) is Refusal.access_revoked
     assert "active" not in _statuses(access_repo, view.access_id)
     assert access_repo.get_access(view.access_id)["projection_enabled"] is False
     assert _source_enabled(access_repo, view.access_id) is False

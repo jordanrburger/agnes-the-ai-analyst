@@ -23580,7 +23580,9 @@ export interface paths {
          *     access itself failed, or a renewal failed while an older generation stays active. It reuses the
          *     Merchant's response already captured and moves no money. Refused with `nothing_to_reprovision` when
          *     nothing paid is waiting (an unpaid failure, an active access, or a captured response past
-         *     retention). Human credential required. Reached by `agnes admin wallet access reprovision`.
+         *     retention). A retry that does not activate the access answers `503 reprovision_failed` naming the
+         *     failure, and the access stays reprovisionable. Human credential required. Reached by
+         *     `agnes admin wallet access reprovision`.
          */
         post: operations["post_access_provisioning_api_v1_wallet_finance_access__access_id__provisioning_post"];
         delete?: never;

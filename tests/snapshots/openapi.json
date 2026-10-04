@@ -104354,7 +104354,7 @@
     },
     "/api/v1/wallet/finance/access/{access_id}/provisioning": {
       "post": {
-        "description": "Re-run provisioning of a paid Purchased Access whose newest generation failed after payment \u2014 the\naccess itself failed, or a renewal failed while an older generation stays active. It reuses the\nMerchant's response already captured and moves no money. Refused with `nothing_to_reprovision` when\nnothing paid is waiting (an unpaid failure, an active access, or a captured response past\nretention). Human credential required. Reached by `agnes admin wallet access reprovision`.",
+        "description": "Re-run provisioning of a paid Purchased Access whose newest generation failed after payment \u2014 the\naccess itself failed, or a renewal failed while an older generation stays active. It reuses the\nMerchant's response already captured and moves no money. Refused with `nothing_to_reprovision` when\nnothing paid is waiting (an unpaid failure, an active access, or a captured response past\nretention). A retry that does not activate the access answers `503 reprovision_failed` naming the\nfailure, and the access stays reprovisionable. Human credential required. Reached by\n`agnes admin wallet access reprovision`.",
         "operationId": "post_access_provisioning_api_v1_wallet_finance_access__access_id__provisioning_post",
         "parameters": [
           {

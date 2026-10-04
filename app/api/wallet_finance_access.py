@@ -33,7 +33,7 @@ from app.auth.dependencies import require_human_credential
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, wallet_access_repo
-from src.wallet.access import access_view, finance_views, reprovision
+from src.wallet.access import ReprovisionFailed, access_view, finance_views, reprovision
 from src.wallet.access_adapters import adapter_for, adapter_tool
 from src.wallet.access_executor import execute
 from src.wallet.access_policy import finance_narrow, finance_revoke, finance_unlock, parse_sharing
@@ -294,12 +294,19 @@ async def post_access_provisioning(
     access itself failed, or a renewal failed while an older generation stays active. It reuses the
     Merchant's response already captured and moves no money. Refused with `nothing_to_reprovision` when
     nothing paid is waiting (an unpaid failure, an active access, or a captured response past
-    retention). Human credential required. Reached by `agnes admin wallet access reprovision`."""
+    retention). A retry that does not activate the access answers `503 reprovision_failed` naming the
+    failure, and the access stays reprovisionable. Human credential required. Reached by
+    `agnes admin wallet access reprovision`."""
     try:
         view = await reprovision(access_id, caller)
     except WalletRefused as exc:
         await _audit(actor, "wallet.access.reprovision", access_id, {"refusal": exc.code.value})
         return _refused(exc)
+    except ReprovisionFailed as exc:
+        await _audit(
+            actor, "wallet.access.reprovision", access_id, {"refusal": "reprovision_failed", "reason": exc.reason}
+        )
+        return _error(503, "reprovision_failed", f"The retry did not activate the access ({exc.reason}).")
     except RequiresPostgresBackend:
         raise
     except Exception as exc:  # noqa: BLE001

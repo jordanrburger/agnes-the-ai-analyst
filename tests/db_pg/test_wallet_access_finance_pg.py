@@ -197,6 +197,24 @@ def test_provisioning_route_reprovisions(env, monkeypatch):
     assert env["client"].post(f"{_FIN}/nope/provisioning", headers=env["admin"]).status_code == 404
 
 
+def test_provisioning_route_reports_a_failed_retry(env, monkeypatch):
+    _standing()
+    _apify(monkeypatch, ScriptedApify(token=TOKEN, missing_tool=True))
+    bought = env["client"].post("/api/v1/wallet/access", headers=_agent_pat(), json=_buy_body())
+    access_id = bought.json()["access_id"]
+    retried = env["client"].post(f"{_FIN}/{access_id}/provisioning", headers=env["admin"])
+    assert retried.status_code == 503, retried.text
+    assert retried.json()["error"] == "reprovision_failed"
+    assert "validation_failed" in retried.json()["detail"]
+    audits = _audit(env, "wallet.access.reprovision")
+    assert [(row["params"].get("refusal"), row["params"].get("reason")) for row in audits] == [
+        ("reprovision_failed", "validation_failed")
+    ]
+    entry = _entry(env["client"].get(_FIN, headers=env["admin"]), access_id)
+    assert entry["status"] == "provisioning_failed" and entry["reprovisionable"] is True
+    assert env["signer"].calls == 1
+
+
 def test_failed_renewal_on_active_access_is_reprovisionable(env, monkeypatch):
     _standing()
     first = env["client"].post("/api/v1/wallet/access", headers=_agent_pat(), json=_buy_body())

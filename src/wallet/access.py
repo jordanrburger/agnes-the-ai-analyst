@@ -17,7 +17,14 @@ from src.repositories.wallet_access_pg import (
 )
 from src.wallet.access_adapters import AccessAdapter, access_setting, adapter_for
 from src.wallet.access_policy import SharingSpec, check_reach, is_manager, parse_sharing, within_reach
-from src.wallet.access_provision import PAID_PURCHASE_STATES, RecoveryCapture, provision, resume, sync_projection
+from src.wallet.access_provision import (
+    PAID_PURCHASE_STATES,
+    RecoveryCapture,
+    late_delivery,
+    provision,
+    resume,
+    sync_projection,
+)
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.service import PurchaseQuote, PurchaseRequest, Spender, access_fingerprint
 from src.wallet.units import atomic_to_usd, usd_to_atomic
@@ -238,7 +245,7 @@ def _check_replay_owner(credential: dict[str, Any], caller: WalletCaller) -> Non
 
 async def _replay(credential: dict[str, Any], caller: WalletCaller, service: Any, inner: Any) -> AccessView:
     await asyncio.to_thread(_check_replay_owner, credential, caller)
-    if credential["status"] == "pending":
+    if credential["status"] == "pending" or late_delivery(credential):
         await resume(credential["id"], inner=inner, service=service)
     return await asyncio.to_thread(_view, credential["access_id"], credential["id"], caller)
 
@@ -454,8 +461,19 @@ def _claim_reprovision(access_id: str) -> tuple[dict[str, Any], str]:
     return target, token
 
 
+class ReprovisionFailed(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 async def reprovision(access_id: str, by: WalletCaller, *, inner: Any = None) -> AccessView:
     target, token = await asyncio.to_thread(_claim_reprovision, access_id)
-    await provision(target["id"], token, inner=inner)
+    result = await provision(target["id"], token, inner=inner)
     await _sync(access_id)
+    if result.status != "active":
+        access = await asyncio.to_thread(wallet_access_repo().get_access, access_id)
+        if access is not None and access["status"] == "revoked":
+            raise WalletRefused(Refusal.access_revoked)
+        raise ReprovisionFailed(result.reason or result.status)
     return await asyncio.to_thread(_view, access_id, None, by)

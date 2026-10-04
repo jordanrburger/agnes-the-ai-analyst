@@ -76,6 +76,7 @@ class AdapterTool:
     description: str
     input_schema: dict[str, Any] = field(hash=False)
     mutating: bool = False
+    required: bool = True
 
 
 @dataclass(frozen=True)
@@ -152,6 +153,10 @@ class AccessAdapter:
     @property
     def upstream_names(self) -> frozenset[str]:
         return frozenset(t.upstream_name for t in self.tools)
+
+    @property
+    def required_upstream_names(self) -> frozenset[str]:
+        return frozenset(t.upstream_name for t in self.tools if t.required)
 
     def allows_upstream(self, name: str) -> bool:
         return name in self.upstream_names
@@ -322,6 +327,7 @@ _APIFY_TOOLS = (
             "required": ["runId"],
             "additionalProperties": False,
         },
+        required=False,
     ),
     AdapterTool(
         exposed_name="apify_get_dataset_items",
@@ -345,7 +351,9 @@ APIFY = AccessAdapter(
     display_name="Apify",
     network_key="base",
     purchase_base_url="https://agi.apify.com/protocols/x402/prepaid-tokens",
-    mcp_endpoint="https://mcp.apify.com/?tools=search-actors,fetch-actor-details,call-actor,get-dataset-items",
+    mcp_endpoint=(
+        "https://mcp.apify.com/?tools=search-actors,fetch-actor-details,call-actor,get-actor-run,get-dataset-items"
+    ),
     balance_url="https://agi.apify.com/prepaid-tokens/balance",
     min_amount_atomic=ATOMIC_PER_USD,
     max_lifetime=timedelta(days=14),

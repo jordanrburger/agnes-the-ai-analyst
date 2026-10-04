@@ -157,10 +157,9 @@ def _prepare(
     try:
         basis = authorize_call(access, caller, datetime.now(UTC), finance_test=finance_test)
     except AccessDenied as exc:
-        refused = deny(exc.code)
         if access_id is not None and not finance_test and not within_reach(access, caller):
             raise _Refused("access_not_found") from None
-        raise refused from None
+        raise deny(exc.code) from None
     try:
         check_rate_limit(
             f"purchased:{access['id']}",

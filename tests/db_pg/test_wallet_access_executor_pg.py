@@ -252,9 +252,16 @@ def test_denied_call_recorded_with_code(env):
     assert result.text == "" and result.data is None
     assert result.access_id is None and result.usage_id is None
     assert fake.requests == []
-    rows = _usage(env["engine"], access["id"])
+    assert _usage(env["engine"], access["id"]) == []
+    shared = _access(groups=[env["g1"]])
+    from src.repositories import wallet_access_repo
+
+    wallet_access_repo().revoke(shared["id"], "ua", "test")
+    denied = _execute("apify_search_actors", SEARCH, _recipient(), fake, access_id=shared["id"])
+    assert denied.error == "access_revoked"
+    rows = _usage(env["engine"], shared["id"])
     assert len(rows) == 1
-    assert rows[0]["outcome"] == "denied" and rows[0]["error_code"] == "access_not_shared_with_you"
+    assert rows[0]["outcome"] == "denied" and rows[0]["error_code"] == "access_revoked"
     assert rows[0]["caller_user_id"] == "ub" and rows[0]["agent_id"] == "ag_y"
 
     none = _execute("apify_search_actors", SEARCH, _recipient(), fake)
@@ -517,7 +524,7 @@ def test_explicit_id_out_of_reach_looks_like_a_missing_one(env):
     missing = _execute("apify_search_actors", SEARCH, _recipient(), fake, access_id="no-such-access")
     assert (hidden.error, hidden.access_id, hidden.usage_id) == (missing.error, missing.access_id, missing.usage_id)
     assert hidden.error == "access_not_found"
-    assert _usage(env["engine"], unshared["id"])[0]["error_code"] == "access_revoked"
+    assert _usage(env["engine"], unshared["id"]) == []
     visible = _execute("apify_search_actors", SEARCH, _recipient(), fake, access_id=shared["id"])
     assert visible.error == "access_revoked" and visible.usage_id is not None
 

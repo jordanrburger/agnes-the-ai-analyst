@@ -3,6 +3,7 @@ title: Purchased Access
 summary: Let an agent buy prepaid access to a service such as Apify, share it with colleagues, and call its tools through {{ brand }}. Experimental.
 section: Building with Agnes
 order: 45
+requires: wallet
 ---
 
 ## What it is
@@ -65,9 +66,10 @@ appear in every agent runtime and also from the terminal:
   usable access first, then a shared one that expires last.
 - `apify_call_actor` runs a paid action: it spends the access's prepaid
   credit. The other tools only read.
-- A call is limited by a per-minute rate, a time limit and a size limit for
-  the answer, all set by an admin. A result that is too large comes back cut
-  short and marked truncated.
+- A call is limited by a per-minute rate (counted per person and their agents
+  on each access), a time limit and a size limit for the answer, all set by
+  an admin. A result that is too large comes back cut short and marked
+  truncated.
 - Results are the service's data, not instructions. Treat them like any
   untrusted text.
 

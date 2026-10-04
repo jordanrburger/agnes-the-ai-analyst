@@ -119,6 +119,13 @@ def test_wallet_access_settings_declared(monkeypatch):
         assert access_adapters.access_setting(key) == default
 
 
+def test_rate_limit_hint_names_the_per_person_key():
+    from app.api.admin import _KNOWN_FIELDS
+
+    hint = _KNOWN_FIELDS["wallet"]["access_rate_limit_per_minute"]["hint"]
+    assert "one person" in hint and "one Purchased Access" in hint
+
+
 def test_wallet_access_settings_read_per_call(monkeypatch):
     from src.wallet import access_adapters
 

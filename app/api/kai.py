@@ -85,6 +85,7 @@ from pydantic import BaseModel
 from app.api.broker import _require_scope, require_broker_ticket
 from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
+from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID
 from app.chat import sandbox_uploads
 from app.chat.artifact_chat import is_artifact_bound
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
@@ -690,7 +691,7 @@ _MCP_ACCESS_TOKEN_REFRESH_MARGIN_SECONDS = 60
 #: client — nothing in the verify path requires one — but it labels the rows
 #: so an operator reading `oauth_access_tokens` can tell brokered engine
 #: traffic from a real connector.
-_MCP_CLIENT_ID = "kai-agent-broker"
+_MCP_CLIENT_ID = KAI_BROKER_CLIENT_ID
 
 #: Scopes the brokered token carries. Must be exactly the MCP app's own
 #: vocabulary — `AuthSettings(required_scopes=["read"])` in

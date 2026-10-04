@@ -54,6 +54,15 @@ class MissingToolApify(FakeApify):
 
 
 @dataclass
+class NoRunToolApify(FakeApify):
+    def _result(self, method: str | None, params: dict[str, Any]) -> dict[str, Any]:
+        result = super()._result(method, params)
+        if method == "tools/list":
+            result = {**result, "tools": [t for t in result["tools"] if t["name"] != "get-actor-run"]}
+        return result
+
+
+@dataclass
 class HookedApify(FakeApify):
     on_list: Any = None
 
@@ -184,7 +193,7 @@ def test_provision_activates_and_projects(repo, access_repo, world, account):
     _assert_active_and_projected(access_repo, cred)
     access = access_repo.get_access(cred["access_id"])
     source = _source(access)
-    assert source["name"] == f"purchased-apify-{access['id'][:8]}"
+    assert source["name"] == f"purchased-apify-{access['id']}"
     assert source["transport"] == "http" and source["auth_method"] == "bearer" and source["scope"] == "shared"
     from src.wallet.access_adapters import APIFY
 
@@ -595,7 +604,8 @@ def test_revoke_during_validation_prevents_activation(repo, access_repo, world, 
     fake = HookedApify(token=TOKEN, on_list=lambda: finance_revoke(cred["access_id"], "fin", "test"))
     result = _provision(cred, fake)
     assert result.status == "lost_race"
-    assert access_repo.credential(cred["id"])["status"] == "pending"
+    current = access_repo.credential(cred["id"])
+    assert (current["status"], current["failure_reason"]) == ("failed", "operation_lost")
     access = access_repo.get_access(cred["access_id"])
     assert access["status"] == "revoked" and access["projection_enabled"] is False
     assert _source(access)["enabled"] is False
@@ -904,3 +914,56 @@ def test_failed_credential_without_paid_copy_stays_failed(repo, access_repo, wor
     result = _resume(cred, service=service)
     assert (result.status, result.reason) == ("failed", "delivery_unrecoverable")
     assert access_repo.credential(cred["id"])["status"] == "failed"
+
+
+def _late_copy_after_unrecoverable(repo, access_repo, account):
+    from src.wallet.access_provision import RecoveryCapture
+    from tests.db_pg.test_wallet_access_purchase_pg import _purchase_body
+
+    cred, service, _, _ = _settled_without_copy(repo, access_repo, account)
+    _expire_lease(access_repo, cred["id"])
+    assert _resume(cred, service=service).reason == "delivery_unrecoverable"
+    purchase = repo.purchase_for_credential(cred["id"])
+    with pytest.raises(WalletRefused):
+        RecoveryCapture(cred["id"], cred["operation_token"]).capture(purchase["id"], 201, _purchase_body())
+    return cred, service
+
+
+def test_worker_recovers_late_delivery(repo, access_repo, world, account):
+    from src.wallet.access_reconcile import reconcile_access
+
+    cred, _ = _late_copy_after_unrecoverable(repo, access_repo, account)
+    _run(reconcile_access(datetime.now(UTC), inner=_mcp()))
+    _assert_active_and_projected(access_repo, cred)
+    assert len(_notices(repo, "access.delivery_recovered")) == 1
+
+
+def test_replay_recovers_late_delivery(repo, access_repo, world, account):
+    from src.wallet.access import _replay
+    from tests.db_pg.test_wallet_access_buy_pg import _caller
+
+    cred, service = _late_copy_after_unrecoverable(repo, access_repo, account)
+    view = _run(_replay(access_repo.credential(cred["id"]), _caller(), service, _mcp()))
+    assert view.status == "active"
+    _assert_active_and_projected(access_repo, cred)
+    assert len(_notices(repo, "access.delivery_recovered")) == 1
+
+
+def test_activation_does_not_need_the_optional_run_tool(repo, access_repo, world, account):
+    service = _service(repo, AccessMerchant(), account)
+    _, cred = _buy(service, access_repo)
+    result = _provision(cred, NoRunToolApify(token=TOKEN))
+    assert (result.status, result.reason) == ("active", None)
+    _assert_active_and_projected(access_repo, cred)
+
+
+def test_projection_name_cannot_collide_with_a_prefix_twin(repo, access_repo, world, account):
+    from src.repositories import mcp_sources_repo
+
+    service = _service(repo, AccessMerchant(), account)
+    _, cred = _buy(service, access_repo)
+    mcp_sources_repo().upsert(
+        id="admin-made", name=f"purchased-apify-{cred['access_id'][:8]}", transport="http", url="https://example.com"
+    )
+    assert _provision(cred, FakeApify(token=TOKEN)).status == "active"
+    _assert_active_and_projected(access_repo, cred)

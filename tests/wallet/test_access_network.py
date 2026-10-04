@@ -9,7 +9,7 @@ import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, urlsplit
 
 import httpx
 import pytest
@@ -454,7 +454,7 @@ def test_pinned_session_sends_only_given_bearer(monkeypatch):
         assert request["host"] == "mcp.apify.com"
         assert request["headers"]["authorization"] == f"Bearer {TOKEN}"
         assert request["headers"]["accept-encoding"] == "identity"
-    assert fake.requests[0]["query"] == "tools=search-actors,fetch-actor-details,call-actor,get-dataset-items"
+    assert fake.requests[0]["query"] == urlsplit(MCP_ENDPOINT).query
     assert fake.other_origin_requests == []
 
 

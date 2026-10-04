@@ -507,6 +507,15 @@ def test_access_refusal_prints_code_and_exits_nonzero():
     assert "nothing_to_reprovision" in result.output
 
 
+def test_failed_reprovision_exits_nonzero():
+    resp = _resp(503, {"error": "reprovision_failed", "detail": "The retry did not activate the access."})
+    with patch("cli.commands.admin_wallet.api_post", return_value=resp):
+        result = runner.invoke(app, ["admin", "wallet", "access", "reprovision", "acc1"])
+    assert result.exit_code != 0
+    assert "reprovision_failed" in result.output
+    assert "active" not in result.output.replace("activate", "")
+
+
 def test_access_writes_offer_json():
     with patch("cli.commands.admin_wallet.api_put", return_value=_resp(200, _FIN_VIEW)):
         revoked = runner.invoke(

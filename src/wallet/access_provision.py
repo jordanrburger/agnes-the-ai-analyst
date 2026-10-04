@@ -98,7 +98,7 @@ async def _validate(adapter: AccessAdapter, token: str, inner: Any) -> bool:
     except Exception as exc:  # noqa: BLE001
         logger.warning("purchased access validation failed (%s)", type(exc).__name__)
         return False
-    return adapter.upstream_names <= {tool.name for tool in tools}
+    return adapter.required_upstream_names <= {tool.name for tool in tools}
 
 
 async def _fail(
@@ -188,7 +188,7 @@ def sync_projection(access_id: str) -> None:
         enabled = repo.projection_state(access_id, conn=conn)
         mcp_sources_repo().upsert(
             id=access["mcp_source_id"],
-            name=f"purchased-{adapter.key}-{access_id[:8]}",
+            name=f"purchased-{adapter.key}-{access_id}",
             transport="http",
             url=adapter.mcp_endpoint,
             auth_method="bearer",
@@ -243,7 +243,7 @@ async def _fail_resume(
     return ResumeResult("failed", reason)
 
 
-def _late_delivery(credential: dict[str, Any]) -> bool:
+def late_delivery(credential: dict[str, Any]) -> bool:
     return (
         credential["status"] == "failed"
         and credential["failure_reason"] == "delivery_unrecoverable"
@@ -271,7 +271,7 @@ async def resume(credential_id: str, *, inner: Any = None, service: Any = None) 
         return ResumeResult("lost_race")
     if credential["status"] == "active":
         return await _settle_active(credential)
-    if _late_delivery(credential):
+    if late_delivery(credential):
         return await _recover_late_delivery(credential, inner)
     if credential["status"] != "pending":
         return ResumeResult("failed", credential["failure_reason"])

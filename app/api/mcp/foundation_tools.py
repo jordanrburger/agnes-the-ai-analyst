@@ -1446,6 +1446,7 @@ def register_foundation_tools(
     base_url: str,
     headers_fn: Callable[[], dict[str, str]],
     transport: str = "mcp",
+    transport_fn: Callable[[], str] | None = None,
 ) -> list[str]:
     """Register all foundation tools onto ``mcp``. Returns the registered names.
 
@@ -2374,7 +2375,7 @@ def register_foundation_tools(
             "POST",
             f"/api/v1/wallet/access/tools/{_path_segment(exposed_name)}/call",
             json_body=payload,
-            headers_extra={"X-Agnes-Transport": transport},
+            headers_extra={"X-Agnes-Transport": transport_fn() if transport_fn else transport},
         )
         return chat_runner.present_access_call(status, data)
 

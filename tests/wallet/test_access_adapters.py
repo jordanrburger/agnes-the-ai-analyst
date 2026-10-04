@@ -220,9 +220,10 @@ def test_tool_set_is_bounded_and_pinned():
         "apify_get_dataset_items": "get-dataset-items",
     }
     assert APIFY.mcp_endpoint == (
-        "https://mcp.apify.com/?tools=search-actors,fetch-actor-details,call-actor,get-dataset-items"
+        "https://mcp.apify.com/?tools=search-actors,fetch-actor-details,call-actor,get-actor-run,get-dataset-items"
     )
     assert APIFY.upstream_names == frozenset(exposed.values())
+    assert APIFY.required_upstream_names == frozenset(exposed.values()) - {"get-actor-run"}
     for blocked in ("abort-actor-run", "get-key-value-store-record"):
         assert not APIFY.allows_upstream(blocked)
     for name in exposed.values():
@@ -332,3 +333,13 @@ def test_is_adapter_purchase_url_leaves_other_urls(url):
 
 def test_plain_http_purchase_path_still_counts():
     assert is_adapter_purchase_url("http://agi.apify.com/protocols/x402/prepaid-tokens") is True
+
+
+def test_every_adapter_pins_each_tool_it_allows():
+    from urllib.parse import parse_qs, urlsplit
+
+    from src.wallet.access_adapters import ADAPTERS
+
+    for adapter in ADAPTERS.values():
+        pinned = parse_qs(urlsplit(adapter.mcp_endpoint).query)["tools"][0].split(",")
+        assert set(pinned) == adapter.upstream_names, adapter.key

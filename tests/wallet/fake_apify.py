@@ -11,10 +11,12 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
+from src.wallet.access_adapters import APIFY
+
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "wallet_apify"
 MCP_HOST = "mcp.apify.com"
 AGI_HOST = "agi.apify.com"
-MCP_ENDPOINT = "https://mcp.apify.com/?tools=search-actors,fetch-actor-details,call-actor,get-dataset-items"
+MCP_ENDPOINT = APIFY.mcp_endpoint
 PURCHASE_PATH = "/protocols/x402/prepaid-tokens"
 BALANCE_PATH = "/prepaid-tokens/balance"
 BALANCE_URL = f"https://{AGI_HOST}{BALANCE_PATH}"

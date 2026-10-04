@@ -185,6 +185,11 @@ budget belongs to one agent and one task.
   carry `mandate: {amount_usd, task, per_purchase_cap_usd}`; the budget exists
   for that run alone.
 
+Only an agent working for you spends your budget. A purchase from a shared
+chat you joined as a participant, or from a delegated session that works for
+someone other than the person calling, is refused with
+`wallet_requires_agent`.
+
 Revoking stops new purchases. A payment already signed still completes, and
 counts against your limits. There is at most one standing budget per agent and
 user, and an agent can never raise its own.
@@ -231,6 +236,7 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 | `wallet_disabled`, `wallet_not_configured`, `wallet_frozen` | The wallet is off, has no key or RPC yet, or is frozen. |
 | `wallet_halted` | Reconciliation stopped on a chain mismatch; an admin must check the chain and resume it. |
 | `chain_unavailable` | The chain endpoint points at another network. The hold was released and nothing was paid. |
+| `wallet_requires_agent` | The call does not come from an agent working for the calling person: no agent, a shared chat joined as a participant, or a session working for someone else. |
 | `no_active_mandate`, `mandate_exhausted` | No budget for this agent, or it is used up. |
 | `allowance_missing`, `allowance_daily_exhausted`, `allowance_monthly_exhausted`, `user_frozen` | The person's allowance does not allow it. |
 | `merchant_blocked`, `merchant_budget_exhausted` | Finance blocked the merchant, or its ceiling is reached. |

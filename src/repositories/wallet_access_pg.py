@@ -661,6 +661,15 @@ class WalletAccessPgRepository:
                 ),
                 {"by": by, "reason": reason, "id": access_id},
             )
+            if result.rowcount > 0:
+                conn.execute(
+                    sa.text(
+                        "UPDATE access_credentials SET status = 'failed', failure_reason = 'operation_lost',"
+                        " operation_token = replace(gen_random_uuid()::text, '-', ''),"
+                        " updated_at = CURRENT_TIMESTAMP WHERE access_id = :id AND status = 'pending'"
+                    ),
+                    {"id": access_id},
+                )
         return result.rowcount > 0
 
     def get_access(self, access_id: str) -> dict[str, Any] | None:
@@ -910,8 +919,11 @@ class WalletAccessPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT * FROM access_credentials WHERE status = 'pending' AND operation_expires_at < :now"
-                    " ORDER BY operation_expires_at LIMIT :limit"
+                    "SELECT c.* FROM access_credentials c JOIN purchased_access a ON a.id = c.access_id"
+                    " WHERE a.status <> 'revoked' AND ((c.status = 'pending' AND c.operation_expires_at < :now)"
+                    " OR (c.status = 'failed' AND c.failure_reason = 'delivery_unrecoverable'"
+                    " AND c.recovery_status BETWEEN 200 AND 299))"
+                    " ORDER BY c.operation_expires_at LIMIT :limit"
                 ),
                 {"now": now, "limit": limit},
             ).all()

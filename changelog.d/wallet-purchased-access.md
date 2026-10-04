@@ -31,7 +31,9 @@
   finance lock and every credential generation, read usage across all accesses
   as JSON or CSV, and, with a human credential, revoke an access for good,
   narrow and lock or unlock its sharing, re-run provisioning of a paid access
-  that never became usable, and test a read-only tool (`agnes admin wallet
+  that never became usable (a retry that fails again answers `503
+  reprovision_failed` and the access stays reprovisionable), and test a
+  read-only tool (`agnes admin wallet
   access list|usage|revoke|narrow|unlock|reprovision|test`, MCP
   `wallet_access_overview`). A test call of a tool that spends credit is
   refused `access_tool_not_testable`. Notices cover expiry, low balance,
@@ -49,6 +51,12 @@
   Appendix A).
 
 ### Changed
+- **BREAKING** **Agent Wallet purchases come only from the agent working for
+  the calling person.** `paid_fetch` (`wallet_paid_fetch` on the kai engine)
+  and `wallet_status` now refuse a call from a co-session, or from a delegated
+  session whose Funding User is not the person calling, with `403
+  wallet_requires_agent`; before, a co-session participant could spend the
+  session owner's Spending Mandate.
 - **Wallet Purchases name their kind.** The finance purchase list
   (`GET /api/v1/wallet/finance/purchases`, its CSV export and the
   `wallet_purchases` MCP tool) carries `kind` (`fetch` or `access`) and the
