@@ -31146,7 +31146,7 @@ export interface components {
              * Origin
              * @enum {string}
              */
-            origin: "built_in" | "in_your_stack";
+            origin: "built_in" | "added";
             /**
              * Outline
              * @default []

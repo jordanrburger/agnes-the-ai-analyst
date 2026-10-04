@@ -11487,7 +11487,7 @@
           "origin": {
             "enum": [
               "built_in",
-              "in_your_stack"
+              "added"
             ],
             "title": "Origin",
             "type": "string"
