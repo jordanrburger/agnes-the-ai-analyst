@@ -1,5 +1,3 @@
-"""Visits and thumbs feedback for opt-in UI previews — Postgres-only (A3)."""
-
 from __future__ import annotations
 
 from typing import Any

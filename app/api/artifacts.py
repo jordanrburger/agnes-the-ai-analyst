@@ -361,10 +361,6 @@ def _list_filters(
     watching: bool,
     made_by_agents: bool,
 ) -> dict:
-    """Parse and gate the filters ``GET /api/artifacts`` and ``/facets`` share.
-
-    Returns the keyword arguments both repository queries take, so a list
-    and its facets can never be built from differently-validated input."""
     is_admin = pub_access._is_admin(user)
     scope = pub_access.restricted_principal_scope(user)
     if view == "instance" and not is_admin:

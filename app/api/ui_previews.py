@@ -1,5 +1,3 @@
-"""Opt-in UI previews: visits and thumbs feedback. Postgres-only (A3)."""
-
 from __future__ import annotations
 
 from typing import Any, Literal

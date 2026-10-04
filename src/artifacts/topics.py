@@ -1,5 +1,3 @@
-"""Head-version keywords read as topics: lowercase, collapsed whitespace, stoplist dropped."""
-
 from __future__ import annotations
 
 TOPIC_STOPLIST = frozenset({"draft", "final", "artifact", "artifacts", "agnes", "document", "within"})

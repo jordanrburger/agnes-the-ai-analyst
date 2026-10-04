@@ -1,10 +1,3 @@
-"""Artifacts list facets, agent filters and access labels — repository contract, on Postgres.
-
-``list_view`` and ``list_view_facets`` share ONE filter builder; these tests
-pin that every facet count equals what paging through ``list_view`` returns
-with the same filters (and that nothing invisible is ever counted).
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime

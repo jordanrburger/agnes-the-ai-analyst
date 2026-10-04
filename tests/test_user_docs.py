@@ -42,8 +42,6 @@ _PUBLIC_PAGES: dict[str, str] = {
 
 
 def _spa_only_pages() -> set[str]:
-    """Signed-in React pages with no Jinja twin: `_user_facing_page_routes`
-    reads `app/web/router.py`, which has no handler for them."""
     manifest = json.loads(Path("web/spa-routes.json").read_text(encoding="utf-8"))
     return {
         r["path"]

@@ -1,8 +1,3 @@
-"""`agnes admin ui-preview feedback <key>` — visits, votes and comments for an opt-in UI preview.
-
-admin ui-preview feedback KEY   GET /api/admin/ui-previews/{key}/feedback
-"""
-
 from __future__ import annotations
 
 import json
