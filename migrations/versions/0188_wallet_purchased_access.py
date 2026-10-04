@@ -33,6 +33,11 @@ def upgrade() -> None:
     op.add_column("wallet_purchases", sa.Column("access_credential_id", sa.String(), nullable=True))
     op.add_column("wallet_purchases", sa.Column("response_size", sa.BigInteger(), nullable=True))
     op.create_check_constraint("ck_wallet_purchases_kind", "wallet_purchases", "kind IN ('fetch', 'access')")
+    op.create_check_constraint(
+        "ck_wallet_purchases_access_link",
+        "wallet_purchases",
+        "(kind = 'access') = (access_credential_id IS NOT NULL)",
+    )
     op.create_unique_constraint("uq_wallet_purchases_access_credential", "wallet_purchases", ["access_credential_id"])
 
     op.create_table(
@@ -135,6 +140,12 @@ def upgrade() -> None:
     )
     op.create_index("ix_access_credentials_status_lease", "access_credentials", ["status", "operation_expires_at"])
     op.create_index("ix_access_credentials_cleanup", "access_credentials", ["cleanup_after"])
+    op.create_index(
+        "ix_access_credentials_recovery_expiry",
+        "access_credentials",
+        ["recovery_expires_at"],
+        postgresql_where=sa.text("recovery_status IS NOT NULL"),
+    )
 
     op.create_table(
         "access_usage",
@@ -189,6 +200,7 @@ def downgrade() -> None:
     op.drop_index("ix_access_usage_state_started", table_name="access_usage")
     op.drop_index("ix_access_usage_access_started", table_name="access_usage")
     op.drop_table("access_usage")
+    op.drop_index("ix_access_credentials_recovery_expiry", table_name="access_credentials")
     op.drop_index("ix_access_credentials_cleanup", table_name="access_credentials")
     op.drop_index("ix_access_credentials_status_lease", table_name="access_credentials")
     op.drop_index("uq_access_credentials_one_pending", table_name="access_credentials")
@@ -201,6 +213,7 @@ def downgrade() -> None:
     op.drop_index("ix_purchased_access_owner", table_name="purchased_access")
     op.drop_table("purchased_access")
     op.drop_constraint("uq_wallet_purchases_access_credential", "wallet_purchases", type_="unique")
+    op.drop_constraint("ck_wallet_purchases_access_link", "wallet_purchases", type_="check")
     op.drop_constraint("ck_wallet_purchases_kind", "wallet_purchases", type_="check")
     op.drop_column("wallet_purchases", "response_size")
     op.drop_column("wallet_purchases", "access_credential_id")

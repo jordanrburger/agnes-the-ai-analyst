@@ -151,6 +151,11 @@ class AccessCredential(Base):
         ),
         Index("ix_access_credentials_status_lease", "status", "operation_expires_at"),
         Index("ix_access_credentials_cleanup", "cleanup_after"),
+        Index(
+            "ix_access_credentials_recovery_expiry",
+            "recovery_expires_at",
+            postgresql_where=text("recovery_status IS NOT NULL"),
+        ),
     )
 
 

@@ -190,6 +190,9 @@ class WalletPurchase(Base):
             name="ck_wallet_purchases_response_body_size",
         ),
         CheckConstraint("kind IN ('fetch', 'access')", name="ck_wallet_purchases_kind"),
+        CheckConstraint(
+            "(kind = 'access') = (access_credential_id IS NOT NULL)", name="ck_wallet_purchases_access_link"
+        ),
         UniqueConstraint("nonce", name="uq_wallet_purchases_nonce"),
         UniqueConstraint("access_credential_id", name="uq_wallet_purchases_access_credential"),
         UniqueConstraint("funding_user_id", "idempotency_key", name="uq_wallet_purchases_idempotency"),

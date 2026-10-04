@@ -52,7 +52,10 @@ _SUMMARY_KEYS = {
     "tool": "u.tool",
     "group": "g.key",
 }
-_GROUP_EXPANSION = " CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(u.authorization_basis -> 'group_ids', '[]'::jsonb)) AS g(key)"
+_GROUP_EXPANSION = (
+    " LEFT JOIN LATERAL jsonb_array_elements_text(COALESCE(u.authorization_basis -> 'group_ids', '[]'::jsonb))"
+    " AS g(key) ON TRUE"
+)
 
 
 class OperationConflict(Exception):
@@ -152,7 +155,7 @@ class WalletAccessPgRepository:
             return None
         if existing["fingerprint"] != fingerprint:
             raise OperationConflict()
-        return existing
+        return {k: v for k, v in existing.items() if k != "operation_token"}
 
     def open_operation(
         self,
@@ -173,6 +176,41 @@ class WalletAccessPgRepository:
         if existing is not None:
             return existing, False
         try:
+            return self._open_new(
+                adapter=adapter,
+                buying_agent_id=buying_agent_id,
+                funding_user_id=funding_user_id,
+                idempotency_key=idempotency_key,
+                fingerprint=fingerprint,
+                amount_atomic=amount_atomic,
+                share_everyone=share_everyone,
+                group_ids=group_ids,
+                renew_access_id=renew_access_id,
+                lease_s=lease_s,
+                lifetime=lifetime,
+            )
+        except RenewalInFlight:
+            raced = self._existing_operation(funding_user_id, idempotency_key, fingerprint)
+            if raced is not None:
+                return raced, False
+            raise
+
+    def _open_new(
+        self,
+        *,
+        adapter: str,
+        buying_agent_id: str,
+        funding_user_id: str,
+        idempotency_key: str,
+        fingerprint: str,
+        amount_atomic: int,
+        share_everyone: bool,
+        group_ids: Iterable[str],
+        renew_access_id: str | None,
+        lease_s: int,
+        lifetime: timedelta,
+    ) -> tuple[dict[str, Any], bool]:
+        try:
             with self._engine.begin() as conn:
                 if renew_access_id is None:
                     access_id = self._insert_access(
@@ -181,7 +219,7 @@ class WalletAccessPgRepository:
                     generation = 1
                 else:
                     access_id = renew_access_id
-                    generation = self._next_generation(conn, renew_access_id)
+                    generation = self._next_generation(conn, renew_access_id, adapter, funding_user_id)
                 now = _now()
                 created = conn.execute(
                     sa.text(
@@ -251,11 +289,12 @@ class WalletAccessPgRepository:
                 {"a": access_id, "g": group_id, "by": by},
             )
 
-    def _next_generation(self, conn: Connection, access_id: str) -> int:
+    def _next_generation(self, conn: Connection, access_id: str, adapter: str, funding_user_id: str) -> int:
         access = conn.execute(
-            sa.text("SELECT status FROM purchased_access WHERE id = :id FOR UPDATE"), {"id": access_id}
+            sa.text("SELECT status, adapter, funding_user_id FROM purchased_access WHERE id = :id FOR UPDATE"),
+            {"id": access_id},
         ).first()
-        if access is None:
+        if access is None or access.adapter != adapter or access.funding_user_id != funding_user_id:
             raise AccessNotFound()
         if access.status == "revoked":
             raise AccessRevokedError()
@@ -360,7 +399,7 @@ class WalletAccessPgRepository:
         scrub_s = int(get_value("wallet", "access_call_timeout_seconds", default=60))
         with self._engine.begin() as conn:
             row = self._lock_credential(conn, credential_id)
-            if not _fenced(row, operation_token) or row.access_status == "revoked":
+            if not _fenced(row, operation_token) or row.access_status == "revoked" or not row.credential_stored:
                 return False
             active = conn.execute(
                 sa.text(
@@ -460,14 +499,20 @@ class WalletAccessPgRepository:
             conn.execute(
                 sa.text(
                     "UPDATE access_credentials SET projection_done = true, updated_at = CURRENT_TIMESTAMP"
-                    " WHERE id = :id"
+                    " WHERE id = :id AND status = 'active'"
                 ),
                 {"id": credential_id},
             )
 
-    def clear_recovery(self, credential_id: str) -> None:
-        system_secrets_repo().delete(recovery_secret_name(credential_id))
+    def clear_recovery(self, credential_id: str) -> bool:
         with self._engine.begin() as conn:
+            row = self._lock_credential(conn, credential_id)
+            if row is None or row.recovery_status is None:
+                return False
+            retained = row.recovery_expires_at is None or row.recovery_expires_at > _now()
+            if row.status == "pending" and retained:
+                return False
+            system_secrets_repo().delete(recovery_secret_name(credential_id), conn=conn)
             conn.execute(
                 sa.text(
                     "UPDATE access_credentials SET recovery_status = NULL, recovery_expires_at = NULL,"
@@ -475,6 +520,7 @@ class WalletAccessPgRepository:
                 ),
                 {"id": credential_id},
             )
+        return True
 
     def apply_sharing(
         self,
@@ -489,6 +535,8 @@ class WalletAccessPgRepository:
     ) -> SharingResult:
         if actor not in ("manager", "finance"):
             raise ValueError(actor)
+        if lock and actor != "finance":
+            raise ValueError("only finance may lock sharing")
         spec_groups = frozenset(spec_group_ids)
         with self._engine.begin() as conn:
             access = conn.execute(
@@ -637,7 +685,8 @@ class WalletAccessPgRepository:
                 sa.text(
                     "UPDATE access_credentials SET balance_atomic = COALESCE(CAST(:balance AS bigint), balance_atomic),"
                     " balance_status = CASE WHEN CAST(:balance AS bigint) IS NULL THEN 'unknown' ELSE 'ok' END,"
-                    " balance_observed_at = :observed, updated_at = CURRENT_TIMESTAMP WHERE id = :id"
+                    " balance_observed_at = :observed, updated_at = CURRENT_TIMESTAMP"
+                    " WHERE id = :id AND status IN ('active', 'superseded')"
                 ),
                 {"balance": balance_atomic, "observed": observed_at, "id": credential_id},
             )

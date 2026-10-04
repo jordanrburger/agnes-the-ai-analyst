@@ -62,6 +62,7 @@ def _expire_lease(repo, credential_id):
 
 
 def _activate(repo, cred, expires_in=timedelta(days=10)):
+    assert repo.store_credential(cred["id"], cred["operation_token"], f"tok-{cred['id']}")
     assert repo.activate_credential(cred["id"], cred["operation_token"], datetime.now(UTC) + expires_in, 900_000)
 
 
@@ -137,6 +138,7 @@ def test_duplicate_completion_loses(repo):
 
 def test_activate_refused_after_revoke(repo):
     cred, _ = _open(repo)
+    assert repo.store_credential(cred["id"], cred["operation_token"], "tok")
     assert repo.revoke(cred["access_id"], "fin", "policy")
     assert not repo.activate_credential(
         cred["id"], cred["operation_token"], datetime.now(UTC) + timedelta(days=3), None
@@ -237,7 +239,8 @@ def test_recovery_2xx_replaces_kept_error(repo):
     assert repo.store_recovery(cred["id"], cred["operation_token"], 200, b"ok")
     assert not repo.store_recovery(cred["id"], cred["operation_token"], 200, b"ok2")
     assert repo.credential(cred["id"])["recovery_expires_at"] > datetime.now(UTC)
-    repo.clear_recovery(cred["id"])
+    _activate(repo, cred)
+    assert repo.clear_recovery(cred["id"])
     assert _vault(repo, f"wallet_access/recovery/{cred['id']}") is None
     assert repo.credential(cred["id"])["recovery_status"] is None
 
@@ -496,6 +499,7 @@ def test_usage_summary_group_overlap(repo):
 
 def test_record_balance_unknown_keeps_last_value(repo):
     cred, _ = _open(repo)
+    _activate(repo, cred)
     observed = datetime.now(UTC)
     repo.record_balance(cred["id"], 400_000, observed)
     repo.record_balance(cred["id"], None, observed + timedelta(minutes=5))
@@ -593,9 +597,153 @@ def test_purchase_kind_defaults_to_fetch(repo):
         assert (row.kind, row.access_credential_id, row.response_size) == ("fetch", None, None)
         with pytest.raises(sa.exc.IntegrityError), conn.begin_nested():
             conn.execute(sa.text("UPDATE wallet_purchases SET kind = 'other' WHERE id = 'p1'"))
+        with pytest.raises(sa.exc.IntegrityError), conn.begin_nested():
+            conn.execute(sa.text("UPDATE wallet_purchases SET kind = 'access' WHERE id = 'p1'"))
+        with pytest.raises(sa.exc.IntegrityError), conn.begin_nested():
+            conn.execute(sa.text("UPDATE wallet_purchases SET access_credential_id = 'c1' WHERE id = 'p1'"))
+        conn.execute(
+            sa.text("UPDATE wallet_purchases SET kind = 'access', access_credential_id = 'c1' WHERE id = 'p1'")
+        )
 
 
 def test_registered_pg_only():
     from src.repositories import _REGISTRY, PG
 
     assert set(_REGISTRY["wallet_access"]) == {PG}
+
+
+def test_same_key_retry_gets_no_token(repo):
+    first, _ = _open(repo)
+    again, created = _open(repo)
+    assert created is False and "operation_token" not in again
+    assert first["operation_token"]
+
+
+def test_activate_requires_stored_credential(repo):
+    cred, _ = _open(repo)
+    assert not repo.activate_credential(
+        cred["id"], cred["operation_token"], datetime.now(UTC) + timedelta(days=3), None
+    )
+    assert repo.credential(cred["id"])["status"] == "pending"
+
+
+def test_clear_recovery_on_pending_credential_is_noop(repo):
+    cred, _ = _open(repo)
+    assert repo.store_recovery(cred["id"], cred["operation_token"], 200, b"fresh")
+    assert not repo.clear_recovery(cred["id"])
+    assert _vault(repo, f"wallet_access/recovery/{cred['id']}") is not None
+    assert repo.credential(cred["id"])["recovery_status"] == 200
+    assert not repo.store_recovery(cred["id"], cred["operation_token"], 502, b"late error")
+
+
+def test_clear_recovery_on_pending_after_retention(repo):
+    cred, _ = _open(repo)
+    assert repo.store_recovery(cred["id"], cred["operation_token"], 200, b"old")
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE access_credentials SET recovery_expires_at = :t WHERE id = :id"),
+            {"t": datetime.now(UTC) - timedelta(seconds=1), "id": cred["id"]},
+        )
+    assert repo.clear_recovery(cred["id"])
+    assert _vault(repo, f"wallet_access/recovery/{cred['id']}") is None
+
+
+def _race_same_key_renewal(repo, access_id, key):
+    from src.repositories.wallet_access_pg import OperationConflict, RenewalInFlight
+
+    barrier = threading.Barrier(2)
+    out: list = []
+
+    def renew():
+        barrier.wait()
+        try:
+            out.append(_open(repo, key, renew=access_id))
+        except (RenewalInFlight, OperationConflict) as exc:
+            out.append(exc)
+
+    threads = [threading.Thread(target=renew) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return out
+
+
+def test_concurrent_same_key_renewal_replays(repo):
+    cred, _ = _open(repo)
+    _activate(repo, cred)
+    for i in range(3):
+        out = _race_same_key_renewal(repo, cred["access_id"], f"renew-{i}")
+        assert all(isinstance(o, tuple) for o in out), out
+        assert sorted(created for _, created in out) == [False, True]
+        assert len({row["id"] for row, _ in out}) == 1
+        pending = next(row for row, created in out if created)
+        assert repo.fail_credential(pending["id"], pending["operation_token"], "abandoned")
+
+
+def test_renewal_checks_owner(repo):
+    from src.repositories.wallet_access_pg import AccessNotFound
+
+    cred, _ = _open(repo)
+    _activate(repo, cred)
+    with pytest.raises(AccessNotFound):
+        _open(repo, "k-other", renew=cred["access_id"], user="u2")
+    with pytest.raises(AccessNotFound):
+        repo.open_operation(
+            adapter="other",
+            buying_agent_id="a1",
+            funding_user_id="u1",
+            idempotency_key="k-adapter",
+            fingerprint="f",
+            amount_atomic=1,
+            share_everyone=False,
+            group_ids=[],
+            renew_access_id=cred["access_id"],
+            lease_s=60,
+            lifetime=LIFETIME,
+        )
+
+
+def test_manager_cannot_set_finance_lock(repo):
+    cred, _ = _open(repo)
+    with pytest.raises(ValueError):
+        repo.apply_sharing(
+            cred["access_id"],
+            spec_everyone=False,
+            spec_group_ids=[],
+            by="a1",
+            actor="manager",
+            lock=True,
+            reach_group_ids=frozenset(),
+        )
+    assert repo.get_access(cred["access_id"])["sharing_locked_by"] is None
+
+
+def test_usage_summary_group_keeps_owner_and_everyone_rows(repo):
+    base = {
+        "access_id": "acc",
+        "tool": "apify_search_actors",
+        "caller_user_id": "u1",
+        "credential_kind": "agent_session",
+    }
+    repo.start_usage(**base, authorization_basis={"kind": "owner", "group_ids": []})
+    repo.start_usage(**base, authorization_basis={"kind": "groups", "group_ids": ["g1"]})
+    rows = {r["key"]: r["total"] for r in repo.usage_summary(group_by="group")}
+    assert rows == {None: 1, "g1": 1}
+
+
+def test_bookkeeping_writes_ignore_pending_credentials(repo):
+    cred, _ = _open(repo)
+    repo.record_balance(cred["id"], 5, datetime.now(UTC))
+    repo.mark_projection_done(cred["id"])
+    row = repo.credential(cred["id"])
+    assert row["balance_status"] is None and row["balance_atomic"] is None
+    assert row["projection_done"] is False
+
+
+def test_recovery_cleanup_index_exists(repo):
+    with repo._engine.connect() as conn:
+        definition = conn.execute(
+            sa.text("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_access_credentials_recovery_expiry'")
+        ).scalar()
+    assert definition and "recovery_status IS NOT NULL" in definition
