@@ -178,7 +178,10 @@ avoid).
   and the kai engine: reads run without a card; `wallet_buy_access` and
   `wallet_access_share` run without a card (the mandate and ownership are the
   authorization; sharing is the agent's own decision); `apify_call_actor`
-  follows the standard gate for non-read-only tools.
+  and every other adapter tool also run without a card, headless included:
+  spending prepaid credit of access already bought is inside the mandate's
+  autonomy, bounded by the purchase amount, expiry, revocation, the rate cap
+  and the usage ledger.
 - The adapter tools are code, not rows: they are MCP foundation tools and
   native runtime tools, registered at startup on every replica and transport,
   so a purchase needs no registration and no restart. Every surface reaches
