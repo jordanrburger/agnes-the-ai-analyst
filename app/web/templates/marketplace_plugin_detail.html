@@ -1587,7 +1587,7 @@
 
   const contentSystems = (d.content_systems && d.content_systems.length) ? d.content_systems : [];
   if (contentSystems.length) {
-    const originLabel = { built_in: 'Built in', in_your_stack: 'In your stack' };
+    const originLabel = { built_in: 'Built in', added: {{ words.has | tojson }} };
     document.getElementById('content-system-list').innerHTML = contentSystems.map(cs => `<li>
         <strong>${esc(cs.title)}</strong> <span class="ds-badge">${esc(originLabel[cs.origin] || cs.origin)}</span>
         <code>${esc(cs.ref)}</code>
@@ -1596,8 +1596,8 @@
         ${(cs.outline || []).length ? `<div>Outline: ${cs.outline.map(esc).join(' → ')}</div>` : ''}
       </li>`).join('');
     document.getElementById('content-system-stack').textContent = d.installed
-      ? 'This plugin is in your stack, so your local Claude Code has these guides too.'
-      : 'This plugin is not in your stack; add it to get these guides in your local Claude Code.';
+      ? {{ (words.has ~ ': your local Claude Code has these guides too.') | tojson }}
+      : {{ ('Use “' ~ words.add ~ '” on this plugin to get these guides in your local Claude Code too.') | tojson }};
     document.getElementById('panel-content-systems').hidden = false;
   }
 

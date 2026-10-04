@@ -270,7 +270,7 @@ class ContentSystemEntry(BaseModel):
     provenance: str
     when_to_use: str | None = None
     outline: list[str] = []
-    origin: Literal["built_in", "in_your_stack"]
+    origin: Literal["built_in", "added"]
 
 
 ARTIFACT_PUBLISHER_PLUGIN = "artifact-publisher"
@@ -286,7 +286,7 @@ def _content_systems_for(user: dict) -> list[ContentSystemEntry]:
         if item["kind"] == "starter":
             origin = "built_in"
         elif installs.is_installed(str(user["id"]), item["ref"].split("@", 1)[0]):
-            origin = "in_your_stack"
+            origin = "added"
         else:
             continue
         entries.append(

@@ -27,7 +27,7 @@
   no model involved, nothing stored, and the result describes the Markdown
   source, never the published artifact.
 - **The artifact-publisher plugin page in the Library lists the content
-  systems** you can use — built in, or from the Store and in your stack — with
+  systems** you can use — built in, or from the Store and added for your agents — with
   their purpose and outline. The plugin is now version 1.6.0 and ships an
   `artifact-content-systems` skill.
 
