@@ -15,7 +15,7 @@
   `agnes artifact facets` and the `artifact_facets` MCP tool) returns the counts
   behind a browse sidebar, computed only over artifacts the caller can open.
 - **UI preview feedback.** Visits and one vote with an optional comment per
-  person are stored via `GET /api/ui-previews/{key}` and
+  person are stored via `POST /api/ui-previews/{key}/visit` and
   `PUT /api/ui-previews/{key}/feedback`; admins read the summary with
   `agnes admin ui-preview feedback artifacts-list`. Agent and co-session
   credentials are refused with `403 person_required`.
