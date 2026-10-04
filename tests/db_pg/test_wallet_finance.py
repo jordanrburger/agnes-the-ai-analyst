@@ -269,20 +269,20 @@ def test_merchants_carry_their_spend(env):
         .patch(f"{API}/merchants/{env['merchant']['id']}", headers=env["fin"], json={"status": "observed"})
         .json()
     )
-    assert patched["spent_month_usd"] == "3" and patched["outstanding_usd"] == "5"
+    assert patched["after"]["spent_month_usd"] == "3" and patched["after"]["outstanding_usd"] == "5"
 
 
 def test_block_merchant_refuses_next_purchase(env):
     mid = env["merchant"]["id"]
     r = env["client"].patch(f"{API}/merchants/{mid}", headers=env["fin"], json={"status": "blocked", "reason": "scam"})
     assert r.status_code == 200, r.text
-    assert r.json()["status"] == "blocked" and r.json()["status_reason"] == "scam"
+    assert r.json()["after"]["status"] == "blocked" and r.json()["after"]["status_reason"] == "scam"
     with pytest.raises(WalletRefused) as exc:
         _reserve(env)
     assert exc.value.code == Refusal.merchant_blocked
     r = env["client"].patch(f"{API}/merchants/{mid}", headers=env["fin"], json={"status": "observed"})
     assert r.status_code == 200
-    assert r.json()["status_reason"] is None
+    assert r.json()["after"]["status_reason"] is None
     assert _reserve(env)["state"] == "reserved"
 
 
@@ -308,8 +308,8 @@ def test_merchant_promote_needs_amounts_and_stores_them(env):
         json={"status": "promoted", "daily_usd": "2.5", "monthly_usd": "10"},
     )
     assert ok.status_code == 200, ok.text
-    assert ok.json()["daily_usd"] == "2.5" and ok.json()["monthly_usd"] == "10"
-    assert ok.json()["status"] == "promoted"
+    assert ok.json()["after"]["daily_usd"] == "2.5" and ok.json()["after"]["monthly_usd"] == "10"
+    assert ok.json()["after"]["status"] == "promoted"
 
 
 def test_merchant_unknown_is_404_and_bad_status_422(env):
@@ -321,22 +321,22 @@ def test_merchant_unknown_is_404_and_bad_status_422(env):
 
 
 def test_freeze_refuses_new_purchases_and_unfreeze_restores(env):
-    r = env["client"].post(f"{API}/freeze", headers=env["fin"])
+    r = env["client"].post(f"{API}/freeze", headers=env["fin"], json={"reason": "test"})
     assert r.status_code == 200, r.text
-    assert r.json()["status"] == "frozen"
+    assert r.json()["after"]["status"] == "frozen"
     with pytest.raises(WalletRefused) as exc:
         _reserve(env)
     assert exc.value.code == Refusal.wallet_frozen
-    assert env["client"].post(f"{API}/freeze", headers=env["fin"]).status_code == 409
+    assert env["client"].post(f"{API}/freeze", headers=env["fin"], json={"reason": "test"}).status_code == 409
     r = env["client"].post(f"{API}/unfreeze", headers=env["fin"])
-    assert r.status_code == 200 and r.json()["status"] == "active"
+    assert r.status_code == 200 and r.json()["after"]["status"] == "active"
     assert env["client"].post(f"{API}/unfreeze", headers=env["fin"]).status_code == 409
     assert _reserve(env)["state"] == "reserved"
 
 
 def test_freeze_without_wallet_is_404(env):
     env["repo"].retire_live_wallet()
-    assert env["client"].post(f"{API}/freeze", headers=env["fin"]).status_code == 404
+    assert env["client"].post(f"{API}/freeze", headers=env["fin"], json={"reason": "test"}).status_code == 404
 
 
 def test_key_rotation_while_frozen_creates_frozen_wallet(env):
@@ -356,7 +356,7 @@ def test_finance_views_work_with_switch_off(env, chain, monkeypatch):
     assert env["client"].get(f"{API}/overview", headers=env["fin"]).status_code == 200
     assert env["client"].get(f"{API}/finance/purchases", headers=env["fin"]).status_code == 200
     assert env["client"].get(f"{API}/merchants", headers=env["fin"]).status_code == 200
-    assert env["client"].post(f"{API}/freeze", headers=env["fin"]).status_code == 200
+    assert env["client"].post(f"{API}/freeze", headers=env["fin"], json={"reason": "test"}).status_code == 200
     assert env["client"].post(f"{API}/unfreeze", headers=env["fin"]).status_code == 200
 
 
@@ -410,7 +410,7 @@ def test_writes_are_audited_without_content(env):
         headers=env["fin"],
         json={"status": "promoted", "daily_usd": "2", "monthly_usd": "9"},
     )
-    env["client"].post(f"{API}/freeze", headers=env["fin"])
+    env["client"].post(f"{API}/freeze", headers=env["fin"], json={"reason": "test"})
     env["client"].post(f"{API}/unfreeze", headers=env["fin"])
     actions = {row["action"] for row in audit_repo().query(action_prefix="wallet.", limit=100)[0]}
     assert {"wallet.merchant.update", "wallet.freeze", "wallet.unfreeze"} <= actions
@@ -449,7 +449,7 @@ def test_resume_scan_clears_the_halt_of_the_live_wallet(env):
     assert exc.value.code == Refusal.wallet_halted
     r = env["client"].post(f"{API}/resume-scan", headers=env["fin"])
     assert r.status_code == 200, r.text
-    assert r.json()["id"] == env["wallet"]["id"]
+    assert r.json()["after"]["id"] == env["wallet"]["id"]
     assert env["repo"].get_wallet(env["wallet"]["id"])["scan_halted_reason"] is None
     assert _reserve(env)["state"] == "reserved"
     again = env["client"].post(f"{API}/resume-scan", headers=env["fin"])
@@ -462,7 +462,7 @@ def test_resume_scan_of_a_retired_wallet_by_id(env):
     _halt(env)
     r = env["client"].post(f"{API}/resume-scan", headers=env["fin"], json={"wallet_id": env["wallet"]["id"]})
     assert r.status_code == 200, r.text
-    assert r.json()["status"] == "retired"
+    assert r.json()["after"]["status"] == "retired"
     assert env["repo"].get_wallet(env["wallet"]["id"])["scan_halted_reason"] is None
 
 
@@ -522,7 +522,17 @@ def test_notices_list_every_notice_newest_first_rendered(env):
     assert notices[1]["title"] == title and notices[1]["message"] == message
     assert notices[1]["delivered_at"] is not None
     assert notices[0]["delivered_at"] is None
-    assert set(notices[0]) == {"id", "kind", "title", "message", "created_at", "delivered_at"}
+    assert set(notices[0]) == {
+        "id",
+        "kind",
+        "severity",
+        "incident_key",
+        "title",
+        "message",
+        "related",
+        "created_at",
+        "delivered_at",
+    }
 
 
 def test_notices_filter_by_kind_and_limit(env):

@@ -20,6 +20,18 @@
   every matching purchase from one snapshot with no row cap, adds the
   filters and the snapshot time to every row and to `X-Export-As-Of`, and
   uses new column names.
+- **BREAKING** Freezing the Agent Wallet now requires a reason
+  (`POST /api/v1/wallet/freeze` with `{"reason": ...}`, `422 reason_required`
+  without one); unfreezing and resuming reconciliation accept an optional
+  one. These controls and `PATCH /api/v1/wallet/merchants/{merchant_id}` now
+  return the state before and after the change and the Remaining Exposure
+  (reserved and signed, not yet settled) before and after, instead of the
+  bare wallet or Merchant.
+- `GET /api/v1/wallet/merchants` adds purchase counts, the first agent that
+  met the Merchant and who last changed its status; `GET /api/v1/wallet/notices`
+  adds each notice's severity, the incident it belongs to and a link to the
+  related Wallet Purchase. Both, like the purchase records, are readable with
+  the `finance-read` grant.
 
 ### Added
 - `GET /api/v1/wallet/finance/purchases/{purchase_id}`: one Wallet Purchase

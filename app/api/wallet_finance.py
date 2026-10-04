@@ -15,20 +15,24 @@ from pydantic import BaseModel, Field
 from app.api.wallet_refs import (
     AgentRef,
     AttentionView,
+    ExposureView,
     MerchantRef,
     PersonRef,
+    RelatedRef,
     agent_ref,
+    exposure_view,
     live_condition_view,
     merchant_ref,
+    notice_related,
     person_ref,
 )
 from app.auth.access import WALLET_READ_IDS, require_any_resource_access, require_resource_access, wallet_can_control
 from app.auth.dependencies import require_human_credential
 from app.instance_config import get_value
 from app.resource_types import ResourceType
-from src.repositories import users_repo, wallet_finance_repo, wallet_repo
+from src.repositories import agents_repo, users_repo, wallet_finance_repo, wallet_repo
 from src.repositories.wallet_finance_pg import InvalidFinanceQuery, PurchaseFilter
-from src.wallet.attention import live_conditions, reconciliation_status
+from src.wallet.attention import live_conditions, notice_incident_key, notice_severity, reconciliation_status
 from src.wallet.chain import ChainUnavailable, chain_client
 from src.wallet.control_audit import control_state, log_control_change
 from src.wallet.cursor import InvalidCursor, decode_cursor, encode_cursor, filters_hash
@@ -129,10 +133,30 @@ class WalletState(BaseModel):
     address: str
     network: str
     status: str
+    status_changed_by: PersonRef | None
+    status_changed_at: datetime | None
+    status_reason: str | None
+    scan_halted_reason: str | None
+
+
+class WalletControlResult(BaseModel):
+    before: WalletState
+    after: WalletState
+    exposure_before: ExposureView
+    exposure: ExposureView
+
+
+class FreezeBody(BaseModel):
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class UnfreezeBody(BaseModel):
+    reason: str | None = Field(default=None, max_length=500)
 
 
 class ResumeScanBody(BaseModel):
     wallet_id: str | None = None
+    reason: str | None = Field(default=None, max_length=500)
 
 
 class FinancePurchaseView(BaseModel):
@@ -240,15 +264,30 @@ class MerchantView(BaseModel):
     spent_month_usd: str
     outstanding_usd: str
     first_seen_agent_id: str | None
+    first_seen_agent: AgentRef | None
+    purchase_count: int
+    settled_count: int
+    status_changed_by: PersonRef | None
+    status_changed_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+class MerchantControlResult(BaseModel):
+    before: MerchantView
+    after: MerchantView
+    exposure_before: ExposureView
+    exposure: ExposureView
 
 
 class WalletNoticeView(BaseModel):
     id: str
     kind: str
+    severity: Literal["urgent", "warning", "info"]
+    incident_key: str
     title: str
     message: str
+    related: RelatedRef | None
     created_at: datetime
     delivered_at: datetime | None
 
@@ -362,8 +401,22 @@ def _purchase_detail(row: dict[str, Any]) -> dict[str, Any]:
 _NO_SPEND = {"settled_today": 0, "settled_month": 0, "outstanding": 0}
 
 
-def _merchant_view(row: dict[str, Any], totals: dict[str, dict[str, int]]) -> dict[str, Any]:
+def _agent(agent_id: str | None) -> AgentRef | None:
+    if not agent_id:
+        return None
+    agent = agents_repo().get_by_id(agent_id)
+    return agent_ref(
+        agent_id,
+        name=agent.get("name") if agent else None,
+        exists=agent is not None and agent.get("deleted_at") is None,
+    )
+
+
+def _merchant_view(
+    row: dict[str, Any], totals: dict[str, dict[str, int]], counts: dict[str, dict[str, int]]
+) -> dict[str, Any]:
     spend = totals.get(row["id"], _NO_SPEND)
+    count = counts.get(row["id"], {})
     return {
         "id": row["id"],
         "origin": row["origin"],
@@ -379,6 +432,11 @@ def _merchant_view(row: dict[str, Any], totals: dict[str, dict[str, int]]) -> di
         "spent_month_usd": atomic_to_usd(spend["settled_month"]),
         "outstanding_usd": atomic_to_usd(spend["outstanding"]),
         "first_seen_agent_id": row["first_seen_agent_id"],
+        "first_seen_agent": _agent(row["first_seen_agent_id"]),
+        "purchase_count": int(count.get("total", 0)),
+        "settled_count": int(count.get("settled", 0)),
+        "status_changed_by": _person(row.get("status_changed_by")),
+        "status_changed_at": row.get("status_changed_at"),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -548,10 +606,36 @@ def _minutes(key: str, default: int) -> timedelta:
     return timedelta(minutes=int(get_value("wallet", key, default=default)))
 
 
-def _transition(from_status: str, to_status: str, action: str, actor: dict) -> dict[str, Any]:
-    repo = wallet_repo()
-    before, wallet, changed = repo.transition_live_wallet(from_status, to_status, by=actor["id"], reason=None)
-    if before is None:
+def _reason(value: str | None) -> str | None:
+    text = (value or "").strip()
+    return text or None
+
+
+def _exposure(scope: Literal["wallet", "user", "mandate", "merchant"], scope_id: str) -> ExposureView:
+    figures = wallet_finance_repo().exposure(scope, scope_id)
+    return exposure_view(scope, scope_id, figures, as_of=figures["as_of"])
+
+
+def _wallet_state(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "address": row["address"],
+        "network": row["network"],
+        "status": row["status"],
+        "status_changed_by": _person(row.get("status_changed_by")),
+        "status_changed_at": row.get("status_changed_at"),
+        "status_reason": row.get("status_reason"),
+        "scan_halted_reason": row.get("scan_halted_reason"),
+    }
+
+
+def _transition(
+    repo: Any, from_status: str, to_status: str, action: str, actor: dict, reason: str | None
+) -> dict[str, Any]:
+    live = repo.get_active_wallet()
+    exposure_before = _exposure("wallet", live["id"]) if live is not None else None
+    before, wallet, changed = repo.transition_live_wallet(from_status, to_status, by=actor["id"], reason=reason)
+    if before is None or exposure_before is None:
         raise HTTPException(status_code=404, detail={"code": "wallet_not_provisioned"})
     if not changed or wallet is None:
         raise HTTPException(status_code=409, detail={"code": f"wallet_not_{from_status}"})
@@ -561,9 +645,14 @@ def _transition(from_status: str, to_status: str, action: str, actor: dict) -> d
         f"wallet:{wallet['id']}",
         control_state("wallet", before),
         control_state("wallet", wallet),
-        None,
+        reason,
     )
-    return wallet
+    return {
+        "before": _wallet_state(before),
+        "after": _wallet_state(wallet),
+        "exposure_before": exposure_before,
+        "exposure": _exposure("wallet", wallet["id"]),
+    }
 
 
 @router.get("/overview", response_model=WalletOverview)
@@ -722,15 +811,17 @@ def get_wallet_purchase(purchase_id: str, _actor: dict = Depends(_wallet_reader)
 
 
 @router.get("/merchants", response_model=list[MerchantView])
-def list_merchants(_actor: dict = Depends(_wallet_manager)):
-    """Every Merchant an agent has paid or tried to pay, with its status and spend.
+def list_merchants(_actor: dict = Depends(_wallet_reader)):
+    """Every Merchant an agent has paid or tried to pay, with its status, spend and purchase counts.
 
     `spent_today_usd` and `spent_month_usd` are settled Wallet Purchases in the current UTC day and month;
-    `outstanding_usd` is reserved or signed and not yet settled.
+    `outstanding_usd` is reserved or signed and not yet settled. `display_name` and `origin` are untrusted text a
+    Merchant supplied.
     """
     repo = wallet_repo()
     totals = repo.merchant_totals(datetime.now(UTC))
-    return [_merchant_view(r, totals) for r in repo.list_merchants()]
+    counts = wallet_finance_repo().merchant_counts()
+    return [_merchant_view(r, totals, counts) for r in repo.list_merchants()]
 
 
 @router.get("/notices", response_model=WalletNotices)
@@ -739,25 +830,33 @@ def list_wallet_notices(
     kind: str | None = None,
     before: datetime | None = None,
     before_id: str | None = None,
-    _actor: dict = Depends(_wallet_manager),
+    _actor: dict = Depends(_wallet_reader),
 ):
     """Every Agent Wallet notice, delivered or not, newest first.
 
     This list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and
     email goes out only where the instance has mail configured. `kind` narrows it to one notice kind. `before` (with
     `before_id` to break a tie) is an exclusive keyset cursor: pass the `created_at` and `id` of the last notice of
-    the previous page to get the next, older one.
+    the previous page to get the next, older one. `incident_key` groups a notice with the live condition it belongs
+    to; `related` links the record it is about. Title and message may quote untrusted text.
     """
-    rows = wallet_repo().list_notices(limit=limit, kind=kind, before=before, before_id=before_id)
+    repo = wallet_repo()
+    rows = repo.list_notices(limit=limit, kind=kind, before=before, before_id=before_id)
+    live = repo.get_active_wallet()
+    wallet_id = live["id"] if live is not None else None
     notices = []
     for row in rows:
+        payload = row["payload"] if isinstance(row["payload"], dict) else {}
         title, message = render_notice(row["kind"], row["payload"])
         notices.append(
             {
                 "id": row["id"],
                 "kind": row["kind"],
+                "severity": notice_severity(row["kind"]),
+                "incident_key": notice_incident_key(row["kind"], payload, wallet_id=wallet_id) or f"notice:{row['id']}",
                 "title": title,
                 "message": message,
+                "related": notice_related(payload),
                 "created_at": row["created_at"],
                 "delivered_at": row["delivered_at"],
             }
@@ -765,20 +864,24 @@ def list_wallet_notices(
     return {"notices": notices}
 
 
-@router.patch("/merchants/{merchant_id}", response_model=MerchantView)
+@router.patch("/merchants/{merchant_id}", response_model=MerchantControlResult)
 def set_merchant_status(
     merchant_id: str,
     body: MerchantStatusBody,
     _human: dict = Depends(require_human_credential),
     actor: dict = Depends(_wallet_manager),
 ):
-    """Block, promote (with its own daily and monthly USD ceilings) or reset a Merchant."""
+    """Block (with a reason), set limits for (daily and monthly USD ceilings) or reset a Merchant.
+
+    Returns the Merchant before and after the change and its Remaining Exposure (reserved and signed, not yet
+    settled) before and after.
+    """
     repo = wallet_repo()
     reason: str | None = None
     daily: int | None = None
     monthly: int | None = None
     if body.status == "blocked":
-        reason = (body.reason or "").strip()
+        reason = _reason(body.reason)
         if not reason:
             raise HTTPException(status_code=422, detail={"code": "reason_required"})
     elif body.status == "promoted":
@@ -789,11 +892,11 @@ def set_merchant_status(
             monthly = parse_usd(body.monthly_usd, "monthly_usd")
         except MandateRefused as exc:
             raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)}) from None
+    exposure_before = _exposure("merchant", merchant_id)
     changed = repo.update_merchant(merchant_id, body.status, reason, daily, monthly, by=actor["id"])
     if changed is None:
         raise HTTPException(status_code=404, detail={"code": "merchant_not_found"})
     before, row = changed
-    view = _merchant_view(row, repo.merchant_totals(datetime.now(UTC)))
     log_control_change(
         actor["id"],
         "wallet.merchant.update",
@@ -802,22 +905,46 @@ def set_merchant_status(
         control_state("merchant", row),
         reason,
     )
-    return view
+    totals = repo.merchant_totals(datetime.now(UTC))
+    counts = wallet_finance_repo().merchant_counts()
+    return {
+        "before": _merchant_view(before, totals, counts),
+        "after": _merchant_view(row, totals, counts),
+        "exposure_before": exposure_before,
+        "exposure": _exposure("merchant", merchant_id),
+    }
 
 
-@router.post("/freeze", response_model=WalletState)
-def freeze_wallet(_human: dict = Depends(require_human_credential), actor: dict = Depends(_wallet_manager)):
-    """Freeze the Agent Wallet: every new Wallet Purchase is refused until it is unfrozen."""
-    return _transition("active", "frozen", "wallet.freeze", actor)
+@router.post("/freeze", response_model=WalletControlResult)
+def freeze_wallet(
+    body: FreezeBody | None = None,
+    _human: dict = Depends(require_human_credential),
+    actor: dict = Depends(_wallet_manager),
+):
+    """Freeze the Agent Wallet with a required reason: every new Wallet Purchase is refused until it is unfrozen.
+
+    Purchases already reserved or signed are not undone; the Remaining Exposure before and after says how much is
+    still outstanding.
+    """
+    repo = wallet_repo()
+    reason = _reason(body.reason if body is not None else None)
+    if not reason:
+        raise HTTPException(status_code=422, detail={"code": "reason_required"})
+    return _transition(repo, "active", "frozen", "wallet.freeze", actor, reason)
 
 
-@router.post("/unfreeze", response_model=WalletState)
-def unfreeze_wallet(_human: dict = Depends(require_human_credential), actor: dict = Depends(_wallet_manager)):
-    """Unfreeze the Agent Wallet so Wallet Purchases are accepted again."""
-    return _transition("frozen", "active", "wallet.unfreeze", actor)
+@router.post("/unfreeze", response_model=WalletControlResult)
+def unfreeze_wallet(
+    body: UnfreezeBody | None = None,
+    _human: dict = Depends(require_human_credential),
+    actor: dict = Depends(_wallet_manager),
+):
+    """Unfreeze the Agent Wallet so Wallet Purchases are accepted again; the reason is optional."""
+    reason = _reason(body.reason if body is not None else None)
+    return _transition(wallet_repo(), "frozen", "active", "wallet.unfreeze", actor, reason)
 
 
-@router.post("/resume-scan", response_model=WalletState)
+@router.post("/resume-scan", response_model=WalletControlResult)
 def resume_wallet_scan(
     body: ResumeScanBody | None = None,
     _human: dict = Depends(require_human_credential),
@@ -826,7 +953,7 @@ def resume_wallet_scan(
     """Resume halted reconciliation of a wallet (default: the live one) after someone checked the chain.
 
     The next reconciliation run re-validates the scan cursor against the chain and halts again if it still disagrees.
-    New Wallet Purchases are refused (`wallet_halted`) while a wallet is halted.
+    New Wallet Purchases are refused (`wallet_halted`) while a wallet is halted. The reason is optional.
     """
     repo = wallet_repo()
     wallet_id = body.wallet_id if body is not None else None
@@ -834,6 +961,8 @@ def resume_wallet_scan(
         wallet_id = _live_wallet(repo)["id"]
     elif repo.get_wallet(wallet_id) is None:
         raise HTTPException(status_code=404, detail={"code": "wallet_not_found"})
+    reason = _reason(body.reason if body is not None else None)
+    exposure_before = _exposure("wallet", wallet_id)
     resumed = repo.resume_scan(wallet_id)
     if resumed is None:
         raise HTTPException(status_code=409, detail={"code": "scan_not_halted"})
@@ -844,6 +973,11 @@ def resume_wallet_scan(
         f"wallet:{wallet_id}",
         control_state("wallet", before),
         control_state("wallet", wallet),
-        None,
+        reason,
     )
-    return wallet
+    return {
+        "before": _wallet_state(before),
+        "after": _wallet_state(wallet),
+        "exposure_before": exposure_before,
+        "exposure": _exposure("wallet", wallet_id),
+    }

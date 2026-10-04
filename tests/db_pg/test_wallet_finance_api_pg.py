@@ -418,3 +418,111 @@ def test_purchase_detail_404(env):
     r = env["client"].get(f"{API}/finance/purchases/missing", headers=env["fin"])
     assert r.status_code == 404 and r.json()["detail"]["code"] == "purchase_not_found"
     assert env["client"].get(f"{API}/finance/purchases/missing", headers=env["owner"]).status_code == 403
+
+
+def _audits(action):
+    from src.repositories import audit_repo
+
+    entries, _ = audit_repo().query(action_prefix=action, limit=50)
+    rows = [r for r in entries if r["action"] == action]
+    return [json.loads(r["params"]) if isinstance(r["params"], str) else r["params"] for r in rows]
+
+
+def test_merchant_counts_and_refs(env):
+    _settled_purchase(env)
+    _signed(env)
+    env["client"].patch(
+        f"{API}/merchants/{env['merchant']['id']}", headers=env["fin"], json={"status": "blocked", "reason": "scam"}
+    )
+    rows = {r["id"]: r for r in env["client"].get(f"{API}/merchants", headers=_reader(env)).json()}
+    row = rows[env["merchant"]["id"]]
+    assert row["purchase_count"] == 2 and row["settled_count"] == 1
+    assert row["first_seen_agent"] == {"id": "a1", "name": None, "deleted": True}
+    assert row["status_changed_by"] == {"id": "fin1", "name": "Fin", "email": "fin@test.com", "deleted": False}
+    assert row["status_changed_at"] is not None
+    idle, _ = env["repo"].upsert_merchant("https://idle.example", "0x" + "ee" * 20, "base-sepolia", "a1")
+    rows = {r["id"]: r for r in env["client"].get(f"{API}/merchants", headers=env["fin"]).json()}
+    assert rows[idle["id"]]["purchase_count"] == 0 and rows[idle["id"]]["status_changed_by"] is None
+
+
+def test_merchant_update_returns_before_after_exposure_and_audits(env):
+    _signed(env, amount=2 * USD)
+    mid = env["merchant"]["id"]
+    r = env["client"].patch(f"{API}/merchants/{mid}", headers=env["fin"], json={"status": "blocked", "reason": "scam"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["before"]["status"] == "observed" and body["after"]["status"] == "blocked"
+    assert body["after"]["status_reason"] == "scam"
+    assert body["exposure"]["scope"] == "merchant" and body["exposure"]["id"] == mid
+    assert body["exposure"]["signed_usd"] == "2" and body["exposure"]["count"] == 1
+    audit = _audits("wallet.merchant.update")[0]
+    assert audit["before"]["status"] == "observed" and audit["after"]["status"] == "blocked"
+    assert audit["reason"] == "scam"
+    assert (
+        env["client"].patch(f"{API}/merchants/{mid}", headers=_reader(env), json={"status": "observed"}).status_code
+        == 403
+    )
+
+
+def test_freeze_requires_reason(env):
+    c = env["client"]
+    for body in (None, {}, {"reason": "   "}):
+        r = c.post(f"{API}/freeze", headers=env["fin"], json=body)
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["code"] == "reason_required"
+    assert c.post(f"{API}/freeze", headers=env["fin"], json={"reason": "x" * 501}).status_code == 422
+    assert env["repo"].get_active_wallet()["status"] == "active"
+
+
+def test_freeze_unfreeze_resume_return_before_after_exposure(env):
+    _signed(env, amount=3 * USD)
+    _reserve(env, amount=1 * USD)
+    c = env["client"]
+    r = c.post(f"{API}/freeze", headers=env["fin"], json={"reason": "  incident 7 "})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["before"]["status"] == "active" and body["after"]["status"] == "frozen"
+    assert body["after"]["status_reason"] == "incident 7"
+    assert body["after"]["status_changed_by"]["id"] == "fin1"
+    for key in ("exposure_before", "exposure"):
+        assert body[key]["scope"] == "wallet" and body[key]["id"] == env["wallet"]["id"]
+        assert body[key]["reserved_usd"] == "1" and body[key]["signed_usd"] == "3" and body[key]["count"] == 2
+    assert _audits("wallet.freeze")[0]["reason"] == "incident 7"
+    r = c.post(f"{API}/unfreeze", headers=env["fin"])
+    assert r.status_code == 200, r.text
+    assert r.json()["before"]["status"] == "frozen" and r.json()["after"]["status"] == "active"
+    assert _audits("wallet.unfreeze")[0]["reason"] is None
+    r = c.post(f"{API}/unfreeze", headers=env["fin"], json={"reason": "again"})
+    assert r.status_code == 409
+    _halt(env)
+    r = c.post(f"{API}/resume-scan", headers=env["fin"])
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["before"]["scan_halted_reason"] and body["after"]["scan_halted_reason"] is None
+    assert body["exposure"]["signed_usd"] == "3"
+
+
+def test_resume_scan_audited(env):
+    _halt(env)
+    r = env["client"].post(f"{API}/resume-scan", headers=env["fin"], json={"reason": "checked the explorer"})
+    assert r.status_code == 200, r.text
+    audit = _audits("wallet.scan.resume")[0]
+    assert audit["reason"] == "checked the explorer"
+    assert audit["before"]["scan_halted_reason"] and audit["after"]["scan_halted_reason"] is None
+
+
+def test_notice_related_record_and_incident_key(env):
+    wid = env["wallet"]["id"]
+    env["repo"].enqueue_notice("n1", "wallet.scan_halted", {"grant": "wallet"}, {"wallet_id": wid, "reason": "gap"})
+    env["repo"].enqueue_notice("n2", "purchase.unresolved", {"grant": "wallet"}, {"purchase_id": "p_1"})
+    env["repo"].enqueue_notice("n3", "wallet.topup", {"grant": "wallet"}, {"amount_atomic": USD})
+    r = env["client"].get(f"{API}/notices", headers=_reader(env))
+    assert r.status_code == 200, r.text
+    notices = {n["kind"]: n for n in r.json()["notices"]}
+    halted = notices["wallet.scan_halted"]
+    assert halted["severity"] == "urgent" and halted["incident_key"] == f"reconciliation_halted:wallet:{wid}"
+    assert halted["related"] is None
+    unresolved = notices["purchase.unresolved"]
+    assert unresolved["incident_key"] == f"overdue_settlement:wallet:{wid}"
+    assert unresolved["related"] == {"type": "purchase", "id": "p_1", "href": "/wallet/purchases/p_1"}
+    assert notices["wallet.topup"]["severity"] == "info"

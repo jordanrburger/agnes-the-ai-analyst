@@ -166,11 +166,11 @@ def test_resume_scan_returns_before_after(env):
 def test_api_controls_audit_before_after(env):
     c = env["client"]
     wallet_id = env["wallet"]["id"]
-    assert c.post(f"{API}/freeze", headers=env["admin"]).status_code == 200
+    assert c.post(f"{API}/freeze", headers=env["admin"], json={"reason": "incident"}).status_code == 200
     assert c.post(f"{API}/unfreeze", headers=env["admin"]).status_code == 200
     freeze = _audit("wallet.freeze")[0]
     assert freeze["before"]["status"] == "active" and freeze["after"]["status"] == "frozen"
-    assert freeze["after"]["status_changed_by"] == "admin1" and freeze["reason"] is None
+    assert freeze["after"]["status_changed_by"] == "admin1" and freeze["reason"] == "incident"
     assert _audit("wallet.unfreeze")[0]["after"]["status"] == "active"
 
     r = c.put(
