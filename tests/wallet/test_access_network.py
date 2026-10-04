@@ -305,6 +305,7 @@ def test_purchase_containment_before_token_known(caplog):
     thread.start()
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.DEBUG, logger="httpcore")
 
     async def fetch():
         async with httpx.AsyncClient() as client:
