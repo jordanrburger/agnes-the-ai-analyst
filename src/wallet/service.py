@@ -566,8 +566,7 @@ class WalletService:
             refusal=halted,
         )
 
-    @staticmethod
-    def _record(repo: Any, purchase_id: str, response: _Response) -> None:
+    def _record(self, repo: Any, purchase_id: str, response: _Response) -> None:
         claim = parse_merchant_claim(response.headers) if response.headers else None
         repo.record_send(
             purchase_id,
@@ -577,6 +576,7 @@ class WalletService:
             hashlib.sha256(response.body).hexdigest() if response.body is not None else None,
             response.truncated,
             asdict(claim) if claim is not None else None,
+            now=self._clock(),
         )
 
     async def _replay(self, repo: Any, spender: Spender, row: dict[str, Any], prepared: _Prepared) -> PurchaseOutcome:

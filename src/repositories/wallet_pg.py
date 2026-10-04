@@ -118,7 +118,7 @@ def _insert_journal(conn: Connection, entries: Sequence[JournalEntry], recorded_
             sa.text(
                 "INSERT INTO wallet_journal (id, entry_group, account, amount_atomic, purchase_id,"
                 " chain_event_id, kind, occurred_at, recorded_at, time_basis) VALUES (:id, :grp, :account,"
-                " :amount, :purchase, :event, :kind, COALESCE(:occurred, CURRENT_TIMESTAMP),"
+                " :amount, :purchase, :event, :kind, COALESCE(:occurred, :recorded, CURRENT_TIMESTAMP),"
                 " COALESCE(:recorded, CURRENT_TIMESTAMP), :basis)"
             ),
             {
@@ -409,6 +409,10 @@ class WalletPgRepository:
         frozen_reason: str | None = None,
     ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext('wallet_allowance:' || CAST(:u AS text)))"),
+                {"u": user_id},
+            )
             before = _lock(conn, "wallet_allowances", "user_id", user_id)
             row = conn.execute(
                 sa.text(

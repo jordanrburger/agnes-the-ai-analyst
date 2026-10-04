@@ -67,15 +67,23 @@ class FakeChain:
             raise ChainUnavailable("block not found")
         return self.blocks[number]
 
-    def events(self, asset: str, address: str, from_block: int, to_block: int) -> list[ChainEvent]:
+    def events(
+        self, asset: str, address: str, from_block: int, to_block: int, *, max_blocks: int | None = None
+    ) -> list[ChainEvent]:
         self._enter("events")
         wanted = address.lower()
+        found = [
+            e
+            for e in self.chain_events
+            if from_block <= e.block_number <= to_block
+            and self.owners.get((e.tx_hash, e.log_index, e.kind), wanted) == wanted
+        ]
+        dated = set(sorted({e.block_number for e in found})[:max_blocks])
         return sorted(
             (
                 replace(e, block_time=datetime.fromtimestamp(self.blocks[e.block_number].timestamp, UTC))
-                for e in self.chain_events
-                if from_block <= e.block_number <= to_block
-                and self.owners.get((e.tx_hash, e.log_index, e.kind), wanted) == wanted
+                for e in found
+                if e.block_number in dated
             ),
             key=lambda e: (e.block_number, e.log_index),
         )

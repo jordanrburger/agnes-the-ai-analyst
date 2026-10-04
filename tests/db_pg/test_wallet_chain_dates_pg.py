@@ -214,3 +214,36 @@ def test_scan_checked_at_unchanged_on_failure_and_init(env):
     assert report.halted_wallets == 1
     assert _wallet(env)["scan_halted_reason"]
     assert _wallet(env)["scan_checked_at"] == checked
+
+
+def test_settlement_of_undated_event_is_recorded_basis(env):
+    reserved = datetime.now(UTC).replace(microsecond=0) - timedelta(days=2)
+    purchase = _sign(env, _reserve(env, reserved), reserved)
+    recorded = reserved + timedelta(days=1)
+
+    assert env["repo"].mark_settled(purchase["id"], "undated-event", _tx(), 9, now=recorded)
+
+    journal = _rows(env, "SELECT * FROM wallet_journal WHERE purchase_id = :p", p=purchase["id"])
+    assert len(journal) == 2
+    for entry in journal:
+        assert entry["time_basis"] == "recorded"
+        assert entry["occurred_at"] == recorded == entry["recorded_at"]
+
+
+def test_catch_up_dates_a_bounded_number_of_blocks_per_round(env, monkeypatch):
+    from src.wallet import reconcile
+
+    monkeypatch.setattr(reconcile, "MAX_SCAN_ROUNDS", 1)
+    monkeypatch.setattr(reconcile, "MAX_DATED_BLOCKS", 2)
+    now = datetime.now(UTC).replace(microsecond=0)
+    _run(env, now)
+    for number in (3, 4, 5, 6):
+        env["chain"].add_block(number, timestamp=_ts(now - timedelta(hours=number)))
+        env["chain"].emit("transfer_in", number, _tx(), 0, counterparty=FUNDER, amount=USD)
+
+    assert _run(env, now).topups == 2
+    assert _wallet(env)["scan_cursor_block"] == 4
+    assert _run(env, now).topups == 2
+    assert _wallet(env)["scan_cursor_block"] == 6
+    times = {r["occurred_at"] for r in _rows(env, "SELECT occurred_at FROM wallet_journal WHERE kind = 'topup'")}
+    assert times == {now - timedelta(hours=n) for n in (3, 4, 5, 6)}

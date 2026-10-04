@@ -175,6 +175,53 @@ def test_events_carry_block_time_with_one_lookup_per_block():
     assert times[2] == datetime.fromtimestamp(1700000012, UTC)
 
 
+def _transfer_logs(blocks):
+    transfer = topic("Transfer(address,address,uint256)")
+    amount = "0x" + encode(["uint256"], [1]).hex()
+    return [
+        {**log([transfer, pad(OTHER), pad(ME)], amount, i), "blockNumber": hex(n), "blockHash": "0x" + f"{n:064x}"}
+        for i, n in enumerate(blocks)
+    ]
+
+
+def _dating_client(logs, looked_up, hashes=None):
+    transfer = topic("Transfer(address,address,uint256)")
+
+    def handler(method, params):
+        if method == "eth_getBlockByNumber":
+            number = int(params[0], 16)
+            looked_up.append(number)
+            block_hash = (hashes or {}).get(number, "0x" + f"{number:064x}")
+            return {**block_json(number), "hash": block_hash, "timestamp": hex(1700000000 + number)}
+        topics = params[0]["topics"]
+        return logs if topics[0] == transfer and topics[1] is None else []
+
+    return rpc_client(handler)
+
+
+def test_events_refuse_a_block_whose_hash_differs_from_the_log():
+    client = _dating_client(_transfer_logs([10]), [], hashes={10: "0x" + "ee" * 32})
+    _unavailable(lambda: client.events(USDC, ME, 1, 20))
+
+
+def test_events_date_at_most_max_blocks_and_drop_later_blocks():
+    looked_up: list[int] = []
+    client = _dating_client(_transfer_logs([10, 11, 11, 12, 13]), looked_up)
+
+    events = client.events(USDC, ME, 1, 20, max_blocks=2)
+
+    assert sorted(set(looked_up)) == [10, 11]
+    assert [e.block_number for e in events] == [10, 11, 11]
+
+
+def test_block_times_are_cached_per_client():
+    looked_up: list[int] = []
+    client = _dating_client(_transfer_logs([10]), looked_up)
+    client.events(USDC, ME, 1, 20)
+    client.events(USDC, ME, 1, 20)
+    assert looked_up == [10]
+
+
 def test_receipt_ok():
     assert rpc_client(lambda m, p: {"status": "0x1"}).receipt_ok(TX) is True
     assert rpc_client(lambda m, p: {"status": "0x0"}).receipt_ok(TX) is False

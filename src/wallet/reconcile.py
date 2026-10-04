@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 MAX_SCAN_BLOCKS = 2000
 MAX_SCAN_ROUNDS = 10
+MAX_DATED_BLOCKS = 100
 ASSUMED_BLOCK_SECONDS = 2
 CLOCK_SKEW_MARGIN_S = 300
 EXPLAINING_STATES = ("signed", "settled")
@@ -157,8 +158,13 @@ def _scan(
         if cursor.number >= finalized.number:
             break
         to_number = min(finalized.number, cursor.number + MAX_SCAN_BLOCKS)
+        events = chain.events(
+            wallet["asset"], wallet["address"], cursor.number + 1, to_number, max_blocks=MAX_DATED_BLOCKS
+        )
+        dated_blocks = {e.block_number for e in events}
+        if len(dated_blocks) >= MAX_DATED_BLOCKS:
+            to_number = max(dated_blocks)
         to_block = finalized if to_number == finalized.number else chain.block(to_number)
-        events = chain.events(wallet["asset"], wallet["address"], cursor.number + 1, to_number)
         ours = repo.purchase_nonces(wallet["id"], EXPLAINING_STATES)
         explained = {
             e.tx_hash for e in events if e.kind == "authorization_used" and e.nonce and e.nonce.lower() in ours

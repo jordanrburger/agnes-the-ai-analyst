@@ -215,3 +215,33 @@ def test_owner_revoke_keeps_delete_with_optional_reason(env):
     plain = _mandate(env)
     assert c.delete(f"{API}/mandates/{plain['id']}", headers=env["owner"]).status_code == 204
     assert env["repo"].get_mandate(plain["id"])["revoke_reason"] is None
+
+
+def test_allowance_before_is_authoritative_for_concurrent_creates(env):
+    import threading
+    import time
+
+    import sqlalchemy as sa
+
+    repo = env["repo"]
+    seen: dict = {}
+    with repo._engine.connect() as conn:
+        tx = conn.begin()
+        conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext('wallet_allowance:' || 'owner1'))"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO wallet_allowances (id, user_id, daily_atomic, monthly_atomic, frozen, set_by)"
+                " VALUES ('a-first', 'owner1', 7, 70, FALSE, 'boss1')"
+            )
+        )
+        worker = threading.Thread(
+            target=lambda: seen.update(result=repo.upsert_allowance("owner1", 1, 10, False, "admin1"))
+        )
+        worker.start()
+        time.sleep(0.5)
+        tx.commit()
+    worker.join(10)
+
+    before, after = seen["result"]
+    assert before is not None and before["daily_atomic"] == 7
+    assert after["daily_atomic"] == 1
