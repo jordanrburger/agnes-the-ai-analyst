@@ -3082,14 +3082,16 @@ Amounts are decimal USD strings (at most 6 decimals). Writes need a human
 credential (an interactive session or your own full-surface PAT); an agent or
 stack-surface credential gets 403. Creating a mandate is off (404) while the
 `wallet` switch is off; listing and revoking keep working. Never MCP-exposed.
-Answers `501 requires_postgres_backend` on DuckDB.
+`PUT /allowances/{user_id}` takes a user id or an email (`404 user_not_found` when
+neither matches); `GET /allowances` returns each allowance with the person's
+`email` and `name`. Answers `501 requires_postgres_backend` on DuckDB.
 
 - /api/v1/wallet/allowances
 - /api/v1/wallet/allowances/{user_id}
 - /api/v1/wallet/mandates
 - /api/v1/wallet/mandates/{mandate_id}
 
-### `/api/v1/wallet/overview`, `/finance/purchases`, `/merchants`, `/freeze` - Agent Wallet finance
+### `/api/v1/wallet/overview`, `/finance/purchases`, `/merchants`, `/notices`, `/freeze` - Agent Wallet finance
 
 Finance (an admin or an Agent Wallet grant holder) watches and controls the
 wallet; every route needs the grant and none is gated by the `wallet` switch.
@@ -3102,11 +3104,17 @@ RPC URL answers for a different chain than the wallet's network; `outstanding_us
 reserved plus signed, the settled figures count a purchase in the UTC day or
 month it was reserved in. `GET /finance/purchases` lists Wallet Purchases
 newest first across every user (`user_id`, `agent_id`, `merchant_id`,
-`mandate_id`, `state`, `since`, `limit` 1..1000 default 100); `format=csv`
+`mandate_id`, `state`, `since`, `until` (exclusive), `limit` 1..1000 default
+100), each row carrying the `network` of the wallet that paid it; `format=csv`
 returns `text/csv` with `reserved_at, funding user, agent, session, turn,
 merchant, url, purpose, amount_usd, state, tx_hash, response_status`, cells
 that start with `=`, `+`, `-` or `@` prefixed with `'`. `GET /merchants` lists
-Merchants. `PATCH /merchants/{merchant_id}` takes `{status:
+Merchants, each with `spent_today_usd` and `spent_month_usd` (settled, same UTC
+windows as the overview) and `outstanding_usd` (reserved plus signed). `GET
+/notices` (`limit` 1..500 default 50, optional `kind`, optional exclusive keyset cursor `before` plus `before_id`: the `created_at` and `id` of the last notice of the previous page) returns `{notices: [{id,
+kind, title, message, created_at, delivered_at}]}`, every notice delivered or
+not, newest first; it is the lasting record of the alerts, since in-app delivery
+reaches only people online at the time and email needs a mail server. `PATCH /merchants/{merchant_id}` takes `{status:
 observed|blocked|promoted, reason?, daily_usd?, monthly_usd?}` (`reason`
 required to block, both amounts to promote), and `POST /freeze` and
 `POST /unfreeze` switch the wallet between `active` and `frozen` (`409` when it
@@ -3124,6 +3132,7 @@ Answers `501 requires_postgres_backend` on DuckDB.
 - /api/v1/wallet/finance/purchases
 - /api/v1/wallet/merchants
 - /api/v1/wallet/merchants/{merchant_id}
+- /api/v1/wallet/notices
 - /api/v1/wallet/freeze
 - /api/v1/wallet/unfreeze
 - /api/v1/wallet/resume-scan
@@ -3146,7 +3155,9 @@ wallet buy`, `agnes wallet status`) may call exactly `POST /purchases`,
 Spending Mandate the agent's current owner gave it, with no session, and a PAT
 of a system-owned agent gets `403 wallet_system_agent`. Any other credential (a
 person's own PAT, a browser session, an MCP connector token with no chat
-session) gets `403 wallet_requires_agent`. On MCP the three wallet agent
+session) gets `403 wallet_requires_agent`, whose `detail.message` tells a
+person to use an agent token (created in the agent's Spending section on
+`/agents`) or to ask the agent in chat. On MCP the three wallet agent
 routes are `wallet_paid_fetch`, `wallet_status` and `wallet_discover`, listed
 only while the `wallet` switch is on; `wallet_paid_fetch` mints the
 idempotency key when the caller sends none and returns it, decodes a UTF-8
@@ -4010,7 +4021,16 @@ can return the author's own source instead of a converted one.
 edit was made against). `queries` on `POST …/versions`: omitted or `null`
 keeps the base version's bundle (carried forward unchanged, re-serialized
 canonically); `[]` removes it; a list replaces it — the same rule as
-`agnes artifact update` and MCP `artifact_update`. `require_head: true`
+`agnes artifact update` and MCP `artifact_update`. `design_system` on
+`POST …/versions`: omitted keeps the base version's design system (not the
+head's), `null` removes it (the document is unchanged), a
+`<id-or-slug>@<n>` value replaces it; every accepted reference is stored as
+`ds_<id>@<n>`. MCP spells the removal `clear_design_system=true` and the CLI
+`--no-design-system`. An inherited design system whose system or version no
+longer exists — or a legacy slug reference the 0188 backfill could not prove
+— refuses the publish with `409 design_system_unavailable`; nothing is
+substituted. The artifact's `design_system_ref` always mirrors the version
+readers are served (HEAD), including while HEAD is pinned. `require_head: true`
 (opt-in, also `agnes artifact update --require-head` and MCP
 `artifact_update(require_head=True)`) refuses the publish with `409
 base_not_head` when `base_version` is no longer the latest version, for
@@ -4047,7 +4067,8 @@ translation every surface (REST, reader host, CLI, MCP) shares:
 `not_found` 404, `finalized` 409, `retention_full` 409, `stale_head` 409,
 `quota_exceeded` 429, `too_large` 413, `anchor_not_found` 422,
 `invalid_state` 409, `external_access_denied` 403, `password_required` 401,
-`password_wrong` 403, `design_system_invalid` 422, `invalid_content` 400,
+`password_wrong` 403, `design_system_invalid` 422,
+`design_system_unavailable` 409, `invalid_content` 400,
 `build_failed` 422, `base_not_head` 409 (`POST …/versions` with
 `require_head: true` and a `base_version` that is no longer the latest;
 the body's `head_version` names the current head), `storage_failed` 503,
@@ -4190,7 +4211,7 @@ component_executable`, everything else that fails validation is `422
 invalid_bundle` with a `findings` array of JSON Pointers. `POST
 .../{ref}/fork` copies the source's head bundle into a new, independent
 design system (`forked_from: {slug, version}` recorded, immutable).
-Limits (`artifacts.limits.design_systems.*`, admin-editable) cap bytes,
+Limits (`artifacts.design_systems.*` in `instance.yaml`) cap bytes,
 versions, tokens and font hosts per spec §17; exceeding `max_per_owner` or
 `max_versions` answers `429 quota_exceeded` / `409 retention_full`.
 
@@ -4553,6 +4574,11 @@ field ever being non-empty.
 - /api/chat/sessions/{chat_id}/files/preview
 - /api/chat/sessions/{chat_id}/files/publish
 - /api/chat/sessions/{chat_id}/files/raw
+- /api/chat/sessions/{chat_id}/files/thumb — `GET`. A downscaled WebP still
+  (at most 480 px a side) of one PNG/JPEG/WebP/GIF session file, for the chat
+  image gallery. `415` for another extension or an animated source (`detail`
+  `animated`), `413` over the byte or pixel ceiling, `422` when the image
+  cannot be decoded, `503` when the thumbnail queue is full.
 - /api/chat/sessions/{chat_id}/files/save-artefact
 - /api/chat/sessions/{chat_id}/messages — `GET`. Passing `limit` or
   `cursor` opts into the paged envelope `{messages, next_cursor}`, whose

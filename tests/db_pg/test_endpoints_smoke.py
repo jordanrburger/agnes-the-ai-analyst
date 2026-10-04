@@ -3579,6 +3579,7 @@ class TestWalletFinance:
         "GET /api/v1/wallet/overview",
         "GET /api/v1/wallet/finance/purchases",
         "GET /api/v1/wallet/merchants",
+        "GET /api/v1/wallet/notices",
         "PATCH /api/v1/wallet/merchants/{merchant_id}",
         "POST /api/v1/wallet/freeze",
         "POST /api/v1/wallet/unfreeze",
@@ -3592,6 +3593,7 @@ class TestWalletFinance:
             c.get("/api/v1/wallet/finance/purchases", headers=h),
             c.get("/api/v1/wallet/merchants", headers=h),
             c.patch("/api/v1/wallet/merchants/missing", headers=h, json={"status": "observed"}),
+            c.get("/api/v1/wallet/notices", headers=h),
             c.post("/api/v1/wallet/freeze", headers=h),
             c.post("/api/v1/wallet/unfreeze", headers=h),
             c.post("/api/v1/wallet/resume-scan", headers=h),
@@ -3601,7 +3603,8 @@ class TestWalletFinance:
                 assert r.status_code == 501
                 assert r.json()["error"] == "requires_postgres_backend"
             return
-        overview, purchases, merchants, patched, freeze, unfreeze, resume = responses
+        overview, purchases, merchants, patched, notices, freeze, unfreeze, resume = responses
+        assert notices.status_code == 200 and notices.json() == {"notices": []}
         assert overview.status_code == 404
         assert purchases.status_code == 200 and purchases.json() == []
         assert merchants.status_code == 200 and merchants.json() == []
@@ -4687,6 +4690,7 @@ KNOWN_UNTESTED = {
     "GET /api/chat/sessions/{chat_id}/files/download",
     "GET /api/chat/sessions/{chat_id}/files/preview",
     "GET /api/chat/sessions/{chat_id}/files/raw",
+    "GET /api/chat/sessions/{chat_id}/files/thumb",
     "POST /api/chat/sessions/{chat_id}/files/save-artefact",
     # Chat deck preview (2026-09-25 design) — the same owner-scoped read over
     # the caller's own session dir, one call further: `.../files/deck` renders

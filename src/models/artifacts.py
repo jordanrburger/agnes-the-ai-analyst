@@ -201,6 +201,7 @@ class ArtifactVersion(Base):
     source_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     html_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
     design_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    design_system_ref_state: Mapped[str | None] = mapped_column(String, nullable=True)
     # -- wave 2 -- the ``queries.json`` that travels with this version's
     # content. Queries are immutable with the version they were published
     # with; ``queries_hash`` is what a data token is bound to, so promoting
@@ -242,6 +243,10 @@ class ArtifactVersion(Base):
         CheckConstraint(
             "code_review_state IS NULL OR code_review_state IN ('pending', 'approved', 'flagged', 'needs_admin', 'error')",
             name="ck_artifact_versions_code_review_state",
+        ),
+        CheckConstraint(
+            "design_system_ref_state IS NULL OR design_system_ref_state IN ('resolved', 'unresolved')",
+            name="ck_artifact_versions_design_system_ref_state",
         ),
     )
 

@@ -1412,13 +1412,13 @@ def _design_system(svc, *, versions: int = 1) -> str:
     return design["id"]
 
 
-def test_a_design_system_ref_is_validated_once_at_submit_time(svc):
+def test_a_design_system_ref_is_stored_canonical_and_survives_deletion(svc):
     ds_id = _design_system(svc)
     pub = _create(svc, design_system_ref=f"{ds_id}@1")
     assert pub["design_system_ref"] == f"{ds_id}@1"
     assert svc.repo.get_version(pub["id"], 1)["design_system_ref"] == f"{ds_id}@1"
-    # a slug resolves too, and provenance survives the design system's deletion
-    assert _create(svc, design_system_ref="agnes-brand@1")["design_system_ref"] == "agnes-brand@1"
+    assert svc.repo.get_version(pub["id"], 1)["design_system_ref_state"] == "resolved"
+    assert _create(svc, design_system_ref="agnes-brand@1")["design_system_ref"] == f"{ds_id}@1"
     svc.design_systems.delete(ds_id)
     assert svc.repo.get(pub["id"])["design_system_ref"] == f"{ds_id}@1"
 
@@ -1431,14 +1431,151 @@ def test_a_bad_design_system_ref_is_refused(svc):
         assert exc.value.code == "design_system_invalid" and exc.value.status == 422
 
 
-def test_a_live_version_without_a_design_system_clears_the_artifacts_ref(svc):
-    ds_id = _design_system(svc)
-    pub = _create(svc, design_system_ref=f"{ds_id}@1")
-    _submit(svc, pub)
+def _named_design_system(svc, slug: str, *, versions: int = 1) -> str:
+    repo = svc.design_systems
+    design = repo.create(slug=slug, name=slug, description=None, owner_user_id="u1")
+    for _ in range(versions):
+        with repo.engine.begin() as conn:
+            number = repo.allocate_version_number(conn, design["id"])
+            repo.add_version(
+                conn,
+                design["id"],
+                number,
+                bundle_key=f"design-systems/{design['id']}/v{number}/bundle.json",
+                bundle_sha256="0" * 64,
+                bundle_bytes=2,
+                author_user_id="u1",
+            )
+    return design["id"]
+
+
+def test_an_omitted_design_system_is_inherited_from_the_base_version(svc):
+    a = _named_design_system(svc, "brand-a")
+    b = _named_design_system(svc, "brand-b")
+    pub = _create(svc, design_system_ref=f"{a}@1")
+    v2 = _submit(svc, pub)
+    assert v2["design_system_ref"] == f"{a}@1"
+    v3 = _submit(svc, pub, base_version=2, design_system_ref=f"{b}@1")
+    assert v3["design_system_ref"] == f"{b}@1"
+    v4 = _submit(svc, pub, base_version=1)
+    assert v4["design_system_ref"] == f"{a}@1"
+    assert svc.repo.get(pub["id"])["design_system_ref"] == f"{a}@1"
+
+
+def test_an_explicit_clear_removes_the_design_system_and_keeps_the_document(svc, store):
+    from src.artifacts.service import RefChange
+
+    a = _named_design_system(svc, "brand-a")
+    pub = _create(svc, design_system_ref=f"{a}@1")
+    v2 = _submit(svc, pub, content={"html": "<p>kept</p>"}, design_system_ref=RefChange("clear"))
+    assert v2["design_system_ref"] is None and v2["design_system_ref_state"] is None
     assert svc.repo.get(pub["id"])["design_system_ref"] is None
+    assert b"kept" in store.get_bytes(v2["html_key"])
+    assert _submit(svc, pub, base_version=2)["design_system_ref"] is None
 
 
-# -- reader urls and usage ----------------------------------------------
+def test_an_inherited_design_system_that_is_gone_refuses_the_publish_atomically(svc, store):
+    from src.artifacts.service import RefChange
+
+    a = _named_design_system(svc, "brand-a")
+    pub = _create(svc, design_system_ref=f"{a}@1")
+    svc.design_systems.delete(a)
+    blobs = dict(store.objects)
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "design_system_unavailable" and exc.value.status == 409
+    assert store.objects == blobs
+    assert [v["number"] for v in svc.repo.list_versions(pub["id"], states=("live", "reserved"))] == [1]
+    assert _submit(svc, pub, design_system_ref=RefChange("clear"))["design_system_ref"] is None
+
+
+def test_an_unresolved_inherited_design_system_refuses_the_publish(svc, pg_engine):
+    import sqlalchemy as sa
+
+    a = _named_design_system(svc, "brand-a")
+    pub = _create(svc, design_system_ref=f"{a}@1")
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_versions SET design_system_ref = 'brand-a@1', design_system_ref_state = 'unresolved' "
+                "WHERE artifact_id = :id"
+            ),
+            {"id": pub["id"]},
+        )
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "design_system_unavailable"
+    assert _submit(svc, pub, design_system_ref=f"{a}@1")["design_system_ref"] == f"{a}@1"
+
+
+def test_the_artifacts_design_system_ref_follows_the_served_head(svc):
+    a = _named_design_system(svc, "brand-a")
+    b = _named_design_system(svc, "brand-b")
+    c = _named_design_system(svc, "brand-c")
+    pub = _create(svc, design_system_ref=f"{a}@1")
+    _submit(svc, pub, design_system_ref=f"{b}@1")
+    assert svc.repo.get(pub["id"])["design_system_ref"] == f"{b}@1"
+    svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=1)
+    assert svc.repo.get(pub["id"])["design_system_ref"] == f"{a}@1"
+    _submit(svc, pub, base_version=2, design_system_ref=f"{c}@1")
+    assert svc.repo.get(pub["id"])["head_version"] == 1
+    assert svc.repo.get(pub["id"])["design_system_ref"] == f"{a}@1"
+    svc.set_head(actor=U1, artifact_id=pub["id"], mode="latest")
+    assert svc.repo.get(pub["id"])["design_system_ref"] == f"{c}@1"
+    svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=2)
+    assert svc.repo.get(pub["id"])["design_system_ref"] == f"{c}@1"
+
+
+def _during_upload_of(store, monkeypatch, version: int, action):
+    original = store.put_bytes
+    fired = {"done": False}
+
+    def put_bytes(key, data, md5):
+        if not fired["done"] and f"/v{version}/" in key:
+            fired["done"] = True
+            action()
+        return original(key, data, md5)
+
+    monkeypatch.setattr(store, "put_bytes", put_bytes)
+    return fired
+
+
+def test_a_late_finalize_through_the_service_never_relabels_the_head(svc, store, monkeypatch):
+    a = _named_design_system(svc, "brand-a")
+    b = _named_design_system(svc, "brand-b")
+    pub = _create(svc)
+    fired = _during_upload_of(
+        store, monkeypatch, 2, lambda: _submit(svc, pub, design_system_ref=f"{b}@1", content={"html": "<p>v3</p>"})
+    )
+    late = _submit(svc, pub, design_system_ref=f"{a}@1")
+    assert fired["done"] and late["number"] == 2
+    artifact = svc.repo.get(pub["id"])
+    assert artifact["head_version"] == 3
+    assert artifact["design_system_ref"] == f"{b}@1"
+
+
+def test_a_design_system_deleted_during_the_upload_refuses_the_publish(svc, store, monkeypatch):
+    a = _named_design_system(svc, "brand-a")
+    pub = _create(svc, design_system_ref=f"{a}@1")
+    _during_upload_of(store, monkeypatch, 2, lambda: svc.design_systems.delete(a))
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "design_system_unavailable"
+    assert [v["number"] for v in svc.repo.list_versions(pub["id"], states=("live", "reserved"))] == [1]
+    assert not [key for key in store.objects if "/v2/" in key]
+    assert svc.repo.get(pub["id"])["head_version"] == 1
+
+
+def test_overlapping_publishes_each_inherit_their_own_base(svc, store, monkeypatch):
+    a = _named_design_system(svc, "brand-a")
+    b = _named_design_system(svc, "brand-b")
+    pub = _create(svc, design_system_ref=f"{a}@1")
+    _submit(svc, pub, design_system_ref=f"{b}@1")
+    inner: dict = {}
+    _during_upload_of(store, monkeypatch, 3, lambda: inner.update(_submit(svc, pub, base_version=2)))
+    outer = _submit(svc, pub, base_version=1)
+    assert outer["number"] == 3 and outer["design_system_ref"] == f"{a}@1"
+    assert inner["number"] == 4 and inner["design_system_ref"] == f"{b}@1"
 
 
 def test_reader_urls_cover_the_five_reader_entry_points(svc):
@@ -2394,7 +2531,14 @@ def test_the_approval_card_agrees_with_the_real_write_on_a_valid_design_system(s
     ref = f"{ds['id']}@1"
     pub = _create(svc)
     card = _card(monkeypatch, svc, pub, "artifact_update", {"base_version": 1, "markdown": "# x", "design_system": ref})
-    assert card["refusals"] == [] and card["design_system"] == {"new": ref, "current": None, "changed": True}
+    assert card["refusals"] == [] and card["design_system"] == {
+        "change": "replaced",
+        "new": ref,
+        "base": None,
+        "current": None,
+        "changed": True,
+        "verified": True,
+    }
     version = _submit(svc, pub, content={"markdown": "# x"}, design_system_ref=ref)
     assert svc.repo.get_version(pub["id"], version["number"])["design_system_ref"] == ref
 

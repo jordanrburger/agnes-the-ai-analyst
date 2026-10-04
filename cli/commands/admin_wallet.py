@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from secrets import token_bytes
+from urllib.parse import quote
 
 import typer
 
@@ -111,7 +112,7 @@ def secrets(as_json: bool = typer.Option(False, "--json", help="Machine-readable
 
 @admin_wallet_allowance_app.command("set")
 def allowance_set(
-    user_id: str = typer.Argument(..., help="User id"),
+    user: str = typer.Argument(..., help="User id or email"),
     daily: str = typer.Option(..., "--daily", help="Daily USD ceiling, e.g. 2 or 0.5"),
     monthly: str = typer.Option(..., "--monthly", help="Monthly USD ceiling"),
     frozen: bool = typer.Option(False, "--frozen", help="Freeze the user's spending"),
@@ -119,7 +120,7 @@ def allowance_set(
 ):
     """Set a user's Spending Allowance (needs your interactive login or own full-surface PAT)."""
     resp = api_put(
-        f"/api/v1/wallet/allowances/{user_id}", json={"daily_usd": daily, "monthly_usd": monthly, "frozen": frozen}
+        f"/api/v1/wallet/allowances/{quote(user, safe='@')}", json={"daily_usd": daily, "monthly_usd": monthly, "frozen": frozen}
     )
     if resp.status_code != 200:
         _fail(resp)
@@ -152,7 +153,8 @@ def allowance_list(
 
 def _allowance_line(row: dict) -> str:
     state = "frozen" if row["frozen"] else "active"
-    return f"{row['user_id']}  daily=${row['daily_usd']}  monthly=${row['monthly_usd']}  {state}"
+    who = row.get("email") or row["user_id"]
+    return f"{who}  daily=${row['daily_usd']}  monthly=${row['monthly_usd']}  {state}"
 
 
 def _usd(value: str | None) -> str:
@@ -187,6 +189,7 @@ def purchases(
     mandate: str | None = typer.Option(None, "--mandate", help="Spending Mandate id"),
     state: str | None = typer.Option(None, "--state", help="reserved, signed, settled, released or refused"),
     since: str | None = typer.Option(None, "--since", help="ISO-8601 timestamp"),
+    until: str | None = typer.Option(None, "--until", help="ISO-8601 timestamp, exclusive"),
     limit: int = typer.Option(100, "--limit", min=1, max=1000, help="Maximum rows"),
     csv_out: bool = typer.Option(False, "--csv", help="Print the CSV export"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
@@ -199,6 +202,7 @@ def purchases(
         "mandate_id": mandate,
         "state": state,
         "since": since,
+        "until": until,
     }
     params: dict = {k: v for k, v in filters.items() if v is not None}
     params["limit"] = limit
@@ -244,6 +248,38 @@ def merchants(as_json: bool = typer.Option(False, "--json", help="Machine-readab
         return
     for row in rows:
         typer.echo(_merchant_line(row))
+
+
+@admin_wallet_app.command("notices")
+def notices(
+    kind: str | None = typer.Option(None, "--kind", help="Only this notice kind, e.g. wallet.low_balance"),
+    limit: int = typer.Option(50, "--limit", min=1, max=500, help="Maximum notices"),
+    before: str | None = typer.Option(None, "--before", help="Only notices created before this timestamp"),
+    before_id: str | None = typer.Option(None, "--before-id", help="With --before: break a tie on the notice id"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """List Agent Wallet notices, delivered or not, newest first."""
+    params: dict = {"kind": kind} if kind else {}
+    if before:
+        params["before"] = before
+    if before_id:
+        params["before_id"] = before_id
+    params["limit"] = limit
+    resp = api_get(f"{_FINANCE}/notices", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    rows = body.get("notices") or []
+    if not rows:
+        typer.echo("No notices.")
+        return
+    for row in rows:
+        delivered = f"delivered {row['delivered_at']}" if row["delivered_at"] else "not delivered"
+        typer.echo(f"{row['created_at']}  {row['kind']}  {row['title']}  ({delivered})")
+        typer.echo(f"  {row['message']}")
 
 
 def _patch_merchant(merchant_id: str, payload: dict) -> None:

@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
+
+import pytest
+
 
 def _page(seeded_app) -> str:
     client = seeded_app["client"]
@@ -66,3 +72,53 @@ def test_the_card_has_a_write_test_outside_the_key_form_actions(seeded_app):
     assert '"/api/admin/artifacts/store-probe", { method: "POST"' in body
     actions = body.index('id="store-cred-actions"')
     assert body.index('id="store-probe-write-btn"') > body.index("</div>", actions)
+
+
+def _store_location(body: str, store: dict) -> str:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    start = body.index("function storeProbeLocation(store)")
+    function = body[start : body.index("\n}\n", start) + 2]
+    script = (
+        "const escHtml = (value) => String(value).replace(/</g, '&lt;');\n"
+        + function
+        + f"\nconsole.log(JSON.stringify(storeProbeLocation({json.dumps(store)})));"
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+@pytest.mark.parametrize(
+    ("store", "expected"),
+    [
+        (
+            {"backend": "s3", "endpoint": "https://s3.example.com", "bucket": "pubs"},
+            " · endpoint: <code>https://s3.example.com</code> · bucket: <code>pubs</code>",
+        ),
+        (
+            {"backend": "s3", "endpoint": None, "bucket": "pubs"},
+            " · endpoint: <code>S3 default</code> · bucket: <code>pubs</code>",
+        ),
+        ({"backend": "gcs", "endpoint": None, "bucket": "agnes-artifacts"}, " · bucket: <code>agnes-artifacts</code>"),
+        ({"backend": "gcs", "endpoint": None, "bucket": None}, " · bucket: <code>—</code>"),
+        ({"backend": "local", "endpoint": None, "bucket": None}, ""),
+        ({"backend": None, "endpoint": None, "bucket": None}, ""),
+    ],
+)
+def test_the_store_location_shows_an_endpoint_only_for_s3(seeded_app, store, expected):
+    assert _store_location(_page(seeded_app), store) == expected
+
+
+def test_the_store_location_escapes_what_it_shows(seeded_app):
+    shown = _store_location(_page(seeded_app), {"backend": "s3", "endpoint": "<img>", "bucket": "<b>"})
+    assert "<img>" not in shown and "<b>" not in shown
+
+
+def test_the_card_explains_that_gcs_and_local_need_no_keys(seeded_app):
+    body = _page(seeded_app)
+    start = body.index('id="artifacts-store-credentials-section"')
+    help_text = body[start : body.index("</header>", start)]
+    assert "signs in as the server's own Google identity" in help_text
+    assert "neither needs" in help_text

@@ -89,3 +89,22 @@ def test_spawn_detached_without_a_launcher_does_not_raise(monkeypatch):
 def test_hook_group_is_hidden_from_top_level_help():
     r = CliRunner().invoke(app, ["--help"])
     assert " hook " not in r.output
+
+
+def test_spawn_detached_passes_the_active_profile(monkeypatch, tmp_path):
+    from unittest.mock import patch
+
+    from cli import profile
+    from cli.commands import hook
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_PROFILE", raising=False)
+    monkeypatch.delenv("AGNES_SESSION_ID", raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(hook, "_agnes_launcher", lambda: "/bin/agnes")
+    with patch("subprocess.Popen") as popen:
+        hook._spawn_detached(["agnes", "update", "--quiet"])
+        with profile.activated("acme"):
+            hook._spawn_detached(["agnes", "push", "--quiet"])
+    assert popen.call_args_list[0].args[0] == ["/bin/agnes", "--profile", "default", "update", "--quiet"]
+    assert popen.call_args_list[1].args[0] == ["/bin/agnes", "--profile", "acme", "push", "--quiet"]

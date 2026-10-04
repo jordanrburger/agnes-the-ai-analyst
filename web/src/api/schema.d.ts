@@ -14294,6 +14294,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/sessions/{chat_id}/files/thumb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Thumbnail Session File
+         * @description A downscaled still WebP (at most 480 px a side) of one session image.
+         *
+         *     Serves PNG, JPEG, WebP and GIF sources only. A source that is animated is
+         *     415 (``animated``), one that cannot be decoded is 422, one over the byte
+         *     or pixel ceiling is 413, and a saturated thumbnail queue is 503. The
+         *     original is never returned in place of a thumbnail.
+         */
+        get: operations["thumbnail_session_file_api_chat_sessions__chat_id__files_thumb_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/sessions/{chat_id}/messages": {
         parameters: {
             query?: never;
@@ -23334,7 +23359,7 @@ export interface paths {
         };
         /**
          * List Allowances
-         * @description Every user's Spending Allowance.
+         * @description Every user's Spending Allowance, with the person's email and name.
          */
         get: operations["list_allowances_api_v1_wallet_allowances_get"];
         put?: never;
@@ -23356,6 +23381,8 @@ export interface paths {
         /**
          * Set Allowance
          * @description Set a user's Spending Allowance: daily and monthly USD ceilings and the freeze flag.
+         *
+         *     `user_id` is a user id or an email; an unknown one answers `404 user_not_found`.
          */
         put: operations["set_allowance_api_v1_wallet_allowances__user_id__put"];
         post?: never;
@@ -23458,7 +23485,10 @@ export interface paths {
         };
         /**
          * List Merchants
-         * @description Every Merchant an agent has paid or tried to pay, with its status.
+         * @description Every Merchant an agent has paid or tried to pay, with its status and spend.
+         *
+         *     `spent_today_usd` and `spent_month_usd` are settled Wallet Purchases in the current UTC day and month;
+         *     `outstanding_usd` is reserved or signed and not yet settled.
          */
         get: operations["list_merchants_api_v1_wallet_merchants_get"];
         put?: never;
@@ -23487,6 +23517,31 @@ export interface paths {
          * @description Block, promote (with its own daily and monthly USD ceilings) or reset a Merchant.
          */
         patch: operations["set_merchant_status_api_v1_wallet_merchants__merchant_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/wallet/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Wallet Notices
+         * @description Every Agent Wallet notice, delivered or not, newest first.
+         *
+         *     This list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and
+         *     email goes out only where the instance has mail configured. `kind` narrows it to one notice kind. `before` (with
+         *     `before_id` to break a tie) is an exclusive keyset cursor: pass the `created_at` and `id` of the last notice of
+         *     the previous page to get the next, older one.
+         */
+        get: operations["list_wallet_notices_api_v1_wallet_notices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/wallet/overview": {
@@ -27655,10 +27710,14 @@ export interface components {
         AllowanceView: {
             /** Daily Usd */
             daily_usd: string;
+            /** Email */
+            email: string | null;
             /** Frozen */
             frozen: boolean;
             /** Monthly Usd */
             monthly_usd: string;
+            /** Name */
+            name: string | null;
             /** Set By */
             set_by: string;
             /**
@@ -32594,6 +32653,8 @@ export interface components {
             merchant_id: string | null;
             /** Merchant Origin */
             merchant_origin: string | null;
+            /** Network */
+            network: string;
             /** Purpose */
             purpose: string | null;
             /** Refusal */
@@ -34544,10 +34605,16 @@ export interface components {
             network: string;
             /** Origin */
             origin: string;
+            /** Outstanding Usd */
+            outstanding_usd: string;
             /** Pay To */
             pay_to: string;
             /** Published Max Usd */
             published_max_usd: string | null;
+            /** Spent Month Usd */
+            spent_month_usd: string;
+            /** Spent Today Usd */
+            spent_today_usd: string;
             /** Status */
             status: string;
             /** Status Reason */
@@ -39194,7 +39261,10 @@ export interface components {
         VersionSubmit: {
             /** Base Version */
             base_version: number;
-            /** Design System */
+            /**
+             * Design System
+             * @description The design system this version follows, as '<id-or-slug>@<n>' (stored as 'ds_<id>@<n>'). Omitted keeps the base version's design system; null removes it; a value replaces it.
+             */
             design_system?: string | null;
             /** Html */
             html?: string | null;
@@ -39262,6 +39332,29 @@ export interface components {
             address: string;
             /** Network */
             network: string;
+        };
+        /** WalletNoticeView */
+        WalletNoticeView: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Delivered At */
+            delivered_at: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Message */
+            message: string;
+            /** Title */
+            title: string;
+        };
+        /** WalletNotices */
+        WalletNotices: {
+            /** Notices */
+            notices: components["schemas"]["WalletNoticeView"][];
         };
         /** WalletOverview */
         WalletOverview: {
@@ -66379,6 +66472,56 @@ export interface operations {
             };
         };
     };
+    thumbnail_session_file_api_chat_sessions__chat_id__files_thumb_get: {
+        parameters: {
+            query: {
+                /** @description Session-relative image path, as returned by the listing. */
+                path: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_messages_api_chat_sessions__chat_id__messages_get: {
         parameters: {
             query?: {
@@ -84145,6 +84288,7 @@ export interface operations {
                 mandate_id?: string | null;
                 state?: string | null;
                 since?: string | null;
+                until?: string | null;
                 limit?: number;
                 format?: "json" | "csv";
             };
@@ -84449,6 +84593,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MerchantView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_wallet_notices_api_v1_wallet_notices_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                kind?: string | null;
+                before?: string | null;
+                before_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletNotices"];
                 };
             };
             /** @description Not authenticated */

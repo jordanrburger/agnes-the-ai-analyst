@@ -21,7 +21,7 @@ Using the platform to analyze data.
 - [`metrics/`](metrics/) — canonical business-metric definitions (YAML)
 - [`semantic-layer.md`](semantic-layer.md) — Apache Ossie documents as the canonical semantic layer: sources, adapters, ownership, export
 - [`HEADLESS_USAGE.md`](HEADLESS_USAGE.md) — PAT auth for CI / headless clients
-- [`cli-multiple-instances.md`](cli-multiple-instances.md) — one CLI, several instances: a config directory per instance, and why `AGNES_SERVER` alone does not switch
+- [`cli-multiple-instances.md`](cli-multiple-instances.md) — one CLI, several instances: named CLI profiles, one per instance, and why `AGNES_SERVER` alone does not switch
 - [`api-reference.md`](api-reference.md) — REST API reference by area, with the gates and error codes each endpoint uses
 - [`cli-library.md`](cli-library.md) — `agnes library …`: one derivation behind the `/library` page, `GET /api/library*` and the CLI
 - [`issue-reporting.md`](issue-reporting.md) — "Report a problem": what the

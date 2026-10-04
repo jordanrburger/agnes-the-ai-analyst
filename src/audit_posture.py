@@ -1255,6 +1255,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/wallet/overview": "wallet.overview.read",
     "GET /api/v1/wallet/finance/purchases": "wallet.purchases.read",
     "GET /api/v1/wallet/merchants": "wallet.merchant.read",
+    "GET /api/v1/wallet/notices": "wallet.notices.read",
+    "GET /wallet": "exempt:ui_support",
     # -- app.api.admin_jira_secrets --
     "GET /api/admin/jira-secrets": "jira.secret.read",
     # -- app.api.admin_support_secrets --
@@ -1427,6 +1429,7 @@ READ_POSTURE: dict[str, str] = {
     # browser, which is the same egress `…/download` records.
     "GET /api/chat/sessions/{chat_id}/files/preview": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/files/raw": "chat.session_file.download",
+    "GET /api/chat/sessions/{chat_id}/files/thumb": "chat.session_file.download",
     # The manifest is metadata (status, slide count, image URLs), like the
     # /files/preview listing of a file's text.
     "GET /api/chat/sessions/{chat_id}/files/deck": "exempt:self",

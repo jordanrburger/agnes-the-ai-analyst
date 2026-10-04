@@ -49,6 +49,14 @@
     sel.addEventListener("change", function () { if (sel.form) sel.form.submit(); });
   });
 
+  page.querySelectorAll("form.art-bar").forEach(function (form) {
+    form.addEventListener("submit", function () {
+      const search = form.querySelector("input[name=q]");
+      const sort = form.querySelector("select[name=sort]");
+      if (search && sort && search.value.trim() !== search.defaultValue.trim()) sort.disabled = true;
+    });
+  });
+
   // ── Group bands ──────────────────────────────────────────────────────
   page.querySelectorAll("[data-art-group-toggle]").forEach(function (btn) {
     btn.addEventListener("click", function () {

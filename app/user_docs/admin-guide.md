@@ -220,7 +220,10 @@ If Artifacts are on, the **Object store credentials** card on the same page sets
 the access key pair of the Artifacts object store. It shows where the
 store's credentials come from (Vault, Environment (legacy), Default
 credential chain, or Invalid when only one key is stored) and whether the
-store is reachable, with the endpoint, bucket and any error. Enter the
+store is reachable, with the bucket, the endpoint of an S3-compatible
+store, and any error. A store on the `gcs` backend signs in as the server's
+own Google identity and one on the `local` backend reads the server's disk,
+so the card shows no key fields for them. Otherwise enter the
 access key ID and the secret access key and choose **Save credentials**;
 both are required, are stored encrypted, and are never shown again.
 **Clear credentials** removes them. Changes apply to the next store call,

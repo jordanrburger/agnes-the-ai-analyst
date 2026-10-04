@@ -79,6 +79,8 @@ def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
         ({"path": "/x", "spa": True, "detail_back": 1}, "detail_back must be str or null"),
         ({"path": "/x", "spa": True, "stylesheet": "a.css"}, r"unknown field\(s\) \['stylesheet'\]"),
         ({"path": "/x", "spa": True, "legacy": "no"}, "legacy must be bool"),
+        ({"path": "/x", "spa": True, "access": 7}, "access must be str or null"),
+        ({"path": "/x", "spa": True, "access": "nope"}, "unknown access"),
     ],
 )
 def test_load_spa_routes_rejects_bad_entries(tmp_path: Path, entry: object, needle: str) -> None:
@@ -86,6 +88,38 @@ def test_load_spa_routes_rejects_bad_entries(tmp_path: Path, entry: object, need
     p.write_text(json.dumps({"routes": [entry]}))
     with pytest.raises(ValueError, match=needle):
         spa.load_spa_routes(p)
+
+
+def test_access_names_a_registered_check(tmp_path: Path) -> None:
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"routes": [{"path": "/w", "spa": True, "access": "wallet", "admin": False}]}))
+    assert spa.load_spa_routes(p)[0].access == "wallet"
+
+
+@pytest.mark.parametrize("allowed, status", [(True, 200), (False, 403)])
+def test_access_check_decides_who_gets_the_shell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allowed: bool, status: int
+) -> None:
+    seen: list[object] = []
+
+    def check(user: dict) -> bool:
+        seen.append(user)
+        return allowed
+
+    monkeypatch.setitem(spa.ACCESS, "probe", check)
+    route = spa.SpaRoute(path="/probe", spa=True, title="Probe", chrome="app", admin=False, access="probe")
+    r = _shell_client(tmp_path, monkeypatch, [route]).get("/probe")
+    assert r.status_code == status
+    assert seen == [PLAIN_USER]
+    if not allowed:
+        assert "APP|" not in r.text
+
+
+def test_switch_guard_runs_before_the_access_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(spa.ACCESS, "probe", lambda user: pytest.fail("access checked behind a closed guard"))
+    route = spa.SpaRoute(path="/probe", spa=True, chrome="app", admin=False, guard="always_off", access="probe")
+    r = _shell_client(tmp_path, monkeypatch, [route]).get("/probe", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "/"
 
 
 def test_legacy_defaults_to_true_and_accepts_false(tmp_path: Path) -> None:

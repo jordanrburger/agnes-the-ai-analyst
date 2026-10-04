@@ -75,7 +75,7 @@ from app.auth.dependencies import get_current_user
 from app.instance_config import artifacts_config
 from src.artifacts.errors import ArtifactError
 from src.artifacts.links import enqueue_index, snippet_html
-from src.artifacts.service import public_webhook
+from src.artifacts.service import RefChange, public_webhook
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend
 
@@ -191,7 +191,13 @@ class VersionSubmit(BaseModel):
     title: str | None = Field(default=None, max_length=500)
     note: str | None = Field(default=None, max_length=500)
     base_version: int
-    design_system: str | None = None
+    design_system: str | None = Field(
+        default=None,
+        description=(
+            "The design system this version follows, as '<id-or-slug>@<n>' (stored as 'ds_<id>@<n>'). "
+            "Omitted keeps the base version's design system; null removes it; a value replaces it."
+        ),
+    )
     queries: list[dict] | None = Field(
         default=None,
         description=(
@@ -729,7 +735,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
             note=body.note,
             base_version=body.base_version,
             title=body.title,
-            design_system_ref=body.design_system,
+            design_system_ref=RefChange.from_request(body.model_fields_set, "design_system", body.design_system),
             queries=body.queries,
             summary=body.summary,
             keywords=body.keywords,
