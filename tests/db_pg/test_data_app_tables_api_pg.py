@@ -105,7 +105,6 @@ class _FakeRunner:
         return {"container": "stopped", "ready": False}
 
     def status(self, slug):
-        # `deploy_data_app` waits for readiness (#2816) before reporting running.
         return {"container": "running", "ready": True}
 
 

@@ -263,8 +263,6 @@ def _detail(resp) -> str:
 
 
 def _state_word(obj: dict) -> str:
-    """The friendly state word (``not deployed``) when the server
-    sent one, else the raw stored state — an older server has no label."""
     return obj.get("state_label") or obj.get("state", "")
 
 
@@ -567,7 +565,8 @@ def deploy_app(
     if mode:
         payload["mode"] = mode
 
-    resp = api_post(f"/api/data-apps/{slug}/deploy", json=payload)
+    started = time.monotonic()
+    resp = api_post(f"/api/data-apps/{slug}/deploy", json=payload, timeout=_DEPLOY_REQUEST_TIMEOUT_S)
     if resp.status_code == 404:
         _not_found(slug)
     if resp.status_code == 422:
@@ -587,7 +586,7 @@ def deploy_app(
     body = resp.json()
     starting = resp.status_code == 202
     if starting and wait:
-        final = _wait_until_serving(slug)
+        final = _wait_until_serving(slug, started + _WAIT_TIMEOUT_S)
         body = {
             **body,
             "state": final.get("state", body.get("state")),
@@ -615,17 +614,12 @@ def deploy_app(
         raise typer.Exit(1)
 
 
-#: How long `deploy --wait` keeps polling — the proxy's own start grace
-#: (`_START_GRACE_SECONDS`, a first deploy clones, installs and builds).
 _WAIT_TIMEOUT_S = 420.0
 _WAIT_POLL_S = 3.0
+_DEPLOY_REQUEST_TIMEOUT_S = 180.0
 
 
-def _wait_until_serving(slug: str) -> dict:
-    """Poll ``/readiness`` until the app serves, lands in ``error``/is gone, or
-    ``_WAIT_TIMEOUT_S`` passes. ``/readiness`` is also what flips ``deploying``
-    to ``running`` server-side, so polling it completes the deploy."""
-    deadline = time.monotonic() + _WAIT_TIMEOUT_S
+def _wait_until_serving(slug: str, deadline: float) -> dict:
     last: dict = {"state": "deploying", "ready": False}
     while time.monotonic() < deadline:
         resp = api_get(f"/api/data-apps/{slug}/readiness")

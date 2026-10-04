@@ -2563,10 +2563,6 @@ class TestAuthoringCapabilityGate:
 
 
 class TestDeployWaitsForReadiness:
-    """#2816 — `deploy` used to write `running` the moment `runner.up()`
-    returned. It now waits (bounded) for the container's own healthcheck and
-    reports what happened: 200 healthy, 202 still starting, 502 dead."""
-
     @pytest.fixture
     def fast_wait(self, monkeypatch):
         import app.api.data_apps as data_apps_api
@@ -2655,6 +2651,42 @@ class TestDeployWaitsForReadiness:
         assert r.status_code == 202, r.text
         assert client_as_user.get("/api/data-apps/sapp").json()["state"] == "deploying"
 
+    def test_a_restart_blip_is_not_a_dead_container(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 5.0)
+        answers = iter([{"container": "stopped", "ready": False}] * (data_apps_api._DEPLOY_DEAD_CONFIRMATIONS - 1))
+        fake_runner.status = lambda slug: next(answers, {"container": "running", "ready": True})
+
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 200, r.text
+
+    def test_row_is_deploying_while_the_wait_runs(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 5.0)
+        seen: list[str] = []
+
+        def status(slug):
+            seen.append(data_apps_api.data_apps_repo().get_by_slug(slug)["state"])
+            return {"container": "running", "ready": True}
+
+        fake_runner.status = status
+        assert client_as_user.post("/api/data-apps/sapp/deploy", json={}).status_code == 200
+        assert seen[0] == "deploying"
+
+    def test_op_lease_outlives_the_longest_wait(self):
+        import app.api.data_apps as data_apps_api
+        from src.data_apps.runner_client import up_timeout
+
+        assert data_apps_api.op_lease_ttl_s() >= up_timeout() + data_apps_api._DEPLOY_WAIT_MAX_S
+
     def test_wait_never_runs_on_the_event_loop(self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait):
         client_as_user.post("/api/data-apps/sapp/deploy", json={})
         assert "status" not in fake_runner.on_loop()
@@ -2662,17 +2694,22 @@ class TestDeployWaitsForReadiness:
     def test_configured_wait_is_clamped(self, monkeypatch):
         import app.api.data_apps as data_apps_api
 
-        for raw, want in [(None, 30.0), ("junk", 30.0), (-5, 0.0), (0, 0.0), (12, 12.0), (99999, 120.0)]:
+        for raw, want in [
+            (None, 30.0),
+            ("junk", 30.0),
+            (float("nan"), 30.0),
+            (float("inf"), 30.0),
+            (-5, 0.0),
+            (0, 0.0),
+            (12, 12.0),
+            (99999, 120.0),
+        ]:
             cfg = {} if raw is None else {"deploy_wait_seconds": raw}
             monkeypatch.setattr(data_apps_api, "_effective_config", lambda cfg=cfg: cfg)
             assert data_apps_api._deploy_wait_seconds() == want, raw
 
 
 class TestStateLabel:
-    """A user should never read `deploying` or `created` as a lifecycle word
-    they have to decode: `state_label` says \"not deployed\" before the first
-    deploy, and never \"running\" until the app is live (#2816)."""
-
     @pytest.mark.parametrize(
         "state,label",
         [

@@ -254,6 +254,29 @@ def test_deploy_wait_times_out_nonzero():
     assert "still starting" in (result.output + str(result.stderr_bytes or b""))
 
 
+def test_deploy_request_outlives_the_server_side_wait():
+    post = _mock_response(200, {"state": "running", "ready": True, "deployed_sha": "abc123"})
+    with patch("cli.commands.data_apps.api_post", return_value=post) as mock_post:
+        result = runner.invoke(app, ["app", "deploy", "sapp"])
+    assert result.exit_code == 0, result.output
+    assert mock_post.call_args.kwargs["timeout"] >= 120 + 30
+
+
+def test_deploy_wait_clock_starts_before_the_deploy_request():
+    post = _mock_response(202, {"state": "deploying", "ready": False, "deployed_sha": "abc123"})
+    poll = _mock_response(200, {"state": "deploying", "ready": False})
+    clock = iter([0, 500, 501])
+    with (
+        patch("cli.commands.data_apps.api_post", return_value=post),
+        patch("cli.commands.data_apps.api_get", return_value=poll) as mock_get,
+        patch("cli.commands.data_apps.time.sleep"),
+        patch("cli.commands.data_apps.time.monotonic", side_effect=lambda: next(clock)),
+    ):
+        result = runner.invoke(app, ["app", "deploy", "sapp", "--wait"])
+    assert result.exit_code == 1
+    mock_get.assert_not_called()
+
+
 def test_deploy_wait_is_a_noop_when_the_deploy_is_already_running():
     post = _mock_response(200, {"state": "running", "ready": True, "deployed_sha": "abc123"})
     with (

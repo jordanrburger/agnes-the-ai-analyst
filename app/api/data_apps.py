@@ -49,6 +49,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import re as _re
 import shutil
@@ -202,8 +203,6 @@ _CONFIG_DEFAULTS = {
     # entirely. A plain config key, not a switches.py entry — it's a
     # three-way mode, not a feature flag (see `_deploy_check_mode`).
     "deploy_checks": "warn",
-    # How long `POST .../deploy` waits for the container's own healthcheck
-    # before answering (#2816) — see `_deploy_wait_seconds`. 0 = do not wait.
     "deploy_wait_seconds": 30,
     # App-owned tables (data-apps write-back path, task C) — flat integer
     # caps read by `src.data_apps.tables_service.TableLimits.from_config`.
@@ -321,7 +320,7 @@ def op_lease_ttl_s() -> float:
     Read at acquire time (not import time) so an operator's
     `APPS_RUNNER_UP_TIMEOUT` is honored without a code change.
     """
-    return up_timeout() + _OP_LEASE_MARGIN_S
+    return up_timeout() + _DEPLOY_WAIT_MAX_S + _OP_LEASE_MARGIN_S
 
 
 def _op_lease_name(slug: str) -> str:
@@ -399,50 +398,41 @@ def _deploy_check_mode() -> str:
     return mode if mode in ("warn", "block", "off") else "warn"
 
 
-#: Ceiling on `data_apps.deploy_wait_seconds`. The deploy holds the per-app op
-#: lease and one HTTP request open for the whole wait, and a TLS-terminating
-#: proxy in front commonly cuts idle requests at 60 s, so a larger value would
-#: turn an honest 202 into a client-side timeout.
 _DEPLOY_WAIT_MAX_S = 120.0
 _DEPLOY_WAIT_DEFAULT_S = 30.0
 _DEPLOY_POLL_INTERVAL_S = 1.0
+_DEPLOY_DEAD_CONFIRMATIONS = 3
 
 
 def _deploy_wait_seconds() -> float:
-    """`data_apps.deploy_wait_seconds`, clamped to ``[0, _DEPLOY_WAIT_MAX_S]``.
-    A missing or non-numeric value falls back to the default rather than
-    silently disabling the wait."""
     raw = _effective_config().get("deploy_wait_seconds", _DEPLOY_WAIT_DEFAULT_S)
     try:
         value = float(raw)
     except (TypeError, ValueError):
         return _DEPLOY_WAIT_DEFAULT_S
+    if not math.isfinite(value):
+        return _DEPLOY_WAIT_DEFAULT_S
     return max(0.0, min(value, _DEPLOY_WAIT_MAX_S))
 
 
 def _await_container_ready(slug: str, budget_s: float) -> str:
-    """Poll the runner until the freshly started container is healthy, dead,
-    or the budget runs out. Returns ``"ready"``, ``"failed"`` or ``"starting"``.
-
-    Blocking — call it through ``run_in_threadpool``. It reads the same
-    ``status()`` the wake path flips on, i.e. the container's own healthcheck,
-    not a guess. A probe that cannot be answered counts as *starting*, never as
-    *failed*: an unknown must not write ``error`` over a container that may be
-    fine (the reaper and ``/readiness`` resolve it later, visibly).
-    """
     if budget_s <= 0:
         return "starting"
     deadline = time.monotonic() + budget_s
+    dead_reads = 0
     while True:
         try:
             status = _runner().status(slug)
         except (RunnerUnavailable, RunnerError):
             status = None
-        if status is not None:
-            if status.get("ready"):
-                return "ready"
-            if status.get("container") in ("stopped", "absent"):
+        if status is not None and status.get("ready"):
+            return "ready"
+        if status is not None and status.get("container") in ("stopped", "absent"):
+            dead_reads += 1
+            if dead_reads >= _DEPLOY_DEAD_CONFIRMATIONS:
                 return "failed"
+        else:
+            dead_reads = 0
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return "starting"
@@ -653,18 +643,12 @@ def _app_url(slug: str, cfg: dict) -> str:
 REACHABLE_STATES: frozenset[str] = frozenset({"running", "sleeping", "deploying"})
 
 
-#: What a person reads for each stored `state`. The stored values are the
-#: lifecycle machine's (the proxy, the reaper and `/readiness` all key on them
-#: and are left alone); `created` reads as "not deployed" so an app that was
-#: never deployed cannot be mistaken for a live one (#2816). `deploying` is
-#: already the honest word for an app that is not live yet.
 _STATE_LABELS: dict[str, str] = {
     "created": "not deployed",
 }
 
 
 def state_label(state: str | None) -> str:
-    """The user-facing word for a stored app ``state``."""
     return _STATE_LABELS.get(state or "", state or "")
 
 
@@ -1773,16 +1757,13 @@ async def _redeploy_for_data_identity_locked(row: dict) -> dict:
         # running the old mode IS the failure here, so record it.
         repo.set_state(row["id"], "error", f"data_identity redeploy failed: {exc}")
         return {"triggered": True, "ok": False, "detail": str(exc)}
-    # Same rule as `deploy_data_app`: `running` only once the container's
-    # healthcheck says so; otherwise `deploying` until `/readiness` flips it.
+    repo.set_state(row["id"], "deploying", "starting")
     readiness = await run_in_threadpool(_await_container_ready, row["slug"], _deploy_wait_seconds())
     if readiness == "failed":
         repo.set_state(row["id"], "error", "container exited during redeploy")
         return {"triggered": True, "ok": False, "detail": "app_failed_to_start"}
     if readiness == "ready":
         repo.set_state(row["id"], "running")
-    else:
-        repo.set_state(row["id"], "deploying", "starting")
     return {"triggered": True, "ok": True}
 
 
@@ -2371,9 +2352,7 @@ async def deploy_data_app(
             raise _runner_http_error(exc)
 
         repo.record_deploy(row["id"], sha)
-        # `runner.up()` returning only means the container was started. Report
-        # what the healthcheck says (#2816) instead of writing `running` ahead
-        # of the evidence; a wait of 0 skips straight to `deploying`.
+        repo.set_state(row["id"], "deploying", "starting")
         readiness = await run_in_threadpool(_await_container_ready, slug, _deploy_wait_seconds())
         if readiness == "failed":
             repo.set_state(row["id"], "error", "container exited during deploy")
@@ -2384,8 +2363,6 @@ async def deploy_data_app(
             )
         if readiness == "ready":
             repo.set_state(row["id"], "running")
-        else:
-            repo.set_state(row["id"], "deploying", "starting")
         _audit(conn, user["id"], "data_app.deploy", f"data_app:{slug}", {"sha": sha})
 
         state = "running" if readiness == "ready" else "deploying"
