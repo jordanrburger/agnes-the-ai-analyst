@@ -206,6 +206,7 @@ export function Inspector({
   const canShare = caps?.share === true
   const chatOnInstance = caps?.ask_agnes === true
   const trashed = view?.status === 'trashed'
+  const canConfigure = canEdit && !trashed
 
   const run = async (key: string, action: () => Promise<unknown>, revert?: () => void) => {
     setPending((p) => ({ ...p, [key]: true }))
@@ -361,7 +362,7 @@ export function Inspector({
               }}
             >
               <Fact label="Ask Agnes">
-                {canEdit && chatOnInstance ? (
+                {canConfigure && chatOnInstance ? (
                   <Line>
                     {toggle('chat', 'Ask Agnes', view.chat_enabled === true, 'chat_enabled')}
                     <Muted>{view.chat_enabled ? 'On' : 'Off'}</Muted>
@@ -373,7 +374,7 @@ export function Inspector({
                 )}
               </Fact>
               <Fact label="Readers">
-                {canEdit ? (
+                {canConfigure ? (
                   <Line>
                     {toggle(
                       'readers',
@@ -416,7 +417,7 @@ export function Inspector({
               )}
             </div>
           </dl>
-          {canEdit && (
+          {canConfigure && (
             <section aria-label="Comment settings">
               <Button
                 type="button"

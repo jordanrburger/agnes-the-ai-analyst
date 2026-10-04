@@ -886,6 +886,16 @@ describe('Inspector', () => {
     await waitFor(() => expect(restored).toBe(1))
   })
 
+  it('offers no settings switches on a trashed artifact but keeps Restore', async () => {
+    const user = userEvent.setup()
+    renderInspector({ status: 'trashed', chat_enabled: true, readership_enabled: true })
+    expect(screen.queryAllByRole('switch')).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: 'Comment settings' })).toBeNull()
+    expect(screen.getByText('On')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    expect(await screen.findByRole('menuitem', { name: 'Restore' })).toBeInTheDocument()
+  })
+
   it('offers no trash action to someone who cannot edit', async () => {
     const user = userEvent.setup()
     renderInspector({ capabilities: { edit: false, share: false, ask_agnes: false } })
