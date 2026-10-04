@@ -9,6 +9,8 @@ from typing import Any, Literal
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.wallet.limits import day_bounds, month_bounds
+
 MAX_PAGE = 200
 _EXPORT_BATCH = 500
 
@@ -139,6 +141,118 @@ def _like(q: str) -> str:
     return f"%{escaped}%"
 
 
+LedgerKind = Literal["topup", "purchase", "outflow_unexplained"]
+ExposureScope = Literal["wallet", "user", "mandate", "merchant"]
+
+_EXPOSURE_COLUMNS: dict[str, str] = {
+    "wallet": "wallet_id",
+    "user": "funding_user_id",
+    "mandate": "mandate_id",
+    "merchant": "merchant_id",
+}
+_LEDGER_COLUMNS = (
+    "j.id, j.entry_group, j.kind, j.amount_atomic, j.occurred_at, j.recorded_at, j.time_basis,"
+    " j.purchase_id, j.chain_event_id, ce.tx_hash, ce.block_number, ce.block_time"
+)
+_LEDGER_FROM = " FROM wallet_journal j LEFT JOIN wallet_chain_events ce ON ce.id = j.chain_event_id"
+_PENDING_STATES = "('reserved', 'signed')"
+
+
+@dataclass(frozen=True)
+class FinanceSnapshot:
+    as_of: datetime
+    ledger_balance: int | None
+    journal_entries: int
+    pending: int
+    pending_count: int
+    signed_pending: int
+    signed_count: int
+    available: int | None
+    settled_today: int
+    settled_month: int
+    last_deposit: dict[str, Any] | None
+    scan_checked_at: datetime | None
+    cursor_block: int
+    halted_reason: str | None
+
+
+@dataclass(frozen=True)
+class PeriodCash:
+    as_of: datetime
+    opening: int | None
+    deposits: int
+    deposit_count: int
+    settled_outflows: int
+    settled_count: int
+    unexplained_outflows: int
+    unexplained_count: int
+    adjustments: int
+    closing: int | None
+    recorded_basis_entries: int
+    bridge: dict[str, int]
+
+
+@dataclass(frozen=True)
+class LedgerPage:
+    rows: list[dict[str, Any]]
+    next_after: tuple[Any, str] | None
+    total: int
+    as_of: datetime
+
+
+def _account(wallet_id: str) -> str:
+    return f"wallet:{wallet_id}"
+
+
+def _ledger_figures(conn: Connection, wallet_id: str) -> tuple[int | None, int]:
+    row = conn.execute(
+        sa.text(
+            "SELECT COALESCE(SUM(amount_atomic), 0) AS balance, COUNT(*) AS n FROM wallet_journal WHERE account = :a"
+        ),
+        {"a": _account(wallet_id)},
+    ).one()
+    entries = int(row.n)
+    return (int(row.balance) if entries else None), entries
+
+
+def _pending_figures(conn: Connection, wallet_id: str, now: datetime) -> dict[str, int]:
+    day_start, day_end = day_bounds(now)
+    month_start, month_end = month_bounds(now)
+    row = conn.execute(
+        sa.text(
+            "SELECT"
+            f" COALESCE(SUM(amount_atomic) FILTER (WHERE state IN {_PENDING_STATES}), 0) AS pending,"
+            f" COUNT(*) FILTER (WHERE state IN {_PENDING_STATES}) AS pending_count,"
+            " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'signed'), 0) AS signed_pending,"
+            " COUNT(*) FILTER (WHERE state = 'signed') AS signed_count,"
+            " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'"
+            " AND reserved_at >= :ds AND reserved_at < :de), 0) AS settled_today,"
+            " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'"
+            " AND reserved_at >= :ms AND reserved_at < :me), 0) AS settled_month"
+            " FROM wallet_purchases WHERE wallet_id = :w"
+        ),
+        {"w": wallet_id, "ds": day_start, "de": day_end, "ms": month_start, "me": month_end},
+    ).one()
+    return {k: int(v) for k, v in row._mapping.items()}
+
+
+def _ledger_where(
+    wallet_id: str, since: datetime | None, until: datetime | None, kind: str | None
+) -> tuple[list[str], dict[str, Any]]:
+    clauses = ["j.account = :account"]
+    params: dict[str, Any] = {"account": _account(wallet_id)}
+    if since is not None:
+        clauses.append("j.occurred_at >= :since")
+        params["since"] = since
+    if until is not None:
+        clauses.append("j.occurred_at < :until")
+        params["until"] = until
+    if kind is not None:
+        clauses.append("j.kind = :kind")
+        params["kind"] = kind
+    return clauses, params
+
+
 class WalletFinancePgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -255,3 +369,175 @@ class WalletFinancePgRepository:
                 {"q": q, "like": _like(q), "limit": limit},
             ).all()
         return [dict(r._mapping) for r in rows]
+
+    def finance_snapshot(self, wallet_id: str, now: datetime) -> FinanceSnapshot | None:
+        with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
+            as_of = _as_of(conn)
+            ledger_balance, entries = _ledger_figures(conn, wallet_id)
+            pending = _pending_figures(conn, wallet_id, now)
+            wallet = conn.execute(
+                sa.text("SELECT scan_checked_at, scan_cursor_block, scan_halted_reason FROM wallets WHERE id = :w"),
+                {"w": wallet_id},
+            ).first()
+            if wallet is None:
+                return None
+            deposit = conn.execute(
+                sa.text(
+                    "SELECT j.amount_atomic, j.occurred_at, j.recorded_at, j.time_basis, ce.tx_hash, ce.block_number"
+                    f"{_LEDGER_FROM} WHERE j.account = :a AND j.kind = 'topup'"
+                    " ORDER BY j.occurred_at DESC, j.id DESC LIMIT 1"
+                ),
+                {"a": _account(wallet_id)},
+            ).first()
+        return FinanceSnapshot(
+            as_of=as_of,
+            ledger_balance=ledger_balance,
+            journal_entries=entries,
+            pending=pending["pending"],
+            pending_count=pending["pending_count"],
+            signed_pending=pending["signed_pending"],
+            signed_count=pending["signed_count"],
+            available=None if ledger_balance is None else ledger_balance - pending["pending"],
+            settled_today=pending["settled_today"],
+            settled_month=pending["settled_month"],
+            last_deposit=dict(deposit._mapping) if deposit is not None else None,
+            scan_checked_at=wallet.scan_checked_at,
+            cursor_block=int(wallet.scan_cursor_block),
+            halted_reason=wallet.scan_halted_reason,
+        )
+
+    def period_cash(self, wallet_id: str, since: datetime, until: datetime) -> PeriodCash:
+        if until <= since:
+            raise ValueError("until must be after since")
+        params = {"a": _account(wallet_id), "w": wallet_id, "since": since, "until": until}
+        in_period = "occurred_at >= :since AND occurred_at < :until"
+        with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
+            as_of = _as_of(conn)
+            cash = conn.execute(
+                sa.text(
+                    "SELECT"
+                    " COUNT(*) FILTER (WHERE occurred_at < :since) AS before_count,"
+                    " COALESCE(SUM(amount_atomic) FILTER (WHERE occurred_at < :since), 0) AS opening,"
+                    " COUNT(*) FILTER (WHERE occurred_at < :until) AS until_count,"
+                    " COALESCE(SUM(amount_atomic) FILTER (WHERE occurred_at < :until), 0) AS closing,"
+                    f" COALESCE(SUM(amount_atomic) FILTER (WHERE {in_period} AND kind = 'topup'), 0) AS deposits,"
+                    f" COUNT(*) FILTER (WHERE {in_period} AND kind = 'topup') AS deposit_count,"
+                    f" COALESCE(-SUM(amount_atomic) FILTER (WHERE {in_period} AND kind = 'purchase'), 0)"
+                    " AS settled_outflows,"
+                    f" COUNT(*) FILTER (WHERE {in_period} AND kind = 'purchase') AS settled_count,"
+                    f" COALESCE(-SUM(amount_atomic) FILTER (WHERE {in_period} AND kind = 'outflow_unexplained'), 0)"
+                    " AS unexplained_outflows,"
+                    f" COUNT(*) FILTER (WHERE {in_period} AND kind = 'outflow_unexplained') AS unexplained_count,"
+                    f" COALESCE(SUM(amount_atomic) FILTER (WHERE {in_period}"
+                    " AND kind NOT IN ('topup', 'purchase', 'outflow_unexplained')), 0) AS adjustments,"
+                    f" COUNT(*) FILTER (WHERE {in_period} AND time_basis = 'recorded') AS recorded_basis_entries"
+                    " FROM wallet_journal WHERE account = :a"
+                ),
+                params,
+            ).one()
+            bridge = conn.execute(
+                sa.text(
+                    "SELECT"
+                    " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.reserved_at >= :since AND p.reserved_at < :until"
+                    " AND s.settled_at >= :since AND s.settled_at < :until), 0) AS reserved_in_period_settled,"
+                    " COALESCE(SUM(p.amount_atomic) FILTER (WHERE s.settled_at >= :since AND s.settled_at < :until), 0)"
+                    " AS settled_in_period,"
+                    " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.reserved_at < :since"
+                    " AND s.settled_at >= :since AND s.settled_at < :until), 0) AS reserved_before_settled_in,"
+                    " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.reserved_at >= :since AND p.reserved_at < :until"
+                    " AND s.settled_at >= :until), 0) AS reserved_in_settled_after,"
+                    " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.reserved_at >= :since AND p.reserved_at < :until"
+                    f" AND p.state IN {_PENDING_STATES}), 0) AS reserved_in_still_pending"
+                    " FROM wallet_purchases p LEFT JOIN (SELECT purchase_id, MIN(occurred_at) AS settled_at"
+                    " FROM wallet_journal WHERE account = :a AND kind = 'purchase' GROUP BY purchase_id) s"
+                    " ON s.purchase_id = p.id WHERE p.wallet_id = :w"
+                ),
+                params,
+            ).one()
+        return PeriodCash(
+            as_of=as_of,
+            opening=int(cash.opening) if cash.before_count else None,
+            deposits=int(cash.deposits),
+            deposit_count=int(cash.deposit_count),
+            settled_outflows=int(cash.settled_outflows),
+            settled_count=int(cash.settled_count),
+            unexplained_outflows=int(cash.unexplained_outflows),
+            unexplained_count=int(cash.unexplained_count),
+            adjustments=int(cash.adjustments),
+            closing=int(cash.closing) if cash.until_count else None,
+            recorded_basis_entries=int(cash.recorded_basis_entries),
+            bridge={k: int(v) for k, v in bridge._mapping.items()},
+        )
+
+    def ledger_page(
+        self,
+        wallet_id: str,
+        *,
+        since: datetime | None,
+        until: datetime | None,
+        kind: LedgerKind | None,
+        after: tuple[Any, str] | None,
+        limit: int,
+        order: SortOrder = "desc",
+    ) -> LedgerPage:
+        _check_limit(limit)
+        _check_sort("reserved_at", order)
+        clauses, params = _ledger_where(wallet_id, since, until, kind)
+        page_clauses, page_params = _keyset("j.occurred_at", "j.id", order, after)
+        query_params = {**params, **page_params, "limit": limit + 1}
+        with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
+            as_of = _as_of(conn)
+            total = conn.execute(
+                sa.text(f"SELECT COUNT(*) FROM wallet_journal j{_where_sql(clauses)}"), params
+            ).scalar_one()
+            rows = [
+                dict(r._mapping)
+                for r in conn.execute(
+                    sa.text(
+                        f"SELECT {_LEDGER_COLUMNS}{_LEDGER_FROM}{_where_sql(clauses + page_clauses)}"
+                        f"{_order_sql('j.occurred_at', 'j.id', order)} LIMIT :limit"
+                    ),
+                    query_params,
+                ).all()
+            ]
+        next_after = None
+        if len(rows) > limit:
+            rows = rows[:limit]
+            next_after = (rows[-1]["occurred_at"], rows[-1]["id"])
+        return LedgerPage(rows=rows, next_after=next_after, total=int(total), as_of=as_of)
+
+    @contextmanager
+    def export_ledger(
+        self,
+        wallet_id: str,
+        *,
+        since: datetime | None,
+        until: datetime | None,
+        kind: LedgerKind | None,
+        order: SortOrder = "desc",
+    ) -> Iterator[tuple[datetime, Iterator[dict[str, Any]]]]:
+        _check_sort("reserved_at", order)
+        clauses, params = _ledger_where(wallet_id, since, until, kind)
+        sql = f"SELECT {_LEDGER_COLUMNS}{_LEDGER_FROM}{_where_sql(clauses)}{_order_sql('j.occurred_at', 'j.id', order)}"
+        with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
+            as_of = _as_of(conn)
+            result = conn.execution_options(stream_results=True, yield_per=_EXPORT_BATCH).execute(sa.text(sql), params)
+            try:
+                yield as_of, (dict(r._mapping) for r in result)
+            finally:
+                result.close()
+
+    def exposure(self, scope: ExposureScope, scope_id: str) -> dict[str, int]:
+        column = _EXPOSURE_COLUMNS.get(scope)
+        if column is None:
+            raise ValueError(f"unknown exposure scope: {scope}")
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'reserved'), 0) AS reserved,"
+                    " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'signed'), 0) AS signed,"
+                    f" COUNT(*) AS count FROM wallet_purchases WHERE {column} = :i AND state IN {_PENDING_STATES}"
+                ),
+                {"i": scope_id},
+            ).one()
+        return {k: int(v) for k, v in row._mapping.items()}

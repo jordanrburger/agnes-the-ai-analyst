@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -384,3 +385,221 @@ def test_duckdb_backend_raises_requires_postgres(monkeypatch):
     monkeypatch.setattr(repos, "use_pg", lambda: False)
     with pytest.raises(repos.RequiresPostgresBackend):
         repos.wallet_finance_repo()
+
+
+D1 = datetime(2026, 9, 10, tzinfo=UTC)
+D2 = D1 + timedelta(days=1)
+D3 = D1 + timedelta(days=2)
+
+
+def test_snapshot_without_journal_is_null(repo, seeded):
+    _purchase(seeded, amount=700, state="signed")
+    snap = repo.finance_snapshot(WALLET, NOW)
+    assert snap.ledger_balance is None
+    assert snap.available is None
+    assert snap.journal_entries == 0
+    assert snap.pending == 700
+    assert snap.pending_count == 1
+    assert snap.last_deposit is None
+    assert snap.cursor_block == 77
+    assert snap.halted_reason is None
+    assert snap.scan_checked_at is None
+    assert snap.as_of is not None
+    assert repo.finance_snapshot("missing", NOW) is None
+
+
+def test_snapshot_figures(repo, seeded):
+    _topup(seeded, 10_000, NOW - timedelta(days=40))
+    _topup(seeded, 5_000, NOW - timedelta(days=2))
+    _purchase(seeded, amount=100, state="reserved")
+    _purchase(seeded, amount=200, state="signed")
+    _purchase(seeded, amount=999, state="released")
+    today = _purchase(seeded, amount=300, state="signed", reserved_at=NOW - timedelta(hours=1))
+    _settle(seeded, today, NOW)
+    earlier = _purchase(seeded, amount=400, state="signed", reserved_at=NOW - timedelta(hours=13))
+    _settle(seeded, earlier, NOW)
+    old = _purchase(seeded, amount=800, state="signed", reserved_at=NOW - timedelta(days=35))
+    _settle(seeded, old, NOW - timedelta(days=30))
+    snap = repo.finance_snapshot(WALLET, NOW)
+    assert snap.ledger_balance == 15_000 - 300 - 400 - 800
+    assert snap.journal_entries == 5
+    assert snap.pending == 300
+    assert snap.pending_count == 2
+    assert snap.signed_pending == 200
+    assert snap.signed_count == 1
+    assert snap.available == snap.ledger_balance - 300
+    assert snap.settled_today == 300
+    assert snap.settled_month == 700
+    assert snap.last_deposit["amount_atomic"] == 5_000
+    assert snap.last_deposit["occurred_at"] == NOW - timedelta(days=2)
+    assert snap.last_deposit["time_basis"] == "chain"
+
+
+def test_snapshot_consistent_under_concurrent_settlement(repo, seeded, monkeypatch):
+    import src.repositories.wallet_finance_pg as module
+
+    _topup(seeded, 10_000, NOW - timedelta(days=1))
+    pid = _purchase(seeded, amount=1_000, state="signed")
+    ledger_read = threading.Event()
+    settled = threading.Event()
+    original = module._pending_figures
+
+    def racing(conn, wallet_id, now):
+        ledger_read.set()
+        assert settled.wait(10)
+        return original(conn, wallet_id, now)
+
+    monkeypatch.setattr(module, "_pending_figures", racing)
+    result = {}
+    worker = threading.Thread(target=lambda: result.update(snap=repo.finance_snapshot(WALLET, NOW)))
+    worker.start()
+    assert ledger_read.wait(10)
+    _settle(seeded, pid, NOW)
+    settled.set()
+    worker.join(10)
+    snap = result["snap"]
+    assert snap.ledger_balance == 10_000
+    assert snap.pending == 1_000
+    assert snap.available == 9_000
+    monkeypatch.setattr(module, "_pending_figures", original)
+    after = repo.finance_snapshot(WALLET, NOW)
+    assert after.ledger_balance == 9_000
+    assert after.pending == 0
+    assert after.available == 9_000
+
+
+def test_period_cash_identity_holds(repo, seeded):
+    _topup(seeded, 50_000, D1 - timedelta(days=5))
+    _topup(seeded, 7_000, D1 + timedelta(hours=3))
+    p = _purchase(seeded, amount=1_500, state="signed", reserved_at=D1)
+    _settle(seeded, p, D1 + timedelta(hours=5))
+    with seeded.begin() as conn:
+        _journal(conn, "outflow_unexplained", -2_000, D2)
+    _topup(seeded, 1, D3 + timedelta(days=1))
+    cash = repo.period_cash(WALLET, D1, D3)
+    assert cash.opening == 50_000
+    assert cash.deposits == 7_000
+    assert cash.deposit_count == 1
+    assert cash.settled_outflows == 1_500
+    assert cash.settled_count == 1
+    assert cash.unexplained_outflows == 2_000
+    assert cash.unexplained_count == 1
+    assert cash.adjustments == 0
+    assert cash.closing == 50_000 + 7_000 - 1_500 - 2_000
+    assert (
+        cash.opening + cash.deposits - cash.settled_outflows - cash.unexplained_outflows + cash.adjustments
+        == cash.closing
+    )
+    assert cash.as_of is not None
+
+
+def test_period_cash_without_earlier_journal_has_null_opening(repo, seeded):
+    _topup(seeded, 7_000, D2)
+    first = repo.period_cash(WALLET, D1, D2)
+    assert first.opening is None
+    assert first.closing is None
+    second = repo.period_cash(WALLET, D2, D3)
+    assert second.opening is None
+    assert second.closing == 7_000
+
+
+def test_period_cash_is_dated_by_chain_not_recording(repo, seeded):
+    _topup(seeded, 3_000, D1 + timedelta(hours=23))
+    with seeded.begin() as conn:
+        conn.execute(sa.text("UPDATE wallet_journal SET recorded_at = :r"), {"r": D3 + timedelta(hours=1)})
+    assert repo.period_cash(WALLET, D1, D2).deposits == 3_000
+    assert repo.period_cash(WALLET, D3, D3 + timedelta(days=1)).deposits == 0
+
+
+def test_period_cash_discloses_recorded_basis_entries(repo, seeded):
+    _topup(seeded, 3_000, D1 + timedelta(hours=1), basis="recorded")
+    _topup(seeded, 4_000, D1 + timedelta(hours=2))
+    _topup(seeded, 5_000, D2 + timedelta(hours=2), basis="recorded")
+    cash = repo.period_cash(WALLET, D1, D2)
+    assert cash.recorded_basis_entries == 1
+    assert cash.deposits == 7_000
+
+
+def test_historical_period_has_no_current_pending(repo, seeded):
+    _topup(seeded, 9_000, D1)
+    _purchase(seeded, amount=500, state="signed", reserved_at=D1 + timedelta(hours=1))
+    _purchase(seeded, amount=700, state="reserved", reserved_at=NOW)
+    cash = repo.period_cash(WALLET, D1, D2)
+    assert not hasattr(cash, "pending")
+    assert not hasattr(cash, "available")
+    assert cash.closing == 9_000
+    assert cash.settled_outflows == 0
+    assert cash.bridge["reserved_in_still_pending"] == 500
+
+
+def test_bridge_counts_cross_midnight_purchase_once(repo, seeded):
+    _topup(seeded, 9_000, D1 - timedelta(days=1))
+    p = _purchase(seeded, amount=250, state="signed", reserved_at=D2 - timedelta(minutes=1))
+    _settle(seeded, p, D2 + timedelta(minutes=1))
+    day1 = repo.period_cash(WALLET, D1, D2).bridge
+    day2 = repo.period_cash(WALLET, D2, D3).bridge
+    both = repo.period_cash(WALLET, D1, D3).bridge
+    assert day1 == {
+        "reserved_in_period_settled": 0,
+        "settled_in_period": 0,
+        "reserved_before_settled_in": 0,
+        "reserved_in_settled_after": 250,
+        "reserved_in_still_pending": 0,
+    }
+    assert day2 == {
+        "reserved_in_period_settled": 0,
+        "settled_in_period": 250,
+        "reserved_before_settled_in": 250,
+        "reserved_in_settled_after": 0,
+        "reserved_in_still_pending": 0,
+    }
+    assert both == {
+        "reserved_in_period_settled": 250,
+        "settled_in_period": 250,
+        "reserved_before_settled_in": 0,
+        "reserved_in_settled_after": 0,
+        "reserved_in_still_pending": 0,
+    }
+    assert repo.period_cash(WALLET, D2, D3).settled_outflows == 250
+    assert repo.period_cash(WALLET, D1, D2).settled_outflows == 0
+
+
+def test_exposure_per_scope_reserved_and_signed(repo, seeded):
+    _purchase(seeded, amount=100, state="reserved")
+    _purchase(seeded, amount=200, state="signed")
+    _purchase(seeded, amount=400, state="signed", user="u2", agent="a2", mandate="md2", merchant="m2")
+    _purchase(seeded, amount=999, state="released")
+    assert repo.exposure("wallet", WALLET) == {"reserved": 100, "signed": 600, "count": 3}
+    assert repo.exposure("user", "u1") == {"reserved": 100, "signed": 200, "count": 2}
+    assert repo.exposure("mandate", "md2") == {"reserved": 0, "signed": 400, "count": 1}
+    assert repo.exposure("merchant", "m1") == {"reserved": 100, "signed": 200, "count": 2}
+    assert repo.exposure("merchant", "none") == {"reserved": 0, "signed": 0, "count": 0}
+    with pytest.raises(ValueError):
+        repo.exposure("agent", "a1")
+
+
+def test_ledger_page_keyset_and_kind_filter(repo, seeded):
+    for hour in range(5):
+        _topup(seeded, 100 + hour, D1 + timedelta(hours=hour))
+    with seeded.begin() as conn:
+        _journal(conn, "outflow_unexplained", -50, D1 + timedelta(hours=2))
+    seen = []
+    after = None
+    while True:
+        page = repo.ledger_page(WALLET, since=D1, until=D2, kind=None, after=after, limit=2)
+        seen.extend(page.rows)
+        if page.next_after is None:
+            break
+        after = page.next_after
+    assert len(seen) == 6
+    assert len({r["id"] for r in seen}) == 6
+    assert page.total == 6
+    assert [r["occurred_at"] for r in seen] == sorted((r["occurred_at"] for r in seen), reverse=True)
+    only = repo.ledger_page(WALLET, since=None, until=None, kind="outflow_unexplained", after=None, limit=10)
+    assert [r["amount_atomic"] for r in only.rows] == [-50]
+    assert only.rows[0]["time_basis"] == "chain"
+    assert "recorded_at" in only.rows[0]
+    with repo.export_ledger(WALLET, since=D1, until=D2, kind="topup") as (as_of, rows):
+        exported = list(rows)
+    assert as_of is not None
+    assert len(exported) == 5
