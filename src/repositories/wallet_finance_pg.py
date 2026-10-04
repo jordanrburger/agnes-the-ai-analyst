@@ -422,8 +422,7 @@ _TOP_REFS: dict[str, tuple[str, str]] = {
 @dataclass(frozen=True)
 class DailySpend:
     as_of: datetime
-    days: list[tuple[date, int, int]]
-    recorded_basis_entries: int
+    days: list[tuple[date, int, int, int]]
 
 
 @dataclass(frozen=True)
@@ -450,7 +449,7 @@ _DAY_START = "(days.day::timestamp AT TIME ZONE 'UTC')"
 _DAY_END = "((days.day + 1)::timestamp AT TIME ZONE 'UTC')"
 _RESERVATION_DAILY = (
     f"SELECT days.day, COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state = 'settled'), 0) AS settled,"
-    f" COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state IN {_PENDING_STATES}), 0) AS pending"
+    f" COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state IN {_PENDING_STATES}), 0) AS pending, 0 AS recorded"
     f" FROM ({_DAYS}) days LEFT JOIN wallet_purchases p ON p.wallet_id IN {_generations()}"
     f" AND p.reserved_at >= {_DAY_START} AND p.reserved_at < {_DAY_END}"
     " GROUP BY days.day ORDER BY days.day"
@@ -937,11 +936,9 @@ class WalletFinancePgRepository:
         with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
             as_of = _as_of(conn)
             rows = conn.execute(sa.text(sql), {"w": wallet_id, "since": since, "until": until}).all()
-        recorded = sum(int(r._mapping.get("recorded", 0)) for r in rows)
         return DailySpend(
             as_of=as_of,
-            days=[(r.day, int(r.settled), int(r.pending)) for r in rows],
-            recorded_basis_entries=recorded,
+            days=[(r.day, int(r.settled), int(r.pending), int(r.recorded)) for r in rows],
         )
 
     def top_spend(self, wallet_id: str, dimension: TopDimension, since: date, until: date, limit: int) -> TopSpend:

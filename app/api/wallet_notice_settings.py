@@ -1,22 +1,18 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth import _common
-from app.auth.access import WALLET_READ_IDS, require_any_resource_access
 from app.auth.dependencies import require_human_credential
-from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.repositories import wallet_repo
 from src.repositories.wallet_pg import NOTICE_EMAIL_MODES
 from src.wallet.notices import notice_eligibility
 
 router = APIRouter(prefix="/api/v1/wallet", tags=["wallet-finance"])
-
-_wallet_reader = require_any_resource_access(ResourceType.WALLET, WALLET_READ_IDS)
 
 _ELIGIBILITY = {
     "wallet_notices": (
@@ -42,7 +38,7 @@ class NoticeSettings(BaseModel):
 
 
 class NoticeSettingsBody(BaseModel):
-    email_mode: str
+    email_mode: Any = None
 
 
 def _settings(user: dict, mode: str) -> dict:
@@ -62,14 +58,12 @@ def _settings(user: dict, mode: str) -> dict:
 
 
 @router.get("/notice-settings", response_model=NoticeSettings)
-def get_notice_settings(
-    _human: dict = Depends(require_human_credential),
-    user: dict = Depends(_wallet_reader),
-):
+def get_notice_settings(user: dict = Depends(require_human_credential)):
     """Your own Agent Wallet email preference, which notices you are eligible for, and whether email works here.
 
     The preference only filters notices you already receive: `wallet_notices` for people who manage the Agent Wallet,
-    `addressed_only` for everyone else. In-app delivery is never turned off.
+    `addressed_only` for everyone else, such as a Funding User. Any signed-in person may read and set their own
+    preference; it never widens which notices they receive. In-app delivery is never turned off.
     """
     return _settings(user, wallet_repo().get_notice_settings(user["id"]))
 
@@ -77,14 +71,13 @@ def get_notice_settings(
 @router.put("/notice-settings", response_model=NoticeSettings)
 def set_notice_settings(
     body: NoticeSettingsBody,
-    _human: dict = Depends(require_human_credential),
-    user: dict = Depends(_wallet_reader),
+    user: dict = Depends(require_human_credential),
 ):
     """Set your own Agent Wallet email preference: `all`, `urgent` or `none`.
 
     Delivery reads the preference at every attempt, so a change applies to notices still waiting to be sent.
     """
-    if body.email_mode not in NOTICE_EMAIL_MODES:
+    if not isinstance(body.email_mode, str) or body.email_mode not in NOTICE_EMAIL_MODES:
         raise HTTPException(status_code=422, detail={"code": "invalid_email_mode", "allowed": list(NOTICE_EMAIL_MODES)})
     before, after = wallet_repo().set_notice_settings(user["id"], body.email_mode)
     log_safe(

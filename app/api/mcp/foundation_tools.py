@@ -2250,10 +2250,16 @@ def register_foundation_tools(
         days. `basis=reservation` (default) dates a purchase by its
         reservation date and gives settled and pending spend per day;
         `basis=chain` dates settled spend by block time and gives pending as
-        null, with `recorded_basis_entries` counting settlements dated only
-        by when they were recorded. A day without purchases is a real zero.
+        null, with `recorded_basis_entries` and
+        `previous_recorded_basis_entries` counting, per period, settlements
+        dated only by when they were recorded, and `reconciled_through_block`
+        with `scan_checked_at` saying how far reconciliation has got (days
+        after it may be incomplete); these are null on the reservation basis.
+        A day without purchases is a real zero.
         `previous_since`/`previous_until` bound the comparison period;
-        `change_pct` is null when the previous period has no spend. `as_of`
+        `change_pct` is null when the previous period has no spend, and
+        `current_period_complete` is false while the period includes today,
+        so the change is "so far". `as_of`
         and `timezone` (UTC) date the figures. This tool cannot change any
         control.
 
@@ -2276,8 +2282,10 @@ def register_foundation_tools(
         the `merchant`, `person` or `agent` reference, `settled_usd`,
         `pending_usd` and `purchase_count`, ordered as `order_by` states:
         settled, then pending, both descending, then id. A deleted person or
-        agent keeps the id with `deleted: true`. `as_of` and `timezone` (UTC)
-        date the figures. This tool cannot change any control.
+        agent keeps the id with `deleted: true`. `purchase_count` counts
+        settled and pending purchases; released and refused ones are not
+        spend. `as_of` and `timezone` (UTC) date the figures. This tool cannot
+        change any control.
 
         Args:
             dimension: `merchant`, `person` or `agent`.

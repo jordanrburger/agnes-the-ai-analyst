@@ -107,7 +107,7 @@ def test_acknowledge_records_who_when_before_after(env):
 
 def test_resolve_requires_note(env):
     nid = _notice(env, "n1", "wallet.topup", {"amount_atomic": USD})
-    for body in ({}, {"note": "   "}):
+    for body in ({}, {"note": "   "}, {"note": 5}, {"note": ["x"]}):
         r = _resolve(env, nid, body)
         assert r.status_code == 422 and r.json()["detail"]["code"] == "note_required"
     too_long = _resolve(env, nid, {"note": "x" * 1001})
@@ -150,6 +150,30 @@ def test_resolving_one_incident_leaves_other_notices_open(env, chain):
     notice_ids = [a["notice_id"] for a in attention if a["source"] == "notice"]
     assert notice_ids == [merchant]
     assert old not in notice_ids
+
+
+def test_resolving_notice_keeps_live_condition_and_siblings(env, chain):
+    wid = env["wallet"]["id"]
+    _halt(env)
+    first = _notice(env, "h1", "wallet.scan_halted", {"wallet_id": wid, "reason": "gap"})
+    second = _notice(env, "h2", "wallet.scan_halted", {"wallet_id": wid, "reason": "gap again"})
+    assert _resolve(env, first, {"note": "seen"}).status_code == 200
+    attention = env["client"].get(f"{API}/overview", headers=env["fin"]).json()["attention"]
+    key = f"reconciliation_halted:wallet:{wid}"
+    assert [(a["source"], a.get("notice_id")) for a in attention] == [("live", None), ("notice", second)]
+    assert attention[0]["key"] == key and attention[1]["incident_key"] == key
+    assert env["client"].get(f"{API}/notices/{second}", headers=env["fin"]).json()["status"] == "open"
+
+
+def test_attention_discloses_capped_notices(env, chain, monkeypatch):
+    _notice(env, "a", "wallet.topup", {"amount_atomic": USD})
+    overview = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert overview["attention_truncated"] is False
+    _notice(env, "b", "wallet.topup", {"amount_atomic": 2 * USD})
+    monkeypatch.setattr("app.api.wallet_finance._ATTENTION_NOTICE_LIMIT", 1)
+    overview = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert overview["attention_truncated"] is True
+    assert len([a for a in overview["attention"] if a["source"] == "notice"]) == 1
 
 
 def test_status_filter(env):
@@ -206,7 +230,10 @@ def test_reader_not_grant_recipient_is_addressed_only(env, mail, settings_client
     assert body["eligible_for"] == "addressed_only" and body["email_available"] is True
     manager = settings_client.get(f"{API}/notice-settings", headers=env["fin"]).json()
     assert manager["eligible_for"] == "wallet_notices"
-    assert settings_client.get(f"{API}/notice-settings", headers=env["owner"]).status_code == 403
+    funding_user = settings_client.get(f"{API}/notice-settings", headers=env["owner"])
+    assert funding_user.status_code == 200 and funding_user.json()["eligible_for"] == "addressed_only"
+    changed = settings_client.put(f"{API}/notice-settings", headers=env["owner"], json={"email_mode": "urgent"})
+    assert changed.status_code == 200 and changed.json()["email_mode"] == "urgent"
     _notice(env, "n1", "wallet.low_balance", {"balance_atomic": USD, "threshold_atomic": 2 * USD})
     assert _deliver(env) == (1, 0)
     assert "reader1" not in {u for u, _ in mail["sent"]} | {u for u, _ in mail["emails"]}
@@ -229,6 +256,8 @@ def test_addressed_recipient_gets_email_per_mode(env, mail, settings_client):
     assert params == {"before": "all", "after": "none"}
     bad = settings_client.put(f"{API}/notice-settings", headers=reader, json={"email_mode": "sometimes"})
     assert bad.status_code == 422 and bad.json()["detail"]["code"] == "invalid_email_mode"
+    wrong_type = settings_client.put(f"{API}/notice-settings", headers=reader, json={"email_mode": 5})
+    assert wrong_type.status_code == 422 and wrong_type.json()["detail"]["code"] == "invalid_email_mode"
 
 
 def test_email_mode_urgent_skips_info(env, mail, settings_client):

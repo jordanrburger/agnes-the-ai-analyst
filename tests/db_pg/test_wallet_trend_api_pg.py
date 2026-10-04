@@ -8,7 +8,9 @@ from tests.db_pg.test_wallet_reports_api_pg import (
     ADDR,
     API,
     USD,
+    _post,
     _reserve,
+    _set_scan,
     _settle,
     _sign,
     chain,
@@ -83,6 +85,33 @@ def test_change_pct_null_without_previous(env, chain):
     _settle(env, earlier, JAN - timedelta(days=3))
     body = _trend(env, **WEEK, basis="reservation").json()
     assert body["previous_total_usd"] == "4" and body["change_pct"] == "150.0"
+
+
+def test_trend_recorded_basis_split_by_period(env, chain):
+    for when in (JAN - timedelta(days=2), JAN + timedelta(days=2)):
+        purchase = _reserve(env, amount=2 * USD, reserved_at=when)
+        _sign(env, purchase)
+        _post(env, "purchase", -purchase["amount_atomic"], when, purchase_id=purchase["id"], basis="recorded")
+    cash = _trend(env, **WEEK, basis="chain").json()
+    assert cash["recorded_basis_entries"] == 1 and cash["previous_recorded_basis_entries"] == 1
+    reservation = _trend(env, **WEEK, basis="reservation").json()
+    assert reservation["recorded_basis_entries"] is None
+    assert reservation["previous_recorded_basis_entries"] is None
+
+
+def test_trend_states_whether_current_period_is_complete(env, chain):
+    assert _trend(env, **WEEK).json()["current_period_complete"] is True
+    assert _trend(env).json()["current_period_complete"] is False
+
+
+def test_chain_trend_carries_reconciliation_lag(env, chain):
+    checked = datetime(2026, 1, 5, 12, tzinfo=UTC)
+    _set_scan(env, block=77, checked_at=checked)
+    cash = _trend(env, **WEEK, basis="chain").json()
+    assert cash["reconciled_through_block"] == 77
+    assert datetime.fromisoformat(cash["scan_checked_at"]) == checked
+    reservation = _trend(env, **WEEK, basis="reservation").json()
+    assert reservation["reconciled_through_block"] is None and reservation["scan_checked_at"] is None
 
 
 def test_trend_defaults_and_bounds(env, chain):

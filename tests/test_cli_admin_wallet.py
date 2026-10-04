@@ -1198,7 +1198,11 @@ def _trend(basis="reservation", change="12.5", pending="0.5", pending_total="0.5
         "pending_total_usd": pending_total,
         "previous_total_usd": "0",
         "change_pct": change,
+        "current_period_complete": True,
         "recorded_basis_entries": 2,
+        "previous_recorded_basis_entries": 0,
+        "reconciled_through_block": 77,
+        "scan_checked_at": AS_OF,
     }
 
 
@@ -1226,6 +1230,19 @@ def test_trend_unknown_change_and_chain_pending_are_never_zero():
     out = result.output
     assert "change: unknown (no spend in the previous period)" in out
     assert "pending unknown" in out and "pending $0" not in out
+
+
+def test_trend_marks_partial_period_and_reconciliation_lag():
+    body = {**_trend(basis="chain"), "current_period_complete": False}
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, body)):
+        result = runner.invoke(app, ["admin", "wallet", "trend"])
+    assert result.exit_code == 0, result.output
+    assert "change so far: +12.5%" in result.output
+    assert f"reconciled through block 77, checked {AS_OF}" in result.output
+    reservation = {**_trend(), "reconciled_through_block": None, "scan_checked_at": None}
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, reservation)):
+        out = runner.invoke(app, ["admin", "wallet", "trend"]).output
+    assert "change: +12.5%" in out and "reconciled through" not in out
 
 
 def test_trend_json():

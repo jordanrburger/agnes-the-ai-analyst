@@ -628,7 +628,7 @@ def test_merchant_reason_kept_for_limits_and_reset(env):
     )
 
 
-def test_merchant_identities_are_looked_up_once_per_request(env, monkeypatch):
+def test_merchant_identities_are_joined_not_looked_up(env, monkeypatch):
     from src.repositories import users_repo
 
     for i in range(3):
@@ -645,7 +645,7 @@ def test_merchant_identities_are_looked_up_once_per_request(env, monkeypatch):
     monkeypatch.setattr(cls, "get_by_id", counting)
     rows = env["client"].get(f"{API}/merchants", headers=env["fin"]).json()
     assert sum(1 for r in rows if r["status_changed_by"]) == 3
-    assert asked.count("owner1") == 1
+    assert asked.count("owner1") == 0
 
 
 def test_purchase_detail_block_time_falls_back_to_the_chain_event(env):

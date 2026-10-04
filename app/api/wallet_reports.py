@@ -481,7 +481,11 @@ class SpendTrend(BaseModel):
     pending_total_usd: str | None
     previous_total_usd: str
     change_pct: str | None
-    recorded_basis_entries: int
+    current_period_complete: bool
+    recorded_basis_entries: int | None
+    previous_recorded_basis_entries: int | None
+    reconciled_through_block: int | None
+    scan_checked_at: datetime | None
 
 
 class TopSpendRow(BaseModel):
@@ -531,10 +535,13 @@ def wallet_spend_trend(
     """Daily spend of the Agent Wallet over a period of at most 366 UTC days, next to the period of the same length just before it.
 
     `basis=reservation` dates a purchase by its reservation date and reports settled and pending spend per day, the
-    basis of allowance and mandate usage. `basis=chain` dates settled spend by the block time of its settlement and
-    reports no pending figure; `recorded_basis_entries` counts settlements dated by their recording time because no
-    block time was stored. A day without purchases is a real zero. `change_pct` compares settled totals and is null
-    when the previous period has none.
+    basis of allowance and mandate usage; the chain-only fields below are null on it. `basis=chain` dates settled
+    spend by the block time of its settlement and reports no pending figure; `recorded_basis_entries` and
+    `previous_recorded_basis_entries` count, per period, settlements dated by their recording time because no block
+    time was stored, and `reconciled_through_block` with `scan_checked_at` say how far reconciliation has got: days
+    after `scan_checked_at` may still be incomplete. A day without purchases is a real zero. `change_pct` compares
+    settled totals and is null when the previous period has none. `current_period_complete` is false while the
+    period still includes today, so the change compares a partial day with full ones and reads as "so far".
     """
     start, end = _day_period(since, until)
     previous_start = start - (end - start)
@@ -548,6 +555,7 @@ def wallet_spend_trend(
     total = sum(d[1] for d in current)
     previous_total = sum(d[1] for d in previous)
     reservation = basis == "reservation"
+    scanned = not reservation and wallet.get("scan_cursor_hash") is not None
     return {
         "basis": basis,
         "timezone": "UTC",
@@ -558,13 +566,17 @@ def wallet_spend_trend(
         "previous_until": start,
         "days": [
             {"day": day, "settled_usd": atomic_to_usd(settled), "pending_usd": _usd(pending) if reservation else None}
-            for day, settled, pending in current
+            for day, settled, pending, _recorded in current
         ],
         "total_usd": atomic_to_usd(total),
         "pending_total_usd": atomic_to_usd(sum(d[2] for d in current)) if reservation else None,
         "previous_total_usd": atomic_to_usd(previous_total),
         "change_pct": _change_pct(total, previous_total),
-        "recorded_basis_entries": series.recorded_basis_entries,
+        "current_period_complete": end <= series.as_of.astimezone(UTC).date(),
+        "recorded_basis_entries": None if reservation else sum(d[3] for d in current),
+        "previous_recorded_basis_entries": None if reservation else sum(d[3] for d in previous),
+        "reconciled_through_block": int(wallet["scan_cursor_block"]) if scanned else None,
+        "scan_checked_at": None if reservation else wallet.get("scan_checked_at"),
     }
 
 
@@ -596,7 +608,7 @@ def wallet_top_spend(
 
     Rows are ordered by settled spend, then pending spend, both descending, then by id; `order_by` states it.
     A deleted person or agent keeps the id with `deleted: true`. Merchant `display_name` and `origin` are untrusted
-    text.
+    text. `purchase_count` counts settled and pending purchases; released and refused ones are not spend.
     """
     start, end = _day_period(since, until)
     wallet = _live_wallet()

@@ -943,9 +943,15 @@ def trend(
     pending_total = "pending unknown" if body["pending_total_usd"] is None else f"pending ${body['pending_total_usd']}"
     typer.echo(f"total: settled ${body['total_usd']}, {pending_total}")
     typer.echo(f"previous period {body['previous_since']} to {body['previous_until']}: ${body['previous_total_usd']}")
-    typer.echo(f"change: {_change_text(body['change_pct'])}")
+    change_label = "change" if body.get("current_period_complete", True) else "change so far"
+    typer.echo(f"{change_label}: {_change_text(body['change_pct'])}")
     if body["recorded_basis_entries"]:
         typer.echo(f"{body['recorded_basis_entries']} entries are dated by when they were recorded, not by the chain")
+    if body.get("reconciled_through_block") is not None:
+        typer.echo(
+            f"reconciled through block {body['reconciled_through_block']}, checked {body['scan_checked_at']}"
+            "; later days may be incomplete"
+        )
     typer.echo(f"as of {body['as_of']}")
     _source()
 

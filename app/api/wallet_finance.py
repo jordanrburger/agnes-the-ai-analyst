@@ -142,6 +142,7 @@ class WalletOverview(BaseModel):
     last_deposit: LastDeposit | None
     low_balance_threshold_usd: str | None
     attention: list[AttentionView]
+    attention_truncated: bool
     can_control: bool
 
 
@@ -335,7 +336,7 @@ class NoticeControlResult(BaseModel):
 
 
 class NoticeResolutionBody(BaseModel):
-    note: str | None = None
+    note: Any = None
 
 
 class MerchantStatusBody(BaseModel):
@@ -499,7 +500,8 @@ def _merchant_view(
     row: dict[str, Any],
     totals: dict[str, dict[str, int]],
     counts: dict[str, dict[str, int]],
-    identities: _Identities,
+    first_seen_agent: AgentRef | None,
+    status_changed_by: PersonRef | None,
 ) -> dict[str, Any]:
     spend = totals.get(row["id"], _NO_SPEND)
     count = counts.get(row["id"], {})
@@ -518,14 +520,44 @@ def _merchant_view(
         "spent_month_usd": atomic_to_usd(spend["settled_month"]),
         "pending_usd": atomic_to_usd(spend["outstanding"]),
         "first_seen_agent_id": row["first_seen_agent_id"],
-        "first_seen_agent": identities.agent(row["first_seen_agent_id"]),
+        "first_seen_agent": first_seen_agent,
         "purchase_count": int(count.get("total", 0)),
         "settled_count": int(count.get("settled", 0)),
-        "status_changed_by": identities.person(row.get("status_changed_by")),
+        "status_changed_by": status_changed_by,
         "status_changed_at": row.get("status_changed_at"),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
+
+
+def _resolved_merchant_view(
+    row: dict[str, Any],
+    totals: dict[str, dict[str, int]],
+    counts: dict[str, dict[str, int]],
+    identities: _Identities,
+) -> dict[str, Any]:
+    return _merchant_view(
+        row,
+        totals,
+        counts,
+        identities.agent(row["first_seen_agent_id"]),
+        identities.person(row.get("status_changed_by")),
+    )
+
+
+def _directory_merchant_view(
+    row: dict[str, Any], totals: dict[str, dict[str, int]], counts: dict[str, dict[str, int]]
+) -> dict[str, Any]:
+    agent = agent_ref(
+        row["first_seen_agent_id"], name=row["first_seen_agent_name"], exists=row["first_seen_agent_exists"]
+    )
+    person = person_ref(
+        row.get("status_changed_by"),
+        name=row["status_changed_by_name"],
+        email=row["status_changed_by_email"],
+        exists=row["status_changed_by_exists"],
+    )
+    return _merchant_view(row, totals, counts, agent, person)
 
 
 def _csv_cell(value: Any) -> str:
@@ -851,14 +883,16 @@ class _NoticeContext:
         ).model_dump()
 
 
-def _attention(repo: Any, conditions: list[LiveCondition], since: datetime) -> list[Any]:
+def _attention(repo: Any, conditions: list[LiveCondition], since: datetime) -> tuple[list[Any], bool]:
     context = _NoticeContext(repo)
-    rows = repo.list_notices(limit=_ATTENTION_NOTICE_LIMIT, status=("open", "acknowledged"), since=since)
-    notices = [context.attention_item(r) for r in rows]
-    return [
+    limit = _ATTENTION_NOTICE_LIMIT
+    rows = repo.list_notices(limit=limit + 1, status=("open", "acknowledged"), since=since)
+    notices = [context.attention_item(r) for r in rows[:limit]]
+    items = [
         live_condition_view(item) if isinstance(item, LiveCondition) else item
         for item in attention_queue(conditions, notices, since=since)
     ]
+    return items, len(rows) > limit
 
 
 def _notice_control(
@@ -908,7 +942,9 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
 
     `current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is
     null when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and
-    this month are dated by reservation date in UTC.
+    this month are dated by reservation date in UTC. `attention` lists live conditions first, then the newest open and
+    acknowledged notices of the attention window; `attention_truncated` is true when older ones were left out, and
+    `GET /api/v1/wallet/notices` lists them all.
     """
     repo = wallet_repo()
     wallet = _live_wallet(repo)
@@ -934,6 +970,7 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
         now=now,
     )
     deposit = snapshot.last_deposit
+    attention, attention_truncated = _attention(repo, conditions, attention_since)
     return {
         "address": wallet["address"],
         "network": wallet["network"],
@@ -973,7 +1010,8 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
             "tx_hash": deposit["tx_hash"],
         },
         "low_balance_threshold_usd": _usd_or_none(threshold),
-        "attention": _attention(repo, conditions, attention_since),
+        "attention": attention,
+        "attention_truncated": attention_truncated,
         "can_control": _can_control(request, actor),
     }
 
@@ -1066,9 +1104,9 @@ def list_merchants(_actor: dict = Depends(_wallet_reader)):
     """
     repo = wallet_repo()
     totals = repo.merchant_totals(datetime.now(UTC))
-    counts = wallet_finance_repo().merchant_counts()
-    identities = _Identities()
-    return [_merchant_view(r, totals, counts, identities) for r in repo.list_merchants()]
+    finance = wallet_finance_repo()
+    counts = finance.merchant_counts()
+    return [_directory_merchant_view(r, totals, counts) for r in finance.merchant_directory()]
 
 
 @router.get("/notices", response_model=WalletNotices)
@@ -1139,7 +1177,8 @@ def resolve_wallet_notice(
     Resolving removes this notice from the attention queue only; other notices of the same or another incident stay
     as they are, and a live condition stays until it ends. Returns the notice before and after.
     """
-    note = ((body.note if body is not None else None) or "").strip()
+    raw_note = body.note if body is not None else None
+    note = raw_note.strip() if isinstance(raw_note, str) else ""
     if not note:
         raise HTTPException(status_code=422, detail={"code": "note_required"})
     if len(note) > _MAX_NOTE:
@@ -1198,8 +1237,8 @@ def set_merchant_status(
     counts = wallet_finance_repo().merchant_counts()
     identities = _Identities()
     return {
-        "before": _merchant_view(before, totals, counts, identities),
-        "after": _merchant_view(row, totals, counts, identities),
+        "before": _resolved_merchant_view(before, totals, counts, identities),
+        "after": _resolved_merchant_view(row, totals, counts, identities),
         "exposure_before": exposure_before,
         "exposure": exposure,
         "after_is_current": _unchanged(current, row, _MERCHANT_CONTROL_FIELDS),
