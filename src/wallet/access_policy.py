@@ -202,6 +202,8 @@ def _share_basis(access: dict, caller: WalletCaller, lookups: _Lookups = _DIRECT
 
 
 def _reach_basis(access: dict, caller: WalletCaller, lookups: _Lookups = _DIRECT) -> AuthorizationBasis:
+    if caller.credential_kind == "admin_test" and caller.agent_id is None and caller.human:
+        return AuthorizationBasis("finance", frozenset())
     if is_manager(access, caller):
         return AuthorizationBasis("owner", frozenset())
     if not caller.funding_user_id:

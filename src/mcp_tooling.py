@@ -755,6 +755,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "catalog": "List Available Tables",
     "wallet_overview": "Read The Agent Wallet Overview",
     "wallet_purchases": "List Wallet Purchases",
+    "wallet_access_overview": "List Purchased Access And Its Usage",
     "wallet_paid_fetch": "Buy With Company Wallet",
     "wallet_status": "Check My Spending Budget",
     "wallet_discover": "Search Paid Services (x402 Catalog)",

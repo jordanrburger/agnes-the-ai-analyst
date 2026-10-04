@@ -53,6 +53,7 @@ class SharingBody(BaseModel):
 
 
 UsageGroupBy = Literal["user", "agent", "group", "tool"]
+FinanceUsageGroupBy = Literal["user", "agent", "group", "access", "tool"]
 
 
 class AccessUsageRow(BaseModel):
@@ -68,10 +69,55 @@ class AccessUsageRow(BaseModel):
 
 
 class AccessUsageList(BaseModel):
-    access_id: str
-    group_by: UsageGroupBy
+    access_id: str | None
+    group_by: FinanceUsageGroupBy
     since: datetime | None
+    until: datetime | None = None
+    note: str | None = None
     rows: list[AccessUsageRow]
+
+
+GenerationOutcome = Literal["active", "pending", "superseded", "failed_unpaid", "failed_paid", "paid_lost_activation"]
+
+
+class AccessGenerationView(BaseModel):
+    generation: int
+    status: Literal["pending", "active", "superseded", "failed"]
+    outcome: GenerationOutcome
+    failure_reason: str | None
+    paid: bool
+    amount_usd: str
+    purchase_id: str | None
+    purchase_state: str | None
+    expires_at: datetime | None
+    activated_at: datetime | None
+    created_at: datetime
+
+
+class FinanceAccessView(AccessView):
+    created_at: datetime
+    sharing_locked_by: str | None
+    sharing_locked_at: datetime | None
+    revoked_by: str | None
+    revoked_at: datetime | None
+    revoked_reason: str | None
+    usage: AccessUsageRow
+    generations: list[AccessGenerationView]
+    reprovisionable: bool
+
+
+class FinanceAccessList(BaseModel):
+    accesses: list[FinanceAccessView]
+    next_offset: int | None = None
+
+
+class RevocationBody(BaseModel):
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class AccessTestCallBody(BaseModel):
+    tool: str = Field(min_length=1, max_length=64)
+    arguments: dict[str, Any] = Field(default_factory=dict)
 
 
 class AccessCallBody(BaseModel):

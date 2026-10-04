@@ -3272,6 +3272,77 @@ row takes its credential kind from the server and stores the
 - /api/v1/wallet/access/{access_id}/usage
 - /api/v1/wallet/access/tools/{tool}/call
 
+### `/api/v1/wallet/finance/access` - Purchased Access for finance
+
+Finance (an Admin or a holder of the Agent Wallet grant) sees and controls
+every Purchased Access. None of these routes is gated by the `wallet` switch,
+the writes need a human credential, an agent credential is refused, and every
+route answers `501 requires_postgres_backend` on DuckDB. Errors are `{error,
+detail?}`.
+
+`GET /finance/access?status=&adapter=&funding_user_id=&limit=&offset=`
+(`agnes admin wallet access list`) lists every access, newest first, as
+`{accesses: [...], next_offset}` (`limit` 1-500, default 100). Each entry is
+the access view above plus `created_at`, `sharing_locked_by`,
+`sharing_locked_at`, `revoked_by`, `revoked_at`, `revoked_reason`, `usage`
+(its Access Usage counted per outcome), `generations` and `reprovisionable`.
+`status` includes `failed` (the purchase was refused or released, nothing was
+paid). Each generation is `{generation, status, outcome, failure_reason, paid,
+amount_usd, purchase_id, purchase_state, expires_at, activated_at,
+created_at}`; `outcome` is `active`, `pending`, `superseded`,
+`failed_unpaid`, `failed_paid`, or `paid_lost_activation` for a paid
+generation that a newer generation beat to activation. `reprovisionable` is
+true when the newest generation failed after payment and its captured
+response is still kept, whether the access itself failed or a renewal failed
+while an older generation stays active. A balance that could not be read is
+`balance_status: unknown`, never zero.
+
+`GET /finance/access/usage?since=&until=&group_by=user|agent|group|access|tool&format=json|csv`
+(`agnes admin wallet access usage`) returns `{access_id: null, group_by,
+since, until, note, rows}` with the same row shape as the per-access usage. A
+call allowed through several groups counts in each of them, so `group` totals
+overlap; `note` says so, and in the CSV it is the first row.
+
+`PUT /finance/access/{access_id}/revocation` (`agnes admin wallet access
+revoke`) takes `{reason}` and revokes the access for good: the next call is
+`403 access_revoked`, its MCP source is disabled, and no sharing change or
+renewal undoes it. Revoking again returns the view unchanged. The reason is
+kept on the access, never in the audit record.
+
+`PUT /finance/access/{access_id}/sharing` (`agnes admin wallet access narrow`)
+takes `{sharing: [...]}`, narrows and locks in one step, and returns the view.
+Widening is `403 finance_can_only_narrow`, a revoked access `409
+access_revoked`, a malformed value `422 invalid_sharing`. While locked, a
+manager may narrow but widening is `403 sharing_locked`.
+`DELETE /finance/access/{access_id}/sharing-lock` (`agnes admin wallet access
+unlock`) lifts the lock (`204`; a revoked access is `409 access_revoked`).
+
+`POST /finance/access/{access_id}/provisioning` (`agnes admin wallet access
+reprovision`) re-runs provisioning from the Merchant's captured response and
+moves no money. It is `409 nothing_to_reprovision` when nothing paid is
+waiting, `409 renewal_in_flight` while a generation is being provisioned, and
+`409 access_revoked` for a revoked access.
+
+`POST /finance/access/{access_id}/test-calls` (`agnes admin wallet access
+test`) takes `{tool, arguments}` and calls one tool through the same executor
+as every other call, under the finance person's own identity with the
+credential kind `admin_test`. It answers like `POST
+/access/tools/{tool}/call`, and a paid tool spends the access's credit.
+
+The two reads are on MCP as `wallet_access_overview`; the writes are never
+MCP-exposed. Finance alerts about Purchased Access (`access.expiring`,
+`access.expired`, `access.low_balance`, `access.provisioning_failed`,
+`access.delivery_unrecoverable`, `access.delivery_recovered`) are listed by
+`GET /api/v1/wallet/notices?kind=`.
+
+- /api/v1/wallet/finance/access
+- /api/v1/wallet/finance/access/usage
+- /api/v1/wallet/finance/access/{access_id}/revocation
+- /api/v1/wallet/finance/access/{access_id}/sharing
+- /api/v1/wallet/finance/access/{access_id}/sharing-lock
+- /api/v1/wallet/finance/access/{access_id}/provisioning
+- /api/v1/wallet/finance/access/{access_id}/test-calls
+
 ### `/api/v1/wallet/services` - x402 service discovery
 
 `GET /services?query=&max_price_usd=&limit=` searches the instance's copy of

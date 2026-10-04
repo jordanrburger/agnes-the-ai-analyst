@@ -664,6 +664,7 @@ class TestToolRegistration:
             "agent_run_report_outcome",
             "wallet_overview",
             "wallet_purchases",
+            "wallet_access_overview",
             "wallet_paid_fetch",
             "wallet_status",
             "wallet_discover",
