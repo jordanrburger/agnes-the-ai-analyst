@@ -241,6 +241,18 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 | `intent_rejected`, `intent_check_unavailable` | The check found the purchase does not fit the task, or could not run. |
 | `request_too_large`, `idempotency_conflict` | The request is over the size limit, or the key was reused with a different request. |
 | `discovery_unavailable` | The service catalog has not been copied to this instance yet. Nothing was paid; try again later or use a URL you already know. |
+| `use_buy_access` | The URL belongs to a service sold as prepaid access; buy it with `wallet_buy_access`. |
+
+The codes for buying, sharing and calling prepaid access are listed on
+[Purchased Access](/documentation/purchased-access#refusals).
+
+## Buying prepaid access
+
+Some services sell a prepaid token instead of charging per call. An agent buys
+one with `wallet_buy_access` inside its mandate, shares it with colleagues and
+calls the service's tools through {{ brand }}; the token is never shown to
+anyone. How buying, sharing, expiry, renewal and revocation work, and what
+finance can do, is on [Purchased Access](/documentation/purchased-access).
 
 ## Find services
 
