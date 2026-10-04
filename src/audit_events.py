@@ -499,13 +499,52 @@ CATALOG: dict[str, AuditEvent] = {
         "wallet.purchases.read", "read", "The Wallet Purchases list or CSV export was read."
     ),
     "wallet.merchant.read": AuditEvent("wallet.merchant.read", "read", "The Agent Wallet Merchants were listed."),
+    "wallet.notices.read": AuditEvent("wallet.notices.read", "read", "The Agent Wallet notices were listed."),
     "wallet.merchant.update": AuditEvent(
         "wallet.merchant.update", "mutation", "A Merchant was blocked, promoted or reset."
     ),
     "wallet.freeze": AuditEvent("wallet.freeze", "mutation", "The Agent Wallet was frozen."),
+    "wallet.access.generic_mutation_refused": AuditEvent(
+        "wallet.access.generic_mutation_refused",
+        "system",
+        "A generic MCP source, tool, grant or credential change on a Purchased Access source was refused.",
+    ),
     "wallet.unfreeze": AuditEvent("wallet.unfreeze", "mutation", "The Agent Wallet was unfrozen."),
     "wallet.scan.resume": AuditEvent(
         "wallet.scan.resume", "mutation", "Halted Agent Wallet reconciliation was resumed after a chain check."
+    ),
+    "wallet.access.buy": AuditEvent(
+        "wallet.access.buy", "mutation", "An agent bought, renewed or was refused a Purchased Access."
+    ),
+    "wallet.access.read": AuditEvent("wallet.access.read", "read", "Purchased Accesses were listed or one was read."),
+    "wallet.access.share": AuditEvent(
+        "wallet.access.share", "mutation", "A manager changed, or was refused changing, who may use a Purchased Access."
+    ),
+    "wallet.access.usage.read": AuditEvent(
+        "wallet.access.usage.read", "read", "The Access Usage of a Purchased Access was read."
+    ),
+    "wallet.access.call": AuditEvent(
+        "wallet.access.call", "mutation", "A tool of a Purchased Access was called, or the call was refused."
+    ),
+    "wallet.access.finance.read": AuditEvent(
+        "wallet.access.finance.read", "read", "Finance listed every Purchased Access or read their Access Usage."
+    ),
+    "wallet.access.revoke": AuditEvent(
+        "wallet.access.revoke", "mutation", "Finance revoked a Purchased Access for good."
+    ),
+    "wallet.access.narrow": AuditEvent(
+        "wallet.access.narrow", "mutation", "Finance narrowed and locked, or was refused narrowing, a Purchased Access."
+    ),
+    "wallet.access.unlock": AuditEvent(
+        "wallet.access.unlock", "mutation", "Finance lifted the sharing lock of a Purchased Access."
+    ),
+    "wallet.access.reprovision": AuditEvent(
+        "wallet.access.reprovision",
+        "mutation",
+        "Finance re-ran, or was refused re-running, provisioning of a Purchased Access.",
+    ),
+    "wallet.access.test": AuditEvent(
+        "wallet.access.test", "mutation", "Finance made a test call to a tool of a Purchased Access."
     ),
     "wallet.purchase": AuditEvent(
         "wallet.purchase", "mutation", "An agent made or was refused a Wallet Purchase under a Spending Mandate."

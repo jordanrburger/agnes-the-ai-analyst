@@ -10,6 +10,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.wallet.access_adapters import access_setting
 from src.wallet.limits import (
     LimitCheck,
     ReservationSettings,
@@ -52,9 +53,17 @@ _PURCHASE_FIELDS = frozenset(
         "session_id",
         "turn_id",
         "wallet_id",
+        "kind",
+        "access_credential_id",
     }
 )
 _REQUIRED_PURCHASE_FIELDS = frozenset({"method", "url", "request_sha256"})
+_PURCHASE_KINDS = frozenset({"fetch", "access"})
+_LOCKED_OPERATION = (
+    "SELECT c.status, c.operation_token, c.operation_expires_at, a.status AS access_status"
+    " FROM access_credentials c JOIN purchased_access a ON a.id = c.access_id"
+    " WHERE c.id = :id FOR UPDATE OF a, c"
+)
 _USAGE_SCOPES = frozenset({"wallet_id", "mandate_id", "funding_user_id", "merchant_id"})
 _MAX_STORED_BODY = 10 * 1024 * 1024
 _STALE_RESERVATION = "reservation_lease_expired"
@@ -106,6 +115,46 @@ def _new_id() -> str:
 
 def _row(row: Any) -> dict[str, Any] | None:
     return dict(row._mapping) if row is not None else None
+
+
+def _fence_access_operation(conn: Connection, credential_id: str | None, operation_token: str | None) -> Refusal | None:
+    now = datetime.now(UTC)
+    row = conn.execute(sa.text(_LOCKED_OPERATION), {"id": credential_id}).first() if credential_id else None
+    if row is None:
+        return Refusal.access_operation_lost
+    if row.access_status == "revoked":
+        return Refusal.access_revoked
+    if (
+        not operation_token
+        or row.status != "pending"
+        or row.operation_token != operation_token
+        or row.operation_expires_at <= now
+    ):
+        return Refusal.access_operation_lost
+    lease = now + timedelta(seconds=int(access_setting("access_operation_lease_seconds")))
+    conn.execute(
+        sa.text(
+            "UPDATE access_credentials SET operation_expires_at = GREATEST(operation_expires_at, :lease),"
+            " updated_at = CURRENT_TIMESTAMP WHERE id = :id"
+        ),
+        {"lease": lease, "id": credential_id},
+    )
+    return None
+
+
+def _credential_has_purchase(conn: Connection, credential_id: str) -> bool:
+    found = conn.execute(
+        sa.text("SELECT 1 FROM wallet_purchases WHERE access_credential_id = :c LIMIT 1"), {"c": credential_id}
+    ).first()
+    return found is not None
+
+
+def _check_kind(fields: dict[str, Any]) -> None:
+    kind = fields.get("kind", "fetch")
+    if kind not in _PURCHASE_KINDS:
+        raise ValueError("kind must be fetch or access")
+    if (kind == "access") != bool(fields.get("access_credential_id")):
+        raise ValueError("an access purchase, and only an access purchase, links an access credential")
 
 
 def _insert_journal(conn: Connection, entries: Sequence[JournalEntry]) -> str:
@@ -314,6 +363,10 @@ class WalletPgRepository:
             ).first()
         return _row(row)
 
+    def any_wallet_exists(self) -> bool:
+        with self._engine.connect() as conn:
+            return conn.execute(sa.text("SELECT EXISTS (SELECT 1 FROM wallets)")).scalar() is True
+
     def wallets_to_scan(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -492,7 +545,12 @@ class WalletPgRepository:
 
     def list_allowances(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.text("SELECT * FROM wallet_allowances ORDER BY user_id")).all()
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.*, u.email, u.name FROM wallet_allowances a"
+                    " LEFT JOIN users u ON u.id = a.user_id ORDER BY u.email, a.user_id"
+                )
+            ).all()
         return [dict(r._mapping) for r in rows]
 
     def get_mandate(self, mandate_id: str) -> dict[str, Any] | None:
@@ -657,6 +715,31 @@ class WalletPgRepository:
             ).one()
         return {k: int(v) for k, v in row._mapping.items()}
 
+    def merchant_totals(self, now: datetime) -> dict[str, dict[str, int]]:
+        day_start, day_end = day_bounds(now)
+        month_start, month_end = month_bounds(now)
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT merchant_id,"
+                    " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'"
+                    " AND reserved_at >= :ds AND reserved_at < :de), 0) AS settled_today,"
+                    " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'"
+                    " AND reserved_at >= :ms AND reserved_at < :me), 0) AS settled_month,"
+                    " COALESCE(SUM(amount_atomic) FILTER (WHERE state IN ('reserved', 'signed')), 0) AS outstanding"
+                    " FROM wallet_purchases WHERE merchant_id IS NOT NULL GROUP BY merchant_id"
+                ),
+                {"ds": day_start, "de": day_end, "ms": month_start, "me": month_end},
+            ).all()
+        return {
+            r.merchant_id: {
+                "settled_today": int(r.settled_today),
+                "settled_month": int(r.settled_month),
+                "outstanding": int(r.outstanding),
+            }
+            for r in rows
+        }
+
     def list_purchases(
         self,
         *,
@@ -666,6 +749,7 @@ class WalletPgRepository:
         mandate_id: str | None = None,
         state: str | None = None,
         since: datetime | None = None,
+        until: datetime | None = None,
         limit: int = 100,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = []
@@ -683,14 +767,19 @@ class WalletPgRepository:
         if since is not None:
             clauses.append("p.reserved_at >= :since")
             params["since"] = since
+        if until is not None:
+            clauses.append("p.reserved_at < :until")
+            params["until"] = until
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     "SELECT p.id, p.reserved_at, p.funding_user_id, p.agent_id, p.session_id, p.turn_id,"
                     " p.mandate_id, p.merchant_id, m.origin AS merchant_origin, p.url, p.purpose,"
-                    " p.amount_atomic, p.state, p.refusal, p.tx_hash, p.response_status"
+                    " p.amount_atomic, p.state, p.refusal, p.tx_hash, p.response_status, w.network,"
+                    " p.kind, p.response_size, p.response_sha256"
                     " FROM wallet_purchases p LEFT JOIN merchants m ON m.id = p.merchant_id"
+                    " JOIN wallets w ON w.id = p.wallet_id"
                     f"{where} ORDER BY p.reserved_at DESC, p.id LIMIT :limit"
                 ),
                 params,
@@ -748,6 +837,7 @@ class WalletPgRepository:
         fields: dict[str, Any],
         now: datetime,
         settings: ReservationSettings,
+        access_operation_token: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         unknown = set(fields) - _PURCHASE_FIELDS
         if unknown:
@@ -761,6 +851,7 @@ class WalletPgRepository:
             raise ValueError("amount must be a positive integer")
         if not merchant_id:
             raise ValueError("merchant_id is required")
+        _check_kind(fields)
         with self._engine.begin() as conn:
             existing = self._existing_for_key(conn, funding_user_id, idempotency_key, fields["request_sha256"])
             if existing is not None:
@@ -771,6 +862,12 @@ class WalletPgRepository:
             existing = self._existing_for_key(conn, funding_user_id, idempotency_key, fields["request_sha256"])
             if existing is not None:
                 return existing, False
+            if fields.get("kind") == "access":
+                lost = _fence_access_operation(conn, fields["access_credential_id"], access_operation_token)
+                if lost is None and _credential_has_purchase(conn, fields["access_credential_id"]):
+                    lost = Refusal.access_operation_lost
+                if lost is not None:
+                    raise WalletRefused(lost)
             refusal = _authority_refusal(
                 wallet, allowance, mandate, merchant, merchant_id, wallet_id, funding_user_id, now
             )
@@ -830,6 +927,36 @@ class WalletPgRepository:
                 {"u": funding_user_id, "k": idempotency_key},
             ).first()
         return _row(row)
+
+    def claim_settled_resend(self, purchase_id: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE wallet_purchases SET updated_at = clock_timestamp() WHERE id = :id AND kind = 'access'"
+                    " AND state = 'settled' AND resolved_at IS NOT NULL AND updated_at <= resolved_at"
+                    " AND (response_status IS NULL OR response_status NOT BETWEEN 200 AND 299)"
+                ),
+                {"id": purchase_id},
+            )
+        return result.rowcount == 1
+
+    def purchase_for_credential(self, credential_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text("SELECT * FROM wallet_purchases WHERE access_credential_id = :c"), {"c": credential_id}
+            ).first()
+        return _row(row)
+
+    def purchases_for_credentials(self, credential_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+        ids = sorted(set(credential_ids))
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT * FROM wallet_purchases WHERE access_credential_id = ANY(:ids)"), {"ids": ids}
+            ).all()
+        found = [_row(row) for row in rows]
+        return {row["access_credential_id"]: row for row in found if row is not None}
 
     def recent_purchases(self, mandate_id: str, limit: int = 10) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -944,6 +1071,7 @@ class WalletPgRepository:
         valid_before: datetime,
         *,
         now: datetime | None = None,
+        access_operation_token: str | None = None,
     ) -> bool:
         now = now or datetime.now(UTC)
         with self._engine.begin() as conn:
@@ -971,6 +1099,8 @@ class WalletPgRepository:
             )
             if refusal is None and wallet is not None and wallet["address"].lower() != signer_address.lower():
                 refusal = Refusal.wallet_frozen
+            if refusal is None and purchase["kind"] == "access":
+                refusal = _fence_access_operation(conn, purchase["access_credential_id"], access_operation_token)
             if refusal is not None:
                 self._transition(conn, purchase_id, ("reserved",), "released", refusal=refusal.value)
                 return False
@@ -1009,6 +1139,7 @@ class WalletPgRepository:
         response_sha256: str | None,
         truncated: bool,
         claim: dict[str, Any] | None,
+        response_size: int | None = None,
     ) -> None:
         body = response_body if response_body is not None and len(response_body) <= _MAX_STORED_BODY else None
         with self._engine.begin() as conn:
@@ -1019,6 +1150,7 @@ class WalletPgRepository:
                     f" response_body = CASE {_KEEP} THEN response_body ELSE :body END,"
                     f" response_sha256 = CASE {_KEEP} THEN response_sha256 ELSE :sha END,"
                     f" response_truncated = CASE {_KEEP} THEN response_truncated ELSE :truncated END,"
+                    f" response_size = CASE {_KEEP} THEN response_size ELSE :size END,"
                     " merchant_claim = COALESCE(merchant_claim, CAST(:claim AS jsonb)),"
                     " send_attempts = send_attempts + 1, updated_at = CURRENT_TIMESTAMP WHERE id = :id"
                 ),
@@ -1028,6 +1160,7 @@ class WalletPgRepository:
                     "body": body,
                     "sha": response_sha256,
                     "truncated": truncated,
+                    "size": response_size,
                     "claim": json.dumps(claim) if claim is not None else None,
                     "id": purchase_id,
                 },
@@ -1237,6 +1370,28 @@ class WalletPgRepository:
             rows = conn.execute(
                 sa.text(f"SELECT * FROM wallet_notices WHERE {_NOTICE_CLAIMABLE} ORDER BY created_at, id LIMIT :n"),
                 {"n": limit, **_NOTICE_CLAIM_PARAMS},
+            ).all()
+        return [dict(r._mapping) for r in rows]
+
+    def list_notices(
+        self,
+        limit: int = 50,
+        kind: str | None = None,
+        before: datetime | None = None,
+        before_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses = []
+        if kind:
+            clauses.append("kind = :kind")
+        if before is not None and before_id:
+            clauses.append("(created_at, id) < (:before, :before_id)")
+        elif before is not None:
+            clauses.append("created_at < :before")
+        where = f"WHERE {' AND '.join(clauses)} " if clauses else ""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(f"SELECT * FROM wallet_notices {where}ORDER BY created_at DESC, id DESC LIMIT :n"),
+                {"n": limit, "kind": kind, "before": before, "before_id": before_id},
             ).all()
         return [dict(r._mapping) for r in rows]
 

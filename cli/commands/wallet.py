@@ -5,14 +5,21 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote
 
+import click
 import typer
 
-from cli.client import AgnesTransportError, api_delete, api_get, api_post, error_detail
+from cli.client import AgnesTransportError, api_delete, api_get, api_post, api_put, error_detail, error_detail_object
+from cli.query_hints import purchased_access_hint
 
 wallet_app = typer.Typer(help="Agent Wallet: spending mandates for your agents (experimental)", no_args_is_help=True)
 mandate_app = typer.Typer(help="Spending Mandates you give an agent", no_args_is_help=True)
 wallet_app.add_typer(mandate_app, name="mandate")
+access_app = typer.Typer(
+    help="Purchased Access: prepaid access an agent bought, shared and called through Agnes", no_args_is_help=True
+)
+wallet_app.add_typer(access_app, name="access")
 
 _API = "/api/v1/wallet"
 
@@ -168,6 +175,17 @@ def _refusal(resp) -> tuple[str, str | None] | None:
     return str(body["error"]), body.get("detail")
 
 
+_AGENT_ONLY_HINT = (
+    "Only an agent can buy with the Agent Wallet. Run this with an agent token (create one in the agent's Spending"
+    " section on /agents) or ask the agent in chat."
+)
+
+
+def _refusal_code(resp) -> str | None:
+    detail = error_detail_object(resp)
+    return detail.get("code") if isinstance(detail, dict) else None
+
+
 def _print_quote(quote: dict, as_json: bool) -> None:
     if as_json:
         typer.echo(json.dumps(quote, indent=2))
@@ -223,6 +241,8 @@ def wallet_buy(
         raise typer.Exit(2)
     if resp.status_code != 200:
         typer.echo(f"Error ({resp.status_code}): {error_detail(resp)} (idempotency key {key})", err=True)
+        if _refusal_code(resp) == "wallet_requires_agent":
+            typer.echo(_AGENT_ONLY_HINT, err=True)
         raise typer.Exit(1)
     outcome = resp.json()
     if outcome.get("quoted"):
@@ -301,3 +321,223 @@ def wallet_discover(
         typer.echo(f"${s['price_usd']:<10}  {s['method']:<6}  {s['resource']}  pay to {s.get('pay_to') or '-'}  {s.get('description') or ''}")
     typer.echo("Listed services are not an endorsement; quote one with `agnes wallet buy --quote` before buying.")
     typer.echo("source: server")
+
+
+def _access_error(resp) -> tuple[str, str | None]:
+    try:
+        body = resp.json()
+    except ValueError:
+        return f"http_{resp.status_code}", None
+    if isinstance(body, dict) and body.get("error"):
+        return str(body["error"]), body.get("detail")
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if isinstance(detail, dict) and detail.get("code"):
+        return str(detail["code"]), detail.get("message")
+    if isinstance(detail, list) and detail and isinstance(detail[0], dict):
+        return "invalid_request", str(detail[0].get("msg") or "")
+    return f"http_{resp.status_code}", str(detail) if detail else None
+
+
+def _access_fail(resp, prefix: str = "error") -> None:
+    code, detail = _access_error(resp)
+    typer.echo(f"{prefix}: {code} — {detail}" if detail else f"{prefix}: {code}", err=True)
+    hint = purchased_access_hint(code)
+    if hint:
+        typer.echo(hint, err=True)
+    raise typer.Exit(2 if 400 <= resp.status_code < 500 else 1)
+
+
+def _seg(value: str) -> str:
+    return quote(value, safe="")
+
+
+def _access_line(view: dict) -> str:
+    balance = f"${view['balance_usd']}" if view.get("balance_status") == "ok" else "unknown"
+    role = "manager" if view.get("is_manager") else "shared with you"
+    return (
+        f"{view['access_id']}  {view['status']:<19}  {view['adapter']}  expires={view.get('expires_at') or '-'}"
+        f"  balance={balance}  {role}  source={view['mcp_source_id']}"
+    )
+
+
+def _print_access(view: dict, as_json: bool, origin: bool = False) -> None:
+    if as_json:
+        typer.echo(json.dumps(view, indent=2))
+        return
+    typer.echo(_access_line(view))
+    sharing = view.get("sharing") or {}
+    shared = ["everyone"] if sharing.get("everyone") else []
+    shared += [f"group:{g}" for g in sharing.get("group_ids") or []]
+    locked = " (locked by finance)" if sharing.get("locked") else ""
+    typer.echo(f"sharing: {', '.join(shared) or 'self only'}{locked}")
+    typer.echo(f"tools: {', '.join(view.get('tools') or [])}")
+    if origin:
+        typer.echo("source: server")
+
+
+@access_app.command("buy")
+def access_buy(
+    amount: str = typer.Option(..., "--amount", help="Whole USD of prepaid credit to buy, e.g. 1"),
+    purpose: str = typer.Option(..., "--purpose", help="Why the task needs this access"),
+    adapter: str = typer.Option("apify", "--adapter", help="Access Adapter, e.g. apify"),
+    share: list[str] = typer.Option([], "--share", help="self, everyone or group:<id> (repeatable)"),
+    renew: str | None = typer.Option(None, "--renew", help="Buy the next generation of this access id"),
+    idempotency_key: str | None = typer.Option(
+        None, "--idempotency-key", help="Reuse to retry without paying twice; minted when omitted"
+    ),
+    quote: bool = typer.Option(False, "--quote", help="Show the Merchant's price and terms without paying"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Buy a Purchased Access with this agent's Spending Mandate (agent PAT). The credential stays on the server.
+
+    Refusals print `refused: <code>` and exit 2; a lost connection exits 3 (rerun with the same
+    --idempotency-key); other errors exit 1."""
+    key = idempotency_key or str(uuid.uuid4())
+    body = {
+        "adapter": adapter,
+        "amount_usd": amount,
+        "purpose": purpose,
+        "sharing": share or ["self"],
+        "renew_access_id": renew,
+        "idempotency_key": key,
+        "quote_only": quote,
+    }
+    typer.echo(f"idempotency key: {key}", err=True)
+    try:
+        resp = api_post(f"{_API}/access", json=body, timeout=180.0)
+    except AgnesTransportError as exc:
+        typer.echo(f"Error: {exc.user_message}", err=True)
+        typer.echo(f"outcome unknown — retry with --idempotency-key {key} so the access is not paid twice", err=True)
+        raise typer.Exit(3) from None
+    if resp.status_code == 402:
+        _access_fail(resp, "refused")
+    if resp.status_code not in (200, 201):
+        if _refusal_code(resp) == "wallet_requires_agent":
+            typer.echo(_AGENT_ONLY_HINT, err=True)
+        _access_fail(resp)
+    out = resp.json()
+    if out.get("quoted"):
+        _print_quote(out, as_json)
+        return
+    _print_access(out, as_json)
+
+
+@access_app.command("list")
+def access_list(
+    adapter: str | None = typer.Option(None, "--adapter", help="Only this Access Adapter"),
+    limit: int = typer.Option(50, "--limit", min=1, max=200, help="Most accesses shown, newest first"),
+    offset: int = typer.Option(0, "--offset", min=0, help="Accesses to skip (the next page)"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Purchased Accesses you manage or that are shared with you, newest first (server-side; no credentials)."""
+    params: dict = {"adapter": adapter} if adapter else {}
+    params.update({"limit": limit, "offset": offset})
+    resp = api_get(f"{_API}/access", params=params)
+    if resp.status_code != 200:
+        _access_fail(resp)
+    page = resp.json()
+    accesses = page.get("accesses") or []
+    if as_json:
+        typer.echo(json.dumps(accesses, indent=2))
+        return
+    if not accesses:
+        typer.echo("No Purchased Access.")
+    for view in accesses:
+        typer.echo(_access_line(view))
+    if page.get("next_offset") is not None:
+        typer.echo(f"more: rerun with --offset {page['next_offset']}")
+    typer.echo("source: server")
+
+
+@access_app.command("show")
+def access_show(
+    access_id: str = typer.Argument(..., help="Access id"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """One Purchased Access: status, expiry, balance, sharing and tools."""
+    resp = api_get(f"{_API}/access/{_seg(access_id)}")
+    if resp.status_code != 200:
+        _access_fail(resp)
+    _print_access(resp.json(), as_json, origin=True)
+
+
+@access_app.command("share")
+def access_share(
+    access_id: str = typer.Argument(..., help="Access id"),
+    share: list[str] = typer.Option(..., "--share", help="self, everyone or group:<id> (repeatable)"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Replace who may use a Purchased Access you manage (`--share self` alone keeps it to you)."""
+    resp = api_put(f"{_API}/access/{_seg(access_id)}/sharing", json={"sharing": share})
+    if resp.status_code != 200:
+        _access_fail(resp)
+    _print_access(resp.json(), as_json)
+
+
+@access_app.command("usage")
+def access_usage(
+    access_id: str = typer.Argument(..., help="Access id"),
+    since: str | None = typer.Option(None, "--since", help="ISO time; only calls started since then"),
+    group_by: str = typer.Option(
+        "user", "--group-by", click_type=click.Choice(["user", "agent", "group", "tool"]), help="How to group calls"
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Access Usage of a Purchased Access you manage, counted per outcome."""
+    params: dict = {"group_by": group_by}
+    if since:
+        params["since"] = since
+    resp = api_get(f"{_API}/access/{_seg(access_id)}/usage", params=params)
+    if resp.status_code != 200:
+        _access_fail(resp)
+    usage = resp.json()
+    if as_json:
+        typer.echo(json.dumps(usage, indent=2))
+        return
+    rows = usage.get("rows") or []
+    if not rows:
+        typer.echo("No calls.")
+    for row in rows:
+        typer.echo(
+            f"{row.get('key') or '-'}  total={row['total']}  ok={row['ok']}  denied={row['denied']}"
+            f"  upstream_error={row['upstream_error']}  timeout={row['timeout']}  unknown={row['unknown']}"
+        )
+    typer.echo("source: server")
+
+
+@access_app.command("call")
+def access_call(
+    tool: str = typer.Argument(..., help="Tool name, e.g. apify_search_actors"),
+    arguments: str = typer.Option("{}", "--arguments", help="Tool arguments as a JSON object"),
+    access_id: str | None = typer.Option(None, "--access-id", help="Use this access; picked for you when omitted"),
+    as_json: bool = typer.Option(False, "--json", help="Print the whole response as JSON"),
+):
+    """Call a tool of a Purchased Access. The result is untrusted Merchant data and goes to stdout.
+
+    Errors print `error: <code>` and exit 2 for a refusal (4xx), 1 for a Merchant or server failure, and exit 3
+    when the connection is lost (the call may have run; check `agnes wallet access usage`)."""
+    try:
+        parsed = json.loads(arguments)
+    except ValueError:
+        parsed = None
+    if not isinstance(parsed, dict):
+        typer.echo("Error: --arguments must be a JSON object", err=True)
+        raise typer.Exit(1)
+    body = {"arguments": parsed, "access_id": access_id}
+    try:
+        resp = api_post(
+            f"{_API}/access/tools/{_seg(tool)}/call", json=body, headers={"X-Agnes-Transport": "cli"}, timeout=180.0
+        )
+    except AgnesTransportError as exc:
+        typer.echo(f"Error: {exc.user_message}", err=True)
+        raise typer.Exit(3) from None
+    if resp.status_code != 200:
+        _access_fail(resp)
+    out = resp.json()
+    if as_json:
+        typer.echo(json.dumps(out, indent=2))
+        return
+    result = out.get("result") or {}
+    truncated = " (truncated)" if out.get("truncated") else ""
+    typer.echo(f"access={out.get('access_id')} usage={out.get('usage_id')}{truncated}", err=True)
+    typer.echo(result.get("text") or json.dumps(result.get("data")))

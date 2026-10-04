@@ -241,3 +241,205 @@ def test_mcp_paid_fetch_surfaces_a_replay_refusal_and_the_quote_key(monkeypatch)
         **kwargs,
     )
     assert quote["idempotency_key"] == "k-m"
+
+
+def test_agent_wallet_tools_carry_human_titles():
+    tools = _tool_map()
+    assert tools["wallet_discover"].annotations.title == "Search Paid Services (x402 Catalog)"
+    assert tools["wallet_paid_fetch"].annotations.title == "Buy With Company Wallet"
+    assert tools["wallet_status"].annotations.title == "Check My Spending Budget"
+
+
+ACCESS_TOOLS = ("wallet_buy_access", "wallet_access_list", "wallet_access_share", "wallet_access_usage")
+
+
+def _adapter_tools():
+    from src.wallet.access_adapters import ADAPTERS
+
+    return [tool for adapter in ADAPTERS.values() for tool in adapter.tools]
+
+
+def test_access_tools_are_foundation_tools_and_only_buying_follows_the_switch(monkeypatch):
+    from app.api.mcp import foundation_tools
+    from src.audit_posture import MCP_TOOL_POSTURE
+
+    names = set(ACCESS_TOOLS) | {tool.exposed_name for tool in _adapter_tools()}
+    assert names <= set(foundation_tools.FOUNDATION_TOOL_NAMES)
+    assert names <= set(MCP_TOOL_POSTURE)
+    monkeypatch.setattr("app.instance_config.feature_enabled_with_legacy", lambda *a, **k: False)
+    hidden = foundation_tools.feature_hidden_tool_names()
+    assert "wallet_buy_access" in hidden
+    assert not (names - {"wallet_buy_access"}) & hidden
+
+
+def test_adapter_tool_signatures_match_pinned_schema():
+    import inspect
+
+    from app.api import mcp_http
+
+    for adapter_tool in _adapter_tools():
+        fn = mcp_http.mcp._tool_manager.get_tool(adapter_tool.exposed_name).fn
+        params = set(inspect.signature(fn).parameters)
+        assert params == set(adapter_tool.input_schema["properties"]) | {"access_id"}, adapter_tool.exposed_name
+
+
+def test_adapter_tools_never_use_upstream_descriptions():
+    tools = _tool_map()
+    for adapter_tool in _adapter_tools():
+        listed = tools[adapter_tool.exposed_name]
+        assert listed.description == adapter_tool.description
+        assert len(listed.description) <= 500
+        assert listed.annotations.readOnlyHint is (not adapter_tool.mutating)
+        assert listed.annotations.openWorldHint is True
+    listed_adapter_tools = {name for name in tools if name.startswith("apify_")}
+    assert listed_adapter_tools == {tool.exposed_name for tool in _adapter_tools()}
+
+
+def test_access_tools_carry_plain_titles_and_behaviour():
+    tools = _tool_map()
+    assert tools["wallet_buy_access"].annotations.title == "Buy Purchased Access With Company Wallet"
+    assert tools["apify_call_actor"].annotations.title == "Run An Apify Actor"
+    assert tools["wallet_buy_access"].annotations.readOnlyHint is False
+    assert tools["wallet_access_share"].annotations.readOnlyHint is False
+    assert tools["wallet_access_list"].annotations.readOnlyHint is True
+    assert tools["wallet_access_usage"].annotations.readOnlyHint is True
+    for name in ACCESS_TOOLS:
+        assert len(tools[name].description) <= 500
+
+
+def test_adapter_tool_posts_to_the_executor_route_with_transport(monkeypatch):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "access_id": "a1",
+                "usage_id": "u1",
+                "result": {"text": "t", "data": None},
+                "truncated": False,
+            },
+        )
+
+    out = _call("apify_search_actors", monkeypatch, handler, keywords="maps", access_id="a1")
+    request = seen[0]
+    assert request.url.path == "/api/v1/wallet/access/tools/apify_search_actors/call"
+    assert request.headers["authorization"] == "Bearer caller-token"
+    assert request.headers["x-agnes-transport"] == "mcp_sse"
+    assert json.loads(request.content) == {"arguments": {"keywords": "maps"}, "access_id": "a1"}
+    assert out["ok"] is True and out["usage_id"] == "u1"
+
+
+def test_adapter_tool_returns_error_code_and_never_raises(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            404, json={"error": "no_purchased_access", "detail": "none", "access_id": None, "truncated": False}
+        )
+
+    out = _call("apify_call_actor", monkeypatch, handler, actor="a/b", input={"q": 1})
+    assert out["error"] == "no_purchased_access" and out["http_status"] == 404
+    monkeypatch.undo()
+
+    def boom(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    assert _call("apify_get_dataset_items", monkeypatch, boom, datasetId="d")["error"] == "wallet_request_failed"
+
+
+def test_buy_access_mints_a_key_and_forwards_the_body(monkeypatch):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(201, json={"access_id": "a1", "status": "active"})
+
+    out = _call(
+        "wallet_buy_access", monkeypatch, handler, adapter="apify", amount_usd="1", purpose="p", sharing=["self"]
+    )
+    sent = json.loads(seen[0].content)
+    assert seen[0].method == "POST" and seen[0].url.path == "/api/v1/wallet/access"
+    assert sent["adapter"] == "apify" and sent["sharing"] == ["self"] and sent["quote_only"] is False
+    assert len(sent["idempotency_key"]) >= 32 and out["idempotency_key"] == sent["idempotency_key"]
+    assert out["access_id"] == "a1" and out["created"] is True
+    monkeypatch.undo()
+
+    refused = _call(
+        "wallet_buy_access",
+        monkeypatch,
+        lambda request: httpx.Response(402, json={"error": "mandate_exhausted"}),
+        adapter="apify",
+        amount_usd="1",
+        purpose="p",
+        idempotency_key="k-1",
+    )
+    assert refused == {"error": "mandate_exhausted", "http_status": 402, "idempotency_key": "k-1"}
+
+
+def test_access_list_share_and_usage_reach_their_routes(monkeypatch):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"accesses": [], "rows": []})
+
+    _call("wallet_access_list", monkeypatch, handler, adapter="apify")
+    _call("wallet_access_share", monkeypatch, handler, access_id="a/1", sharing=["everyone"])
+    _call("wallet_access_usage", monkeypatch, handler, access_id="a1", group_by="agent")
+    assert (seen[0].method, seen[0].url.path, dict(seen[0].url.params)) == (
+        "GET",
+        "/api/v1/wallet/access",
+        {"adapter": "apify", "limit": "50", "offset": "0"},
+    )
+    assert (seen[1].method, seen[1].url.raw_path.decode()) == ("PUT", "/api/v1/wallet/access/a%2F1/sharing")
+    assert json.loads(seen[1].content) == {"sharing": ["everyone"]}
+    assert (seen[2].method, seen[2].url.path, dict(seen[2].url.params)) == (
+        "GET",
+        "/api/v1/wallet/access/a1/usage",
+        {"group_by": "agent"},
+    )
+
+
+def _pinned_with_access_id(adapter_tool) -> dict:
+    schema = adapter_tool.input_schema
+    return {
+        **schema,
+        "properties": {
+            **schema["properties"],
+            "access_id": {"type": "string", "description": "The Purchased Access to use; Agnes picks one when empty"},
+        },
+    }
+
+
+def _assert_pinned_schemas(mcp):
+    tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
+    for adapter_tool in _adapter_tools():
+        listed = tools[adapter_tool.exposed_name].inputSchema
+        assert listed == _pinned_with_access_id(adapter_tool), adapter_tool.exposed_name
+    call_options = tools["apify_call_actor"].inputSchema["properties"]["callOptions"]
+    assert "maxTotalChargeUsd" in call_options["properties"]
+    assert tools["apify_call_actor"].inputSchema["properties"]["waitSecs"]["maximum"] == 45
+
+
+def test_adapter_tools_advertise_the_pinned_schema_on_sse():
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    from app.api import mcp_http
+
+    _assert_pinned_schemas(mcp_http.mcp)
+
+
+def test_adapter_tools_advertise_the_pinned_schema_on_streamable(seeded_app):
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    mcp = seeded_app["client"].app.state.mcp_streamable_instance
+    assert mcp is not None
+    _assert_pinned_schemas(mcp)
+
+
+def test_native_and_mcp_advertise_the_same_adapter_schema():
+    from app.api import mcp_http
+
+    tools = {t.name: t for t in asyncio.run(mcp_http.mcp.list_tools())}
+    native = {name: schema for name, _description, schema, _ in runner._access_tool_specs()}
+    for adapter_tool in _adapter_tools():
+        assert native[adapter_tool.exposed_name] == tools[adapter_tool.exposed_name].inputSchema

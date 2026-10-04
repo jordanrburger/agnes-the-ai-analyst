@@ -163,6 +163,9 @@ class WalletPurchase(Base):
     response_truncated: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
     tx_hash: Mapped[str | None] = mapped_column(String, nullable=True)
     block_number: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    kind: Mapped[str] = mapped_column(String, server_default=text("'fetch'"), nullable=False)
+    access_credential_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    response_size: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     reserved_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )
@@ -186,7 +189,12 @@ class WalletPurchase(Base):
             "response_body IS NULL OR octet_length(response_body) <= 10485760",
             name="ck_wallet_purchases_response_body_size",
         ),
+        CheckConstraint("kind IN ('fetch', 'access')", name="ck_wallet_purchases_kind"),
+        CheckConstraint(
+            "(kind = 'access') = (access_credential_id IS NOT NULL)", name="ck_wallet_purchases_access_link"
+        ),
         UniqueConstraint("nonce", name="uq_wallet_purchases_nonce"),
+        UniqueConstraint("access_credential_id", name="uq_wallet_purchases_access_credential"),
         UniqueConstraint("funding_user_id", "idempotency_key", name="uq_wallet_purchases_idempotency"),
         Index("ix_wallet_purchases_mandate_state", "mandate_id", "state"),
         Index("ix_wallet_purchases_user_reserved", "funding_user_id", "reserved_at"),

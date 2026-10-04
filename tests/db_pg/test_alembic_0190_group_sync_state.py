@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0187_artifact_form_responses"
-_THIS = "0188_group_sync_state"
+_PREV = "0189_wallet_purchased_access"
+_THIS = "0190_group_sync_state"
 _TABLE = "group_sync_state"
 
 

@@ -739,6 +739,24 @@ def require_wallet_spending_enabled() -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"kind": "wallet_disabled"})
 
 
+def wallet_page_visible(user: dict | None) -> bool:
+    from app.switches import switch_value
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+    from src.wallet.notices import WALLET_GRANT_ID
+
+    if not isinstance(user, dict) or not user.get("id"):
+        return False
+    if not has_resource_access(user, ResourceType.WALLET, WALLET_GRANT_ID):
+        return False
+    try:
+        repo = wallet_repo()
+    except RequiresPostgresBackend:
+        return False
+    if switch_value("wallet"):
+        return True
+    return repo.any_wallet_exists()
+
+
 def wallet_intent_check_enabled() -> bool:
     from app.switches import switch_value
 

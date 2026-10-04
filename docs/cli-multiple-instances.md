@@ -113,7 +113,8 @@ install at once and a second run does not reinstall what the first one did.
 
 Several profiles can serve data in every repository at once: each enabled
 profile gets its own user-scope MCP server (`agnes`, `agnes-acme`, plus
-`agnes_server` / `agnes_server-acme` for the hosted one) and its own pair of
+`agnes_server` / `agnes_server-acme` for the hosted one when the server offers
+hosted MCP) and its own pair of
 SessionStart hooks, which carry `--profile <name>`. The `default` entries are
 exactly what earlier versions wrote. The rails block in `~/.claude/CLAUDE.md`
 lists the enabled instances once more than one is on.
@@ -186,5 +187,6 @@ alias. It keeps working; nothing breaks when you upgrade. To move to profiles:
   session's directory and follows the workspace's profile there. The hosted
   `agnes_server` MCP server's credential helper runs in Claude Code's
   configuration directory, so it always uses the `default` profile. Each named
-  profile with the global layer on has its own `agnes-<profile>` and
-  `agnes_server-<profile>` entries that always reach that profile.
+  profile with the global layer on has its own `agnes-<profile>` entry, plus
+  `agnes_server-<profile>` when its server offers hosted MCP
+  (`claude-http-mcp` feature), and those always reach that profile.

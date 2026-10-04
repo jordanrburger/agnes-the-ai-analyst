@@ -644,13 +644,17 @@
       <div>
         <h3>Object store credentials</h3>
         <div class="section-help">
-          The access key pair for the Artifacts object store, stored encrypted
-          in the server vault and never shown again after saving. The pair in
-          the vault wins over the legacy environment source and over the
-          client's default credential chain, and the next store call uses it
-          without a restart. Both keys are required; storing them needs
-          <code>AGNES_VAULT_KEY</code> on the server. The endpoint and region
-          are in the Artifacts section above.
+          How Agnes signs in to the Artifacts object store. An S3-compatible
+          store uses an access key pair, stored encrypted in the server vault
+          and never shown again after saving. The pair in the vault wins over
+          the legacy environment source and over the client's default
+          credential chain, and the next store call uses it without a restart.
+          Both keys are required; storing them needs
+          <code>AGNES_VAULT_KEY</code> on the server, and its endpoint and
+          region are in the Artifacts section above. The <code>gcs</code>
+          backend signs in as the server's own Google identity and the
+          <code>local</code> backend reads the server's disk, so neither needs
+          keys.
         </div>
       </div>
     </header>
@@ -3562,6 +3566,14 @@ async function storeCredSourceLoad() {
   }
 }
 
+function storeProbeLocation(store) {
+  const backend = store.backend;
+  let location = "";
+  if (backend === "s3") location += " · endpoint: <code>" + escHtml(store.endpoint || "S3 default") + "</code>";
+  if (backend && backend !== "local") location += " · bucket: <code>" + escHtml(store.bucket || "—") + "</code>";
+  return location;
+}
+
 async function storeCredProbeLoad() {
   const el = document.getElementById("store-cred-probe");
   if (!el) return;
@@ -3590,8 +3602,7 @@ async function storeCredProbeLoad() {
         : '<span class="badge badge--danger">failing</span>';
     el.innerHTML = "<strong>Store:</strong> " + state
       + " · credentials: " + escHtml(storeCredSourceLabel(source))
-      + " · endpoint: <code>" + escHtml(store.endpoint || "S3 default") + "</code>"
-      + " · bucket: <code>" + escHtml(store.bucket || "—") + "</code>"
+      + storeProbeLocation(store)
       + (store.error ? '<br><span class="store-cred-error">' + escHtml(storeProbeErrorText(store)) + "</span>" : "")
       + '<br><span class="store-cred-muted">Checked ' + escHtml(storeProbeCheckedAt(store))
       + " (a result is reused for up to a minute)</span>";
