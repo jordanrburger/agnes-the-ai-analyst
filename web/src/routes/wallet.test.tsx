@@ -742,7 +742,10 @@ describe('WalletPage access', () => {
       [`GET ${ACCESS_PATH}`]: (r) =>
         new URL(r.url).searchParams.get('offset') === '100'
           ? json({
-              accesses: [ACCESS, { ...ACCESS, access_id: 'acc2', buying_agent_name: 'Older bot' }],
+              accesses: [
+                { ...ACCESS, buying_agent_name: 'Research bot v2' },
+                { ...ACCESS, access_id: 'acc2', buying_agent_name: 'Older bot' },
+              ],
               next_offset: null,
             })
           : json({ accesses: [ACCESS], next_offset: 100 }),
@@ -751,7 +754,8 @@ describe('WalletPage access', () => {
     await screen.findByText('Research bot')
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
     await screen.findByText('Older bot')
-    expect(screen.getAllByText('Research bot')).toHaveLength(1)
+    expect(screen.getAllByText(/Research bot/)).toHaveLength(1)
+    expect(screen.getByText('Research bot v2')).toBeInTheDocument()
   })
 
   it('loads more purchased access and keeps finance actions on older rows', async () => {

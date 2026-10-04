@@ -268,9 +268,14 @@ export function AccessPanel({ client, toast }: { client: WalletApi; toast: Toast
     initialPageParam: 0,
     getNextPageParam: (last) => last.next_offset ?? undefined,
   })
-  const rows = accesses.data?.pages
-    .flatMap((page) => page.accesses)
-    .filter((row, index, all) => all.findIndex((r) => r.access_id === row.access_id) === index)
+  const rows = accesses.data
+    ? [
+        ...accesses.data.pages
+          .flatMap((page) => page.accesses)
+          .reduce((byId, row) => byId.set(row.access_id, row), new Map<string, FinanceAccess>())
+          .values(),
+      ]
+    : undefined
 
   const act = useMutation({
     mutationFn: async ({ access, action }: Pending): Promise<void> => {
