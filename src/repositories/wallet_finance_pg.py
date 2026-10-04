@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, date, datetime
 from typing import Any, Literal, get_args
 
 import sqlalchemy as sa
@@ -396,6 +396,72 @@ def _usage_by_user(conn: Connection, now: datetime, user_id: str | None = None) 
         {"ds": day_start, "de": day_end, "ms": month_start, "me": month_end, "user": user_id},
     ).all()
     return {r.id: {k: int(v) for k, v in r._mapping.items() if k != "id"} for r in rows}
+
+
+SpendBasis = Literal["reservation", "chain"]
+TopDimension = Literal["merchant", "person", "agent"]
+MAX_TOP = 20
+
+_TOP_KEYS: dict[str, str] = {"merchant": "p.merchant_id", "person": "p.funding_user_id", "agent": "p.agent_id"}
+_TOP_REFS: dict[str, tuple[str, str]] = {
+    "merchant": (
+        "m.origin AS merchant_origin, m.display_name AS merchant_display_name",
+        " LEFT JOIN merchants m ON m.id = t.key",
+    ),
+    "person": (
+        "u.name AS person_name, u.email AS person_email, (u.id IS NOT NULL) AS person_exists",
+        " LEFT JOIN users u ON u.id = t.key",
+    ),
+    "agent": (
+        "ag.name AS agent_name, (ag.id IS NOT NULL AND ag.deleted_at IS NULL) AS agent_exists",
+        " LEFT JOIN agents ag ON ag.id = t.key",
+    ),
+}
+
+
+@dataclass(frozen=True)
+class DailySpend:
+    as_of: datetime
+    days: list[tuple[date, int, int]]
+    recorded_basis_entries: int
+
+
+@dataclass(frozen=True)
+class TopSpend:
+    as_of: datetime
+    rows: list[dict[str, Any]]
+
+
+def _utc_start(day: date) -> datetime:
+    return datetime(day.year, day.month, day.day, tzinfo=UTC)
+
+
+def _day_range(since: date, until: date) -> None:
+    if not isinstance(since, date) or isinstance(since, datetime):
+        raise InvalidFinanceQuery("since must be a date")
+    if not isinstance(until, date) or isinstance(until, datetime):
+        raise InvalidFinanceQuery("until must be a date")
+    if until <= since:
+        raise InvalidFinanceQuery("until must be after since")
+
+
+_DAYS = "SELECT d::date AS day FROM generate_series(CAST(:since AS date), CAST(:until AS date) - 1, interval '1 day') d"
+_DAY_START = "(days.day::timestamp AT TIME ZONE 'UTC')"
+_DAY_END = "((days.day + 1)::timestamp AT TIME ZONE 'UTC')"
+_RESERVATION_DAILY = (
+    f"SELECT days.day, COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state = 'settled'), 0) AS settled,"
+    f" COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state IN {_PENDING_STATES}), 0) AS pending"
+    f" FROM ({_DAYS}) days LEFT JOIN wallet_purchases p ON p.wallet_id IN {_generations()}"
+    f" AND p.reserved_at >= {_DAY_START} AND p.reserved_at < {_DAY_END}"
+    " GROUP BY days.day ORDER BY days.day"
+)
+_CHAIN_DAILY = (
+    f"SELECT days.day, COALESCE(-SUM(j.amount_atomic), 0) AS settled, 0 AS pending,"
+    " COUNT(j.id) FILTER (WHERE j.time_basis = 'recorded') AS recorded"
+    f" FROM ({_DAYS}) days LEFT JOIN wallet_journal j ON j.account IN {_generation_accounts()}"
+    f" AND j.kind = 'purchase' AND j.occurred_at >= {_DAY_START} AND j.occurred_at < {_DAY_END}"
+    " GROUP BY days.day ORDER BY days.day"
+)
 
 
 class WalletFinancePgRepository:
@@ -862,3 +928,77 @@ class WalletFinancePgRepository:
                 )
             ).all()
         return {r.merchant_id: {k: int(v) for k, v in r._mapping.items() if k != "merchant_id"} for r in rows}
+
+    def daily_spend(self, wallet_id: str, since: date, until: date, basis: SpendBasis) -> DailySpend:
+        _day_range(since, until)
+        if basis not in get_args(SpendBasis):
+            raise InvalidFinanceQuery(f"unknown spend basis: {basis}")
+        sql = _RESERVATION_DAILY if basis == "reservation" else _CHAIN_DAILY
+        with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
+            as_of = _as_of(conn)
+            rows = conn.execute(sa.text(sql), {"w": wallet_id, "since": since, "until": until}).all()
+        recorded = sum(int(r._mapping.get("recorded", 0)) for r in rows)
+        return DailySpend(
+            as_of=as_of,
+            days=[(r.day, int(r.settled), int(r.pending)) for r in rows],
+            recorded_basis_entries=recorded,
+        )
+
+    def top_spend(self, wallet_id: str, dimension: TopDimension, since: date, until: date, limit: int) -> TopSpend:
+        _day_range(since, until)
+        key = _TOP_KEYS.get(dimension)
+        if key is None:
+            raise InvalidFinanceQuery(f"unknown dimension: {dimension}")
+        if limit < 1 or limit > MAX_TOP:
+            raise InvalidFinanceQuery(f"limit must be between 1 and {MAX_TOP}")
+        columns, join = _TOP_REFS[dimension]
+        sql = (
+            f"SELECT t.key, t.settled, t.pending, t.purchase_count, {columns} FROM ("
+            f"SELECT {key} AS key,"
+            " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state = 'settled'), 0) AS settled,"
+            f" COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state IN {_PENDING_STATES}), 0) AS pending,"
+            " COUNT(*) AS purchase_count"
+            f" FROM wallet_purchases p WHERE p.wallet_id IN {_generations()} AND {key} IS NOT NULL"
+            f" AND p.state IN ('settled', 'reserved', 'signed')"
+            " AND p.reserved_at >= :since_at AND p.reserved_at < :until_at"
+            f" GROUP BY {key}) t{join}"
+            " ORDER BY t.settled DESC, t.pending DESC, t.key ASC LIMIT :limit"
+        )
+        with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
+            as_of = _as_of(conn)
+            rows = conn.execute(
+                sa.text(sql),
+                {"w": wallet_id, "since_at": _utc_start(since), "until_at": _utc_start(until), "limit": limit},
+            ).all()
+        return TopSpend(as_of=as_of, rows=[dict(r._mapping) for r in rows])
+
+    def search_agents(self, q: str, limit: int) -> list[dict[str, Any]]:
+        _check_limit(limit)
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT ids.id, ag.name, (ag.id IS NOT NULL AND ag.deleted_at IS NULL) AS exists FROM ("
+                    " SELECT agent_id AS id FROM wallet_purchases WHERE agent_id IS NOT NULL"
+                    " UNION SELECT agent_id FROM spending_mandates WHERE agent_id IS NOT NULL) ids"
+                    " LEFT JOIN agents ag ON ag.id = ids.id"
+                    " WHERE :q = '' OR ids.id ILIKE :like OR ag.name ILIKE :like"
+                    " ORDER BY ag.name NULLS LAST, ids.id LIMIT :limit"
+                ),
+                {"q": q, "like": _like(q), "limit": limit},
+            ).all()
+        return [dict(r._mapping) for r in rows]
+
+    def merchant_directory(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT m.*, ag.name AS first_seen_agent_name,"
+                    " (ag.id IS NOT NULL AND ag.deleted_at IS NULL) AS first_seen_agent_exists,"
+                    " u.name AS status_changed_by_name, u.email AS status_changed_by_email,"
+                    " (u.id IS NOT NULL) AS status_changed_by_exists"
+                    " FROM merchants m LEFT JOIN agents ag ON ag.id = m.first_seen_agent_id"
+                    " LEFT JOIN users u ON u.id = m.status_changed_by"
+                    " ORDER BY m.created_at DESC, m.id"
+                )
+            ).all()
+        return [dict(r._mapping) for r in rows]
