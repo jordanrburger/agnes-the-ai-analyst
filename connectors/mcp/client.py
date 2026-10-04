@@ -870,7 +870,7 @@ async def _open_pinned_session(
     from src.wallet.access_network import access_deadline, credential_scope, pinned_http_client_factory
 
     factory = pinned_http_client_factory(pinned, inner=inner)
-    deadline = access_deadline("access_call_timeout_seconds")
+    deadline = min(access_deadline("access_call_timeout_seconds"), pinned.timeout_s)
     outcome: Optional[BaseException] = None
     with credential_scope([pinned.token]):
         try:

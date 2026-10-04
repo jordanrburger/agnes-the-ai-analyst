@@ -241,7 +241,9 @@ def _detail(message: object, secrets: tuple[str, ...]) -> str:
 
 
 def _call_timeout() -> int:
-    return max(1, min(_setting("access_call_timeout_seconds"), _setting("access_usage_unknown_after_seconds") - 1))
+    unknown_after = _setting("access_usage_unknown_after_seconds")
+    margin = max(10, unknown_after // 10)
+    return max(1, min(_setting("access_call_timeout_seconds"), unknown_after - margin))
 
 
 def _classify(exc: BaseException) -> tuple[str, str]:

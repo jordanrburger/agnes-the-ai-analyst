@@ -152,26 +152,7 @@ def _share_basis(access: dict, caller: WalletCaller) -> AuthorizationBasis:
     raise AccessDenied("access_not_shared_with_you")
 
 
-def within_reach(access: dict, caller: WalletCaller) -> bool:
-    if is_manager(access, caller):
-        return True
-    if not caller.funding_user_id:
-        return False
-    try:
-        _share_basis(access, caller)
-    except AccessDenied:
-        return False
-    if caller.agent_id is not None:
-        from app.api.mcp_policy import connection_scope_ids
-
-        scope = connection_scope_ids(caller.authority)
-        if scope is not None and access["mcp_source_id"] not in scope:
-            return False
-    return True
-
-
-def authorize_call(access: dict, caller: WalletCaller, now: datetime) -> AuthorizationBasis:
-    _check_state(access, now)
+def _reach_basis(access: dict, caller: WalletCaller) -> AuthorizationBasis:
     if is_manager(access, caller):
         return AuthorizationBasis("owner", frozenset())
     if not caller.funding_user_id:
@@ -184,6 +165,19 @@ def authorize_call(access: dict, caller: WalletCaller, now: datetime) -> Authori
         if scope is not None and access["mcp_source_id"] not in scope:
             raise AccessDenied("connection_not_in_scope")
     return basis
+
+
+def within_reach(access: dict, caller: WalletCaller) -> bool:
+    try:
+        _reach_basis(access, caller)
+    except AccessDenied:
+        return False
+    return True
+
+
+def authorize_call(access: dict, caller: WalletCaller, now: datetime) -> AuthorizationBasis:
+    _check_state(access, now)
+    return _reach_basis(access, caller)
 
 
 def usable_accesses(caller: WalletCaller, adapter: str | None = None, now: datetime | None = None) -> list[dict]:

@@ -613,7 +613,29 @@ def test_call_timeout_stays_below_the_unknown_threshold(env, monkeypatch):
     from src.wallet import access_executor
 
     _settings(monkeypatch, access_call_timeout_seconds=600, access_usage_unknown_after_seconds=300)
-    assert access_executor._call_timeout() == 299
+    assert access_executor._call_timeout() == 270
+    _settings(monkeypatch, access_call_timeout_seconds=600, access_usage_unknown_after_seconds=60)
+    assert access_executor._call_timeout() == 50
+    _settings(monkeypatch, access_call_timeout_seconds=30, access_usage_unknown_after_seconds=300)
+    assert access_executor._call_timeout() == 30
+    _settings(monkeypatch, access_call_timeout_seconds=30, access_usage_unknown_after_seconds=5)
+    assert access_executor._call_timeout() == 1
+
+
+def test_inner_session_deadline_honours_the_shortened_timeout(env, monkeypatch):
+    import time
+
+    import connectors.mcp.client as mcp_client
+    from src.wallet.access_adapters import APIFY
+    from src.wallet.access_network import PinnedConnection
+
+    _settings(monkeypatch, access_call_timeout_seconds=60)
+    conn = PinnedConnection(APIFY.mcp_endpoint, TOKEN, 1, 1 << 20)
+    slow = FakeApify(token=TOKEN, delay_s=4)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        _run(mcp_client.list_tools_async({}, pinned=conn, inner=httpx.ASGITransport(app=slow)))
+    assert time.monotonic() - started < 3
 
 
 def test_pinned_tool_list_is_filtered_to_the_allowlist(env):
