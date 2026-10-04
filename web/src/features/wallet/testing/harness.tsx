@@ -6,7 +6,19 @@ import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
 import { createAppRouter } from '../../../router'
 import { WALLET_SECTIONS } from '../shell/nav'
-import { ALLOWANCE, MERCHANT, NOTICES, OVERVIEW, PURCHASE } from './fixtures'
+import {
+  ALLOWANCES,
+  EXPOSURE,
+  FUNDING_USERS,
+  LEDGER_PAGE,
+  MANDATES,
+  MERCHANTS,
+  NOTICES,
+  OVERVIEW_V2,
+  PEOPLE,
+  PURCHASE_PAGE,
+  RECONCILIATION,
+} from './fixtures'
 
 export type Handler = (req: Request) => Response | Promise<Response>
 
@@ -41,11 +53,21 @@ export function stubFetch() {
 }
 
 function walletDefaults() {
-  handle('GET', '/api/v1/wallet/overview', () => json(OVERVIEW))
-  handle('GET', '/api/v1/wallet/finance/purchases', () => json([PURCHASE]))
-  handle('GET', '/api/v1/wallet/merchants', () => json([MERCHANT]))
-  handle('GET', '/api/v1/wallet/allowances', () => json([ALLOWANCE]))
+  handle('GET', '/api/v1/wallet/overview', () => json(OVERVIEW_V2))
+  handle('GET', '/api/v1/wallet/finance/purchases', () => json(PURCHASE_PAGE))
+  handle('GET', '/api/v1/wallet/merchants', () => json(MERCHANTS))
+  handle('GET', '/api/v1/wallet/allowances', () => json(ALLOWANCES))
   handle('GET', '/api/v1/wallet/notices', () => json(NOTICES))
+  handle('GET', '/api/v1/wallet/finance/mandates', () => json(MANDATES))
+  handle('GET', '/api/v1/wallet/finance/reconciliation', () => json(RECONCILIATION))
+  handle('GET', '/api/v1/wallet/finance/ledger', () => json(LEDGER_PAGE))
+  handle('GET', '/api/v1/wallet/finance/exposure', () => json(EXPOSURE))
+  handle('GET', '/api/v1/wallet/people', () => json(PEOPLE))
+  handle('GET', '/api/v1/wallet/finance/funding-users', () => json(FUNDING_USERS))
+}
+
+export function requestsTo(method: string, path: string): Request[] {
+  return requests.filter((r) => r.method === method && new URL(r.url).pathname === path)
 }
 
 export function renderAt(path: string, overrides: Record<string, Handler> = {}) {

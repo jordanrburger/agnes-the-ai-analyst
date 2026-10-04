@@ -1,5 +1,8 @@
+import type { ReactNode } from 'react'
 import type { PageHeaderProps } from '../../../patterns'
+import type { WalletOverview } from '../api/overview'
 import type { WalletSection } from './nav'
+import { WalletStatusLine } from './WalletStatusLine'
 
 const SUBTITLES: Record<WalletSection, string> = {
   overview: 'Balance and spend of the wallet your agents pay from.',
@@ -12,6 +15,20 @@ const SUBTITLES: Record<WalletSection, string> = {
   settings: 'Freeze the wallet and the controls that keep it safe.',
 }
 
-export function walletHeader(section: WalletSection): PageHeaderProps {
-  return { eyebrow: 'Finance', title: 'Agent Wallet', subtitle: SUBTITLES[section] }
+export function walletHeader(
+  section: WalletSection,
+  overview?: WalletOverview,
+  actions?: ReactNode,
+): PageHeaderProps {
+  return {
+    eyebrow: 'Finance',
+    title: 'Agent Wallet',
+    subtitle: (
+      <>
+        {SUBTITLES[section]}
+        {overview && <WalletStatusLine overview={overview} />}
+      </>
+    ),
+    actions,
+  }
 }

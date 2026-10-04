@@ -27,7 +27,7 @@ function AllowanceForm({
   error: string | null
   onSubmit: (userId: string, body: AllowanceBody) => void
 }) {
-  const [user, setUser] = useState(allowance?.email ?? allowance?.user_id ?? '')
+  const [user, setUser] = useState(allowance?.user.email ?? allowance?.user.id ?? '')
   const [daily, setDaily] = useState(allowance?.daily_usd ?? '')
   const [monthly, setMonthly] = useState(allowance?.monthly_usd ?? '')
   const [frozen, setFrozen] = useState(allowance?.frozen ?? false)
@@ -89,7 +89,7 @@ function AllowanceForm({
         variant="primary"
         disabled={!ready || busy}
         onClick={() =>
-          onSubmit(allowance ? allowance.user_id : user.trim(), {
+          onSubmit(allowance ? allowance.user.id : user.trim(), {
             daily_usd: daily.trim(),
             monthly_usd: monthly.trim(),
             frozen,
@@ -150,11 +150,15 @@ export function AllowancesPanel({ client, toast }: { client: AllowancesApi; toas
         count={{ noun: 'allowance' }}
         body={{
           columns: ALLOWANCE_COLUMNS,
-          rowKey: (a) => a.user_id,
+          rowKey: (a) => a.user.id,
           rowActions: (a) => (
             <RowActions
               actions={[
-                { label: 'Edit', title: `Edit ${a.email ?? a.user_id}`, onClick: () => open(a) },
+                {
+                  label: 'Edit',
+                  title: `Edit ${a.user.email ?? a.user.id}`,
+                  onClick: () => open(a),
+                },
               ]}
             />
           ),
@@ -173,12 +177,14 @@ export function AllowancesPanel({ client, toast }: { client: AllowancesApi; toas
         onOpenChange={(isOpen) => !isOpen && setEditing(null)}
         title={editing?.allowance ? 'Edit allowance' : 'Set allowance'}
         subtitle={
-          editing?.allowance ? (editing.allowance.email ?? editing.allowance.user_id) : undefined
+          editing?.allowance
+            ? (editing.allowance.user.email ?? editing.allowance.user.id)
+            : undefined
         }
       >
         {editing && (
           <AllowanceForm
-            key={editing.allowance?.user_id ?? 'new'}
+            key={editing.allowance?.user.id ?? 'new'}
             allowance={editing.allowance}
             busy={save.isPending}
             error={formError}
