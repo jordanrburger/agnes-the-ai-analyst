@@ -15597,6 +15597,9 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
                     break
 
     design_systems = svc.design_systems.list()
+    from src.content_systems.resolve import list_available
+
+    content_systems = list_available(str(user["id"]), limit=200)
     return templates.TemplateResponse(
         request,
         "artifacts.html",
@@ -15635,6 +15638,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "list_url": _url,
             "design_systems": design_systems,
             "design_systems_count": len(design_systems),
+            "content_systems": content_systems,
             "default_visibility": cfg.get("default_visibility"),
             "external_access": cfg.get("external_access"),
             "host": cfg.get("host"),

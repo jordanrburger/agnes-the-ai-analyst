@@ -379,6 +379,29 @@ admin_router = APIRouter(
 class ImportExamplesResponse(BaseModel):
     imported: list[str] = Field(description="Slugs created by this call.")
     skipped: list[str] = Field(description="Slugs that already existed and were left untouched.")
+    upgraded: list[str] = Field(
+        default_factory=list,
+        description="Slugs whose head was an unchanged shipped bundle and got the current one as a new version.",
+    )
+    conflicts: list[str] = Field(
+        default_factory=list,
+        description="Slugs that exist but were changed since they shipped (or are someone else's); left untouched.",
+    )
+
+
+SHIPPED_DIGESTS_FILE = Path(__file__).resolve().parents[2] / "src" / "artifacts" / "design_system_shipped_digests.json"
+
+
+def bundle_digest(bundle: dict) -> str:
+    import hashlib
+
+    return hashlib.sha256(json.dumps(bundle, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def load_shipped_digests() -> dict[str, list[str]]:
+    if not SHIPPED_DIGESTS_FILE.is_file():
+        return {}
+    return json.loads(SHIPPED_DIGESTS_FILE.read_text(encoding="utf-8"))
 
 
 def _examples_unavailable() -> HTTPException:
@@ -417,10 +440,12 @@ def import_example_design_systems(
 ) -> ImportExamplesResponse:
     """Create the starter design systems an instance ships with (spec §12).
 
-    Idempotent by slug: a slug that already exists is reported under
-    ``skipped`` and is never touched — re-running this after adding an
-    eleventh example imports only the new one, and it can never overwrite a
-    design system somebody has since edited or pushed versions onto.
+    Idempotent by slug. A slug whose head already carries the current
+    bundle is ``skipped``. A slug whose head is a bundle Agnes shipped
+    earlier, unchanged (its digest is in ``design_system_shipped_digests.json``),
+    gets the current bundle as a new version and is reported as
+    ``upgraded``. Any other existing slug — edited since, or someone's own
+    design system under that name — is a ``conflict`` and is never touched.
 
     Each created row also gets its bundle as version 1, which is what makes
     it usable from the "New artifact" dialog immediately (a design system
@@ -433,9 +458,31 @@ def import_example_design_systems(
     uid = human_id(user)
     limits = _limits()
     pending = [e for e in examples if repo.get(e["slug"]) is None]
-    skipped = [e["slug"] for e in examples if e not in pending]
+    store = None
+    skipped: list[str] = []
+    upgraded: list[str] = []
+    conflicts: list[str] = []
+    shipped = load_shipped_digests()
+    for example in (e for e in examples if e not in pending):
+        try:
+            bundle, _warnings = validate_bundle(example["bundle"], limits=limits)
+        except BundleError as exc:
+            raise _bundle_error(exc) from exc
+        outcome = _upgrade_outcome(repo, example["slug"], bundle_digest(bundle), shipped)
+        if outcome == "upgrade":
+            store = store or _store_or_503()
+            ds = repo.get(example["slug"])
+            _add_bundle_version(repo, store, ds["id"], bundle, uid)
+            log_safe(user_id=uid, action="design_system.version", resource=ds["id"], params={"slug": example["slug"]})
+            upgraded.append(example["slug"])
+        elif outcome == "conflict":
+            conflicts.append(example["slug"])
+        else:
+            skipped.append(example["slug"])
     if not pending:
-        return ImportExamplesResponse(imported=[], skipped=skipped)
+        return ImportExamplesResponse(
+            imported=[], skipped=sorted(skipped), upgraded=sorted(upgraded), conflicts=sorted(conflicts)
+        )
     if repo.count_for_owner(uid) + len(pending) > limits.max_per_owner:
         raise HTTPException(
             status_code=429,
@@ -448,9 +495,7 @@ def import_example_design_systems(
             },
         )
 
-    import hashlib
-
-    store = _store_or_503()
+    store = store or _store_or_503()
     imported: list[str] = []
     for example in pending:
         try:
@@ -470,27 +515,47 @@ def import_example_design_systems(
             # "skip what exists" wants, so record it and carry on.
             skipped.append(example["slug"])
             continue
-        payload = json.dumps(bundle, ensure_ascii=False).encode("utf-8")
-        with repo.engine.begin() as conn:
-            number = repo.allocate_version_number(conn, ds["id"])
-            key = f"design-systems/{ds['id']}/v{number}/bundle.json"
-            store.put_bytes(key, payload, hashlib.md5(payload, usedforsecurity=False).hexdigest())
-            repo.add_version(
-                conn,
-                ds["id"],
-                number,
-                bundle_key=key,
-                bundle_sha256=hashlib.sha256(payload).hexdigest(),
-                bundle_bytes=len(payload),
-                author_user_id=uid,
-            )
+        _add_bundle_version(repo, store, ds["id"], bundle, uid)
         # One row per created design system, under the same cataloged action
         # the ordinary create path writes — an admin bootstrap is still ten
         # creations, not one unnamed bulk event.
         log_safe(user_id=uid, action="design_system.create", resource=ds["id"], params={"slug": ds["slug"]})
         imported.append(ds["slug"])
 
-    return ImportExamplesResponse(imported=imported, skipped=sorted(skipped))
+    return ImportExamplesResponse(
+        imported=imported, skipped=sorted(skipped), upgraded=sorted(upgraded), conflicts=sorted(conflicts)
+    )
+
+
+def _upgrade_outcome(repo: Any, slug: str, current_digest: str, shipped: dict[str, list[str]]) -> str:
+    ds = repo.get(slug)
+    head = ds.get("head_version") if ds else None
+    version = repo.get_version(ds["id"], int(head)) if head else None
+    head_digest = version.get("bundle_sha256") if version else None
+    if head_digest == current_digest:
+        return "skip"
+    if head_digest and head_digest in shipped.get(slug, []):
+        return "upgrade"
+    return "conflict"
+
+
+def _add_bundle_version(repo: Any, store: Any, ds_id: str, bundle: dict, uid: str) -> None:
+    import hashlib
+
+    payload = json.dumps(bundle, ensure_ascii=False).encode("utf-8")
+    with repo.engine.begin() as conn:
+        number = repo.allocate_version_number(conn, ds_id)
+        key = f"design-systems/{ds_id}/v{number}/bundle.json"
+        store.put_bytes(key, payload, hashlib.md5(payload, usedforsecurity=False).hexdigest())
+        repo.add_version(
+            conn,
+            ds_id,
+            number,
+            bundle_key=key,
+            bundle_sha256=hashlib.sha256(payload).hexdigest(),
+            bundle_bytes=len(payload),
+            author_user_id=uid,
+        )
 
 
 __all__ = ["admin_router", "router"]

@@ -92,6 +92,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     # The composed sibling of from-markdown: same JSON-create shape, so it takes
     # the same three surfaces. The .zip upload path stays _EXEMPT (binary).
     "/api/store/entities/from-components": ("store compose", "store_compose_plugin"),
+    "/api/content-systems": ("content-system list", "content_system_list"),
+    "/api/content-systems/{ref}": ("content-system show", "content_system_get"),
+    "/api/content-systems/check": ("content-system check", "content_system_check"),
     # Full agent/skill lifecycle parity — an agent can discover, inspect,
     # install/remove marketplace items and edit/delete its own store entities
     # over any of the three surfaces. Binary siblings (ZIP upload/replace,

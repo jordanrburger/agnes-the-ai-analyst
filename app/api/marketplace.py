@@ -51,7 +51,7 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from app.utils import get_marketplace_cache_dir, get_marketplaces_dir
-from src.marketplace import is_safe_plugin_name
+from src.marketplace import BUILTIN_MARKETPLACE_SLUG, is_safe_plugin_name
 from src.marketplace_filter import (
     _contained_plugin_dir,
     _resolve_raw,
@@ -263,6 +263,46 @@ class SampleInteraction(BaseModel):
     assistant_html: str
 
 
+class ContentSystemEntry(BaseModel):
+    ref: str
+    title: str
+    purpose: str
+    provenance: str
+    when_to_use: str | None = None
+    outline: list[str] = []
+    origin: Literal["built_in", "in_your_stack"]
+
+
+ARTIFACT_PUBLISHER_PLUGIN = "artifact-publisher"
+
+
+def _content_systems_for(user: dict) -> list[ContentSystemEntry]:
+    from src.content_systems import resolve
+    from src.repositories import user_store_installs_repo
+
+    entries: list[ContentSystemEntry] = []
+    installs = user_store_installs_repo()
+    for item in resolve.list_available(str(user["id"]), limit=200):
+        if item["kind"] == "starter":
+            origin = "built_in"
+        elif installs.is_installed(str(user["id"]), item["ref"].split("@", 1)[0]):
+            origin = "in_your_stack"
+        else:
+            continue
+        entries.append(
+            ContentSystemEntry(
+                ref=item["ref"],
+                title=item["title"],
+                purpose=item["purpose"],
+                provenance=item["provenance"],
+                when_to_use=item.get("when_to_use"),
+                outline=[section["title"] for section in item["sections"]],
+                origin=origin,
+            )
+        )
+    return entries
+
+
 class PluginDetailResponse(BaseModel):
     """Unified detail response for a plugin (curated *or* flea).
 
@@ -318,6 +358,7 @@ class PluginDetailResponse(BaseModel):
     # Bundle contents — used by the redesigned skill/agent/plugin detail pages
     files: List[FileEntry] = []
     docs: List[DocEntry] = []
+    content_systems: list[ContentSystemEntry] = []
     # v32+ quarantine: surface the entity's visibility so the JS install
     # path can refuse to render the install button when non-approved.
     # Curated entries omit (always live).
@@ -1882,6 +1923,11 @@ def curated_detail_payload(
         stack_count=_load_curated_stack_counts().get(
             (marketplace_id, plugin_name),
             0,
+        ),
+        content_systems=(
+            _content_systems_for(user)
+            if marketplace_id == BUILTIN_MARKETPLACE_SLUG and plugin_name == ARTIFACT_PUBLISHER_PLUGIN
+            else []
         ),
     )
 

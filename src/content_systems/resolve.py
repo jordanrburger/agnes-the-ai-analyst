@@ -47,6 +47,7 @@ class ResolvedContentSystem:
             "kind": self.kind,
             "title": self.title,
             "purpose": self.payload["purpose"],
+            "when_to_use": self.payload.get("when_to_use"),
             "publisher": self.header.publisher,
             "provenance": self.header.provenance,
             "digest": self.digest,

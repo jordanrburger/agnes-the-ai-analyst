@@ -2703,3 +2703,103 @@ def test_chat_questions_invalid_write_leaves_the_row_alone(svc, chat_switch_on):
         svc.update_settings(actor=U1, artifact_id=pub["id"], chat_suggested_questions=["a\nb"])
     assert exc.value.code == "invalid_chat_questions"
     assert svc.repo.get(pub["id"])["chat_suggested_questions"] == ["Kept?"]
+
+
+def _starter_refs():
+    from src.content_systems import starters
+
+    latest = starters.latest_versions()
+    return latest[0], latest[1]
+
+
+def test_a_content_system_is_pinned_by_ref_and_digest(svc):
+    first, _ = _starter_refs()
+    pub = _create(svc, content_system_ref=first.ref)
+    version = svc.repo.get_version(pub["id"], 1)
+    assert version["content_system_ref"] == first.ref
+    assert version["content_system_digest"] == first.digest
+    assert svc.repo.get(pub["id"])["content_system_ref"] == first.ref
+
+
+def test_an_unknown_content_system_is_refused(svc):
+    for bad in ("agnes/no-such-thing@1", "agnes/data-report", "ds_x@1"):
+        with pytest.raises(ArtifactError) as exc:
+            _create(svc, content_system_ref=bad)
+        assert exc.value.code == "content_system_invalid" and exc.value.status == 422
+
+
+def test_an_omitted_content_system_is_inherited_and_a_clear_removes_it(svc):
+    from src.artifacts.service import RefChange
+
+    first, second = _starter_refs()
+    pub = _create(svc, content_system_ref=first.ref)
+    assert _submit(svc, pub)["content_system_ref"] == first.ref
+    replaced = _submit(svc, pub, base_version=2, content_system_ref=second.ref)
+    assert replaced["content_system_ref"] == second.ref
+    assert replaced["content_system_digest"] == second.digest
+    cleared = _submit(svc, pub, base_version=3, content_system_ref=RefChange("clear"))
+    assert cleared["content_system_ref"] is None and cleared["content_system_digest"] is None
+    assert svc.repo.get(pub["id"])["content_system_ref"] is None
+    assert _submit(svc, pub, base_version=1)["content_system_ref"] == first.ref
+
+
+def test_an_inherited_content_system_whose_digest_changed_refuses_the_publish(svc, store, pg_engine):
+    import sqlalchemy as sa
+
+    from src.artifacts.service import RefChange
+
+    first, _ = _starter_refs()
+    pub = _create(svc, content_system_ref=first.ref)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_versions SET content_system_digest = :d WHERE artifact_id = :id"),
+            {"d": "0" * 64, "id": pub["id"]},
+        )
+    blobs = dict(store.objects)
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "content_system_unavailable" and exc.value.status == 409
+    assert store.objects == blobs
+    assert [v["number"] for v in svc.repo.list_versions(pub["id"], states=("live", "reserved"))] == [1]
+    assert _submit(svc, pub, content_system_ref=RefChange("clear"))["content_system_ref"] is None
+
+
+def test_the_artifacts_content_system_ref_follows_the_served_head(svc):
+    first, second = _starter_refs()
+    pub = _create(svc, content_system_ref=first.ref)
+    _submit(svc, pub, content_system_ref=second.ref)
+    assert svc.repo.get(pub["id"])["content_system_ref"] == second.ref
+    svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=1)
+    assert svc.repo.get(pub["id"])["content_system_ref"] == first.ref
+
+
+def test_a_restricted_agent_resolves_content_systems_as_its_owner():
+    from app.auth.session_principal import AgentPrincipal
+    from src.artifacts.service import ArtifactsService
+
+    principal = AgentPrincipal(
+        session_id="s",
+        agent_id="a",
+        owner_user_id="owner",
+        owner_email="o@example.com",
+        intersection={},
+        caller_user_id="caller",
+    )
+    assert ArtifactsService.content_system_viewer({"id": "caller", "principal": principal}) == "owner"
+    assert ArtifactsService.content_system_viewer({"id": "person"}) == "person"
+
+
+def test_the_dry_run_refuses_an_unknown_content_system():
+    from src.artifacts.service import ArtifactsService
+
+    with pytest.raises(ArtifactError) as exc:
+        ArtifactsService.validate_version_input(
+            title=None,
+            note=None,
+            summary=None,
+            keywords=None,
+            content={"html": "<p>x</p>"},
+            content_system_ref="agnes/no-such-thing@1",
+            content_system_viewer="u1",
+        )
+    assert exc.value.code == "content_system_invalid"

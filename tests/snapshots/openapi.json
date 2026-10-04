@@ -2631,6 +2631,18 @@
             ],
             "title": "Comments Visible"
           },
+          "content_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest.",
+            "title": "Content System"
+          },
           "design_system": {
             "anyOf": [
               {
@@ -3196,6 +3208,17 @@
               }
             ],
             "title": "Comments Visible"
+          },
+          "content_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Ref"
           },
           "created_at": {
             "anyOf": [
@@ -3985,6 +4008,17 @@
               }
             ],
             "title": "Comments Visible"
+          },
+          "content_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Ref"
           },
           "created_at": {
             "anyOf": [
@@ -4835,6 +4869,17 @@
               }
             ],
             "title": "Comments Visible"
+          },
+          "content_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Ref"
           },
           "created_at": {
             "anyOf": [
@@ -6322,6 +6367,28 @@
             ],
             "title": "Code Review State"
           },
+          "content_system_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Digest"
+          },
+          "content_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Ref"
+          },
           "design_system_ref": {
             "anyOf": [
               {
@@ -6688,6 +6755,28 @@
               }
             ],
             "title": "Code Review State"
+          },
+          "content_system_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Digest"
+          },
+          "content_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Ref"
           },
           "design_system_ref": {
             "anyOf": [
@@ -9483,6 +9572,50 @@
         "title": "ChatUploadResponse",
         "type": "object"
       },
+      "CheckRequest": {
+        "properties": {
+          "content_system": {
+            "description": "'agnes/<slug>@<n>' or '<store item id>@<version>'.",
+            "title": "Content System",
+            "type": "string"
+          },
+          "has_earlier_version": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether an earlier version of the document exists, when known.",
+            "title": "Has Earlier Version"
+          },
+          "markdown": {
+            "description": "The Markdown source of the draft.",
+            "title": "Markdown",
+            "type": "string"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The variant the author chose, when any.",
+            "title": "Variant"
+          }
+        },
+        "required": [
+          "content_system",
+          "markdown"
+        ],
+        "title": "CheckRequest",
+        "type": "object"
+      },
       "ClaudeMdResponse": {
         "properties": {
           "content": {
@@ -10397,6 +10530,132 @@
           "warnings"
         ],
         "title": "ContentExportSummary",
+        "type": "object"
+      },
+      "ContentSystemCreateBody": {
+        "description": "Publish a content system: the payload only, never a SKILL.md.",
+        "properties": {
+          "access": {
+            "default": "everyone",
+            "enum": [
+              "private",
+              "everyone"
+            ],
+            "title": "Access",
+            "type": "string"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "publisher_kind": {
+            "default": "user",
+            "enum": [
+              "user",
+              "organization"
+            ],
+            "title": "Publisher Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payload"
+        ],
+        "title": "ContentSystemCreateBody",
+        "type": "object"
+      },
+      "ContentSystemEntry": {
+        "properties": {
+          "origin": {
+            "enum": [
+              "built_in",
+              "in_your_stack"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "outline": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Outline",
+            "type": "array"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "when_to_use": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "When To Use"
+          }
+        },
+        "required": [
+          "ref",
+          "title",
+          "purpose",
+          "provenance",
+          "origin"
+        ],
+        "title": "ContentSystemEntry",
+        "type": "object"
+      },
+      "ContentSystemUpdateBody": {
+        "description": "Publish a new version of a content system from its payload.",
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          }
+        },
+        "required": [
+          "payload"
+        ],
+        "title": "ContentSystemUpdateBody",
         "type": "object"
       },
       "CoverageTagCreate": {
@@ -17962,6 +18221,14 @@
       },
       "ImportExamplesResponse": {
         "properties": {
+          "conflicts": {
+            "description": "Slugs that exist but were changed since they shipped (or are someone else's); left untouched.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Conflicts",
+            "type": "array"
+          },
           "imported": {
             "description": "Slugs created by this call.",
             "items": {
@@ -17976,6 +18243,14 @@
               "type": "string"
             },
             "title": "Skipped",
+            "type": "array"
+          },
+          "upgraded": {
+            "description": "Slugs whose head was an unchanged shipped bundle and got the current one as a new version.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Upgraded",
             "type": "array"
           }
         },
@@ -24012,6 +24287,14 @@
             "title": "Commands",
             "type": "array"
           },
+          "content_systems": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ContentSystemEntry"
+            },
+            "title": "Content Systems",
+            "type": "array"
+          },
           "cover_photo_url": {
             "anyOf": [
               {
@@ -25013,6 +25296,17 @@
       },
       "PublishFileBody": {
         "properties": {
+          "content_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System"
+          },
           "design_system": {
             "anyOf": [
               {
@@ -25052,6 +25346,17 @@
       },
       "PublishSessionFileBody": {
         "properties": {
+          "content_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System"
+          },
           "design_system": {
             "anyOf": [
               {
@@ -35372,6 +35677,18 @@
           "base_version": {
             "title": "Base Version",
             "type": "integer"
+          },
+          "content_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's content system (re-verified against its pinned digest); null removes it; a value replaces it.",
+            "title": "Content System"
           },
           "design_system": {
             "anyOf": [
@@ -46258,7 +46575,7 @@
     },
     "/api/admin/design-systems/import-examples": {
       "post": {
-        "description": "Create the starter design systems an instance ships with (spec \u00a712).\n\nIdempotent by slug: a slug that already exists is reported under\n``skipped`` and is never touched \u2014 re-running this after adding an\neleventh example imports only the new one, and it can never overwrite a\ndesign system somebody has since edited or pushed versions onto.\n\nEach created row also gets its bundle as version 1, which is what makes\nit usable from the \"New artifact\" dialog immediately (a design system\nwith no version has nothing to render against).",
+        "description": "Create the starter design systems an instance ships with (spec \u00a712).\n\nIdempotent by slug. A slug whose head already carries the current\nbundle is ``skipped``. A slug whose head is a bundle Agnes shipped\nearlier, unchanged (its digest is in ``design_system_shipped_digests.json``),\ngets the current bundle as a new version and is reported as\n``upgraded``. Any other existing slug \u2014 edited since, or someone's own\ndesign system under that name \u2014 is a ``conflict`` and is never touched.\n\nEach created row also gets its bundle as version 1, which is what makes\nit usable from the \"New artifact\" dialog immediately (a design system\nwith no version has nothing to render against).",
         "operationId": "import_example_design_systems_api_admin_design_systems_import_examples_post",
         "parameters": [
           {
@@ -79175,6 +79492,232 @@
         ]
       }
     },
+    "/api/content-systems": {
+      "get": {
+        "description": "The content systems the caller can use: the built-in starters plus the\nStore content systems the caller may install, newest version each.",
+        "operationId": "list_content_systems_api_content_systems_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Content Systems Api Content Systems Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Content Systems",
+        "tags": [
+          "content-systems"
+        ]
+      }
+    },
+    "/api/content-systems/check": {
+      "post": {
+        "description": "Lint a Markdown draft against a content system's structure.\n\nDeterministic, no model. The result describes the Markdown source, never\nthe published artifact, and nothing about the draft is stored.",
+        "operationId": "check_draft_api_content_systems_check_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Check Draft Api Content Systems Check Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Draft",
+        "tags": [
+          "content-systems"
+        ]
+      }
+    },
+    "/api/content-systems/{ref}": {
+      "get": {
+        "description": "One content system: its metadata, its payload, and its brief as the\nwriting agent reads it (fenced as untrusted unless ``raw=true``).",
+        "operationId": "get_content_system_api_content_systems__ref__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "raw",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Raw",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Content System Api Content Systems  Ref  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Content System",
+        "tags": [
+          "content-systems"
+        ]
+      }
+    },
     "/api/data-apps": {
       "get": {
         "operationId": "list_data_apps_api_data_apps_get",
@@ -94582,6 +95125,72 @@
         ]
       }
     },
+    "/api/store/entities/content-system": {
+      "post": {
+        "description": "Publish a content system as a Store skill.\n\nThe caller sends the ``content-system.json`` payload; the server renders\nthe skill's ``SKILL.md`` from it and runs the same Store pipeline as any\nother skill. Refused from inside an agent session.",
+        "operationId": "create_content_system_api_store_entities_content_system_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContentSystemCreateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreEntityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Content System",
+        "tags": [
+          "store"
+        ]
+      }
+    },
     "/api/store/entities/dryrun": {
       "post": {
         "description": "Run the full guardrail pipeline against a candidate bundle WITHOUT\npersisting anything.\n\nSame multipart payload as ``POST /entities`` (``file``, ``type``,\n``description``). The submitter sees exactly what would block the\nreal upload \u2014 inline checks plus the LLM verdict \u2014 and can iterate\nbefore spending an LLM token budget / admin-queue slot on a real\nsubmission (#317).\n\nNO DB writes: no ``store_entities``, no ``store_submissions``, no\n``audit_log``. The bundle bytes are extracted to a scratch dir,\nbaked into a throwaway plugin tree, checked, and wiped in ``finally``\nexactly like :func:`preview_entity`.\n\nPer-submitter dry-run quota + identical-bundle verdict caching are\ndeferred (tracked on #317) \u2014 the auth gate plus HTTP-level rate\nlimiting bound abuse until they land.\n\n``lint_only=true`` returns ``inline`` + ``lint`` and SKIPS the LLM\nsecurity review entirely (no ``verdict``, and ``would_publish`` is not\nmeaningful). The advisory-lint panels use it so previewing findings never\nbills a security-review round-trip the caller would discard.",
@@ -95041,6 +95650,81 @@
           }
         },
         "summary": "Update Entity",
+        "tags": [
+          "store"
+        ]
+      }
+    },
+    "/api/store/entities/{entity_id}/content-system": {
+      "put": {
+        "description": "Publish a new version of a content system from its payload.\n\nThe skill name stays the one it was published with. Refused from inside\nan agent session.",
+        "operationId": "update_content_system_api_store_entities__entity_id__content_system_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity_id",
+            "required": true,
+            "schema": {
+              "title": "Entity Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContentSystemUpdateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreEntityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Content System",
         "tags": [
           "store"
         ]

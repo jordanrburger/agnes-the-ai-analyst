@@ -224,6 +224,12 @@ def create(
     design_system: str | None = typer.Option(
         None, "--design-system", help="Design system version: <id or slug>@<version> (the @<version> is required)"
     ),
+    content_system: str | None = typer.Option(
+        None,
+        "--content-system",
+        help="Content system to follow: agnes/<slug>@<n> or <store item id>@<version> "
+        "(see `agnes content-system list`)",
+    ),
     queries: Path | None = typer.Option(
         None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
     ),
@@ -248,6 +254,8 @@ def create(
         body["comments_visible"] = comments_visible
     if design_system is not None:
         body["design_system"] = design_system
+    if content_system is not None:
+        body["content_system"] = content_system
     if password:
         body["password"] = typer.prompt("Password", hide_input=True)
     q = _queries_body(queries)
@@ -276,6 +284,8 @@ def _submit_version(
     summary_file: Path | None = None,
     keywords: str | None = None,
     require_head: bool = False,
+    content_system: str | None = None,
+    clear_content_system: bool = False,
     as_json: bool,
 ) -> None:
     body = _content_body(html, markdown, markdown_source)
@@ -293,6 +303,13 @@ def _submit_version(
         body["design_system"] = design_system
     elif clear_design_system:
         body["design_system"] = None
+    if content_system is not None and clear_content_system:
+        typer.echo("Error: use either --content-system or --no-content-system, not both", err=True)
+        raise typer.Exit(2)
+    if content_system is not None:
+        body["content_system"] = content_system
+    elif clear_content_system:
+        body["content_system"] = None
     q = _queries_body(queries)
     if q is not None:
         body["queries"] = q
@@ -327,6 +344,15 @@ def update(
     ),
     clear_design_system: bool = typer.Option(
         False, "--no-design-system", help="Remove the design system from this version (the document is unchanged)"
+    ),
+    content_system: str | None = typer.Option(
+        None,
+        "--content-system",
+        help="Content system to follow: agnes/<slug>@<n> or <store item id>@<version>. "
+        "Omitted, the base version's content system is kept.",
+    ),
+    clear_content_system: bool = typer.Option(
+        False, "--no-content-system", help="Remove the content system from this version"
     ),
     queries: Path | None = typer.Option(
         None,
@@ -365,6 +391,8 @@ def update(
         summary_file=summary_file,
         keywords=keywords,
         require_head=require_head,
+        content_system=content_system,
+        clear_content_system=clear_content_system,
         as_json=as_json,
     )
 
