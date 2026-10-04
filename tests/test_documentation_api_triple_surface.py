@@ -56,6 +56,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/purchases": ("wallet buy", "wallet_paid_fetch"),
     "/api/v1/wallet/status": ("wallet status", "wallet_status"),
     "/api/v1/wallet/services": ("wallet discover", "wallet_discover"),
+    "/api/v1/wallet/access": ("wallet access list", "wallet_access_list"),
+    "/api/v1/wallet/access/{access_id}/sharing": ("wallet access share", "wallet_access_share"),
+    "/api/v1/wallet/access/{access_id}/usage": ("wallet access usage", "wallet_access_usage"),
     "/api/graph/type-map": ("facts type-map", "graph_type_map"),
     # Entity facets for the Library's filter menu (TCRD-250 piece 4). Same
     # three surfaces as its type-map sibling above.
@@ -1515,26 +1518,10 @@ _EXEMPT: dict[str, str] = {
         "stops spending; never MCP, per the standing 'spending-authority "
         "writes are human-only' exemption in CONTRIBUTING.md"
     ),
-    "/api/v1/wallet/access": (
-        "Purchased Access buy and list — CLI-reachable via `agnes wallet "
-        "access buy|list`; the agent tools `wallet_buy_access` and "
-        "`wallet_access_list` arrive with the purchased-access agent tools, "
-        "which move this row to _COHORT"
-    ),
     "/api/v1/wallet/access/{access_id}": (
         "one Purchased Access — CLI-reachable via `agnes wallet access "
         "show`; no MCP tool of its own: `wallet_access_list` returns the "
         "same view for every access the caller may see"
-    ),
-    "/api/v1/wallet/access/{access_id}/sharing": (
-        "Purchased Access sharing — CLI-reachable via `agnes wallet access "
-        "share`; the agent tool `wallet_access_share` arrives with the "
-        "purchased-access agent tools, which move this row to _COHORT"
-    ),
-    "/api/v1/wallet/access/{access_id}/usage": (
-        "Access Usage of one Purchased Access — CLI-reachable via `agnes "
-        "wallet access usage`; the agent tool `wallet_access_usage` arrives "
-        "with the purchased-access agent tools, which move this row to _COHORT"
     ),
     "/api/v1/wallet/access/tools/{tool}/call": (
         "Purchased Access tool call — CLI-reachable via `agnes wallet access "

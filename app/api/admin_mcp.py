@@ -2229,6 +2229,13 @@ async def materialize_mcp_source(
 # ---------------------------------------------------------------------------
 
 
+def _refuse_reserved_tool_name(exposed_name: str | None) -> None:
+    from app.api.mcp.foundation_tools import is_reserved_tool_name
+
+    if exposed_name and is_reserved_tool_name(exposed_name):
+        raise HTTPException(status_code=409, detail="tool_name_reserved")
+
+
 @router.post("/mcp-tools", status_code=201)
 async def create_mcp_tool(
     payload: CreateToolRequest,
@@ -2246,6 +2253,7 @@ async def create_mcp_tool(
     src_repo = mcp_sources_repo()
     if not src_repo.get(payload.source_id):
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
+    _refuse_reserved_tool_name(payload.exposed_name)
     tool_id = payload.tool_id or str(uuid.uuid4())
     repo = tool_registry_repo()
     if repo.get(tool_id) is not None:
@@ -2337,6 +2345,8 @@ async def update_mcp_tool(
             raise HTTPException(status_code=404, detail="mcp_source_not_found")
 
     merged = _merge_tool_patch(existing, payload)
+    if merged["exposed_name"] != existing.get("exposed_name"):
+        _refuse_reserved_tool_name(merged["exposed_name"])
     before = {k: existing.get(k) for k in ("source_id", "exposed_name", "mode", "schedule", "enabled")}
     try:
         repo.upsert(**merged)
