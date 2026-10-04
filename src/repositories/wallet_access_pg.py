@@ -14,6 +14,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 from app.instance_config import get_value
+from src.models.wallet_access import UNPAID_FAILURE_REASONS
 from src.repositories import system_secrets_repo
 
 CREDENTIAL_SECRET_PREFIX = "wallet_access/credential/"
@@ -44,7 +45,6 @@ _USAGE_FIELDS = frozenset(
         "authorization_basis",
     }
 )
-_UNPAID_FAILURE_REASONS = frozenset({"abandoned", "purchase_refused", "purchase_released"})
 _USAGE_OUTCOMES = ("ok", "denied", "upstream_error", "timeout", "cancelled", "unknown")
 _SUMMARY_KEYS = {
     "user": "u.caller_user_id",
@@ -484,7 +484,7 @@ class WalletAccessPgRepository:
                 ),
                 {"reason": reason, "token": _new_id(), "id": credential_id},
             )
-            if reason in _UNPAID_FAILURE_REASONS:
+            if reason in UNPAID_FAILURE_REASONS:
                 conn.execute(
                     sa.text(
                         "UPDATE purchased_access SET status = 'failed', updated_at = CURRENT_TIMESTAMP"

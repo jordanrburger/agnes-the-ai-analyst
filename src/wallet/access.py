@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from src.models.wallet_access import UNPAID_FAILURE_REASONS
 from src.repositories import wallet_access_repo, wallet_repo
 from src.repositories.wallet_access_pg import (
     AccessNotFound,
@@ -15,7 +16,7 @@ from src.repositories.wallet_access_pg import (
 )
 from src.wallet.access_adapters import AccessAdapter, access_setting, adapter_for
 from src.wallet.access_policy import SharingSpec, check_reach, is_manager, parse_sharing
-from src.wallet.access_provision import RecoveryCapture, provision, resume, sync_projection
+from src.wallet.access_provision import PAID_PURCHASE_STATES, RecoveryCapture, provision, resume, sync_projection
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.service import PurchaseQuote, PurchaseRequest, Spender, access_fingerprint
 from src.wallet.units import atomic_to_usd, usd_to_atomic
@@ -261,3 +262,64 @@ async def buy_access(
     await provision(credential["id"], token, inner=inner)
     await _sync(credential["access_id"])
     return await asyncio.to_thread(_view, credential["access_id"], credential["id"], caller), True
+
+
+def _copy_usable(credential: dict[str, Any], now: datetime) -> bool:
+    status = credential["recovery_status"]
+    until = credential["recovery_expires_at"]
+    return status is not None and 200 <= status <= 299 and until is not None and until > now
+
+
+def _newest(credential: dict[str, Any], active: dict[str, Any] | None) -> bool:
+    return active is None or active["generation"] < credential["generation"]
+
+
+def _paid(credential_id: str) -> bool:
+    purchase = wallet_repo().purchase_for_credential(credential_id)
+    return purchase is not None and purchase["state"] in PAID_PURCHASE_STATES
+
+
+def _reprovision_target(access_id: str) -> dict[str, Any]:
+    repo = wallet_access_repo()
+    access = repo.get_access(access_id)
+    if access is None:
+        raise WalletRefused(Refusal.access_not_found)
+    if access["status"] == "revoked":
+        raise WalletRefused(Refusal.access_revoked)
+    credentials = repo.credentials(access_id)
+    latest = credentials[-1] if credentials else None
+    if latest is not None and latest["status"] == "pending":
+        raise WalletRefused(Refusal.renewal_in_flight)
+    if (
+        latest is None
+        or latest["status"] != "failed"
+        or latest["failure_reason"] in UNPAID_FAILURE_REASONS
+        or not _copy_usable(latest, datetime.now(UTC))
+        or not _newest(latest, repo.active_credential(access_id))
+        or not _paid(latest["id"])
+    ):
+        raise WalletRefused(Refusal.nothing_to_reprovision)
+    return latest
+
+
+def _claim_reprovision(access_id: str) -> tuple[dict[str, Any], str]:
+    repo = wallet_access_repo()
+    target = _reprovision_target(access_id)
+    token = repo.claim_operation(target["id"], from_statuses={"failed"})
+    if token is None:
+        access = repo.get_access(access_id)
+        if access is not None and access["status"] == "revoked":
+            raise WalletRefused(Refusal.access_revoked)
+        raise WalletRefused(Refusal.renewal_in_flight)
+    current = repo.credential(target["id"])
+    if not _copy_usable(current, datetime.now(UTC)) or not _newest(current, repo.active_credential(access_id)):
+        repo.fail_credential(target["id"], token, target["failure_reason"])
+        raise WalletRefused(Refusal.nothing_to_reprovision)
+    return target, token
+
+
+async def reprovision(access_id: str, by: WalletCaller, *, inner: Any = None) -> AccessView:
+    target, token = await asyncio.to_thread(_claim_reprovision, access_id)
+    await provision(target["id"], token, inner=inner)
+    await _sync(access_id)
+    return await asyncio.to_thread(_view, access_id, None, by)
