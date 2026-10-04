@@ -557,10 +557,19 @@
   }
 
   function loadPurchasedAccess() {
-    return fetch('/api/v1/wallet/access', { credentials: 'same-origin' })
-      .then(function (r) { return r.ok ? r.json() : { accesses: [] }; })
-      .then(function (d) {
-        return (d.accesses || []).filter(function (a) { return a.status === 'active'; }).map(function (a) {
+    var seen = [];
+    function page(offset, left) {
+      return fetch('/api/v1/wallet/access?limit=200&offset=' + offset, { credentials: 'same-origin' })
+        .then(function (r) { return r.ok ? r.json() : { accesses: [] }; })
+        .then(function (d) {
+          seen = seen.concat(d.accesses || []);
+          if (d.next_offset !== null && d.next_offset !== undefined && left > 1) return page(d.next_offset, left - 1);
+          return seen;
+        });
+    }
+    return page(0, 25)
+      .then(function (accesses) {
+        return accesses.filter(function (a) { return a.status === 'active'; }).map(function (a) {
           var until = a.expires_at ? String(a.expires_at).slice(0, 10) : '?';
           return {
             id: a.mcp_source_id,
