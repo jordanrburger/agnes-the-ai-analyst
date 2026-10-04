@@ -212,9 +212,8 @@ def test_close_closes_only_a_client_it_built_itself(okta, signing_key, monkeypat
     assert injected.closed == 0
 
 
-def test_discarded_cached_clients_are_closed(okta, signing_key, monkeypatch):
+def test_evicted_client_stays_open_for_one_generation_then_closes(okta, signing_key, monkeypatch):
     from app.auth.group_sources import okta as source
-    from app.auth.group_sources.okta_client import OktaClient
     from app.auth.group_sources.okta_config import OktaConfig
 
     built: list[_Recorder] = []
@@ -224,19 +223,56 @@ def test_discarded_cached_clients_are_closed(okta, signing_key, monkeypatch):
         return built[-1]
 
     monkeypatch.setattr("src.net.ssrf_safe_client.build_client", build_client)
-    injected = _Recorder()
     source.set_client_factory(None)
     try:
         first = source._client(OktaConfig(True, okta.domain, "0oaA", ""), signing_key)
         first._client()
         second = source._client(OktaConfig(True, okta.domain, "0oaB", ""), signing_key)
         second._client()
-        assert [r.closed for r in built] == [1, 0]
+        assert [r.closed for r in built] == [0, 0]
+        third = source._client(OktaConfig(True, okta.domain, "0oaC", ""), signing_key)
+        third._client()
+        assert [r.closed for r in built] == [1, 0, 0]
         source.reset_clients()
-        assert [r.closed for r in built] == [1, 1]
+        assert [r.closed for r in built] == [1, 1, 0]
+        source.reset_clients()
+        assert [r.closed for r in built] == [1, 1, 1]
+    finally:
+        source.set_client_factory(None)
 
-        source.set_client_factory(lambda domain, client_id, key: OktaClient(domain, client_id, key, http=injected))
+
+def test_set_client_factory_closes_current_and_retired_clients(okta, signing_key, monkeypatch):
+    from app.auth.group_sources import okta as source
+    from app.auth.group_sources.okta_config import OktaConfig
+
+    built: list[_Recorder] = []
+
+    def build_client(**kwargs):
+        built.append(_Recorder())
+        return built[-1]
+
+    monkeypatch.setattr("src.net.ssrf_safe_client.build_client", build_client)
+    source.set_client_factory(None)
+    try:
+        source._client(OktaConfig(True, okta.domain, "0oaA", ""), signing_key)._client()
+        source._client(OktaConfig(True, okta.domain, "0oaB", ""), signing_key)._client()
+        assert [r.closed for r in built] == [0, 0]
+        source.set_client_factory(None)
+        assert [r.closed for r in built] == [1, 1]
+    finally:
+        source.set_client_factory(None)
+
+
+def test_injected_http_client_is_never_closed_by_the_cache(okta, signing_key):
+    from app.auth.group_sources import okta as source
+    from app.auth.group_sources.okta_client import OktaClient
+    from app.auth.group_sources.okta_config import OktaConfig
+
+    injected = _Recorder()
+    source.set_client_factory(lambda domain, client_id, key: OktaClient(domain, client_id, key, http=injected))
+    try:
         source._client(OktaConfig(True, okta.domain, "0oaC", ""), signing_key)
+        source.reset_clients()
         source.reset_clients()
         assert injected.closed == 0
     finally:

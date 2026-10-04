@@ -16,6 +16,7 @@ GONE_STATUSES = frozenset({"SUSPENDED", "DEPROVISIONED"})
 _lock = threading.Lock()
 _factory: Callable[[str, str, str], OktaClient] | None = None
 _clients: dict[tuple[str, str, str], OktaClient] = {}
+_retired: list[OktaClient] = []
 
 
 @dataclass(frozen=True)
@@ -36,16 +37,22 @@ class ProbeResult:
 
 
 def _discard_clients() -> None:
-    for client in _clients.values():
+    for client in _retired:
         client.close()
+    _retired[:] = _clients.values()
     _clients.clear()
+
+
+def _close_all_clients() -> None:
+    _discard_clients()
+    _discard_clients()
 
 
 def set_client_factory(factory: Callable[[str, str, str], OktaClient] | None) -> None:
     global _factory
     with _lock:
         _factory = factory
-        _discard_clients()
+        _close_all_clients()
 
 
 def reset_clients() -> None:
