@@ -7,17 +7,21 @@ status: proposed
 When an agent buys access (a prepaid token or API key) from a merchant, Agnes
 buys it only through a reviewed **Access Adapter** that pins the purchase URL,
 where the credential is in the response, the MCP endpoint and balance
-endpoint it works on and the tools exposed for it. The response is contained
-before anything is persisted: the credential goes to the vault, the Wallet
-Purchase row keeps sanitized metadata only, and nothing returns it to the
-agent. The commercial record (`purchased_access`, credential generations,
+endpoint it works on and the tools exposed for it. A pending credential
+operation holding the access's single provisioning slot is recorded before
+any money moves, so renewals are serialized and every crash point can be
+resumed without paying again. The response is contained before anything is
+persisted: the credential goes to the vault, the Wallet Purchase row keeps a
+typed metadata projection only, and nothing returns it to the agent. The commercial record (`purchased_access`, credential generations,
 owner pair, sharing, lifecycle, usage) lives in its own Postgres tables; an
 `mcp_sources` row is only the execution and connection-scope projection,
 outside every generic MCP path (no grants, no tool rows, admin routes refuse
 it). The adapter's tools are code registered on every transport at startup,
-and every call goes through one executor that authorizes, checks expiry and
-revocation, resolves the exact credential, connects only to the pinned
-public HTTPS endpoint and records usage before and after dispatch.
+and every call goes through one executor that resolves the caller's
+identity (acting agent and Funding User), authorizes, revalidates right
+before `tools/call`, resolves the exact credential, connects only to the
+pinned public HTTPS endpoint with receive-time limits and context-scoped log
+scrubbing, and records usage before and after dispatch.
 
 The buying agent, acting for its Funding User, may share the access without
 any approval, but never beyond that person's reach (themselves, a group they
@@ -59,9 +63,13 @@ back.
   replayed; a failed provisioning is "possibly paid, provisioning failed" and
   is re-run from an encrypted recovery copy, which no person reads in release
   one.
-- Expiry and revocation hold at every dispatch; renewal is a new mandated
-  purchase producing a new credential generation, activated only after
+- Expiry and revocation hold at every dispatch, re-checked immediately
+  before `tools/call`; renewal is a new mandated purchase producing a new
+  credential generation, activated by a fenced transition only after
   validation, never undoing a revocation.
+- Generic MCP code consults Postgres to classify a source before resolving a
+  credential and refuses when it cannot; DuckDB instances, which cannot hold
+  purchased access, are unaffected.
 - A merchant that encodes its credential into tool output in some unforeseen
   form can still leak it; Agnes scrubs known forms and says so.
 - Calls through an access already bought keep working when the `wallet`

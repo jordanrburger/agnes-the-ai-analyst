@@ -1,7 +1,8 @@
 # Shared purchased access — design
 
 Status: proposed. Builds on the Agent Wallet (ADR-0002–0005), decisions taken
-with the product owner on 2026-10-02, and the design review of 2026-10-03.
+with the product owner on 2026-10-02, the design review of 2026-10-03 and
+the two plan reviews of 2026-10-04.
 Decision record: [ADR-0011](../../adr/0011-purchased-access-as-mcp-source.md).
 Plan: `docs/superpowers/plans/2026-10-04-wallet-shared-access.md`.
 
@@ -56,18 +57,33 @@ avoid).
   extraction pointer, MCP endpoint or balance URL. Everything else stays open:
   `paid_fetch` still pays any merchant.
 - A Wallet Purchase has a **kind**: `fetch` (today) or `access`. The kind is
-  fixed at reservation. For `access`, the response is handed to the adapter
-  before anything is persisted: the purchase row keeps only sanitized metadata
-  (status, content type, size, SHA-256); the raw body is written once to an
-  encrypted vault row as a recovery copy; the outcome never carries a body.
-  The idempotency fingerprint of an access purchase covers kind, adapter,
-  amount and renewal target. A `paid_fetch` retry that names an access
+  fixed at reservation. Before any money moves, Agnes records a pending
+  credential operation (a new Purchased Access, or the next generation of an
+  existing one) that holds the access's single provisioning slot; the Wallet
+  Purchase is reserved with a link to it. For `access`, every response is
+  handed to the adapter before anything is persisted: the purchase row keeps
+  a typed projection only (status, media type from a closed list, body
+  length, SHA-256, and a strictly validated settlement transaction hash and
+  network) and never header or merchant-claim text; the raw body is kept only
+  as an encrypted vault recovery copy (the first successful one is never
+  overwritten); the outcome never carries a body or headers. The idempotency
+  fingerprint of an access purchase covers kind, adapter, amount, renewal
+  target and initial sharing, and a replay is matched on kind before
+  fingerprint. A `paid_fetch` retry that names an access
   purchase's key is refused (`idempotency_conflict`) and never replays it, and
-  `paid_fetch` to an adapter's pinned purchase URL is refused
+  `paid_fetch` to an adapter's pinned purchase path (or below it) is refused
   (`use_buy_access`), so the token cannot be bought into a model context.
   A non-402 answer from an access purchase URL is refused
-  (`access_not_offered`) and its body discarded. The finance purchase views
-  and CSV show an access purchase's metadata only.
+  (`access_not_offered`) and its body discarded; a quote creates nothing. The
+  finance purchase views and CSV show an access purchase's metadata only. A
+  second identical access purchase on one mandate within ten minutes is
+  refused as a duplicate intent, like any purchase.
+- Crash safety: the process may die after any persisted step (operation
+  opened, reserved, signed, response captured, response recorded, credential
+  stored, activated). The reconciler resumes each: an abandoned operation
+  releases its slot; a signed, undelivered purchase is re-sent with its stored
+  authorization; a captured response is provisioned; an activated generation
+  gets its MCP projection. A retry with the same key never pays again.
 - Payment, provisioning and usability are separate states. The Wallet
   Purchase settles or releases from the chain as today. Provisioning extracts
   the credential into a vault row per **credential generation** and validates
@@ -77,9 +93,15 @@ avoid).
   re-run provisioning (`reprovision`). No person reads the recovery copy in
   release one; it is deleted after successful provisioning or when the
   retention period ends.
-- The access becomes usable when its generation is validated and active.
-  Expiry is the adapter's returned `expiresAt`, capped by the adapter's
-  maximum lifetime (14 days for Apify).
+- The access becomes usable when its generation is validated and activated
+  by a fenced transition: only the current pending generation, holding the
+  current operation token, newer than the active one, on an access that is
+  not revoked. Activation is separate from the retryable MCP projection and
+  cleanup, whose failures never mark a credential failed. Expiry is the
+  adapter's returned `expiresAt`, capped at the purchase's reservation time
+  plus the adapter's maximum lifetime (14 days for Apify); an already-expired
+  token is rejected. Every credential gets a cleanup deadline when its
+  operation opens, whatever state it ends in.
 
 ### Records and the MCP projection
 
@@ -103,25 +125,36 @@ avoid).
 
 ### Sharing and management
 
-- Owner pair: `(buying_agent_id, funding_user_id)`, where the Funding User is
-  ADR-0003's human caller of the buying run (for an agent PAT: the agent's
-  owner). Managers: that agent acting for that Funding User (its session or
+- Every surface resolves its caller once into an access caller: acting
+  agent, actual Funding User (ADR-0003; for an agent PAT the agent's owner;
+  for a person without an agent, that person), whether the credential is a
+  human one, session and turn. An identity whose Funding User cannot be
+  resolved is refused before anything else.
+- Owner pair: `(buying_agent_id, funding_user_id)`. The exact pair is used
+  for calls, discovery, automatic selection, management and the
+  connection-scope exception; a shared agent acting for another person is not
+  the owner. Managers: that agent acting for that Funding User (its session or
   agent PAT whose funding user is the same person), or the Funding User with a
   human credential. Nobody else, including the agent's owner when the owner is
   not the Funding User, and recipients.
 - Sharing is a set: always the owner pair, plus zero or more groups, plus an
   optional `everyone`. No group and no `everyone` means only the owner pair
-  (deny by default). A sharing change replaces the whole set in one
-  transaction. A group may be added only when the Funding User belongs to it;
+  (deny by default). Every sharing change, by a manager or by finance, is one
+  transaction under the access row lock that reads the current set, decides
+  widening or narrowing, writes the new set and applies any finance lock.
+  Narrowing means `everyone` turned off or kept off, and groups that are a
+  subset of the current ones, or any groups when the current set is
+  `everyone`. A manager may always narrow, even while locked. A group may be added only when the Funding User belongs to it;
   `everyone` is always within reach.
 - Reach is enforced at every call, not only when sharing changes: a group
-  share authorizes a call only while the Funding User is still a member of
-  that group, and a deactivated or deleted Funding User's access is usable by
+  share authorizes a call only when the calling person (the caller's Funding
+  User) and the access's Funding User are both still members of that group, and a deactivated or deleted Funding User's access is usable by
   nobody.
 - Recipients may call the access's tools and see safe metadata (adapter,
   owner, expiry, balance, status). They cannot change sharing, renew, or see
   any credential or configuration.
-- Finance (WALLET grant or admin, human credential) may revoke (permanent;
+- Finance (WALLET grant or admin, human credential, routes under
+  `/api/v1/wallet/finance/access…`) may revoke (permanent;
   later agent updates and renewals cannot undo it), narrow sharing and lock it
   (an agent cannot widen a locked access until finance unlocks it), and
   re-run provisioning.
@@ -136,7 +169,16 @@ avoid).
   MCP tools `search-actors`, `fetch-actor-details`, `call-actor` and
   `get-dataset-items`. Each takes an optional `access_id`; without it the
   executor picks a usable access of that adapter (the caller's own first,
-  then the one expiring last).
+  then the one expiring last). Arguments are validated against the pinned
+  schema. The pinned MCP endpoint names its tool selection explicitly
+  (`https://mcp.apify.com/?tools=search-actors,fetch-actor-details,call-actor,get-dataset-items`,
+  confirmed before the build against captured fixtures), since the hosted
+  server's defaults may change.
+- Approvals are decided per exact tool name, the same on the native runtime
+  and the kai engine: reads run without a card; `wallet_buy_access` and
+  `wallet_access_share` run without a card (the mandate and ownership are the
+  authorization; sharing is the agent's own decision); `apify_call_actor`
+  follows the standard gate for non-read-only tools.
 - The adapter tools are code, not rows: they are MCP foundation tools and
   native runtime tools, registered at startup on every replica and transport,
   so a purchase needs no registration and no restart. Every surface reaches
@@ -145,17 +187,34 @@ avoid).
   credential, forwards and records usage. Admin test calls use the same
   executor. Materialization of purchased sources is not offered.
 - An agent with `connections_mode='selected'` may use a Purchased Access only
-  when its MCP source is in the agent's connection scope, except the buying
-  agent itself.
+  when its MCP source is in the agent's connection scope, except the owner
+  pair's agent. The agents page offers usable Purchased Access as
+  connections, and the scope write check accepts them for a writer who can
+  use them.
+- Immediately before `tools/call` is sent (after the MCP session has
+  initialized), the executor re-checks the access state, expiry, reach,
+  connection scope and the active generation; a failure sends nothing. A
+  call already sent completes and is recorded. Calls are rate-limited per
+  access and calling person (`access_rate_limit_per_minute`, per process).
 - Destination: the executor connects only to the adapter's pinned MCP
   endpoint, HTTPS only, to a public address resolved at connect time with the
   connection pinned to the checked address (DNS-rebinding safe), no redirects,
-  and every request (including an SSE-announced message endpoint) must stay on
-  the pinned origin. This is independent of the instance's MCP URL policy
+  `Accept-Encoding: identity` with any other encoding refused, at most
+  `access_max_receive_bytes` received per response stream before the MCP SDK
+  parses it, and every request (including an SSE-announced message endpoint)
+  must stay on the pinned origin. This is independent of the instance's MCP URL policy
   switches and of `ssrf_allowed_hosts`.
-- Results: the active and earlier credentials of the access are scrubbed from
-  results, errors and logs (raw, URL-encoded and base64 forms); errors reach
-  the caller as typed codes; logs carry metadata only. A merchant that encodes
+- Results: the tokens of the access's current and recent generations,
+  snapshotted before dispatch, are scrubbed from results and errors (raw,
+  URL-encoded, JSON-escaped and base64 forms, dictionary keys included);
+  errors reach the caller as typed codes. Every code path holding a token
+  runs inside a credential scope whose logging filter scrubs records of the
+  MCP SDK, httpx, httpcore, anyio and Agnes loggers emitted in that context
+  and drops MCP SDK debug records, without touching logging elsewhere.
+- A purchased source is classified from Postgres before any generic MCP
+  dispatch resolves a credential; when classification is unavailable the
+  dispatch is refused. Only the typed DuckDB-backend condition counts as "no
+  purchased sources", so ordinary MCP on DuckDB instances is unchanged. A merchant that encodes
   its credential some other way can still leak it; the user docs say so.
   Results are capped in size and the tool descriptions say the output is
   untrusted merchant data.
@@ -167,8 +226,9 @@ avoid).
   still `started` after the call timeout plus a margin becomes `unknown`. A
   denied call is recorded too. Telemetry never causes a retry.
 - A row carries ids (call, access, credential generation, purchase, MCP
-  source, tool), the authenticated human, agent, session and turn when known,
-  transport, timestamps and latency, and the authorization basis (`owner`,
+  source, tool), the authenticated human, agent, Funding User, session and
+  turn when known, the server-derived credential kind, the transport as
+  reported by the client (labelled self-reported), timestamps and latency, and the authorization basis (`owner`,
   the group ids that allowed it, or `everyone`). It never carries arguments,
   bodies, credentials or upstream error text. Overlapping groups are recorded
   as a list; a call is not attributed to one department.
@@ -200,10 +260,14 @@ avoid).
   revocation. A wallet freeze stops buying, not calling; finance stops
   calling with revoke.
 - `wallet:` settings: `access_call_timeout_seconds` (60),
-  `access_max_result_bytes` (1048576), `access_expiry_notice_hours` (48),
+  `access_provision_timeout_seconds` (30), `access_max_result_bytes`
+  (1048576), `access_max_receive_bytes` (4194304),
+  `access_rate_limit_per_minute` (30), `access_expiry_notice_hours` (48),
   `access_low_balance_usd` ("0.5"), `access_balance_poll_minutes` (60),
   `access_recovery_retention_days` (15), `access_usage_unknown_after_seconds`
-  (300).
+  (300), `access_operation_lease_seconds` (120).
+- The user guide for calling a Purchased Access is its own page without the
+  `wallet` switch requirement, since calling works with the switch off.
 
 ## Release one
 
