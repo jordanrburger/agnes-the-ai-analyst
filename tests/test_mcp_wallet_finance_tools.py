@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import re
 
 import httpx
 import pytest
@@ -194,3 +195,39 @@ def test_no_finance_control_tool_exists(mcp):
 def test_finance_tools_hide_behind_the_wallet_switch(monkeypatch):
     monkeypatch.setattr("app.instance_config.feature_enabled_with_legacy", lambda *a, **k: False)
     assert set(FINANCE_READ_TOOLS) <= foundation_tools.feature_hidden_tool_names()
+
+
+def test_overview_names_attention_text_untrusted(mcp):
+    tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
+    first_paragraph = tools["wallet_overview"].description.split("\n\n")[0]
+    sentence = next(s for s in first_paragraph.split(". ") if "untrusted" in s)
+    assert "attention" in sentence and "title" in sentence and "detail" in sentence
+
+
+def test_funding_users_short_query_is_not_complete(monkeypatch, mcp):
+    out, seen = _call(monkeypatch, mcp, "wallet_funding_users", [], q=" a ")
+    assert len(seen) == 1
+    assert out == {"people": [], "limit": 10, "complete": False, "reason": "query_too_short"}
+
+
+def _command_names(typer_app):
+    return {c.name or c.callback.__name__.replace("_", "-") for c in typer_app.registered_commands}
+
+
+def test_cli_commands_named_in_docstrings_exist(mcp):
+    from cli.commands.admin_wallet import admin_wallet_app
+
+    groups = {g.name: g.typer_instance for g in admin_wallet_app.registered_groups}
+    named = set()
+    for tool in asyncio.run(mcp.list_tools()):
+        if tool.name.startswith("wallet_"):
+            named.update(re.findall(r"agnes admin wallet ([a-z-]+(?: [a-z-]+)?)", _doc(mcp, tool.name)))
+    assert {"overview", "purchases", "purchase", "reconciliation", "ledger", "exposure", "mandates"} <= {
+        n.split(" ")[0] for n in named
+    }
+    for name in named:
+        head, _, sub = name.partition(" ")
+        if head in groups:
+            assert sub in _command_names(groups[head]), name
+        else:
+            assert head in _command_names(admin_wallet_app), name

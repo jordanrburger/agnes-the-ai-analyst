@@ -347,6 +347,75 @@ def test_purchases_all_follows_cursor():
     assert body["last_page"] is True and body["total"] == 2
 
 
+def test_purchases_all_discloses_when_the_pages_were_read():
+    later = {**_page([_purchase("p2")], None, 2), "as_of": "2026-10-04T10:05:00Z"}
+    pages = [_resp(200, _page([_purchase("p1")], "c2", 2)), _resp(200, later)]
+    with patch("cli.commands.admin_wallet.api_get", side_effect=pages):
+        text = runner.invoke(app, ["admin", "wallet", "purchases", "--all"])
+    with patch(
+        "cli.commands.admin_wallet.api_get",
+        side_effect=[_resp(200, _page([_purchase("p1")], "c2", 2)), _resp(200, later)],
+    ):
+        as_json = runner.invoke(app, ["admin", "wallet", "purchases", "--all", "--json"])
+    assert f"pages read between {AS_OF} and 2026-10-04T10:05:00Z" in text.output
+    body = json.loads(as_json.output)
+    assert body["first_as_of"] == AS_OF and body["as_of"] == "2026-10-04T10:05:00Z"
+
+
+@pytest.mark.parametrize("command", ["purchases", "ledger"])
+def test_csv_refuses_json(command):
+    with patch("cli.commands.admin_wallet.get_client") as client:
+        result = runner.invoke(app, ["admin", "wallet", command, "--csv", "--json"])
+    assert result.exit_code == 2
+    client.assert_not_called()
+
+
+def test_exposure_not_found_hints_the_lists():
+    resp = _resp(404, {"detail": {"code": "exposure_scope_not_found"}})
+    with patch("cli.commands.admin_wallet.api_get", return_value=resp):
+        result = runner.invoke(app, ["admin", "wallet", "exposure", "--scope", "user", "--id", "nobody"])
+    assert result.exit_code == 1
+    assert "agnes admin wallet funding-users" in result.output
+
+
+def test_allowance_set_not_found_hints_people():
+    resp = _resp(404, {"detail": {"code": "user_not_found"}})
+    with patch("cli.commands.admin_wallet.api_put", return_value=resp):
+        result = runner.invoke(
+            app, ["admin", "wallet", "allowance", "set", "x@example.com", "--daily", "1", "--monthly", "2"]
+        )
+    assert result.exit_code == 1
+    assert "agnes admin wallet people" in result.output
+
+
+def test_untrusted_text_reaches_the_terminal_without_control_characters():
+    hostile = "ok\x1b[31mred\x07\x9bend\nnext"
+    detail = {
+        **_DETAIL,
+        "purpose": hostile,
+        "refusal": hostile,
+        "url": hostile,
+        "expected_deliverable": hostile,
+        "agent": {**AGENT, "name": hostile},
+        "timeline": [{"event": "refused", "at": AS_OF, "detail": hostile}],
+    }
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, detail)):
+        result = runner.invoke(app, ["admin", "wallet", "purchase", "p1"])
+        as_json = runner.invoke(app, ["admin", "wallet", "purchase", "p1", "--json"])
+    assert result.exit_code == 0, result.output
+    assert "\x1b" not in result.stdout and "\x07" not in result.stdout and "\x9b" not in result.stdout
+    assert "ok[31mredend next" in result.stdout
+    assert json.loads(as_json.output)["purpose"] == hostile
+
+
+def test_overview_attention_text_without_control_characters():
+    item = {**_OVERVIEW["attention"][0], "title": "a\x1b]0;x\x07b", "detail": "c\rd"}
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, {**_OVERVIEW, "attention": [item]})):
+        result = runner.invoke(app, ["admin", "wallet", "overview"])
+    assert "\x1b" not in result.stdout and "\r" not in result.stdout
+    assert "a]0;xb: c d" in result.stdout
+
+
 def test_purchases_all_refuses_csv():
     result = runner.invoke(app, ["admin", "wallet", "purchases", "--all", "--csv"])
     assert result.exit_code != 0
@@ -816,13 +885,17 @@ def test_allowance_list_prints_usage_columns():
     }
     with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, [row, {**row, "user": GONE}])):
         result = runner.invoke(app, ["admin", "wallet", "allowance", "list", "--limit", "1"])
-        as_json = runner.invoke(app, ["admin", "wallet", "allowance", "list", "--json"])
+        as_json = runner.invoke(app, ["admin", "wallet", "allowance", "list", "--json", "--limit", "1"])
+        everything = runner.invoke(app, ["admin", "wallet", "allowance", "list"])
     out = result.output
     assert "User One <u1@example.com>" in out
     assert "today $0.000001 used + $0 pending of $2" in out
     assert "month $1 used + $0.5 pending of $10" in out
     assert "deleted user" not in out
-    assert len(json.loads(as_json.output)) == 2
+    assert "1 of 2 allowances" in out and "--limit" in out
+    body = json.loads(as_json.output)
+    assert len(body["allowances"]) == 1 and body["total"] == 2 and body["complete"] is False
+    assert "deleted user (u9)" in everything.output and "2 of 2 allowances" in everything.output
 
 
 def test_amounts_printed_exactly():

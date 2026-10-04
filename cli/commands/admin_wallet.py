@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from secrets import token_bytes
 from typing import Any
@@ -134,10 +135,21 @@ def _collect(path: str, params: dict, key: str, follow: bool) -> dict:
     if not follow:
         return body
     rows = list(body[key])
+    first_as_of = body["as_of"]
     while body["next_cursor"]:
         body = _get_ok(path, {**params, "cursor": body["next_cursor"]})
         rows.extend(body[key])
-    return {**body, key: rows}
+    return {**body, key: rows, "first_as_of": first_as_of}
+
+
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+_LINE_BREAKS = re.compile(r"[\t\n\r]+")
+
+
+def _plain(text: str | None) -> str:
+    if text is None:
+        return "-"
+    return _CONTROL_CHARACTERS.sub("", _LINE_BREAKS.sub(" ", text))
 
 
 def _stream_csv(path: str, params: dict) -> None:
@@ -182,7 +194,10 @@ def _who(ref: dict | None) -> str:
         return "-"
     if ref.get("deleted"):
         return f"deleted user ({ref['id']})"
-    name, email = ref.get("name"), ref.get("email")
+    name, email = (
+        _plain(ref.get("name")) if ref.get("name") else None,
+        _plain(ref.get("email")) if ref.get("email") else None,
+    )
     if name and email:
         return f"{name} <{email}>"
     return name or email or ref["id"]
@@ -193,7 +208,7 @@ def _agent(ref: dict | None) -> str:
         return "-"
     if ref.get("deleted"):
         return f"deleted agent ({ref['id']})"
-    return ref.get("name") or ref["id"]
+    return _plain(ref["name"]) if ref.get("name") else ref["id"]
 
 
 def _source() -> None:
@@ -201,6 +216,8 @@ def _source() -> None:
 
 
 def _page_footer(body: dict, shown: int) -> None:
+    if body.get("first_as_of") and body["first_as_of"] != body["as_of"]:
+        typer.echo(f"pages read between {body['first_as_of']} and {body['as_of']}")
     if body["last_page"]:
         typer.echo(f"{shown} of {body['total']} (last page, as of {body['as_of']})")
     else:
@@ -260,7 +277,7 @@ def allowance_set(
         payload["frozen_reason"] = reason
     resp = api_put(f"{_FINANCE}/allowances/{quote(user, safe='@')}", json=payload)
     if resp.status_code != 200:
-        _fail(resp)
+        _fail_with_hint(resp, "find the person with `agnes admin wallet people <name or email>`.")
     body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2))
@@ -270,19 +287,21 @@ def allowance_set(
     for line in _allowance_change(body["before"], after):
         typer.echo(f"  {line}")
     if after["frozen"] and after.get("frozen_reason"):
-        typer.echo(f"  frozen reason: {after['frozen_reason']}")
+        typer.echo(f"  frozen reason: {_plain(after['frozen_reason'])}")
     _print_exposure(body)
 
 
 @admin_wallet_allowance_app.command("list")
 def allowance_list(
-    limit: int = typer.Option(100, "--limit", min=1, help="Maximum rows"),
+    limit: int | None = typer.Option(None, "--limit", min=1, help="Show at most this many; default all"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """List every user's Spending Allowance with today's and this month's usage (server-only: wallet state is never pulled locally)."""
-    rows = _get_ok(f"{_FINANCE}/allowances")[:limit]
+    everyone = _get_ok(f"{_FINANCE}/allowances")
+    rows = everyone if limit is None else everyone[:limit]
     if as_json:
-        typer.echo(json.dumps(rows, indent=2))
+        body = {"allowances": rows, "total": len(everyone), "complete": len(rows) == len(everyone)}
+        typer.echo(json.dumps(body, indent=2))
         return
     if not rows:
         typer.echo("No allowances.")
@@ -294,6 +313,8 @@ def allowance_list(
         )
     if rows:
         typer.echo("usage by reservation date, UTC")
+    more = "" if len(rows) == len(everyone) else "; raise --limit to see the rest"
+    typer.echo(f"{len(rows)} of {len(everyone)} allowances{more}")
     _source()
 
 
@@ -310,7 +331,7 @@ def overview(as_json: bool = typer.Option(False, "--json", help="Machine-readabl
     if body["status_changed_by"] is not None:
         status += f" by {_who(body['status_changed_by'])} at {body['status_changed_at']}"
     if body["status_reason"]:
-        status += f": {body['status_reason']}"
+        status += f": {_plain(body['status_reason'])}"
     typer.echo(status)
     typer.echo(f"as of: {current['as_of']}")
     typer.echo(f"ledger balance: {_known(current['ledger_balance_usd'], current['ledger_unknown_reason'])}")
@@ -335,8 +356,8 @@ def overview(as_json: bool = typer.Option(False, "--json", help="Machine-readabl
     if body["attention"]:
         typer.echo("attention:")
         for item in body["attention"]:
-            detail = f": {item['detail']}" if item.get("detail") else ""
-            typer.echo(f"  [{item['severity']}] {item['title']}{detail}")
+            detail = f": {_plain(item['detail'])}" if item.get("detail") else ""
+            typer.echo(f"  [{item['severity']}] {_plain(item['title'])}{detail}")
     _source()
 
 
@@ -344,11 +365,11 @@ def _reconciliation_text(status: str, checked_at: str | None, block: int | None,
     checked = f"checked {checked_at}" if checked_at else "never checked"
     reconciled = f"block {block}" if block is not None else "no reconciled block"
     text = f"{status}, {checked}, {reconciled}"
-    return f"{text}; halted: {halted}" if halted else text
+    return f"{text}; halted: {_plain(halted)}" if halted else text
 
 
 def _purchase_line(row: dict) -> str:
-    merchant = row["merchant"]["origin"] if row["merchant"] and row["merchant"]["origin"] else "-"
+    merchant = _plain(row["merchant"]["origin"]) if row["merchant"] else "-"
     return (
         f"{row['id']}  {row['reserved_at']}  {row['payment_state']}  {row['delivery_outcome']}  "
         f"${row['amount_usd']}  {_who(row['funding_user'])}  {_agent(row['agent'])}  {merchant}"
@@ -389,7 +410,7 @@ def purchases(
     params: dict = {k: v for k, v in filters.items() if v is not None}
     path = f"{_FINANCE}/finance/purchases"
     if csv_out:
-        _reject_with_csv(**{"--all": follow, "--cursor": cursor, "--limit": limit})
+        _reject_with_csv(**{"--all": follow, "--cursor": cursor, "--limit": limit, "--json": as_json})
         _stream_csv(path, params)
         return
     if cursor is not None:
@@ -426,19 +447,19 @@ def purchase(
     typer.echo(f"funding user: {_who(body['funding_user'])}")
     typer.echo(f"agent: {_agent(body['agent'])}")
     if body["merchant"]:
-        typer.echo(f"merchant: {body['merchant']['origin'] or '-'} ({body['merchant']['id']})")
-    typer.echo(f"url: {body['url']}")
-    typer.echo(f"purpose: {body['purpose'] or '-'}")
-    typer.echo(f"expected deliverable: {body['expected_deliverable'] or '-'}")
+        typer.echo(f"merchant: {_plain(body['merchant']['origin'])} ({body['merchant']['id']})")
+    typer.echo(f"url: {_plain(body['url'])}")
+    typer.echo(f"purpose: {_plain(body['purpose'])}")
+    typer.echo(f"expected deliverable: {_plain(body['expected_deliverable'])}")
     mandate = body["mandate"]
     if mandate:
         typer.echo(
-            f"mandate: {mandate['id']} ({mandate['task'] or '-'}, ${mandate['amount_usd']}, "
+            f"mandate: {mandate['id']} ({_plain(mandate['task'])}, ${mandate['amount_usd']}, "
             f"period {mandate['period']}, {mandate['status']})"
         )
     typer.echo("timeline:")
     for event in body["timeline"]:
-        detail = f"  {event['detail']}" if event["detail"] else ""
+        detail = f"  {_plain(event['detail'])}" if event["detail"] else ""
         typer.echo(f"  {event['event']}  {event['at'] or 'time not recorded'}{detail}")
     settlement = body["settlement"]
     if settlement:
@@ -455,7 +476,7 @@ def purchase(
     truncated = ", truncated" if delivery["truncated"] else ""
     typer.echo(f"delivery: {delivery['outcome']} ({status}, {retained}{truncated})")
     if body["refusal"]:
-        typer.echo(f"refusal: {body['refusal']}")
+        typer.echo(f"refusal: {_plain(body['refusal'])}")
     technical = body["technical"]
     typer.echo(
         f"technical: method {technical['method']}, attempts {technical['send_attempts']}, "
@@ -539,7 +560,7 @@ def ledger(
     params: dict = {k: v for k, v in {"since": since, "until": until, "kind": kind}.items() if v is not None}
     path = f"{_FINANCE}/finance/ledger"
     if csv_out:
-        _reject_with_csv(**{"--all": follow, "--cursor": cursor, "--limit": limit})
+        _reject_with_csv(**{"--all": follow, "--cursor": cursor, "--limit": limit, "--json": as_json})
         _stream_csv(path, params)
         return
     if cursor is not None:
@@ -570,7 +591,13 @@ def exposure(
 ):
     """Remaining Exposure of a wallet, user, mandate or merchant (server-only)."""
     params = {"scope": scope} if entity_id is None else {"scope": scope, "id": entity_id}
-    body = _get_ok(f"{_FINANCE}/finance/exposure", params)
+    resp = api_get(f"{_FINANCE}/finance/exposure", params=params)
+    if resp.status_code != 200:
+        _fail_with_hint(
+            resp,
+            "find the id with `agnes admin wallet funding-users`, `mandates` or `merchants`.",
+        )
+    body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
@@ -585,7 +612,7 @@ def _mandate_line(row: dict) -> str:
         else f"remaining n/a ({row['status']})"
     )
     return (
-        f"{row['id']}  {row['status']}  {_who(row['funding_user'])}  {_agent(row['agent'])}  {row['task']}  "
+        f"{row['id']}  {row['status']}  {_who(row['funding_user'])}  {_agent(row['agent'])}  {_plain(row['task'])}  "
         f"${row['settled_usd']} settled + ${row['pending_usd']} pending of ${row['amount_usd']} "
         f"({row['usage_window']['kind']})  {remaining}  expires {row['expires_at']}"
     )
@@ -636,7 +663,7 @@ def mandate_revoke(
         return
     typer.echo(f"Mandate {body['after']['id']}: {body['before']['status']} → {body['after']['status']}")
     if body["after"]["revoke_reason"]:
-        typer.echo(f"reason: {body['after']['revoke_reason']}")
+        typer.echo(f"reason: {_plain(body['after']['revoke_reason'])}")
     _print_exposure(body)
 
 
@@ -674,7 +701,7 @@ def people(
 
 def _merchant_line(row: dict) -> str:
     limits = f"  daily={_usd(row['daily_usd'])} monthly={_usd(row['monthly_usd'])}" if row["daily_usd"] else ""
-    return f"{row['id']}  {row['origin']}  {row['status']}{limits}"
+    return f"{row['id']}  {_plain(row['origin'])}  {row['status']}{limits}"
 
 
 @admin_wallet_app.command("merchants")
@@ -719,8 +746,8 @@ def notices(
         return
     for row in rows:
         delivered = f"delivered {row['delivered_at']}" if row["delivered_at"] else "not delivered"
-        typer.echo(f"{row['created_at']}  {row['kind']}  {row['title']}  ({delivered})")
-        typer.echo(f"  {row['message']}")
+        typer.echo(f"{row['created_at']}  {row['kind']}  {_plain(row['title'])}  ({delivered})")
+        typer.echo(f"  {_plain(row['message'])}")
 
 
 def _patch_merchant(merchant_id: str, payload: dict, as_json: bool) -> None:
@@ -732,7 +759,7 @@ def _patch_merchant(merchant_id: str, payload: dict, as_json: bool) -> None:
         typer.echo(json.dumps(body, indent=2))
         return
     before, after = body["before"], body["after"]
-    typer.echo(f"Merchant {after['origin']} ({after['id']}): {before['status']} → {after['status']}")
+    typer.echo(f"Merchant {_plain(after['origin'])} ({after['id']}): {before['status']} → {after['status']}")
     typer.echo(f"  now: {_merchant_line(after)}")
     _print_exposure(body)
 
@@ -792,7 +819,7 @@ def _wallet_control(action: str, payload: dict, as_json: bool) -> None:
     if after["status_changed_by"] is not None:
         typer.echo(f"  changed by {_who(after['status_changed_by'])} at {after['status_changed_at']}")
     if after["status_reason"]:
-        typer.echo(f"  reason: {after['status_reason']}")
+        typer.echo(f"  reason: {_plain(after['status_reason'])}")
     _print_exposure(body)
 
 

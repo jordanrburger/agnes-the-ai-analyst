@@ -26,3 +26,11 @@
 - `agnes admin wallet purchases` takes a repeatable `--state`, `--sort`,
   `--order`, `--cursor` and `--all`; `--csv` streams the uncapped export to
   stdout and prints the applied filters and its as-of time to stderr.
+  `--csv` cannot be combined with `--json`, `--all`, `--cursor` or `--limit`.
+  With `--all`, the output says when the first and the last page were read
+  (`first_as_of` in JSON).
+- **BREAKING** `agnes admin wallet allowance list` shows every allowance by
+  default and says how many of the total it printed; `--json` returns
+  `{"allowances", "total", "complete"}` instead of a bare list.
+- `agnes admin wallet` strips control characters from text written by agents,
+  merchants or people before printing it; `--json` stays verbatim.
