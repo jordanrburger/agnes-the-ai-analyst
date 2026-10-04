@@ -1,5 +1,7 @@
 import re
 import shlex
+from ipaddress import ip_address
+from urllib.parse import urlsplit
 
 from fastapi.responses import JSONResponse
 from packaging.version import InvalidVersion, Version
@@ -36,12 +38,25 @@ def safe_base_url(candidate: str) -> str | None:
     return base if _SAFE_BASE_URL_RE.match(base) else None
 
 
+def _is_loopback(url: str) -> bool:
+    host = (urlsplit(url).hostname or "").lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def _base_url(request: Request) -> str | None:
     try:
         configured = get_public_url()
     except Exception:  # noqa: BLE001
         configured = ""
-    return safe_base_url(configured or str(request.base_url))
+    from_request = str(request.base_url)
+    if configured and _is_loopback(configured) and not _is_loopback(from_request):
+        configured = ""
+    return safe_base_url(configured or from_request)
 
 
 def upgrade_required_message(version: str, os_name: str, base_url: str | None) -> str:

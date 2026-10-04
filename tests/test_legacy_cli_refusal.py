@@ -105,3 +105,22 @@ def test_windows_message_points_to_the_guided_setup():
     assert "https://agnes.example.com/how-it-works#cli" in message
     assert "/cli/wheel/" not in message
     assert "install.sh" not in message
+
+
+def test_loopback_pinned_origin_yields_to_a_remote_request_host(client, monkeypatch):
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    monkeypatch.setattr("app.legacy_cli.get_public_url", lambda: "http://localhost:8000")
+
+    resp = client.get("https://agnes.example.com/api/version", headers={"User-Agent": "agnes/0.95.0 (darwin)"})
+
+    detail = resp.json()["detail"]
+    assert "curl -fsSL https://agnes.example.com/cli/install.sh | bash" in detail
+    assert "localhost" not in detail
+
+
+def test_loopback_pinned_origin_is_kept_for_a_local_request(client, monkeypatch):
+    monkeypatch.setattr("app.legacy_cli.get_public_url", lambda: "http://127.0.0.1:8000")
+
+    resp = client.get("http://localhost/api/version", headers={"User-Agent": "agnes/0.95.0 (darwin)"})
+
+    assert "curl -fsSL http://127.0.0.1:8000/cli/install.sh | bash" in resp.json()["detail"]
