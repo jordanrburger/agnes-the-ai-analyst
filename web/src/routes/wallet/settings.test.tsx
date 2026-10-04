@@ -221,7 +221,9 @@ describe('WalletPage settings', () => {
       ...noticeSettings({ eligible_for: 'addressed_only' }),
       'GET /api/v1/wallet/overview': () => json({ detail: 'Access denied' }, 403),
     })
-    expect(await screen.findByRole('heading', { level: 1, name: 'Wallet notifications' })).toBeTruthy()
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Wallet notifications' }),
+    ).toBeTruthy()
     const notifications = section('notifications')
     expect(await notifications.findByRole('radio', { name: /Every notice/ })).toBeChecked()
     expect(screen.queryByRole('button', { name: 'Freeze wallet' })).toBeNull()

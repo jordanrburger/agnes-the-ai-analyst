@@ -314,7 +314,13 @@ describe('Wallet allowances', () => {
     renderAt(PAGE, {
       'GET /api/v1/wallet/allowances': () =>
         json([
-          { ...ALLOWANCE, set_by: null, daily_usd: '10', used_today_usd: '1', pending_today_usd: '0' },
+          {
+            ...ALLOWANCE,
+            set_by: null,
+            daily_usd: '10',
+            used_today_usd: '1',
+            pending_today_usd: '0',
+          },
           {
             ...ALLOWANCE,
             set_by: null,
@@ -350,7 +356,13 @@ describe('Wallet allowances', () => {
     renderAt(PAGE, {
       'GET /api/v1/wallet/allowances': () =>
         json([
-          { ...ALLOWANCE, set_by: null, daily_usd: '0', used_today_usd: '1', pending_today_usd: '0' },
+          {
+            ...ALLOWANCE,
+            set_by: null,
+            daily_usd: '0',
+            used_today_usd: '1',
+            pending_today_usd: '0',
+          },
         ]),
     })
     await screen.findByText('Ada Lovelace')

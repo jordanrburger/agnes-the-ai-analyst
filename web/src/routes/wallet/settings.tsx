@@ -16,7 +16,8 @@ export const Route = createFileRoute('/wallet/settings')({
 function WalletSettingsRoute() {
   const shell = useWalletShell('settings')
   const overview = shell.overview.data
-  const personalOnly = shell.overview.error instanceof ApiError && shell.overview.error.status === 403
+  const personalOnly =
+    shell.overview.error instanceof ApiError && shell.overview.error.status === 403
 
   if (personalOnly)
     return (
