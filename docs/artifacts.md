@@ -1602,7 +1602,33 @@ never does.
 | Reader host | `POST /p/{share_id}/comments` (`exact` → passage, else document) | `GET /p/{share_id}/comments` | — | `POST /p/{share_id}/comments/{thread_id}/status` |
 | CLI | `agnes artifact comment <id\|link> --file x.md [--title]` · `--quote Q --version N --body B` | `agnes artifact comments <id\|link> [--status open] [--kind document]` | `… comments <id\|link> --thread T` | `agnes artifact comment-status <id\|link> <thread> --addressed-in N \| --dismiss [--note] \| --reopen` |
 | MCP | `artifact_comment` (`quote=` for a passage) | `artifact_comments` | `artifact_comment_get` | `artifact_comment_status` |
-| Web | review page (select text, or the document-comment box) · *Write a document comment* on `/artifacts/{id}` | *Comments* panel with Open / Addressed / Dismissed filter | expand a card | *Mark addressed in vN* / *Dismiss* / *Withdraw* / *Reopen* · *Incorporate into a new version* (below) |
+| Web | review page (select text, or the document-comment box) · *Write a document comment* on `/artifacts/{id}` | *Comments* panel with Open / Addressed / Dismissed filter; the review page's thread list (below) | expand a card | *Mark addressed in vN* / *Dismiss* / *Withdraw* / *Reopen* · *Incorporate into a new version* (below) |
+
+**The review page's thread list.** `GET /p/{share_id}/comments` returns every
+thread the caller may see; which of them the page shows is decided in the
+browser (`app/web/static/artifacts/review.js`). It opens on the `open` ones:
+an addressed or dismissed thread is hidden, card and in-document highlight
+alike, until the reader picks another status or *Clear filters*. Status,
+order, the People filter and *Clear filters* sit in one menu behind the
+*Filter and sort threads* icon button (`rv-filter-btn` → `rv-filter-pop`),
+which carries a dot while a filter hides a thread, so the only things above
+the list are the count and that button; the people list is a dropdown that
+hangs under the *People* field (`rv-people-field`), over the menu rather than
+inside its layout, rendered when the reader enters the field (focus, click or
+typing) and closed when a click or the focus goes anywhere else in the menu. The menu closes on a click outside it, listened for
+in the capture phase: the comment fields stop click propagation for their
+mention picker, so a bubbling listener on the document never saw a click into
+them. The count
+reads "N of M threads" whenever something is hidden, and a page whose threads
+are all resolved says how many are hidden instead of looking empty. A fragment
+link (`#rv-thread-<id>`, `#rv-reply-<id>`) to a hidden thread switches that
+page load to *All statuses* without touching the remembered choice, so a link
+from a notification or the chat agent never lands on nothing. The list is
+newest first, or oldest first on request; under oldest first a just-posted
+comment is scrolled into view. Status and order are remembered per browser in
+`localStorage` on the reader host (`agnes.review.status-filter`,
+`agnes.review.thread-order`), validated against the known values on read; a
+browser that refuses storage simply gets the defaults every time.
 
 **Incorporate into a new version.** On `/artifacts/{id}` every OPEN comment
 offers an Editor one more button, *Incorporate into a new version*, shown

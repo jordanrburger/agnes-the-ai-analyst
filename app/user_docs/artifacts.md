@@ -106,11 +106,26 @@ section of the same document still scroll to it.
 The side panel lists comments newest first, so a comment you just posted
 appears right below the box you wrote it in.
 
+The side panel opens on the comments that are still **open**. Comments already
+addressed in a version, and dismissed ones, are hidden along with their
+highlights in the document, and the thread count reads "3 of 12 threads" while
+any are hidden. The **Filter and sort threads** button, marked with a dot
+while it hides something, opens a small menu: choose **All statuses**,
+**Addressed** or **Dismissed** under *Status*, or use **Clear filters**, to
+see the rest. The highlights in the document always match the threads the
+list shows. Under *Order*, switch to **Oldest first** to read the comments in
+the order they were written; a comment you post then lands at the end of the
+list and the panel scrolls to it. A link to one comment always shows that
+comment, whatever its status. Your status and order choices are remembered in
+your browser for every artifact you review.
+
 Click a passage comment in the side panel to scroll the document to the
 quoted passage; its highlight flashes briefly so you can spot it.
 
-When a thread list has comments from at least two people, the review page
-offers a **People** filter. Pick one or more people to see only the threads
+When a thread list has comments from at least two people, the **Filter and
+sort threads** menu has a *People* field; click into it and the list of
+people drops down. Pick
+one or more people to see only the threads
 they wrote or replied to (a mention does not count), search the list by name,
 or choose **Me** for your own threads. You can combine it with the status
 filter. Clicking an author's name in a thread or reply filters to that person
