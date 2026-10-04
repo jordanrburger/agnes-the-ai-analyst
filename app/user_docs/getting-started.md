@@ -137,8 +137,9 @@ Your account menu (your name or picture) holds your personal pages:
 
 The menu also has a **Theme** switch: light, dark, or the system setting.
 Until you pick one, {{ brand }} follows your operating system, so a computer
-set to dark mode gets the dark theme. Your choice is remembered in this
-browser.
+set to dark mode gets the dark theme. The exception is an instance your
+admin has set to dark: it starts dark whatever your operating system says.
+Your choice is remembered in this browser.
 
 ## Tips for your first week
 
