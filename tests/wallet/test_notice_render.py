@@ -52,6 +52,7 @@ def test_access_notice_texts_never_contain_token():
         "access.expiring",
         "access.expired",
         "access.low_balance",
+        "access.delivery_recovered",
     )
     titles = set()
     for kind in ACCESS_NOTICE_KINDS:

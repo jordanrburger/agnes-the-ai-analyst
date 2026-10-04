@@ -250,10 +250,15 @@ def test_recovery_2xx_replaces_kept_error(repo):
 def test_delayed_stale_writer_cannot_overwrite(repo):
     cred, _ = _open(repo)
     _expire_lease(repo, cred["id"])
-    assert repo.claim_operation(cred["id"], from_statuses={"pending"})
-    assert not repo.store_recovery(cred["id"], cred["operation_token"], 200, b"stale")
+    token = repo.claim_operation(cred["id"], from_statuses={"pending"})
+    assert repo.store_recovery(cred["id"], token, 200, b"current")
+    from src.repositories.wallet_access_pg import OperationLost
+
+    with pytest.raises(OperationLost):
+        repo.store_recovery(cred["id"], cred["operation_token"], 200, b"stale")
     assert not repo.store_credential(cred["id"], cred["operation_token"], "tok-stale")
-    assert _vault(repo, f"wallet_access/recovery/{cred['id']}") is None
+    assert json.loads(_vault(repo, f"wallet_access/recovery/{cred['id']}"))["body_b64"] == "Y3VycmVudA=="
+    assert _vault(repo, f"wallet_access/credential/{cred['id']}") is None
 
 
 def test_store_credential_is_immutable(repo):

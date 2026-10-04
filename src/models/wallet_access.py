@@ -68,7 +68,7 @@ class PurchasedAccess(Base):
 
     __table_args__ = (
         CheckConstraint(
-            _in("status", ("provisioning", "active", "provisioning_failed", "expired", "revoked")),
+            _in("status", ("provisioning", "active", "provisioning_failed", "failed", "expired", "revoked")),
             name="ck_purchased_access_status",
         ),
         UniqueConstraint("mcp_source_id", name="uq_purchased_access_mcp_source"),

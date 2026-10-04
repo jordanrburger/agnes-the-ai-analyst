@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -10,6 +11,8 @@ from src.wallet.refusals import Refusal, WalletRefused
 if TYPE_CHECKING:
     from app.api.wallet_caller import WalletCaller
     from src.repositories.wallet_access_pg import SharingResult
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -127,7 +130,15 @@ def finance_unlock(access_id: str, by: str) -> bool:
 
 
 def finance_revoke(access_id: str, by: str, reason: str) -> bool:
-    return bool(_repo().revoke(access_id, by, reason))
+    revoked = bool(_repo().revoke(access_id, by, reason))
+    if revoked:
+        from src.wallet.access_provision import sync_projection
+
+        try:
+            sync_projection(access_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("purchased access projection sync after revoke failed (%s)", type(exc).__name__)
+    return revoked
 
 
 def _check_state(access: dict, now: datetime) -> None:
