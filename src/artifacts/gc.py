@@ -38,18 +38,13 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from src.artifacts.store_probe import WRITE_PROBE_PREFIX
 from src.audit_helpers import log_safe
 from src.object_store import ObjectStore
 
 logger = logging.getLogger(__name__)
 
-#: The two object-key namespaces GC ever touches (spec §"Object keys"):
-#: ``artifacts/{artifact_id}/v{n}/...`` and
-#: ``design-systems/{ds_id}/v{n}/bundle.json``. Anything outside these
-#: prefixes is none of this module's business, even if it lives in the same
-#: bucket (``artifacts.object_store.prefix`` is dedicated, but a future
-#: shared bucket is not something this sweep should assume away).
-_SWEPT_PREFIXES = ("artifacts/", "design-systems/")
+_SWEPT_PREFIXES = ("artifacts/", "design-systems/", WRITE_PROBE_PREFIX)
 
 #: A wave-2 live-data snapshot object:
 #: ``artifacts/{id}/data/g{gen}.{start}.{nonce}/...`` where ``start`` is the
@@ -223,38 +218,13 @@ def _design_system_referenced_keys(ds_repo: Any) -> set[str]:
 
 
 def _object_age_seconds(store: ObjectStore, key: str) -> float | None:
-    """Best-effort object age in seconds, or ``None`` when it cannot be
-    determined.
-
-    The :class:`~src.object_store.ObjectStore` protocol exposes no
-    last-modified timestamp (``head_md5`` answers "is this the object I
-    uploaded", not "when"). For the real ``S3ObjectStore`` backend this
-    duck-types onto its private ``boto3`` client to read ``LastModified``
-    off a HEAD request — the same request shape ``head_md5`` itself makes,
-    hence "head_md5-style" — degrading to ``None`` for any other
-    ``ObjectStore`` implementation (including every test double), which is
-    exactly the "unknown" case :func:`reconcile` already treats
-    conservatively (see its docstring).
-
-    Monkeypatched directly in ``tests/artifacts/test_gc.py`` to exercise
-    the "provably old" branch without a real bucket.
-    """
-    client = getattr(store, "_client", None)
-    bucket = getattr(store, "bucket", None)
-    key_fn = getattr(store, "_key", None)
-    if client is None or bucket is None or key_fn is None:
-        return None
     try:
-        response = client.head_object(Bucket=bucket, Key=key_fn(key))
-    except Exception:  # noqa: BLE001 - any failure here just means "unknown"
+        modified = store.last_modified(key)
+    except Exception:  # noqa: BLE001
         return None
-    last_modified = response.get("LastModified")
-    if last_modified is None:
+    if modified is None:
         return None
-    try:
-        return (datetime.now(UTC) - last_modified).total_seconds()
-    except Exception:  # noqa: BLE001 - malformed/naive timestamp -> unknown
-        return None
+    return (datetime.now(UTC) - modified).total_seconds()
 
 
 def reconcile(
@@ -287,11 +257,8 @@ def reconcile(
     to outlast the longest refresh a manifest can legally run.
 
     Single-run guarded by the ``artifacts-reconcile`` coordination
-    lease: a second call while one is in flight returns immediately with
-    ``{"skipped": "lock_held", "unknown_deleted": 0, "missing": []}``
+    lease: a second call while one is in flight returns immediately
     instead of racing the same bucket listing.
-
-    Returns ``{"unknown_deleted": n, "missing": [keys]}``.
     """
     from app.coordination.base import CoordinationUnavailable
     from app.coordination.factory import coordination
@@ -307,7 +274,7 @@ def reconcile(
             held_by_us = this_holder
         else:
             logger.info("artifacts-reconcile: lease already held by another run — skipping")
-            return {"unknown_deleted": 0, "missing": [], "skipped": "lock_held"}
+            return {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": [], "skipped": "lock_held"}
     except CoordinationUnavailable:
         logger.warning("artifacts-reconcile: coordination backend unavailable; proceeding unserialized")
 
@@ -331,6 +298,19 @@ def reconcile(
                 pass
 
 
+_MIN_PART_AGE_SECONDS = 3600
+
+
+def _sweep_stale_parts(store: ObjectStore, older_than_seconds: float) -> None:
+    from src.artifacts.store_local import LocalDiskObjectStore
+
+    if not isinstance(store, LocalDiskObjectStore):
+        return
+    swept = store.sweep_stale_parts(older_than_seconds)
+    if swept:
+        logger.info("artifacts-reconcile: removed %d abandoned partial upload file(s)", swept)
+
+
 def _reconcile_locked(
     *, repo: Any, store: ObjectStore, grace_seconds: int, design_systems_repo: Any, data_grace_seconds: int
 ) -> dict:
@@ -349,6 +329,7 @@ def _reconcile_locked(
     pending = {row["object_key"] for row in repo.pending_blob_deletions(limit=_RECONCILE_OUTBOX_PAGE)}
 
     unknown_deleted = 0
+    skipped_unknown_age = 0
     seen: set[str] = set()
     for prefix in _SWEPT_PREFIXES:
         for key in store.list_keys(prefix):
@@ -364,9 +345,13 @@ def _reconcile_locked(
             # ``queries.json`` not yet committed or a design-system bundle
             # uploaded ahead of its commit is legitimately unreferenced here.
             # The next pass retries; deleting would orphan a live version.
-            if age is not None and age >= grace_seconds:
+            if age is None:
+                skipped_unknown_age += 1
+            elif age >= grace_seconds:
                 store.delete_object(key)
                 unknown_deleted += 1
+
+    _sweep_stale_parts(store, max(grace_seconds, _MIN_PART_AGE_SECONDS))
 
     missing = sorted(key for key in referenced if key not in seen)
     for key in missing:
@@ -379,4 +364,9 @@ def _reconcile_locked(
             client_kind="system",
         )
 
-    return {"unknown_deleted": unknown_deleted, "missing": missing}
+    if skipped_unknown_age:
+        logger.warning(
+            "artifacts-reconcile: kept %d unreferenced object(s) whose age the store could not report",
+            skipped_unknown_age,
+        )
+    return {"unknown_deleted": unknown_deleted, "skipped_unknown_age": skipped_unknown_age, "missing": missing}

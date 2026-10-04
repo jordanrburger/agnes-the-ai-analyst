@@ -17,6 +17,7 @@ from tests.db_pg.test_issue_reports_pg import REPO_ROOT
 
 @pytest.fixture
 def world(pg_engine, monkeypatch):
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))

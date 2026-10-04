@@ -77,7 +77,7 @@ def test_body_is_the_spec_shape(client):
         "external_identity",
     }
     assert set(body["features"]) == {"can_chat", "can_agent_profiles", "can_news", "password_auth", "data_apps"}
-    assert set(body["brand"]) == {"name"}
+    assert set(body["brand"]) == {"name", "short"}
     assert set(body["instance"]) == {"id", "web_url"}
     assert set(body["journey"]) == {"started", "completed_steps", "total_steps"}
     # Nullable (task-7-review I-3): None when unresolvable/unavailable
@@ -203,3 +203,17 @@ def test_web_url_falls_back_to_the_requests_own_origin_when_unconfigured(client,
     assert web_url, "web_url must never be empty"
     assert web_url.startswith("http")
     assert not web_url.endswith("/")
+
+
+def test_brand_short_is_distinct_from_the_full_brand_when_configured(client, monkeypatch):
+    monkeypatch.setenv("AGNES_INSTANCE_BRAND", "Acme Data Analyst")
+    monkeypatch.setenv("AGNES_INSTANCE_BRAND_SHORT", "Acme")
+    brand = _get(client, client["analyst_token"]).json()["brand"]
+    assert brand == {"name": "Acme Data Analyst", "short": "Acme"}
+
+
+def test_brand_short_falls_back_to_the_full_brand(client, monkeypatch):
+    monkeypatch.setenv("AGNES_INSTANCE_BRAND", "Acme Data Analyst")
+    monkeypatch.delenv("AGNES_INSTANCE_BRAND_SHORT", raising=False)
+    brand = _get(client, client["analyst_token"]).json()["brand"]
+    assert brand == {"name": "Acme Data Analyst", "short": "Acme Data Analyst"}

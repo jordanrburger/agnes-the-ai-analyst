@@ -47,6 +47,7 @@ def _filters(
     status: str | None = None,
     kind: str | None = None,
     author_user_id: str | None = None,
+    origin: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     where = ["artifact_id = :pid"]
     params: dict[str, Any] = {"pid": artifact_id}
@@ -60,6 +61,9 @@ def _filters(
         where.append("selector IS NOT NULL")
     elif kind == "document":
         where.append("selector IS NULL")
+    if origin is not None:
+        where.append("origin = :origin")
+        params["origin"] = origin
     # "Own threads only".
     if author_user_id is not None:
         where.append("author_user_id = :uid")
@@ -86,6 +90,7 @@ class ArtifactCommentsPgRepository:
         title: str | None = None,
         author_user_id: str | None = None,
         mention_user_ids: list[str] | tuple[str, ...] = (),
+        origin: str = "comment",
     ) -> dict[str, Any]:
         """``selector=None`` makes a document comment."""
         thread_id = f"pct_{uuid4().hex[:16]}"
@@ -95,8 +100,8 @@ class ArtifactCommentsPgRepository:
                     sa.text(
                         """
                         INSERT INTO artifact_comment_threads
-                          (id, artifact_id, version_number, selector, title, body, author_user_id)
-                        VALUES (:id, :pid, :n, CAST(:sel AS jsonb), :title, :body, :uid)
+                          (id, artifact_id, version_number, selector, title, body, author_user_id, origin)
+                        VALUES (:id, :pid, :n, CAST(:sel AS jsonb), :title, :body, :uid, :origin)
                         RETURNING *
                         """
                     ),
@@ -108,6 +113,7 @@ class ArtifactCommentsPgRepository:
                         "title": title,
                         "body": body,
                         "uid": author_user_id,
+                        "origin": origin,
                     },
                 )
                 .mappings()
@@ -140,6 +146,7 @@ class ArtifactCommentsPgRepository:
         status: str | None = None,
         kind: str | None = None,
         author_user_id: str | None = None,
+        origin: str | None = None,
     ) -> list[dict[str, Any]]:
         """Threads with their replies embedded, oldest first.
 
@@ -155,6 +162,7 @@ class ArtifactCommentsPgRepository:
             status=status,
             kind=kind,
             author_user_id=author_user_id,
+            origin=origin,
         )
         with self._engine.connect() as conn:
             rows = (

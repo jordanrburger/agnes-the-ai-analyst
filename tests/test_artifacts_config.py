@@ -149,15 +149,17 @@ def test_object_store_config_resolves_indirected_keys(monkeypatch):
     monkeypatch.setenv("AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY_ENV", "PUB_SK")
     monkeypatch.setenv("PUB_AK", "ak")
     monkeypatch.setenv("PUB_SK", "sk")
+    monkeypatch.setattr(ic, "_artifacts_store_vault_pair", lambda: (None, None))
     cfg = ic.artifacts_object_store_config()
     assert cfg == {
+        "backend": "s3",
         "bucket": "pubs",
         "endpoint_url": None,
         "prefix": "agnes/artifacts",
         "region": None,
-        "access_key": "ak",
-        "secret_key": "sk",
     }
+    creds = ic.artifacts_object_store_credentials()
+    assert (creds.source, creds.access_key, creds.secret_key) == ("legacy_env", "ak", "sk")
 
 
 def test_limits_defaults(monkeypatch):

@@ -406,6 +406,7 @@ class TestToolRegistration:
             # Triple-surface with GET /api/glossary/search + `agnes glossary
             # search`.
             "glossary_search",
+            "glossary_get",
             # The metric REGISTRY (`metric_definitions`) — the canonical SQL
             # and business rules an agent must adapt rather than invent.
             # Triple-surface with GET /api/metrics + GET /api/metrics/{id} +
@@ -661,6 +662,21 @@ class TestToolRegistration:
             # /api/v1/agents/{slug}/runs/{run_id}/outcome and
             # `agnes agent run outcome`.
             "agent_run_report_outcome",
+            "wallet_overview",
+            "wallet_purchases",
+            "wallet_access_overview",
+            "wallet_paid_fetch",
+            "wallet_status",
+            "wallet_discover",
+            "wallet_buy_access",
+            "wallet_access_list",
+            "wallet_access_share",
+            "wallet_access_usage",
+            "apify_search_actors",
+            "apify_fetch_actor_details",
+            "apify_call_actor",
+            "apify_get_actor_run",
+            "apify_get_dataset_items",
             # Hosted data apps (data-apps platform plan, Task 11) — list/get
             # for any authenticated user with view access, deploy/logs for
             # app owner or Admin. Triple-surface with /api/data-apps* +
@@ -730,6 +746,7 @@ class TestToolRegistration:
             "artifact_update",
             "artifact_get",
             "artifact_list",
+            "artifact_facets",
             "artifact_tag",
             "artifact_set_summary",
             "artifact_suggest_summary",
@@ -751,6 +768,9 @@ class TestToolRegistration:
             "artifact_webhook_test",
             "design_system_list",
             "design_system_get",
+            "content_system_list",
+            "content_system_get",
+            "content_system_check",
             "admin_artifacts_gc",
             "admin_artifacts_audience",
             "artifact_code_review",
@@ -2360,3 +2380,4 @@ class TestCollectionGetBudget:
         }
         out = self._get(mod, detail, files_page)
         assert out["files_next_offset"] is None
+

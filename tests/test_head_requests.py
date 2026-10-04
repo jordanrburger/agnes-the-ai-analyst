@@ -1,0 +1,193 @@
+import asyncio
+
+import pytest
+from fastapi import FastAPI
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.testclient import TestClient
+from starlette.middleware.gzip import GZipMiddleware
+
+from app.middleware.head_as_get import HeadAsGetMiddleware
+
+
+def _asgi_head(app, path, headers=(), extensions=None):
+    sent = []
+    request_consumed = asyncio.Event()
+
+    async def receive():
+        if not request_consumed.is_set():
+            request_consumed.set()
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await asyncio.Event().wait()
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "HEAD",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "root_path": "",
+        "query_string": b"",
+        "headers": [(k.lower().encode(), v.encode()) for k, v in headers],
+        "client": ("testclient", 50000),
+        "server": ("testserver", 80),
+        "extensions": extensions or {},
+    }
+    asyncio.run(app(scope, receive, send))
+    return sent
+
+
+def _body_bytes(sent):
+    return b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+
+
+def _streaming_app(progress):
+    app = FastAPI()
+
+    @app.get("/stream")
+    def stream():
+        async def events():
+            try:
+                yield b"first chunk\n"
+                progress.append("first")
+                await asyncio.sleep(30)
+                yield b"second chunk\n"
+                progress.append("second")
+            finally:
+                progress.append("closed")
+
+        return StreamingResponse(events(), media_type="text/event-stream")
+
+    return app
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch, shared_app):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    return TestClient(shared_app)
+
+
+@pytest.mark.parametrize("path", ["/", "/login", "/api/health"])
+def test_head_answers_like_get_without_body(client, path):
+    got = client.get(path, follow_redirects=False)
+    head = client.head(path, follow_redirects=False)
+    assert head.status_code == got.status_code
+    assert head.status_code != 405
+    assert head.content == b""
+    assert head.headers.get("content-type") == got.headers.get("content-type")
+    assert head.headers["x-content-type-options"] == "nosniff"
+
+
+def test_head_health_is_200(client):
+    head = client.head("/api/health")
+    assert head.status_code == 200
+    assert head.content == b""
+    assert int(head.headers["content-length"]) > 0
+
+
+def test_head_on_unknown_path_stays_404(client):
+    assert client.head("/no/such/path/anywhere").status_code == 404
+
+
+def test_head_on_post_only_route_matches_get(client):
+    assert client.head("/auth/bootstrap").status_code == client.get("/auth/bootstrap").status_code
+
+
+def test_head_is_not_audited(client, monkeypatch):
+    from app.middleware import audit_fallback
+
+    written = []
+    monkeypatch.setattr(audit_fallback, "log_safe", lambda **kw: written.append(kw))
+    client.head("/api/health")
+    assert written == []
+
+
+def test_head_on_declared_read_route_writes_no_audit_row(tmp_path, monkeypatch, seeded_app):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    client = seeded_app["client"]
+    headers = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
+    resp = client.head("/api/collections/search", params={"q": "head-probe"}, headers=headers)
+    assert resp.status_code == 200
+    assert resp.content == b""
+
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="collection.search", limit=10)
+    assert [r for r in rows if r["resource"] == "/api/collections/search"] == []
+
+
+def test_middleware_restores_head_method_for_outer_layers():
+    seen = {}
+    app = FastAPI()
+
+    @app.get("/ping")
+    def ping():
+        return {"ok": True}
+
+    class Outer:
+        def __init__(self, inner):
+            self.inner = inner
+
+        async def __call__(self, scope, receive, send):
+            await self.inner(scope, receive, send)
+            seen["after"] = scope["method"]
+
+    wrapped = Outer(HeadAsGetMiddleware(app))
+    resp = TestClient(wrapped).head("/ping")
+    assert resp.status_code == 200
+    assert resp.content == b""
+    assert seen["after"] == "HEAD"
+
+
+def test_post_is_untouched():
+    app = FastAPI()
+    calls = []
+
+    @app.post("/p")
+    def p():
+        calls.append(1)
+        return {"ok": True}
+
+    resp = TestClient(HeadAsGetMiddleware(app)).post("/p")
+    assert resp.status_code == 200
+    assert resp.json() == {"ok": True}
+    assert calls == [1]
+
+
+def test_head_on_a_stream_answers_after_the_first_chunk_and_closes_the_generator():
+    progress = []
+    sent = _asgi_head(HeadAsGetMiddleware(_streaming_app(progress)), "/stream")
+    assert [m["type"] for m in sent] == ["http.response.start", "http.response.body"]
+    assert sent[0]["status"] == 200
+    assert _body_bytes(sent) == b""
+    assert sent[-1]["more_body"] is False
+    assert progress == ["closed"]
+
+
+def test_head_sends_no_bytes_through_an_outer_gzip_layer():
+    progress = []
+    app = GZipMiddleware(HeadAsGetMiddleware(_streaming_app(progress)), minimum_size=1)
+    sent = _asgi_head(app, "/stream", headers=[("accept-encoding", "gzip")])
+    assert sent[0]["type"] == "http.response.start"
+    assert _body_bytes(sent) == b""
+    assert sent[-1]["more_body"] is False
+
+
+def test_head_on_a_file_download_never_forwards_pathsend(tmp_path):
+    target = tmp_path / "orders.parquet"
+    target.write_bytes(b"PAR1" + b"x" * 64)
+    app = FastAPI()
+
+    @app.get("/download")
+    def download():
+        return FileResponse(str(target), filename="orders.parquet")
+
+    sent = _asgi_head(HeadAsGetMiddleware(app), "/download", extensions={"http.response.pathsend": {}})
+    assert [m["type"] for m in sent] == ["http.response.start", "http.response.body"]
+    headers = dict(sent[0]["headers"])
+    assert headers[b"content-length"] == str(68).encode()
+    assert _body_bytes(sent) == b""

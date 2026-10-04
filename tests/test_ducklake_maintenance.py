@@ -153,6 +153,8 @@ class TestRegistration:
             "artifacts-expiry-reminders",
             "artifacts-usage-telemetry-flush",
             "artifacts-usage-daily",
+            "wallet-reconcile",
+            "wallet-catalog-sync",
             "artifacts-refresh",
             "artifact-webhook-deliver",
             "artifact-watch-deliver",

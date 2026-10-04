@@ -737,6 +737,9 @@ async def add_tool_to_package(
     tool = tool_repo.get(payload.tool_id)
     if not tool:
         raise HTTPException(status_code=404, detail="tool_not_found")
+    from app.api.mcp_policy import refuse_purchased_access_source
+
+    refuse_purchased_access_source(tool.get("source_id"), user_id=user.get("id"), surface="data_package_tool")
     added = repo.add_tool(pkg_id, payload.tool_id)
     if added:
         _audit(

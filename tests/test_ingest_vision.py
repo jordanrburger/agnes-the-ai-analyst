@@ -41,7 +41,11 @@ def _img_file(corpus_slug, tmp_path):
 def test_runner_indexes_image_when_vision_returns_text(e2e_env, tmp_path, monkeypatch):
     from src.ingest import vision
 
-    monkeypatch.setattr(vision, "extract_image_text", lambda path, *, ext: "transcribed text from the scan")
+    monkeypatch.setattr(
+        vision,
+        "transcribe_image",
+        lambda path, *, ext: vision.VisionResult("transcribed text from the scan", "ok"),
+    )
     from src.ingest.runner import ingest_file
     from src.repositories import corpus_chunks_repo, corpus_files_repo
 
@@ -56,7 +60,7 @@ def test_runner_indexes_image_when_vision_returns_text(e2e_env, tmp_path, monkey
 def test_runner_leaves_image_pending_without_vision(e2e_env, tmp_path, monkeypatch):
     from src.ingest import vision
 
-    monkeypatch.setattr(vision, "extract_image_text", lambda path, *, ext: None)
+    monkeypatch.setattr(vision, "transcribe_image", lambda path, *, ext: vision.VisionResult(None, "unconfigured"))
     from src.ingest.runner import ingest_file
     from src.repositories import corpus_files_repo
 

@@ -437,6 +437,18 @@ per-user workspace, and the composer then names the file in the message it
 sends (*"[Attached file: uploads/<name> …]"*). Making that path true inside
 the sandbox is the provider's job.
 
+On disk an upload is keyed by its id, not its name:
+`uploads/.objects/<id>/<name>` (`storage = 'by_id'` in `chat_uploads`; rows
+that predate it are `flat`, `uploads/<name>`). The `(owner, owning chat, name)`
+triple is unique, so the same name uploaded into another chat is a separate
+file and never touches the first chat's bytes or visibility row, while
+uploading it into the same chat again replaces that chat's file. Every
+delivery path resolves what a chat may see through
+`sandbox_uploads.visible_upload_paths` (display name to storage path), so the
+sandbox path stays `uploads/<name>` whatever the layout. Two visible uploads of
+one name in a chat (an attached file and the chat's own) resolve to the newest;
+attaching into a chat that already has the name is refused with `409`.
+
 | Provider | How |
 |---|---|
 | `docker` | `uploads` is in `WORKSPACE_LINK_ENTRIES` (`app/chat/workdir.py`), so the session dir symlinks the LIVE workspace directory and a file pasted mid-session is simply there |
@@ -448,8 +460,13 @@ newest-first), a turn by the engine's 1 MiB API body limit after base64
 inflation — so roughly a pasted screenshot or a small CSV, not a 20 MiB deck.
 A large file attached to a RUNNING conversation therefore reaches the sandbox
 only when the engine next starts a fresh agent process; rather than let the
-agent be asked for a path it does not have, that turn carries a line naming
-the file as undelivered, so it can say so and point at a new conversation.
+agent be asked for a path it does not have, a PDF, Word or PowerPoint file
+is passed as extracted text (`uploads/<name>.txt`, built from
+`src/ingest/text_extract.py` within what is left of the turn's budget, with a
+line telling the agent that images and charts are missing and whether the text
+was cut). Any other file, or a document with no readable text, instead makes
+that turn carry a line naming the file as undelivered, so the agent can say so
+and point at a new conversation.
 That line needs evidence, not a guess — the engine alone decides whether a
 turn materializes a payload or reconnects to a process that already read one,
 and a pre-warm can do it before Agnes holds a handle for the chat at all — so
@@ -1340,7 +1357,7 @@ clamps saved profiles at the next run. How each field lands per provider:
 
 | Field | docker provider | kai-agent provider |
 |---|---|---|
-| `run_budget_usd` | broker: `429 run_budget_exhausted` once the chat session's priced spend reaches it | same — the engine's LLM calls go through the same broker |
+| `run_budget_usd` | broker: `429 run_budget_exhausted` once the chat session's priced spend reaches it | same — the engine's LLM calls go through the same broker; the turn's error frame is `run_budget_exhausted` |
 | `max_turns` | runner env `AGNES_MAX_TURNS` → SDK `max_turns` | JWT claim `sandbox_profile.max_turns` |
 | `tool_timeout_s` | runner env `AGNES_PER_TOOL_CALL_SECONDS` (overrides `chat.per_tool_call_seconds`) | `sandbox_profile.tool_timeout_ms` |
 | `sandbox_template` | image from `chat.docker_images` (unmapped → `chat.docker_image`) | `sandbox_profile.template` → `KAI_SANDBOX_IMAGES` on the local gateway, or an E2B template |
@@ -1354,6 +1371,18 @@ claim is `{template?, allow_out, max_turns?, tool_timeout_ms?, turn_budget_usd?}
 no profile, so an engine that predates it sees the token it always did. The
 profile table is Postgres-only; on the DuckDB app-state backend the routes
 answer `501` and every enforcement point runs with the instance defaults.
+
+### Refused turns — named frames
+
+A refusal the engine answers on `POST /api/chat` is passed to the chat by name where its cause is known, and every other refusal stays an `error` frame of kind `engine_error`:
+
+| Engine answer | Frame |
+|---|---|
+| `429` with `type: rate_limit` (the per-person burst limit) | `{kind: "rate_limited", message, retry_after_seconds}` — the delay is the `Retry-After` header, else the largest number of seconds the body's top-level `message` names (a range such as "18-20 seconds" counts as its upper bound); the field is absent when the engine gave none. The web chat renders it as a wait ("Wait 18 seconds and try again"), not a failure |
+| `429` naming `run_budget_exhausted` | `{kind: "run_budget_exhausted", message}` |
+| anything else | `{kind: "engine_error", message}` |
+
+A turn the engine accepted and later fails with a generic stream `error` event is `engine_error`, unless the LLM broker refused a completion of that chat session for its run budget in the preceding five minutes, in which case the frame is `run_budget_exhausted`. The broker records that refusal in the coordination backend (`agent-run-budget-refused:<session id>`) and the engine provider consumes it when the turn's error arrives, so the marker works across replicas and never leaves the instance. Every turn clears any marker left from before it started (a refused turn that was cancelled, or ended without an error event), so a stale marker can never name a later turn's unrelated failure.
 
 ### Pre-warm — engine wire contract
 

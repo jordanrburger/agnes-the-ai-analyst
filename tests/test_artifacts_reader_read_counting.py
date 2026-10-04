@@ -140,3 +140,92 @@ def test_a_failed_download_presign_is_not_a_read(reader_client, reader_state, re
     response = reader_client.get(f"/p/{SHARE}/raw?download=1", follow_redirects=False)
     assert response.status_code == 404
     assert reads == []
+
+
+@pytest.fixture
+def stream_mode(monkeypatch):
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *path, default=None: "stream" if path == ("artifacts", "download_mode") else default,
+    )
+
+
+def test_stream_download_serves_an_attachment_and_records_one_read(reader_client, reads, stream_mode):
+    response = reader_client.get(f"/p/{SHARE}/raw?download=1", follow_redirects=False)
+    assert response.status_code == 200
+    assert "Hello world" in response.text
+    assert response.headers["content-disposition"].startswith('attachment; filename="')
+    assert response.headers["content-disposition"].endswith('-v1.html"')
+    assert [(r["version_number"], r["source"]) for r in reads] == [(1, "raw")]
+
+
+def test_stream_download_runs_under_the_stream_semaphore(reader_client, reads, stream_mode, monkeypatch):
+    import asyncio
+
+    from app.api import artifacts_reader
+
+    acquired: list[int] = []
+
+    class _Counting(asyncio.Semaphore):
+        async def acquire(self):
+            acquired.append(1)
+            return await super().acquire()
+
+    monkeypatch.setattr(artifacts_reader, "_stream_semaphore", lambda: _Counting(1))
+    assert reader_client.get(f"/p/{SHARE}/raw?download=1").status_code == 200
+    assert acquired == [1]
+
+
+def test_stream_download_of_a_missing_object_is_not_a_read(reader_client, reads, missing_blob, stream_mode):
+    response = reader_client.get(f"/p/{SHARE}/raw?download=1")
+    assert response.status_code == 404
+    assert reads == []
+
+
+def test_download_from_a_store_that_cannot_presign_streams_under_the_default_mode(
+    reader_client, reader_state, reads, tmp_path
+):
+    from src.artifacts.store_local import LocalDiskObjectStore
+
+    reader_state["service"].store = LocalDiskObjectStore(tmp_path / "blobs")
+    response = reader_client.get(f"/p/{SHARE}/raw?download=1", follow_redirects=False)
+
+    assert response.status_code == 200
+    assert response.headers["content-disposition"].startswith("attachment;")
+    assert len(reads) == 1
+
+
+def test_download_mode_resolution(monkeypatch):
+    from app import instance_config
+
+    def _set(value):
+        monkeypatch.setattr(
+            instance_config, "get_value", lambda *path, default=None: value if path[-1] == "download_mode" else default
+        )
+
+    _set(None)
+    assert instance_config.effective_download_mode() == "redirect"
+    _set("stream")
+    assert instance_config.effective_download_mode() == "stream"
+    _set("bogus")
+    assert instance_config.effective_download_mode() == "redirect"
+    _set("redirect")
+    assert instance_config.effective_download_mode(type("Store", (), {"can_presign": False})()) == "stream"
+    assert instance_config.effective_download_mode(type("Store", (), {"can_presign": True})()) == "redirect"
+
+
+@pytest.mark.parametrize(
+    "value,ok", [("redirect", True), ("stream", True), ("proxy", False), (1, False), (None, False)]
+)
+def test_admin_validation_of_download_mode(value, ok):
+    from fastapi import HTTPException
+
+    from app.api.admin import _validate_artifacts_section
+
+    sections = {"artifacts": {"download_mode": value}}
+    if ok:
+        _validate_artifacts_section(sections)
+    else:
+        with pytest.raises(HTTPException) as exc:
+            _validate_artifacts_section(sections)
+        assert exc.value.status_code == 422

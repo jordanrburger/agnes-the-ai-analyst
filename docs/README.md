@@ -21,7 +21,7 @@ Using the platform to analyze data.
 - [`metrics/`](metrics/) — canonical business-metric definitions (YAML)
 - [`semantic-layer.md`](semantic-layer.md) — Apache Ossie documents as the canonical semantic layer: sources, adapters, ownership, export
 - [`HEADLESS_USAGE.md`](HEADLESS_USAGE.md) — PAT auth for CI / headless clients
-- [`cli-multiple-instances.md`](cli-multiple-instances.md) — one CLI, several instances: a config directory per instance, and why `AGNES_SERVER` alone does not switch
+- [`cli-multiple-instances.md`](cli-multiple-instances.md) — one CLI, several instances: named CLI profiles, one per instance, and why `AGNES_SERVER` alone does not switch
 - [`api-reference.md`](api-reference.md) — REST API reference by area, with the gates and error codes each endpoint uses
 - [`cli-library.md`](cli-library.md) — `agnes library …`: one derivation behind the `/library` page, `GET /api/library*` and the CLI
 - [`issue-reporting.md`](issue-reporting.md) — "Report a problem": what the
@@ -112,6 +112,7 @@ Working on the Agnes codebase.
 - [`frontend-spa.md`](frontend-spa.md) — React SPA pages: the shell, `web/spa-routes.json`, the `/_legacy` twin, adding or flipping a page.
 - [`marketplace.md`](marketplace.md) — Claude Code marketplace ingestion + re-serving internals
 - [`global-distribution.md`](global-distribution.md) — Agnes skills + data in every repository (user-scope layer, remote MCP, fleet managed settings)
+- [`clients.md`](clients.md) — local coding clients (Claude Code, Codex): capability table, what each adapter writes, hooks review, CLI access, sessions, adding a client
 - [`superpowers/specs/2026-08-15-agnes-desktop-agent-cockpit-prd.md`](superpowers/specs/2026-08-15-agnes-desktop-agent-cockpit-prd.md) — PRD: developer-first desktop cockpit, agent-as-code, inspectable runs, and managed local sandbox
 - [`superpowers/plans/2026-08-15-macos-desktop-mvp-v2.md`](superpowers/plans/2026-08-15-macos-desktop-mvp-v2.md) — implementation plan: CLI-backed Agent Runs cockpit, structured AG-UI inspection, and request-scoped process lifecycle
 - [`superpowers/specs/2026-09-03-datadog-host-monitoring-design.md`](superpowers/specs/2026-09-03-datadog-host-monitoring-design.md) — design: opt-in Datadog host monitoring for a customer-instance VM (host, disks, containers, Postgres side-cars, TLS, watchdog bridge)

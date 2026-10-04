@@ -49,6 +49,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import re as _re
 import shutil
@@ -206,6 +207,7 @@ _CONFIG_DEFAULTS = {
     # entirely. A plain config key, not a switches.py entry — it's a
     # three-way mode, not a feature flag (see `_deploy_check_mode`).
     "deploy_checks": "warn",
+    "deploy_wait_seconds": 30,
     # App-owned tables (data-apps write-back path, task C) — flat integer
     # caps read by `src.data_apps.tables_service.TableLimits.from_config`.
     # Plain ints, not switches — see `config/instance.yaml.example`'s
@@ -322,7 +324,7 @@ def op_lease_ttl_s() -> float:
     Read at acquire time (not import time) so an operator's
     `APPS_RUNNER_UP_TIMEOUT` is honored without a code change.
     """
-    return up_timeout() + _OP_LEASE_MARGIN_S
+    return up_timeout() + _DEPLOY_WAIT_MAX_S + _OP_LEASE_MARGIN_S
 
 
 def _op_lease_name(slug: str) -> str:
@@ -398,6 +400,49 @@ def _deploy_check_mode() -> str:
     disabling the scan on a typo."""
     mode = _effective_config().get("deploy_checks", "warn")
     return mode if mode in ("warn", "block", "off") else "warn"
+
+
+_DEPLOY_WAIT_MAX_S = 120.0
+_DEPLOY_WAIT_DEFAULT_S = 30.0
+_DEPLOY_POLL_INTERVAL_S = 1.0
+_DEPLOY_DEAD_GRACE_S = 5.0
+
+
+def _deploy_wait_seconds() -> float:
+    raw = _effective_config().get("deploy_wait_seconds", _DEPLOY_WAIT_DEFAULT_S)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return _DEPLOY_WAIT_DEFAULT_S
+    if not math.isfinite(value):
+        return _DEPLOY_WAIT_DEFAULT_S
+    return max(0.0, min(value, _DEPLOY_WAIT_MAX_S))
+
+
+def _await_container_ready(slug: str, budget_s: float) -> str:
+    if budget_s <= 0:
+        return "starting"
+    deadline = time.monotonic() + budget_s
+    dead_grace = min(_DEPLOY_DEAD_GRACE_S, budget_s / 2)
+    dead_since: float | None = None
+    while True:
+        try:
+            status = _runner().status(slug)
+        except (RunnerUnavailable, RunnerError):
+            status = None
+        if status is not None and status.get("ready"):
+            return "ready"
+        if status is not None and status.get("container") in ("stopped", "absent"):
+            now = time.monotonic()
+            dead_since = now if dead_since is None else dead_since
+            if now - dead_since >= dead_grace:
+                return "failed"
+        else:
+            dead_since = None
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return "starting"
+        time.sleep(min(_DEPLOY_POLL_INTERVAL_S, remaining))
 
 
 def same_origin_serving_allowed() -> bool:
@@ -604,11 +649,21 @@ def _app_url(slug: str, cfg: dict) -> str:
 REACHABLE_STATES: frozenset[str] = frozenset({"running", "sleeping", "deploying"})
 
 
+_STATE_LABELS: dict[str, str] = {
+    "created": "not deployed",
+}
+
+
+def state_label(state: str | None) -> str:
+    return _STATE_LABELS.get(state or "", state or "")
+
+
 def _serialize(row: dict, cfg: dict | None = None) -> dict:
     cfg = cfg if cfg is not None else _effective_config()
     out = {k: v for k, v in row.items() if k not in ("secrets_enc", "service_token_id")}
     kind = "linked" if row.get("repo_mode") == "linked" else "hosted"
     out["kind"] = kind
+    out["state_label"] = state_label(row.get("state"))
     # A linked app opens at its external URL (Agnes doesn't proxy it); a hosted
     # app opens at the reverse-proxy path. `effective_description` lets the admin
     # override the synced description without the next sync clobbering it.
@@ -1542,6 +1597,7 @@ class DataAppSerialized(BaseModel):
     url: str
     effective_description: str
     reachable: bool
+    state_label: str
 
 
 class DataAppOut(DataAppSerialized):
@@ -1583,7 +1639,9 @@ class DataAppPatchOut(DataAppSerialized):
 class DataAppDeployOut(BaseModel):
     """Body of `POST /api/data-apps/{slug}/deploy`."""
 
-    state: Literal["running"]
+    state: Literal["running", "deploying"]
+    state_label: str
+    ready: bool
     deployed_sha: str
     tables: dict[str, Any]
     deploy_check: dict[str, Any] | None = None
@@ -1705,7 +1763,13 @@ async def _redeploy_for_data_identity_locked(row: dict) -> dict:
         # running the old mode IS the failure here, so record it.
         repo.set_state(row["id"], "error", f"data_identity redeploy failed: {exc}")
         return {"triggered": True, "ok": False, "detail": str(exc)}
-    repo.set_state(row["id"], "running")
+    repo.set_state(row["id"], "deploying", "starting")
+    readiness = await run_in_threadpool(_await_container_ready, row["slug"], _deploy_wait_seconds())
+    if readiness == "failed":
+        repo.set_state(row["id"], "error", "container exited during redeploy")
+        return {"triggered": True, "ok": False, "detail": "app_failed_to_start"}
+    if readiness == "ready":
+        repo.set_state(row["id"], "running")
     return {"triggered": True, "ok": True}
 
 
@@ -2143,6 +2207,7 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     dependencies=[Depends(reject_keboola_header_credential)],
     response_model=DataAppDeployOut,
     response_model_exclude_unset=True,
+    responses={202: {"model": DataAppDeployOut}},
 )
 async def deploy_data_app(
     slug: str,
@@ -2291,13 +2356,32 @@ async def deploy_data_app(
             raise _runner_http_error(exc)
 
         repo.record_deploy(row["id"], sha)
-        repo.set_state(row["id"], "running")
+        repo.set_state(row["id"], "deploying", "starting")
+        readiness = await run_in_threadpool(_await_container_ready, slug, _deploy_wait_seconds())
+        if readiness == "failed":
+            repo.set_state(row["id"], "error", "container exited during deploy")
+            _audit(conn, user["id"], "data_app.deploy", f"data_app:{slug}", {"sha": sha, "outcome": "failed"})
+            raise HTTPException(
+                status_code=502,
+                detail={"error": "app_failed_to_start", "state": "error", "deployed_sha": sha},
+            )
+        if readiness == "ready":
+            repo.set_state(row["id"], "running")
         _audit(conn, user["id"], "data_app.deploy", f"data_app:{slug}", {"sha": sha})
 
-        result: dict = {"state": "running", "deployed_sha": sha, "tables": tables_result}
+        state = "running" if readiness == "ready" else "deploying"
+        result: dict = {
+            "state": state,
+            "state_label": state_label(state),
+            "ready": readiness == "ready",
+            "deployed_sha": sha,
+            "tables": tables_result,
+        }
         if deploy_check_result is not None:
             result["deploy_check"] = deploy_check_result
-        return result
+        if readiness == "ready":
+            return result
+        return JSONResponse(result, status_code=202)
     finally:
         release_op_lease(slug, holder)
 
