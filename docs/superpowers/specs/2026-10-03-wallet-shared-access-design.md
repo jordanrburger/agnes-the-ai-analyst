@@ -1,6 +1,6 @@
 # Shared purchased access — design
 
-Status: proposed. Builds on the Agent Wallet (ADR-0002–0005), decisions taken
+Status: accepted; implemented as release one, mainnet acceptance pending. Builds on the Agent Wallet (ADR-0002–0005), decisions taken
 with the product owner on 2026-10-02, the design review of 2026-10-03 and
 the two plan reviews of 2026-10-04.
 Decision record: [ADR-0011](../../adr/0011-purchased-access-as-mcp-source.md).
