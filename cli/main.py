@@ -106,6 +106,7 @@ from cli.commands.config import config_app
 from cli.commands.connectors import connectors_app
 from cli.commands.data_apps import data_apps_app
 from cli.commands.describe import describe
+from cli.commands.content_system import content_system_app
 from cli.commands.design_system import design_system_app
 from cli.commands.diagnose import diagnose_app
 from cli.commands.disk_info import disk_info_app
@@ -604,6 +605,7 @@ app.add_typer(global_app, name="global", rich_help_panel=_PANEL_LIBRARY_STACK)
 # --- Publishing & Apps ---
 app.add_typer(artifact_app, name="artifact", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(design_system_app, name="design-system", rich_help_panel=_PANEL_PUBLISHING_APPS)
+app.add_typer(content_system_app, name="content-system", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(data_apps_app, name="app", rich_help_panel=_PANEL_PUBLISHING_APPS)
 
 # --- Workspace Internals ---

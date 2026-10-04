@@ -1806,6 +1806,7 @@ class PublishSessionFileBody(BaseModel):
     title: str | None = None
     visibility: str | None = None
     design_system: str | None = None
+    content_system: str | None = None
 
 
 _PUBLISHABLE_EXTS = ("html", "htm", "md", "markdown")
@@ -1903,6 +1904,7 @@ async def publish_session_file(
                 reader_menu=svc_cfg["reader_menu_default"],
                 password=None,
                 design_system_ref=body.design_system,
+                content_system_ref=body.content_system,
             )
         except ArtifactError as exc:
             raise _translate(exc) from exc

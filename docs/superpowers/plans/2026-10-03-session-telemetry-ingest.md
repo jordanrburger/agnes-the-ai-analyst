@@ -41,7 +41,7 @@ This plan has three parts, one per pull request. Part 1 is written task by task 
 | File | Responsibility |
 |---|---|
 | `src/models/client_sessions.py` | SQLAlchemy models for the four new tables |
-| `migrations/versions/0190_client_sessions.py` | creates them |
+| `migrations/versions/0191_client_sessions.py` | creates them |
 | `src/session_telemetry/__init__.py` | empty package marker |
 | `src/session_telemetry/events.py` | `SessionEvent`, kinds, ranks, key helpers |
 | `src/session_telemetry/otlp.py` | protobuf bytes to flat log records and spans |
@@ -1185,7 +1185,7 @@ git commit -m "feat(session-telemetry): map transcript lines to events"
 
 **Files:**
 - Create: `src/models/client_sessions.py`
-- Create: `migrations/versions/0190_client_sessions.py`
+- Create: `migrations/versions/0191_client_sessions.py`
 - Create: `src/repositories/client_sessions_pg.py`
 - Modify: `src/models/__init__.py` (import the four models, alphabetical with the other `session_*` imports)
 - Modify: `src/repositories/__init__.py` (`__all__` entry, `_REGISTRY` entry next to `session_facets`, factory function next to `session_facets_repo`)
@@ -1464,7 +1464,7 @@ Add to `src/models/__init__.py`: `from src.models.client_sessions import ClientI
 
 - [ ] **Step 4: Write the migration**
 
-`migrations/versions/0190_client_sessions.py`:
+`migrations/versions/0191_client_sessions.py`:
 
 ```python
 from __future__ import annotations
@@ -1475,7 +1475,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0190_client_sessions"
+revision: str = "0191_client_sessions"
 down_revision: str | None = "0189_wallet_purchased_access"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -1821,7 +1821,7 @@ Expected: PASS. If `test_no_model_migration_drift` reports a diff for the partit
 - [ ] **Step 8: Commit**
 
 ```bash
-git add src/models/client_sessions.py src/models/__init__.py migrations/versions/0190_client_sessions.py src/repositories/client_sessions_pg.py src/repositories/__init__.py scripts/migrate_duckdb_to_pg/__init__.py tests/db_pg/test_client_sessions_pg.py
+git add src/models/client_sessions.py src/models/__init__.py migrations/versions/0191_client_sessions.py src/repositories/client_sessions_pg.py src/repositories/__init__.py scripts/migrate_duckdb_to_pg/__init__.py tests/db_pg/test_client_sessions_pg.py
 git commit -m "feat(session-telemetry): client session store, partitioned by session month"
 ```
 
