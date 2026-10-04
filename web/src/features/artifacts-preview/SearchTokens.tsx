@@ -67,7 +67,7 @@ export function SearchTokens({ search, facets, onChange, inputRef }: TokensProps
   }
 
   return (
-    <div style={{ position: 'relative', flex: 1, minWidth: 160 }}>
+    <div style={{ position: 'relative', flex: 1, minWidth: 240 }}>
       <SearchInput
         ref={inputRef}
         type="search"

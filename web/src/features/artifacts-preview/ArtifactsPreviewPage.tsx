@@ -56,7 +56,7 @@ import type {
   StatusFilter,
 } from './types'
 
-export const WIDE_MIN = 1180
+export const WIDE_MIN = 960
 export const MEDIUM_MIN = 760
 const ROW_HEIGHT = 84
 const SKELETON_ROWS = 4
@@ -776,45 +776,61 @@ export function ArtifactsPreviewPage({
               search={search}
               collectionFacets={collectionFacets.data}
               allFacets={allFacets.data}
+              currentUserId={currentUserId}
               admin={isAdmin}
               onChange={(next) => patch(next)}
             />
           </aside>
         )}
-        <main
-          data-pane="list"
-          style={{ ...paneStyle, flex: 1, display: 'flex', flexDirection: 'column' }}
-        >
+        <div style={{ ...paneStyle, flex: 1, display: 'flex', flexDirection: 'column' }}>
           {header}
-          {narrowSelector}
-          {toolbar}
-          {strip}
-          <ListHeader columns={columns} />
-          {needsChannel && (
-            <div role="alert" style={{ ...TYPE.body, padding: `${SPACE.sm}px ${SPACE.lg}px` }}>
-              Watching needs a place to send updates first.{' '}
-              <a href={WATCH_CHANNELS_PATH} style={{ color: T.link }}>
-                Set up a watch channel
-              </a>
-            </div>
-          )}
-          <div style={{ flex: 1, minWidth: 0 }}>{body}</div>
-        </main>
-        {inlineInspector && (
-          <aside
-            data-pane="inspector"
-            style={{
-              flex: 'none',
-              width: SIZES.inspector,
-              boxSizing: 'border-box',
-              borderLeft: `1px solid ${T.border}`,
-              borderRadius: `0 ${RADIUS.panel}px ${RADIUS.panel}px 0`,
-              background: T.surface,
-            }}
-          >
-            {inspector}
-          </aside>
-        )}
+          <div style={{ flex: 1, display: 'flex', alignItems: 'stretch', minWidth: 0 }}>
+            <main
+              data-pane="list"
+              style={{ ...paneStyle, flex: 1, display: 'flex', flexDirection: 'column' }}
+            >
+              {narrowSelector}
+              {toolbar}
+              {strip}
+              <ListHeader columns={columns} />
+              {needsChannel && (
+                <div role="alert" style={{ ...TYPE.body, padding: `${SPACE.sm}px ${SPACE.lg}px` }}>
+                  Watching needs a place to send updates first.{' '}
+                  <a href={WATCH_CHANNELS_PATH} style={{ color: T.link }}>
+                    Set up a watch channel
+                  </a>
+                </div>
+              )}
+              <div style={{ flex: 1, minWidth: 0 }}>{body}</div>
+            </main>
+            {inlineInspector && (
+              <aside
+                data-pane="inspector"
+                style={{
+                  flex: 'none',
+                  width: SIZES.inspector,
+                  boxSizing: 'border-box',
+                  borderLeft: `1px solid ${T.border}`,
+                  borderRadius: `0 0 ${RADIUS.panel}px 0`,
+                  background: T.surface,
+                }}
+              >
+                <div
+                  style={{
+                    position: 'sticky',
+                    top: 0,
+                    alignSelf: 'start',
+                    maxHeight: '100vh',
+                    display: 'flex',
+                    flexDirection: 'column',
+                  }}
+                >
+                  {inspector}
+                </div>
+              </aside>
+            )}
+          </div>
+        </div>
       </div>
       {!inlineInspector && inspector}
       <ToastStack toasts={toasts} />

@@ -13,7 +13,7 @@ import { StateView } from '../../patterns'
 import { KEYS, WATCH_CHANNELS_PATH, type PreviewApi } from './api'
 import { accessCopy, editedText, plural } from './format'
 import { InspectorPreview } from './InspectorPreview'
-import { RADIUS, SIZES, SPACE, T, TYPE } from './styles'
+import { RADIUS, SPACE, T, TYPE } from './styles'
 import type { AccessLabel, ArtifactPatch, ArtifactRowData, InspectorPresentation } from './types'
 
 const TOPIC_STOPLIST = new Set([
@@ -577,14 +577,11 @@ export function Inspector({
         aria-label="Artifact details"
         onKeyDown={onKeyDown}
         style={{
-          width: SIZES.inspector,
-          flex: `0 0 ${SIZES.inspector}px`,
+          flex: '1 1 auto',
           minHeight: 0,
-          height: '100%',
           display: 'flex',
           flexDirection: 'column',
           boxSizing: 'border-box',
-          borderLeft: `1px solid ${T.borderLight}`,
           background: T.surface,
           fontFamily: T.font,
         }}

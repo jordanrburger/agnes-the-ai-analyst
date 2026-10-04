@@ -142,6 +142,7 @@ interface SidebarProps {
   search: PreviewSearch
   collectionFacets?: Facets
   allFacets?: Facets
+  currentUserId?: string | null
   admin?: boolean
   onChange: (patch: Partial<PreviewSearch>) => void
 }
@@ -151,6 +152,7 @@ export function Sidebar({
   search,
   collectionFacets,
   allFacets,
+  currentUserId = null,
   admin = false,
   onChange,
 }: SidebarProps) {
@@ -172,7 +174,9 @@ export function Sidebar({
     if (view === collection) return collectionFacets?.total
     if (view === 'all') return allFacets?.total
     if (view === 'agents') return allFacets?.made_by_my_agents
-    return undefined
+    if (!allFacets || !currentUserId || (view !== 'mine' && view !== 'shared')) return undefined
+    const mine = allFacets.owners.find((o) => o.user_id === currentUserId)?.count ?? 0
+    return view === 'mine' ? mine : allFacets.total - mine
   }
   const glyphs: Record<string, GlyphName> = {
     all: 'all',

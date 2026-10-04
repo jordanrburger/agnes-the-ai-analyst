@@ -188,6 +188,42 @@ describe('ArtifactsPreviewPage', () => {
     expect(pane('inspector')).not.toBeNull()
   })
 
+  it('spans the header over the list and the inline inspector and pins the inspector', async () => {
+    mockWidth(1300)
+    mount()
+    await screen.findByText('Rough notes')
+    fireEvent.click(screen.getByRole('button', { name: 'Rough notes' }))
+    await screen.findByRole('complementary', { name: 'Artifact details' })
+    const header = screen.getByRole('heading', { level: 1 }).parentElement!.parentElement!
+    expect(header.contains(screen.getByRole('searchbox', { name: 'Search artifacts' }))).toBe(true)
+    expect(header.contains(pane('list'))).toBe(false)
+    expect(header.nextElementSibling?.contains(pane('list'))).toBe(true)
+    expect(header.nextElementSibling?.contains(pane('inspector'))).toBe(true)
+    const pinned = pane('inspector')!.firstElementChild as HTMLElement
+    expect(pinned.style.position).toBe('sticky')
+    expect(pinned.style.top).toBe('0px')
+    expect(pinned.style.maxHeight).toBe('100vh')
+  })
+
+  it('shows My work and Shared with me counts from the everything facets', async () => {
+    mockWidth(1300)
+    mount({}, '/artifacts-preview', {
+      ...FACETS,
+      owners: [
+        { user_id: 'u-me', name: 'Ada', count: 1 },
+        { user_id: 'u-other', name: 'Grace Hopper', count: 2 },
+      ],
+    })
+    await screen.findByText('Rough notes')
+    const nav = screen.getByRole('navigation', { name: 'Artifact collections' })
+    const mine = within(nav).getByRole('button', { name: /^My work/ })
+    const shared = within(nav).getByRole('button', { name: /^Shared with me/ })
+    await waitFor(() => expect(mine).toHaveTextContent('My work1'))
+    expect(shared).toHaveTextContent('Shared with me2')
+    expect(within(nav).getByRole('button', { name: /^Watching/ })).toHaveTextContent(/^Watching$/)
+    expect(facetRequests()).toHaveLength(1)
+  })
+
   it('keeps the inspector out of the layout on a medium page', async () => {
     mockWidth(900)
     mount()
@@ -662,7 +698,10 @@ describe('Inspector', () => {
     renderInspector()
     expect(screen.getByRole('complementary', { name: 'Artifact details' })).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(screen.getByRole('figure', { name: 'Summary preview' })).toBeInTheDocument()
+    const preview = screen.getByRole('figure', { name: 'Summary preview' })
+    expect(preview).toBeInTheDocument()
+    expect(preview.style.height).toBe('104px')
+    expect(preview.style.aspectRatio).toBe('')
   })
 
   it('renders the sheet presentation as a dialog', async () => {
