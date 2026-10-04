@@ -67,6 +67,7 @@ class AllowanceControlResult(BaseModel):
     after: AllowanceState
     exposure_before: ExposureView
     exposure: ExposureView
+    after_is_current: bool
 
 
 class MandateCreateBody(MandateSpec):
@@ -155,6 +156,11 @@ class MandateControlResult(BaseModel):
     after: MandateState
     exposure_before: ExposureView
     exposure: ExposureView
+    after_is_current: bool
+
+
+def _is_current(kind: str, current: dict | None, after: dict) -> bool:
+    return current is not None and control_state(kind, current) == control_state(kind, after)
 
 
 def _refusal(exc: MandateRefused) -> HTTPException:
@@ -288,6 +294,7 @@ def set_allowance(
         after=_allowance_state(row, user),
         exposure_before=exposure_before,
         exposure=_exposure("user", target["id"]),
+        after_is_current=_is_current("allowance", repo.get_allowance(target["id"]), row),
     )
 
 
@@ -497,11 +504,12 @@ def list_finance_mandates(
     status: Literal["active", "revoked", "expired"] | None = None,
     user_id: str | None = None,
     agent_id: str | None = None,
+    mandate_id: str | None = None,
     cursor: str | None = None,
     limit: int = Query(50, ge=1, le=200),
     _actor: dict = Depends(_wallet_reader),
 ):
-    """Every Spending Mandate with its usage in the enforcement window and the limits that bind it.
+    """Every Spending Mandate, or the one `mandate_id` names, with its usage in the enforcement window and the limits that bind it.
 
     A `monthly` mandate reports the current UTC month by reservation date, a lifetime one every
     purchase. `effective_limits` adds the Funding User's remaining allowance, the instance ceiling,
@@ -514,7 +522,7 @@ def list_finance_mandates(
     """
     finance = wallet_finance_repo()
     now = datetime.now(UTC)
-    bound = filters_hash({"status": status, "user_id": user_id, "agent_id": agent_id})
+    bound = filters_hash({"status": status, "user_id": user_id, "agent_id": agent_id, "mandate_id": mandate_id})
     after = None
     if cursor:
         try:
@@ -523,7 +531,10 @@ def list_finance_mandates(
             raise HTTPException(status_code=422, detail={"code": "invalid_cursor"}) from None
     try:
         page = finance.mandate_page(
-            MandateFilter(status=status, user_id=user_id, agent_id=agent_id), now=now, after=after, limit=limit
+            MandateFilter(status=status, user_id=user_id, agent_id=agent_id, mandate_id=mandate_id),
+            now=now,
+            after=after,
+            limit=limit,
         )
     except InvalidFinanceQuery:
         raise HTTPException(status_code=422, detail={"code": "invalid_cursor"}) from None
@@ -612,6 +623,7 @@ def revoke_finance_mandate(
         after=_mandate_state(after),
         exposure_before=exposure_before,
         exposure=_exposure("mandate", mandate_id),
+        after_is_current=_is_current("mandate", repo.get_mandate(mandate_id), after),
     )
 
 

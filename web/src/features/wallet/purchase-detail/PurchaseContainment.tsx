@@ -122,7 +122,7 @@ function PurchaseContainment({ purchase }: { purchase: PurchaseDetail }) {
           after: mandateState(r.after),
           exposureBefore: r.exposure_before,
           exposure: r.exposure,
-          afterIsCurrent: true,
+          afterIsCurrent: r.after_is_current,
         }
       }
       if (kind === 'block_merchant') {
@@ -152,7 +152,7 @@ function PurchaseContainment({ purchase }: { purchase: PurchaseDetail }) {
         after: allowanceState(r.after),
         exposureBefore: r.exposure_before,
         exposure: r.exposure,
-        afterIsCurrent: true,
+        afterIsCurrent: r.after_is_current,
       }
     },
     onSuccess: (result, { kind }) => {

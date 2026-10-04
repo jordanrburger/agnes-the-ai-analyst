@@ -1,6 +1,6 @@
-import { Button, Textarea } from '@keboola/design'
-import { useEffect, useId, useState } from 'react'
-import { ExposureFacts, REASON_MAX, type ExposureView } from '../ui'
+import { useState } from 'react'
+import { ConfirmAction } from '../../../patterns'
+import { ExposureFacts, ReasonField, reasonTooLong, type ExposureView } from '../ui'
 
 export type ResetKind = 'unblock' | 'standard'
 
@@ -40,57 +40,23 @@ export function ResetDialog({
   onCancel,
   onConfirm,
 }: ResetDialogProps) {
-  const titleId = useId()
-  const reasonId = useId()
   const [reason, setReason] = useState('')
   const copy = COPY[kind]
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCancel()
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onCancel])
-  const tooLong = reason.trim().length > REASON_MAX
   return (
-    <div
-      className="modal-backdrop is-open"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      onClick={(e) => e.target === e.currentTarget && onCancel()}
+    <ConfirmAction
+      open
+      title={`${copy.title} ${name}`}
+      body={copy.effect}
+      confirmLabel={copy.confirm}
+      busy={busy}
+      confirmDisabled={reasonTooLong(reason)}
+      tone="primary"
+      onCancel={onCancel}
+      onConfirm={() => onConfirm(reason.trim())}
     >
-      <div className="modal-card tw:flex tw:flex-col tw:gap-3">
-        <h3 id={titleId}>{`${copy.title} ${name}`}</h3>
-        <p>{copy.effect}</p>
-        <ExposureFacts title="Remaining Exposure now" exposure={exposure} error={exposureError} />
-        <div className="tw:flex tw:flex-col tw:gap-1">
-          <label htmlFor={reasonId}>Reason (optional)</label>
-          <Textarea
-            id={reasonId}
-            value={reason}
-            onValueChange={setReason}
-            minRows={2}
-            state={tooLong ? 'error' : 'default'}
-            aria-invalid={tooLong}
-          />
-          {tooLong && (
-            <span role="alert">{`The reason is longer than ${REASON_MAX} characters.`}</span>
-          )}
-        </div>
-        {error && <p role="alert">{error}</p>}
-        <div className="modal-actions">
-          <Button type="button" variant="outline" onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            variant="primary"
-            disabled={busy || tooLong}
-            onClick={() => onConfirm(reason.trim())}
-          >
-            {copy.confirm}
-          </Button>
-        </div>
-      </div>
-    </div>
+      <ExposureFacts title="Remaining Exposure now" exposure={exposure} error={exposureError} />
+      <ReasonField value={reason} required={false} onChange={setReason} />
+      {error && <p role="alert">{error}</p>}
+    </ConfirmAction>
   )
 }

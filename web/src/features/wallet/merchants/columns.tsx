@@ -83,7 +83,7 @@ export const MERCHANT_COLUMNS: Column<Merchant>[] = [
     id: 'pending',
     header: 'Pending',
     className: 'num',
-    cell: (m) => money(m.outstanding_usd),
+    cell: (m) => money(m.pending_usd),
   },
   { id: 'limits', header: 'Limits', cell: (m) => <Limits m={m} /> },
   {

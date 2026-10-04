@@ -493,7 +493,7 @@ def purchase(
 @admin_wallet_app.command("reconciliation")
 def reconciliation(
     since: str | None = typer.Option(
-        None, "--since", help="Chain-date start with an offset, e.g. 2026-10-01T00:00:00Z"
+        None, "--since", help="Chain-date start, ISO-8601 (UTC when no offset), e.g. 2026-10-01T00:00:00Z"
     ),
     until: str | None = typer.Option(None, "--until", help="Chain-date end, exclusive; both default to this UTC month"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
@@ -552,7 +552,7 @@ def reconciliation(
 
 @admin_wallet_app.command("ledger")
 def ledger(
-    since: str | None = typer.Option(None, "--since", help="Chain-date start with an offset"),
+    since: str | None = typer.Option(None, "--since", help="Chain-date start, ISO-8601 (UTC when no offset)"),
     until: str | None = typer.Option(None, "--until", help="Chain-date end, exclusive"),
     kind: str | None = typer.Option(None, "--kind", help="topup, purchase or outflow_unexplained"),
     cursor: str | None = typer.Option(None, "--cursor", help="Continue from a previous page's next cursor"),
@@ -628,13 +628,18 @@ def mandates(
     status: str | None = typer.Option(None, "--status", help="active, revoked or expired"),
     user: str | None = typer.Option(None, "--user", help="Funding User id"),
     agent: str | None = typer.Option(None, "--agent", help="Agent id"),
+    mandate: str | None = typer.Option(None, "--mandate", help="Only this mandate id"),
     cursor: str | None = typer.Option(None, "--cursor", help="Continue from a previous page's next cursor"),
     limit: int | None = typer.Option(None, "--limit", min=1, max=200, help="Rows per page (server default 50)"),
     follow: bool = typer.Option(False, "--all", help="Follow next cursors to the last page"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Every user's Spending Mandates with usage and effective limits (server-only)."""
-    params: dict = {k: v for k, v in {"status": status, "user_id": user, "agent_id": agent}.items() if v is not None}
+    params: dict = {
+        k: v
+        for k, v in {"status": status, "user_id": user, "agent_id": agent, "mandate_id": mandate}.items()
+        if v is not None
+    }
     if cursor is not None:
         params["cursor"] = cursor
     if limit is not None:

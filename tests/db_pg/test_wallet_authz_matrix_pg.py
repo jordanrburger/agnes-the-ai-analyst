@@ -237,3 +237,32 @@ def test_mutation_matrix(env, route):
             assert response.status_code in DENIED, (principal, response.status_code, response.text)
     first_allowed = next(p for p in ordered if p in allowed)
     assert outcome[first_allowed].status_code in (200, 204), outcome[first_allowed].text
+
+
+def test_access_usage_reads_for_finance_readers(env):
+    from src.repositories import wallet_access_repo
+
+    cred, _ = wallet_access_repo().open_operation(
+        adapter="apify",
+        buying_agent_id="ag_other",
+        funding_user_id="plain1",
+        idempotency_key=uuid.uuid4().hex,
+        fingerprint="f",
+        amount_atomic=USD,
+        share_everyone=False,
+        group_ids=[],
+        renew_access_id=None,
+        lease_s=120,
+        lifetime=timedelta(days=14),
+    )
+    path = f"/access/{cred['access_id']}/usage"
+    outcome = {p: _call(env, "GET", path, {}, p).status_code for p in PRINCIPALS if p != "plain"}
+    finance = {p for p in outcome if p in HUMAN_MANAGERS | {"reader"}}
+    assert {p: code for p, code in outcome.items() if p in finance} == dict.fromkeys(finance, 200)
+    assert all(code in DENIED | {404} for p, code in outcome.items() if p not in finance)
+    assert _call(env, "GET", "/access/nope/usage", {}, "reader").status_code == 404
+
+
+def test_can_control_matches_what_controls_accept(env):
+    flags = {p: _call(env, "GET", "/overview", {}, p).json()["can_control"] for p in FINANCE_READERS}
+    assert flags == {p: p in HUMAN_MANAGERS for p in FINANCE_READERS}

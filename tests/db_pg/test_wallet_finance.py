@@ -329,15 +329,15 @@ def test_merchants_carry_their_spend(env):
     paid = rows[env["merchant"]["id"]]
     assert paid["spent_today_usd"] == ("1" if day_start.day > 1 else "3")
     assert paid["spent_month_usd"] == "3"
-    assert paid["outstanding_usd"] == "5"
+    assert paid["pending_usd"] == "5"
     idle = rows[other["id"]]
-    assert (idle["spent_today_usd"], idle["spent_month_usd"], idle["outstanding_usd"]) == ("0", "0", "0")
+    assert (idle["spent_today_usd"], idle["spent_month_usd"], idle["pending_usd"]) == ("0", "0", "0")
     patched = (
         env["client"]
         .patch(f"{API}/merchants/{env['merchant']['id']}", headers=env["fin"], json={"status": "observed"})
         .json()
     )
-    assert patched["after"]["spent_month_usd"] == "3" and patched["after"]["outstanding_usd"] == "5"
+    assert patched["after"]["spent_month_usd"] == "3" and patched["after"]["pending_usd"] == "5"
 
 
 def test_block_merchant_refuses_next_purchase(env):

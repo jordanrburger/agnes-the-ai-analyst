@@ -929,3 +929,60 @@ def test_mandate_limits_frozen_allowance_and_blocks(repo, seeded):
     clear = repo.mandate_limits("md2", NOW)
     assert clear["blocks"] == ["no_allowance", "wallet_not_active"]
     assert clear["instance_ceiling_atomic"] is None
+
+
+def _reimport(engine, new_id: str, *, address: str = "0xABC", network: str = "base-sepolia") -> None:
+    with engine.begin() as conn:
+        conn.execute(sa.text("UPDATE wallets SET status = 'retired' WHERE status <> 'retired'"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO wallets (id, address, network, chain_id, asset, status, scan_cursor_block,"
+                " scan_cursor_hash) VALUES (:w, :a, :n, 84532, '0xasset', 'active', 77, '0xh77')"
+            ),
+            {"w": new_id, "a": address, "n": network},
+        )
+
+
+def _settled_on(engine, wallet_id: str, amount: int, at: datetime) -> str:
+    pid = _purchase(engine, amount=amount, state="signed", reserved_at=at)
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE wallet_purchases SET wallet_id = :w, state = 'settled' WHERE id = :i"),
+            {"w": wallet_id, "i": pid},
+        )
+        for account, value in ((f"wallet:{wallet_id}", -amount), ("merchant:m1", amount)):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO wallet_journal (id, entry_group, account, amount_atomic, purchase_id, kind,"
+                    " occurred_at, time_basis) VALUES (:i, :g, :acc, :amt, :p, 'purchase', :o, 'chain')"
+                ),
+                {"i": _id(), "g": pid, "acc": account, "amt": value, "p": pid, "o": at},
+            )
+    return pid
+
+
+def test_reimported_wallet_carries_every_generation(repo, seeded):
+    _topup(seeded, 100_000_000, NOW - timedelta(days=3))
+    _reimport(seeded, "w2")
+    _settled_on(seeded, "w2", 2_000_000, NOW - timedelta(hours=1))
+    with seeded.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE wallet_purchases SET wallet_id = 'w2' WHERE id = :i"), {"i": _purchase(seeded, amount=500)}
+        )
+    snap = repo.finance_snapshot("w2", NOW)
+    assert snap.ledger_balance == 98_000_000
+    assert snap.pending == 500
+    assert snap.available == 98_000_000 - 500
+    assert snap.settled_today == 2_000_000
+    assert snap.last_deposit["amount_atomic"] == 100_000_000
+    period = repo.period_cash("w2", NOW - timedelta(days=1), NOW + timedelta(days=1))
+    assert period.opening == 100_000_000
+    assert period.settled_outflows == 2_000_000
+    assert period.closing == 98_000_000
+    assert period.bridge["settled_in_period"] == 2_000_000
+    page = repo.ledger_page("w2", since=None, until=None, kind=None, after=None, limit=10)
+    assert page.total == 2
+    assert sorted(r["kind"] for r in page.rows) == ["purchase", "topup"]
+    assert repo.exposure("wallet", "w2")["reserved"] == 500
+    _reimport(seeded, "w3", network="base")
+    assert repo.finance_snapshot("w3", NOW).ledger_balance is None

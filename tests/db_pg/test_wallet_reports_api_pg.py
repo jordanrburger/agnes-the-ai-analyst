@@ -297,8 +297,12 @@ def test_reconciliation_rejects_bad_period(env, chain):
     c = env["client"]
     r = c.get(f"{API}/reconciliation", headers=env["fin"], params={"since": FEB.isoformat(), "until": JAN.isoformat()})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "invalid_period"
-    r = c.get(f"{API}/reconciliation", headers=env["fin"], params={"since": "2026-01-01T00:00:00"})
-    assert r.status_code == 422 and r.json()["detail"]["code"] == "invalid_period"
+    naive = c.get(f"{API}/reconciliation", headers=env["fin"], params={"since": "2026-01-01T00:00:00"})
+    aware = c.get(f"{API}/reconciliation", headers=env["fin"], params={"since": "2026-01-01T00:00:00Z"})
+    assert naive.status_code == 200, naive.text
+    assert naive.json()["period"]["since"] == aware.json()["period"]["since"]
+    ledger = c.get(f"{API}/ledger", headers=env["fin"], params={"since": "2026-01-01T00:00:00"})
+    assert ledger.status_code == 200, ledger.text
 
 
 def test_ledger_page_and_csv_uncapped(env, chain):

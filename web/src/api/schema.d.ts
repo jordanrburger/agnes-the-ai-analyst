@@ -23574,7 +23574,7 @@ export interface paths {
         /**
          * Get Access Usage
          * @description Access Usage of one Purchased Access, counted per outcome and grouped by calling person, agent,
-         *     group or tool. For its managers and for finance (the Agent Wallet grant with a human credential).
+         *     group or tool. For its managers and for finance, including Finance Readers, with a human credential.
          *     Never carries arguments, results or credentials. Reached by `wallet_access_usage` and
          *     `agnes wallet access usage`.
          */
@@ -23719,8 +23719,8 @@ export interface paths {
         /**
          * Put Access Revocation
          * @description Revoke a Purchased Access for good: the next call is refused (`access_revoked`), its MCP source is
-         *     disabled, and no later sharing change or renewal undoes it. Revoking again changes nothing. The reason
-         *     is kept on the access, never in the audit record. Human credential required. Reached by
+         *     disabled, and no later sharing change or renewal undoes it. Revoking again changes nothing. The audit
+         *     record carries who revoked it, the reason and the state before and after. Human credential required. Reached by
          *     `agnes admin wallet access revoke`.
          */
         put: operations["put_access_revocation_api_v1_wallet_finance_access__access_id__revocation_put"];
@@ -23882,7 +23882,7 @@ export interface paths {
         };
         /**
          * List Finance Mandates
-         * @description Every Spending Mandate with its usage in the enforcement window and the limits that bind it.
+         * @description Every Spending Mandate, or the one `mandate_id` names, with its usage in the enforcement window and the limits that bind it.
          *
          *     A `monthly` mandate reports the current UTC month by reservation date, a lifetime one every
          *     purchase. `effective_limits` adds the Funding User's remaining allowance, the instance ceiling,
@@ -24088,7 +24088,7 @@ export interface paths {
          * @description Every Merchant an agent has paid or tried to pay, with its status, spend and purchase counts.
          *
          *     `spent_today_usd` and `spent_month_usd` are settled Wallet Purchases in the current UTC day and month;
-         *     `outstanding_usd` is reserved or signed and not yet settled. `display_name` and `origin` are untrusted text a
+         *     `pending_usd` is reserved or signed and not yet settled. `display_name` and `origin` are untrusted text a
          *     Merchant supplied.
          */
         get: operations["list_merchants_api_v1_wallet_merchants_get"];
@@ -28535,6 +28535,8 @@ export interface components {
         /** AllowanceControlResult */
         AllowanceControlResult: {
             after: components["schemas"]["AllowanceState"];
+            /** After Is Current */
+            after_is_current: boolean;
             before: components["schemas"]["AllowanceState"] | null;
             exposure: components["schemas"]["ExposureView"];
             exposure_before: components["schemas"]["ExposureView"];
@@ -35635,6 +35637,8 @@ export interface components {
         /** MandateControlResult */
         MandateControlResult: {
             after: components["schemas"]["MandateState"];
+            /** After Is Current */
+            after_is_current: boolean;
             before: components["schemas"]["MandateState"];
             exposure: components["schemas"]["ExposureView"];
             exposure_before: components["schemas"]["ExposureView"];
@@ -36216,10 +36220,10 @@ export interface components {
             network: string;
             /** Origin */
             origin: string;
-            /** Outstanding Usd */
-            outstanding_usd: string;
             /** Pay To */
             pay_to: string;
+            /** Pending Usd */
+            pending_usd: string;
             /** Published Max Usd */
             published_max_usd: string | null;
             /** Purchase Count */
@@ -87494,9 +87498,9 @@ export interface operations {
     wallet_ledger_api_v1_wallet_finance_ledger_get: {
         parameters: {
             query?: {
-                /** @description Chain-date start (inclusive, timezone-aware). */
+                /** @description Chain-date start (inclusive, UTC when no offset). */
                 since?: string | null;
-                /** @description Chain-date end (exclusive, timezone-aware). */
+                /** @description Chain-date end (exclusive, UTC when no offset). */
                 until?: string | null;
                 kind?: ("topup" | "purchase" | "outflow_unexplained") | null;
                 cursor?: string | null;
@@ -87551,6 +87555,7 @@ export interface operations {
                 status?: ("active" | "revoked" | "expired") | null;
                 user_id?: string | null;
                 agent_id?: string | null;
+                mandate_id?: string | null;
                 cursor?: string | null;
                 limit?: number;
             };
@@ -87755,9 +87760,9 @@ export interface operations {
     wallet_reconciliation_api_v1_wallet_finance_reconciliation_get: {
         parameters: {
             query?: {
-                /** @description Period start (inclusive, timezone-aware); default: start of the current UTC month. */
+                /** @description Period start (inclusive, UTC when no offset); default: start of the current UTC month. */
                 since?: string | null;
-                /** @description Period end (exclusive, timezone-aware); default: end of the current UTC month. */
+                /** @description Period end (exclusive, UTC when no offset); default: end of the current UTC month. */
                 until?: string | null;
             };
             header?: {

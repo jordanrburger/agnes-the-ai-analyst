@@ -92,12 +92,13 @@ afterwards.
 
 Finance can revoke an access for good. The next call is refused
 (`access_revoked`), and neither sharing nor a renewal undoes it. Revoking does
-not refund anything.
+not refund anything. Revoking asks for a reason; the audit log records who
+revoked it, the reason and the access's state before and after.
 
 ## Usage and balance
 
 `wallet_access_usage` or `agnes wallet access usage <id>` shows, to the managers
-and to finance, how many calls each person, agent, group or tool made and how
+and to finance (Finance Readers included), how many calls each person, agent, group or tool made and how
 each ended. It counts calls, not money, and never records what was asked or
 returned.
 

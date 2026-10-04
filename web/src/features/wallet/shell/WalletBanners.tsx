@@ -32,7 +32,11 @@ export function liveConditions(overview: WalletOverview): LiveCondition[] {
   const halted =
     overview.reconciliation.status === 'halted' &&
     !live.some((item) => item.kind === 'reconciliation_halted')
-  const all = halted ? [haltedCondition(overview), ...live] : live
+  const all = (halted ? [haltedCondition(overview), ...live] : live).map((item) =>
+    item.kind === 'reconciliation_halted' && !overview.can_control
+      ? { ...item, action_label: 'Open reconciliation settings' }
+      : item,
+  )
   return [
     ...all.filter((item) => item.severity === 'urgent'),
     ...all.filter((item) => item.severity !== 'urgent'),

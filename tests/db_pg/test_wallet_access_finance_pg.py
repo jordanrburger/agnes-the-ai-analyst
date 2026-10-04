@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
-import json
 from dataclasses import replace
 from datetime import timedelta
 
@@ -135,8 +134,13 @@ def test_revoke_stops_next_call_and_is_sticky(env):
     )
     assert share.status_code == 403 and share.json()["error"] == "access_revoked"
     audit = _audit(env, "wallet.access.revoke")
-    assert [row["params"]["changed"] for row in audit if "changed" in row["params"]] == [True, False]
-    assert "left the company" not in json.dumps([row["params"] for row in audit])
+    controls = [row for row in audit if "before" in row["params"]]
+    assert len(controls) == 2 and all(row["user_id"] for row in controls)
+    first, second = sorted((row["params"] for row in controls), key=lambda p: p["reason"] != "left the company")
+    assert first["before"]["status"] != "revoked" and first["after"]["status"] == "revoked"
+    assert first["after"]["revoked_reason"] == "left the company" and first["reason"] == "left the company"
+    assert second["before"] == second["after"] and second["reason"] == "again"
+    assert all(row["resource"] == f"purchased_access:{shared['id']}" for row in controls)
     assert env["client"].put(f"{_FIN}/nope/revocation", headers=env["admin"], json={"reason": "x"}).status_code == 404
 
 

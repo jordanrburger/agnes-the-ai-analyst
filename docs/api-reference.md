@@ -3296,7 +3296,7 @@ sharing_locked`, a revoked access `403 access_revoked`, and a malformed value
 (`agnes wallet access usage`) returns `{access_id, group_by, since, rows:
 [{key, total, started, ok, denied, upstream_error, timeout, cancelled,
 unknown}]}` to the access's managers and to finance (the Agent Wallet grant
-with a human credential). A recipient gets `403 not_access_manager`; anyone
+or the `finance-read` grant, with a human credential). A recipient gets `403 not_access_manager`; anyone
 else gets `404 access_not_found`. Rows
 never carry arguments, results or credentials.
 
@@ -3371,7 +3371,8 @@ overlap; `note` says so, and in the CSV it is the first row.
 revoke`) takes `{reason}` and revokes the access for good: the next call is
 `403 access_revoked`, its MCP source is disabled, and no sharing change or
 renewal undoes it. Revoking again returns the view unchanged. The reason is
-kept on the access, never in the audit record.
+kept on the access, and the audit record carries who revoked it, the reason
+and the state before and after, like every wallet control.
 
 `PUT /finance/access/{access_id}/sharing` (`agnes admin wallet access narrow`)
 takes `{sharing: [...]}`, narrows and locks in one step, and returns the view.

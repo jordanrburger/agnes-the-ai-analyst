@@ -24,7 +24,7 @@ function Usage({
       <span>{`${money(used)} used + ${money(pending)} pending of ${money(limit)}`}</span>
       <span className={MUTED}>
         {left.kind === 'left'
-          ? `${money(left.usd)} left`
+          ? `up to ${money(left.usd)} left`
           : left.kind === 'none'
             ? `Nothing left ${period}`
             : 'What is left is unknown'}

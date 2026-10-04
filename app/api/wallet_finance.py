@@ -9,7 +9,7 @@ from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -273,7 +273,7 @@ class MerchantView(BaseModel):
     published_max_usd: str | None
     spent_today_usd: str
     spent_month_usd: str
-    outstanding_usd: str
+    pending_usd: str
     first_seen_agent_id: str | None
     first_seen_agent: AgentRef | None
     purchase_count: int
@@ -486,7 +486,7 @@ def _merchant_view(
         "published_max_usd": _usd_or_none(row["published_max_atomic"]),
         "spent_today_usd": atomic_to_usd(spend["settled_today"]),
         "spent_month_usd": atomic_to_usd(spend["settled_month"]),
-        "outstanding_usd": atomic_to_usd(spend["outstanding"]),
+        "pending_usd": atomic_to_usd(spend["outstanding"]),
         "first_seen_agent_id": row["first_seen_agent_id"],
         "first_seen_agent": identities.agent(row["first_seen_agent_id"]),
         "purchase_count": int(count.get("total", 0)),
@@ -749,8 +749,18 @@ def _transition(
     }
 
 
+def _can_control(request: Request, actor: dict) -> bool:
+    if not wallet_can_control(actor):
+        return False
+    try:
+        require_human_credential(request, actor)
+    except HTTPException:
+        return False
+    return True
+
+
 @router.get("/overview", response_model=WalletOverview)
-def wallet_overview(actor: dict = Depends(_wallet_reader)):
+def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
     """The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs attention.
 
     `current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is
@@ -822,7 +832,7 @@ def wallet_overview(actor: dict = Depends(_wallet_reader)):
         },
         "low_balance_threshold_usd": _usd_or_none(threshold),
         "attention": [live_condition_view(c) for c in conditions],
-        "can_control": wallet_can_control(actor),
+        "can_control": _can_control(request, actor),
     }
 
 
@@ -909,7 +919,7 @@ def list_merchants(_actor: dict = Depends(_wallet_reader)):
     """Every Merchant an agent has paid or tried to pay, with its status, spend and purchase counts.
 
     `spent_today_usd` and `spent_month_usd` are settled Wallet Purchases in the current UTC day and month;
-    `outstanding_usd` is reserved or signed and not yet settled. `display_name` and `origin` are untrusted text a
+    `pending_usd` is reserved or signed and not yet settled. `display_name` and `origin` are untrusted text a
     Merchant supplied.
     """
     repo = wallet_repo()

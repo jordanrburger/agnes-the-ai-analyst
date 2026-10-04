@@ -224,6 +224,7 @@ export function AllowancesPanel({
           after={allowanceControlState(shown.result.after)}
           exposureBefore={shown.result.exposure_before}
           exposure={shown.result.exposure}
+          afterIsCurrent={shown.result.after_is_current}
           onClose={closeResult}
         />
       )}

@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { IndexSection } from '../../../patterns'
 import { exposureApi, exposureKeys } from '../api/exposure'
 import type { FundingUsersApi } from '../api/fundingUsers'
@@ -98,6 +98,7 @@ function RevokeMandate({
         after={mandateState(result.after)}
         exposureBefore={result.exposure_before}
         exposure={result.exposure}
+        afterIsCurrent={result.after_is_current}
         onClose={onClose}
       />
     )
@@ -126,7 +127,12 @@ export function MandatesPanel({
 }: MandatesPanelProps) {
   const [picked, setPicked] = useState<MandateFilterNames>({})
   const [revoking, setRevoking] = useState<FinanceMandate | null>(null)
-  const query = { status: search.status, user: search.user, agent: search.agent }
+  const query = {
+    status: search.status,
+    user: search.user,
+    agent: search.agent,
+    mandate: search.mandate,
+  }
   const mandates = useInfiniteQuery({
     queryKey: mandatesKeys.list(query),
     queryFn: ({ pageParam }) => client.list(query, pageParam),
@@ -135,18 +141,9 @@ export function MandatesPanel({
   })
   const pages = useMemo(() => mandates.data?.pages ?? [], [mandates.data])
   const loaded = useMemo(() => pages.flatMap((page) => page.mandates), [pages])
-  const rows = useMemo(
-    () => (search.mandate ? loaded.filter((m) => m.id === search.mandate) : loaded),
-    [loaded, search.mandate],
-  )
   const first = pages[0]
   const last = pages[pages.length - 1]
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = mandates
-
-  useEffect(() => {
-    if (search.mandate && rows.length === 0 && hasNextPage && !isFetchingNextPage)
-      void fetchNextPage()
-  }, [search.mandate, rows.length, hasNextPage, isFetchingNextPage, fetchNextPage])
 
   const names = useMemo(() => {
     const fromRows = namesFromRows(loaded)
@@ -186,7 +183,7 @@ export function MandatesPanel({
           ) : undefined
         }
         query={{
-          data: mandates.data ? rows : undefined,
+          data: mandates.data ? loaded : undefined,
           isPending: mandates.isPending,
           isError: mandates.isError,
           error: mandates.error,
@@ -204,7 +201,7 @@ export function MandatesPanel({
               : undefined,
           },
           footer:
-            rows.length > 0 && !search.mandate ? (
+            loaded.length > 0 ? (
               <div className="tw:flex tw:items-center tw:gap-3 tw:py-3">
                 {hasNextPage ? (
                   <Button

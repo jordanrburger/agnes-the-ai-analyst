@@ -173,14 +173,28 @@ def _like(q: str) -> str:
     return f"%{escaped}%"
 
 
+def _generations(param: str = "w") -> str:
+    return (
+        "(SELECT g.id FROM wallets w0 JOIN wallets g ON lower(g.address) = lower(w0.address)"
+        f" AND g.network = w0.network WHERE w0.id = :{param})"
+    )
+
+
+def _generation_accounts(param: str = "w") -> str:
+    return (
+        "(SELECT 'wallet:' || g.id FROM wallets w0 JOIN wallets g ON lower(g.address) = lower(w0.address)"
+        f" AND g.network = w0.network WHERE w0.id = :{param})"
+    )
+
+
 LedgerKind = Literal["topup", "purchase", "outflow_unexplained"]
 ExposureScope = Literal["wallet", "user", "mandate", "merchant"]
 
-_EXPOSURE_COLUMNS: dict[str, str] = {
-    "wallet": "wallet_id",
-    "user": "funding_user_id",
-    "mandate": "mandate_id",
-    "merchant": "merchant_id",
+_EXPOSURE_SCOPES: dict[str, str] = {
+    "wallet": f"wallet_id IN {_generations('i')}",
+    "user": "funding_user_id = :i",
+    "mandate": "mandate_id = :i",
+    "merchant": "merchant_id = :i",
 }
 _LEDGER_COLUMNS = (
     "j.id, j.entry_group, j.kind, j.amount_atomic, j.occurred_at, j.recorded_at, j.time_basis,"
@@ -234,16 +248,13 @@ class LedgerPage:
     as_of: datetime
 
 
-def _account(wallet_id: str) -> str:
-    return f"wallet:{wallet_id}"
-
-
 def _ledger_figures(conn: Connection, wallet_id: str) -> tuple[int | None, int]:
     row = conn.execute(
         sa.text(
-            "SELECT COALESCE(SUM(amount_atomic), 0) AS balance, COUNT(*) AS n FROM wallet_journal WHERE account = :a"
+            "SELECT COALESCE(SUM(amount_atomic), 0) AS balance, COUNT(*) AS n FROM wallet_journal"
+            f" WHERE account IN {_generation_accounts()}"
         ),
-        {"a": _account(wallet_id)},
+        {"w": wallet_id},
     ).one()
     entries = int(row.n)
     return (int(row.balance) if entries else None), entries
@@ -263,7 +274,7 @@ def _pending_figures(conn: Connection, wallet_id: str, now: datetime) -> dict[st
             " AND reserved_at >= :ds AND reserved_at < :de), 0) AS settled_today,"
             " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'"
             " AND reserved_at >= :ms AND reserved_at < :me), 0) AS settled_month"
-            " FROM wallet_purchases WHERE wallet_id = :w"
+            f" FROM wallet_purchases WHERE wallet_id IN {_generations()}"
         ),
         {"w": wallet_id, "ds": day_start, "de": day_end, "ms": month_start, "me": month_end},
     ).one()
@@ -277,8 +288,8 @@ def _ledger_where(
         raise InvalidFinanceQuery(f"unknown ledger kind: {kind}")
     _aware(since, "since")
     _aware(until, "until")
-    clauses = ["j.account = :account"]
-    params: dict[str, Any] = {"account": _account(wallet_id)}
+    clauses = [f"j.account IN {_generation_accounts()}"]
+    params: dict[str, Any] = {"w": wallet_id}
     if since is not None:
         clauses.append("j.occurred_at >= :since")
         params["since"] = since
@@ -522,10 +533,10 @@ class WalletFinancePgRepository:
             deposit = conn.execute(
                 sa.text(
                     "SELECT j.amount_atomic, j.occurred_at, j.recorded_at, j.time_basis, ce.tx_hash, ce.block_number"
-                    f"{_LEDGER_FROM} WHERE j.account = :a AND j.kind = 'topup'"
+                    f"{_LEDGER_FROM} WHERE j.account IN {_generation_accounts()} AND j.kind = 'topup'"
                     " ORDER BY j.occurred_at DESC, j.id DESC LIMIT 1"
                 ),
-                {"a": _account(wallet_id)},
+                {"w": wallet_id},
             ).first()
         return FinanceSnapshot(
             as_of=as_of,
@@ -551,7 +562,7 @@ class WalletFinancePgRepository:
         _aware(until, "until")
         if until <= since:
             raise InvalidFinanceQuery("until must be after since")
-        params = {"a": _account(wallet_id), "w": wallet_id, "since": since, "until": until}
+        params = {"w": wallet_id, "since": since, "until": until}
         in_period = "occurred_at >= :since AND occurred_at < :until"
         with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
             as_of = _as_of(conn)
@@ -573,7 +584,7 @@ class WalletFinancePgRepository:
                     f" COALESCE(SUM(amount_atomic) FILTER (WHERE {in_period}"
                     " AND kind NOT IN ('topup', 'purchase', 'outflow_unexplained')), 0) AS adjustments,"
                     f" COUNT(*) FILTER (WHERE {in_period} AND time_basis = 'recorded') AS recorded_basis_entries"
-                    " FROM wallet_journal WHERE account = :a"
+                    f" FROM wallet_journal WHERE account IN {_generation_accounts()}"
                 ),
                 params,
             ).one()
@@ -591,8 +602,8 @@ class WalletFinancePgRepository:
                     " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.reserved_at >= :since AND p.reserved_at < :until"
                     f" AND p.state IN {_PENDING_STATES}), 0) AS reserved_in_still_pending"
                     " FROM wallet_purchases p LEFT JOIN (SELECT purchase_id, MIN(occurred_at) AS settled_at"
-                    " FROM wallet_journal WHERE account = :a AND kind = 'purchase' GROUP BY purchase_id) s"
-                    " ON s.purchase_id = p.id WHERE p.wallet_id = :w"
+                    f" FROM wallet_journal WHERE account IN {_generation_accounts()} AND kind = 'purchase'"
+                    f" GROUP BY purchase_id) s ON s.purchase_id = p.id WHERE p.wallet_id IN {_generations()}"
                 ),
                 params,
             ).one()
@@ -670,8 +681,8 @@ class WalletFinancePgRepository:
                 result.close()
 
     def exposure(self, scope: ExposureScope, scope_id: str) -> dict[str, Any]:
-        column = _EXPOSURE_COLUMNS.get(scope)
-        if column is None:
+        scope_clause = _EXPOSURE_SCOPES.get(scope)
+        if scope_clause is None:
             raise InvalidFinanceQuery(f"unknown exposure scope: {scope}")
         with self._engine.connect() as conn:
             row = conn.execute(
@@ -679,7 +690,7 @@ class WalletFinancePgRepository:
                     "SELECT COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'reserved'), 0) AS reserved,"
                     " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'signed'), 0) AS signed,"
                     " COUNT(*) AS count, transaction_timestamp() AS as_of"
-                    f" FROM wallet_purchases WHERE {column} = :i AND state IN {_PENDING_STATES}"
+                    f" FROM wallet_purchases WHERE {scope_clause} AND state IN {_PENDING_STATES}"
                 ),
                 {"i": scope_id},
             ).one()
@@ -817,7 +828,8 @@ class WalletFinancePgRepository:
                 sa.text(
                     "SELECT COUNT(*) AS count, COALESCE(SUM(amount_atomic), 0) AS amount,"
                     " MIN(COALESCE(signed_at, reserved_at)) AS oldest_at FROM wallet_purchases"
-                    " WHERE wallet_id = :w AND state = 'signed' AND COALESCE(signed_at, reserved_at) < :cutoff"
+                    f" WHERE wallet_id IN {_generations()} AND state = 'signed'"
+                    " AND COALESCE(signed_at, reserved_at) < :cutoff"
                 ),
                 {"w": wallet_id, "cutoff": older_than},
             ).one()
@@ -830,9 +842,10 @@ class WalletFinancePgRepository:
                 sa.text(
                     "SELECT COUNT(*) AS count, COALESCE(-SUM(amount_atomic), 0) AS amount,"
                     " MAX(occurred_at) AS latest_at FROM wallet_journal"
-                    " WHERE account = :a AND kind = 'outflow_unexplained' AND occurred_at >= :since"
+                    f" WHERE account IN {_generation_accounts()} AND kind = 'outflow_unexplained'"
+                    " AND occurred_at >= :since"
                 ),
-                {"a": _account(wallet_id), "since": since},
+                {"w": wallet_id, "since": since},
             ).one()
         return {"count": int(row._mapping["count"]), "amount": int(row.amount), "latest_at": row.latest_at}
 

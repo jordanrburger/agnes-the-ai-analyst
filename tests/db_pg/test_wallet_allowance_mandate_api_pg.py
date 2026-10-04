@@ -188,6 +188,7 @@ def test_allowance_set_returns_before_after_exposure_and_audits(env):
     assert body["exposure_before"]["scope"] == "user" and body["exposure_before"]["id"] == "owner1"
     assert body["exposure_before"]["reserved_usd"] == "0.25" and body["exposure_before"]["count"] == 1
     assert body["exposure_before"]["as_of"] <= body["exposure"]["as_of"]
+    assert body["after_is_current"] is True
     rows = _audit("wallet.allowance.set")
     latest = next(row for row in rows if "suspicious spend" in str(row))
     assert latest["resource"] == "user:owner1"
@@ -212,6 +213,20 @@ def test_finance_mandates_monthly_window(env):
     assert m["mandate_remaining_usd"] == "4.5"
     assert m["funding_user"]["name"] == "Owner" and m["agent"]["id"] == env["agent_id"]
     assert m["status"] == "active"
+    from src.repositories import wallet_repo
+
+    wallet_repo().create_mandate(
+        wallet_id=env["wallet"]["id"],
+        funding_user_id="owner1",
+        agent_id=env["agent_id"],
+        session_id="other-session",
+        task="other",
+        amount_atomic=1_000_000,
+        expires_at=datetime.now(UTC) + timedelta(days=5),
+    )
+    assert len(env["client"].get(f"{API}/finance/mandates", headers=env["reader"]).json()["mandates"]) == 2
+    only = env["client"].get(f"{API}/finance/mandates", headers=env["reader"], params={"mandate_id": mandate["id"]})
+    assert [row["id"] for row in only.json()["mandates"]] == [mandate["id"]]
 
 
 def test_finance_mandates_lifetime_and_paging(env):
@@ -288,6 +303,7 @@ def test_finance_revoke_reason_before_after_exposure(env):
     before = body["exposure_before"]
     assert before == {**before, "scope": "mandate", "id": mandate["id"], "signed_usd": "0.15"}
     assert before["as_of"] <= body["exposure"]["as_of"]
+    assert body["after_is_current"] is True
     rows = _audit("wallet.mandate.revoke")
     assert any("agent misbehaved" in str(row) and row["resource"] == f"mandate:{mandate['id']}" for row in rows)
     listed = env["client"].get(f"{API}/finance/mandates", headers=env["reader"], params={"status": "revoked"})

@@ -3,8 +3,6 @@ export { AsOf, utcText, type AsOfProps } from './AsOf'
 export {
   CONTAINMENT_COPY,
   ContainmentDialog,
-  REASON_MAX,
-  reasonIsValid,
   type ContainmentControl,
   type ContainmentDialogProps,
 } from './ContainmentDialog'
@@ -34,6 +32,14 @@ export {
 } from './Identity'
 export { MetricLabel, type MetricLabelProps } from './MetricLabel'
 export { money } from './money'
+export {
+  REASON_MAX,
+  ReasonField,
+  StopsAndContinues,
+  reasonIsValid,
+  reasonTooLong,
+  type ReasonFieldProps,
+} from './ReasonField'
 export {
   DELIVERY_OUTCOME_TEXT,
   MERCHANT_STATUS_TEXT,

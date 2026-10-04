@@ -208,10 +208,10 @@ describe('Wallet mandates', () => {
 
   it('a mandate filter shows that mandate', async () => {
     renderAt(`${PAGE}?mandate=m2`, {
-      [`GET ${LIST}`]: () => json({ ...MANDATES, mandates: [MANDATE, LIFETIME], total: 2 }),
+      [`GET ${LIST}`]: () => json({ ...MANDATES, mandates: [LIFETIME], total: 1 }),
     })
     await screen.findByText('Translate the docs')
-    expect(screen.queryByText('Market research')).not.toBeInTheDocument()
+    expect(listParams().every((p) => p.get('mandate_id') === 'm2')).toBe(true)
     expect(
       screen.getByRole('button', { name: 'Remove filter Mandate: Translate the docs' }),
     ).toBeVisible()

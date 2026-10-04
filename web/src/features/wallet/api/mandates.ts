@@ -14,6 +14,7 @@ export interface MandateQuery {
   status?: MandateStatus
   user?: string
   agent?: string
+  mandate?: string
 }
 
 export const mandatesKeys = {
@@ -26,6 +27,7 @@ export const mandatesKeys = {
       query.status ?? '',
       query.user ?? '',
       query.agent ?? '',
+      query.mandate ?? '',
     ] as const,
 }
 
@@ -40,6 +42,7 @@ export function mandatesApi(api: ApiClient) {
               ...(query.status ? { status: query.status } : {}),
               ...(query.user ? { user_id: query.user } : {}),
               ...(query.agent ? { agent_id: query.agent } : {}),
+              ...(query.mandate ? { mandate_id: query.mandate } : {}),
               ...(cursor ? { cursor } : {}),
             },
           },

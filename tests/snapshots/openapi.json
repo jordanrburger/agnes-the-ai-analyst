@@ -2106,6 +2106,10 @@
           "after": {
             "$ref": "#/components/schemas/AllowanceState"
           },
+          "after_is_current": {
+            "title": "After Is Current",
+            "type": "boolean"
+          },
           "before": {
             "anyOf": [
               {
@@ -2127,7 +2131,8 @@
           "before",
           "after",
           "exposure_before",
-          "exposure"
+          "exposure",
+          "after_is_current"
         ],
         "title": "AllowanceControlResult",
         "type": "object"
@@ -23540,6 +23545,10 @@
           "after": {
             "$ref": "#/components/schemas/MandateState"
           },
+          "after_is_current": {
+            "title": "After Is Current",
+            "type": "boolean"
+          },
           "before": {
             "$ref": "#/components/schemas/MandateState"
           },
@@ -23554,7 +23563,8 @@
           "before",
           "after",
           "exposure_before",
-          "exposure"
+          "exposure",
+          "after_is_current"
         ],
         "title": "MandateControlResult",
         "type": "object"
@@ -25154,12 +25164,12 @@
             "title": "Origin",
             "type": "string"
           },
-          "outstanding_usd": {
-            "title": "Outstanding Usd",
-            "type": "string"
-          },
           "pay_to": {
             "title": "Pay To",
+            "type": "string"
+          },
+          "pending_usd": {
+            "title": "Pending Usd",
             "type": "string"
           },
           "published_max_usd": {
@@ -25245,7 +25255,7 @@
           "published_max_usd",
           "spent_today_usd",
           "spent_month_usd",
-          "outstanding_usd",
+          "pending_usd",
           "first_seen_agent_id",
           "first_seen_agent",
           "purchase_count",
@@ -107450,7 +107460,7 @@
     },
     "/api/v1/wallet/access/{access_id}/usage": {
       "get": {
-        "description": "Access Usage of one Purchased Access, counted per outcome and grouped by calling person, agent,\ngroup or tool. For its managers and for finance (the Agent Wallet grant with a human credential).\nNever carries arguments, results or credentials. Reached by `wallet_access_usage` and\n`agnes wallet access usage`.",
+        "description": "Access Usage of one Purchased Access, counted per outcome and grouped by calling person, agent,\ngroup or tool. For its managers and for finance, including Finance Readers, with a human credential.\nNever carries arguments, results or credentials. Reached by `wallet_access_usage` and\n`agnes wallet access usage`.",
         "operationId": "get_access_usage_api_v1_wallet_access__access_id__usage_get",
         "parameters": [
           {
@@ -108077,7 +108087,7 @@
     },
     "/api/v1/wallet/finance/access/{access_id}/revocation": {
       "put": {
-        "description": "Revoke a Purchased Access for good: the next call is refused (`access_revoked`), its MCP source is\ndisabled, and no later sharing change or renewal undoes it. Revoking again changes nothing. The reason\nis kept on the access, never in the audit record. Human credential required. Reached by\n`agnes admin wallet access revoke`.",
+        "description": "Revoke a Purchased Access for good: the next call is refused (`access_revoked`), its MCP source is\ndisabled, and no later sharing change or renewal undoes it. Revoking again changes nothing. The audit\nrecord carries who revoked it, the reason and the state before and after. Human credential required. Reached by\n`agnes admin wallet access revoke`.",
         "operationId": "put_access_revocation_api_v1_wallet_finance_access__access_id__revocation_put",
         "parameters": [
           {
@@ -108654,7 +108664,7 @@
         "operationId": "wallet_ledger_api_v1_wallet_finance_ledger_get",
         "parameters": [
           {
-            "description": "Chain-date start (inclusive, timezone-aware).",
+            "description": "Chain-date start (inclusive, UTC when no offset).",
             "in": "query",
             "name": "since",
             "required": false,
@@ -108668,12 +108678,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Chain-date start (inclusive, timezone-aware).",
+              "description": "Chain-date start (inclusive, UTC when no offset).",
               "title": "Since"
             }
           },
           {
-            "description": "Chain-date end (exclusive, timezone-aware).",
+            "description": "Chain-date end (exclusive, UTC when no offset).",
             "in": "query",
             "name": "until",
             "required": false,
@@ -108687,7 +108697,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Chain-date end (exclusive, timezone-aware).",
+              "description": "Chain-date end (exclusive, UTC when no offset).",
               "title": "Until"
             }
           },
@@ -108808,7 +108818,7 @@
     },
     "/api/v1/wallet/finance/mandates": {
       "get": {
-        "description": "Every Spending Mandate with its usage in the enforcement window and the limits that bind it.\n\nA `monthly` mandate reports the current UTC month by reservation date, a lifetime one every\npurchase. `effective_limits` adds the Funding User's remaining allowance, the instance ceiling,\nthe wallet's available balance, and notes that per-merchant limits apply at purchase time.\n`mandate_remaining_usd` is the mandate's own headroom, not guaranteed spending power: a\npurchase within it can still be refused by the allowance, a merchant limit, the per-purchase\ncap, the instance ceiling or the wallet's available balance. A malformed instance ceiling\nanswers `422 invalid_wallet_setting`.\nA cursor reused with other filters answers `422 invalid_cursor`.",
+        "description": "Every Spending Mandate, or the one `mandate_id` names, with its usage in the enforcement window and the limits that bind it.\n\nA `monthly` mandate reports the current UTC month by reservation date, a lifetime one every\npurchase. `effective_limits` adds the Funding User's remaining allowance, the instance ceiling,\nthe wallet's available balance, and notes that per-merchant limits apply at purchase time.\n`mandate_remaining_usd` is the mandate's own headroom, not guaranteed spending power: a\npurchase within it can still be refused by the allowance, a merchant limit, the per-purchase\ncap, the instance ceiling or the wallet's available balance. A malformed instance ceiling\nanswers `422 invalid_wallet_setting`.\nA cursor reused with other filters answers `422 invalid_cursor`.",
         "operationId": "list_finance_mandates_api_v1_wallet_finance_mandates_get",
         "parameters": [
           {
@@ -108862,6 +108872,22 @@
                 }
               ],
               "title": "Agent Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mandate_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mandate Id"
             }
           },
           {
@@ -109333,7 +109359,7 @@
         "operationId": "wallet_reconciliation_api_v1_wallet_finance_reconciliation_get",
         "parameters": [
           {
-            "description": "Period start (inclusive, timezone-aware); default: start of the current UTC month.",
+            "description": "Period start (inclusive, UTC when no offset); default: start of the current UTC month.",
             "in": "query",
             "name": "since",
             "required": false,
@@ -109347,12 +109373,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Period start (inclusive, timezone-aware); default: start of the current UTC month.",
+              "description": "Period start (inclusive, UTC when no offset); default: start of the current UTC month.",
               "title": "Since"
             }
           },
           {
-            "description": "Period end (exclusive, timezone-aware); default: end of the current UTC month.",
+            "description": "Period end (exclusive, UTC when no offset); default: end of the current UTC month.",
             "in": "query",
             "name": "until",
             "required": false,
@@ -109366,7 +109392,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Period end (exclusive, timezone-aware); default: end of the current UTC month.",
+              "description": "Period end (exclusive, UTC when no offset); default: end of the current UTC month.",
               "title": "Until"
             }
           },
@@ -109753,7 +109779,7 @@
     },
     "/api/v1/wallet/merchants": {
       "get": {
-        "description": "Every Merchant an agent has paid or tried to pay, with its status, spend and purchase counts.\n\n`spent_today_usd` and `spent_month_usd` are settled Wallet Purchases in the current UTC day and month;\n`outstanding_usd` is reserved or signed and not yet settled. `display_name` and `origin` are untrusted text a\nMerchant supplied.",
+        "description": "Every Merchant an agent has paid or tried to pay, with its status, spend and purchase counts.\n\n`spent_today_usd` and `spent_month_usd` are settled Wallet Purchases in the current UTC day and month;\n`pending_usd` is reserved or signed and not yet settled. `display_name` and `origin` are untrusted text a\nMerchant supplied.",
         "operationId": "list_merchants_api_v1_wallet_merchants_get",
         "parameters": [
           {

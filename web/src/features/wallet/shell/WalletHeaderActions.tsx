@@ -1,8 +1,11 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
+import { allowancesKeys } from '../api/allowances'
 import { controlsApi, type WalletControlResult } from '../api/controls'
 import { exposureApi, exposureKeys } from '../api/exposure'
+import { mandatesKeys } from '../api/mandates'
+import { merchantsKeys } from '../api/merchants'
 import { overviewKeys, type WalletOverview } from '../api/overview'
 import { errorText } from '../format'
 import { ContainmentDialog } from '../ui'
@@ -27,6 +30,9 @@ export function useInvalidateWallet() {
       Promise.all([
         queryClient.invalidateQueries({ queryKey: overviewKeys.all }),
         queryClient.invalidateQueries({ queryKey: exposureKeys.all }),
+        queryClient.invalidateQueries({ queryKey: mandatesKeys.all }),
+        queryClient.invalidateQueries({ queryKey: allowancesKeys.all }),
+        queryClient.invalidateQueries({ queryKey: merchantsKeys.all }),
       ]),
     [queryClient],
   )

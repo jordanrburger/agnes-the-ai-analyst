@@ -152,7 +152,7 @@ def _aware(value: datetime | None) -> datetime | None:
     if value is None:
         return None
     if value.tzinfo is None:
-        raise _invalid_period()
+        return value.replace(tzinfo=UTC)
     return value.astimezone(UTC)
 
 
@@ -199,10 +199,10 @@ def _stale_after() -> timedelta:
 @router.get("/reconciliation", response_model=WalletReconciliation)
 def wallet_reconciliation(
     since: datetime | None = Query(
-        None, description="Period start (inclusive, timezone-aware); default: start of the current UTC month."
+        None, description="Period start (inclusive, UTC when no offset); default: start of the current UTC month."
     ),
     until: datetime | None = Query(
-        None, description="Period end (exclusive, timezone-aware); default: end of the current UTC month."
+        None, description="Period end (exclusive, UTC when no offset); default: end of the current UTC month."
     ),
     _reader: dict = Depends(_wallet_reader),
 ):
@@ -351,8 +351,8 @@ def _file_stamp(value: datetime | None, fallback: str) -> str:
 
 @router.get("/ledger", response_model=LedgerPage)
 def wallet_ledger(
-    since: datetime | None = Query(None, description="Chain-date start (inclusive, timezone-aware)."),
-    until: datetime | None = Query(None, description="Chain-date end (exclusive, timezone-aware)."),
+    since: datetime | None = Query(None, description="Chain-date start (inclusive, UTC when no offset)."),
+    until: datetime | None = Query(None, description="Chain-date end (exclusive, UTC when no offset)."),
     kind: LedgerKind | None = Query(None),
     cursor: str | None = Query(None, max_length=1024),
     limit: int = Query(50, ge=1, le=MAX_PAGE),

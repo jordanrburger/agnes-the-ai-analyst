@@ -100,6 +100,24 @@ describe('wallet header', () => {
     expect(screen.queryByRole('dialog', { name: 'Wallet frozen' })).not.toBeInTheDocument()
   })
 
+  it('freezing from the mandates page refetches the mandates', async () => {
+    renderAt('/wallet/mandates', { 'POST /api/v1/wallet/freeze': () => json(FREEZE_RESULT) })
+    await waitFor(() =>
+      expect(requestsTo('GET', '/api/v1/wallet/finance/mandates').length).toBeGreaterThan(0),
+    )
+    const mandateReads = requestsTo('GET', '/api/v1/wallet/finance/mandates').length
+    fireEvent.click(await (await header()).findByRole('button', { name: 'Freeze wallet' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText('Reason (required)'), { target: { value: 'x' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Freeze wallet' }))
+    await screen.findByRole('dialog', { name: 'Wallet frozen' })
+    await waitFor(() =>
+      expect(requestsTo('GET', '/api/v1/wallet/finance/mandates').length).toBeGreaterThan(
+        mandateReads,
+      ),
+    )
+  })
+
   it('shows a refused freeze in the dialog', async () => {
     renderAt(PAGE, {
       'POST /api/v1/wallet/freeze': () => json({ detail: { code: 'wallet_not_active' } }, 409),
@@ -189,7 +207,8 @@ describe('wallet banners', () => {
     renderAt(PAGE, { [OVERVIEW]: () => json({ ...OVERVIEW_HALTED, can_control: false }) })
     const banner = within(await screen.findByRole('region', { name: 'Reconciliation halted' }))
     expect(banner.queryByRole('button')).not.toBeInTheDocument()
-    expect(banner.getByRole('link', { name: 'Resume reconciliation' })).toHaveAttribute(
+    expect(banner.queryByRole('link', { name: 'Resume reconciliation' })).not.toBeInTheDocument()
+    expect(banner.getByRole('link', { name: 'Open reconciliation settings' })).toHaveAttribute(
       'href',
       '/wallet/settings#reconciliation',
     )

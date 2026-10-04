@@ -1,6 +1,7 @@
-import { Button, Textarea } from '@keboola/design'
-import { useEffect, useId, useState } from 'react'
+import { useState } from 'react'
+import { ConfirmAction } from '../../../patterns'
 import { ExposureFacts } from './ExposureFacts'
+import { ReasonField, reasonIsValid, reasonTooLong, StopsAndContinues } from './ReasonField'
 import type { ExposureView } from './types'
 
 export type ContainmentControl =
@@ -10,8 +11,6 @@ export type ContainmentControl =
   | 'revoke_mandate'
   | 'block_merchant'
   | 'revoke_access'
-
-export const REASON_MAX = 500
 
 const SIGNED_CONTINUE = 'Signed payments can still settle'
 
@@ -68,11 +67,6 @@ export const CONTAINMENT_COPY: Record<ContainmentControl, ControlCopy> = {
   },
 }
 
-export function reasonIsValid(reason: string): boolean {
-  const length = reason.trim().length
-  return length > 0 && length <= REASON_MAX
-}
-
 export interface ContainmentDialogProps {
   open: boolean
   control: ContainmentControl
@@ -98,75 +92,26 @@ export function ContainmentDialog({
   onCancel,
   onConfirm,
 }: ContainmentDialogProps) {
-  const titleId = useId()
-  const reasonId = useId()
   const [reason, setReason] = useState('')
   const copy = CONTAINMENT_COPY[control]
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCancel()
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [open, onCancel])
-  const tooLong = reason.trim().length > REASON_MAX
-  const canConfirm = !busy && !tooLong && (!reasonRequired || reasonIsValid(reason))
+  if (!open) return null
+  const allowed = !reasonTooLong(reason) && (!reasonRequired || reasonIsValid(reason))
   return (
-    <div
-      className={'modal-backdrop' + (open ? ' is-open' : '')}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      hidden={!open}
-      onClick={(e) => e.target === e.currentTarget && onCancel()}
+    <ConfirmAction
+      open
+      title={copy.title}
+      body={scopeLabel}
+      confirmLabel={copy.confirm}
+      busy={busy}
+      confirmDisabled={!allowed}
+      tone={copy.tone}
+      onCancel={onCancel}
+      onConfirm={() => onConfirm(reason.trim())}
     >
-      <div className="modal-card tw:flex tw:flex-col tw:gap-3">
-        <h3 id={titleId}>{copy.title}</h3>
-        <p className="sub">{scopeLabel}</p>
-        <section aria-label="What stops" className="tw:flex tw:flex-col tw:gap-1">
-          <strong>What stops</strong>
-          <span>{copy.stops(scopeLabel)}</span>
-        </section>
-        <section aria-label="What keeps running" className="tw:flex tw:flex-col tw:gap-1">
-          <strong>What keeps running</strong>
-          <ul className="tw:m-0 tw:pl-5">
-            {copy.continues.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
-        </section>
-        <ExposureFacts title="Remaining Exposure now" exposure={exposure} error={exposureError} />
-        <div className="tw:flex tw:flex-col tw:gap-1">
-          <label htmlFor={reasonId}>
-            {reasonRequired ? 'Reason (required)' : 'Reason (optional)'}
-          </label>
-          <Textarea
-            id={reasonId}
-            value={reason}
-            onValueChange={setReason}
-            minRows={2}
-            state={tooLong ? 'error' : 'default'}
-            aria-invalid={tooLong}
-            aria-required={reasonRequired}
-          />
-          {tooLong && (
-            <span role="alert">{`The reason is longer than ${REASON_MAX} characters.`}</span>
-          )}
-        </div>
-        {error && <p role="alert">{error}</p>}
-        <div className="modal-actions">
-          <Button type="button" variant="outline" onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            variant={copy.tone === 'danger' ? 'danger' : 'primary'}
-            disabled={!canConfirm}
-            onClick={() => onConfirm(reason.trim())}
-          >
-            {copy.confirm}
-          </Button>
-        </div>
-      </div>
-    </div>
+      <StopsAndContinues stops={copy.stops(scopeLabel)} continues={copy.continues} />
+      <ExposureFacts title="Remaining Exposure now" exposure={exposure} error={exposureError} />
+      <ReasonField value={reason} required={reasonRequired} onChange={setReason} />
+      {error && <p role="alert">{error}</p>}
+    </ConfirmAction>
   )
 }

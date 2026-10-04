@@ -266,7 +266,7 @@ export const MERCHANT = {
   settled_count: 3,
   spent_today_usd: '0.50',
   spent_month_usd: '2.00',
-  outstanding_usd: '0',
+  pending_usd: '0',
   created_at: '2026-10-01T00:00:00Z',
   updated_at: '2026-10-01T00:00:00Z',
 } satisfies S['MerchantView']
