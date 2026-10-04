@@ -3236,6 +3236,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 15,
             "hint": "Minutes a signed Wallet Purchase may stay unresolved before an alert.",
         },
+        "reconciliation_stale_minutes": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Minutes since the last chain check after which reconciliation shows as delayed.",
+        },
+        "attention_window_days": {
+            "kind": "int",
+            "default": 7,
+            "hint": "Days of unexplained outflows the wallet overview keeps flagging for attention.",
+        },
         "intent_check_timeout_seconds": {
             "kind": "int",
             "default": 15,
