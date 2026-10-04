@@ -1127,7 +1127,7 @@ def test_a_prior_read_needs_a_mention_even_when_the_turn_only_queried_the_artifa
     assert [(c["version"], c["query"]) for c in out["claims"]] == [(None, "infra_cost")]
 
 
-def test_a_plain_title_in_the_answer_is_not_a_mention_but_a_link_or_an_exact_id_is():
+def test_a_whole_title_a_link_or_an_exact_id_is_a_mention_but_a_fragment_is_not():
     prior = [[_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]]
 
     def refs(content):
@@ -1136,7 +1136,9 @@ def test_a_plain_title_in_the_answer_is_not_a_mention_but_a_link_or_an_exact_id_
         )
         return [(c["ref"], c["version"]) for c in out["claims"]]
 
-    assert refs("Compare the infra cost, last 6 months with last year.") == []
+    assert refs("Compare the infra cost with last year.") == []
+    assert refs("Compare the infra cost, last 6 months with last year.") == [("art1", 2)]
+    assert refs("Compare the infra cost, last 6 monthsX with last year.") == []
     assert refs("See shr_10 for details.") == []
     assert refs("See [Infra cost, last 6 months](https://a.example.com/p/other).") == [("art1", 2)]
     assert refs("It is at https://a.example.com/p/shr_1.") == [("art1", 2)]

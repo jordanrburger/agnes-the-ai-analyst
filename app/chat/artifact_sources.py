@@ -668,6 +668,9 @@ def _artifact_claim(res: dict[str, Any], *, version: int | None, query: str | No
     }
 
 
+_PROSE_TITLE_MIN = 12
+
+
 def attach_artifact_sources(
     sources: dict[str, Any],
     parts: Any,
@@ -737,6 +740,8 @@ def attach_artifact_sources(
                 return True
             if key == "title":
                 if f"[{token}](" in answer:
+                    return True
+                if len(token) >= _PROSE_TITLE_MIN and re.search(rf"(?<!\w){re.escape(token)}(?!\w)", answer):
                     return True
             elif re.search(rf"(?<![a-z0-9_-]){re.escape(token)}(?![a-z0-9_-])", answer):
                 return True

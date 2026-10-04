@@ -1793,7 +1793,7 @@ if (_artifactDock) {
         _dockDismissed = false;
         _setArtifactDockOpen(true);
       } else if (meta && meta.subject) {
-        _showBesideChat(meta.subject);
+        _showBesideChat(_dockedSubject(meta.subject));
       }
     });
   }

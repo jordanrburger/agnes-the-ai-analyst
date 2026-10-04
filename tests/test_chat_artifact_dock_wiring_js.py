@@ -672,3 +672,10 @@ console.log(JSON.stringify({ kept, closedOnSwitch: $('chat-artifact-dock').hidde
     )
     assert out["kept"] == {"open": True, "staged": True, "mints": 1}
     assert out["closedOnSwitch"] is True and out["stagedAfterSwitch"] is None
+
+
+def test_show_beside_chat_reopens_the_docked_version_not_the_head():
+    src = _chat()
+    start = src.index("reopen.addEventListener(\"click\"")
+    handler = src[start : src.index("});", start)]
+    assert "_showBesideChat(_dockedSubject(meta.subject))" in handler
