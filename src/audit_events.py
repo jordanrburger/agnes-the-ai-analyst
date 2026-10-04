@@ -498,6 +498,25 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.purchases.read": AuditEvent(
         "wallet.purchases.read", "read", "The Wallet Purchases list or CSV export was read."
     ),
+    "wallet.purchase.read": AuditEvent("wallet.purchase.read", "read", "One Wallet Purchase record was read."),
+    "wallet.reconciliation.read": AuditEvent(
+        "wallet.reconciliation.read", "read", "The Agent Wallet reconciliation for a period was read."
+    ),
+    "wallet.ledger.read": AuditEvent(
+        "wallet.ledger.read", "read", "The Agent Wallet ledger entries or their CSV export were read."
+    ),
+    "wallet.exposure.read": AuditEvent(
+        "wallet.exposure.read", "read", "The Remaining Exposure of a wallet, person, mandate or Merchant was read."
+    ),
+    "wallet.mandates.finance.read": AuditEvent(
+        "wallet.mandates.finance.read", "read", "Spending Mandates were listed with their usage and effective limits."
+    ),
+    "wallet.people.read": AuditEvent(
+        "wallet.people.read", "read", "The people directory was searched to assign a Spending Allowance."
+    ),
+    "wallet.funding_users.read": AuditEvent(
+        "wallet.funding_users.read", "read", "Funding Users were searched to filter Agent Wallet records."
+    ),
     "wallet.merchant.read": AuditEvent("wallet.merchant.read", "read", "The Agent Wallet Merchants were listed."),
     "wallet.notices.read": AuditEvent("wallet.notices.read", "read", "The Agent Wallet notices were listed."),
     "wallet.merchant.update": AuditEvent(
