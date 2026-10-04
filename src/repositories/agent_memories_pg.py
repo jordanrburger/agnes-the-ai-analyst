@@ -37,6 +37,8 @@ class AgentMemoriesPgRepository:
         now = datetime.now(UTC)
         activated_at = now if status == "active" else None
         with self._engine.begin() as conn:
+            if status == "active" and replaces_id:
+                _lock_agent_memories(conn, agent_id)
             conn.execute(
                 sa.text(
                     """
@@ -65,16 +67,7 @@ class AgentMemoriesPgRepository:
                 },
             )
             if status == "active" and replaces_id:
-                conn.execute(
-                    sa.text(
-                        """
-                        UPDATE agent_memories
-                        SET status = 'archived', archived_at = :now
-                        WHERE id = :replaced AND agent_id = :agent_id AND status = 'active'
-                        """
-                    ),
-                    {"now": now, "replaced": replaces_id, "agent_id": agent_id},
-                )
+                _retire_lineage(conn, agent_id=agent_id, replaced=replaces_id, keep_id=id, now=now)
 
     def get(self, id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -127,9 +120,13 @@ class AgentMemoriesPgRepository:
                 )
         return [dict(r) for r in rows]
 
-    def approve(self, id: str, content: Optional[str] = None) -> None:
+    def approve(self, id: str, content: str | None = None) -> None:
         now = datetime.now(UTC)
         with self._engine.begin() as conn:
+            owner = conn.execute(sa.text("SELECT agent_id FROM agent_memories WHERE id = :id"), {"id": id}).scalar()
+            if owner is None:
+                return
+            _lock_agent_memories(conn, owner)
             activated = (
                 conn.execute(
                     sa.text(
@@ -147,27 +144,16 @@ class AgentMemoriesPgRepository:
             )
             if activated is None or not activated["replaces_id"]:
                 return
-            conn.execute(
-                sa.text(
-                    """
-                    WITH RECURSIVE lineage(id) AS (
-                        SELECT CAST(:replaced AS TEXT)
-                        UNION
-                        SELECT m.id FROM agent_memories m
-                        JOIN lineage l ON m.replaces_id = l.id
-                        WHERE m.agent_id = :agent_id
-                    )
-                    UPDATE agent_memories
-                    SET status = 'archived', archived_at = :now
-                    WHERE agent_id = :agent_id AND status = 'active' AND id <> :id
-                      AND id IN (SELECT id FROM lineage)
-                    """
-                ),
-                {"now": now, "replaced": activated["replaces_id"], "agent_id": activated["agent_id"], "id": id},
+            _retire_lineage(
+                conn, agent_id=activated["agent_id"], replaced=activated["replaces_id"], keep_id=id, now=now
             )
 
     def revert(self, id: str) -> None:
         with self._engine.begin() as conn:
+            owner = conn.execute(sa.text("SELECT agent_id FROM agent_memories WHERE id = :id"), {"id": id}).scalar()
+            if owner is None:
+                return
+            _lock_agent_memories(conn, owner)
             reverted = (
                 conn.execute(
                     sa.text(
@@ -273,3 +259,30 @@ class AgentMemoriesPgRepository:
         for r in rows:
             out.setdefault(r["source_session_id"], []).append(dict(r))
         return out
+
+
+def _lock_agent_memories(conn: Any, agent_id: str) -> None:
+    conn.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtext('agent-memories:' || :agent_id))"), {"agent_id": agent_id}
+    )
+
+
+def _retire_lineage(conn: Any, *, agent_id: str, replaced: str, keep_id: str, now: datetime) -> None:
+    conn.execute(
+        sa.text(
+            """
+            WITH RECURSIVE lineage(id) AS (
+                SELECT CAST(:replaced AS TEXT)
+                UNION
+                SELECT m.id FROM agent_memories m
+                JOIN lineage l ON m.replaces_id = l.id
+                WHERE m.agent_id = :agent_id
+            )
+            UPDATE agent_memories
+            SET status = 'archived', archived_at = :now
+            WHERE agent_id = :agent_id AND status = 'active' AND id <> :keep_id
+              AND id IN (SELECT id FROM lineage)
+            """
+        ),
+        {"now": now, "replaced": replaced, "agent_id": agent_id, "keep_id": keep_id},
+    )

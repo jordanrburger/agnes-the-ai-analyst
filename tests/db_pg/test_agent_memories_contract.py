@@ -372,3 +372,70 @@ def test_pg_reverting_a_late_replacement_restores_the_note_it_retired(repo):
     assert repo.get("second")["status"] == "pending"
     assert repo.get("first")["status"] == "active"
     assert repo.get("old")["status"] == "archived"
+
+
+def test_pg_approve_waits_for_another_writer_holding_the_agents_memory_lock(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    import threading
+
+    import sqlalchemy as sa
+
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="new", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext('agent-memories:' || :agent_id))"), {"agent_id": "a1"}
+        )
+        worker = threading.Thread(target=repo.approve, args=("new",))
+        worker.start()
+        worker.join(timeout=1.0)
+        assert worker.is_alive(), "approve ran while another writer held the agent's memory lock"
+        assert repo.get("new")["status"] == "pending"
+    worker.join(timeout=10)
+    assert repo.get("new")["status"] == "active"
+    assert repo.get("old")["status"] == "archived"
+
+
+def test_pg_an_auto_replacement_retires_the_whole_chain_that_replaced_its_target(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="mid", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+    repo.approve("mid")
+    repo.create(
+        id="auto",
+        agent_id="a1",
+        owner_user_id="u1",
+        content="kg",
+        source_session_id="c2",
+        status="active",
+        replaces_id="old",
+    )
+    assert [m["id"] for m in repo.list_for_agent("a1", status="active")] == ["auto"]
+
+
+def test_pg_revert_waits_for_another_writer_holding_the_agents_memory_lock(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    import threading
+
+    import sqlalchemy as sa
+
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="new", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+    repo.approve("new")
+
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext('agent-memories:' || :agent_id))"), {"agent_id": "a1"}
+        )
+        worker = threading.Thread(target=repo.revert, args=("new",))
+        worker.start()
+        worker.join(timeout=1.0)
+        assert worker.is_alive(), "revert ran while another writer held the agent's memory lock"
+        assert repo.get("new")["status"] == "active"
+    worker.join(timeout=10)
+    assert repo.get("new")["status"] == "pending"
+    assert repo.get("old")["status"] == "active"
