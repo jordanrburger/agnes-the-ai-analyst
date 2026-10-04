@@ -307,7 +307,11 @@ const TREND = {
   pending_total_usd: '0.75',
   previous_total_usd: '1.00',
   change_pct: '50.0',
-  recorded_basis_entries: 0,
+  current_period_complete: true,
+  recorded_basis_entries: null,
+  previous_recorded_basis_entries: null,
+  reconciled_through_block: null,
+  scan_checked_at: null,
 } satisfies S['SpendTrend']
 
 const CHAIN_TREND = {
@@ -316,6 +320,9 @@ const CHAIN_TREND = {
   days: TREND.days.map((d) => ({ ...d, pending_usd: null })),
   pending_total_usd: null,
   recorded_basis_entries: 2,
+  previous_recorded_basis_entries: 0,
+  reconciled_through_block: 1234,
+  scan_checked_at: '2026-10-04T09:00:00Z',
 } satisfies S['SpendTrend']
 
 type Dimension = S['TopSpend']['dimension']
@@ -529,8 +536,24 @@ describe('overview spend trend', () => {
     )
     expect(await within(trend).findByText(/By chain date \(block time\), UTC/)).toBeInTheDocument()
     expect(within(trend).getByText(/2 settlements dated by recording time/)).toBeInTheDocument()
+    expect(
+      within(trend).getByText(/Reconciled through block 1234, checked 2026-10-04T09:00:00Z/),
+    ).toBeInTheDocument()
     const table = within(trend).getByRole('table', { name: /Daily spend/ })
     expect(within(table).getAllByText('Not counted by chain date').length).toBeGreaterThan(0)
+  })
+
+  it('a period that includes today labels the change so far', async () => {
+    renderAt(
+      PAGE,
+      workspace({
+        'GET /api/v1/wallet/finance/trend': () =>
+          json({ ...TREND, current_period_complete: false }),
+      }),
+    )
+    const trend = await screen.findByRole('region', { name: 'Daily spend' })
+    expect(await within(trend).findByText('Change so far vs previous period')).toBeInTheDocument()
+    expect(within(trend).queryByText(/Reconciled through block/)).toBeNull()
   })
 
   it('change shows unknown without a previous period', async () => {

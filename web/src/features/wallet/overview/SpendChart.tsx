@@ -197,7 +197,11 @@ function Comparison({ trend }: { trend: SpendTrend }) {
         <dd className="tw:m-0">{money(trend.previous_total_usd)}</dd>
       </div>
       <div>
-        <dt style={MUTED}>Change vs previous period</dt>
+        <dt style={MUTED}>
+          {trend.current_period_complete
+            ? 'Change vs previous period'
+            : 'Change so far vs previous period'}
+        </dt>
         <dd
           className="tw:m-0"
           style={trend.change_pct === null ? { color: 'var(--ds-accent-warn-ink)' } : undefined}
@@ -245,8 +249,11 @@ function TrendBody({ trend }: { trend: SpendTrend }) {
     <div className="tw:flex tw:flex-col tw:gap-3">
       <p className="tw:m-0 tw:text-sm" style={MUTED}>
         {basisText}
-        {trend.basis === 'chain' && trend.recorded_basis_entries > 0 && (
+        {trend.recorded_basis_entries !== null && trend.recorded_basis_entries > 0 && (
           <span>{` ${settlementsText(trend.recorded_basis_entries)} dated by recording time because no block time was stored.`}</span>
+        )}
+        {trend.reconciled_through_block !== null && (
+          <span>{` Reconciled through block ${trend.reconciled_through_block}, checked ${trend.scan_checked_at ?? 'never'}; later days may be incomplete.`}</span>
         )}
       </p>
       <Comparison trend={trend} />
