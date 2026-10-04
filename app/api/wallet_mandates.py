@@ -538,22 +538,43 @@ def list_finance_mandates(
         )
     except InvalidFinanceQuery:
         raise HTTPException(status_code=422, detail={"code": "invalid_cursor"}) from None
-    allowances = {a["user_id"]: a for a in wallet_repo().list_allowances()}
-    usage = finance.allowance_usage(now)
-    wallets = _wallet_figures({r["wallet_id"] for r in page.rows}, now)
-    ceiling = _ceiling_usd()
     next_cursor = None
     if page.next_after is not None:
         next_cursor = encode_cursor("created_at", "desc", bound, page.next_after[0], page.next_after[1])
     return FinanceMandatePage(
-        mandates=[
-            _finance_mandate_view(r, _effective_limits(r, allowances, usage, wallets, ceiling)) for r in page.rows
-        ],
+        mandates=_finance_mandate_views(page.rows, now),
         next_cursor=next_cursor,
         last_page=next_cursor is None,
         total=page.total,
         as_of=page.as_of,
     )
+
+
+def _finance_mandate_views(rows: list[dict], now: datetime) -> list[FinanceMandateView]:
+    allowances = {a["user_id"]: a for a in wallet_repo().list_allowances()}
+    usage = wallet_finance_repo().allowance_usage(now)
+    wallets = _wallet_figures({r["wallet_id"] for r in rows}, now)
+    ceiling = _ceiling_usd()
+    return [_finance_mandate_view(r, _effective_limits(r, allowances, usage, wallets, ceiling)) for r in rows]
+
+
+@router.get("/finance/mandates/{mandate_id}", response_model=FinanceMandateView)
+def get_finance_mandate(mandate_id: str, _actor: dict = Depends(_wallet_reader)):
+    """One Spending Mandate: its Funding User and agent, usage in the enforcement window, effective limits and lifecycle.
+
+    `task` is untrusted text stated when the mandate was requested, possibly by the agent itself.
+    A `monthly` mandate reports the current UTC month by reservation date (`usage_window` carries its
+    bounds), a lifetime one every purchase. `effective_limits` adds the Funding User's remaining
+    allowance, the instance ceiling, the wallet's available balance, and notes that per-merchant
+    limits apply at purchase time; `mandate_remaining_usd` is headroom, not guaranteed spending power.
+    A revoked mandate names who revoked it, when and why. Its purchases are paged by
+    `GET /api/v1/wallet/finance/purchases?mandate_id=`. An unknown id answers `404 mandate_not_found`.
+    """
+    now = datetime.now(UTC)
+    page = wallet_finance_repo().mandate_page(MandateFilter(mandate_id=mandate_id), now=now, after=None, limit=1)
+    if not page.rows:
+        raise HTTPException(status_code=404, detail={"code": "mandate_not_found"})
+    return _finance_mandate_views(page.rows, now)[0]
 
 
 def _ceiling_usd() -> str:
