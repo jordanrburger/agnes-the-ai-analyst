@@ -208,7 +208,8 @@ class TestContentSystemsSmoke:
             else:
                 assert resp.status_code == 200, resp.text
 
-    def test_store_write_routes(self, seeded_app_both):
+    def test_store_write_routes(self, seeded_app_both, monkeypatch):
+        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: False)
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         created = c.post(
             "/api/store/entities/content-system",
