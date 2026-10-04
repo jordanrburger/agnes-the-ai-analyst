@@ -1,15 +1,8 @@
-export interface PersonRef {
-  id: string
-  name: string | null
-  email: string | null
-  deleted: boolean
-}
+import type { components } from '../../../api/schema'
 
-export interface AgentRef {
-  id: string
-  name: string | null
-  deleted: boolean
-}
+export type PersonRef = components['schemas']['PersonRef']
+
+export type AgentRef = components['schemas']['AgentRef']
 
 export type ExposureScope = 'wallet' | 'user' | 'mandate' | 'merchant'
 

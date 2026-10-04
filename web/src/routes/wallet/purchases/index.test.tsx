@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { PURCHASE, TX } from '../../../features/wallet/testing/fixtures'
+import { PURCHASE, PURCHASE_PAGE, TX } from '../../../features/wallet/testing/fixtures'
 import {
   json,
   renderAt,
@@ -16,13 +16,12 @@ const PAGE = '/wallet/purchases'
 describe('WalletPage purchases', () => {
   it('lists purchases with a transaction link and filters the CSV download', async () => {
     renderAt(PAGE)
-    await screen.findByText('agent-research')
-    const row = rowWith('agent-research')
-    expect(row.getByText('user-ada')).toBeInTheDocument()
+    await screen.findByText('Research agent')
+    const row = rowWith('Research agent')
+    expect(row.getByText('Ada Lovelace')).toBeInTheDocument()
     expect(row.getByText('https://api.example.com')).toBeInTheDocument()
     expect(row.getByText('$0.50')).toBeInTheDocument()
     expect(row.getByText('settled')).toBeInTheDocument()
-    expect(row.getByText('200')).toBeInTheDocument()
     expect(row.getByRole('link', { name: /0xbbbbbb/ })).toHaveAttribute(
       'href',
       `https://basescan.org/tx/${TX}`,
@@ -33,7 +32,7 @@ describe('WalletPage purchases', () => {
     await waitFor(() =>
       expect(screen.getByRole('link', { name: 'Download CSV' })).toHaveAttribute(
         'href',
-        '/api/v1/wallet/finance/purchases?user_id=user-ada&limit=1000&format=csv',
+        '/api/v1/wallet/finance/purchases?user_id=user-ada&format=csv',
       ),
     )
     await waitFor(() =>
@@ -46,10 +45,10 @@ describe('WalletPage purchases', () => {
   it('links each transaction on the network of its own purchase', async () => {
     renderAt(PAGE, {
       'GET /api/v1/wallet/finance/purchases': () =>
-        json([{ ...PURCHASE, network: 'base-sepolia' }]),
+        json({ ...PURCHASE_PAGE, purchases: [{ ...PURCHASE, network: 'base-sepolia' }] }),
     })
-    await screen.findByText('agent-research')
-    expect(rowWith('agent-research').getByRole('link', { name: /0xbbbbbb/ })).toHaveAttribute(
+    await screen.findByText('Research agent')
+    expect(rowWith('Research agent').getByRole('link', { name: /0xbbbbbb/ })).toHaveAttribute(
       'href',
       `https://sepolia.basescan.org/tx/${TX}`,
     )
@@ -57,7 +56,7 @@ describe('WalletPage purchases', () => {
 
   it('sends a date range, the end date inclusive', async () => {
     renderAt(PAGE)
-    await screen.findByText('agent-research')
+    await screen.findByText('Research agent')
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-10-01' } })
     fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-10-02' } })
     fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }))
@@ -74,25 +73,30 @@ describe('WalletPage purchases', () => {
     )
   })
 
-  it('says when the table and the CSV are capped', async () => {
-    const rows = Array.from({ length: 500 }, (_, i) => ({ ...PURCHASE, id: `p${i}` }))
-    renderAt(PAGE, { 'GET /api/v1/wallet/finance/purchases': () => json(rows) })
+  it('says when more purchases exist than the table shows', async () => {
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/finance/purchases': () =>
+        json({ ...PURCHASE_PAGE, last_page: false, next_cursor: 'c1' }),
+    })
     expect(
       await screen.findByText(
-        /Showing the newest 500 matching purchases — narrow the date range to see older ones/,
+        /Showing the newest 200 matching purchases — narrow the date range to see older ones/,
       ),
     ).toBeInTheDocument()
-    expect(screen.getByText(/CSV holds at most 1000/)).toBeInTheDocument()
+    expect(screen.getByText(/CSV holds every matching purchase/)).toBeInTheDocument()
   })
 
   it('says nothing about a cap below the limit', async () => {
     renderAt(PAGE)
-    await screen.findByText('agent-research')
+    await screen.findByText('Research agent')
     expect(screen.queryByText(/Showing the newest/)).toBeNull()
   })
 
   it('shows an empty state', async () => {
-    renderAt(PAGE, { 'GET /api/v1/wallet/finance/purchases': () => json([]) })
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/finance/purchases': () =>
+        json({ ...PURCHASE_PAGE, purchases: [], total: 0 }),
+    })
     expect(await screen.findByText('No purchases match these filters.')).toBeInTheDocument()
   })
 

@@ -2,6 +2,7 @@ import type { Column } from '../../../patterns'
 import type { FinancePurchase } from '../api/purchases'
 import { explorerUrl, shortHash, usd, when } from '../format'
 import { Dash, StatusBadge } from '../shell/StatusBadge'
+import { AgentName, PersonName } from '../ui'
 
 function TxLink({ network, hash }: { network: string; hash: string }) {
   const href = explorerUrl(network, 'tx', hash)
@@ -16,12 +17,12 @@ function TxLink({ network, hash }: { network: string; hash: string }) {
 
 export const PURCHASE_COLUMNS: Column<FinancePurchase>[] = [
   { id: 'time', header: 'Time', cell: (p) => when(p.reserved_at) },
-  { id: 'user', header: 'User', cell: (p) => p.funding_user_id },
-  { id: 'agent', header: 'Agent', cell: (p) => p.agent_id },
+  { id: 'user', header: 'User', cell: (p) => <PersonName person={p.funding_user} /> },
+  { id: 'agent', header: 'Agent', cell: (p) => <AgentName agent={p.agent} /> },
   {
     id: 'merchant',
     header: 'Merchant',
-    cell: (p) => <span title={p.url}>{p.merchant_origin ?? p.merchant_id ?? <Dash />}</span>,
+    cell: (p) => <span title={p.url}>{p.merchant?.origin ?? p.merchant?.id ?? <Dash />}</span>,
   },
   { id: 'amount', header: 'Amount', className: 'num', cell: (p) => usd(p.amount_usd) },
   {
@@ -29,7 +30,7 @@ export const PURCHASE_COLUMNS: Column<FinancePurchase>[] = [
     header: 'State',
     cell: (p) => (
       <span title={p.refusal ?? undefined}>
-        <StatusBadge value={p.state} />
+        <StatusBadge value={p.payment_state} />
       </span>
     ),
   },
@@ -37,10 +38,5 @@ export const PURCHASE_COLUMNS: Column<FinancePurchase>[] = [
     id: 'tx',
     header: 'Transaction',
     cell: (p) => (p.tx_hash ? <TxLink network={p.network} hash={p.tx_hash} /> : <Dash />),
-  },
-  {
-    id: 'response',
-    header: 'Response',
-    cell: (p) => (p.response_status === null ? <Dash /> : String(p.response_status)),
   },
 ]

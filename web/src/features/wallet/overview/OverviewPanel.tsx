@@ -58,11 +58,11 @@ export function OverviewPanel({
         <FactList
           layout="grid"
           facts={[
-            { label: 'On-chain balance', value: balanceText(o.balance_usd, o.balance_error) },
-            { label: 'Outstanding', value: usd(o.outstanding_usd) },
+            { label: 'On-chain balance', value: balanceText(o.chain.balance_usd, o.chain.error) },
+            { label: 'Pending Purchases', value: usd(o.current.pending_usd) },
             { label: 'Settled today', value: usd(o.settled_today_usd) },
             { label: 'Settled this month', value: usd(o.settled_month_usd) },
-            { label: 'Signed, awaiting settlement', value: String(o.signed_count) },
+            { label: 'Signed, awaiting settlement', value: String(o.current.signed_count) },
           ]}
         />
       </SectionCard>
@@ -72,7 +72,13 @@ export function OverviewPanel({
             { label: 'Address', value: <AddressValue overview={o} toast={toast} /> },
             { label: 'Network', value: o.network },
             { label: 'Status', value: <StatusBadge value={o.status} /> },
-            { label: 'Scanned up to block', value: String(o.scan_cursor_block) },
+            {
+              label: 'Scanned up to block',
+              value:
+                o.reconciliation.cursor_block === null
+                  ? 'Unknown'
+                  : String(o.reconciliation.cursor_block),
+            },
           ]}
         />
       </SectionCard>

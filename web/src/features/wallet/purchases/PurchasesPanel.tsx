@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { IndexSection, Note } from '../../../patterns'
 import {
-  CSV_LIMIT,
   EMPTY_FILTERS,
   PURCHASE_LIMIT,
   purchasesCsvUrl,
@@ -39,7 +38,7 @@ export function PurchasesPanel({ client }: { client: PurchasesApi }) {
     queryKey: purchasesKeys.list(applied),
     queryFn: () => client.list(applied),
   })
-  const capped = purchases.data?.length === PURCHASE_LIMIT
+  const capped = purchases.data ? !purchases.data.last_page : false
   const set = (key: keyof PurchaseFilters) => (value: string) =>
     setDraft((current) => ({ ...current, [key]: value }))
 
@@ -110,7 +109,7 @@ export function PurchasesPanel({ client }: { client: PurchasesApi }) {
       {capped && (
         <Note tone="neutral">
           Showing the newest {PURCHASE_LIMIT} matching purchases — narrow the date range to see
-          older ones. The CSV holds at most {CSV_LIMIT}.
+          older ones. The CSV holds every matching purchase.
         </Note>
       )}
       <IndexSection
@@ -123,7 +122,7 @@ export function PurchasesPanel({ client }: { client: PurchasesApi }) {
           </Button>
         }
         query={{
-          data: purchases.data,
+          data: purchases.data?.purchases,
           isPending: purchases.isPending,
           isError: purchases.isError,
           error: purchases.error,

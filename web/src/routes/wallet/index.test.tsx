@@ -1,6 +1,12 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { ADDRESS, OVERVIEW } from '../../features/wallet/testing/fixtures'
+import {
+  ADDRESS,
+  FREEZE_RESULT,
+  OVERVIEW_HALTED,
+  OVERVIEW_V2 as OVERVIEW,
+  WALLET_STATE,
+} from '../../features/wallet/testing/fixtures'
 import { bodyOf, json, renderAt, stubFetch } from '../../features/wallet/testing/harness'
 
 stubFetch()
@@ -50,7 +56,7 @@ describe('WalletPage overview', () => {
   it('shows balance, spend, address with explorer link and status', async () => {
     renderAt(PAGE)
     expect(await screen.findByText('$125.50')).toBeInTheDocument()
-    expect(screen.getByText('$3.00')).toBeInTheDocument()
+    expect(screen.getByText('$2.25')).toBeInTheDocument()
     expect(screen.getByText('$1.25')).toBeInTheDocument()
     expect(screen.getByText('$40.00')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'View on Basescan' })).toHaveAttribute(
@@ -65,7 +71,10 @@ describe('WalletPage overview', () => {
   it('shows the balance as unknown when the chain cannot be read', async () => {
     renderAt(PAGE, {
       'GET /api/v1/wallet/overview': () =>
-        json({ ...OVERVIEW, balance_usd: null, balance_error: 'chain_unavailable' }),
+        json({
+          ...OVERVIEW,
+          chain: { balance_usd: null, error: 'chain_unavailable', observed_at: null },
+        }),
     })
     expect(await screen.findByText('Unknown (chain unavailable)')).toBeInTheDocument()
   })
@@ -91,27 +100,32 @@ describe('WalletPage overview', () => {
   it('shows a halted banner and resumes the scan', async () => {
     let halted = true
     renderAt(PAGE, {
-      'GET /api/v1/wallet/overview': () =>
-        json({ ...OVERVIEW, scan_halted_reason: halted ? 'cursor_mismatch' : null }),
+      'GET /api/v1/wallet/overview': () => json(halted ? OVERVIEW_HALTED : OVERVIEW),
       'POST /api/v1/wallet/resume-scan': () => {
         halted = false
-        return json({ id: 'w1', address: ADDRESS, network: 'base-sepolia', status: 'active' })
+        return json({
+          ...FREEZE_RESULT,
+          before: { ...WALLET_STATE, scan_halted_reason: 'rpc_mismatch' },
+          after: WALLET_STATE,
+        })
       },
     })
-    expect(await screen.findByText(/Reconciliation is halted: cursor_mismatch/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Resume scan' }))
-    await waitFor(() => expect(screen.queryByText(/Reconciliation is halted/)).toBeNull())
+    expect(await screen.findByRole('region', { name: 'Reconciliation halted' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Resume reconciliation' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Reconciliation halted' })).toBeNull(),
+    )
     expect(await bodyOf('POST', '/api/v1/wallet/resume-scan')).toEqual({})
   })
 
   it('reads a resume-scan refusal readably', async () => {
     renderAt(PAGE, {
-      'GET /api/v1/wallet/overview': () => json({ ...OVERVIEW, scan_halted_reason: 'reorg' }),
+      'GET /api/v1/wallet/overview': () => json(OVERVIEW_HALTED),
       'POST /api/v1/wallet/resume-scan': () => json({ detail: { code: 'scan_not_halted' } }, 409),
     })
-    fireEvent.click(await screen.findByRole('button', { name: 'Resume scan' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume reconciliation' }))
     expect(
-      await screen.findByText('Resume failed: Reconciliation is not halted (scan_not_halted)'),
+      await screen.findByText('Reconciliation is not halted (scan_not_halted)'),
     ).toBeInTheDocument()
   })
 })
