@@ -4,17 +4,17 @@
   var root = document.getElementById("pd-context-panel");
   if (!root) return;
 
-  var NODE_TYPES = {
-    artifact: { shape: "ellipse", color: "--ds-primary", label: "Artifact" },
-    decision: { shape: "diamond", color: "--ds-text-muted", label: "Decision", outcomes: { accepted: "--ds-accent-success-ink", rejected: "--ds-accent-danger-ink", deferred: "--ds-accent-warn-ink" } },
-  };
-  var FALLBACK_TYPE = { shape: "ellipse", color: "--ds-text-muted", label: "Item" };
+  var DECISION_COLORS = { accepted: "--ds-map-accepted", rejected: "--ds-map-rejected", deferred: "--ds-map-deferred" };
+  var SUPERSEDED_COLOR = "--ds-map-superseded";
+  var SHAPES = { center: "round-rectangle", artifact: "ellipse", decision: "diamond" };
+  var SIZES = { center: 34, artifact: 22, decision: 26 };
   var EDGE_KINDS = {
     related: { style: "solid", arrow: "none", label: "Related" },
     reference: { style: "solid", arrow: "triangle", label: "References" },
     decision: { style: "dotted", arrow: "none", label: "Decision" },
     supersedes: { style: "dashed", arrow: "triangle", label: "Supersedes" },
   };
+  var LAYOUT_KEY = "agnes.artifact.connections.layout";
   var FIT_PADDING = 48;
   var FIT_MAX_ZOOM = 1.3;
 
@@ -26,6 +26,7 @@
   var emptyEl = document.getElementById("pd-context-empty");
   var statusEl = document.getElementById("pd-context-status");
   var panelEl = document.getElementById("pd-context-side");
+  var legendEl = document.getElementById("pd-context-legend");
   var cy = null;
   var ringsOn = false;
   var started = false;
@@ -33,18 +34,36 @@
   var counts = null;
   var edgeKinds = [];
 
+  function rememberedLayout() {
+    try {
+      var v = window.localStorage.getItem(LAYOUT_KEY);
+      return v === "rings" || v === "force" ? v : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function rememberLayout(rings) {
+    try {
+      window.localStorage.setItem(LAYOUT_KEY, rings ? "rings" : "force");
+    } catch (e) {
+      return;
+    }
+  }
+
   function token(name) {
     return getComputedStyle(root).getPropertyValue(name).trim();
   }
 
-  function typeOf(d) {
-    return NODE_TYPES[d.type] || FALLBACK_TYPE;
+  function kindOf(d) {
+    if (d.isCenter) return "center";
+    return d.type === "decision" ? "decision" : "artifact";
   }
 
   function colorVar(d) {
-    var t = typeOf(d);
-    if (t.outcomes && d.outcome && t.outcomes[d.outcome] && !d.superseded) return t.outcomes[d.outcome];
-    return t.color;
+    if (d.isCenter) return "--ds-map-current";
+    if (d.type === "decision") return d.superseded ? SUPERSEDED_COLOR : DECISION_COLORS[d.outcome] || SUPERSEDED_COLOR;
+    return d.isDraft ? "--ds-map-draft" : "--ds-map-final";
   }
 
   function typeCaption(d) {
@@ -73,7 +92,7 @@
     var muted = token("--ds-text-muted");
     var card = token("--ds-surface");
     var accent = token("--ds-primary");
-    var sheet = [
+    return [
       {
         selector: "node",
         style: {
@@ -89,36 +108,27 @@
           "text-outline-color": card,
           "text-outline-width": 3,
           "min-zoomed-font-size": 6,
-          "background-color": token(FALLBACK_TYPE.color),
-          shape: FALLBACK_TYPE.shape,
+          "background-color": function (ele) { return token(colorVar(ele.data())); },
+          "background-opacity": 1,
+          shape: function (ele) { return SHAPES[kindOf(ele.data())]; },
+          width: function (ele) { return SIZES[kindOf(ele.data())]; },
+          height: function (ele) { return SIZES[kindOf(ele.data())]; },
           "border-width": 2,
-          "border-color": text,
-          width: 18,
-          height: 18,
+          "border-color": card,
         },
       },
+      { selector: "node[?isCenter]", style: { "font-weight": "bold", "font-size": 12 } },
+      { selector: "node[?superseded]", style: { color: muted } },
+      { selector: "edge", style: { width: 1.25, "line-color": muted, "target-arrow-color": muted, "arrow-scale": 0.8, "curve-style": "bezier", opacity: 0.8 } },
+      { selector: 'edge[kind = "related"]', style: { "line-style": EDGE_KINDS.related.style, "target-arrow-shape": EDGE_KINDS.related.arrow } },
+      { selector: 'edge[kind = "reference"]', style: { "line-style": EDGE_KINDS.reference.style, "target-arrow-shape": EDGE_KINDS.reference.arrow } },
+      { selector: 'edge[kind = "decision"]', style: { "line-style": EDGE_KINDS.decision.style, "target-arrow-shape": EDGE_KINDS.decision.arrow } },
+      { selector: 'edge[kind = "supersedes"]', style: { "line-style": EDGE_KINDS.supersedes.style, "target-arrow-shape": EDGE_KINDS.supersedes.arrow } },
+      { selector: "node.picked", style: { "border-width": 3, "border-color": text } },
+      { selector: "node.hot", style: { "border-width": 4, "border-color": accent } },
+      { selector: "edge.lit", style: { width: 2, "line-color": accent, "target-arrow-color": accent, opacity: 1 } },
+      { selector: ".faded", style: { opacity: 0.15 } },
     ];
-    Object.keys(NODE_TYPES).forEach(function (name) {
-      var t = NODE_TYPES[name];
-      sheet.push({ selector: 'node[type = "' + name + '"]', style: { shape: t.shape, "background-color": token(t.color) } });
-      Object.keys(t.outcomes || {}).forEach(function (outcome) {
-        sheet.push({ selector: 'node[type = "' + name + '"][outcome = "' + outcome + '"]', style: { "background-color": token(t.outcomes[outcome]) } });
-      });
-    });
-    sheet.push({ selector: 'node[type = "decision"]', style: { width: 22, height: 22 } });
-    sheet.push({ selector: "node[?isDraft]", style: { "background-opacity": 0.35 } });
-    sheet.push({ selector: "node[?superseded]", style: { "background-color": muted, "background-opacity": 0.35, "border-color": muted, color: muted } });
-    sheet.push({ selector: "node[?isCenter]", style: { shape: "round-rectangle", width: 26, height: 26, "background-color": accent, "background-opacity": 1, "font-weight": "bold", "font-size": 12 } });
-    sheet.push({ selector: "edge", style: { width: 1, "line-color": muted, "target-arrow-color": muted, "arrow-scale": 0.8, "curve-style": "bezier", opacity: 0.8 } });
-    Object.keys(EDGE_KINDS).forEach(function (name) {
-      var k = EDGE_KINDS[name];
-      sheet.push({ selector: 'edge[kind = "' + name + '"]', style: { "line-style": k.style, "target-arrow-shape": k.arrow } });
-    });
-    sheet.push({ selector: "node.picked", style: { "border-width": 3 } });
-    sheet.push({ selector: "node.hot", style: { "border-width": 4, "border-color": accent } });
-    sheet.push({ selector: "edge.lit", style: { width: 1.75, "line-color": accent, "target-arrow-color": accent, opacity: 1 } });
-    sheet.push({ selector: ".faded", style: { opacity: 0.15 } });
-    return sheet;
   }
 
   function layoutOptions() {
@@ -190,8 +200,6 @@
     var mods = [];
     if (d.type === "decision") mods.push("diamond");
     else if (d.isCenter) mods.push("square");
-    if (d.isDraft) mods.push("draft");
-    if (d.superseded) mods.push("muted");
     return mark(colorVar(d), mods);
   }
 
@@ -221,6 +229,7 @@
       b.addEventListener("click", function () {
         if (ringsOn === opt[1]) return;
         ringsOn = opt[1];
+        rememberLayout(ringsOn);
         renderSide();
         if (cy) runLayout();
       });
@@ -341,13 +350,12 @@
   function legendLabel(d) {
     if (d.isCenter) return "This artifact";
     if (d.type === "decision") return "Decision" + (d.superseded ? " (superseded)" : d.outcome ? " · " + d.outcome : "");
-    return d.isDraft ? "Artifact · draft" : "Artifact";
+    return d.isDraft ? "Draft artifact" : "Final artifact";
   }
 
-  function legendBlock() {
-    var wrap = el("div");
-    wrap.appendChild(el("p", "pd-context__head", "Legend"));
-    var legend = el("div", "pd-context__legend");
+  function renderLegend() {
+    var legend = legendEl;
+    legend.textContent = "";
     function item(glyph, label) {
       var row = el("span", "pd-context__legend-item");
       row.appendChild(glyph);
@@ -366,8 +374,7 @@
       var k = EDGE_KINDS[name];
       item(edgeGlyph(k || EDGE_KINDS.related), k ? k.label : name);
     });
-    wrap.appendChild(legend);
-    return wrap;
+    legend.hidden = false;
   }
 
   function renderSide() {
@@ -377,7 +384,6 @@
     if (!cy || !picked) return;
     panelEl.appendChild(selectionBlock(picked));
     panelEl.appendChild(neighbourBlock(picked));
-    panelEl.appendChild(legendBlock());
     panelEl.appendChild(el("div", "pd-context__foot", pluralise(counts.artifacts, "artifact", "artifacts") + ", " + pluralise(counts.decisions, "decision", "decisions") + ", " + pluralise(counts.links, "link", "links")));
   }
 
@@ -403,6 +409,8 @@
     }
     picked = null;
     panelEl.textContent = "";
+    legendEl.textContent = "";
+    legendEl.hidden = true;
     stageEl.hidden = true;
     emptyEl.hidden = true;
   }
@@ -427,7 +435,8 @@
       emptyEl.hidden = false;
       return;
     }
-    ringsOn = nodes.length > 10;
+    var layoutChoice = rememberedLayout();
+    ringsOn = layoutChoice ? layoutChoice === "rings" : nodes.length > 10;
     stageEl.hidden = false;
     var elements = nodes.map(function (n) {
       var label = n.superseded ? n.title + " (superseded)" : n.title;
@@ -461,6 +470,7 @@
       if (evt.target.data("type") === "decision") revealDecision(evt.target.id());
       else if (!evt.target.data("isCenter")) window.location.href = "/artifacts/" + encodeURIComponent(evt.target.id());
     });
+    renderLegend();
     fitView();
     pickCenter();
   }

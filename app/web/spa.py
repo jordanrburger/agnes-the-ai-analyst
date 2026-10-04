@@ -35,11 +35,12 @@ from pathlib import Path
 from typing import Any, Final
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
 from starlette.routing import compile_path
 
-from app.auth.access import require_admin
+from app.auth.access import require_admin, wallet_page_visible
 from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
@@ -79,12 +80,16 @@ SPA_PUBLIC_BASE: Final = "/static/spa/"
 # needs no restart either.
 DEV_SERVER_ENV: Final = "AGNES_SPA_DEV_SERVER"
 
+
 # name in spa-routes.json -> feature gate; a gated-off route redirects to "/"
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": _issue_reporting_available,
     "store_moderation": get_store_moderation_enabled,
+}
+ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
+    "wallet": wallet_page_visible,
 }
 CHROMES: Final = frozenset({"admin", "app"})
 
@@ -112,6 +117,7 @@ class SpaRoute:
     title: str = ""
     chrome: str = "admin"
     guard: str | None = None
+    access: str | None = None
     admin: bool = True
     stylesheets: tuple[str, ...] = ()
     entity: str | None = None
@@ -127,6 +133,7 @@ _ROUTE_KEYS: Final = frozenset(
         "title",
         "chrome",
         "guard",
+        "access",
         "admin",
         "stylesheets",
         "entity",
@@ -241,6 +248,9 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
         guard = raw.get("guard")
         if guard is not None and type(guard) is not str:
             raise ValueError(f"spa-routes.json: {where}: guard must be str or null")
+        access = raw.get("access")
+        if access is not None and type(access) is not str:
+            raise ValueError(f"spa-routes.json: {where}: access must be str or null")
         entity = raw.get("entity")
         if entity is not None and type(entity) is not str:
             raise ValueError(f"spa-routes.json: {where}: entity must be str or null")
@@ -256,6 +266,7 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             title=_typed(raw, "title", str, "", where),
             chrome=_typed(raw, "chrome", str, "admin", where),
             guard=guard,
+            access=access,
             admin=_typed(raw, "admin", bool, True, where),
             stylesheets=tuple(stylesheets),
             entity=entity,
@@ -269,6 +280,8 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             raise ValueError(f"spa-routes.json: unknown chrome {route.chrome!r} for {route.path}")
         if route.guard is not None and route.guard not in GUARDS:
             raise ValueError(f"spa-routes.json: unknown guard {route.guard!r} for {route.path}")
+        if route.access is not None and route.access not in ACCESS:
+            raise ValueError(f"spa-routes.json: unknown access {route.access!r} for {route.path}")
         params = _PARAM_RE.findall(route.path)
         if len(params) > 1:
             raise ValueError(
@@ -638,6 +651,8 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
     async def handler(request: Request, user: dict = Depends(dependency)) -> Response:
         if route.guard and not GUARDS[route.guard]():
             return RedirectResponse("/", status_code=302)
+        if route.access and not await run_in_threadpool(ACCESS[route.access], user):
+            raise HTTPException(status_code=403, detail="Access denied")
         if param is not None:
             # Looked up live, not captured at build time: a test monkeypatches
             # ENTITIES after the router is already built, and a real entity's

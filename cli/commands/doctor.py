@@ -171,8 +171,6 @@ def _collect_local_delivery() -> dict:
 
 
 def _collect_error_log_tail() -> list[str] | None:
-    # Same file `cli/client.py:_log_traceback` writes (`_LOG_FILE`); resolved
-    # at call time so `$AGNES_CONFIG_DIR` overrides are honored.
     log_path = _config_dir() / "last-error.log"
     try:
         lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()

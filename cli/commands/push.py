@@ -351,6 +351,9 @@ def push(
         return
 
     workspace = Path(workspace_root)
+    from cli.profile import check_workspace_binding
+
+    check_workspace_binding(workspace)
     local_md = workspace / ".claude" / "CLAUDE.local.md"
     has_local_md = local_md.exists()
     clients = _resolve_clients(workspace, client, transcript)

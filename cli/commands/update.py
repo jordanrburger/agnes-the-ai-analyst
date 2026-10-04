@@ -125,6 +125,15 @@ def _resolve_workspace() -> Path | None:
     it — but the FIRST run after enabling can be a large download triggered
     from a repository that has nothing to do with the data.
     """
+    workspace = _resolve_workspace_unchecked()
+    if workspace is not None:
+        from cli.profile import check_workspace_binding
+
+        check_workspace_binding(workspace)
+    return workspace
+
+
+def _resolve_workspace_unchecked() -> Path | None:
     env_dir = os.environ.get("AGNES_LOCAL_DIR")
     if env_dir:
         return Path(env_dir).resolve()
@@ -154,7 +163,9 @@ def _step_bootstrap_token_cleanup(report: list[dict]) -> None:
     makes no HTTP request at all — as ``skipped`` for exactly this reason:
     finishing without work proves nothing about the credential.)
     """
-    bootstrap = Path.home() / ".agnes" / "token"
+    from cli.profile import bootstrap_token_path
+
+    bootstrap = bootstrap_token_path()
     try:
         exists = bootstrap.is_file()
     except OSError:
@@ -280,6 +291,18 @@ def _step_cli(*, quiet: bool, report: list[dict]) -> None:
         # Offline / unreachable — a transient blip must neither count as a
         # failure nor clear an accumulated one; the counter stays untouched.
         report.append({"stage": "cli", "status": "ok", "detail": "offline"})
+        return
+    from cli.profile import is_default
+
+    if not is_default():
+        report.append(
+            {
+                "stage": "cli",
+                "status": "skipped",
+                "detail": f"{info.installed} -> {info.latest} available; the CLI upgrades automatically only from "
+                "the default profile — run agnes self-upgrade to upgrade now",
+            }
+        )
         return
     # `_do_install_with_smoke_and_rollback` records the upgrade outcome itself
     # (with a reason) — we only translate the return code into a report line.
@@ -495,14 +518,17 @@ def _refresh_default_claude_md(workspace: Path, *, server_url: str, token: str, 
                 }
             )
             return
+    from cli.profile import active_profile, strip_workspace_claude_md_block, sync_workspace_claude_md_block
+
     claude_md = workspace / "CLAUDE.md"
     if claude_md.exists():
-        on_disk = claude_md.read_text(encoding="utf-8")
+        on_disk = strip_workspace_claude_md_block(claude_md.read_text(encoding="utf-8")).rstrip("\n")
+        content_cmp = content.rstrip("\n")
         # #1476: a pure date rollover (the shipped template's "generated
         # {{ today }}" stamp, or a date in an admin override) must not by
         # itself count as a change — mask date-shaped substrings before
         # comparing. A genuine content change still differs after masking.
-        if on_disk == content or _mask_volatile_dates(on_disk) == _mask_volatile_dates(content):
+        if on_disk == content_cmp or _mask_volatile_dates(on_disk) == _mask_volatile_dates(content_cmp):
             report.append({"stage": "workspace", "status": "ok", "detail": "CLAUDE.md already current"})
             return
     backup_name = ""
@@ -512,6 +538,7 @@ def _refresh_default_claude_md(workspace: Path, *, server_url: str, token: str, 
         backup_name = bak.name
         _prune_backups(claude_md)
     claude_md.write_text(content, encoding="utf-8")
+    sync_workspace_claude_md_block(workspace, active_profile(), server_url)
     report.append(
         {
             "stage": "workspace",
@@ -525,11 +552,14 @@ def _refresh_default_claude_md(workspace: Path, *, server_url: str, token: str, 
 # Step 3 — Agnes-owned settings (hooks / statusline / commands), both modes
 # --------------------------------------------------------------------------- #
 def _step_agnes_owned(workspace: Path, *, report: list[dict]) -> None:
+    from cli.config import resolve_server_url
     from cli.lib.commands import install_claude_commands
     from cli.lib.hooks import install_claude_hooks
+    from cli.profile import active_profile, sync_workspace_claude_md_block
 
     install_claude_hooks(workspace)
     install_claude_commands(workspace)
+    sync_workspace_claude_md_block(workspace, active_profile(), resolve_server_url())
     report.append({"stage": "agnes-owned", "status": "ok", "detail": "hooks / statusline / commands reasserted"})
 
 
@@ -552,10 +582,11 @@ def _reassert_enabled_plugins() -> dict[str, list[str]]:
     from cli.commands.refresh_marketplace import (
         _enable_plugins_in_workspace_settings,
         _read_marketplace_plugin_versions,
+        profile_marketplace_ready,
     )
 
     manifest = _read_marketplace_plugin_versions()
-    if not manifest:
+    if not manifest or not profile_marketplace_ready():
         return {"enabled": [], "settings_pruned": []}
     ev: dict[str, list[str]] = {"installed": [], "updated": [], "enabled": []}
     _enable_plugins_in_workspace_settings(manifest, events=ev)
@@ -579,7 +610,7 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
     import io
 
     from cli.commands.refresh_marketplace import _EXIT_MARKETPLACE_DRIFT, refresh_marketplace
-    from cli.lib.marketplace import CLONE_DIR
+    from cli.lib.marketplace import clone_dir
 
     def _invoke(*, check: bool, bootstrap: bool) -> int:
         # refresh_marketplace echoes progress to stdout; under --json/--quiet
@@ -594,8 +625,21 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
         except typer.Exit as exc:
             return int(getattr(exc, "exit_code", 0) or 0)
 
-    if not (CLONE_DIR / ".git").is_dir():
+    from cli.commands.refresh_marketplace import _verify_profile_marketplace
+
+    if not (clone_dir() / ".git").is_dir():
         rc = _invoke(check=False, bootstrap=True)
+        unverified = _verify_profile_marketplace() if rc == 0 else None
+        if unverified is not None:
+            report.append(
+                {
+                    "stage": "marketplace",
+                    "status": "skipped",
+                    "detail": f"clone bootstrapped; plugin sync skipped: Claude Code did not register this profile's "
+                    f"marketplace ({unverified})",
+                }
+            )
+            return
         report.append(
             {
                 "stage": "marketplace",
@@ -605,6 +649,16 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
         )
         return
 
+    unverified = _verify_profile_marketplace()
+    if unverified is not None:
+        report.append(
+            {
+                "stage": "marketplace",
+                "status": "skipped",
+                "detail": f"plugin sync skipped: Claude Code did not register this profile's marketplace ({unverified})",
+            }
+        )
+        return
     rc = _invoke(check=True, bootstrap=False)
     if rc == _EXIT_MARKETPLACE_DRIFT:
         full = _invoke(check=False, bootstrap=False)

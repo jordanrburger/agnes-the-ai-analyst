@@ -262,7 +262,7 @@ def row_scope_note(row_scope: dict | None) -> str | None:
     note = row_scope.get("note")
     if not note:
         return None
-    return f"[scope] {note}"
+    return scope_line(note)
 
 
 def row_scope_note_from_header(header_value: str | None) -> str | None:
@@ -282,3 +282,36 @@ def row_scope_note_from_header(header_value: str | None) -> str | None:
     except (ValueError, TypeError):
         return None
     return row_scope_note(row_scope)
+
+
+def refuse_profile_mismatch(exc, command: str) -> None:
+    import typer
+
+    from cli.profile import active_profile
+
+    active = active_profile()
+    typer.echo(f"error: {exc.user_message}", err=True)
+    typer.echo(f"Run it on profile '{active}' server-side instead: agnes --profile {active} {command}", err=True)
+    if exc.hint:
+        typer.echo(exc.hint, err=True)
+    raise typer.Exit(2)
+
+
+def scope_line(text: str) -> str:
+    from cli.profile import scope_prefix
+
+    return f"[scope] {scope_prefix()}{text}"
+
+
+_PURCHASED_ACCESS_HINTS = {
+    "access_not_found": "No Purchased Access with that id that you can use. List yours: agnes wallet access list",
+    "no_purchased_access": (
+        "No Purchased Access you can use for this tool. Ask its manager to share one with you,"
+        " or have an agent buy one: agnes wallet access buy"
+    ),
+    "access_tool_unknown": "Unknown tool. See an access's tools: agnes wallet access show <access_id>",
+}
+
+
+def purchased_access_hint(code: str) -> str | None:
+    return _PURCHASED_ACCESS_HINTS.get(code)

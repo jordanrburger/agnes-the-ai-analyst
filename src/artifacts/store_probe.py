@@ -138,6 +138,15 @@ def _write_round_trip(store: ObjectStore) -> None:
         store.delete_object(key)
 
 
+def _configured_backend() -> str | None:
+    from app.instance_config import artifacts_object_store_backend
+
+    try:
+        return artifacts_object_store_backend()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _result(
     snapshot: Any,
     *,
@@ -153,7 +162,7 @@ def _result(
         credential_source = snapshot.credentials.source if snapshot is not None else "not_configured"
     return {
         "ok": ok,
-        "backend": snapshot.backend if snapshot is not None else None,
+        "backend": snapshot.backend if snapshot is not None else _configured_backend(),
         "endpoint": redact_endpoint(settings.get("endpoint_url")),
         "bucket": settings.get("bucket"),
         "credential_source": credential_source,
@@ -210,11 +219,11 @@ def probe_store(
         )
 
 
-def _cache_key() -> tuple | None:
+def _cache_key() -> tuple:
     try:
         snapshot, _ = resolve_store()
     except ArtifactsStoreUnavailable:
-        return None
+        return ("unresolved", _configured_backend())
     return (snapshot.backend, snapshot.settings, snapshot.credentials)
 
 

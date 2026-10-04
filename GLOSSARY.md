@@ -233,6 +233,10 @@ _Avoid_: Publication, page, report (as the name of the thing)
 Where an instance keeps the files of every Artifact: an S3-compatible bucket, a Google Cloud Storage bucket or a directory on the server's disk. Its access keys, when it needs any, are its object store credentials: an admin sets them and Agnes never shows them again.
 _Avoid_: Store (the community marketplace), artifact storage, blob store
 
+**Design system**:
+A versioned brand kit for Artifacts: design tokens, role aliases, components, and written guidance on how a document in that brand looks. An Artifact version records the design-system version it was authored against; a new version keeps its base version's design system unless the publish replaces or removes it.
+_Avoid_: Theme (that is the Agnes UI's colour scheme), brand kit, template (as the name)
+
 **Decision**:
 A record on one Artifact of something decided about it: what was decided and why, its outcome (accepted, rejected or deferred), who decided and when, and the comments it came from. Editors record Decisions and every reader of the Artifact sees them; a later accepted Decision can replace an earlier one, which then reads as superseded. A Decision is a record beside the document and never changes it.
 _Avoid_: Resolution, verdict, ruling, version note (a note describes a version; a Decision is its own record)
@@ -279,6 +283,18 @@ _Avoid_: Payment (alone), transaction (the on-chain record)
 An x402 service an agent paid, identified by origin, payee address and network.
 _Avoid_: Provider, vendor, seller
 
+**Access Adapter**:
+Agnes's reviewed description of how one Merchant sells access: where to buy it, where the credential is in the answer, and which endpoint and tools it opens. An agent can buy access only through one.
+_Avoid_: Integration, plugin, connector (that is a data source)
+
+**Purchased Access**:
+Prepaid access an agent bought from a Merchant through an Access Adapter; Agnes keeps the credential, and the agent and whoever it is shared with call the Merchant's tools through Agnes.
+_Avoid_: Subscription, license, account
+
+**Access Usage**:
+The record of each call made through a Purchased Access: who called which tool, when, and how it ended. It counts calls, not money.
+_Avoid_: Consumption, spend (call counts are not costs)
+
 **Service Discovery**:
 Searching the x402 Catalog for paid services the Agent Wallet can pay; a listing is not an endorsement.
 _Avoid_: Marketplace, store
@@ -290,3 +306,11 @@ _Avoid_: Registry, directory
 **Settlement**:
 The on-chain transfer that completes a Wallet Purchase, proven by its receipt.
 _Avoid_: Confirmation
+
+## CLI
+
+The `agnes` command-line tool an analyst runs on their own computer.
+
+**CLI profile**:
+A named pairing of an Agnes instance and a sign-in that the `agnes` command-line tool keeps side by side with others; `default` is the one a single-instance user already has. A workspace stays bound to the profile it was set up with.
+_Avoid_: Context, connection, account, configuration, instance (as the name of the profile — an instance is the server)

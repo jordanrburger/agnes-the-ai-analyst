@@ -91,6 +91,26 @@ def test_unknown_backend_is_not_configured(monkeypatch):
     assert result["error"] == "misconfigured"
 
 
+def test_a_store_that_cannot_be_built_still_reports_its_configured_backend(monkeypatch):
+    monkeypatch.setattr("app.instance_config.artifacts_object_store_config", lambda: None)
+    monkeypatch.setattr("app.instance_config.artifacts_object_store_backend", lambda: "gcs")
+    result = probe_store()
+    assert result["ok"] is False
+    assert result["error"] == "misconfigured"
+    assert result["backend"] == "gcs"
+    assert result["endpoint"] is None and result["bucket"] is None
+
+
+def test_a_backend_change_on_an_unbuildable_store_is_not_served_from_the_cache(monkeypatch):
+    configured = {"backend": "s3"}
+    monkeypatch.setattr("app.instance_config.artifacts_object_store_config", lambda: None)
+    monkeypatch.setattr("app.instance_config.artifacts_object_store_backend", lambda: configured["backend"])
+
+    assert cached_probe_store()["backend"] == "s3"
+    configured["backend"] = "gcs"
+    assert cached_probe_store()["backend"] == "gcs"
+
+
 def test_partial_vault_pair_is_reported_without_building(monkeypatch):
     built = []
     monkeypatch.setattr(

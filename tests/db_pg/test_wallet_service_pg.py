@@ -961,3 +961,61 @@ def test_delivered_purchase_replays_with_the_switch_off(repo, world, account):
     assert again.body == merchant.body
     assert again.refusal is None
     assert len(merchant.requests) == seen
+
+
+class HaltOnFirstPaidTransport(httpx.AsyncBaseTransport):
+    def __init__(self, merchant, halt):
+        self._inner = httpx.ASGITransport(app=merchant)
+        self._halt = halt
+        self.halted = False
+
+    async def handle_async_request(self, request):
+        paid = "payment-signature" in request.headers or "x-payment" in request.headers
+        if paid and not self.halted:
+            self.halted = True
+            await asyncio.to_thread(self._halt)
+        return await self._inner.handle_async_request(request)
+
+
+@pytest.mark.parametrize("halt", ["frozen", "user_frozen", "switch_off"])
+def test_halt_during_the_first_send_stops_the_remaining_attempts(repo, world, account, halt):
+    from src.wallet.service import WalletService
+
+    merchant = FakeMerchant(paid_script=["timeout", "ok"])
+    switch = {"on": True}
+
+    def apply_halt():
+        if halt == "frozen":
+            repo.set_wallet_status(world["wallet"]["id"], "frozen")
+        elif halt == "user_frozen":
+            repo.upsert_allowance("u1", 10 * USD, 100 * USD, True, "admin")
+        else:
+            switch["on"] = False
+
+    transport = HaltOnFirstPaidTransport(merchant, apply_halt)
+    service = WalletService(
+        repo=repo,
+        http_client_factory=lambda timeout: httpx.AsyncClient(transport=transport, timeout=timeout),
+        chain=FakeChain(),
+        signer=CountingSigner(account),
+        manifest_fetcher=merchant.fetch_manifest,
+        intent_check=Intent(),
+        spending_enabled=lambda: switch["on"],
+        turn_reader=lambda session_id: None,
+    )
+
+    outcome = _purchase(service, _request())
+
+    assert len(merchant.paid) == 1
+    assert outcome.paid is True
+    assert outcome.state == "signed"
+    assert outcome.status is None
+    assert (
+        outcome.refusal
+        == {
+            "frozen": Refusal.wallet_frozen,
+            "user_frozen": Refusal.user_frozen,
+            "switch_off": Refusal.wallet_disabled,
+        }[halt]
+    )
+    assert _row(repo, outcome.purchase_id)["send_attempts"] == 1
