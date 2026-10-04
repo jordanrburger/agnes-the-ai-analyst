@@ -46,6 +46,28 @@ components. Browse the available ones at
 system of the version it was based on; change it, or remove it, only when
 you publish the version that should differ.
 
+A **content system** says how the document is composed and written: which
+sections it has and in what order, the question each answers, how long each
+may be, the voice to use and a checklist. Five come with {{ brand }} — a
+design proposal, a data report, a findings report, a strategy brief and a
+living register — and colleagues can publish their own to the
+[Library](/library). Ask for one by name in a chat ("write this as a findings
+report") or pick it under **Content system** when you choose **New artifact**.
+The artifact records which one it follows; a new version keeps it unless you
+change or remove it. A content system only shapes the writing — it never
+lets {{ brand }} do anything else, such as share or publish on its own.
+
+Before publishing, {{ brand }} can check a draft against its content system:
+missing or empty sections, sections out of order, sections over their length
+and phrases the content system bans. From the command line:
+
+```bash
+agnes content-system list                        # what you can use
+agnes content-system show agnes/data-report@1    # read its outline and rules
+agnes content-system check agnes/data-report@1 --markdown report.md
+agnes artifact create --markdown report.md --content-system agnes/data-report@1
+```
+
 ## Sharing
 
 Open the artifact from [Artifacts](/artifacts) and use **Share** (the

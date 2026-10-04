@@ -737,6 +737,12 @@
     {% endfor %}
     {{ ds.drawer_select(id='pub-new-design-system', label='Design system', selected='', options=_ds_options,
                          hint='Manage them under <a href="/artifacts/design-systems">Design systems</a>.') }}
+    {% set _cs_options = [{'value': '', 'label': 'None'}] %}
+    {% for c in content_systems %}
+      {% set _ = _cs_options.append({'value': c.ref, 'label': c.title ~ ' · ' ~ c.ref}) %}
+    {% endfor %}
+    {{ ds.drawer_select(id='pub-new-content-system', label='Content system', selected='', options=_cs_options,
+                         hint='Records how the document is composed and written. It does not change what you paste.') }}
 
     <div class="modal-actions">
       {{ ds.button('Cancel', variant='secondary', id='pub-new-cancel') }}

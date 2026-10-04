@@ -267,6 +267,18 @@ bundle onto the **same entity** rather than requiring a new one.
   promoted update invalidates the served ETag so `marketplace.zip`
   consumers see it on their next fetch.
 
+### Content systems in the Store
+
+A Store skill whose tree carries a `content-system.json` is a content system
+([`artifacts.md` → Content systems](artifacts.md#content-systems)). It is
+served through `/marketplace.zip` and `/marketplace.git` like any other
+skill, but its tree is fixed — one generated `SKILL.md` (frontmatter
+`disable-model-invocation: true`) next to the payload and nothing else — and
+it is published from the payload (`agnes content-system publish`), never by
+uploading a hand-edited `SKILL.md`. The built-in content systems ship inside
+the `artifact-publisher` plugin of the built-in marketplace as the
+`artifact-content-systems` skill, and that plugin's Library page lists them.
+
 ## User registration inside Claude Code
 
 ```

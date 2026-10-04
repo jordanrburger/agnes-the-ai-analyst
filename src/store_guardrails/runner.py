@@ -34,6 +34,7 @@ from src.repositories.store_submissions import TERMINAL_STATUSES
 
 from . import (
     content_check,
+    content_system_check,
     llm_review,
     manifest_check,
     quality_check,
@@ -153,6 +154,13 @@ def run_inline_checks(
         content = {
             "status": "fail" if merged_issues else "pass",
             "issues": merged_issues,
+        }
+
+    content_system = content_system_check.check(plugin_dir, type_)
+    if content_system["issues"]:
+        content = {
+            "status": "fail",
+            "issues": list(content.get("issues") or []) + content_system["issues"],
         }
 
     return InlineResult(
