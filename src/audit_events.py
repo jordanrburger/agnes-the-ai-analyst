@@ -2281,6 +2281,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A design system's bundle, tokens or starter were read.",
     ),
+    "content_system.read": AuditEvent(
+        "content_system.read",
+        "read",
+        "A content system's brief and payload were read.",
+    ),
     "design_system.version": AuditEvent(
         "design_system.version", "mutation", "A new version of a design system's token bundle was added."
     ),

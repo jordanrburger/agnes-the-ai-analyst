@@ -6,7 +6,7 @@ import pytest
 import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-REVISION = "0190_wallet_finance_controls"
+REVISION = "0191_wallet_finance_controls"
 PREVIOUS = "0189_wallet_purchased_access"
 
 NEW_COLUMNS = {

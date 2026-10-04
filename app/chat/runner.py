@@ -3288,7 +3288,7 @@ async def _fake_agent_loop(
                                 "type": "tool_result",
                                 "id": call_id,
                                 "tool_use_id": call_id,
-                                "tool": call_id,
+                                "tool": tool_name,
                                 "result": result,
                                 "emitted_at": time.monotonic(),
                             }
@@ -3348,7 +3348,7 @@ async def _fake_agent_loop(
                             "type": "tool_result",
                             "id": call_id,
                             "tool_use_id": call_id,
-                            "tool": call_id,
+                            "tool": tool_name,
                             "result": result,
                             "emitted_at": time.monotonic(),
                         }
@@ -3999,12 +3999,15 @@ async def _consume_turn(
     except ImportError:
         StreamEvent = None
 
+    # tool_use_id -> tool name, filled as `tool_use` blocks stream past so a
+    # result frame can name the tool it answers.
+    tool_names_by_id: dict[str, str] = {}
+
     def _emit_tool_result(block) -> None:
         result = block.content
         if isinstance(result, list):
             result = " ".join(item.get("text", "") if isinstance(item, dict) else str(item) for item in result)
-        _emit(
-            {
+        frame = {
                 "type": "tool_result",
                 "id": block.tool_use_id,
                 # Dedicated pairing key: the manager's frame envelope
@@ -4014,7 +4017,10 @@ async def _consume_turn(
                 # stuck on "running…" forever. ``tool_use_id`` survives the
                 # stamp untouched.
                 "tool_use_id": block.tool_use_id,
-                "tool": block.tool_use_id,
+                # The tool NAME, same value as the paired tool_call's `tool`
+                # (the id lives in `tool_use_id`, above). Left out when this
+                # process never saw the call, never filled with the id.
+                "tool": tool_names_by_id.get(block.tool_use_id),
                 "result": result,
                 # Pairing clock for the manager's `chat.tool_call` duration:
                 # the difference between this and the call frame's stamp is
@@ -4031,7 +4037,9 @@ async def _consume_turn(
                 # Table … does not exist") rendered with a success tick.
                 "is_error": bool(getattr(block, "is_error", False)),
             }
-        )
+        if frame["tool"] is None:
+            del frame["tool"]
+        _emit(frame)
 
     collected_text: list[str] = []
     tokens_in = 0
@@ -4235,6 +4243,7 @@ async def _consume_turn(
                     # ``chat_id:seq`` (see _emit_tool_result). ``tool``
                     # carries the human-readable name for the inline
                     # block header.
+                    tool_names_by_id[block.id] = block.name
                     _emit(
                         {
                             "type": "tool_call",

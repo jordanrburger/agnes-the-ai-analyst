@@ -22,4 +22,4 @@
 - A wallet freeze now stops a purchase's own delivery retries (`wallet_frozen`, `user_frozen`, `wallet_disabled`).
 
 ### Internal
-- Postgres migration `0190_wallet_finance_controls`, the `wallet_finance` read repository, a shared UI kit, glossary terms, and a TLA+ model of the purchase protocol with a stateful concurrency test.
+- Postgres migration `0191_wallet_finance_controls`, the `wallet_finance` read repository, a shared UI kit, glossary terms, and a TLA+ model of the purchase protocol with a stateful concurrency test.

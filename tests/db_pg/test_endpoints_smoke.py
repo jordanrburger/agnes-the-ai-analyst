@@ -171,6 +171,60 @@ class TestOtlpHeadersSmoke:
         assert r.status_code == 200 and r.json()["ok"] is False
 
 
+class TestContentSystemsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/content-systems",
+        "GET /api/content-systems/{ref}",
+        "POST /api/content-systems/check",
+        "POST /api/store/entities/content-system",
+        "PUT /api/store/entities/{entity_id}/content-system",
+    }
+
+    @staticmethod
+    def _payload(purpose: str) -> dict:
+        return {
+            "schema": 1,
+            "skill": {"name": "smoke-review", "title": "Smoke review", "description": "A smoke-test content system."},
+            "purpose": purpose,
+            "sections": [{"id": "summary", "title": "Summary", "answers": "What happened?", "presence": "required"}],
+            "checklist": ["The summary comes first."],
+        }
+
+    def test_read_routes(self, seeded_app_both, monkeypatch):
+        from src.content_systems import starters
+
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        ref = starters.latest_versions()[0].ref
+        responses = [
+            c.get("/api/content-systems", headers=h),
+            c.get(f"/api/content-systems/{ref}", headers=h),
+            c.post("/api/content-systems/check", json={"content_system": ref, "markdown": "# Draft"}, headers=h),
+        ]
+        for resp in responses:
+            if seeded_app_both["backend"] == "duckdb":
+                assert resp.status_code == 501, resp.text
+                assert resp.json()["error"] == "requires_postgres_backend"
+            else:
+                assert resp.status_code == 200, resp.text
+
+    def test_store_write_routes(self, seeded_app_both, monkeypatch):
+        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: False)
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        created = c.post(
+            "/api/store/entities/content-system",
+            json={"payload": self._payload("Say what happened in the smoke test.")},
+            headers=h,
+        )
+        assert created.status_code == 201, created.text
+        updated = c.put(
+            f"/api/store/entities/{created.json()['id']}/content-system",
+            json={"payload": self._payload("Say what happened in the smoke test, briefly.")},
+            headers=h,
+        )
+        assert updated.status_code == 200, updated.text
+
+
 class TestArtifactsUsageTelemetrySmoke:
     """Workspace usage telemetry admin surface. The auth-header vault row is
     ``system_secrets`` (a frozen pre-A3 pair), so its round trip works on both

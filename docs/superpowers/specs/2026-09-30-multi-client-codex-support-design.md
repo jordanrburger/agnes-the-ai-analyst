@@ -394,7 +394,13 @@ When `codex` is among the workspace's clients:
 - Instruction budget: Codex cuts project docs at 32,768 bytes summed
   root-first, silently, dropping a nested file entirely when the root fills
   the budget. `agnes doctor` warns when the root `AGENTS.md` leaves less
-  than 8 KiB. The limit is not raised globally.
+  than 8 KiB. The limit is not raised globally. It is raised per workspace:
+  when the root `AGENTS.md` leaves less than 8 KiB, `agnes init --client
+  codex` and `agnes update` write `project_doc_max_bytes = 65536` into the
+  workspace `.codex/config.toml` and record it in
+  `.agnes/instruction-limit.json`; removal takes back only that value, and a
+  limit the user set in the workspace is never overwritten (amended
+  2026-10-03 after a deployed workspace template measured 42 KB).
 - `agnes init --client codex` on a workspace that already has Claude adds
   Codex without touching Claude's files; `--remove-client` reverses it.
 
