@@ -609,6 +609,14 @@ class WalletAccessPgRepository:
             ).first()
         return _row(row)
 
+    def is_source_purchased(self, mcp_source_id: str) -> bool:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text("SELECT 1 FROM purchased_access WHERE mcp_source_id = :source LIMIT 1"),
+                {"source": mcp_source_id},
+            ).first()
+        return row is not None
+
     def purchased_source_ids(self) -> frozenset[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text("SELECT mcp_source_id FROM purchased_access")).all()

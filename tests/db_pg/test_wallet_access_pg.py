@@ -206,6 +206,8 @@ def test_mcp_source_id_assigned_at_open(repo):
     assert access["mcp_source_id"] == f"purchased-{cred['access_id']}"
     assert repo.access_for_source(access["mcp_source_id"])["id"] == access["id"]
     assert repo.purchased_source_ids() == frozenset({access["mcp_source_id"]})
+    assert repo.is_source_purchased(access["mcp_source_id"]) is True
+    assert repo.is_source_purchased("ordinary-src") is False
 
 
 def test_competing_2xx_captures_first_wins(repo):

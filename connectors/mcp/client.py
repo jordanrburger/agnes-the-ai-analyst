@@ -232,6 +232,9 @@ def resolve_source_credential(
     they have no calling user; per-user scope falls back to shared only in
     that caller-less path.
     """
+    from src.wallet.access_classify import refuse_purchased_source
+
+    refuse_purchased_source(source)
     source_id = source.get("id")
     scope = (source.get("scope") or "shared").lower()
 
@@ -300,6 +303,9 @@ def credential_origin(
     still inject one through ``auth_secret_env``); an ``oauth`` source rides
     the caller's own stored token.
     """
+    from src.wallet.access_classify import refuse_purchased_source
+
+    refuse_purchased_source(source)
     auth_method = (source.get("auth_method") or "").lower()
     transport = (source.get("transport") or "").lower()
     if auth_method == "oauth":
@@ -890,6 +896,9 @@ async def _open_session(
             yield pinned_session
         return
 
+    from src.wallet.access_classify import refuse_purchased_source
+
+    await asyncio.to_thread(refuse_purchased_source, source)
     transport = (source.get("transport") or "").lower()
 
     if transport == "stdio":
