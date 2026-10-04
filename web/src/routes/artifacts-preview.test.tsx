@@ -146,6 +146,7 @@ describe('ArtifactsPreviewPage', () => {
     mount()
     await screen.findByText('Rough notes')
     expect(screen.queryByText('Grace Hopper')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Copy link to/ })).not.toBeInTheDocument()
     vi.unstubAllGlobals()
   })
 

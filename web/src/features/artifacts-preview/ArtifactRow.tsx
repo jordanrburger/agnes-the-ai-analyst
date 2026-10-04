@@ -91,33 +91,35 @@ export function ArtifactRow({
           >
             {title}
           </ButtonInline>
-          <div className="tw:flex tw:shrink-0 tw:gap-1 tw:opacity-0 tw:group-hover:opacity-100 tw:group-focus-within:opacity-100">
-            <Button
-              type="button"
-              size="small"
-              variant="outline"
-              aria-label={`${row.i_watch ? 'Unwatch' : 'Watch'} ${title}`}
-              onClick={() => onWatch(row)}
-            >
-              {row.i_watch ? 'Unwatch' : 'Watch'}
-            </Button>
-            <Button
-              type="button"
-              size="small"
-              variant="outline"
-              aria-label={`Copy link to ${title}`}
-              onClick={() => onCopyLink(row)}
-            >
-              Copy link
-            </Button>
-            {url && (
-              <Button asChild size="small" variant="outline">
-                <a href={url} aria-label={`Open ${title}`}>
-                  Open
-                </a>
+          {!compact && (
+            <div className="tw:flex tw:shrink-0 tw:gap-1 tw:opacity-0 tw:group-hover:opacity-100 tw:group-focus-within:opacity-100">
+              <Button
+                type="button"
+                size="small"
+                variant="outline"
+                aria-label={`${row.i_watch ? 'Unwatch' : 'Watch'} ${title}`}
+                onClick={() => onWatch(row)}
+              >
+                {row.i_watch ? 'Unwatch' : 'Watch'}
               </Button>
-            )}
-          </div>
+              <Button
+                type="button"
+                size="small"
+                variant="outline"
+                aria-label={`Copy link to ${title}`}
+                onClick={() => onCopyLink(row)}
+              >
+                Copy link
+              </Button>
+              {url && (
+                <Button asChild size="small" variant="outline">
+                  <a href={url} aria-label={`Open ${title}`}>
+                    Open
+                  </a>
+                </Button>
+              )}
+            </div>
+          )}
         </div>
         {row.head_summary && (
           <p className="tw:mt-0.5 tw:truncate tw:text-sm" style={MUTED}>
