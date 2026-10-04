@@ -73,7 +73,14 @@ def test_configured_public_url_wins_over_request_host(client, monkeypatch):
 
 @pytest.mark.parametrize(
     "candidate",
-    ["https://evil.example.com;rm -rf ~", "https://a.example.com/$(id)", "http://a b", "ftp://a.example.com", ""],
+    [
+        "https://evil.example.com;rm -rf ~",
+        "https://a.example.com/$(id)",
+        "http://a b",
+        "ftp://a.example.com",
+        "http://[::1",
+        "",
+    ],
 )
 def test_unsafe_base_url_is_rejected(candidate):
     assert safe_base_url(candidate) is None
@@ -124,3 +131,12 @@ def test_loopback_pinned_origin_is_kept_for_a_local_request(client, monkeypatch)
     resp = client.get("http://localhost/api/version", headers={"User-Agent": "agnes/0.95.0 (darwin)"})
 
     assert "curl -fsSL http://127.0.0.1:8000/cli/install.sh | bash" in resp.json()["detail"]
+
+
+def test_malformed_public_origin_still_returns_the_refusal(client, monkeypatch):
+    monkeypatch.setattr("app.legacy_cli.get_public_url", lambda: "http://[::1")
+
+    resp = client.get("https://agnes.example.com/api/version", headers={"User-Agent": "agnes/0.95.0 (darwin)"})
+
+    assert resp.status_code == 426
+    assert "curl -fsSL https://agnes.example.com/cli/install.sh | bash" in resp.json()["detail"]

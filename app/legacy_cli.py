@@ -35,11 +35,20 @@ def legacy_cli(user_agent: str) -> tuple[str, str] | None:
 
 def safe_base_url(candidate: str) -> str | None:
     base = (candidate or "").strip().rstrip("/")
-    return base if _SAFE_BASE_URL_RE.match(base) else None
+    if not _SAFE_BASE_URL_RE.match(base):
+        return None
+    try:
+        has_host = bool(urlsplit(base).hostname)
+    except ValueError:
+        return None
+    return base if has_host else None
 
 
 def _is_loopback(url: str) -> bool:
-    host = (urlsplit(url).hostname or "").lower()
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return False
     if host == "localhost" or host.endswith(".localhost"):
         return True
     try:
@@ -50,13 +59,13 @@ def _is_loopback(url: str) -> bool:
 
 def _base_url(request: Request) -> str | None:
     try:
-        configured = get_public_url()
+        configured = safe_base_url(get_public_url())
     except Exception:  # noqa: BLE001
-        configured = ""
-    from_request = str(request.base_url)
-    if configured and _is_loopback(configured) and not _is_loopback(from_request):
-        configured = ""
-    return safe_base_url(configured or from_request)
+        configured = None
+    from_request = safe_base_url(str(request.base_url))
+    if configured and _is_loopback(configured) and from_request and not _is_loopback(from_request):
+        return from_request
+    return configured or from_request
 
 
 def upgrade_required_message(version: str, os_name: str, base_url: str | None) -> str:
