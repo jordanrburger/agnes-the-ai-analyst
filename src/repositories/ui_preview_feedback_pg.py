@@ -54,8 +54,7 @@ class UiPreviewFeedbackPgRepository:
                     "INSERT INTO ui_preview_feedback (preview_key, user_id, vote, comment, voted_at) "
                     "VALUES (:k, :u, :v, :c, CURRENT_TIMESTAMP) "
                     "ON CONFLICT (preview_key, user_id) DO UPDATE SET "
-                    "vote = EXCLUDED.vote, comment = EXCLUDED.comment, voted_at = CURRENT_TIMESTAMP, "
-                    "last_seen_at = CURRENT_TIMESTAMP "
+                    "vote = EXCLUDED.vote, comment = EXCLUDED.comment, voted_at = CURRENT_TIMESTAMP "
                     f"RETURNING {_COLS}"
                 ),
                 {"k": key, "u": user_id, "v": vote, "c": comment},

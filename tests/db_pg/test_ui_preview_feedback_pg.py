@@ -30,6 +30,16 @@ def test_visit_counts_new_day_once(state_backend, seeded_app_both):
     assert repo.record_visit(KEY, "u1")["visit_days"] == 2
 
 
+def test_feedback_does_not_consume_the_next_day_visit(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    repo = _repo()
+    repo.record_visit(KEY, "u1")
+    with _engine().begin() as conn:
+        conn.execute(sa.text("UPDATE ui_preview_feedback SET last_seen_at = last_seen_at - interval '1 day'"))
+    repo.set_feedback(KEY, "u1", 1, None)
+    assert repo.record_visit(KEY, "u1")["visit_days"] == 2
+
+
 def test_feedback_upsert_replaces_vote(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     repo = _repo()
