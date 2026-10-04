@@ -39,7 +39,7 @@ def test_context_assets_use_tokens_only():
     css = Path("app/web/static/css/artifact_context.css").read_text(encoding="utf-8")
     assert "#" not in css
     assert "cdn" not in js.lower()
-    assert "NODE_TYPES" in js and "EDGE_KINDS" in js
+    assert "DECISION_COLORS" in js and "EDGE_KINDS" in js
     assert "getComputedStyle" in js
 
 
@@ -119,4 +119,11 @@ def test_knowledge_map_remembers_the_layout_and_uses_distinct_node_looks():
     js = Path("app/web/static/js/artifact_context.js").read_text(encoding="utf-8")
     assert "agnes.artifact.connections.layout" in js and "rememberLayout(ringsOn)" in js
     assert 'layoutChoice ? layoutChoice === "rings" : nodes.length > 10' in js
-    assert '"border-style": "dashed"' in js
+    assert '"border-style"' not in js
+    assert "--ds-map-draft" in js and "--ds-map-final" in js and "--ds-map-current" in js
+    assert 'getElementById("pd-context-legend")' in js
+
+
+def test_decision_saves_scroll_the_card_into_view_only_when_needed():
+    js = Path("app/web/static/js/artifact_decisions.js").read_text(encoding="utf-8")
+    assert "keepCardInView" in js and 'block: "start"' in js and "rect.bottom <= window.innerHeight" in js
