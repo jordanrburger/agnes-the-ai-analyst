@@ -208,10 +208,10 @@ def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
 
 
 def _wallet_person_exists(user_id: str, user: dict[str, Any]) -> bool:
-    from src.repositories import RequiresPostgresBackend, users_repo
+    from src.repositories import RequiresPostgresBackend, wallet_repo
 
     try:
-        return users_repo().get_by_id(user_id) is not None
+        return wallet_repo().wallet_person(user_id) is not None
     except RequiresPostgresBackend:
         return False
 
