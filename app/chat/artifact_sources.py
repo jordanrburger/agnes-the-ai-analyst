@@ -730,6 +730,12 @@ def attach_artifact_sources(
     answer = (content or "").lower()
     declared_refs = {str(c.get("ref") or "").strip().lower() for c in declared}
 
+    title_owners: dict[str, set[str]] = {}
+    for use in [*prior_reads, *reads]:
+        known = resolve(use.ref)
+        if known and known.get("artifact_id") and isinstance(known.get("title"), str):
+            title_owners.setdefault(known["title"].strip().lower(), set()).add(known["artifact_id"])
+
     def mentioned(res: dict[str, Any]) -> bool:
         for key in ("artifact_id", "share_id", "title"):
             value = res.get(key)
@@ -739,6 +745,8 @@ def attach_artifact_sources(
             if token in declared_refs:
                 return True
             if key == "title":
+                if len(title_owners.get(token, ())) > 1:
+                    continue
                 if f"[{token}](" in answer:
                     return True
                 if len(token) >= _PROSE_TITLE_MIN and re.search(rf"(?<!\w){re.escape(token)}(?!\w)", answer):

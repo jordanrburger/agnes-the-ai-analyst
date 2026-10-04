@@ -1157,3 +1157,26 @@ def test_the_live_turn_selects_the_user_message_of_its_own_turn():
     assert _turn_user_text(rows, "t3") is None
     legacy = [msg("user", "newest", None), msg("user", "older", None)]
     assert _turn_user_text(legacy, "t1") == "newest"
+
+
+def test_a_title_two_read_artifacts_share_is_not_a_mention_of_either():
+    twin = dict(_TITLES["art1"], artifact_id="art9", share_id="shr_9", url="https://a.example.com/p/shr_9")
+
+    def resolver(ref, user):
+        if ref in ("art9", "shr_9"):
+            return dict(twin)
+        return _resolver(ref, user)
+
+    prior = [
+        [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())],
+        [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_9", "version": 4}, _read_result())],
+    ]
+
+    def refs(content):
+        out = attach_artifact_sources(
+            {"declared": False, "claims": []}, None, USER, resolver=resolver, prior_parts=prior, content=content
+        )
+        return sorted(c["ref"] for c in out["claims"])
+
+    assert refs("Infra cost, last 6 months shows a decrease.") == []
+    assert refs("See [Infra cost, last 6 months](https://a.example.com/p/shr_9).") == ["art9"]
