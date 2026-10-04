@@ -14,7 +14,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 from app.instance_config import get_value
-from app.secrets_vault import encrypt_secret
+from src.repositories import system_secrets_repo
 
 CREDENTIAL_SECRET_PREFIX = "wallet_access/credential/"
 RECOVERY_SECRET_PREFIX = "wallet_access/recovery/"
@@ -113,15 +113,7 @@ def _constraint(exc: IntegrityError) -> str | None:
 
 
 def _write_secret(conn: Connection, name: str, value: str) -> None:
-    conn.execute(
-        sa.text(
-            "INSERT INTO system_secrets (name, secret_value_enc, updated_at)"
-            " VALUES (:name, :value, CURRENT_TIMESTAMP)"
-            " ON CONFLICT (name) DO UPDATE SET secret_value_enc = EXCLUDED.secret_value_enc,"
-            " updated_at = EXCLUDED.updated_at"
-        ),
-        {"name": name, "value": encrypt_secret(value)},
-    )
+    system_secrets_repo().upsert(name, value, conn=conn)
 
 
 def _has_active(conn: Connection, access_id: str) -> bool:
@@ -474,11 +466,8 @@ class WalletAccessPgRepository:
             )
 
     def clear_recovery(self, credential_id: str) -> None:
+        system_secrets_repo().delete(recovery_secret_name(credential_id))
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("DELETE FROM system_secrets WHERE name = :name"),
-                {"name": recovery_secret_name(credential_id)},
-            )
             conn.execute(
                 sa.text(
                     "UPDATE access_credentials SET recovery_status = NULL, recovery_expires_at = NULL,"
@@ -782,13 +771,24 @@ class WalletAccessPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT id AS credential_id, access_id, 'credential' AS kind, CAST(:cred_prefix AS text) || id AS name"
-                    " FROM access_credentials WHERE cleanup_after <= :now"
+                    " FROM access_credentials WHERE cleanup_after <= :now AND credential_cleaned_at IS NULL"
                     " UNION ALL SELECT id, access_id, 'recovery', CAST(:rec_prefix AS text) || id FROM access_credentials"
                     " WHERE recovery_status IS NOT NULL AND recovery_expires_at <= :now ORDER BY 3, 1"
                 ),
                 {"now": now, "cred_prefix": CREDENTIAL_SECRET_PREFIX, "rec_prefix": RECOVERY_SECRET_PREFIX},
             ).all()
         return _rows(rows)
+
+    def mark_credential_cleaned(self, credential_id: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE access_credentials SET credential_cleaned_at = CURRENT_TIMESTAMP,"
+                    " updated_at = CURRENT_TIMESTAMP WHERE id = :id AND credential_cleaned_at IS NULL"
+                ),
+                {"id": credential_id},
+            )
+        return result.rowcount > 0
 
     def projection_pending(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

@@ -117,6 +117,7 @@ class AccessCredential(Base):
     credential_stored: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
     projection_done: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
     scrub_until: Mapped[datetime | None] = _opt_ts()
+    credential_cleaned_at: Mapped[datetime | None] = _opt_ts()
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = _ts()
 

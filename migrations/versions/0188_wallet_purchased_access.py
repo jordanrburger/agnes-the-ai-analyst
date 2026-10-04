@@ -98,6 +98,7 @@ def upgrade() -> None:
         sa.Column("credential_stored", sa.Boolean(), server_default=sa.text("false"), nullable=False),
         sa.Column("projection_done", sa.Boolean(), server_default=sa.text("false"), nullable=False),
         _opt_ts("scrub_until"),
+        _opt_ts("credential_cleaned_at"),
         _ts("created_at"),
         _ts("updated_at"),
         sa.PrimaryKeyConstraint("id"),

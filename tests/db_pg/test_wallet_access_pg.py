@@ -27,6 +27,8 @@ def repo(pg_engine, monkeypatch):
     from cryptography.fernet import Fernet
 
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr("src.repositories._pg_engine", lambda: pg_engine)
 
     from src.repositories.wallet_access_pg import WalletAccessPgRepository
 
@@ -519,6 +521,10 @@ def test_cleanup_due_covers_active_revoked_failed_and_recovery(repo):
     recovery = [d for d in due if d["kind"] == "recovery"]
     assert [d["name"] for d in recovery] == [f"wallet_access/recovery/{held['id']}"]
     assert repo.cleanup_due(datetime.now(UTC)) == []
+    assert repo.mark_credential_cleaned(active["id"])
+    assert not repo.mark_credential_cleaned(active["id"])
+    remaining = {d["credential_id"] for d in repo.cleanup_due(later) if d["kind"] == "credential"}
+    assert active["id"] not in remaining and revoked["id"] in remaining
 
 
 def test_expire_and_reconciler_queries(repo):
