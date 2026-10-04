@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -236,6 +237,73 @@ def test_purchases_csv_attribution_columns(env):
     assert first["funding_user_id"] == "owner1" and first["agent_id"] == "a1"
     assert first["merchant_origin"] == "https://m.example" and first["payment_state"] == "settled"
     assert first["tx_hash"].startswith("0x")
+
+
+def _access_purchase(env, body):
+    from src.repositories import wallet_access_repo
+
+    cred, _ = wallet_access_repo().open_operation(
+        adapter="apify",
+        buying_agent_id="a1",
+        funding_user_id="owner1",
+        idempotency_key=uuid.uuid4().hex,
+        fingerprint=uuid.uuid4().hex,
+        amount_atomic=USD,
+        share_everyone=False,
+        group_ids=[],
+        renew_access_id=None,
+        lease_s=120,
+        lifetime=timedelta(days=14),
+    )
+    row, _ = env["repo"].reserve_purchase(
+        wallet_id=env["wallet"]["id"],
+        mandate_id=env["mandate"]["id"],
+        merchant_id=env["merchant"]["id"],
+        funding_user_id="owner1",
+        idempotency_key=uuid.uuid4().hex,
+        amount=USD,
+        fields={
+            "method": "GET",
+            "url": "https://m.example/protocols/x402/prepaid-tokens?amount=1&currency=usd",
+            "request_sha256": uuid.uuid4().hex,
+            "agent_id": "a1",
+            "kind": "access",
+            "access_credential_id": cred["id"],
+        },
+        now=datetime.now(UTC),
+        settings=SETTINGS,
+        access_operation_token=cred["operation_token"],
+    )
+    env["repo"].record_send(
+        row["id"],
+        201,
+        None,
+        None,
+        hashlib.sha256(body).hexdigest(),
+        False,
+        {"success": True, "tx_hash": None, "network": "base-sepolia"},
+        response_size=len(body),
+    )
+    return row
+
+
+def test_finance_csv_shows_kind_without_access_body(env):
+    secret = "apify_api_finance_secret_token_value"
+    body = json.dumps({"token": secret}).encode()
+    fetch = _settled_purchase(env)
+    access = _access_purchase(env, body)
+    listed = env["client"].get(f"{API}/finance/purchases", headers=env["fin"]).json()
+    by_id = {p["id"]: p for p in listed["purchases"]}
+    assert by_id[access["id"]]["kind"] == "access"
+    assert by_id[access["id"]]["response_size"] == len(body)
+    assert by_id[access["id"]]["response_sha256"] == hashlib.sha256(body).hexdigest()
+    assert by_id[access["id"]]["delivery_outcome"] == "response_received"
+    assert by_id[fetch["id"]]["kind"] == "fetch"
+    r = env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params={"format": "csv"})
+    rows = list(csv.DictReader(io.StringIO(r.text)))
+    assert {row["kind"] for row in rows} == {"access", "fetch"}
+    assert {row["response_status"] for row in rows if row["kind"] == "access"} == {"201"}
+    assert secret not in r.text and secret not in str(listed)
 
 
 def test_merchants_list(env):
@@ -651,3 +719,8 @@ def test_wallet_page_and_rail_hidden_on_the_duckdb_backend_even_with_the_switch_
     headers = {"Authorization": f"Bearer {admin_token}"}
     assert client.get("/wallet", headers=headers, follow_redirects=False).status_code == 403
     assert 'id="nav-wallet"' not in client.get("/library", headers=headers).text
+
+
+def test_finance_purchase_kind_is_a_closed_set(env):
+    schema = env["client"].app.openapi()["components"]["schemas"]["FinancePurchaseView"]
+    assert schema["properties"]["kind"]["enum"] == ["fetch", "access"]

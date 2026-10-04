@@ -11,6 +11,7 @@ const SUBTITLES: Record<WalletSection, string> = {
   allowances: 'Spending Allowances: how much each person’s agents may spend.',
   mandates: 'Spending Mandates people gave their agents.',
   merchants: 'Merchants your agents paid, with their limits and status.',
+  access: 'Purchased Access agents bought from merchants, and who may call it.',
   notices: 'Wallet Notices about balance, reconciliation, allowances and merchants.',
   settings: 'Freeze the wallet and the controls that keep it safe.',
 }

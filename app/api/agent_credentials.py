@@ -171,7 +171,10 @@ async def list_agent_credentials(
     _deny_non_human(user, request)
     repo = agent_credentials_repo()  # typed 501 on DuckDB before anything else
     _load_agent(agent_id, user, conn, require_owner=False, allow_grantee=False)
-    rows = repo.list_for_agent(agent_id)
+    from src.wallet.access_classify import purchased_source_ids
+
+    purchased = purchased_source_ids()
+    rows = [r for r in repo.list_for_agent(agent_id) if not (r["kind"] == BINDING_MCP_SOURCE and r["ref"] in purchased)]
     source_names: dict[str, str] = {}
     for r in rows:
         if r["kind"] == BINDING_MCP_SOURCE and r["ref"] not in source_names:
@@ -221,6 +224,9 @@ async def set_agent_credential(
     if len(body.value) > MAX_CREDENTIAL_VALUE_CHARS:
         raise _err(422, "value_too_long", f"A credential value may be at most {MAX_CREDENTIAL_VALUE_CHARS} characters")
     if kind == BINDING_MCP_SOURCE:
+        from app.api.mcp_policy import refuse_purchased_access_source
+
+        refuse_purchased_access_source(ref, user_id=user["id"], surface="agent_credential")
         config = _validate_mcp_source(agent, ref, body.config)
     else:
         config = _validate_git(ref, body.config)

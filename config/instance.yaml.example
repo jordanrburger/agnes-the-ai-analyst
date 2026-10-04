@@ -2763,3 +2763,14 @@ studio:
 #   attention_window_days: 7
 #   intent_check_timeout_seconds: 15
 #   discovery_url: https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources
+#   access_call_timeout_seconds: 60
+#   access_provision_timeout_seconds: 30
+#   access_max_result_bytes: 1048576
+#   access_max_receive_bytes: 4194304
+#   access_rate_limit_per_minute: 30
+#   access_expiry_notice_hours: 48
+#   access_low_balance_usd: "0.5"
+#   access_balance_poll_minutes: 60
+#   access_recovery_retention_days: 15
+#   access_usage_unknown_after_seconds: 300
+#   access_operation_lease_seconds: 120

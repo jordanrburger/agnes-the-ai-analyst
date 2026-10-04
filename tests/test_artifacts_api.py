@@ -264,6 +264,7 @@ class FakeArtifactsRepo:
         queries_hash=None,
         summary=None,
         keywords=None,
+        design_system_ref_state=None,
     ) -> None:
         self._versions[(artifact_id, number)] = {
             "summary": summary,
@@ -286,6 +287,7 @@ class FakeArtifactsRepo:
             "source_bytes": 0,
             "html_sha256": None,
             "design_system_ref": design_system_ref,
+            "design_system_ref_state": design_system_ref_state or ("resolved" if design_system_ref else None),
             "reserved_at": _now(),
             "finalized_at": None,
         }
@@ -328,6 +330,9 @@ class FakeArtifactsRepo:
             raise KeyError(f"{artifact_id}@v{number}")
         return dict(row)
 
+    def lock_design_system_version(self, conn, design_system_id: str, number: int) -> bool:
+        return True
+
     def recompute_head(self, conn, artifact_id: str) -> int | None:
         pub = self._pubs[artifact_id]
         live = [v["number"] for (pid, _n), v in self._versions.items() if pid == artifact_id and v["state"] == "live"]
@@ -338,6 +343,7 @@ class FakeArtifactsRepo:
             if head is None:
                 pub["head_mode"] = "latest"
         pub["head_version"] = head
+        pub["design_system_ref"] = self._versions[(artifact_id, head)].get("design_system_ref") if head else None
         return head
 
     # -- quota counters -----------------------------------------------------

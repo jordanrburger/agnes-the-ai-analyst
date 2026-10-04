@@ -188,6 +188,9 @@ export const PURCHASE = {
   refusal: null,
   tx_hash: TX,
   network: 'base',
+  kind: 'fetch',
+  response_size: 1024,
+  response_sha256: null,
 } satisfies S['FinancePurchaseView']
 
 export const PURCHASE_PAGE = {

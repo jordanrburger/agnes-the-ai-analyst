@@ -71,6 +71,10 @@ _CSV_COLUMNS = (
     "network",
     "asset",
     "tx_hash",
+    "response_status",
+    "kind",
+    "response_size",
+    "response_sha256",
     "export_filters",
     "export_as_of",
 )
@@ -179,6 +183,9 @@ class FinancePurchaseView(BaseModel):
     refusal: str | None
     tx_hash: str | None
     network: str
+    kind: Literal["fetch", "access"]
+    response_size: int | None
+    response_sha256: str | None
 
 
 class AppliedPurchaseFilters(BaseModel):
@@ -336,6 +343,9 @@ def _purchase_view(row: dict[str, Any]) -> dict[str, Any]:
         "refusal": row["refusal"],
         "tx_hash": row["tx_hash"],
         "network": row["network"],
+        "kind": row["kind"],
+        "response_size": row["response_size"],
+        "response_sha256": row["response_sha256"],
     }
 
 
@@ -525,6 +535,10 @@ def _csv_record(row: dict[str, Any], export_filters: str, as_of: str) -> list[An
         row["network"],
         "USDC",
         row["tx_hash"],
+        row["response_status"],
+        view["kind"],
+        view["response_size"],
+        view["response_sha256"],
         export_filters,
         as_of,
     ]

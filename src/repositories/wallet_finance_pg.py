@@ -26,7 +26,8 @@ _PURCHASE_COLUMNS = (
     " p.agent_id, ag.name AS agent_name, (ag.id IS NOT NULL AND ag.deleted_at IS NULL) AS agent_exists,"
     " p.session_id, p.turn_id, p.mandate_id, sm.task AS mandate_task, p.merchant_id,"
     " m.origin AS merchant_origin, m.display_name AS merchant_display_name, p.url, p.purpose,"
-    " p.amount_atomic, p.state, p.refusal, p.tx_hash, p.response_status, p.send_attempts"
+    " p.amount_atomic, p.state, p.refusal, p.tx_hash, p.response_status, p.send_attempts,"
+    " p.kind, p.response_size, p.response_sha256"
 )
 _PURCHASE_FROM = (
     " FROM wallet_purchases p JOIN wallets w ON w.id = p.wallet_id"

@@ -5,6 +5,7 @@ export type WalletSection =
   | 'allowances'
   | 'mandates'
   | 'merchants'
+  | 'access'
   | 'notices'
   | 'settings'
 
@@ -21,6 +22,7 @@ export const WALLET_SECTIONS: readonly WalletSectionLink[] = [
   { id: 'allowances', label: 'Allowances', path: '/wallet/allowances' },
   { id: 'mandates', label: 'Mandates', path: '/wallet/mandates' },
   { id: 'merchants', label: 'Merchants', path: '/wallet/merchants' },
+  { id: 'access', label: 'Access', path: '/wallet/access' },
   { id: 'notices', label: 'Notices', path: '/wallet/notices' },
   { id: 'settings', label: 'Settings', path: '/wallet/settings' },
 ]

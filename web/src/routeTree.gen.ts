@@ -22,6 +22,7 @@ import { Route as AdminTokensRouteImport } from './routes/admin/tokens'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
 import { Route as WalletIndexRouteImport } from './routes/wallet/index'
+import { Route as WalletAccessRouteImport } from './routes/wallet/access'
 import { Route as WalletNoticesRouteImport } from './routes/wallet/notices'
 import { Route as WalletReconciliationRouteImport } from './routes/wallet/reconciliation'
 import { Route as WalletSettingsRouteImport } from './routes/wallet/settings'
@@ -104,6 +105,11 @@ const MeMemoryMiningRoute = MeMemoryMiningRouteImport.update({
 const WalletIndexRoute = WalletIndexRouteImport.update({
   id: '/wallet/',
   path: '/wallet/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WalletAccessRoute = WalletAccessRouteImport.update({
+  id: '/wallet/access',
+  path: '/wallet/access',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WalletNoticesRoute = WalletNoticesRouteImport.update({
@@ -215,6 +221,7 @@ export interface FileRoutesByFullPath {
   '/admin/tokens': typeof AdminTokensRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
+  '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
@@ -248,6 +255,7 @@ export interface FileRoutesByTo {
   '/admin/tokens': typeof AdminTokensRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
+  '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
@@ -282,6 +290,7 @@ export interface FileRoutesById {
   '/admin/tokens': typeof AdminTokensRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
+  '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
@@ -317,6 +326,7 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/connections/$source_id'
     | '/me/memory-mining'
+    | '/wallet/access'
     | '/wallet/notices'
     | '/wallet/reconciliation'
     | '/wallet/settings'
@@ -350,6 +360,7 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/connections/$source_id'
     | '/me/memory-mining'
+    | '/wallet/access'
     | '/wallet/notices'
     | '/wallet/reconciliation'
     | '/wallet/settings'
@@ -383,6 +394,7 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/connections/$source_id'
     | '/me/memory-mining'
+    | '/wallet/access'
     | '/wallet/notices'
     | '/wallet/reconciliation'
     | '/wallet/settings'
@@ -417,6 +429,7 @@ export interface RootRouteChildren {
   AdminTokensRoute: typeof AdminTokensRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
   MeMemoryMiningRoute: typeof MeMemoryMiningRoute
+  WalletAccessRoute: typeof WalletAccessRoute
   WalletNoticesRoute: typeof WalletNoticesRoute
   WalletReconciliationRoute: typeof WalletReconciliationRoute
   WalletSettingsRoute: typeof WalletSettingsRoute
@@ -529,6 +542,13 @@ declare module '@tanstack/react-router' {
       path: '/wallet'
       fullPath: '/wallet/'
       preLoaderRoute: typeof WalletIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/wallet/access': {
+      id: '/wallet/access'
+      path: '/wallet/access'
+      fullPath: '/wallet/access'
+      preLoaderRoute: typeof WalletAccessRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/wallet/notices': {
@@ -673,6 +693,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminTokensRoute: AdminTokensRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
   MeMemoryMiningRoute: MeMemoryMiningRoute,
+  WalletAccessRoute: WalletAccessRoute,
   WalletNoticesRoute: WalletNoticesRoute,
   WalletReconciliationRoute: WalletReconciliationRoute,
   WalletSettingsRoute: WalletSettingsRoute,

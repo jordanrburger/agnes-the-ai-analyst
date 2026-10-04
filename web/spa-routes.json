@@ -221,6 +221,15 @@
       "legacy": false
     },
     {
+      "path": "/wallet/access",
+      "spa": true,
+      "title": "Wallet purchased access",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
       "path": "/wallet/notices",
       "spa": true,
       "title": "Wallet notices",

@@ -59,9 +59,14 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/finance/exposure": ("admin wallet exposure", "wallet_exposure"),
     "/api/v1/wallet/finance/mandates": ("admin wallet mandates", "wallet_mandates"),
     "/api/v1/wallet/finance/funding-users": ("admin wallet funding-users", "wallet_funding_users"),
+    "/api/v1/wallet/finance/access": ("admin wallet access list", "wallet_access_overview"),
+    "/api/v1/wallet/finance/access/usage": ("admin wallet access usage", "wallet_access_overview"),
     "/api/v1/wallet/purchases": ("wallet buy", "wallet_paid_fetch"),
     "/api/v1/wallet/status": ("wallet status", "wallet_status"),
     "/api/v1/wallet/services": ("wallet discover", "wallet_discover"),
+    "/api/v1/wallet/access": ("wallet access list", "wallet_access_list"),
+    "/api/v1/wallet/access/{access_id}/sharing": ("wallet access share", "wallet_access_share"),
+    "/api/v1/wallet/access/{access_id}/usage": ("wallet access usage", "wallet_access_usage"),
     "/api/graph/type-map": ("facts type-map", "graph_type_map"),
     # Entity facets for the Library's filter menu (TCRD-250 piece 4). Same
     # three surfaces as its type-map sibling above.
@@ -1535,6 +1540,42 @@ _EXEMPT: dict[str, str] = {
         "wallet resume-scan`, never MCP-exposed: it lifts the halt that "
         "stops spending; never MCP, per the standing 'spending-authority "
         "writes are human-only' exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/access/{access_id}": (
+        "one Purchased Access — CLI-reachable via `agnes wallet access "
+        "show`; no MCP tool of its own: `wallet_access_list` returns the "
+        "same view for every access the caller may see"
+    ),
+    "/api/v1/wallet/access/tools/{tool}/call": (
+        "Purchased Access tool call — CLI-reachable via `agnes wallet access "
+        "call`; no generic MCP tool: each adapter tool is its own agent tool "
+        "(`apify_search_actors`, …) that reaches this one executor route"
+    ),
+    "/api/v1/wallet/finance/access/{access_id}/revocation": (
+        "Purchased Access revocation by finance — CLI-reachable via `agnes "
+        "admin wallet access revoke`, never MCP-exposed per the standing "
+        "'spending-authority writes are human-only' exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/finance/access/{access_id}/sharing": (
+        "finance narrow-and-lock of a Purchased Access — CLI-reachable via "
+        "`agnes admin wallet access narrow`, never MCP-exposed: a human-only "
+        "finance control over what agents may share"
+    ),
+    "/api/v1/wallet/finance/access/{access_id}/sharing-lock": (
+        "finance unlock of a Purchased Access's sharing — CLI-reachable via "
+        "`agnes admin wallet access unlock`, never MCP-exposed: unlocking lets "
+        "agents widen sharing again, a human-only finance decision"
+    ),
+    "/api/v1/wallet/finance/access/{access_id}/provisioning": (
+        "finance re-run of Purchased Access provisioning — CLI-reachable via "
+        "`agnes admin wallet access reprovision`, never MCP-exposed: a "
+        "human-only recovery of paid credential delivery"
+    ),
+    "/api/v1/wallet/finance/access/{access_id}/test-calls": (
+        "finance test call to a Purchased Access tool — CLI-reachable via "
+        "`agnes admin wallet access test`, never MCP-exposed: it spends prepaid "
+        "credit under the finance person's own human credential; agents call "
+        "the same executor through the `apify_*` tools"
     ),
     "/api/admin/wallet/secrets": (
         "presence-only status of the Agent Wallet key and RPC URL — "

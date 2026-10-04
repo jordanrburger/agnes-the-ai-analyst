@@ -186,7 +186,16 @@ def test_no_finance_control_tool_exists(mcp):
         assert tools[name].annotations.readOnlyHint is True, name
         assert tools[name].annotations.destructiveHint is False, name
     wallet_tools = {n for n in tools if n.startswith("wallet_")}
-    assert wallet_tools == set(FINANCE_READ_TOOLS) | {"wallet_paid_fetch", "wallet_status", "wallet_discover"}
+    assert wallet_tools == set(FINANCE_READ_TOOLS) | {
+        "wallet_paid_fetch",
+        "wallet_status",
+        "wallet_discover",
+        "wallet_access_overview",
+        "wallet_buy_access",
+        "wallet_access_list",
+        "wallet_access_share",
+        "wallet_access_usage",
+    }
     source = inspect.getsource(foundation_tools)
     for path in CONTROL_PATHS:
         assert path not in source, path

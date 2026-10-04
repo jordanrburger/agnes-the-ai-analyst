@@ -28,6 +28,7 @@ describe('wallet sections', () => {
       Allowances: '/wallet/allowances',
       Mandates: '/wallet/mandates',
       Merchants: '/wallet/merchants',
+      Access: '/wallet/access',
       Notices: '/wallet/notices',
       Settings: '/wallet/settings',
     })

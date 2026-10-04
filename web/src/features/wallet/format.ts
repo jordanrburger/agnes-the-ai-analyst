@@ -19,6 +19,10 @@ const CODE_TEXT: Record<string, string> = {
   chain_unavailable: 'chain unavailable',
   chain_mismatch: 'chain mismatch',
   not_configured: 'wallet not configured',
+  finance_can_only_narrow: 'Finance can only narrow who may call an access, never widen it',
+  renewal_in_flight: 'A renewal of this access is in progress; try again shortly',
+  access_revoked: 'This access is revoked',
+  reprovision_failed: 'Reprovisioning failed at the merchant',
 }
 
 export function readableCode(code: string): string {

@@ -70,8 +70,8 @@ a short line on what changes (a version built on an older number, or a
 document pinned to an earlier version, is said too). A version that adds,
 removes or changes the document's live-data queries says so by query name
 (a changed row limit or description counts, and is named) and lists their
-SQL, description and row limit, and one that changes or clears the design system says
-that; when the current version's queries cannot be checked, the card asks
+SQL, description and row limit, and the card says whether the version keeps,
+replaces or removes the design system; when the current version's queries cannot be checked, the card asks
 you to review them before allowing. An HTML version's Markdown source, the
 version's listing summary and keywords, and anything else the write sets
 are shown too, so nothing is hidden in the raw call. A document you cannot
