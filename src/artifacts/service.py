@@ -52,6 +52,7 @@ import logging
 import re
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -752,57 +753,66 @@ class ArtifactsService:
                 hint="the object store rejected the upload — retry, and check artifacts.object_store",
             ) from exc
 
-        try:
-            with self.repo.engine.begin() as conn:  # transaction B
-                if design_system_ref is not None and not self.repo.lock_design_system_version(
-                    conn, *_split_ref(design_system_ref)
-                ):
-                    raise DesignSystemUnavailable(
-                        f"the design system {design_system_ref} was deleted while this version was being published",
-                        hint="send a design_system to replace it, or clear it explicitly",
-                    )
-                try:
-                    self.repo.finalize_version(
-                        conn,
-                        artifact_id,
-                        number,
-                        state=state,
-                        html_bytes=len(html_bytes),
-                        source_bytes=len(source_bytes or b""),
-                        html_sha256=hashlib.sha256(html_bytes).hexdigest(),
-                    )
-                except ReservationLost as exc:
-                    # The upload outlived the grace window and the expiry job
-                    # claimed the reservation; its blobs are already on the
-                    # deletion outbox, so there is nothing to undo here.
-                    raise StorageFailed(
-                        "the upload took longer than the reservation allows; nothing was published",
-                        hint="retry the publish; raise artifacts.upload_grace_seconds if large uploads keep hitting this",
-                    ) from exc
-                if queries is not None:
-                    self.repo.set_version_queries(
-                        conn,
-                        artifact_id,
-                        number,
-                        queries_key=queries_key,
-                        queries_hash=queries.hash,
-                    )
-                if state == "live":
-                    head = self.repo.recompute_head(conn, artifact_id)
-                    # Only when this version became the head: an older upload
-                    # finalising after a newer one (or a pin elsewhere) must not
-                    # relabel the document readers are actually served.
-                    if rename_to is not None and head == number:
-                        self.repo.update_settings_in(conn, artifact_id, title=rename_to)
-        except DesignSystemUnavailable:
-            self._abort_reserved(artifact_id, number, html_key, source_key, queries_key)
-            raise
+        with (
+            self._aborting_on_unavailable_design_system(artifact_id, number, html_key, source_key, queries_key),
+            self.repo.engine.begin() as conn,
+        ):
+            if design_system_ref is not None and not self.repo.lock_design_system_version(
+                conn, *_split_ref(design_system_ref)
+            ):
+                raise DesignSystemUnavailable(
+                    f"the design system {design_system_ref} was deleted while this version was being published",
+                    hint="send a design_system to replace it, or clear it explicitly",
+                )
+            try:
+                self.repo.finalize_version(
+                    conn,
+                    artifact_id,
+                    number,
+                    state=state,
+                    html_bytes=len(html_bytes),
+                    source_bytes=len(source_bytes or b""),
+                    html_sha256=hashlib.sha256(html_bytes).hexdigest(),
+                )
+            except ReservationLost as exc:
+                # The upload outlived the grace window and the expiry job
+                # claimed the reservation; its blobs are already on the
+                # deletion outbox, so there is nothing to undo here.
+                raise StorageFailed(
+                    "the upload took longer than the reservation allows; nothing was published",
+                    hint="retry the publish; raise artifacts.upload_grace_seconds if large uploads keep hitting this",
+                ) from exc
+            if queries is not None:
+                self.repo.set_version_queries(
+                    conn,
+                    artifact_id,
+                    number,
+                    queries_key=queries_key,
+                    queries_hash=queries.hash,
+                )
+            if state == "live":
+                head = self.repo.recompute_head(conn, artifact_id)
+                # Only when this version became the head: an older upload
+                # finalising after a newer one (or a pin elsewhere) must not
+                # relabel the document readers are actually served.
+                if rename_to is not None and head == number:
+                    self.repo.update_settings_in(conn, artifact_id, title=rename_to)
         if not summary:
             self._enqueue_summary(artifact_id, number)
         if state == "live":
             enqueue_index(artifact_id)
             self._request_code_review(artifact_id)
         return self.repo.get_version(artifact_id, number)  # type: ignore[return-value]
+
+    @contextmanager
+    def _aborting_on_unavailable_design_system(
+        self, artifact_id: str, number: int, html_key: str, source_key: str | None, queries_key: str | None
+    ) -> Iterator[None]:
+        try:
+            yield
+        except DesignSystemUnavailable:
+            self._abort_reserved(artifact_id, number, html_key, source_key, queries_key)
+            raise
 
     def head_summary(self, artifact: dict) -> dict:
         """``head_summary`` / ``head_keywords`` / ``head_summary_source`` —
