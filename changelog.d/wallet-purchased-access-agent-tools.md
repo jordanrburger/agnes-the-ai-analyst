@@ -20,3 +20,12 @@
   warning, so it can no longer replace the Agnes tool's schema or hide it
   from `tools/list`. A marketplace plugin can no longer supply an MCP server
   named `agnes-wallet`.
+- **Web chat stops auto-approving Agnes tools when a config could
+  impersonate them.** Before each session the native chat runner reads every
+  MCP config the Claude CLI loads: the project `.mcp.json`, the project's
+  `.claude/settings*.json`, and the user's `~/.claude.json` and
+  `~/.claude/settings.json`. If one declares or enables a server named
+  `agnes`, `agnes-delegation` or `agnes-wallet`, or cannot be parsed, every
+  Agnes MCP tool asks for approval in that session, wallet tools included,
+  and a headless run refuses them. The log names the file. A marketplace
+  plugin can no longer supply a server under those names or `host`.

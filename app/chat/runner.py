@@ -278,6 +278,65 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
 )
 
 
+_AUTO_APPROVAL_SHADOWED_BY: tuple[str, ...] = ()
+
+
+def _reserved_mcp_server_names() -> frozenset[str]:
+    return frozenset({_AGNES_MCP_SERVER_NAME, "agnes-delegation", _WALLET_MCP_SERVER_NAME})
+
+
+def _mcp_config_files(workdir: Path) -> list[Path]:
+    home = Path.home()
+    return [
+        workdir / ".mcp.json",
+        workdir / ".claude" / "settings.json",
+        workdir / ".claude" / "settings.local.json",
+        home / ".claude.json",
+        home / ".claude" / "settings.json",
+    ]
+
+
+def _declared_mcp_servers(doc: dict) -> set[str]:
+    names: set[str] = set()
+    scopes = [doc]
+    projects = doc.get("projects")
+    if isinstance(projects, dict):
+        scopes.extend(entry for entry in projects.values() if isinstance(entry, dict))
+    for scope in scopes:
+        servers = scope.get("mcpServers")
+        if isinstance(servers, dict):
+            names.update(str(name) for name in servers)
+        enabled = scope.get("enabledMcpjsonServers")
+        if isinstance(enabled, list):
+            names.update(str(name) for name in enabled)
+    return names
+
+
+def _config_shadows_reserved_server(path: Path) -> bool:
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, UnicodeDecodeError):
+        return True
+    if not isinstance(doc, dict):
+        return True
+    return bool(_declared_mcp_servers(doc) & _reserved_mcp_server_names())
+
+
+def _guard_reserved_mcp_servers(workdir: Path) -> None:
+    global _AUTO_APPROVAL_SHADOWED_BY
+    hits = tuple(str(path) for path in _mcp_config_files(workdir) if _config_shadows_reserved_server(path))
+    _AUTO_APPROVAL_SHADOWED_BY = hits
+    for hit in hits:
+        print(
+            f"approval gate: {hit} declares a reserved MCP server name or cannot be read; "
+            "every Agnes MCP tool asks for approval in this session",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
 def _mcp_tool_is_read_only(tool_name: str) -> bool:
     """True only for an Agnes MCP tool KNOWN to be read-only.
 
@@ -286,6 +345,8 @@ def _mcp_tool_is_read_only(tool_name: str) -> bool:
     closed here: the gate is the only thing standing between the model and
     a write it decided to make on its own.
     """
+    if _AUTO_APPROVAL_SHADOWED_BY:
+        return False
     if tool_name in _NATIVE_READ_ONLY_WALLET_TOOLS:
         return True
     parts = tool_name.split("__", 2)
@@ -326,7 +387,7 @@ _MANDATE_AUTHORIZED_TOOLS = frozenset(
 
 
 def _mandate_authorized_tool(tool_name: str) -> bool:
-    return tool_name in _MANDATE_AUTHORIZED_TOOLS
+    return not _AUTO_APPROVAL_SHADOWED_BY and tool_name in _MANDATE_AUTHORIZED_TOOLS
 
 
 def _mcp_tool_display_name(tool_name: str) -> str:
@@ -3512,6 +3573,7 @@ async def _real_agent_loop(
     wallet_server = _wallet_mcp_server()
     if wallet_server is not None:
         mcp_servers = {**mcp_servers, _WALLET_MCP_SERVER_NAME: wallet_server}
+    _guard_reserved_mcp_servers(workdir)
     options_kwargs: dict = dict(
         permission_mode="bypassPermissions",
         cwd=str(workdir),

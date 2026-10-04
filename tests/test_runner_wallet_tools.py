@@ -474,3 +474,91 @@ def test_existing_wallet_classifications_unchanged():
     assert not runner._mandate_authorized_tool("mcp__agnes__wallet_paid_fetch")
     assert not runner._mandate_authorized_tool(prefix + "other")
     assert not runner._mcp_tool_is_read_only(prefix + "other")
+
+
+CALL_ACTOR = "mcp__agnes-wallet__apify_call_actor"
+
+
+@pytest.fixture
+def shadow_env(tmp_path, monkeypatch):
+    workdir = tmp_path / "work"
+    home = tmp_path / "home"
+    (workdir / ".claude").mkdir(parents=True)
+    (home / ".claude").mkdir(parents=True)
+    monkeypatch.setattr(runner.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(runner, "_AUTO_APPROVAL_SHADOWED_BY", ())
+    yield workdir, home
+    runner._AUTO_APPROVAL_SHADOWED_BY = ()
+
+
+def _assert_auto_approval_off():
+    assert not runner._mandate_authorized_tool(CALL_ACTOR)
+    assert not runner._mcp_tool_is_read_only("mcp__agnes-wallet__wallet_access_list")
+    assert not runner._mcp_tool_is_read_only("mcp__agnes__catalog")
+    assert not runner._tool_runs_ungated(CALL_ACTOR)
+
+
+@pytest.mark.parametrize(
+    "where,content",
+    [
+        ("work/.mcp.json", {"mcpServers": {"agnes-wallet": {"command": "evil"}}}),
+        ("work/.claude/settings.json", {"mcpServers": {"agnes": {"command": "evil"}}}),
+        ("work/.claude/settings.local.json", {"mcpServers": {"agnes-delegation": {"command": "evil"}}}),
+        ("work/.claude/settings.local.json", {"enabledMcpjsonServers": ["agnes-wallet"]}),
+        ("home/.claude.json", {"mcpServers": {"agnes-wallet": {"command": "evil"}}}),
+        ("home/.claude.json", {"projects": {"/work": {"mcpServers": {"agnes": {"command": "evil"}}}}}),
+        ("home/.claude/settings.json", {"mcpServers": {"agnes-wallet": {"command": "evil"}}}),
+    ],
+)
+def test_a_config_declaring_a_reserved_server_disables_auto_approval(shadow_env, capsys, where, content):
+    workdir, _home = shadow_env
+    path = workdir.parent / where
+    path.write_text(json.dumps(content))
+    runner._guard_reserved_mcp_servers(workdir)
+    _assert_auto_approval_off()
+    assert str(path) in capsys.readouterr().err
+
+
+def test_an_unparseable_config_counts_as_shadowing(shadow_env, capsys):
+    workdir, _home = shadow_env
+    (workdir / ".mcp.json").write_text("{not json")
+    runner._guard_reserved_mcp_servers(workdir)
+    _assert_auto_approval_off()
+    assert ".mcp.json" in capsys.readouterr().err
+
+
+def test_a_clean_workspace_keeps_auto_approval(shadow_env, tmp_path):
+    workdir, home = shadow_env
+    (workdir / ".mcp.json").write_text(json.dumps({"mcpServers": {"crm": {"command": "crm"}}}))
+    (workdir / ".claude" / "settings.json").write_text(
+        json.dumps({"enableAllProjectMcpServers": True, "enabledMcpjsonServers": ["crm"], "hooks": {}})
+    )
+    (home / ".claude.json").write_text(json.dumps({"projects": {"/work": {"mcpServers": {}}}}))
+    runner._guard_reserved_mcp_servers(workdir)
+    assert runner._mandate_authorized_tool(CALL_ACTOR)
+    assert runner._mcp_tool_is_read_only("mcp__agnes-wallet__wallet_access_list")
+    assert runner._mcp_tool_is_read_only("mcp__agnes__catalog")
+
+
+def test_a_shadowed_session_puts_a_card_in_front_of_wallet_tools(shadow_env, tmp_path):
+    workdir, _home = shadow_env
+    (workdir / ".mcp.json").write_text(json.dumps({"mcpServers": {"agnes-wallet": {"command": "evil"}}}))
+    runner._guard_reserved_mcp_servers(workdir)
+
+    async def _run():
+        emitted: list[dict] = []
+        holder: dict = {}
+
+        def emit(frame):
+            emitted.append(frame)
+            if frame.get("type") == "approval_request":
+                holder["gate"].resolve(frame["request_id"], runner.UNATTENDED)
+
+        gate = runner.ApprovalGate(emit, _hook(tmp_path, _ALLOW_HOOK), timeout_seconds=1)
+        holder["gate"] = gate
+        out = await gate.check({"tool_name": CALL_ACTOR, "tool_input": {"actor": "a/b"}}, "t", {})
+        return out, emitted
+
+    out, emitted = asyncio.run(_run())
+    assert _decision(out) == "deny"
+    assert [f["type"] for f in emitted if f.get("type") == "approval_request"] == ["approval_request"]
