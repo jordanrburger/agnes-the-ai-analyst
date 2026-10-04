@@ -158,6 +158,12 @@ class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
     """``GET /api/artifacts/{id}`` — the artifact plus its head version's summary."""
 
 
+class ArtifactCapabilities(_Out):
+    edit: bool = Field(description="The caller may change the artifact's settings (Editor or better).")
+    share: bool = Field(description="The caller may change who can open it (owner or admin).")
+    ask_agnes: bool = Field(description="The instance allows Ask Agnes in artifacts, so the per-artifact switch works.")
+
+
 class ArtifactListItem(ArtifactDetail):
     """One row of ``GET /api/artifacts`` — the artifact plus the caller's
     per-row projections (``null``/empty where the caller may not see them)."""
@@ -191,6 +197,9 @@ class ArtifactListItem(ArtifactDetail):
         ),
     )
     created_by_agent_name: str | None = Field(default=None, description="Name of the agent that created it, if any.")
+    capabilities: ArtifactCapabilities | None = Field(
+        default=None, description="What the caller may do with this row, so a client never has to guess."
+    )
 
 
 class ArtifactListResponse(_Out):
