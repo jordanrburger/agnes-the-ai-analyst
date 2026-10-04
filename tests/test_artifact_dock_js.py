@@ -35,7 +35,9 @@ class El {
     return [];
   }
 }
-const document = { createElement: (t) => new El(t) };
+let FOCUS = 'frame';
+let CLOCK = 5000000;
+const document = { createElement: (t) => new El(t), get activeElement() { return typeof FOCUS === 'string' ? (FOCUS === 'frame' ? dock.frame() : null) : FOCUS; } };
 window.document = document;
 window.location = { origin: 'https://agnes.example.com' };
 const listeners = [];
@@ -63,7 +65,7 @@ function fakeFetch(url, init) {
   return Promise.resolve(res);
 }
 const events = [];
-const dock = window.ArtifactDock.create({ frame: frame0, status, title, modeBox, chip, readerOrigin: READER, fetch: fakeFetch, onChange: (w) => events.push(w) });
+const dock = window.ArtifactDock.create({ frame: frame0, status, title, modeBox, chip, readerOrigin: READER, fetch: fakeFetch, now: () => CLOCK, onChange: (w) => events.push(w) });
 const A = { ref: 'shrA', version: 2, title: 'Revenue', url: READER + '/p/shrA' };
 const B = { ref: 'shrB', version: 5, title: 'Costs', url: READER + '/p/shrB' };
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -136,6 +138,7 @@ await dock.show(A);
 const oldWin = dock.frame().contentWindow;
 modeBox.children[2].checked = true; modeBox.fire('change', { target: modeBox.children[2] });
 const modeBefore = dock.mode();
+CLOCK += 1000;
 dock.handleMessage({ source: oldWin, origin: 'null', data: { type: 'ask-capture-start', id: 'c1' } });
 dock.handleMessage({ source: oldWin, origin: 'null', data: { type: 'ask-pick', capture_id: 'c1', text: 'DE = 210' } });
 const stagedBefore = !!dock.staged();
@@ -319,12 +322,14 @@ El.prototype.replaceChildren = function (...kids) { this.children = []; kids.for
 const images = new El('div');
 const chip2 = Object.assign({}, chip, { images });
 const frame2 = host.appendChild(new El('iframe'));
-const dock2 = window.ArtifactDock.create({ frame: frame2, status, title, modeBox, chip: chip2, readerOrigin: READER, fetch: fakeFetch });
+const dock2 = window.ArtifactDock.create({ frame: frame2, status, title, modeBox, chip: chip2, readerOrigin: READER, fetch: fakeFetch, now: () => CLOCK });
 await dock2.show(A);
 const w = dock2.frame().contentWindow;
+FOCUS = dock2.frame();
 const png = 'data:image/png;base64,iVBORw0KGgo=';
 const beforeHidden = images.hidden;
 modeBox.fire('change', { target: Object.assign(new El('input'), { type: 'radio', value: 'region' }) });
+CLOCK += 1000;
 dock2.handleMessage({ source: w, origin: 'null', data: { type: 'ask-capture-start', id: 'r1' } });
 dock2.handleMessage({ source: w, origin: 'null', data: { type: 'ask-region', capture_id: 'r1', rect: { x: 0, y: 0, width: 9, height: 9 },
   text: '', queries: [], keys: [], images: [png, png], image_errors: ['svg_not_captured'] } });
@@ -357,3 +362,114 @@ def test_the_chat_page_wires_the_thumbnail_holder_and_allows_data_images():
     from app.middleware import security_headers
 
     assert "img-src" not in security_headers._CSP and "default-src" not in security_headers._CSP
+
+
+def test_a_frame_message_needs_the_gesture_to_be_inside_the_frame():
+    out = _node(
+        r"""
+await dock.show(A);
+const w = dock.frame().contentWindow;
+const sel = { type: 'ask-select', exact: 'forged' };
+FOCUS = 'composer';
+post(w, 'null', sel);
+const parentGesture = !!dock.staged();
+FOCUS = 'frame';
+navigator.userActivation.isActive = false;
+post(w, 'null', sel);
+const noGesture = !!dock.staged();
+navigator.userActivation.isActive = true;
+post(w, 'null', sel);
+console.log(JSON.stringify({ parentGesture, noGesture, framed: dock.staged() && dock.staged().exact }));
+"""
+    )
+    assert out == {"parentGesture": False, "noGesture": False, "framed": "forged"}
+
+
+def test_a_forged_capture_pair_is_refused_while_the_reader_acts_outside_the_frame():
+    out = _node(
+        r"""
+await dock.show(A);
+const w = dock.frame().contentWindow;
+modeBox.fire('change', { target: { type: 'radio', value: 'pick' } });
+CLOCK += 1000;
+FOCUS = 'composer';
+post(w, 'null', { type: 'ask-capture-start', id: 'x1' });
+post(w, 'null', { type: 'ask-pick', capture_id: 'x1', text: 'forged', keys: [] });
+console.log(JSON.stringify({ staged: !!dock.staged() }));
+"""
+    )
+    assert out == {"staged": False}
+
+
+def test_a_frame_message_never_replaces_a_staged_chip():
+    out = _node(
+        r"""
+await dock.show(A);
+const w = dock.frame().contentWindow;
+post(w, 'null', { type: 'ask-select', exact: 'the reader selected this' });
+post(w, 'null', { type: 'ask-select', exact: 'author text' });
+const kept = dock.staged().exact;
+dock.clear();
+post(w, 'null', { type: 'ask-select', exact: 'author text' });
+console.log(JSON.stringify({ kept, after: dock.staged().exact }));
+"""
+    )
+    assert out == {"kept": "the reader selected this", "after": "author text"}
+
+
+def test_frame_selections_are_ignored_for_a_moment_after_the_mode_changes():
+    out = _node(
+        r"""
+await dock.show(A);
+const w = dock.frame().contentWindow;
+modeBox.fire('change', { target: { type: 'radio', value: 'text' } });
+CLOCK += 100;
+post(w, 'null', { type: 'ask-select', exact: 'too soon' });
+const soon = !!dock.staged();
+CLOCK += 300;
+post(w, 'null', { type: 'ask-select', exact: 'settled' });
+console.log(JSON.stringify({ soon, later: dock.staged().exact }));
+"""
+    )
+    assert out == {"soon": False, "later": "settled"}
+
+
+def test_a_long_selection_shows_an_excerpt_with_show_all_and_show_less():
+    out = _node(
+        r"""
+await dock.show(A);
+const w = dock.frame().contentWindow;
+post(w, 'null', { type: 'ask-select', exact: 'word '.repeat(60) });
+const r = { text: chip.text.textContent, more: chip.more.hidden, label1: chip.more.textContent, fullHidden: chip.full.hidden };
+chip.more.fire('click');
+r.label2 = chip.more.textContent; r.fullShown = !chip.full.hidden; r.fullLen = chip.full.textContent.length;
+chip.more.fire('click');
+r.label3 = chip.more.textContent;
+dock.clear();
+post(w, 'null', { type: 'ask-select', exact: 'short one' });
+r.shortMore = chip.more.hidden;
+console.log(JSON.stringify(r));
+"""
+    )
+    assert out["text"].endswith("…") and len(out["text"]) <= 160
+    assert out["more"] is False and out["label1"] == "Show all" and out["fullHidden"] is True
+    assert out["label2"] == "Show less" and out["fullShown"] is True and out["fullLen"] >= 299
+    assert out["label3"] == "Show all" and out["shortMore"] is True
+
+
+def test_without_the_activation_api_a_frame_message_stages_only_while_the_frame_is_focused():
+    out = _node(
+        r"""
+await dock.show(A);
+const w = dock.frame().contentWindow;
+Object.defineProperty(globalThis, 'navigator', { value: undefined, configurable: true, writable: true });
+const sel = { type: 'ask-select', exact: 'forged' };
+FOCUS = 'composer';
+post(w, 'null', sel);
+const unfocused = !!dock.staged();
+FOCUS = 'frame';
+post(w, 'null', sel);
+console.log(JSON.stringify({ unfocused, focused: !!dock.staged() }));
+"""
+    )
+    assert out == {"unfocused": False, "focused": True}
