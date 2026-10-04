@@ -1338,6 +1338,14 @@ async def reconcile_everyone_scope(
     return report
 
 
+def _refuse_purchased_grant(grant: dict, user: dict, surface: str) -> None:
+    if grant.get("resource_type") != "mcp_source":
+        return
+    from app.api.mcp_policy import refuse_purchased_access_source
+
+    refuse_purchased_access_source(grant.get("resource_id"), user_id=user.get("id"), surface=surface)
+
+
 @router.post("/grants", response_model=GrantResponse, status_code=201)
 async def create_grant(
     payload: CreateGrantRequest,
@@ -1379,7 +1387,7 @@ async def create_grant(
     if rt.value == "mcp_source":
         from app.api.mcp_policy import refuse_purchased_access_source
 
-        refuse_purchased_access_source(payload.resource_id.strip())
+        refuse_purchased_access_source(payload.resource_id.strip(), user_id=user.get("id"), surface="grant_create")
     if not user_groups_repo().get(payload.group_id):
         raise HTTPException(status_code=404, detail="Group not found")
     grants = resource_grants_repo()
@@ -1566,6 +1574,7 @@ async def update_grant_requirement(
     existing = grants.get(grant_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Grant not found")
+    _refuse_purchased_grant(existing, user, "grant_update")
     if payload.requirement == "required":
         _reject_required_on_user_published(
             _validate_resource_type(existing["resource_type"]),
@@ -1650,6 +1659,7 @@ async def delete_grant(
     existing = grants.get(grant_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Grant not found")
+    _refuse_purchased_grant(existing, user, "grant_delete")
 
     # The v39 guard that refused this delete for an Automatic-for-everyone
     # plugin is gone, with the fanout that made it necessary. Marking a plugin

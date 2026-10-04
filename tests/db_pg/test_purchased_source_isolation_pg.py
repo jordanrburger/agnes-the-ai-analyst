@@ -412,3 +412,85 @@ def test_scope_write_refuses_unusable_purchased_source(env):
     assert finance_revoke(env["access"]["id"], "admin1", "test")
     assert _offender("ua", env["sid"]) == ("connection", env["sid"])
     assert _offender("ub", env["sid"]) == ("connection", env["sid"])
+
+
+REFUSED_ACTION = "wallet.access.generic_mutation_refused"
+
+
+def _stray_grant(env):
+    from app.resource_types import ResourceType
+    from src.repositories import resource_grants_repo
+
+    return resource_grants_repo().create(
+        group_id=env["g1"], resource_type=ResourceType.MCP_SOURCE.value, resource_id=env["sid"], source="test"
+    )
+
+
+def test_generic_grant_update_and_delete_refuse_purchased_source(env):
+    from src.repositories import resource_grants_repo
+
+    grant_id = _stray_grant(env)
+    update = env["client"].put(f"/api/admin/grants/{grant_id}", json={"requirement": "required"}, headers=env["admin"])
+    assert update.status_code == 409, update.text
+    assert _error_code(update) == PURCHASED_CODE
+    delete = env["client"].delete(f"/api/admin/grants/{grant_id}", headers=env["admin"])
+    assert delete.status_code == 409, delete.text
+    assert _error_code(delete) == PURCHASED_CODE
+    assert resource_grants_repo().get(grant_id)["requirement"] != "required"
+
+
+def test_admin_transport_listing_hides_purchased_tools(env):
+    from mcp.server.fastmcp import FastMCP
+
+    from app.api.mcp.tools_generator import _allowed_passthrough_names, register_passthrough_tools
+
+    assert _allowed_passthrough_names("admin1") == {"lookup"}
+    assert register_passthrough_tools(FastMCP("t")) == ["lookup"]
+
+
+def test_call_gate_refuses_purchased_tool_for_admin(env):
+    from app.api.mcp_policy import SourceNotGranted, enforce_passthrough_access
+    from src.repositories import tool_registry_repo
+
+    with pytest.raises(SourceNotGranted):
+        enforce_passthrough_access(tool_registry_repo().get(f"t-{env['sid']}"), {"id": "admin1"})
+    enforce_passthrough_access(tool_registry_repo().get("t-ordinary"), {"id": "admin1"})
+
+
+def test_agent_credential_refuses_purchased_source(env):
+    response = env["client"].put(
+        f"/api/v1/agents/ag_x/credentials/mcp_source/{env['sid']}",
+        json={"value": "s3cret"},
+        headers={"Authorization": f"Bearer {_token('ua')}"},
+    )
+    assert response.status_code == 409, response.text
+    assert _error_code(response) == PURCHASED_CODE
+
+
+def test_data_package_refuses_purchased_tool(env):
+    from src.repositories import data_packages_repo
+
+    pkg = data_packages_repo().create(name="p", slug="p", description=None, icon=None, color=None, created_by="admin1")
+    response = env["client"].post(
+        f"/api/admin/data-packages/{pkg}/tools", json={"tool_id": f"t-{env['sid']}"}, headers=env["admin"]
+    )
+    assert response.status_code == 409, response.text
+    assert _error_code(response) == PURCHASED_CODE
+    ordinary = env["client"].post(
+        f"/api/admin/data-packages/{pkg}/tools", json={"tool_id": "t-ordinary"}, headers=env["admin"]
+    )
+    assert ordinary.status_code == 200, ordinary.text
+
+
+def test_refusals_are_audited(env):
+    from src.repositories import audit_repo
+
+    response = env["client"].put(
+        f"/api/admin/mcp-sources/{env['sid']}/secret", json={"value": "s3cret-value"}, headers=env["admin"]
+    )
+    assert response.status_code == 409
+    rows, _cursor = audit_repo().query(action=REFUSED_ACTION)
+    assert len(rows) == 1
+    assert rows[0]["user_id"] == "admin1"
+    assert rows[0]["resource"] == f"mcp_source:{env['sid']}"
+    assert "s3cret-value" not in str(rows[0])

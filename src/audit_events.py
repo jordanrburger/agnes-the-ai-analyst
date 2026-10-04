@@ -504,6 +504,11 @@ CATALOG: dict[str, AuditEvent] = {
         "wallet.merchant.update", "mutation", "A Merchant was blocked, promoted or reset."
     ),
     "wallet.freeze": AuditEvent("wallet.freeze", "mutation", "The Agent Wallet was frozen."),
+    "wallet.access.generic_mutation_refused": AuditEvent(
+        "wallet.access.generic_mutation_refused",
+        "system",
+        "A generic MCP source, tool, grant or credential change on a Purchased Access source was refused.",
+    ),
     "wallet.unfreeze": AuditEvent("wallet.unfreeze", "mutation", "The Agent Wallet was unfrozen."),
     "wallet.scan.resume": AuditEvent(
         "wallet.scan.resume", "mutation", "Halted Agent Wallet reconciliation was resumed after a chain check."

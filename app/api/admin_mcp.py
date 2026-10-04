@@ -889,7 +889,7 @@ async def _check_source_url_or_400(row: dict) -> str:
 def _mutable_source(source_id: str, user: dict = Depends(require_admin)) -> None:
     from app.api.mcp_policy import refuse_purchased_access_source
 
-    refuse_purchased_access_source(source_id)
+    refuse_purchased_access_source(source_id, user_id=user.get("id"), surface="admin_mcp_source")
 
 
 def _mutable_tool(tool_id: str, user: dict = Depends(require_admin)) -> None:
@@ -897,7 +897,7 @@ def _mutable_tool(tool_id: str, user: dict = Depends(require_admin)) -> None:
 
     tool = tool_registry_repo().get(tool_id)
     if tool is not None:
-        refuse_purchased_access_source(tool.get("source_id"))
+        refuse_purchased_access_source(tool.get("source_id"), user_id=user.get("id"), surface="admin_mcp_tool")
 
 
 @router.post("/mcp-sources", status_code=201)
@@ -2242,7 +2242,7 @@ async def create_mcp_tool(
     """
     from app.api.mcp_policy import refuse_purchased_access_source
 
-    refuse_purchased_access_source(payload.source_id)
+    refuse_purchased_access_source(payload.source_id, user_id=user.get("id"), surface="admin_mcp_tool_create")
     src_repo = mcp_sources_repo()
     if not src_repo.get(payload.source_id):
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
@@ -2332,7 +2332,7 @@ async def update_mcp_tool(
     if payload.source_id and payload.source_id != existing.get("source_id"):
         from app.api.mcp_policy import refuse_purchased_access_source
 
-        refuse_purchased_access_source(payload.source_id)
+        refuse_purchased_access_source(payload.source_id, user_id=user.get("id"), surface="admin_mcp_tool_move")
         if not mcp_sources_repo().get(payload.source_id):
             raise HTTPException(status_code=404, detail="mcp_source_not_found")
 
