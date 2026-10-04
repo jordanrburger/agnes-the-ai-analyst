@@ -129,6 +129,13 @@ async def _store(credential_id: str, operation_token: str, token: str) -> bool:
     )
 
 
+def _release_outdated(credential: dict[str, Any], operation_token: str) -> None:
+    repo = wallet_access_repo()
+    active = repo.active_credential(credential["access_id"])
+    if active is not None and active["generation"] >= credential["generation"]:
+        repo.fail_credential(credential["id"], operation_token, "operation_lost")
+
+
 async def provision(credential_id: str, operation_token: str, *, inner: Any = None) -> ProvisionResult:
     repo = wallet_access_repo()
     credential = await asyncio.to_thread(repo.credential, credential_id)
@@ -161,6 +168,7 @@ async def provision(credential_id: str, operation_token: str, *, inner: Any = No
             extracted.balance_atomic,
         )
         if not activated:
+            await asyncio.to_thread(_release_outdated, credential, operation_token)
             return ProvisionResult("lost_race")
         try:
             await asyncio.to_thread(sync_projection, access["id"])

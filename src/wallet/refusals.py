@@ -44,6 +44,7 @@ class Refusal(StrEnum):
     caller_unresolved = "caller_unresolved"
     access_operation_lost = "access_operation_lost"
     invalid_sharing = "invalid_sharing"
+    nothing_to_reprovision = "nothing_to_reprovision"
 
 
 class WalletRefused(Exception):
