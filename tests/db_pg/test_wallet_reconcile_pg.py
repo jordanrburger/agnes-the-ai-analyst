@@ -212,7 +212,7 @@ def test_cursor_hash_mismatch_halts_scan_until_resumed(env):
     assert env["repo"].get_purchase(purchase["id"])["state"] == "signed"
 
     resumed = env["repo"].resume_scan(env["wallet"]["id"])
-    assert resumed is not None and resumed["scan_halted_reason"] is None
+    assert resumed is not None and resumed[1]["scan_halted_reason"] is None
     assert env["repo"].resume_scan(env["wallet"]["id"]) is None
     _run(env)
     assert "recorded hash" in _wallet(env)["scan_halted_reason"]

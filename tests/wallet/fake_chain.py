@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 
 from src.wallet.chain import Block, ChainEvent, ChainUnavailable
 from src.wallet.networks import BASE_SEPOLIA
@@ -71,7 +72,7 @@ class FakeChain:
         wanted = address.lower()
         return sorted(
             (
-                e
+                replace(e, block_time=datetime.fromtimestamp(self.blocks[e.block_number].timestamp, UTC))
                 for e in self.chain_events
                 if from_block <= e.block_number <= to_block
                 and self.owners.get((e.tx_hash, e.log_index, e.kind), wanted) == wanted

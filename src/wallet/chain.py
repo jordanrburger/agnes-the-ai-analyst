@@ -1,5 +1,6 @@
 import itertools
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -35,6 +36,7 @@ class ChainEvent:
     log_index: int
     block_number: int
     block_hash: str
+    block_time: datetime | None = None
 
 
 def _selector(signature: str) -> str:
@@ -194,7 +196,11 @@ class ChainClient:
                 found[(event.tx_hash, event.log_index)] = event
         except _MALFORMED:
             raise ChainUnavailable("eth_getLogs: malformed log") from None
-        return sorted(found.values(), key=lambda e: (e.block_number, e.log_index))
+        times = {
+            n: datetime.fromtimestamp(self.block(n).timestamp, UTC) for n in {e.block_number for e in found.values()}
+        }
+        dated = (replace(e, block_time=times[e.block_number]) for e in found.values())
+        return sorted(dated, key=lambda e: (e.block_number, e.log_index))
 
     @classmethod
     def _transfer_event(cls, raw: dict[str, Any], wanted: str) -> ChainEvent:
