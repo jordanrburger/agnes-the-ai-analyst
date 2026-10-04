@@ -1,0 +1,3 @@
+### Changed
+
+- `/wallet/purchases` lists every matching Wallet Purchase a page at a time with "Load more", sorted on the server by date or amount. Filters and sort live in the page address, so a filtered view can be bookmarked or shared; people and merchants are found by name, and the presets "Largest", "Last 7 days" and "Unresolved" set common views in one click. Each row shows the Funding User, agent, merchant (linked to Merchants), purpose, exact amount, Payment State and Delivery Outcome as separate columns, and opens the purchase. "Download CSV" exports the same filters and sort without a row limit.
