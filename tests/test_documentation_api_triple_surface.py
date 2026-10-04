@@ -1153,6 +1153,14 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/store/entities/content-system": (
+        "publishing a content system is refused from agent sessions (deny_non_human), so it has no MCP tool; "
+        "`agnes content-system publish` is the scripted surface"
+    ),
+    "/api/store/entities/{entity_id}/content-system": (
+        "publishing a content-system version is refused from agent sessions (deny_non_human), so it has no MCP "
+        "tool; `agnes content-system update` is the scripted surface"
+    ),
     "/api/admin/design-systems/examples": (
         "read-only preview for the admin design-systems page; CLI and MCP callers run import-examples, "
         "which is idempotent and reports already-installed slugs under skipped"

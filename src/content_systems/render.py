@@ -34,6 +34,13 @@ class Header:
     provenance: str
 
 
+STORE_SKILL_HEADER = Header(
+    ref="this Store skill (see its Store page for the version)",
+    publisher="the Store item's owner",
+    provenance="community content system from the Store",
+)
+
+
 def marker(section_id: str) -> str:
     return f"<!-- cs:{section_id} -->"
 

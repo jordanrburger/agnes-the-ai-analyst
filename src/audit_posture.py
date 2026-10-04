@@ -769,6 +769,7 @@ POSTURE: dict[str, str] = {
     "POST /api/store/entities/dryrun": "store.entity_dryrun",
     "POST /api/store/entities/from-components": "store.entity.create",
     "POST /api/store/entities/from-markdown": "store.entity.create",
+    "POST /api/store/entities/content-system": "store.entity.create",
     "POST /api/store/entities/preview": "store.entity_preview",
     "POST /api/store/entities/{entity_id}/install": "store.entity.install",
     "POST /api/store/entities/{entity_id}/rate": "store.entity.rate",
@@ -777,6 +778,7 @@ POSTURE: dict[str, str] = {
     "POST /api/store/import-bundle": "store.bundle.import",
     "PUT /api/store/entities/{entity_id}": "store.entity.update",
     "PUT /api/store/entities/{entity_id}/from-markdown": "store.entity.update",
+    "PUT /api/store/entities/{entity_id}/content-system": "store.entity.update",
     "PUT /api/store/entities/{entity_id}/publisher": "store.entity.publisher",
     "PUT /api/store/entities/{entity_id}/verification": "store.entity.verification",
     # -- app.api.store_lint_admin ----------------------------------------------
