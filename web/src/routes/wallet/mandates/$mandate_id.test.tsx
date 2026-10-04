@@ -24,6 +24,10 @@ const REVOKED = {
   revoke_reason: 'Runaway spending',
 }
 
+function outsideWalletStatus(el: HTMLElement) {
+  return !el.closest('[aria-label="Wallet status"], [role="dialog"]')
+}
+
 function render(overrides: Record<string, Handler> = {}, path = PAGE) {
   return renderDetail(path, { [`GET ${DETAIL}`]: () => json(MANDATE), ...overrides })
 }
@@ -115,6 +119,47 @@ describe('/wallet/mandates/$mandate_id', () => {
     expect(shown.getByText('$0.40')).toBeTruthy()
     expect(await bodyOf('PUT', `${DETAIL}/revocation`)).toEqual({ reason: 'Runaway spending' })
     await waitFor(() => expect(reads).toBeGreaterThan(1))
+  })
+
+  it('after a revoke the page shows the mandate revoked and offers no control', async () => {
+    let revoked = false
+    render({
+      [`GET ${DETAIL}`]: () => json(revoked ? REVOKED : MANDATE),
+      [`PUT ${DETAIL}/revocation`]: () => {
+        revoked = true
+        return json({
+          before: {
+            id: 'm1',
+            status: 'active',
+            revoke_reason: null,
+            revoked_at: null,
+            revoked_by: null,
+          },
+          after: {
+            id: 'm1',
+            status: 'revoked',
+            revoke_reason: 'Runaway spending',
+            revoked_at: '2026-10-04T10:02:00Z',
+            revoked_by: ADA,
+          },
+          exposure_before: { ...EXPOSURE, scope: 'mandate', id: 'm1', signed_usd: '0.45' },
+          exposure: { ...EXPOSURE, scope: 'mandate', id: 'm1', signed_usd: '0.40' },
+          after_is_current: true,
+        })
+      },
+    })
+    await screen.findByRole('heading', { level: 1, name: TITLE })
+    expect(screen.getAllByText('Active').filter(outsideWalletStatus)).not.toEqual([])
+    fireEvent.click(section('controls').getByRole('button', { name: 'Revoke' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText('Reason (required)'), {
+      target: { value: 'Runaway spending' },
+    })
+    fireEvent.click(dialog.getByRole('button', { name: 'Revoke mandate' }))
+    await screen.findByRole('dialog', { name: 'Mandate revoked' })
+    expect(await screen.findByText('None, the mandate is revoked')).toBeTruthy()
+    expect(screen.queryAllByText('Active').filter(outsideWalletStatus)).toEqual([])
+    expect(section('controls').queryByRole('button', { name: 'Revoke' })).toBeNull()
   })
 
   it('a revoked mandate shows who revoked it and offers no control', async () => {

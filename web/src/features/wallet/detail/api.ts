@@ -1,8 +1,8 @@
 import { call, type ApiClient } from '../api/client'
-import type { FinanceMandate } from '../api/mandates'
+import { mandatesKeys, type FinanceMandate } from '../api/mandates'
 
 export const mandateDetailKeys = {
-  get: (id: string) => ['wallet', 'mandates', 'detail', id] as const,
+  get: (id: string) => [...mandatesKeys.all, 'detail', id] as const,
 }
 
 export function mandateDetailApi(api: ApiClient) {
