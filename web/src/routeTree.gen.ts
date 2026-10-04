@@ -34,6 +34,7 @@ import { Route as CatalogTTable_idRouteImport } from './routes/catalog/t/$table_
 import { Route as WalletAllowancesIndexRouteImport } from './routes/wallet/allowances/index'
 import { Route as WalletMerchantsIndexRouteImport } from './routes/wallet/merchants/index'
 import { Route as WalletPurchasesIndexRouteImport } from './routes/wallet/purchases/index'
+import { Route as WalletPurchasesPurchase_idRouteImport } from './routes/wallet/purchases/$purchase_id'
 import { Route as AdminMcpToolsTool_idGrantsRouteImport } from './routes/admin/mcp-tools/$tool_id/grants'
 import { Route as AdminStoreSubmissionsIndexRouteImport } from './routes/admin/store/submissions/index'
 import { Route as AdminStoreSubmissionsSubmission_idRouteImport } from './routes/admin/store/submissions/$submission_id'
@@ -164,6 +165,12 @@ const WalletPurchasesIndexRoute = WalletPurchasesIndexRouteImport.update({
   path: '/wallet/purchases/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WalletPurchasesPurchase_idRoute =
+  WalletPurchasesPurchase_idRouteImport.update({
+    id: '/wallet/purchases/$purchase_id',
+    path: '/wallet/purchases/$purchase_id',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AdminMcpToolsTool_idGrantsRoute =
   AdminMcpToolsTool_idGrantsRouteImport.update({
     id: '/admin/mcp-tools/$tool_id/grants',
@@ -204,6 +211,7 @@ export interface FileRoutesByFullPath {
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
   '/wallet/allowances/': typeof WalletAllowancesIndexRoute
@@ -234,6 +242,7 @@ export interface FileRoutesByTo {
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/data-packages': typeof AdminDataPackagesIndexRoute
   '/admin/store': typeof AdminStoreIndexRoute
   '/wallet/allowances': typeof WalletAllowancesIndexRoute
@@ -265,6 +274,7 @@ export interface FileRoutesById {
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
   '/wallet/allowances/': typeof WalletAllowancesIndexRoute
@@ -297,6 +307,7 @@ export interface FileRouteTypes {
     | '/admin/studio/suggestions'
     | '/catalog/p/$slug'
     | '/catalog/t/$table_id'
+    | '/wallet/purchases/$purchase_id'
     | '/admin/data-packages/'
     | '/admin/store/'
     | '/wallet/allowances/'
@@ -327,6 +338,7 @@ export interface FileRouteTypes {
     | '/admin/studio/suggestions'
     | '/catalog/p/$slug'
     | '/catalog/t/$table_id'
+    | '/wallet/purchases/$purchase_id'
     | '/admin/data-packages'
     | '/admin/store'
     | '/wallet/allowances'
@@ -357,6 +369,7 @@ export interface FileRouteTypes {
     | '/admin/studio/suggestions'
     | '/catalog/p/$slug'
     | '/catalog/t/$table_id'
+    | '/wallet/purchases/$purchase_id'
     | '/admin/data-packages/'
     | '/admin/store/'
     | '/wallet/allowances/'
@@ -388,6 +401,7 @@ export interface RootRouteChildren {
   AdminStudioSuggestionsRoute: typeof AdminStudioSuggestionsRoute
   CatalogPSlugRoute: typeof CatalogPSlugRoute
   CatalogTTable_idRoute: typeof CatalogTTable_idRoute
+  WalletPurchasesPurchase_idRoute: typeof WalletPurchasesPurchase_idRoute
   AdminDataPackagesIndexRoute: typeof AdminDataPackagesIndexRoute
   AdminStoreIndexRoute: typeof AdminStoreIndexRoute
   WalletAllowancesIndexRoute: typeof WalletAllowancesIndexRoute
@@ -575,6 +589,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WalletPurchasesIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/wallet/purchases/$purchase_id': {
+      id: '/wallet/purchases/$purchase_id'
+      path: '/wallet/purchases/$purchase_id'
+      fullPath: '/wallet/purchases/$purchase_id'
+      preLoaderRoute: typeof WalletPurchasesPurchase_idRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/mcp-tools/$tool_id/grants': {
       id: '/admin/mcp-tools/$tool_id/grants'
       path: '/admin/mcp-tools/$tool_id/grants'
@@ -620,6 +641,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminStudioSuggestionsRoute: AdminStudioSuggestionsRoute,
   CatalogPSlugRoute: CatalogPSlugRoute,
   CatalogTTable_idRoute: CatalogTTable_idRoute,
+  WalletPurchasesPurchase_idRoute: WalletPurchasesPurchase_idRoute,
   AdminDataPackagesIndexRoute: AdminDataPackagesIndexRoute,
   AdminStoreIndexRoute: AdminStoreIndexRoute,
   WalletAllowancesIndexRoute: WalletAllowancesIndexRoute,
