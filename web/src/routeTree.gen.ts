@@ -23,6 +23,7 @@ import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$
 import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
 import { Route as WalletIndexRouteImport } from './routes/wallet/index'
 import { Route as WalletNoticesRouteImport } from './routes/wallet/notices'
+import { Route as WalletReconciliationRouteImport } from './routes/wallet/reconciliation'
 import { Route as WalletSettingsRouteImport } from './routes/wallet/settings'
 import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
 import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
@@ -108,6 +109,11 @@ const WalletIndexRoute = WalletIndexRouteImport.update({
 const WalletNoticesRoute = WalletNoticesRouteImport.update({
   id: '/wallet/notices',
   path: '/wallet/notices',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WalletReconciliationRoute = WalletReconciliationRouteImport.update({
+  id: '/wallet/reconciliation',
+  path: '/wallet/reconciliation',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WalletSettingsRoute = WalletSettingsRouteImport.update({
@@ -210,6 +216,7 @@ export interface FileRoutesByFullPath {
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/wallet/notices': typeof WalletNoticesRoute
+  '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/wallet/': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -242,6 +249,7 @@ export interface FileRoutesByTo {
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/wallet/notices': typeof WalletNoticesRoute
+  '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/wallet': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -275,6 +283,7 @@ export interface FileRoutesById {
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/wallet/notices': typeof WalletNoticesRoute
+  '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/wallet/': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -309,6 +318,7 @@ export interface FileRouteTypes {
     | '/connections/$source_id'
     | '/me/memory-mining'
     | '/wallet/notices'
+    | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/wallet/'
     | '/admin/data-packages/$package_id'
@@ -341,6 +351,7 @@ export interface FileRouteTypes {
     | '/connections/$source_id'
     | '/me/memory-mining'
     | '/wallet/notices'
+    | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/wallet'
     | '/admin/data-packages/$package_id'
@@ -373,6 +384,7 @@ export interface FileRouteTypes {
     | '/connections/$source_id'
     | '/me/memory-mining'
     | '/wallet/notices'
+    | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/wallet/'
     | '/admin/data-packages/$package_id'
@@ -406,6 +418,7 @@ export interface RootRouteChildren {
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
   MeMemoryMiningRoute: typeof MeMemoryMiningRoute
   WalletNoticesRoute: typeof WalletNoticesRoute
+  WalletReconciliationRoute: typeof WalletReconciliationRoute
   WalletSettingsRoute: typeof WalletSettingsRoute
   WalletIndexRoute: typeof WalletIndexRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
@@ -523,6 +536,13 @@ declare module '@tanstack/react-router' {
       path: '/wallet/notices'
       fullPath: '/wallet/notices'
       preLoaderRoute: typeof WalletNoticesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/wallet/reconciliation': {
+      id: '/wallet/reconciliation'
+      path: '/wallet/reconciliation'
+      fullPath: '/wallet/reconciliation'
+      preLoaderRoute: typeof WalletReconciliationRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/wallet/settings': {
@@ -654,6 +674,7 @@ const rootRouteChildren: RootRouteChildren = {
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
   MeMemoryMiningRoute: MeMemoryMiningRoute,
   WalletNoticesRoute: WalletNoticesRoute,
+  WalletReconciliationRoute: WalletReconciliationRoute,
   WalletSettingsRoute: WalletSettingsRoute,
   WalletIndexRoute: WalletIndexRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
