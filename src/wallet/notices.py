@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import html
 import logging
+from datetime import datetime
 from typing import Any
 
+from src.wallet.access_adapters import ADAPTERS
 from src.wallet.units import atomic_to_usd
 
 logger = logging.getLogger(__name__)
@@ -25,9 +27,19 @@ def _usd(payload: dict[str, Any], key: str) -> str:
     return atomic_to_usd(int(value)) if isinstance(value, int) else "?"
 
 
-def _access_subject(payload: dict[str, Any]) -> str:
-    from src.wallet.access_adapters import ADAPTERS
+def _access_expiry(payload: dict[str, Any]) -> str:
+    value = payload.get("expires_at")
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value).isoformat()
+        except ValueError:
+            pass
+    return "an unknown time"
 
+
+def _access_subject(payload: dict[str, Any]) -> str:
     key = str(payload.get("adapter") or "unknown")
     adapter = ADAPTERS.get(key)
     merchant = adapter.display_name if adapter else key
@@ -55,7 +67,7 @@ def _render_access(kind: str, payload: dict[str, Any]) -> tuple[str, str]:
     if kind == "access.expiring":
         return (
             "Purchased Access expires soon",
-            f"{subject} expires at {payload.get('expires_at', 'an unknown time')}. Renew it to keep using it.",
+            f"{subject} expires at {_access_expiry(payload)}. Renew it to keep using it.",
         )
     if kind == "access.expired":
         return "Purchased Access expired", f"{subject} has expired and can no longer be used."

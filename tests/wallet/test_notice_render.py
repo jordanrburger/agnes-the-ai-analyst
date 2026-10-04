@@ -71,5 +71,7 @@ def test_access_notice_amounts_render_in_usd():
     assert "0.25 USD" in low and "0.5 USD" in low
     _, expiring = render("access.expiring", ACCESS_PAYLOAD)
     assert "2026-10-18T10:00:00+00:00" in expiring
+    _, raw_expiry = render("access.expiring", {**ACCESS_PAYLOAD, "expires_at": "apify_api_SECRETSECRET"})
+    assert "SECRET" not in raw_expiry and "an unknown time" in raw_expiry
     _, unknown_adapter = render("access.expired", {"access_id": "acc-2", "adapter": "nope"})
     assert "acc-2" in unknown_adapter and "nope" in unknown_adapter

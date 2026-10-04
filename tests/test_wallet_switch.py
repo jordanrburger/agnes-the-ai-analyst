@@ -131,6 +131,9 @@ def test_wallet_access_settings_read_per_call(monkeypatch):
     assert access_adapters.access_setting("access_call_timeout_seconds") == 7
     current["value"] = 9
     assert access_adapters.access_setting("access_call_timeout_seconds") == 9
+    for bad in (0, -5, "nope", None):
+        current["value"] = bad
+        assert access_adapters.access_setting("access_call_timeout_seconds") == 60
     assert access_adapters.access_setting("access_low_balance_usd") == "0.5"
     with pytest.raises(KeyError):
         access_adapters.access_setting("not_a_setting")

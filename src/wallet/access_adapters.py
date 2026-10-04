@@ -5,17 +5,18 @@ import posixpath
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from types import MappingProxyType
 from typing import Any
 from urllib.parse import unquote, urlencode, urlsplit
 
 from app.instance_config import get_value
 from src.wallet.refusals import Refusal, WalletRefused
-from src.wallet.units import DECIMALS, usd_to_atomic
+from src.wallet.units import DECIMALS
 
 ATOMIC_PER_USD = 10**DECIMALS
 MAX_TOKEN_CHARS = 4096
+MAX_BALANCE_ATOMIC = 10**15
 
 EXTRACTION_FAILURE_REASONS = frozenset({"not_json", "token_missing", "token_invalid", "expired", "too_large"})
 
@@ -53,9 +54,10 @@ def access_setting(key: str) -> int | str:
     value = get_value("wallet", key, default=default)
     if isinstance(default, int):
         try:
-            return int(value)
+            number = int(value)
         except (TypeError, ValueError):
             return default
+        return number if number >= 1 else default
     return str(value)
 
 
@@ -89,12 +91,10 @@ def _usd_number_to_atomic(value: Any) -> int | None:
     amount = Decimal(value)
     if not amount.is_finite() or amount < 0:
         return None
-    if amount == 0:
-        return 0
-    try:
-        return usd_to_atomic(amount)
-    except ValueError:
+    scaled = amount.scaleb(DECIMALS)
+    if scaled > MAX_BALANCE_ATOMIC:
         return None
+    return int(scaled.to_integral_value(rounding=ROUND_DOWN))
 
 
 def _load_json(body: bytes) -> Any:

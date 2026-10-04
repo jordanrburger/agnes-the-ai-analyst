@@ -88,6 +88,32 @@ def test_expiry_anchored_to_purchase_time():
     assert unparseable.expires_at == PURCHASED_AT + timedelta(days=14)
 
 
+@pytest.mark.parametrize("malformed", ["garbage", "2026-10-10T10:00:00", 1760000000, [], {"at": "x"}])
+def test_malformed_expiry_keeps_the_paid_credential_until_purchase_plus_14_days(malformed):
+    later = PURCHASED_AT + timedelta(days=1)
+    cred = APIFY.extract(201, _purchase_body(expiresAt=malformed), PURCHASED_AT, later)
+    assert cred.token == TOKEN
+    assert cred.expires_at == PURCHASED_AT + timedelta(days=14)
+
+
+@pytest.mark.parametrize(
+    ("raw", "atomic"),
+    [("0.9999999", 999_999), ("0.00001234", 12), ("0.0000009", 0), ("1e60", None), ("1000000000.000001", None)],
+)
+def test_balance_rounds_down_to_atomic_and_caps(raw, atomic):
+    body = ('{"remainingBalanceUsd": ' + raw + "}").encode()
+    assert APIFY.parse_balance(body) == atomic
+    purchase = ('{"token": "' + TOKEN + '", "remainingBalanceUsd": ' + raw + "}").encode()
+    assert APIFY.extract(201, purchase, PURCHASED_AT, PURCHASED_AT).balance_atomic == atomic
+
+
+def test_balance_cap_fits_a_bigint_column():
+    from src.wallet.access_adapters import MAX_BALANCE_ATOMIC
+
+    assert MAX_BALANCE_ATOMIC < 2**63 - 1
+    assert APIFY.parse_balance(b'{"remainingBalanceUsd": 1000000000}') == MAX_BALANCE_ATOMIC
+
+
 def test_extract_rejects_already_expired():
     past = (PURCHASED_AT - timedelta(minutes=1)).isoformat()
     with pytest.raises(AccessExtractionFailed) as exc:
