@@ -1,0 +1,76 @@
+[
+ {
+  "result": {
+   "_meta": {
+    "com.apify/ActorRun": {
+     "usageTotalUsd": 8.010532825522952e-05,
+     "usageUsd": {
+      "ACTOR_COMPUTE_UNITS": 2.9888888888888892e-05,
+      "DATASET_READS": 0,
+      "DATASET_WRITES": 0,
+      "KEY_VALUE_STORE_READS": 0,
+      "KEY_VALUE_STORE_WRITES": 5e-05,
+      "KEY_VALUE_STORE_LISTS": 0,
+      "REQUEST_QUEUE_READS": 0,
+      "REQUEST_QUEUE_WRITES": 0,
+      "DATA_TRANSFER_INTERNAL_GBYTES": 0,
+      "DATA_TRANSFER_EXTERNAL_GBYTES": 2.164393663406372e-07,
+      "PROXY_RESIDENTIAL_TRANSFER_GBYTES": 0,
+      "PROXY_SERPS": 0,
+      "PROXY_UNBLOCKER_UNITS": 0
+     }
+    }
+   },
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"runId\":\"pUHkCg0JQ8XqdmONJ\",\"actorId\":\"E2jjCZBezvAZnX8Rb\",\"actorName\":\"apify/hello-world\",\"status\":\"SUCCEEDED\",\"exitCode\":0,\"startedAt\":\"2026-10-04T10:46:09.592Z\",\"finishedAt\":\"2026-10-04T10:46:11.875Z\",\"stats\":{\"runTimeSecs\":2.152,\"computeUnits\":0.00014944444444444445,\"memMaxBytes\":45522944},\"storages\":{\"datasets\":{\"default\":{\"id\":\"K0TrSAW4D74wbFrc5\",\"itemCount\":1,\"fields\":[\"message\"]}},\"keyValueStores\":{\"default\":{\"id\":\"pvGEeCVpO5qsLMnFN\",\"keys\":[\"INPUT\",\"OUTPUT\"],\"keyCount\":2}}},\"summary\":\"SUCCEEDED in 2.152s. 1 item; 1 fields available. Key-value store has 1 key.\",\"nextStep\":\"Use get-dataset-items with datasetId=K0TrSAW4D74wbFrc5 and limit (for example 20) to fetch items (1 total). Available fields (dot notation): message — pass via fields=\\\"...\\\" to project.\"}"
+    },
+    {
+     "type": "text",
+     "text": "SUCCEEDED in 2.152s. 1 item; 1 fields available. Key-value store has 1 key.\nUse get-dataset-items with datasetId=K0TrSAW4D74wbFrc5 and limit (for example 20) to fetch items (1 total). Available fields (dot notation): message — pass via fields=\"...\" to project."
+    }
+   ],
+   "structuredContent": {
+    "runId": "pUHkCg0JQ8XqdmONJ",
+    "actorId": "E2jjCZBezvAZnX8Rb",
+    "actorName": "apify/hello-world",
+    "status": "SUCCEEDED",
+    "exitCode": 0,
+    "startedAt": "2026-10-04T10:46:09.592Z",
+    "finishedAt": "2026-10-04T10:46:11.875Z",
+    "stats": {
+     "runTimeSecs": 2.152,
+     "computeUnits": 0.00014944444444444445,
+     "memMaxBytes": 45522944
+    },
+    "storages": {
+     "datasets": {
+      "default": {
+       "id": "K0TrSAW4D74wbFrc5",
+       "itemCount": 1,
+       "fields": [
+        "message"
+       ]
+      }
+     },
+     "keyValueStores": {
+      "default": {
+       "id": "pvGEeCVpO5qsLMnFN",
+       "keys": [
+        "INPUT",
+        "OUTPUT"
+       ],
+       "keyCount": 2
+      }
+     }
+    },
+    "summary": "SUCCEEDED in 2.152s. 1 item; 1 fields available. Key-value store has 1 key.",
+    "nextStep": "Use get-dataset-items with datasetId=K0TrSAW4D74wbFrc5 and limit (for example 20) to fetch items (1 total). Available fields (dot notation): message — pass via fields=\"...\" to project."
+   },
+   "isError": false
+  },
+  "jsonrpc": "2.0",
+  "id": 4
+ }
+]
