@@ -424,3 +424,103 @@ def test_discover_error_exits_1():
     with patch("cli.commands.wallet.api_get", return_value=_resp(503, {"error": "discovery_unavailable"})):
         result = runner.invoke(app, ["wallet", "discover", "x"])
     assert result.exit_code == 1
+
+
+ACCESS = {
+    "access_id": "acc1",
+    "mcp_source_id": "purchased-acc1",
+    "adapter": "apify",
+    "status": "active",
+    "expires_at": "2026-10-18T00:00:00Z",
+    "balance_usd": "0.75",
+    "balance_status": "ok",
+    "balance_observed_at": None,
+    "sharing": {"everyone": False, "group_ids": ["g1"], "locked": False},
+    "buying_agent_id": "a1",
+    "funding_user_id": "u1",
+    "purchase_id": "p1",
+    "purchase_state": "settled",
+    "tools": ["apify_search_actors"],
+    "is_manager": True,
+}
+USAGE_ROW = {
+    "key": "apify_search_actors",
+    "total": 3,
+    "started": 0,
+    "ok": 2,
+    "denied": 1,
+    "upstream_error": 0,
+    "timeout": 0,
+    "cancelled": 0,
+    "unknown": 0,
+}
+
+
+def test_cli_access_buy_share_usage():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(201, ACCESS)) as post:
+        bought = runner.invoke(
+            app,
+            ["wallet", "access", "buy", "--amount", "1", "--purpose", "find actors", "--share", "group:g1"],
+        )
+    assert bought.exit_code == 0, bought.output
+    assert post.call_args.args[0] == f"{_API}/access"
+    body = post.call_args.kwargs["json"]
+    assert body["adapter"] == "apify" and body["amount_usd"] == "1" and body["sharing"] == ["group:g1"]
+    assert body["idempotency_key"] and body["quote_only"] is False and body["renew_access_id"] is None
+    assert "acc1" in bought.output and "group:g1" in bought.output
+    with patch("cli.commands.wallet.api_put", return_value=_resp(200, ACCESS)) as put:
+        shared = runner.invoke(app, ["wallet", "access", "share", "acc1", "--share", "everyone", "--share", "self"])
+    assert shared.exit_code == 0, shared.output
+    put.assert_called_once_with(f"{_API}/access/acc1/sharing", json={"sharing": ["everyone", "self"]})
+    usage = {"access_id": "acc1", "group_by": "tool", "since": None, "rows": [USAGE_ROW]}
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, usage)) as get:
+        used = runner.invoke(app, ["wallet", "access", "usage", "acc1", "--group-by", "tool", "--since", "2026-10-01"])
+    assert used.exit_code == 0, used.output
+    assert get.call_args.args[0] == f"{_API}/access/acc1/usage"
+    assert get.call_args.kwargs["params"] == {"group_by": "tool", "since": "2026-10-01"}
+    assert "apify_search_actors" in used.output and "ok=2" in used.output
+
+
+def test_cli_access_buy_refusal_exits_2():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(402, {"error": "no_active_mandate"})):
+        result = runner.invoke(app, ["wallet", "access", "buy", "--amount", "1", "--purpose", "p"])
+    assert result.exit_code == 2
+    assert "refused: no_active_mandate" in result.output
+
+
+def test_cli_access_list_and_show():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, {"accesses": [ACCESS]})) as get:
+        listed = runner.invoke(app, ["wallet", "access", "list", "--adapter", "apify"])
+    assert listed.exit_code == 0, listed.output
+    assert get.call_args.kwargs["params"] == {"adapter": "apify"}
+    assert "acc1" in listed.output and "purchased-acc1" in listed.output and "source: server" in listed.output
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, ACCESS)) as get:
+        shown = runner.invoke(app, ["wallet", "access", "show", "acc1", "--json"])
+    assert get.call_args.args[0] == f"{_API}/access/acc1"
+    assert json.loads(shown.output)["access_id"] == "acc1"
+
+
+def test_cli_access_call_prints_result_and_reports_transport():
+    out = {"ok": True, "access_id": "acc1", "usage_id": "u9", "result": {"text": "actor list"}, "truncated": False}
+    with patch("cli.commands.wallet.api_post", return_value=_resp(200, out)) as post:
+        result = runner.invoke(
+            app, ["wallet", "access", "call", "apify_search_actors", "--arguments", '{"keywords": "maps"}']
+        )
+    assert result.exit_code == 0, result.output
+    assert post.call_args.args[0] == f"{_API}/access/tools/apify_search_actors/call"
+    assert post.call_args.kwargs["json"] == {"arguments": {"keywords": "maps"}, "access_id": None}
+    assert post.call_args.kwargs["headers"] == {"X-Agnes-Transport": "cli"}
+    assert "actor list" in result.output
+
+
+def test_cli_access_call_prints_error_code_and_exits_nonzero():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(404, {"error": "no_purchased_access"})):
+        refused = runner.invoke(app, ["wallet", "access", "call", "apify_search_actors"])
+    assert refused.exit_code == 2
+    assert "error: no_purchased_access" in refused.output
+    with patch("cli.commands.wallet.api_post", return_value=_resp(502, {"error": "upstream_error", "detail": "bad"})):
+        failed = runner.invoke(app, ["wallet", "access", "call", "apify_search_actors"])
+    assert failed.exit_code == 1
+    assert "error: upstream_error — bad" in failed.output
+    bad = runner.invoke(app, ["wallet", "access", "call", "apify_search_actors", "--arguments", "[1]"])
+    assert bad.exit_code == 1

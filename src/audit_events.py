@@ -513,6 +513,19 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.scan.resume": AuditEvent(
         "wallet.scan.resume", "mutation", "Halted Agent Wallet reconciliation was resumed after a chain check."
     ),
+    "wallet.access.buy": AuditEvent(
+        "wallet.access.buy", "mutation", "An agent bought, renewed or was refused a Purchased Access."
+    ),
+    "wallet.access.read": AuditEvent("wallet.access.read", "read", "Purchased Accesses were listed or one was read."),
+    "wallet.access.share": AuditEvent(
+        "wallet.access.share", "mutation", "A manager changed, or was refused changing, who may use a Purchased Access."
+    ),
+    "wallet.access.usage.read": AuditEvent(
+        "wallet.access.usage.read", "read", "The Access Usage of a Purchased Access was read."
+    ),
+    "wallet.access.call": AuditEvent(
+        "wallet.access.call", "mutation", "A tool of a Purchased Access was called, or the call was refused."
+    ),
     "wallet.purchase": AuditEvent(
         "wallet.purchase", "mutation", "An agent made or was refused a Wallet Purchase under a Spending Mandate."
     ),

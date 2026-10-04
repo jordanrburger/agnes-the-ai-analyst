@@ -1515,6 +1515,32 @@ _EXEMPT: dict[str, str] = {
         "stops spending; never MCP, per the standing 'spending-authority "
         "writes are human-only' exemption in CONTRIBUTING.md"
     ),
+    "/api/v1/wallet/access": (
+        "Purchased Access buy and list — CLI-reachable via `agnes wallet "
+        "access buy|list`; the agent tools `wallet_buy_access` and "
+        "`wallet_access_list` arrive with the purchased-access agent tools, "
+        "which move this row to _COHORT"
+    ),
+    "/api/v1/wallet/access/{access_id}": (
+        "one Purchased Access — CLI-reachable via `agnes wallet access "
+        "show`; no MCP tool of its own: `wallet_access_list` returns the "
+        "same view for every access the caller may see"
+    ),
+    "/api/v1/wallet/access/{access_id}/sharing": (
+        "Purchased Access sharing — CLI-reachable via `agnes wallet access "
+        "share`; the agent tool `wallet_access_share` arrives with the "
+        "purchased-access agent tools, which move this row to _COHORT"
+    ),
+    "/api/v1/wallet/access/{access_id}/usage": (
+        "Access Usage of one Purchased Access — CLI-reachable via `agnes "
+        "wallet access usage`; the agent tool `wallet_access_usage` arrives "
+        "with the purchased-access agent tools, which move this row to _COHORT"
+    ),
+    "/api/v1/wallet/access/tools/{tool}/call": (
+        "Purchased Access tool call — CLI-reachable via `agnes wallet access "
+        "call`; no generic MCP tool: each adapter tool is its own agent tool "
+        "(`apify_search_actors`, …) that reaches this one executor route"
+    ),
     "/api/admin/wallet/secrets": (
         "presence-only status of the Agent Wallet key and RPC URL — "
         "CLI-reachable via `agnes admin wallet secrets`, never MCP-exposed "
