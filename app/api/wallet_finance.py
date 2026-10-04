@@ -36,6 +36,9 @@ _CSV_COLUMNS = (
     "state",
     "tx_hash",
     "response_status",
+    "kind",
+    "response_size",
+    "response_sha256",
 )
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
@@ -83,6 +86,9 @@ class FinancePurchaseView(BaseModel):
     tx_hash: str | None
     response_status: int | None
     network: str
+    kind: str
+    response_size: int | None
+    response_sha256: str | None
 
 
 class MerchantView(BaseModel):
@@ -147,6 +153,9 @@ def _purchase_view(row: dict[str, Any]) -> dict[str, Any]:
         "tx_hash": row["tx_hash"],
         "response_status": row["response_status"],
         "network": row["network"],
+        "kind": row["kind"],
+        "response_size": row["response_size"],
+        "response_sha256": row["response_sha256"],
     }
 
 
@@ -200,6 +209,9 @@ def _purchases_csv(rows: list[dict[str, Any]]) -> str:
                 _csv_cell(view["state"]),
                 _csv_cell(view["tx_hash"]),
                 _csv_cell(view["response_status"]),
+                _csv_cell(view["kind"]),
+                _csv_cell(view["response_size"]),
+                _csv_cell(view["response_sha256"]),
             ]
         )
     return out.getvalue()
