@@ -30,6 +30,7 @@ CREDENTIAL_FAILURE_REASONS = (
     "validation_failed",
     "operation_lost",
 )
+UNPAID_FAILURE_REASONS = frozenset({"abandoned", "purchase_refused", "purchase_released"})
 CREDENTIAL_KINDS = ("person_session", "person_pat", "agent_session", "agent_pat", "mcp_bridge", "admin_test")
 USAGE_OUTCOMES = ("ok", "denied", "upstream_error", "timeout", "cancelled", "unknown")
 

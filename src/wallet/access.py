@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from src.models.wallet_access import UNPAID_FAILURE_REASONS
 from src.repositories import wallet_access_repo, wallet_repo
 from src.repositories.wallet_access_pg import (
     AccessNotFound,
@@ -15,7 +16,7 @@ from src.repositories.wallet_access_pg import (
 )
 from src.wallet.access_adapters import AccessAdapter, access_setting, adapter_for
 from src.wallet.access_policy import SharingSpec, check_reach, is_manager, parse_sharing
-from src.wallet.access_provision import RecoveryCapture, provision, resume, sync_projection
+from src.wallet.access_provision import PAID_PURCHASE_STATES, RecoveryCapture, provision, resume, sync_projection
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.service import PurchaseQuote, PurchaseRequest, Spender, access_fingerprint
 from src.wallet.units import atomic_to_usd, usd_to_atomic
@@ -27,8 +28,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _UNPAID_PURCHASE_STATES = frozenset({"refused", "released"})
-_PAID_PURCHASE_STATES = frozenset({"signed", "settled"})
-_UNPAID_FAILURES = frozenset({"abandoned", "purchase_refused", "purchase_released"})
 
 
 @dataclass(frozen=True)
@@ -277,7 +276,7 @@ def _newest(credential: dict[str, Any], active: dict[str, Any] | None) -> bool:
 
 def _paid(credential_id: str) -> bool:
     purchase = wallet_repo().purchase_for_credential(credential_id)
-    return purchase is not None and purchase["state"] in _PAID_PURCHASE_STATES
+    return purchase is not None and purchase["state"] in PAID_PURCHASE_STATES
 
 
 def _reprovision_target(access_id: str) -> dict[str, Any]:
@@ -294,7 +293,7 @@ def _reprovision_target(access_id: str) -> dict[str, Any]:
     if (
         latest is None
         or latest["status"] != "failed"
-        or latest["failure_reason"] in _UNPAID_FAILURES
+        or latest["failure_reason"] in UNPAID_FAILURE_REASONS
         or not _copy_usable(latest, datetime.now(UTC))
         or not _newest(latest, repo.active_credential(access_id))
         or not _paid(latest["id"])

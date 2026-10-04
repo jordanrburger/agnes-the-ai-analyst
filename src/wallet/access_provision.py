@@ -53,7 +53,7 @@ class RecoveryCapture:
             raise WalletRefused(Refusal.access_operation_lost) from None
 
 
-_PAID_STATES = frozenset({"signed", "settled"})
+PAID_PURCHASE_STATES = frozenset({"signed", "settled"})
 
 
 def _is_2xx(status: int | None) -> bool:
@@ -146,7 +146,7 @@ async def provision(credential_id: str, operation_token: str, *, inner: Any = No
     with credential_scope() as scope:
         copy = await asyncio.to_thread(_read_recovery, credential_id)
         purchase = await asyncio.to_thread(wallet_repo().purchase_for_credential, credential_id)
-        if copy is None or not _is_2xx(copy[0]) or purchase is None or purchase["state"] not in _PAID_STATES:
+        if copy is None or not _is_2xx(copy[0]) or purchase is None or purchase["state"] not in PAID_PURCHASE_STATES:
             return ProvisionResult("waiting")
         status, body = copy
         try:

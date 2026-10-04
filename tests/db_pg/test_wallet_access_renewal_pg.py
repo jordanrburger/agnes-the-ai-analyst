@@ -295,7 +295,8 @@ def test_reprovision_racing_completed_renewal_restores_failure(repo, access_repo
 
 
 def test_stale_generation_completion_frees_the_slot(repo, access_repo, world, account):
-    from src.wallet.access_provision import provision
+    from src.repositories.wallet_access_pg import credential_secret_name, recovery_secret_name
+    from src.wallet.access_provision import provision, resume
 
     view, service, _ = _failed_first(repo, access_repo, account)
     _buy(service, _request(renew=view.access_id, amount="2"))
@@ -304,6 +305,12 @@ def test_stale_generation_completion_frees_the_slot(repo, access_repo, world, ac
     inner = httpx.ASGITransport(app=ScriptedApify(token=TOKEN))
     assert _run(provision(gen1["id"], token, inner=inner)).status == "lost_race"
     assert _statuses(access_repo, view.access_id) == ["failed", "active"]
+    assert access_repo.credential(gen1["id"])["failure_reason"] == "operation_lost"
+    assert _vault(recovery_secret_name(gen1["id"])) is not None
+    assert _vault(credential_secret_name(gen1["id"])) == TOKEN
+    again = ScriptedApify(token=TOKEN)
+    assert _run(resume(gen1["id"], inner=httpx.ASGITransport(app=again))).status == "failed"
+    assert again.lists() == 0
     assert access_repo.get_access(view.access_id)["status"] == "active"
     _, created = _buy(service, _request(renew=view.access_id, amount="3"))
     assert created and _statuses(access_repo, view.access_id) == ["failed", "superseded", "active"]
