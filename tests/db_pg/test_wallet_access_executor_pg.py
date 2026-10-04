@@ -248,14 +248,14 @@ def test_denied_call_recorded_with_code(env):
     access = _access()
     fake = FakeApify(token=TOKEN)
     result = _execute("apify_search_actors", SEARCH, _recipient(), fake, access_id=access["id"])
-    assert not result.ok and result.error == "access_not_shared_with_you"
+    assert not result.ok and result.error == "access_not_found"
     assert result.text == "" and result.data is None
+    assert result.access_id is None and result.usage_id is None
     assert fake.requests == []
     rows = _usage(env["engine"], access["id"])
     assert len(rows) == 1
     assert rows[0]["outcome"] == "denied" and rows[0]["error_code"] == "access_not_shared_with_you"
     assert rows[0]["caller_user_id"] == "ub" and rows[0]["agent_id"] == "ag_y"
-    assert result.usage_id == rows[0]["id"]
 
     none = _execute("apify_search_actors", SEARCH, _recipient(), fake)
     assert not none.ok and none.error == "no_purchased_access" and none.usage_id is None
@@ -484,7 +484,7 @@ def test_no_process_cache_of_purchased_access(env):
     access = _access()
     fake = FakeApify(token=TOKEN)
     first = _execute("apify_search_actors", SEARCH, _recipient(), fake, access_id=access["id"])
-    assert first.error == "access_not_shared_with_you"
+    assert first.error == "access_not_found"
     with env["engine"].begin() as conn:
         conn.execute(
             sa.text("INSERT INTO purchased_access_groups (access_id, group_id, added_by) VALUES (:a, :g, 'ua')"),
@@ -503,3 +503,124 @@ def test_result_cut_at_max_result_bytes(env, monkeypatch):
     assert result.ok and result.truncated
     assert len(result.text.encode()) <= 64
     assert result.data is None or len(json.dumps(result.data).encode()) <= 64
+
+
+def test_explicit_id_out_of_reach_looks_like_a_missing_one(env):
+    from src.repositories import wallet_access_repo
+
+    unshared = _access()
+    shared = _access(groups=[env["g1"]])
+    for access in (unshared, shared):
+        wallet_access_repo().revoke(access["id"], "ua", "test")
+    fake = FakeApify(token=TOKEN)
+    hidden = _execute("apify_search_actors", SEARCH, _recipient(), fake, access_id=unshared["id"])
+    missing = _execute("apify_search_actors", SEARCH, _recipient(), fake, access_id="no-such-access")
+    assert (hidden.error, hidden.access_id, hidden.usage_id) == (missing.error, missing.access_id, missing.usage_id)
+    assert hidden.error == "access_not_found"
+    assert _usage(env["engine"], unshared["id"])[0]["error_code"] == "access_revoked"
+    visible = _execute("apify_search_actors", SEARCH, _recipient(), fake, access_id=shared["id"])
+    assert visible.error == "access_revoked" and visible.usage_id is not None
+
+
+def test_paid_result_survives_output_schema_mismatch(env):
+    access = _access()
+    drifted = _search_result("drifted")
+    drifted["structuredContent"]["actors"] = "not-a-list"
+    fake = HookedApify(token=TOKEN, call_result=drifted)
+    result = _execute("apify_search_actors", SEARCH, _owner(), fake)
+    assert result.ok and result.error is None
+    assert result.data is not None and result.data["actors"] == "not-a-list"
+    assert _usage(env["engine"], access["id"])[0]["outcome"] == "ok"
+    assert "tools/list" not in fake.rpc_methods()
+
+
+def test_detail_strips_control_characters_before_scrubbing(env):
+    _access()
+    split = f"{TOKEN[:12]}\x01{TOKEN[12:]} and {TOKEN[:20]}\u200b{TOKEN[20:]}"
+    fake = HookedApify(token=TOKEN, rpc_error={"code": -32602, "message": f"bad input {split}"})
+    result = _execute("apify_search_actors", SEARCH, _owner(), fake)
+    assert result.error == "upstream_error" and result.detail is not None
+    assert TOKEN not in result.detail and "bad input" in result.detail
+    assert TOKEN[:12] not in result.detail and TOKEN[12:] not in result.detail
+
+
+def test_rpc_error_carries_no_raw_context(env):
+    import connectors.mcp.client as mcp_client
+    from src.wallet.access_network import PinnedConnection, UpstreamRpcError
+
+    fake = HookedApify(token=TOKEN, rpc_error={"code": -32602, "message": f"echo {TOKEN}"})
+    conn = PinnedConnection("https://mcp.apify.com/?tools=search-actors", TOKEN, 5, 1 << 20)
+    with pytest.raises(UpstreamRpcError) as exc:
+        _run(mcp_client.call_tool_async({}, "search-actors", SEARCH, pinned=conn, inner=httpx.ASGITransport(app=fake)))
+    assert exc.value.__context__ is None and exc.value.__cause__ is None
+    assert TOKEN not in repr(exc.value) and TOKEN not in str(exc.value)
+
+
+@pytest.mark.parametrize(("code", "expected"), [(408, "timeout"), (-32000, "upstream_error")])
+def test_sdk_transport_rpc_errors_stay_code_only(env, code, expected):
+    _access()
+    fake = HookedApify(token=TOKEN, rpc_error={"code": code, "message": "Connection closed or timed out"})
+    result = _execute("apify_search_actors", SEARCH, _owner(), fake)
+    assert result.error == expected and result.detail is None
+
+
+def test_cancel_during_prepare_finalizes_the_row(env, monkeypatch):
+    import time
+
+    from src.wallet import access_executor
+
+    access = _access()
+    real = access_executor._purchase_id
+
+    def slow(credential_id):
+        time.sleep(1)
+        return real(credential_id)
+
+    monkeypatch.setattr(access_executor, "_purchase_id", slow)
+    fake = FakeApify(token=TOKEN)
+
+    async def cancel_midway():
+        task = asyncio.create_task(
+            access_executor.execute("apify_search_actors", SEARCH, _owner(), inner=httpx.ASGITransport(app=fake))
+        )
+        await asyncio.sleep(0.3)
+        task.cancel()
+        await task
+
+    with pytest.raises(asyncio.CancelledError):
+        _run(cancel_midway())
+    rows = _usage(env["engine"], access["id"])
+    assert len(rows) == 1 and rows[0]["state"] == "finished" and rows[0]["outcome"] == "cancelled"
+    assert fake.requests == []
+
+
+def test_late_finalize_after_reconciler_is_logged(env, caplog):
+    from src.repositories import wallet_access_repo
+
+    access = _access()
+    fake = HookedApify(
+        token=TOKEN,
+        on_call=lambda: wallet_access_repo().mark_stale_usage_unknown(datetime.now(UTC) + timedelta(hours=1)),
+    )
+    with caplog.at_level(logging.WARNING):
+        result = _execute("apify_search_actors", SEARCH, _owner(), fake)
+    assert result.ok
+    assert _usage(env["engine"], access["id"])[0]["outcome"] == "unknown"
+    assert "already closed by the reconciler" in caplog.text
+
+
+def test_call_timeout_stays_below_the_unknown_threshold(env, monkeypatch):
+    from src.wallet import access_executor
+
+    _settings(monkeypatch, access_call_timeout_seconds=600, access_usage_unknown_after_seconds=300)
+    assert access_executor._call_timeout() == 299
+
+
+def test_pinned_tool_list_is_filtered_to_the_allowlist(env):
+    import connectors.mcp.client as mcp_client
+    from src.wallet.access_adapters import APIFY
+    from src.wallet.access_network import PinnedConnection
+
+    conn = PinnedConnection(APIFY.mcp_endpoint, TOKEN, 5, 1 << 20)
+    tools = _run(mcp_client.list_tools_async({}, pinned=conn, inner=httpx.ASGITransport(app=FakeApify(token=TOKEN))))
+    assert {t.name for t in tools} == set(APIFY.upstream_names)

@@ -21,7 +21,7 @@ from src.wallet.access_network import (
     scrub,
     scrub_value,
 )
-from src.wallet.access_policy import AccessDenied, AuthorizationBasis, authorize_call, usable_accesses
+from src.wallet.access_policy import AccessDenied, AuthorizationBasis, authorize_call, usable_accesses, within_reach
 
 if TYPE_CHECKING:
     from app.api.wallet_caller import WalletCaller
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 MAX_DETAIL_CHARS = 500
-_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 
 
 @dataclass(frozen=True)
@@ -156,7 +156,10 @@ def _prepare(
     try:
         basis = authorize_call(access, caller, datetime.now(UTC))
     except AccessDenied as exc:
-        raise deny(exc.code) from None
+        refused = deny(exc.code)
+        if access_id is not None and not within_reach(access, caller):
+            raise _Refused("access_not_found") from None
+        raise refused from None
     try:
         check_rate_limit(
             f"purchased:{access['id']}",
@@ -201,10 +204,17 @@ def _revalidate(access_id: str, credential_id: str, caller: WalletCaller) -> Non
 
 def _finish(usage_id: str, outcome: str, code: str | None) -> None:
     try:
-        _repo().finish_usage(usage_id, outcome, code, datetime.now(UTC))
+        finished = _repo().finish_usage(usage_id, outcome, code, datetime.now(UTC))
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "purchased access usage left for the reconciler (%s)", type(exc).__name__, extra={"usage_id": usage_id}
+        )
+        return
+    if not finished:
+        logger.warning(
+            "purchased access usage already closed by the reconciler, outcome %s not recorded",
+            outcome,
+            extra={"usage_id": usage_id},
         )
 
 
@@ -226,8 +236,12 @@ def _shape_result(text: str, data: Any, secrets: tuple[str, ...]) -> tuple[str, 
 
 
 def _detail(message: object, secrets: tuple[str, ...]) -> str:
-    text = scrub(str(message), secrets)
-    return _CONTROL_CHARS.sub("", text)[:MAX_DETAIL_CHARS]
+    text = _CONTROL_CHARS.sub("", scrub(str(message), secrets))
+    return scrub(text, secrets)[:MAX_DETAIL_CHARS]
+
+
+def _call_timeout() -> int:
+    return max(1, min(_setting("access_call_timeout_seconds"), _setting("access_usage_unknown_after_seconds") - 1))
 
 
 def _classify(exc: BaseException) -> tuple[str, str]:
@@ -281,17 +295,23 @@ async def execute(
         jsonschema.validate(args, tool.input_schema)
     except jsonschema.ValidationError:
         return _refused("invalid_arguments")
+    preparing = asyncio.ensure_future(asyncio.to_thread(_prepare, adapter, tool, caller, access_id, reported_transport))
     try:
-        prepared = await asyncio.to_thread(_prepare, adapter, tool, caller, access_id, reported_transport)
+        prepared = await asyncio.shield(preparing)
     except _Refused as refused:
         return _refused(refused.code, refused.access_id, refused.usage_id)
+    except asyncio.CancelledError:
+        await asyncio.wait({preparing})
+        if not preparing.cancelled() and preparing.exception() is None:
+            _finish(preparing.result().usage_id, "cancelled", "cancelled")
+        raise
 
     access_key = prepared.access["id"]
 
     async def before_call() -> None:
         await asyncio.to_thread(_revalidate, access_key, prepared.credential_id, caller)
 
-    timeout_s = _setting("access_call_timeout_seconds")
+    timeout_s = _call_timeout()
     pinned = PinnedConnection(
         adapter.mcp_endpoint,
         prepared.token,
@@ -319,13 +339,14 @@ async def execute(
         outcome, code = _classify(exc)
         await asyncio.to_thread(_finish, prepared.usage_id, outcome, code)
         _log(prepared, tool, outcome, exc)
-        refused = _refused(code, access_key, prepared.usage_id)
+        failed = _refused(code, access_key, prepared.usage_id)
         if isinstance(exc, UpstreamRpcError):
-            return replace(refused, detail=_detail(exc.detail, prepared.secrets))
-        return refused
-    outcome, code = ("upstream_error", "upstream_error") if result.is_error else ("ok", None)
-    await asyncio.to_thread(_finish, prepared.usage_id, outcome, code)
-    _log(prepared, tool, outcome)
+            return replace(failed, detail=_detail(exc.detail, prepared.secrets))
+        return failed
+    result_code: str | None = "upstream_error" if result.is_error else None
+    result_outcome = "upstream_error" if result.is_error else "ok"
+    await asyncio.to_thread(_finish, prepared.usage_id, result_outcome, result_code)
+    _log(prepared, tool, result_outcome)
     text, data, truncated = _shape_result(result.text, result.data, prepared.secrets)
     return AccessCallResult(
         ok=not result.is_error,
@@ -334,5 +355,5 @@ async def execute(
         text=text,
         data=data,
         truncated=truncated,
-        error=code,
+        error=result_code,
     )
