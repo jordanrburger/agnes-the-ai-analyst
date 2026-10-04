@@ -22034,7 +22034,7 @@ export interface paths {
         };
         /**
          * Get Ui Preview
-         * @description Record this person's visit and return their own feedback, if any.
+         * @description Return this person's own feedback for the preview, if any. Read-only.
          */
         get: operations["get_ui_preview_api_ui_previews__key__get"];
         put?: never;
@@ -22059,6 +22059,26 @@ export interface paths {
          */
         put: operations["put_ui_preview_feedback_api_ui_previews__key__feedback_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ui-previews/{key}/visit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Ui Preview Visit
+         * @description Record this person's visit (one more day only when the UTC date changed).
+         */
+        post: operations["post_ui_preview_visit_api_ui_previews__key__visit_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -81073,6 +81093,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UiPreviewFeedbackRow"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_ui_preview_visit_api_ui_previews__key__visit_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UiPreviewState"];
                 };
             };
             /** @description Not authenticated */

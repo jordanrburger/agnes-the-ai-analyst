@@ -1156,6 +1156,7 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 _EXEMPT: dict[str, str] = {
     "/api/ui-previews/{key}": "person-only UI experiment feedback",
     "/api/ui-previews/{key}/feedback": "person-only UI experiment feedback",
+    "/api/ui-previews/{key}/visit": "person-only UI experiment feedback",
     "/api/admin/ui-previews/{key}/feedback": (
         "person-only UI experiment feedback; admins read it with `agnes admin ui-preview feedback`, no MCP tool"
     ),

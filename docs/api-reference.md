@@ -3816,6 +3816,7 @@ page.
 
 - /api/ui-previews/{key}
 - /api/ui-previews/{key}/feedback
+- /api/ui-previews/{key}/visit
 - /api/admin/ui-previews/{key}/feedback
 
 Postgres-only (typed `501 requires_postgres_backend` on DuckDB), person-only
@@ -3823,9 +3824,10 @@ Postgres-only (typed `501 requires_postgres_backend` on DuckDB), person-only
 `features.artifacts_list_preview` switch (`404 preview_disabled`; an unknown
 key is `404 unknown_preview` and wins). The only key today is `artifacts-list`.
 
-`GET /api/ui-previews/{key}` records the caller's visit (one more
-`visit_days` only when the UTC date changed) and returns
-`{key, enabled, my_feedback}`. `PUT /api/ui-previews/{key}/feedback`
+`GET /api/ui-previews/{key}` is read-only and returns
+`{key, enabled, my_feedback}`. `POST /api/ui-previews/{key}/visit` records the
+caller's visit (one more `visit_days` only when the UTC date changed) and
+returns the same shape. `PUT /api/ui-previews/{key}/feedback`
 `{vote: -1|1, comment?: ≤ 2000 chars}` stores the caller's single vote for the
 key (a second PUT replaces it). `GET /api/admin/ui-previews/{key}/feedback?limit=`
 (admin) returns `{visitors, returning, up, down, comments[]}`. CLI:

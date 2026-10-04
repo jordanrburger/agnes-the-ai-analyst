@@ -37,7 +37,8 @@ def test_disabled_switch_404(state_backend, seeded_app_both, switch_on):
     _skip_unless_pg(state_backend)
     switch_on["on"] = False
     c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
-    for r in (c.get(f"/api/ui-previews/{KEY}", headers=_auth(tok)), _put(c, tok)):
+    visit = c.post(f"/api/ui-previews/{KEY}/visit", headers=_auth(tok))
+    for r in (c.get(f"/api/ui-previews/{KEY}", headers=_auth(tok)), visit, _put(c, tok)):
         assert r.status_code == 404 and r.json()["detail"]["error"] == "preview_disabled"
 
 
@@ -53,7 +54,7 @@ def test_artifacts_disabled_is_disabled(state_backend, seeded_app_both, switch_o
 def test_visit_and_feedback_round_trip(state_backend, seeded_app_both, switch_on):
     _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
-    first = c.get(f"/api/ui-previews/{KEY}", headers=_auth(tok))
+    first = c.post(f"/api/ui-previews/{KEY}/visit", headers=_auth(tok))
     assert first.status_code == 200, first.text
     assert first.json() == {"key": KEY, "enabled": True, "my_feedback": None}
     put = _put(c, tok, vote=-1, comment="  too busy  ")
@@ -61,6 +62,28 @@ def test_visit_and_feedback_round_trip(state_backend, seeded_app_both, switch_on
     assert put.json()["vote"] == -1 and put.json()["comment"] == "too busy"
     again = c.get(f"/api/ui-previews/{KEY}", headers=_auth(tok)).json()
     assert again["my_feedback"] == {"vote": -1, "comment": "too busy"}
+
+
+def test_get_is_read_only_and_post_records_the_visit(state_backend, seeded_app_both, switch_on):
+    _skip_unless_pg(state_backend)
+    from src.repositories import ui_preview_feedback_repo
+
+    c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    assert c.get(f"/api/ui-previews/{KEY}", headers=_auth(tok)).status_code == 200
+    assert ui_preview_feedback_repo().summary(KEY)["visitors"] == 0
+    assert c.post(f"/api/ui-previews/{KEY}/visit", headers=_auth(tok)).status_code == 200
+    assert ui_preview_feedback_repo().summary(KEY)["visitors"] == 1
+
+
+def test_cross_origin_cookie_visit_rejected(state_backend, seeded_app_both, switch_on):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    cross = c.post(
+        f"/api/ui-previews/{KEY}/visit",
+        cookies={"access_token": tok},
+        headers={"sec-fetch-site": "cross-site"},
+    )
+    assert cross.status_code == 403
 
 
 def test_vote_must_be_plus_or_minus_one(state_backend, seeded_app_both, switch_on):
@@ -94,6 +117,7 @@ def test_restricted_principal_403_person_required(state_backend, seeded_app_both
     try:
         for r in (
             c.get(f"/api/ui-previews/{KEY}"),
+            c.post(f"/api/ui-previews/{KEY}/visit"),
             c.put(f"/api/ui-previews/{KEY}/feedback", json={"vote": 1}),
             c.get(f"/api/admin/ui-previews/{KEY}/feedback"),
         ):
@@ -148,6 +172,7 @@ def test_duckdb_backend_typed_501(state_backend, seeded_app_both, switch_on):
     c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
     for r in (
         c.get(f"/api/ui-previews/{KEY}", headers=_auth(tok)),
+        c.post(f"/api/ui-previews/{KEY}/visit", headers=_auth(tok)),
         _put(c, tok),
         c.get(f"/api/admin/ui-previews/{KEY}/feedback", headers=_auth(seeded_app_both["admin_token"])),
     ):

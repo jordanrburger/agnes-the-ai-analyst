@@ -878,6 +878,7 @@ POSTURE: dict[str, str] = {
     # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
     "POST /api/artifacts": "artifact.create",
     "PUT /api/ui-previews/{key}/feedback": "ui_preview.feedback_submitted",
+    "POST /api/ui-previews/{key}/visit": "exempt:noise",
     "PATCH /api/artifacts/{artifact_id}": "artifact.settings.update",
     "PUT /api/artifacts/{artifact_id}/visibility": "artifact.visibility.update",
     "PUT /api/artifacts/{artifact_id}/password": "artifact.password.set",

@@ -5059,6 +5059,7 @@ KNOWN_UNTESTED = {
     # access check on write and the DuckDB 501 are covered end to end by
     # tests/db_pg/test_artifacts_list_api_pg.py; not duplicated here.
     "GET /api/artifacts/tags",
+    "GET /api/artifacts/facets",
     "PUT /api/artifacts/{artifact_id}/tags",
     # People search (spec 2026-09-25 Task 5) — PG-only; the repo query,
     # the 422/401/429 gates and the DuckDB 501 fail-clean are all covered
@@ -6522,6 +6523,7 @@ class TestUiPreviewsSmoke:
     COVERED_ROUTES = {
         "GET /api/ui-previews/{key}",
         "PUT /api/ui-previews/{key}/feedback",
+        "POST /api/ui-previews/{key}/visit",
         "GET /api/admin/ui-previews/{key}/feedback",
     }
 
@@ -6531,6 +6533,7 @@ class TestUiPreviewsSmoke:
         calls = (
             c.get("/api/ui-previews/artifacts-list", headers=_analyst_headers(s)),
             c.put("/api/ui-previews/artifacts-list/feedback", json={"vote": 1}, headers=_analyst_headers(s)),
+            c.post("/api/ui-previews/artifacts-list/visit", headers=_analyst_headers(s)),
         )
         summary = c.get("/api/admin/ui-previews/artifacts-list/feedback", headers=_admin_headers(s))
         if s["backend"] != "pg":

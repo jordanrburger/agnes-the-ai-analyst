@@ -87,6 +87,9 @@ function mount(
   handlers.set('GET /api/ui-previews/artifacts-list', () =>
     json({ key: 'artifacts-list', enabled: true, my_feedback: null }),
   )
+  handlers.set('POST /api/ui-previews/artifacts-list/visit', () =>
+    json({ key: 'artifacts-list', enabled: true, my_feedback: null }),
+  )
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -133,12 +136,14 @@ describe('ArtifactsPreviewPage', () => {
     expect(screen.getByRole('heading', { name: 'Drafts' })).toBeInTheDocument()
   })
 
-  it('records the visit once on load', async () => {
+  it('records the visit once on load with a POST, never on the GET', async () => {
     mount()
     await screen.findByText('Quarterly review')
-    expect(
-      requests.filter((r) => new URL(r.url).pathname === '/api/ui-previews/artifacts-list'),
-    ).toHaveLength(1)
+    const visits = requests.filter(
+      (r) => new URL(r.url).pathname === '/api/ui-previews/artifacts-list/visit',
+    )
+    expect(visits).toHaveLength(1)
+    expect(visits[0]!.method).toBe('POST')
   })
 
   it('row shows at most two topic chips', async () => {

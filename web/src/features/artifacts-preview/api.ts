@@ -65,6 +65,8 @@ export function artifactsPreviewApi(api: ApiClient) {
     },
     previewState: (): Promise<PreviewState> =>
       unwrap(api.GET('/api/ui-previews/{key}', { params: { path: { key: PREVIEW_KEY } } })),
+    recordVisit: (): Promise<PreviewState> =>
+      unwrap(api.POST('/api/ui-previews/{key}/visit', { params: { path: { key: PREVIEW_KEY } } })),
     sendFeedback: (body: { vote: -1 | 1; comment?: string | null }) =>
       unwrap(
         api.PUT('/api/ui-previews/{key}/feedback', {

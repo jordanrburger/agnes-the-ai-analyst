@@ -97903,7 +97903,7 @@
     },
     "/api/ui-previews/{key}": {
       "get": {
-        "description": "Record this person's visit and return their own feedback, if any.",
+        "description": "Return this person's own feedback for the preview, if any. Read-only.",
         "operationId": "get_ui_preview_api_ui_previews__key__get",
         "parameters": [
           {
@@ -98036,6 +98036,71 @@
           }
         },
         "summary": "Put Ui Preview Feedback",
+        "tags": [
+          "ui-previews"
+        ]
+      }
+    },
+    "/api/ui-previews/{key}/visit": {
+      "post": {
+        "description": "Record this person's visit (one more day only when the UTC date changed).",
+        "operationId": "post_ui_preview_visit_api_ui_previews__key__visit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiPreviewState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Ui Preview Visit",
         "tags": [
           "ui-previews"
         ]

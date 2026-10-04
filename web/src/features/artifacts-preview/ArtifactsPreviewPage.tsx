@@ -6,7 +6,7 @@ import {
   useQueryClient,
   type InfiniteData,
 } from '@tanstack/react-query'
-import { useMemo, type ReactNode } from 'react'
+import { useEffect, useMemo, type ReactNode } from 'react'
 import { ToastStack, useToasts } from '../../components/Toaster'
 import { PageHeader, StateView } from '../../patterns'
 import {
@@ -135,6 +135,10 @@ export function ArtifactsPreviewPage({
     refetchOnWindowFocus: false,
     retry: false,
   })
+
+  useEffect(() => {
+    api.recordVisit().catch(() => undefined)
+  }, [api])
 
   const scope = collectionScope(collection)
   const filtered = filterQuery(search)

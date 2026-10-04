@@ -96,15 +96,27 @@ def _require_enabled(key: str) -> None:
         raise HTTPException(status_code=404, detail={"error": "preview_disabled"})
 
 
+def _state(key: str, row: dict[str, Any] | None) -> UiPreviewState:
+    mine = MyFeedback(vote=row["vote"], comment=row["comment"]) if row and row["vote"] is not None else None
+    return UiPreviewState(key=key, enabled=True, my_feedback=mine)
+
+
 @router.get("/api/ui-previews/{key}", response_model=UiPreviewState)
 def get_ui_preview(key: str, user_id: str = Depends(_person)):
-    """Record this person's visit and return their own feedback, if any."""
+    """Return this person's own feedback for the preview, if any. Read-only."""
     _known_key(key)
     repo = _repo()
     _require_enabled(key)
-    row = repo.record_visit(key, user_id)
-    mine = MyFeedback(vote=row["vote"], comment=row["comment"]) if row["vote"] is not None else None
-    return UiPreviewState(key=key, enabled=True, my_feedback=mine)
+    return _state(key, repo.get(key, user_id))
+
+
+@router.post("/api/ui-previews/{key}/visit", response_model=UiPreviewState)
+def post_ui_preview_visit(key: str, user_id: str = Depends(_person)):
+    """Record this person's visit (one more day only when the UTC date changed)."""
+    _known_key(key)
+    repo = _repo()
+    _require_enabled(key)
+    return _state(key, repo.record_visit(key, user_id))
 
 
 @router.put("/api/ui-previews/{key}/feedback", response_model=UiPreviewFeedbackRow)
