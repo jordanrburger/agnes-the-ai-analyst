@@ -48,6 +48,16 @@ class UpstreamFailure(Exception):
         self.kind = kind
 
 
+class UpstreamRpcError(Exception):
+    def __init__(self, code: int, message: str) -> None:
+        super().__init__("upstream_rpc_error")
+        self.code = code
+        self.detail = message
+
+    def __repr__(self) -> str:
+        return f"UpstreamRpcError(code={self.code})"
+
+
 @dataclass(frozen=True)
 class PinnedConnection:
     endpoint: str

@@ -49,6 +49,7 @@ from mcp.client.stdio import stdio_client
 # yield arity), not an import swap; until that happens `mcp<2` in pyproject is
 # what keeps this callable, and `test_mcp_client_transport.py` guards both ends.
 from mcp.client.streamable_http import streamablehttp_client
+from mcp.shared.exceptions import McpError
 
 from connectors.mcp.bounded_session import BoundedClientSession
 
@@ -816,25 +817,50 @@ class _CallerAbort(Exception):
 
 
 def _contained_outcome(exc: BaseException, failure: Optional[BaseException]) -> BaseException:
-    from src.wallet.access_network import DestinationRefused, ResponseTooLarge, UpstreamFailure
+    from src.wallet.access_network import DestinationRefused, ResponseTooLarge, UpstreamFailure, UpstreamRpcError
 
     if isinstance(exc, (anyio.get_cancelled_exc_class(), KeyboardInterrupt, SystemExit, GeneratorExit)):
         return exc
     if failure is not None:
         return failure
     leaf = _single_leaf(exc)
-    if isinstance(leaf, (_CallerAbort, DestinationRefused, ResponseTooLarge, TimeoutError, UpstreamFailure)):
+    if isinstance(
+        leaf, (_CallerAbort, DestinationRefused, ResponseTooLarge, TimeoutError, UpstreamFailure, UpstreamRpcError)
+    ):
         return leaf
     return UpstreamFailure(type(leaf if leaf is not None else exc).__name__)
 
 
-def _detach_upstream_failure(exc: BaseException) -> None:
-    from src.wallet.access_network import UpstreamFailure
+class _PinnedClientSession(BoundedClientSession):
+    async def _validate_tool_result(self, name: str, result: Any) -> None:
+        return None
 
-    if isinstance(exc, UpstreamFailure):
+
+def _detach_upstream_failure(exc: BaseException) -> None:
+    from src.wallet.access_network import UpstreamFailure, UpstreamRpcError
+
+    if isinstance(exc, (UpstreamFailure, UpstreamRpcError)):
         exc.__context__ = None
         exc.__cause__ = None
         exc.__suppress_context__ = True
+
+
+def _pinned_allowlist() -> frozenset[str]:
+    from src.wallet.access_adapters import ADAPTERS
+
+    return frozenset(name for adapter in ADAPTERS.values() for name in adapter.upstream_names)
+
+
+def _pinned_rpc_failure(code: int, message: str) -> Exception:
+    from mcp.types import CONNECTION_CLOSED
+
+    from src.wallet.access_network import UpstreamFailure, UpstreamRpcError
+
+    if code == httpx.codes.REQUEST_TIMEOUT:
+        return TimeoutError()
+    if code == CONNECTION_CLOSED:
+        return UpstreamFailure("McpError")
+    return UpstreamRpcError(code, message)
 
 
 @asynccontextmanager
@@ -844,7 +870,7 @@ async def _open_pinned_session(
     from src.wallet.access_network import access_deadline, credential_scope, pinned_http_client_factory
 
     factory = pinned_http_client_factory(pinned, inner=inner)
-    deadline = access_deadline("access_call_timeout_seconds")
+    deadline = min(access_deadline("access_call_timeout_seconds"), pinned.timeout_s)
     outcome: Optional[BaseException] = None
     with credential_scope([pinned.token]):
         try:
@@ -857,7 +883,7 @@ async def _open_pinned_session(
                     sse_read_timeout=pinned.timeout_s,
                     httpx_client_factory=factory,
                 ) as (read, write, _get_session_id):
-                    async with BoundedClientSession(read, write) as session:
+                    async with _PinnedClientSession(read, write) as session:
                         await session.initialize()
                         yield session
         except BaseException as exc:
@@ -1010,7 +1036,10 @@ async def list_tools_async(
         ) as session:
             result = await session.list_tools()
             out: List[ToolInfo] = []
+            allowed = _pinned_allowlist() if pinned is not None else None
             for t in result.tools:
+                if allowed is not None and t.name not in allowed:
+                    continue
                 schema = getattr(t, "inputSchema", None)
                 annotations = getattr(t, "annotations", None)
                 read_only = getattr(annotations, "readOnlyHint", None) if annotations else None
@@ -1067,7 +1096,12 @@ async def call_tool_async(
                     await before_call()
                 except Exception as exc:
                     raise _CallerAbort(exc) from None
-            result = await session.call_tool(tool_name, arguments or {})
+            try:
+                result = await session.call_tool(tool_name, arguments or {})
+            except McpError as exc:
+                if pinned is None:
+                    raise
+                raise _pinned_rpc_failure(exc.error.code, exc.error.message) from None
             is_error = bool(getattr(result, "isError", False))
             return _to_call_result(
                 result.content,
@@ -1080,6 +1114,8 @@ async def call_tool_async(
             raise leaf.original from None
         if pinned is not None:
             _detach_upstream_failure(exc)
+            if leaf is not None and leaf is not exc:
+                _detach_upstream_failure(leaf)
         raise
 
 
