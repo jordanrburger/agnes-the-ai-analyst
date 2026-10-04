@@ -206,6 +206,33 @@ def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
         return False
 
 
+
+def _wallet_person_exists(user_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, users_repo
+
+    try:
+        return users_repo().get_by_id(user_id) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
+def _wallet_merchant_exists(merchant_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    try:
+        return any(row["id"] == merchant_id for row in wallet_repo().list_merchants())
+    except RequiresPostgresBackend:
+        return False
+
+
+def _wallet_mandate_exists(mandate_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    try:
+        return wallet_repo().get_mandate(mandate_id) is not None
+    except RequiresPostgresBackend:
+        return False
+
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
@@ -215,6 +242,9 @@ ENTITIES: dict[str, EntityLookup] = {
     "data_package_by_slug": EntityLookup(exists=_data_package_slug_exists, not_found="data_package_not_found"),
     "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
     "wallet_purchase": EntityLookup(exists=_wallet_purchase_exists, not_found="purchase_not_found"),
+    "wallet_person": EntityLookup(exists=_wallet_person_exists, not_found="user_not_found"),
+    "wallet_merchant": EntityLookup(exists=_wallet_merchant_exists, not_found="merchant_not_found"),
+    "wallet_mandate": EntityLookup(exists=_wallet_mandate_exists, not_found="mandate_not_found"),
 }
 
 
