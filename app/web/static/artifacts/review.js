@@ -65,9 +65,10 @@
   var peopleNames = {};
   var STATUS_FILTER_KEY = "agnes.review.status-filter";
   var STATUS_FILTERS = ["all", "open", "addressed", "dismissed"];
+  var STATUS_LABELS = { open: "Open", addressed: "Addressed", dismissed: "Dismissed" };
   var THREAD_ORDER_KEY = "agnes.review.thread-order";
   var THREAD_ORDERS = ["newest", "oldest"];
-  var statusFilter = storedChoice(STATUS_FILTER_KEY, STATUS_FILTERS, "open");
+  var statusFilter = storedChoice(STATUS_FILTER_KEY, STATUS_FILTERS, "all");
   var threadOrder = storedChoice(THREAD_ORDER_KEY, THREAD_ORDERS, "newest");
   var peopleSearch = "";
   var filterMenuOpen = false;
@@ -478,7 +479,12 @@
 
   function showPostedThread() {
     var posted = threads[threads.length - 1];
-    if (threadOrder !== "oldest" || !posted) { return; }
+    if (!posted) { return; }
+    if (!threadVisible(posted)) {
+      revealThread(posted);
+      renderThreads();
+    }
+    if (threadOrder !== "oldest") { return; }
     var node = $("rv-thread-" + posted.id);
     if (node && node.scrollIntoView) { node.scrollIntoView({ block: "nearest" }); }
   }
@@ -611,9 +617,25 @@
     pendingFocusKey = null;
   }
 
+  function statusChip() {
+    var name = "Status: " + STATUS_LABELS[statusFilter];
+    var chip = el("li", "rv-chip rv-chip-status");
+    chip.appendChild(el("span", null, name));
+    var remove = el("button", "rv-chip-x", "\u00d7");
+    remove.type = "button";
+    remove.setAttribute("aria-label", "Remove filter: " + name);
+    remove.addEventListener("click", function () {
+      setStatusFilter("all", true);
+      applyFilters();
+    });
+    chip.appendChild(remove);
+    return chip;
+  }
+
   function renderChips() {
     var list = $("rv-chips");
     list.textContent = "";
+    if (statusFilter !== "all") { list.appendChild(statusChip()); }
     var present = {};
     participants().forEach(function (person) { present[person.key] = true; });
     peopleFilter.forEach(function (key) {
