@@ -94,9 +94,38 @@ class TestTheLockCannotFallBehind:
         )
         assert "scripts/release_cut.py" in dc
         assert "git add uv.lock" in dc
-        assert "bump_uv_lock_version" in _read(ROOT / "scripts" / "release_cut.py"), (
+        assert dc.index("scripts/release_cut.py") < dc.index("git add uv.lock")
+
+    def test_the_cut_moves_the_real_lock_to_the_new_version_and_nothing_else(self, tmp_path):
+        from scripts.ci.verify_release_cut import verify
+        from scripts.release_cut import main, read_pyproject_version
+
+        for name in ("CHANGELOG.md", "pyproject.toml", "uv.lock"):
+            shutil.copy(ROOT / name, tmp_path / name)
+        (tmp_path / "changelog.d").mkdir()
+        (tmp_path / "changelog.d" / "probe.md").write_text("### Internal\n- A probe entry.\n", encoding="utf-8")
+        before = {name: _read(tmp_path / name) for name in ("CHANGELOG.md", "pyproject.toml", "uv.lock")}
+
+        rc = main(
+            [
+                "--changelog",
+                str(tmp_path / "CHANGELOG.md"),
+                "--pyproject",
+                str(tmp_path / "pyproject.toml"),
+                "--no-server-json",
+                "--date",
+                "2026-01-01",
+            ]
+        )
+        assert rc == 0
+
+        after = {name: _read(tmp_path / name) for name in before}
+        new_version = read_pyproject_version(after["pyproject.toml"])
+        assert f'name = "agnes-the-ai-analyst"\nversion = "{new_version}"' in after["uv.lock"], (
             "the cut bumps pyproject's version; without the lock's own version moving too its PR fails lock-check"
         )
+        problems = verify("base", "head", list(before), lambda ref, path: (before if ref == "base" else after)[path])
+        assert problems == [], problems
 
     def test_hooks_never_rewrite_the_lock(self):
         """Every non-comment `uv run` in a hook carries --frozen, whatever the
