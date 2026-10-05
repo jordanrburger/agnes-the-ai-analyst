@@ -197,6 +197,48 @@ describe('MyIssuesPage', () => {
     )
   })
 
+  it('tells the reporter a waiting report is waiting for them', async () => {
+    mount({
+      'GET /api/issues/mine': () =>
+        json({ data: [{ ...OPEN_ONE, status: 'awaiting_customer' }], count: 1, categorizes: true }),
+    })
+    await screen.findByText('Export button does nothing')
+    const row = rowOf('Export button does nothing')
+    expect(within(row).getByText('Waiting for you')).toBeInTheDocument()
+    expect(within(row).queryByText('Waiting on reporter')).toBeNull()
+  })
+
+  it('hides the delivery-failure badge from the reporter', async () => {
+    mount({
+      'GET /api/issues/mine': () =>
+        json({
+          data: [{ ...OPEN_ONE, external_error: 'tracker rejected the payload' }],
+          count: 1,
+          categorizes: true,
+        }),
+    })
+    await screen.findByText('Export button does nothing')
+    expect(screen.queryByText('Parked')).toBeNull()
+    expect(screen.queryByTitle('tracker rejected the payload')).toBeNull()
+  })
+
+  it('polls the list while the page stays open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      mount()
+      await screen.findByText('Export button does nothing')
+      const before = calls.filter((c) => c.query.get('status') === 'active').length
+      await vi.advanceTimersByTimeAsync(30_000)
+      await vi.waitFor(() =>
+        expect(calls.filter((c) => c.query.get('status') === 'active').length).toBeGreaterThan(
+          before,
+        ),
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('shows the empty-tab message matching the Jinja copy', async () => {
     mount({ 'GET /api/issues/mine': () => json({ data: [], count: 0 }) })
     await screen.findByText('You haven’t reported anything yet.')

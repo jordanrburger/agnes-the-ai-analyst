@@ -18,19 +18,24 @@ export function issueDetailHref(row: IssueQueueRow, basePath: string): string {
   return basePath + '?report=' + encodeURIComponent(row.id)
 }
 
-function statusBadge(row: IssueQueueRow) {
+export type IssueViewer = 'admin' | 'reporter'
+
+function statusBadge(row: IssueQueueRow, viewer: IssueViewer) {
+  const isAdmin = viewer === 'admin'
   const label =
     row.status === 'resolved'
       ? 'Resolved'
       : row.status === 'awaiting_customer'
-        ? 'Waiting on reporter'
+        ? isAdmin
+          ? 'Waiting on reporter'
+          : 'Waiting for you'
         : 'Open'
   const accent =
     row.status === 'resolved' ? 'success' : row.status === 'awaiting_customer' ? 'info' : 'warn'
   return (
     <>
       <span className={'badge badge--' + accent}>{label}</span>
-      {row.external_error && (
+      {isAdmin && row.external_error && (
         <span className="badge badge--danger" title={row.external_error}>
           Parked
         </span>
@@ -41,12 +46,12 @@ function statusBadge(row: IssueQueueRow) {
 
 export interface IssueColumnsOptions {
   basePath: string
-  showReporter?: boolean
+  viewer?: IssueViewer
 }
 
 export function issueColumns(
   showCategory: boolean,
-  { basePath, showReporter = true }: IssueColumnsOptions,
+  { basePath, viewer = 'admin' }: IssueColumnsOptions,
 ): Column<IssueQueueRow>[] {
   const columns: Column<IssueQueueRow>[] = [
     { id: 'id', header: 'ID', cell: (r) => issueRef(r) },
@@ -57,7 +62,7 @@ export function issueColumns(
       cell: (r) => <a href={issueDetailHref(r, basePath)}>{r.title || ''}</a>,
     },
   ]
-  if (showReporter) {
+  if (viewer === 'admin') {
     columns.push({
       id: 'reporter',
       header: 'Reporter',
@@ -69,7 +74,7 @@ export function issueColumns(
     columns.push({ id: 'category', header: 'Category', cell: (r) => r.external_category || '' })
   }
   columns.push(
-    { id: 'status', header: 'Status', cell: statusBadge },
+    { id: 'status', header: 'Status', cell: (r) => statusBadge(r, viewer) },
     { id: 'updated', header: 'Updated', cell: (r) => fmtTime(r.last_activity_at || r.created_at) },
     { id: 'created', header: 'Created', cell: (r) => fmtTime(r.created_at) },
   )

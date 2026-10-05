@@ -159,8 +159,7 @@
       "title": "My reports",
       "chrome": "app",
       "guard": "issue_reports",
-      "admin": false,
-      "stylesheets": ["css/filter_toolbar.css", "css/issue_pages.css"]
+      "admin": false
     },
     {
       "path": "/connections/{source_id}",

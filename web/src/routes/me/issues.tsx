@@ -28,6 +28,8 @@ const STATUS_FACET: ExclusiveFacet = {
 
 const QUERY_BASE = ['my-issues'] as const
 
+const LIST_REFRESH_MS = 30_000
+
 const ISSUE_REPORTED_EVENT = 'agnes:issue-reported'
 
 export const Route = createFileRoute('/me/issues')({
@@ -44,6 +46,7 @@ function MyIssuesRoute() {
   const issues = useQuery({
     queryKey: [...QUERY_BASE, status],
     queryFn: () => client.mine(status),
+    refetchInterval: LIST_REFRESH_MS,
   })
 
   useEffect(() => {
@@ -84,7 +87,7 @@ function MyIssuesRoute() {
       body={{
         columns: issueColumns(showCategory, {
           basePath: '/_legacy/me/issues',
-          showReporter: false,
+          viewer: 'reporter',
         }),
         rowKey: (r: IssueQueueRow) => r.id,
         tableExtraClassName: 'iss-table',
