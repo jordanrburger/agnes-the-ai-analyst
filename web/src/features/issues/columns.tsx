@@ -1,3 +1,4 @@
+import { Link } from '@keboola/design'
 import type { Column } from '../../patterns'
 import type { IssueQueueRow } from './types'
 
@@ -59,7 +60,7 @@ export function issueColumns(
       id: 'title',
       header: 'Title',
       className: 'iss-title-cell',
-      cell: (r) => <a href={issueDetailHref(r, basePath)}>{r.title || ''}</a>,
+      cell: (r) => <Link href={issueDetailHref(r, basePath)}>{r.title || ''}</Link>,
     },
   ]
   if (viewer === 'admin') {
