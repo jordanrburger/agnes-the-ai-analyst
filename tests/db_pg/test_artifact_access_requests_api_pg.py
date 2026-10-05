@@ -184,7 +184,9 @@ def test_approve_flow_then_requester_can_read(env, notified):
     assert c.get(f"/api/artifacts/{env['pid']}", headers=env["req"]["req1"]).status_code == 200
     assert c.get("/api/artifacts/access-requests", headers=env["owner"]).json() == {"items": []}
     mine = c.get(f"/api/artifacts/access-requests/mine?share_id={env['sid']}", headers=env["req"]["req1"])
-    assert mine.json() == {"state": "has_access", "request": None}
+    body = mine.json()
+    assert body["state"] == "has_access" and body["request"] is None
+    assert body["reader_url"].endswith(f"/p/{env['sid']}")
     assert notified["grantees"] == [env["pid"]]
 
 
@@ -192,7 +194,7 @@ def test_decline_then_mine_state_declined(env, notified):
     c = env["c"]
     mine_url = f"/api/artifacts/access-requests/mine?share_id={env['sid']}"
     first = c.get(mine_url, headers=env["req"]["req1"])
-    assert first.json() == {"state": "form", "request": None}
+    assert first.json() == {"state": "form", "request": None, "reader_url": None}
     assert first.headers["cache-control"] == "no-store" and first.headers["referrer-policy"] == "no-referrer"
     rid = _ask(env).json()["id"]
     pending = c.get(mine_url, headers=env["req"]["req1"]).json()
@@ -265,3 +267,12 @@ def test_duckdb_501(state_backend, seeded_app_both):
         r = getattr(c, method)(path, headers=h, **kwargs)
         assert r.status_code == 501, (path, r.text)
         assert r.json()["error"] == "requires_postgres_backend"
+
+
+def test_mine_exposes_reader_url_only_for_has_access(env):
+    mine_url = f"/api/artifacts/access-requests/mine?share_id={env['sid']}"
+    form = env["c"].get(mine_url, headers=env["req"]["req1"])
+    assert form.json() == {"state": "form", "request": None, "reader_url": None}
+    owner = env["c"].get(mine_url, headers=env["owner"]).json()
+    assert owner["state"] == "has_access" and owner["reader_url"]
+    assert "Secret Plan" not in str(owner) and "analyst" not in str(owner).lower().replace("reader_url", "")

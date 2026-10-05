@@ -10,6 +10,7 @@ from app.api.artifacts import _translate
 from app.auth.dependencies import require_person_credential
 from src.artifacts import access_request_notify, access_requests
 from src.artifacts.errors import ArtifactError
+from src.artifacts.service import service
 from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/artifacts/access-requests", tags=["artifacts"])
@@ -59,6 +60,7 @@ class AccessRequestRef(BaseModel):
 class AccessRequestMine(BaseModel):
     state: Literal["form", "pending", "declined", "has_access"]
     request: AccessRequestRef | None = None
+    reader_url: str | None = None
 
 
 class AccessRequestDecided(BaseModel):
@@ -145,7 +147,7 @@ def my_access_request_state(
     user: dict = Depends(require_person_credential),
 ) -> dict:
     """The caller's own state for a share link: `form` (may ask), `pending`,
-    `declined` (inside the cooldown) or `has_access`. `404 not_found` when the
+    `declined` (inside the cooldown) or `has_access` (with the `reader_url` to open). `404 not_found` when the
     link is not current or the caller may not ask."""
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -154,7 +156,11 @@ def my_access_request_state(
     except ArtifactError as exc:
         raise _translate(exc) from exc
     ref = {"id": request["id"], "created_at": request["created_at"]} if request else None
-    return {"state": state.value, "request": ref}
+    reader_url = None
+    if state is access_requests.RequestState.HAS_ACCESS:
+        artifact = access_requests.resolve_link(share_id)
+        reader_url = service().reader_urls(artifact).get("url") if artifact else None
+    return {"state": state.value, "request": ref, "reader_url": reader_url}
 
 
 def _decided(row: dict, user: Any, action: str) -> dict:

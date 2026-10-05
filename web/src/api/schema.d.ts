@@ -12568,7 +12568,7 @@ export interface paths {
         /**
          * My Access Request State
          * @description The caller's own state for a share link: `form` (may ask), `pending`,
-         *     `declined` (inside the cooldown) or `has_access`. `404 not_found` when the
+         *     `declined` (inside the cooldown) or `has_access` (with the `reader_url` to open). `404 not_found` when the
          *     link is not current or the caller may not ask.
          */
         get: operations["my_access_request_state_api_artifacts_access_requests_mine_get"];
@@ -28644,6 +28644,8 @@ export interface components {
         };
         /** AccessRequestMine */
         AccessRequestMine: {
+            /** Reader Url */
+            reader_url?: string | null;
             request?: components["schemas"]["AccessRequestRef"] | null;
             /**
              * State

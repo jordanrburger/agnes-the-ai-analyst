@@ -279,6 +279,14 @@ class HandoffRequired(ReaderChallenge):
 
 
 @dataclass
+class AccessRequestable(ReaderChallenge):
+    """Signed in on a browser session, no access, and allowed to ask for it."""
+
+    share_id: str
+    detail: str = "no such artifact"
+
+
+@dataclass
 class PasswordChallenge(ReaderChallenge):
     """A password-locked artifact and no unlock proof (spec §8.3)."""
 
@@ -764,6 +772,11 @@ def _credentials(request: Request, artifact: dict) -> _Credentials:
         if level is None:
             # Signed in and still no access: the handoff cannot help, and
             # saying "exists but not for you" leaks the link's validity.
+            if binding is not None and binding.get("sb") == "cookie" and not read_only:
+                from src.artifacts import access_requests
+
+                if access_requests.request_eligible(artifact, user):
+                    raise AccessRequestable(share_id=str(artifact["share_id"]))
             raise NotFound("no such artifact")
         from app.artifacts.access import human_id
 
@@ -1353,6 +1366,7 @@ def csrf_ok(request: Request, supplied: str) -> bool:
 
 
 __all__ = [
+    "AccessRequestable",
     "CSRF_COOKIE",
     "CSRF_FIELD",
     "DATA_TOKEN_TTL_SECONDS",

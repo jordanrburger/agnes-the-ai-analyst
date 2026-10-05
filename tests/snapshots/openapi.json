@@ -471,6 +471,17 @@
       },
       "AccessRequestMine": {
         "properties": {
+          "reader_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Url"
+          },
           "request": {
             "anyOf": [
               {
@@ -77552,7 +77563,7 @@
     },
     "/api/artifacts/access-requests/mine": {
       "get": {
-        "description": "The caller's own state for a share link: `form` (may ask), `pending`,\n`declined` (inside the cooldown) or `has_access`. `404 not_found` when the\nlink is not current or the caller may not ask.",
+        "description": "The caller's own state for a share link: `form` (may ask), `pending`,\n`declined` (inside the cooldown) or `has_access` (with the `reader_url` to open). `404 not_found` when the\nlink is not current or the caller may not ask.",
         "operationId": "my_access_request_state_api_artifacts_access_requests_mine_get",
         "parameters": [
           {
