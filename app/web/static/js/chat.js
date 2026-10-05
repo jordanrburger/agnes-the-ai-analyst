@@ -15693,8 +15693,9 @@ if (_recoveredDraftAttachments.length) {
     clearDialogError(artifactErrorEl);
     artifactStatusEl.hidden = false;
     try {
-      const qs = new URLSearchParams({ view: "all", include_trashed: "false", sort: "updated", limit: String(ARTIFACT_PAGE) });
+      const qs = new URLSearchParams({ view: "all", include_trashed: "false", limit: String(ARTIFACT_PAGE) });
       if (q) qs.set("q", q.slice(0, 200));
+      else qs.set("sort", "updated");
       const res = await fetch(`/api/artifacts?${qs.toString()}`, { credentials: "same-origin" });
       if (seq !== _artifactLoadSeq) return;
       if (!res.ok) {
