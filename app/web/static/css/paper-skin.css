@@ -23,6 +23,10 @@
 
 /* ── Type — heavy headline, calm body (prototype: Inter 15px/1.55,
    antialiased) ─────────────────────────────────────────────────── */
+/* The canvas stays LIGHT-ONLY on purpose: page-level sheets such as
+   `html body.page-sheet` / `html body.detail-page` (style-custom.css) are
+   written to outrank a single attribute selector, and the dark variant paints
+   its own body from the dark tokens. */
 [data-theme="paper"] body {
     font-family: var(--ds-font);
     font-size: 15px;
@@ -32,12 +36,20 @@
     color: var(--ds-text-primary);
 }
 
-[data-theme="paper"] h1 {
+/* Theme scoping: `:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"]))`.
+   The dark variant sits inside `:where()`, which has ZERO specificity, so
+   every rule keeps the weight of the single `[data-theme="paper"]` attribute
+   it always had. A plain `:is(a, b)` takes its HEAVIEST argument, and the two-
+   attribute dark selector made every paper rule outrank page CSS that was
+   written to beat one attribute — search boxes lost their tint, table headers
+   and headings changed weight, inputs grew rounder, in LIGHT mode, for
+   everyone (found by the 2026-09-23 regression sweep). */
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) h1 {
     font-weight: 700;
     letter-spacing: -0.6px;
 }
 
-[data-theme="paper"] h2 {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) h2 {
     font-weight: 600;
     letter-spacing: -0.15px;
 }
@@ -49,52 +61,58 @@
    that row read as a different component from the identical CTA on a
    detail header. Fully-round stays the BADGE language (tags, status
    chips, counters, circular icon-only buttons). */
-[data-theme="paper"] .btn {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn {
     border-radius: var(--ds-radius-btn);
     font-weight: 500;
 }
 
-[data-theme="paper"] .btn-primary {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-primary {
     background: var(--ds-primary);
     border-color: var(--ds-primary);
-    color: #ffffff;
+    color: var(--ds-primary-ink);
 }
 
-[data-theme="paper"] .btn-primary:hover {
-    background: var(--ds-primary-dark);
-    border-color: var(--ds-primary-dark);
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-primary:hover {
+    background: var(--ds-primary-hover, var(--ds-primary-dark));
+    border-color: var(--ds-primary-hover, var(--ds-primary-dark));
 }
 
-[data-theme="paper"] .btn-secondary,
-[data-theme="paper"] .btn-ghost {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary,
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-ghost {
     background: var(--ds-surface);
     border-color: var(--ds-border);
     color: var(--ds-text-primary);
 }
 
-[data-theme="paper"] .btn-secondary:hover,
-[data-theme="paper"] .btn-ghost:hover {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary:hover,
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-ghost:hover {
     background: var(--ds-surface-dim);
 }
 
 /* ── Inputs — tight corners, hairline borders, emerald focus ──── */
-[data-theme="paper"] input[type="text"],
-[data-theme="paper"] input[type="search"],
-[data-theme="paper"] input[type="email"],
-[data-theme="paper"] input[type="password"],
-[data-theme="paper"] input[type="url"],
-[data-theme="paper"] input[type="number"],
-[data-theme="paper"] textarea,
-[data-theme="paper"] select {
+/* Not inside a `@keboola/design` component: every one puts
+   `.tailwindcss-preflight` on its own root element (SearchInput's wrapper
+   included), inside `#agnes-spa` as well as in the portal div. Its input is a
+   transparent field in a wrapper that owns the border, fill and radius, and
+   painting the inner field too gave SearchInput a white box inside a tinted
+   one. `:where` keeps the specificity these rules had. */
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="text"]:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="search"]:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="email"]:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="password"]:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="url"]:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="number"]:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) textarea:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) select:where(:not(.tailwindcss-preflight *)) {
     border-radius: 12px;
     border-color: var(--ds-border);
     background: var(--ds-surface);
     color: var(--ds-text-primary);
 }
 
-[data-theme="paper"] input:focus-visible,
-[data-theme="paper"] textarea:focus-visible,
-[data-theme="paper"] select:focus-visible {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input:focus-visible:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) textarea:focus-visible:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) select:focus-visible:where(:not(.tailwindcss-preflight *)) {
     border-color: var(--ds-primary);
 }
 
@@ -102,10 +120,10 @@
    data-ds-dropdown-target — the native <select> it stands in for hides, and
    the ds-dropdown.css component (display: none by default while paired)
    shows. Other themes keep the plain <select> above untouched. */
-[data-theme="paper"] .ds-dropdown[data-ds-dropdown-target] {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .ds-dropdown[data-ds-dropdown-target] {
     display: inline-flex;
 }
-[data-theme="paper"] select.ds-dropdown-native {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) select.ds-dropdown-native {
     display: none;
 }
 /* filter_toolbar.css's decorative "▾" is drawn for every `.fbar-select`
@@ -116,14 +134,14 @@
    full-width while the branded button is not, so the orphaned glyph did not
    merely double up — it sat alone at the far right of the row, hundreds of
    pixels from the control it belonged to. */
-[data-theme="paper"] .fbar-select:has(> .ds-dropdown[data-ds-dropdown-target])::after,
-[data-theme="paper"] .sk-selectwrap:has(> .ds-dropdown[data-ds-dropdown-target])::after {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .fbar-select:has(> .ds-dropdown[data-ds-dropdown-target])::after,
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .sk-selectwrap:has(> .ds-dropdown[data-ds-dropdown-target])::after {
     display: none;
 }
 /* ── Cards — hairline border, hover lift ──────────────────────── */
-[data-theme="paper"] .ds-card,
-[data-theme="paper"] .stack-card,
-[data-theme="paper"] .card {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .ds-card,
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-card,
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .card {
     border-radius: 12px;
     border: 1px solid var(--ds-border);
     box-shadow: none;
@@ -144,81 +162,81 @@
    are used (the catalog's stack cards carry their own drilldown), so gating
    them on an attribute they never set would remove hover from the cards that
    have earned it. */
-[data-theme="paper"] .ds-card[data-clickable]:hover,
-[data-theme="paper"] .stack-card:hover,
-[data-theme="paper"] .card:hover {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .ds-card[data-clickable]:hover,
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-card:hover,
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .card:hover {
     border-color: var(--ds-border);
     transform: translateY(-2px);
     box-shadow: var(--ds-shadow-md);
 }
 
 @media (prefers-reduced-motion: reduce) {
-    [data-theme="paper"] .ds-card,
-    [data-theme="paper"] .stack-card,
-    [data-theme="paper"] .card {
+    :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .ds-card,
+    :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-card,
+    :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .card {
         transition: none;
     }
 
-    [data-theme="paper"] .ds-card[data-clickable]:hover,
-    [data-theme="paper"] .stack-card:hover,
-    [data-theme="paper"] .card:hover {
+    :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .ds-card[data-clickable]:hover,
+    :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-card:hover,
+    :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .card:hover {
         transform: none;
     }
 }
 
 /* ── Badges & filter pills — fully rounded category language ──── */
-[data-theme="paper"] .badge,
-[data-theme="paper"] .filter-pill,
-[data-theme="paper"] .tag {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .badge,
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .filter-pill,
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .tag {
     border-radius: var(--ds-radius-pill);
     font-weight: 600;
     letter-spacing: 0.02em;
 }
 
-[data-theme="paper"] .filter-pill.is-active,
-[data-theme="paper"] .filter-pill.on {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .filter-pill.is-active,
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .filter-pill.on {
     background: var(--ds-primary-light);
     border-color: var(--ds-brand-accent);
     color: var(--ds-primary-dark);
 }
 
 /* Categorical kind tags — sticker palette, never the brand color. */
-[data-theme="paper"] .tag-kind-data {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .tag-kind-data {
     background: var(--ds-kind-data-soft);
     color: var(--ds-kind-data);
 }
 
-[data-theme="paper"] .tag-kind-plugin {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .tag-kind-plugin {
     background: var(--ds-kind-plugin-soft);
     color: var(--ds-kind-plugin);
 }
 
-[data-theme="paper"] .tag-kind-memory {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .tag-kind-memory {
     background: var(--ds-kind-memory-soft);
     color: var(--ds-kind-memory);
 }
 
-[data-theme="paper"] .tag-kind-library {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .tag-kind-library {
     background: var(--ds-kind-library-soft);
     color: var(--ds-kind-library);
 }
 
-[data-theme="paper"] .tag-kind-recipe {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .tag-kind-recipe {
     background: var(--ds-kind-recipe-soft);
     color: var(--ds-kind-recipe);
 }
 
 /* ── Assistant voice — surfaces where the agent speaks ────────── */
-[data-theme="paper"] .agnes-card,
-[data-theme="paper"] .callout-agnes {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .agnes-card,
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .callout-agnes {
     background: var(--ds-assistant-soft);
     border: 1px solid var(--ds-assistant-line);
     border-radius: 12px;
     color: var(--ds-text-primary);
 }
 
-[data-theme="paper"] .agnes-card b,
-[data-theme="paper"] .callout-agnes b {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .agnes-card b,
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .callout-agnes b {
     color: var(--ds-assistant);
 }
 
@@ -231,13 +249,13 @@
    stays emerald.) Scoped to the connect banner's CTA rather than the whole
    `.cbn` container, so the knowledge-surface fill the container paints
    (style-custom.css) resolves --ds-primary to the app sky. */
-[data-theme="paper"] .cbn-cta,
-[data-theme="paper"] .aic-flow,
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .cbn-cta,
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .aic-flow,
 /* /mcp-connect is the token fallback the connect section links out to — it
    is the same job as .aic-flow, so it takes the same brand green. Without
    this it rendered in app sky-blue and read as a page from another
    product next to the section that sends users there. */
-[data-theme="paper"] .mcp-connect-page {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .mcp-connect-page {
     --ds-primary: #10b981;
     --ds-primary-dark: #059669;
     --ds-primary-light: #ecfdf5;
@@ -256,7 +274,7 @@
    light card, so every white-ink rule needs a dark-ink counterpart
    here — title/subtitle/links/actions plus the marketplace hero's
    translucent-white search-scope controls. */
-[data-theme="paper"] .page-header--hero {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .page-header--hero {
     background: linear-gradient(180deg, var(--ds-surface) 0%, #f7faff 100%);
     color: var(--ds-text-primary);
     border: 1px solid var(--ds-border);
@@ -264,36 +282,36 @@
     box-shadow: var(--ds-shadow-lg);
 }
 
-[data-theme="paper"] .page-header--hero .page-header__title {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .page-header--hero .page-header__title {
     color: var(--ds-text-primary);
     font-weight: 700;
     letter-spacing: -0.6px;
 }
 
-[data-theme="paper"] .page-header--hero .page-header__eyebrow {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .page-header--hero .page-header__eyebrow {
     color: var(--ds-primary-dark);
 }
 
-[data-theme="paper"] .page-header--hero .page-header__subtitle {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .page-header--hero .page-header__subtitle {
     color: var(--ds-text-secondary);
 }
 
-[data-theme="paper"] .page-header--hero .page-header__actions a,
-[data-theme="paper"] .page-header--hero .page-header__actions button {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .page-header--hero .page-header__actions a,
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .page-header--hero .page-header__actions button {
     color: var(--ds-text-primary);
 }
 
-[data-theme="paper"] .page-header--hero a {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .page-header--hero a {
     color: var(--ds-primary-dark);
 }
 
-[data-theme="paper"] .page-header--hero a:hover {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .page-header--hero a:hover {
     color: var(--ds-primary);
 }
 
 /* Catalog/memory `.stack-hero` — same dark-hero assumption as
    `.page-header--hero`; flip its white ink to the paper hierarchy. */
-[data-theme="paper"] .stack-hero {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-hero {
     background: linear-gradient(180deg, var(--ds-surface) 0%, #f7faff 100%);
     color: var(--ds-text-primary);
     border: 1px solid var(--ds-border);
@@ -301,103 +319,103 @@
     box-shadow: var(--ds-shadow-lg);
 }
 
-[data-theme="paper"] .stack-hero h1 {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-hero h1 {
     color: var(--ds-text-primary);
 }
 
-[data-theme="paper"] .stack-hero .eyebrow {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-hero .eyebrow {
     color: var(--ds-primary-dark);
 }
 
-[data-theme="paper"] .stack-hero .sub {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-hero .sub {
     color: var(--ds-text-secondary);
 }
 
-[data-theme="paper"] .stack-hero__search-row {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-hero__search-row {
     border: 1px solid var(--ds-border);
     box-shadow: var(--ds-shadow-sm);
 }
 
-[data-theme="paper"] .stack-hero__status-row {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-hero__status-row {
     color: var(--ds-text-secondary);
 }
 
-[data-theme="paper"] .stack-hero__status-row input[type="checkbox"] {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-hero__status-row input[type="checkbox"] {
     accent-color: var(--ds-primary);
 }
 
-[data-theme="paper"] .stack-hero__status-label {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-hero__status-label {
     color: var(--ds-text-muted);
 }
 
 /* Marketplace hero search-scope row — translucent-white chrome on
    the dark hero becomes slate ink on paper. */
-[data-theme="paper"] .mp-hero .scope-label {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .mp-hero .scope-label {
     color: var(--ds-text-muted);
 }
 
-[data-theme="paper"] .mp-hero .scope label {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .mp-hero .scope label {
     color: var(--ds-text-primary);
 }
 
-[data-theme="paper"] .mp-hero .scope label:hover {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .mp-hero .scope label:hover {
     background: var(--ds-surface-dim);
 }
 
-[data-theme="paper"] .mp-hero .scope input[type="checkbox"] {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .mp-hero .scope input[type="checkbox"] {
     accent-color: var(--ds-primary);
 }
 
 /* ── Stack tabs — light segmented control (prototype .segmented)
    instead of the dark hero-tinted bar. ───────────────────────────── */
-[data-theme="paper"] .stack-tabs {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-tabs {
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
     box-shadow: var(--ds-shadow-sm);
 }
 
-[data-theme="paper"] .stack-tabs button {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-tabs button {
     color: var(--ds-text-secondary);
 }
 
-[data-theme="paper"] .stack-tabs button .tab-icon {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-tabs button .tab-icon {
     color: var(--ds-text-muted);
 }
 
-[data-theme="paper"] .stack-tabs button:hover {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-tabs button:hover {
     color: var(--ds-text-primary);
     background: var(--ds-surface-dim);
     border-color: var(--ds-border);
 }
 
-[data-theme="paper"] .stack-tabs button.is-active {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-tabs button.is-active {
     background: var(--ds-surface-dim);
     border-color: var(--ds-border);
     color: var(--ds-text-primary);
     font-weight: 600;
 }
 
-[data-theme="paper"] .stack-tabs button.is-active .tab-icon {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-tabs button.is-active .tab-icon {
     color: var(--ds-primary-dark);
 }
 
-[data-theme="paper"] .stack-tabs button .count {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-tabs button .count {
     background: var(--ds-bg);
     border: 1px solid var(--ds-border);
     color: var(--ds-text-muted);
 }
 
 /* ── Tables — quiet chrome, wash header ───────────────────────── */
-[data-theme="paper"] .data-table th {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .data-table th {
     background: var(--ds-surface-dim);
-    color: var(--ds-text-muted);
+    color: var(--ds-text-secondary);
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
 }
 
-[data-theme="paper"] .data-table td {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .data-table td {
     border-color: var(--ds-border-light);
 }
 
@@ -410,7 +428,7 @@
    the design-system note on `--ds-radius-pill` — it was never meant for a
    container that wraps. The toast takes the same radius as the rest of the
    shared `.notice` it is now built from. */
-[data-theme="paper"] .toast {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .toast {
     border-radius: var(--radius-lg);
 }
 
@@ -440,7 +458,7 @@
    sections no longer have boxes at all. The destructive pair is demoted to
    quiet controls that only commit to danger on hover: the colour arrives
    with the intent, not with the page. */
-html[data-theme="paper"] .owner-actions {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .owner-actions {
     align-items: center;
     justify-content: flex-start;
     gap: 10px;
@@ -452,7 +470,7 @@ html[data-theme="paper"] .owner-actions {
     border-radius: 0;
 }
 
-html[data-theme="paper"] .owner-actions__label {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .owner-actions__label {
     display: block;
     margin-right: auto;
     font-size: 11px;
@@ -462,19 +480,19 @@ html[data-theme="paper"] .owner-actions__label {
     color: var(--ds-text-muted);
 }
 
-html[data-theme="paper"] .owner-actions .btn-danger {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .owner-actions .btn-danger {
     background: transparent;
     border-color: var(--ds-border);
     color: var(--ds-accent-danger-ink);
 }
 
-html[data-theme="paper"] .owner-actions .btn-danger:hover:not([disabled]) {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .owner-actions .btn-danger:hover:not([disabled]) {
     background: var(--ds-accent-danger-bg);
     border-color: var(--ds-accent-danger-line);
     color: var(--ds-accent-danger-ink);
 }
 
-html[data-theme="paper"] .owner-actions .btn-danger[disabled] {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .owner-actions .btn-danger[disabled] {
     background: transparent;
     border-color: var(--ds-border-light);
     color: var(--ds-text-muted);
@@ -485,7 +503,7 @@ html[data-theme="paper"] .owner-actions .btn-danger[disabled] {
    pill ("Updated 4 days ago") was left breaking across three lines mid-phrase
    instead of moving down whole. The row already wraps; the pills just have to
    stop being wrappable themselves. */
-html[data-theme="paper"] .detail-hero .pills > .pill {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero .pills > .pill {
     white-space: nowrap;
 }
 
@@ -508,13 +526,13 @@ html[data-theme="paper"] .detail-hero .pills > .pill {
    `.manage-region` only exists on paper — the template gates the wrapper on
    `is_paper()`, so every selector here is dead on a blue instance and the
    four blocks render there exactly as they always have. */
-html[data-theme="paper"] .manage-region {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region {
     --manage-label-col: 132px;
     margin: 36px 0 32px;
     border-top: 1px solid var(--ds-border);
 }
 
-html[data-theme="paper"] .manage-region__head {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region__head {
     display: flex;
     align-items: baseline;
     flex-wrap: wrap;
@@ -522,7 +540,7 @@ html[data-theme="paper"] .manage-region__head {
     padding: 14px 0 4px;
 }
 
-html[data-theme="paper"] .manage-region__label {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region__label {
     margin: 0;
     font-size: 11px;
     font-weight: 700;
@@ -531,7 +549,7 @@ html[data-theme="paper"] .manage-region__label {
     color: var(--ds-text-muted);
 }
 
-html[data-theme="paper"] .manage-region__hint {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region__hint {
     margin: 0;
     font-size: 12px;
     color: var(--ds-text-muted);
@@ -543,10 +561,10 @@ html[data-theme="paper"] .manage-region__hint {
    would leave a hairline dangling under the final row. Leading edges also
    mean the region self-corrects when a row is absent — an entity with no
    version history, or an approved one with no status row, still ends cleanly. */
-html[data-theme="paper"] .manage-region > .vis-banner,
-html[data-theme="paper"] .manage-region > .owner-actions,
-html[data-theme="paper"] .manage-region > .trust-strip,
-html[data-theme="paper"] .manage-region > .versions-card {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .owner-actions,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .trust-strip,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .versions-card {
     margin: 0;
     padding: 14px 0;
     background: none;
@@ -559,16 +577,16 @@ html[data-theme="paper"] .manage-region > .versions-card {
 /* Shared label column. Each block already carries a heading in its first
    child; this puts them all in one column instead of stacking them above
    their own former cards. */
-html[data-theme="paper"] .manage-region > .vis-banner,
-html[data-theme="paper"] .manage-region > .versions-card {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .versions-card {
     display: grid;
     grid-template-columns: var(--manage-label-col) minmax(0, 1fr);
     gap: 2px 16px;
     align-items: start;
 }
 
-html[data-theme="paper"] .manage-region > .vis-banner > h3,
-html[data-theme="paper"] .manage-region > .versions-card > h3 {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner > h3,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .versions-card > h3 {
     grid-column: 1;
     grid-row: 1;
     margin: 0;
@@ -579,16 +597,16 @@ html[data-theme="paper"] .manage-region > .versions-card > h3 {
     color: var(--ds-text-muted);
 }
 
-html[data-theme="paper"] .manage-region > .vis-banner > :not(h3),
-html[data-theme="paper"] .manage-region > .versions-card > :not(h3) {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner > :not(h3),
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .versions-card > :not(h3) {
     grid-column: 2;
     min-width: 0;
 }
 
 /* The two flex rows already lead with their label — they only need the
    column width and a left-aligned start, not a grid. */
-html[data-theme="paper"] .manage-region > .owner-actions,
-html[data-theme="paper"] .manage-region > .trust-strip {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .owner-actions,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .trust-strip {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -596,8 +614,8 @@ html[data-theme="paper"] .manage-region > .trust-strip {
     gap: 8px;
 }
 
-html[data-theme="paper"] .manage-region > .owner-actions > .owner-actions__label,
-html[data-theme="paper"] .manage-region > .trust-strip > .trust-strip__label {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .owner-actions > .owner-actions__label,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .trust-strip > .trust-strip__label {
     flex: 0 0 calc(var(--manage-label-col) - 16px);
     margin-right: 16px;
     font-size: 11px;
@@ -609,17 +627,17 @@ html[data-theme="paper"] .manage-region > .trust-strip > .trust-strip__label {
 
 /* Destructive controls sit at the far end of their row, away from Edit —
    the same reason the danger pair only commits to colour on hover. */
-html[data-theme="paper"] .manage-region > .owner-actions > .btn-danger:first-of-type {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .owner-actions > .btn-danger:first-of-type {
     margin-left: auto;
 }
 
 /* Verification actions keep their right-hand placement; the note wraps to
    its own line under the publisher rather than squeezing the buttons. */
-html[data-theme="paper"] .manage-region > .trust-strip > .trust-strip__actions {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .trust-strip > .trust-strip__actions {
     margin-left: auto;
 }
 
-html[data-theme="paper"] .manage-region > .trust-strip > .trust-strip__note {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .trust-strip > .trust-strip__note {
     flex: 1 1 100%;
     margin-left: calc(var(--manage-label-col));
     color: var(--ds-text-secondary);
@@ -633,12 +651,12 @@ html[data-theme="paper"] .manage-region > .trust-strip > .trust-strip__note {
    body is a findings list rather than a one-line value. Undifferentiated
    loudness was the old banner's real failure: `hidden` shouted in exactly
    the voice `blocked_llm` needed. */
-html[data-theme="paper"] .manage-region > .vis-banner.hidden {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner.hidden {
     color: var(--ds-text-secondary);
 }
 
-html[data-theme="paper"] .manage-region > .vis-banner.pending,
-html[data-theme="paper"] .manage-region > .vis-banner.blocked {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner.pending,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner.blocked {
     display: block;
     margin: 14px 0;
     padding: 14px 16px;
@@ -646,13 +664,13 @@ html[data-theme="paper"] .manage-region > .vis-banner.blocked {
     border-radius: var(--ds-radius-md);
 }
 
-html[data-theme="paper"] .manage-region > .vis-banner.pending {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner.pending {
     background: var(--ds-accent-warn-bg);
     border-color: var(--ds-accent-warn-line);
     color: var(--ds-accent-warn-ink);
 }
 
-html[data-theme="paper"] .manage-region > .vis-banner.blocked {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner.blocked {
     background: var(--ds-accent-danger-bg);
     border-color: var(--ds-accent-danger-line);
     color: var(--ds-accent-danger-ink);
@@ -660,8 +678,8 @@ html[data-theme="paper"] .manage-region > .vis-banner.blocked {
 
 /* A broken-out banner keeps a real heading rather than the column's
    small-caps label — it is a notice again, not a row. */
-html[data-theme="paper"] .manage-region > .vis-banner.pending > h3,
-html[data-theme="paper"] .manage-region > .vis-banner.blocked > h3 {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner.pending > h3,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner.blocked > h3 {
     margin: 0 0 6px;
     font-size: 14px;
     font-weight: 600;
@@ -672,11 +690,11 @@ html[data-theme="paper"] .manage-region > .vis-banner.blocked > h3 {
 
 /* Versions table: the card's own borders go with the box; the rows keep
    their hairlines so the table still reads as tabular. */
-html[data-theme="paper"] .manage-region > .versions-card table {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .versions-card table {
     margin: 0;
 }
 
-html[data-theme="paper"] .manage-region > .versions-card th {
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .versions-card th {
     padding-top: 0;
 }
 
@@ -684,30 +702,30 @@ html[data-theme="paper"] .manage-region > .versions-card th {
    flex-basis on the labels has to go too, or it keeps reserving 116px of a
    320px viewport for one word. */
 @media (max-width: 640px) {
-    html[data-theme="paper"] .manage-region > .vis-banner,
-    html[data-theme="paper"] .manage-region > .versions-card {
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner,
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .versions-card {
         grid-template-columns: minmax(0, 1fr);
     }
 
-    html[data-theme="paper"] .manage-region > .vis-banner > h3,
-    html[data-theme="paper"] .manage-region > .versions-card > h3,
-    html[data-theme="paper"] .manage-region > .vis-banner > :not(h3),
-    html[data-theme="paper"] .manage-region > .versions-card > :not(h3) {
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner > h3,
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .versions-card > h3,
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner > :not(h3),
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .versions-card > :not(h3) {
         grid-column: 1;
     }
 
-    html[data-theme="paper"] .manage-region > .owner-actions > .owner-actions__label,
-    html[data-theme="paper"] .manage-region > .trust-strip > .trust-strip__label {
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .owner-actions > .owner-actions__label,
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .trust-strip > .trust-strip__label {
         flex: 1 1 100%;
         margin-right: 0;
     }
 
-    html[data-theme="paper"] .manage-region > .trust-strip > .trust-strip__note {
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .trust-strip > .trust-strip__note {
         margin-left: 0;
     }
 
-    html[data-theme="paper"] .manage-region > .owner-actions > .btn-danger:first-of-type,
-    html[data-theme="paper"] .manage-region > .trust-strip > .trust-strip__actions {
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .owner-actions > .btn-danger:first-of-type,
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .trust-strip > .trust-strip__actions {
         margin-left: 0;
     }
 }

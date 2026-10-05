@@ -18,7 +18,7 @@ instance, against the response shapes documented in the design spec Sec 12:
     neighbors -> {"nodes": [...], "edges": [{"id","src","dst","type","attrs":{...}}],
                    "truncated": {...}}
 
-The `/api/facts/*` endpoints themselves land in a parallel build-order
+The `/api/graph/*` endpoints themselves land in a parallel build-order
 step (Sec 16 step 6) -- `probe_facts_endpoint` lets a caller (or a test's
 `pytest.mark.skipif`) check whether they exist on a given server before
 calling `fetch_and_score_release` against it.
@@ -130,7 +130,7 @@ def expected_edges_from_manifest(ground_truth: dict[str, Any]) -> list[dict[str,
     return list(by_key.values())
 
 
-def _fact_cluster(fact: dict[str, Any]) -> set[str]:
+def _node_cluster(fact: dict[str, Any]) -> set[str]:
     return {fact["natural_key"], *fact.get("aliases", [])}
 
 
@@ -161,7 +161,7 @@ def precision_recall_by_type(
     ground_truth_facts: list[dict[str, Any]], actual_subjects: list[dict[str, Any]]
 ) -> dict[str, PrecisionRecall]:
     """`actual_subjects` is the concatenated `subjects` list from one or
-    more `POST /api/facts/search` calls (one per fact type present in the
+    more `POST /api/graph/search` calls (one per fact type present in the
     manifest, per the design spec's documented `{type, filters, limit}`
     request shape)."""
     by_type_expected: dict[str, list[dict[str, Any]]] = {}
@@ -176,7 +176,7 @@ def precision_recall_by_type(
     for fact_type in sorted(set(by_type_expected) | set(by_type_actual)):
         expected = by_type_expected.get(fact_type, [])
         actual = by_type_actual.get(fact_type, [])
-        expected_clusters = [_fact_cluster(f) for f in expected]
+        expected_clusters = [_node_cluster(f) for f in expected]
 
         # One planted fact can be matched at most ONCE. A second subject
         # overlapping an already-matched cluster is not a second hit — it is
@@ -219,7 +219,7 @@ def cluster_purity(ground_truth_facts: list[dict[str, Any]], actual_subjects: li
     total_planted = 0
     total_best_overlap = 0
     for fact in ground_truth_facts:
-        expected_cluster = _fact_cluster(fact)
+        expected_cluster = _node_cluster(fact)
         if not expected_cluster:
             continue
         total_planted += len(expected_cluster)
@@ -236,13 +236,13 @@ def cluster_purity(ground_truth_facts: list[dict[str, Any]], actual_subjects: li
 
 # ---------------------------------------------------------------------------
 # Alias-search ranking -- ordering-aware companion to precision/recall
-# (facts real-name lookup follow-up, `POST /api/facts/search {q}`).
+# (facts real-name lookup follow-up, `POST /api/graph/search {q}`).
 # ---------------------------------------------------------------------------
 
 
 def alias_search_hit_rank(actual_subjects: list[dict[str, Any]], target_alias: str) -> int | None:
     """0-based rank of the first subject in an already `q=`-filtered
-    `POST /api/facts/search` response whose `aliases` contains
+    `POST /api/graph/search` response whose `aliases` contains
     `target_alias`. `precision_recall_by_type`/`cluster_purity` above are
     SET metrics -- order-blind, matching the API's pre-`q` behavior -- this
     is the ordering-aware companion: it measures whether `q` actually RANKS
@@ -278,7 +278,7 @@ def conflict_rate_per_1000_docs(actual_subjects: list[dict[str, Any]], document_
 
 def orphan_rate(subject_ids: list[str], edge_counts: dict[str, int]) -> float | None:
     """`edge_counts` maps subject id -> number of edges touching it
-    (from `POST /api/facts/neighbors {subject_id, depth: 1}` -- count of
+    (from `POST /api/graph/neighbors {subject_id, depth: 1}` -- count of
     `len(response["edges"])`). A subject id missing from `edge_counts` is
     treated as zero edges (orphan) -- a caller that fetched neighbors for
     every subject should never actually hit this, but a partial fetch
@@ -296,14 +296,14 @@ def orphan_rate(subject_ids: list[str], edge_counts: dict[str, int]) -> float | 
 
 
 def probe_facts_endpoint(base_url: str, token: str, *, timeout: float = 5.0) -> bool:
-    """True iff `POST /api/facts/search` exists on `base_url` (any status
+    """True iff `POST /api/graph/search` exists on `base_url` (any status
     other than 404/connection failure counts -- a 401/422 still proves the
     route is registered). Never raises -- a caller uses this to decide
     whether to run the live integration test at all."""
     try:
         with httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout) as client:
             resp = client.post(
-                "/api/facts/search",
+                "/api/graph/search",
                 json={"type": "__eq3_probe__", "limit": 1},
                 headers={"Authorization": f"Bearer {token}"} if token else {},
             )
@@ -339,13 +339,13 @@ def fetch_and_score_release(
         base_url=base_url.rstrip("/"), timeout=timeout, headers={"Authorization": f"Bearer {token}"}
     ) as client:
         for fact_type in fact_types:
-            resp = client.post("/api/facts/search", json={"type": fact_type, "limit": 100})
+            resp = client.post("/api/graph/search", json={"type": fact_type, "limit": 100})
             resp.raise_for_status()
             actual_subjects.extend(resp.json().get("subjects", []))
 
         edge_counts: dict[str, int] = {}
         for subject in actual_subjects:
-            resp = client.post("/api/facts/neighbors", json={"subject_id": subject["id"], "depth": 1})
+            resp = client.post("/api/graph/neighbors", json={"subject_id": subject["id"], "depth": 1})
             resp.raise_for_status()
             edge_counts[subject["id"]] = len(resp.json().get("edges", []))
 
@@ -359,7 +359,7 @@ def fetch_and_score_release(
             query_text = _alias_query_text(fact["natural_key"])
             if not query_text:
                 continue
-            resp = client.post("/api/facts/search", json={"type": fact["type"], "q": query_text, "limit": 100})
+            resp = client.post("/api/graph/search", json={"type": fact["type"], "q": query_text, "limit": 100})
             resp.raise_for_status()
             alias_ranks.append(alias_search_hit_rank(resp.json().get("subjects", []), fact["natural_key"]))
 

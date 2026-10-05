@@ -5,97 +5,7 @@
 {# Design-system component macros — toolbar "+ New digest" + modal buttons
    render via `ds.button`. Table/modal/toast CSS mirrors admin_mcp_sources.html. #}
 <link rel="stylesheet" href="{{ static_url('css/icon_btn.css') }}">
-<style>
-  .kd-toolbar {
-    display: flex; justify-content: space-between; align-items: center;
-    gap: 16px; margin-bottom: 20px; flex-wrap: wrap;
-  }
-  .kd-search {
-    padding: 8px 12px 8px 32px; min-width: 280px;
-    border: 1px solid var(--border, #e5e7eb); border-radius: 8px;
-    font-size: 13px;
-    background: var(--ds-surface) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2'><circle cx='11' cy='11' r='8'/><path d='m21 21-4.35-4.35'/></svg>") no-repeat 10px center;
-  }
-
-  .kd-pointer {
-    font-size: 13px; color: var(--text-secondary, #6b7280); margin: 0 0 16px;
-  }
-  .kd-pointer a { color: var(--ds-primary); text-decoration: none; }
-  .kd-pointer a:hover { text-decoration: underline; }
-
-  .kd-title { font-weight: 500; color: var(--text-primary, #111827); }
-  .kd-slug {
-    font-family: var(--font-mono, ui-monospace, monospace);
-    font-size: 12px; color: var(--text-secondary, #6b7280);
-  }
-
-  .status-pill {
-    display: inline-block; padding: 2px 8px; border-radius: 999px;
-    font-size: 11px; font-weight: 600; text-transform: uppercase;
-    letter-spacing: 0.4px; cursor: default;
-  }
-  .status-fresh   { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
-  .status-stale   { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
-  .status-pending { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
-
-  .kd-sources-count {
-    display: inline-block; min-width: 22px; padding: 2px 8px;
-    border-radius: 999px; background: var(--ds-kind-plugin-soft, #ede9fe); color: var(--ds-kind-plugin, #5b21b6);
-    font-size: 11px; font-weight: 600; text-align: center;
-  }
-
-  .row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
-  /* .icon-btn now shared — see css/icon_btn.css */
-
-  .kd-empty, .kd-loading {
-    text-align: center; padding: 48px 16px;
-    color: var(--text-secondary, #6b7280); font-size: 13px;
-  }
-  .kd-empty .big { font-size: 15px; color: var(--text-primary, #111827); margin-bottom: 6px; font-weight: 500; }
-
-  /* Modal — identical to admin_mcp_sources.html */
-  .modal-backdrop {
-    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55);
-    display: none; align-items: center; justify-content: center; z-index: 1000;
-    padding: 16px;
-  }
-  .modal-backdrop.is-open { display: flex; }
-  .modal-card {
-    background: var(--surface, #fff); border-radius: 12px;
-    padding: 24px; width: 100%; max-width: 560px;
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
-    max-height: 90vh; overflow-y: auto;
-  }
-  .modal-card h3 { margin: 0 0 6px; font-size: 17px; font-weight: 600; }
-  .modal-card p.sub { margin: 0 0 18px; font-size: 13px; color: var(--text-secondary, #6b7280); }
-  .modal-card label { display: block; font-size: 12px; font-weight: 500; color: var(--text-secondary, #6b7280); margin: 12px 0 6px; }
-  .modal-card .help { font-size: 11px; color: var(--text-secondary, #9ca3af); margin-top: 4px; }
-  .modal-card input[type="text"], .modal-card select, .modal-card textarea {
-    width: 100%; padding: 9px 12px; border: 1px solid var(--border, #e5e7eb);
-    border-radius: 8px; font-size: 13px; box-sizing: border-box;
-    background: var(--surface, #fff); color: var(--text-primary, #111827);
-    font-family: inherit;
-  }
-  .modal-card textarea { min-height: 110px; resize: vertical; }
-  .modal-card select[multiple] { min-height: 120px; }
-  .modal-card input:focus, .modal-card textarea:focus, .modal-card select:focus { outline: 2px solid var(--ds-primary); outline-offset: -1px; }
-  .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
-
-  /* Toast — same vocabulary as the other admin pages */
-  .toast-stack {
-    position: fixed; bottom: 24px; right: 24px; z-index: 2000;
-    display: flex; flex-direction: column; gap: 8px; pointer-events: none;
-  }
-  .toast {
-    background: #111827; color: #fff; padding: 10px 16px;
-    border-radius: 8px; font-size: 13px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
-    opacity: 0; transform: translateY(8px); transition: opacity 0.2s, transform 0.2s;
-    pointer-events: auto; max-width: 380px;
-  }
-  .toast.show { opacity: 1; transform: translateY(0); }
-  .toast.success { background: var(--ds-accent-success-ink); }
-  .toast.error { background: var(--ds-accent-danger-ink); }
-</style>
+<link rel="stylesheet" href="{{ static_url('css/knowledge_digests.css') }}">
 {% endblock %}
 
 {% block admin_content %}
@@ -103,7 +13,7 @@
   {% set page_hero_eyebrow = "Agent Experience" %}
   {% set page_hero_title = "Knowledge digests" %}
   {% set page_hero_plain = True %}
-  {% set page_hero_subtitle = "Admin-defined digest documents the scheduler regenerates with an LLM whenever their source collections change. Delivered to analysts as .claude/rules/ka_<slug>.md on agnes pull." %}
+  {% set page_hero_subtitle = "Admin-defined digest documents the scheduler regenerates with an LLM whenever their source collections change. Delivered to analysts as .claude/rules/ka_&lt;slug&gt;.md on agnes pull." %}
   {% include "_page_hero.html" %}
 
   <p class="kd-pointer">

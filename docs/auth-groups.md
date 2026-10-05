@@ -1,5 +1,7 @@
 # Google Workspace Group Sync
 
+This page covers Google Workspace; for Okta see [`auth-group-sources.md`](auth-group-sources.md).
+
 How Agnes pulls a user's Workspace group memberships at Google sign-in and
 where they end up in the database.
 
@@ -87,14 +89,59 @@ What the OAuth callback does with the list returned by `fetch_user_groups`:
    small).
 5. **Refresh semantics.** The previous Google-sync set is wholesale
    replaced (DELETE + INSERT for `source='google_sync'` rows) so a removed
-   Workspace membership disappears immediately. Admin-added memberships
-   (`source='admin'`) are preserved — Google sync only touches its own
-   rows. Memberships refresh on every Google sign-in **and** on demand
-   via `POST /auth/refresh-groups` (CLI: `agnes auth refresh-groups`),
-   which reuses the same write path so a CLI / PAT-only user who just
-   got added to a new Workspace group doesn't have to re-sign-in on the
-   dashboard to see their access. Both paths run through
-   `app.auth.group_sync.apply_user_groups` so policy stays single-sourced.
+   Workspace membership disappears on the next sync. Admin-added
+   memberships (`source='admin'`) are preserved — Google sync only touches
+   its own rows. A sync runs:
+
+   - on every Google sign-in;
+   - **in the background, on any authenticated request** of a human Google
+     user — web session, PAT, CLI or MCP — once the user's last sync attempt
+     is older than **15 minutes** (Postgres app-state only). The request is
+     not slowed: it proceeds on the current snapshot and the *next* request
+     sees the refreshed groups. So additions **and removals** made in
+     Workspace take effect within 15 minutes of the user's next request,
+     without a new sign-in. The clock is the Postgres table
+     `google_group_sync_state` (`attempted_at` on every attempt, `synced_at`
+     when it applied), shared by all replicas: one conditional upsert claims
+     the user, so replicas never call Google twice for the same user in the
+     window. Every write — sign-in, refresh, self-heal, background —
+     records when its Admin SDK fetch started (database clock; no clock,
+     no write) and is refused if a snapshot fetched later is already applied, so a slow,
+     older answer can never overwrite a newer one (last *fetch* wins, not
+     last write). Nothing is held across the Admin SDK call. Skipped for service/system accounts, agent credentials, and
+     accounts whose groups do not come from Google: an account counts as a
+     Google account once it signed in with Google, once a Google sync has
+     applied to it, or while it holds a `google_sync` membership. Merely
+     calling `POST /auth/refresh-groups` does not enrol an account. A sync that changes memberships writes an
+     `auth.refresh_groups` audit row with `trigger: freshness` and the
+     `added` / `removed` group names; a no-op sync writes none. If Google
+     answers with groups but none match `AGNES_GOOGLE_GROUP_PREFIX` — the
+     user left every allowed group — this path **drops** the user's
+     `google_sync` memberships (sign-in would refuse the same user; a live
+     session or PAT must not keep the last removed group's grants). An empty
+     or failed fetch never does: it is indistinguishable from an outage, so
+     the snapshot is kept;
+   - on an access **denial** (`require_resource_access` and friends), which
+     resyncs synchronously and re-checks — at most once a minute per user,
+     and not at all when the background path *successfully* synced the user
+     within that minute (same clock; an attempt still in flight or one that
+     failed does not count, so a pending grant is not denied). Like the
+     background path it only syncs active human accounts whose groups come
+     from Google, so a password or other-IdP account never picks up the
+     Workspace groups of the same email;
+   - on demand via `POST /auth/refresh-groups` (CLI: `agnes auth
+     refresh-groups`).
+
+   All of them run through `app.auth.group_sync.apply_user_groups`, so policy
+   stays single-sourced, and all fail soft: an Admin SDK error (or an empty
+   result) keeps the previous membership snapshot and is never read as "the
+   user left every group". A failed attempt still stamps the clock, so a
+   persistent Admin SDK problem costs **at most one Directory call per active
+   user per 15 minutes** — for 1 000 active users that is ≤ 4 000 calls an
+   hour at worst, in practice far fewer since only users making requests are
+   synced. On the frozen DuckDB app-state backend there is no clock: the
+   background path is a no-op and only sign-in, the denial self-heal and the
+   explicit refresh apply.
 
 **Read-only admin UI on Google-managed rows.** The admin UI hides the
 Edit / Delete affordances on rows owned by Google sync
@@ -102,8 +149,9 @@ Edit / Delete affordances on rows owned by Google sync
 rows when their email-mapping env var is set. The REST API enforces the
 same rule: PATCH / DELETE / add-member / remove-member return
 `409 google_managed_readonly` for these rows. To add or remove members,
-an operator changes Workspace membership at admin.google.com and the user
-signs in again to Agnes.
+an operator changes Workspace membership at admin.google.com; Agnes picks it
+up within 15 minutes of the user's next request (or at their next sign-in on
+a DuckDB-backed instance).
 
 **Everyone membership: single-mode since migration `0098`.** Every new user
 is auto-granted `Everyone` at creation time (`source='system_seed'`), across

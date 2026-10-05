@@ -85,7 +85,20 @@ def test_apps_redirects_to_library_under_rail_when_caller_sees_an_app(seeded_app
     c = seeded_app["client"]
     resp = c.get("/apps", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
     assert resp.status_code == 302
-    assert resp.headers["location"] == "/library?section=files"
+    assert resp.headers["location"] == "/library?section=data_app"
+
+    # …and the band it opens exists and says so. The target used to be
+    # `section=files`, written when apps were a trailing block inside that
+    # band; they have had their own band since, so the caller who asked for the
+    # apps inventory arrived with Artifacts open and theirs still folded. This
+    # follows the redirect rather than trusting its string, which is the only
+    # way the assertion can tell a live section key from a plausible one.
+    lib = c.get(resp.headers["location"], headers=_auth(seeded_app["analyst_token"]))
+    assert lib.status_code == 200
+    assert 'data-sec-toggle="data_app"' in lib.text, "the band the redirect opens does not exist"
+    assert '<p class="page-eyebrow">Apps</p>' in lib.text, (
+        "the Library does not confirm the reader reached the apps inventory"
+    )
 
 
 def test_apps_redirects_under_rail_when_caller_is_granted_not_owner(seeded_app, monkeypatch):
@@ -117,14 +130,14 @@ def test_apps_redirects_under_rail_when_caller_is_granted_not_owner(seeded_app, 
     c = seeded_app["client"]
     resp = c.get("/apps", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
     assert resp.status_code == 302
-    assert resp.headers["location"] == "/library?section=files"
+    assert resp.headers["location"] == "/library?section=data_app"
 
 
 def test_apps_keeps_empty_state_under_rail_when_caller_sees_none(seeded_app, monkeypatch):
     """A caller the Library would show NO app row must keep this page's
-    explicit empty state — redirecting them lands on a Library whose
-    Artifacts band never rendered, with nothing explaining where the apps
-    inventory went (Devin review on PR #1278)."""
+    explicit empty state — redirecting them lands on a Library whose Apps
+    band never rendered, with nothing explaining where the apps inventory
+    went (Devin review on PR #1278)."""
     monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
     monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
     c = seeded_app["client"]
@@ -146,3 +159,22 @@ def test_apps_stays_a_page_under_topnav(seeded_app, monkeypatch):
     c = seeded_app["client"]
     resp = c.get("/apps", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
     assert resp.status_code == 200
+
+
+def test_apps_mirror_renders_the_jinja_list_when_caller_sees_an_app(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
+    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+    _seed_app_for("analyst1", slug="rt-mirror-app")
+    c = seeded_app["client"]
+    resp = c.get("/_legacy/apps", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
+    assert resp.status_code == 200
+    assert "/apps/detail/rt-mirror-app" in resp.text
+
+
+def test_apps_mirror_keeps_empty_state_when_caller_sees_none(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
+    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+    c = seeded_app["client"]
+    resp = c.get("/_legacy/apps", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
+    assert resp.status_code == 200
+    assert "/apps/detail/" not in resp.text

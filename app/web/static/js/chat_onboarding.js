@@ -30,13 +30,23 @@
 // when a package is actually subscribed) ahead of the one the tour completes
 // for you — so finishing the tour ticked step 3 and left step 2 pending.
 
+// Per-browser dismissal of the analyst card. Deliberately NOT a journey flag:
+// see the note on the skip handler for why "I do not want to see this" must not
+// be recorded as "I did all of this".
+const SKIP_KEY = "agnes.journey.skipped";
+
 const STEP_KEYS = [
+  // THREE, mirroring JOURNEY_STEP_KEYS in app/services/journey.py (pinned equal
+  // by tests/test_rail_onboarding_first_paint.py). See that file for why the
+  // list was cut from six: the old last step was one most analysts never take,
+  // and three of the six shared /library so following one ticked another.
+  //
+  // STEP_META below still carries entries for the retired keys. They are kept
+  // deliberately — the flags are still written and still readable, so restoring
+  // a step is adding its key back here and nowhere else.
   "first_asked",
-  "explored_stack",
   "stack_setup_done",
-  "catalog_discovered",
   "use_anywhere",
-  "agent_created",
 ];
 
 const DEFAULT_JOURNEY = {
@@ -57,6 +67,10 @@ const DEFAULT_JOURNEY = {
 // for the last step, which lives on another page entirely. (Agents has a card
 // too, but it isn't reached from here: TOURS.agents fires on a first visit to
 // /agents, which is where explaining that surface belongs.)
+// Which rail the checklist is describing — see tour.js `NAMED`. Stamped by
+// _app_scripts.html before this module loads.
+const NAMED = typeof window !== "undefined" && window._agNamedDestinations === true;
+
 const WELCOME_TOUR = "welcome";
 const CONNECT_TOUR = "connect";
 
@@ -76,7 +90,7 @@ const CONNECT_TOUR = "connect";
 const STEP_META = {
   first_asked: {
     label: "Ask your first question",
-    why: "Start from your real goal so Agnes can shape onboarding around what you need.",
+    why: `Start from your real goal so ${brandShort()} can shape onboarding around what you need.`,
     // Reachable from every rail page, not just /chat: the checklist is mounted
     // on all of them (mountJourneyPanel), and a step with no destination was a
     // dead row anywhere else — the one row a newcomer is most likely to click.
@@ -94,7 +108,9 @@ const STEP_META = {
   // something of your own. Rendered in STEP_KEYS order, not this one.
   explored_stack: {
     label: "Explore your Library",
-    why: "Your Library holds everything Agnes can read: what your organization shares with you, plus what you add.",
+    why: NAMED
+      ? "Your Library is your own shelf: files you upload, what your agents produce, and the collections you keep them in."
+      : `Your Library holds everything ${brandShort()} can read: what your organization shares with you, plus what you add.`,
     href: "/library",
     // Deliberately NO tour hand-off. The welcome tour's `library` card lives on
     // /chat and rings the rail's Library NAV ITEM — correct inside a
@@ -107,9 +123,14 @@ const STEP_META = {
     // app/web/router.py::library_page).
   },
   stack_setup_done: {
-    label: "Put knowledge in your stack",
-    why: "Your stack is what Agnes actually draws on — it needs the right company knowledge in it to answer usefully.",
-    href: "/library",
+    // The product's words: the control says "Add to my agents". "Stack" left
+    // the UI and it leaves the checklist with it (the column name stays —
+    // renaming it would cost a migration to say the same thing).
+    label: "Add knowledge to your agents",
+    why: `Your agents draw only on what you add — give them the right company knowledge and ${brandShort()} answers usefully.`,
+    // Under the named-destinations switch the tour card for this row lives
+    // on Marketplace, the one page where a newcomer has something to add.
+    href: NAMED ? "/marketplace" : "/library",
     tour: { id: WELCOME_TOUR, step: "in-stack" },
   },
   catalog_discovered: {
@@ -133,13 +154,13 @@ const STEP_META = {
   // The canonical home for the setting stays /me/profile#notifications — this is
   // a signpost to it, not a second implementation.
   use_anywhere: {
-    label: "Take Agnes to your tools",
-    why: "Reuse the same trusted company context in Claude Code, Cursor, and VS Code — and pick where Agnes reaches you when a long run finishes.",
+    label: `Take ${brandShort()} to your tools`,
+    why: `Reuse the same trusted company context in Claude Code, Cursor, and VS Code — and pick where ${brandShort()} reaches you when a long run finishes.`,
     href: "/how-it-works#connect",
     tour: { id: CONNECT_TOUR, step: "connect" },
     sub: {
       href: "/me/profile#notifications",
-      label: "Choose where Agnes reaches you",
+      label: `Choose where ${brandShort()} reaches you`,
       doneLabel: "Telegram connected ✓",
       // Only rendered where the operator actually configured the channel —
       // see subActionHtml. Every other sub-action renders unconditionally.
@@ -152,7 +173,7 @@ const STEP_META = {
   // WHERE, this shows what is done.
   agent_created: {
     label: "Create your first agent",
-    why: "An agent is a named specialist scoped to part of your stack — it answers with only what you point it at, and you can hand it to your team or call it as an API.",
+    why: "An agent is a named specialist scoped to part of what you have added — it answers with only what you point it at, and you can hand it to your team or call it as an API.",
     href: "/agents",
   },
 };
@@ -347,6 +368,17 @@ function onboardingEnabled() {
   return window._agOnboardingEnabled !== false;
 }
 
+// One receipt for this module's three "that happened" moments. Goes through
+// app.js's `window.appToast`, which is the app-wide toast and loads with the
+// rail on every page as a classic script. It used to call `window.showToast`,
+// which has never been defined anywhere — chat.js's showToast is a module-local
+// function — so all three were silent no-ops since they were written: the
+// menu closed, the record reset, and nothing on screen said so. (Verified in
+// the browser before this change, on /chat and on /library.)
+function toast(msg) {
+  if (window.appToast) window.appToast({ msg, kind: "ok" });
+}
+
 function renderJourneyPanel() {
   const el = document.getElementById("chat-journey");
   if (!el) return;
@@ -396,7 +428,7 @@ function renderJourneyPanel() {
         : "";
       // Carry the step key so the click handler marks the step the user actually
       // clicked — not one inferred from the (shared) href. "Explore your Library"
-      // and "Put knowledge in your stack" both point at /library, so href alone
+      // and "Add knowledge to your agents" could point at one page, so href alone
       // is ambiguous.
       const keyAttr = ` data-journey-key="${escapeAttr(s.k)}"`;
       const attrs = s.href ? ` data-journey-go="${s.href}"${tourAttr}${keyAttr}` : "";
@@ -428,11 +460,17 @@ function renderJourneyPanel() {
   // sent from "Set up Agnes" to a panel called something else reads as two
   // different features.
   const brand = escapeHtml(brandShort());
-  const heading = complete
-    ? `Set up ${brand}`
-    : steps.some((s) => s.done)
-      ? "Continue setup"
-      : `Set up ${brand}`;
+  // The panel's heading matches its launcher exactly: both say "Getting
+  // started", unconditionally. It used to flip between `Set up ${brand}` and
+  // "Continue setup", which put this panel one word away from the chat hero's
+  // INSTANCE setup card — the thing an admin can be looking at in the same
+  // moment. Two jobs, two names; see the note on the row in _app_rail.html.
+  //
+  // It also takes the brand OUT of this string, which is a small win on its
+  // own: a title with no product name in it cannot have an operator's rebrand
+  // overwritten by a literal, which is the hazard `brandShort()` exists for.
+  // The replay tooltip below still reads the seam.
+  const heading = "Getting started";
   // No "×" when the checklist is the rail's "Set up Agnes" popover: that panel
   // is transient chrome hanging off a launcher and already closes four other
   // ways (mouse-leave, Escape, click-away, a second click on the card — all in
@@ -505,25 +543,40 @@ function renderJourneyPanel() {
 
   const finishAllBtn = el.querySelector("[data-journey-finish-all]");
   if (finishAllBtn) {
-    finishAllBtn.addEventListener("click", async () => {
-      await patchJourney({
-        first_asked: true,
-        stack_setup_done: true,
-        explored_stack: true,
-        catalog_discovered: true,
-        use_anywhere: true,
-        agent_created: true,
-      });
-      // Say where it went, not just that it happened: this click retires the
-      // whole card, and the only route back is a profile-menu entry the reader
-      // has no reason to have noticed yet.
-      if (window.showToast) {
-        window.showToast("Onboarding skipped — restart it any time from your profile menu", {
-          type: "success",
-        });
+    finishAllBtn.addEventListener("click", () => {
+      // HIDES the card. It does NOT write milestones.
+      //
+      // It used to PUT all six steps `true`, which made skipping and finishing
+      // literally the same record. `user_journey_state` is the product's own
+      // account of what each person has actually done — the journey API, the
+      // rail's first paint and the connect page all read it back — so a
+      // dismissal written as six completions could never be told apart from
+      // the real thing afterwards, by the product or by anyone measuring it.
+      // A checklist you dismissed is not a checklist you completed, and the
+      // data has to be able to say so.
+      //
+      // Dismissal is therefore a per-browser display preference: a
+      // localStorage flag, failing in the honest direction (storage
+      // unavailable means the card comes back, never that progress is
+      // invented).
+      try {
+        localStorage.setItem(SKIP_KEY, "1");
+      } catch (e) {
+        /* private mode — the card simply returns next load */
+      }
+      document.documentElement.setAttribute("data-journey-skipped", "1");
+      if (window.appToast) {
+        // Two things this sentence has to get right, one from each side of the
+        // merge that produced it. "Hidden", not "skipped": the click no longer
+        // writes milestones, so claiming it skipped the work would be the same
+        // lie in words that the old behaviour told in data. And "the Help
+        // menu", not "your profile menu": the restart entry moved in the
+        // sidebar IA pass, and a toast naming the wrong menu is worse than one
+        // naming none — it sends the reader to open the account dropdown and
+        // find nothing there.
+        toast("Onboarding hidden — bring it back from the Help menu");
       } else {
-        // Soft fallback — non-blocking status message in the panel.
-        finishAllBtn.textContent = "Skipped ✓";
+        finishAllBtn.textContent = "Hidden ✓";
         finishAllBtn.disabled = true;
       }
     });
@@ -550,10 +603,22 @@ function renderJourneyPanel() {
 // `dismissed` is cleared too — a soft "not now" from earlier in this page
 // load must not swallow a checklist the caller just asked to restart.
 //
-// Shared by the checklist's own "Start over" button and the profile menu's
+// Shared by the checklist's own "Start over" button and the `?` menu's
 // "Start over onboarding" (the rail's only route back once the row is gone).
 function restartJourney() {
   dismissed = false;
+  // Clears the DISMISSAL as well as the progress, so this single entry is the
+  // way back from both states the card can be gone in: retired because it was
+  // finished, and hidden because it was dismissed. A second menu item for "just
+  // un-hide it" was considered and dropped — with a checklist short enough to
+  // finish, dismissing part-way is the rare case, and another row in a menu
+  // that was already four jobs deep is the worse trade.
+  try {
+    localStorage.removeItem(SKIP_KEY);
+  } catch (e) {
+    /* private mode — nothing was stored to clear */
+  }
+  document.documentElement.removeAttribute("data-journey-skipped");
   patchJourney({
     onboarded: false, // re-arm the "Hi, I'm Agnes 👋" greeting too
     first_asked: false,
@@ -565,26 +630,35 @@ function restartJourney() {
   });
 }
 
-// Wire the profile menu's "Start over onboarding" entry (rail chrome only; the
+// Wire the `?` menu's "Start over onboarding" entry (rail chrome only; the
 // topnav journey card keeps its own inline button). Called from both boot paths
 // so the entry works on /chat and on every other rail page.
 //
 // Restarting from a menu needs feedback the checklist's own button doesn't: the
-// caller is looking at the profile menu, not at the checklist. So close the menu
-// and pin the onboarding popover open — the card they were told exists is then
-// on screen, at 0/5, with the first step ready.
+// caller is looking at a menu, not at the checklist. So close the menu and pin
+// the onboarding popover open — the card they were told exists is then on
+// screen, at 0/5, with the first step ready.
 function wireRestartOnboardingMenuItem() {
   const btn = document.getElementById("rail-restart-onboarding");
   if (!btn || btn.dataset.wired) return;
   btn.dataset.wired = "1";
   btn.addEventListener("click", (e) => {
+    // `stopPropagation` stays, and is load-bearing for a reason that has
+    // nothing to do with the menu: rail_popover.js closes a pinned card on any
+    // document click landing outside it, and this click lands in a menu, not in
+    // the card. Let it bubble and the popover this handler just pinned open is
+    // shut again by the time the frame paints. (Verified by removing it: the
+    // menu closed correctly and the checklist never appeared.)
+    //
+    // What it must NOT do is stand in for closing the menu. It used to, by
+    // hiding `#userMenuPanel` by id — right while this entry lived in the
+    // account menu, wrong the moment the sidebar IA pass moved it to the `?`:
+    // it hid a panel that was not open while the one that WAS stayed put, so
+    // the checklist painted on top of the still-open menu. Two cards over each
+    // other. Ask the module that owns the rail's menus instead.
     e.stopPropagation();
     restartJourney();
-
-    const panel = document.getElementById("userMenuPanel");
-    const trigger = document.getElementById("userMenuTrigger");
-    if (panel) panel.setAttribute("hidden", "");
-    if (trigger) trigger.setAttribute("aria-expanded", "false");
+    if (window.railMenu) window.railMenu.closeAll();
 
     const wrap = document.getElementById("railGetStarted");
     const gsToggle = document.getElementById("rail-getstarted-toggle");
@@ -596,26 +670,22 @@ function wireRestartOnboardingMenuItem() {
       wrap.classList.add("is-open");
     }
     if (gsToggle) gsToggle.setAttribute("aria-expanded", "true");
-    if (window.showToast) window.showToast("Onboarding restarted", { type: "success" });
+    // The card is always on the page when this entry renders: while setup
+    // holds the slot the Help menu offers "Show setup steps" instead
+    // (_app_rail.html), so there is no "reset with nothing to show" case left
+    // for a second message to cover.
+    toast("Onboarding restarted");
   });
 }
 
-// Reflect journey progress on the rail's onboarding row (the "Set up Agnes"
-// destination above the bottom nav that opens this checklist as a popover) —
-// specifically its leading icon, a circular progress ring (`.rail-getstarted-
-// ring`) that IS the row's icon on every rail page, not an admin-only stand-
-// in. Every write is a no-op when its element is absent — on topnav the
-// journey stays inline in the chat sidebar and none of these exist.
-//
-// The title names the job differently depending on where you are: "Set up
-// Agnes" for someone who hasn't started (it has to say what the row is FOR),
-// "Continue setup" once any step has landed (they know; the accurate word is
-// "continue"). At 5/5 the title stops mattering: `.is-complete` retires the
-// whole row (rail.css), which is the outcome "Skip onboarding" — it lands all
-// five steps — promises in its toast. restartJourney() clears the steps and
-// the row comes back.
-const RING_R = 15;
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_R;
+// Reflect journey progress on the rail's onboarding row — the "Getting
+// started" row in the foot, which shares the admin "Finish setup" row's
+// anatomy: a checklist glyph, the name, and a count of steps LEFT. Every
+// write is a no-op when its element is absent (on the chat page the journey
+// also renders inline, and none of these exist there). The title never moves;
+// at 3/3 the count is 0 and `.is-complete` retires the whole row (rail.css),
+// which is what "Skip onboarding" — it lands every step — promises in its
+// toast. restartJourney() clears the steps and the row comes back.
 
 // ── The product name is an operator setting ─────────────────────────────────
 // Every string this module renders that NAMES the product has to come from
@@ -625,24 +695,29 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_R;
 // with "Agnes" the moment /api/chat/journey resolves.
 //
 // The seam is a data attribute on `#railGetStarted` — the element this module
-// already writes into, and the ancestor of the popover mount (`#chat-journey`),
-// so one attribute covers every branded string below with nothing to keep in
-// sync. Falls back to "Agnes", the same default the template declares, for a
-// DOM without the rail.
+// already writes into, and the ancestor of the popover mount (`#chat-journey`)
+// — with `window._agBrandShort` (stamped by base_ds.html, see tour.js) as a
+// second source for strings that need the brand before the rail card exists
+// at all: STEP_META below is a module-level object literal evaluated once at
+// import time, well before this module writes anything into the rail. Falls
+// back to "Agnes", the same default the template declares, when neither is
+// available.
 //
-// NOT yet branded, and out of this seam's reach: the step labels/`why` copy,
-// the first-visit greeting and the sub-action labels in this file, plus the
-// prose in chat.js / tour.js / chat_dashboard.js / identity.js / chats_page.js.
-// Those are pre-existing literals rather than a server-rendered value being
-// overwritten, and reaching them needs a window-level stamp (like
-// `window._agTelegramBot` in base_ds.html) rather than this element.
+// Still NOT branded, and out of either seam's reach: the prose in chat.js /
+// chat_dashboard.js / identity.js / chats_page.js — pre-existing literals
+// nothing here rewrites, and reaching them needs the same window-level stamp
+// applied at each of those call sites (#2596 fixed tour.js and this file).
 function brandShort() {
   const el = document.getElementById("railGetStarted");
-  return (el && el.dataset.brandShort) || "Agnes";
+  return (el && el.dataset.brandShort) || window._agBrandShort || "Agnes";
 }
 
 function updateGetStartedIndicator(done, total, complete) {
-  const titleText = done > 0 ? "Continue setup" : `Set up ${brandShort()}`;
+  // "Getting started", unconditionally — see the note in _app_rail.html. The
+  // title used to flip between "Set up {brand}" and "Continue setup", which put
+  // it one word away from the INSTANCE setup card the chat hero shows an admin
+  // at the same moment. One name per job is what lets both be on screen.
+  const titleText = "Getting started";
   const title = document.getElementById("rail-getstarted-title");
   if (title) title.textContent = titleText;
 
@@ -650,27 +725,17 @@ function updateGetStartedIndicator(done, total, complete) {
   // sentence, and the element renders empty server-side so nothing states a
   // wrong number before the journey resolves.
   const countText = `${done} of ${total} steps complete`;
+  // The visible number is what is LEFT — the same fact the setup row's count
+  // carries — and the sentence goes on the button's accessible name below.
   const count = document.getElementById("rail-getstarted-count");
-  if (count) count.textContent = countText;
+  if (count) count.textContent = String(Math.max(total - done, 0));
 
   // The ring's arc, drawn as stroke-dasharray "filled remainder" so the
   // unfilled portion of the circle stays the track colour underneath.
-  const pct = total ? Math.round((done / total) * 100) : 0;
-  const ringFill = document.getElementById("rail-getstarted-ring-fill");
-  if (ringFill) {
-    const filled = (pct / 100) * RING_CIRCUMFERENCE;
-    ringFill.style.strokeDasharray = `${filled} ${RING_CIRCUMFERENCE}`;
-  }
-
-  // The row's accessible name is this one sentence — a screen reader gets it
-  // from `aria-label` regardless of whether the label beside the ring is
-  // showing, and `title` gives a mouse user the same text as a tooltip
-  // (useful in icon mode, where the label is hidden).
   const toggle = document.getElementById("rail-getstarted-toggle");
   if (toggle) {
     const sentence = `${titleText} — ${countText}`;
     toggle.setAttribute("aria-label", sentence);
-    toggle.title = sentence;
   }
 
   const wrap = document.getElementById("railGetStarted");
@@ -708,7 +773,7 @@ function wireRefreshListener() {
 function greetOnce(synced) {
   if (journey.onboarded) return;
   hooks.renderAssistant(
-    "Hi, I'm **Agnes** `icon:hand` I'll answer using the company knowledge in your Stack, and I'll always say where an answer came from.",
+    `Hi, I'm **${brandShort()}** \`icon:hand\` I'll answer using the company knowledge in your Stack, and I'll always say where an answer came from.`,
   );
   if (synced === false) {
     hooks.renderAssistant(
@@ -731,8 +796,14 @@ function greetOnce(synced) {
 // through them unasked. tour.js owns the other half of the gate (the
 // localStorage `seen` flag), so taking the tour and later resetting the journey
 // doesn't re-launch it either.
+// `use_anywhere` is earned by ARRIVING on /how-it-works (router.py marks it
+// on render), and a first visit to `/` lands exactly there — so counting it
+// here meant no real newcomer ever qualified and the unattended tour never
+// fired for anyone. The other steps are things the reader DID.
+const NEWCOMER_KEYS = STEP_KEYS.filter((k) => k !== "use_anywhere");
+
 function isNewcomer() {
-  return STEP_KEYS.every((k) => !journey[k]);
+  return NEWCOMER_KEYS.every((k) => !journey[k]);
 }
 
 function tourModule() {
@@ -809,7 +880,7 @@ function dismissJourney() {
     // suppressed by `.is-closed`) and it carries no `hidden` attribute in the
     // template. Sticking `hidden` here was one-way — no reopen path clears
     // it, and pages that ship a `[hidden] { display: none !important; }`
-    // reset (stack_card.css, marketplace.css) could never show the panel
+    // reset (stack_card.css) could never show the panel
     // again until a full reload (Devin Review on #1092).
     const wrap = document.getElementById("railGetStarted");
     if (wrap) {
@@ -1112,7 +1183,15 @@ function reasonFor(item) {
 // (the files were already taken off the composer on the first pass) and, for
 // an attachment-only prompt, resubmitted an empty string that the send guard
 // silently dropped.
-async function maybeShowGapResolver(text, composedText = text) {
+// `bubble` is the optimistic user bubble chat.js drew for this prompt before
+// handing the turn over: it rides with THIS card and goes back into the
+// resubmit as the echo, so each card sends its own text against its own
+// bubble however many cards are open at once (review on #2701, rounds
+// 12-13) — a failed resend then marks that bubble "Not sent" instead of
+// drawing the text a second time, or marking another card's bubble.
+// `artifacts`: the "+ → Artifact" chips the message was sent with — they
+// belong to the message, so the card's resubmit sends them again.
+async function maybeShowGapResolver(text, composedText = text, bubble = null, artifacts = null, selection = null) {
   if (journey.stack_setup_done) return false;
   let items;
   try {
@@ -1181,7 +1260,7 @@ async function maybeShowGapResolver(text, composedText = text) {
     hooks.renderAssistant(
       `Done — added ${added} package${added === 1 ? "" : "s"} to your Stack. Now let me answer what you actually asked:`,
     );
-    hooks.resubmit(composedText);
+    hooks.resubmit(composedText, bubble, artifacts, selection);
   });
 
   return true;
@@ -1259,10 +1338,15 @@ async function maybeHandleAddCommand(text) {
   }
   await patchJourney({ stack_setup_done: true });
   hooks.renderAssistant(
-    // /library?stack=in_stack, not /stack — the Stack page is retired
-    // (#1088); the Library's "In stack only" toggle arrives pressed on
-    // that deep link and reads the same StackResolver.browse() rows.
-    `Added **${escapeHtml(target.name || target.id)}** to your Stack ✓ — it's live now, and visible under [My Stack](/library?stack=in_stack).`,
+    // `?stack=in_stack`, not /stack — the Stack page is retired (#1088); the
+    // page's "Agents use it" toggle arrives pressed on that deep link and
+    // reads the same StackResolver.browse() rows. Under the switch the data
+    // packages and memory this adds live on /data-packages.
+    `Added **${escapeHtml(target.name || target.id)}** for your agents ✓ — it's live now, and listed under [Agents use it](${
+      // Read the flag here rather than via the module-level `NAMED`: a guard
+      // lifts this function into a bare node harness where that const is absent.
+      typeof window !== "undefined" && window._agNamedDestinations === true ? "/data-packages" : "/library"
+    }?stack=in_stack).`,
   );
   return true;
 }
@@ -1308,7 +1392,7 @@ function escapeAttr(s) {
 export async function initChatOnboarding(h) {
   hooks = h;
   chatMode = true;
-  // Before the await: the profile menu's "Start over onboarding" must work from
+  // Before the await: the `?` menu's "Start over onboarding" must work from
   // the moment the page is interactive, not only once /api/chat/journey answers.
   wireRestartOnboardingMenuItem();
   wireRefreshListener();
@@ -1358,7 +1442,7 @@ export async function mountJourneyPanel() {
 // message actually due to be sent — attachments merged in, uploads already
 // awaited — and is only ever needed for the gap-resolver's resubmit, which
 // must not re-consume the composer's (already-taken) attachments.
-export async function onUserMessage(text, { synced, composedText } = {}) {
+export async function onUserMessage(text, { synced, composedText, bubble, artifacts, selection } = {}) {
   if (!ready) return false;
   greetOnce(synced);
   if (!journey.first_asked) await patchJourney({ first_asked: true });
@@ -1366,7 +1450,8 @@ export async function onUserMessage(text, { synced, composedText } = {}) {
   // Parity command takes precedence — "add X" is an action, not a question.
   if (await maybeHandleAddCommand(text)) return true;
 
-  return maybeShowGapResolver(text, composedText);
+  if (await maybeShowGapResolver(text, composedText, bubble, artifacts, selection)) return "resubmit";
+  return false;
 }
 
 // Called by chat.js the moment a submit is accepted — before the socket, the

@@ -176,10 +176,118 @@ def test_onboarding_script_reads_the_brand_seam_for_the_copy_it_rewrites():
     # "Continue setup"); only executable lines are under test.
     code = "\n".join(line for line in src.splitlines() if not line.strip().startswith("//"))
 
-    assert "`Set up ${brandShort()}`" in code, "rail card title no longer reads the brand seam"
-    assert "`Set up ${brand}`" in code, "popover heading no longer reads the brand seam"
+    # The rail card title and the popover heading are BOTH the fixed string
+    # "Getting started" now, so neither carries a brand to protect. That is a
+    # narrowing of this seam rather than a hole in it: the hazard being guarded
+    # is a literal "Agnes" overwriting an operator's rebrand, and a title with
+    # no product name in it cannot do that. The two absence assertions at the
+    # bottom of this test are what keep it honest, and the replay tooltip below
+    # is still a live consumer.
+    assert '"Getting started"' in code, "the rail card and popover share one fixed title"
     assert "`Replay the ${brand} tour`" in code or "Replay the ${brand} tour" in code, (
         "replay tooltip no longer reads the brand seam"
     )
     assert '"Set up Agnes"' not in code, "a hardcoded product name is back in the onboarding copy"
     assert "Replay Agnes's" not in code, "a hardcoded product name is back in the replay tooltip"
+
+
+# ── #2596/TEAG-217: no hardcoded "Agnes" in JS surfaces with no per-request
+#    Jinja fallback of their own ─────────────────────────────────────────────
+#
+# The guided tour (tour.js) and the rail's onboarding checklist
+# (chat_onboarding.js) are what a first-time user meets before anything else
+# — the coach-mark tour, the rail's "Take Agnes to your tools" entry, the
+# first chat greeting. chat.js is the live chat surface itself — the question
+# card, the outage/interruption notices, the transcript export. All three
+# render copy as plain JS strings with no per-request Jinja fallback of their
+# own, so a literal "Agnes" there is invisible to the template-level
+# `{{ instance_brand or 'Agnes' }}` pattern that covers everything else —
+# exactly how the tour, the rail, and (TEAG-217) the question card each ended
+# up introducing a white-labelled instance as a different company's product.
+#
+# Deliberately scoped to these three files, not the whole static/template
+# tree: a bare `{{ ... or 'Agnes' }}` Jinja fallback is the brand SEAM itself
+# and appears correctly all over the template layer — sweeping that too would
+# be nothing but false positives. These files have no such per-request
+# fallback, which is exactly why a literal here is a real bug and not the
+# designed escape hatch. chat.js's own seam is `_brandName()`, whose `||
+# "Agnes"` final fallback is exempted below the same way `brandShort()`'s is.
+_BRAND_SWEEP_JS_FILES = (
+    "app/web/static/js/tour.js",
+    "app/web/static/js/chat_onboarding.js",
+    "app/web/static/js/chat.js",
+)
+# The brandShort()/_brandName() seams' own final fallback — `... || "Agnes"`
+# / `... || 'Agnes'` — is the ONE place the literal product name may
+# legitimately appear in any of these files: it is what every OTHER string in
+# that file now reads through, for a DOM/window state with nothing configured
+# at all.
+_SEAM_FALLBACK_RE = re.compile(r"""\|\|\s*['"]Agnes['"]""")
+# A namespaced JS global — `window.AgnesMarkdown`, `window.AgnesTime` — is a
+# technical identifier, never copy a reader sees: the product name runs
+# straight into an uppercase letter, which no rendered sentence does ("Agnes
+# has a question", "Agnes couldn't be reached"). Stripped before the sweep so
+# the shared modules can keep the one `Agnes*` namespace every other global
+# uses instead of each swept file inventing a brand-free alias.
+_NAMESPACED_IDENTIFIER_RE = re.compile(r"\bAgnes[A-Z][A-Za-z0-9_]*")
+
+
+def _strip_js_comments(src: str) -> str:
+    """Drop `/* ... */` block comments and `//` comments, both full-line and
+    trailing (`code, // comment`). Comments may say "Agnes" freely —
+    explaining history, or the seam mechanism itself — only executable
+    strings are copy a user reads.
+
+    A blind `//...$` truncation mis-fires on a `://` inside a URL literal
+    (chat.js has a few — the SVG namespace URI, the WebSocket URL — truncating
+    those lines after the scheme), but none of those lines also carries
+    "Agnes", so it never swallows a real hit; this stays a safe heuristic for
+    this narrow sweep rather than a general JS comment stripper."""
+    without_blocks = re.sub(r"/\*.*?\*/", "", src, flags=re.DOTALL)
+    return "\n".join(re.sub(r"//.*$", "", line) for line in without_blocks.splitlines())
+
+
+@pytest.mark.parametrize("relpath", _BRAND_SWEEP_JS_FILES)
+def test_no_hardcoded_product_name_outside_brand_seam(relpath):
+    from pathlib import Path
+
+    code = _strip_js_comments(Path(relpath).read_text())
+    without_seam_fallback = _NAMESPACED_IDENTIFIER_RE.sub("", _SEAM_FALLBACK_RE.sub("", code))
+    assert "Agnes" not in without_seam_fallback, (
+        f"{relpath} names the product directly in rendered copy outside the brand seam — "
+        "a white-labelled instance's tour/rail/chat surface would introduce itself as Agnes (#2596, TEAG-217)"
+    )
+
+
+def test_every_page_stamps_the_resolved_brand_as_a_window_global():
+    """tour.js has no server-rendered DOM element of its own to read a brand
+    attribute off (unlike chat_onboarding.js's `#railGetStarted`), so it
+    needs a window-level stamp — set unconditionally, on EVERY page, before
+    either script can possibly load.
+
+    Which is why it belongs in `_app_scripts.html` and not in a base: that
+    partial is included from `base.html` and `base_ds.html` alike, and it is
+    a classic non-deferred script rather than a module. Stamped in
+    `base_ds.html` alone, the three pages still extending the legacy base
+    (the catalog detail views) carried no brand at all, and the rail's
+    checklist can launch the tour from any of them — so a white-labelled
+    instance still read "Agnes is showing you around" there. That is the bug
+    #2596 exists to fix, surviving on three pages, which is exactly what this
+    test's location now pins. The onboarding kill switch beside it was
+    centralised for the same reason and its comment says so.
+    """
+    from pathlib import Path
+
+    shared = Path("app/web/templates/_app_scripts.html").read_text()
+    assert "window._agBrandShort" in shared, (
+        "_app_scripts.html no longer stamps window._agBrandShort — tour.js's brandShort() "
+        "has no seam to read on a page that does not extend base_ds.html"
+    )
+    assert "instance_brand_short" in shared.split("window._agBrandShort", 1)[1][:200], (
+        "window._agBrandShort is not fed from instance_brand_short"
+    )
+    # Both bases must pull the partial in, or "every page" is not true.
+    for base in ("base.html", "base_ds.html"):
+        assert "_app_scripts.html" in Path(f"app/web/templates/{base}").read_text(), (
+            f"{base} no longer includes _app_scripts.html — pages built on it lose the brand stamp"
+        )

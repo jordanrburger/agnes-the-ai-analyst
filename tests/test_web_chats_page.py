@@ -98,9 +98,19 @@ def _enable_chat(web_client, monkeypatch):
     web_client.app.state.chat_config = SimpleNamespace(enabled=True)
 
 
-def _seed(web_client, *, title, pinned=False, archived=False, messages=0, email="admin@test.com"):
+def _seed(
+    web_client,
+    *,
+    title,
+    pinned=False,
+    archived=False,
+    messages=0,
+    email="admin@test.com",
+    agent_id=None,
+    surface=Surface.WEB,
+):
     repo = web_client.app.state.chat_repo
-    s = repo.create_session(user_email=email, surface=Surface.WEB, title=title)
+    s = repo.create_session(user_email=email, surface=surface, title=title, agent_id=agent_id)
     for i in range(messages):
         repo.append_message(session_id=s.id, role="user" if i % 2 == 0 else "assistant", content="hi")
     if pinned:
@@ -118,6 +128,148 @@ def _row(html: str, session_id: str) -> str:
     m = re.search(r"<div[^>]*data-item-id=\"" + re.escape(session_id) + r"\"[^>]*>", html)
     assert m, f"no row rendered for {session_id}"
     return m.group(0)
+
+
+# ── Who answered ──────────────────────────────────────────────────────────
+
+
+class TestTheAgentCell:
+    """WHO answered, on each row of the inventory.
+
+    This page shipped a bug worth naming: it resolved agent names through
+    `list_for_user`, which filters SOFT-DELETED agents out, so a conversation
+    with a removed agent fell through to a "Default agent" label — the same
+    label a conversation with no agent got. Two different facts rendered as
+    one, and the one they rendered as was false for the first. The resolution
+    now lives in `app/chat/agent_display.py`, shared with the rail's list.
+    """
+
+    def _agent_cell(self, html: str, sid: str) -> str:
+        """The row's agent cell — the mark plus the name."""
+        row_start = html.index(f'data-item-id="{sid}"')
+        cell_start = html.index('class="ch-agent"', row_start)
+        return html[cell_start : html.index("</span>", html.index("</span>", cell_start) + 1) + 7]
+
+    def _agent(self, web_client, uid="admin1", **kw):
+        from src.repositories import agents_repo
+
+        agents_repo().create(owner_user_id=uid, **kw)
+        return kw["id"]
+
+    @staticmethod
+    def _seeded_default(web_client):
+        from src.repositories import agents_repo
+
+        return agents_repo().get_or_create_default("admin1")["id"]
+
+    def test_a_named_agent_wears_its_own_initials(self, web_client, admin_cookie, monkeypatch):
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
+        sid = _seed(web_client, title="Q3 churn", agent_id="agt_dh")
+
+        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
+
+        assert "agent-mark--named" in cell
+        assert ">DH" in cell, "letters are what tell two agents apart at a glance"
+        assert "Delivery Health" in cell
+
+    def test_the_default_agent_wears_the_glyph_and_the_instance_name(self, web_client, admin_cookie, monkeypatch):
+        """Its row is literally named "Default", which answers "who am I talking
+        to" with the mechanism — so the instance's own brand is the answer, and
+        the mark is a glyph because there is no specific agent to name."""
+        _enable_chat(web_client, monkeypatch)
+        from src.repositories import agents_repo
+
+        default_id = agents_repo().get_or_create_default("admin1")["id"]
+        sid = _seed(web_client, title="Which tables have no owner?", agent_id=default_id)
+
+        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
+
+        assert "agent-mark--default" in cell
+        assert "agent-mark-ico" in cell, "the default agent wears a glyph, never letters"
+        assert "Default" not in cell
+
+    def test_a_deleted_agent_keeps_its_name_and_says_it_is_gone(self, web_client, admin_cookie, monkeypatch):
+        """The regression. Agents are soft-deleted, so the name is still there
+        to show; the old code threw it away and claimed the default agent."""
+        _enable_chat(web_client, monkeypatch)
+        from src.repositories import agents_repo
+
+        self._agent(web_client, id="agt_rq", name="Revenue QA", slug="revenue-qa")
+        agents_repo().soft_delete("agt_rq")
+        sid = _seed(web_client, title="Revenue reconciliation", agent_id="agt_rq")
+
+        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
+
+        assert "Revenue QA" in cell
+        assert "removed" in cell
+        assert "agent-mark--gone" in cell
+
+    def test_a_conversation_from_before_agents_reads_as_the_default_one(self, web_client, admin_cookie, monkeypatch):
+        """A session predating `chat_sessions.agent_id`. It ran on the default
+        agent — back then there was one chat and it was that one — so it wears
+        the default mark and the instance's name.
+
+        The stricter reading ("we do not know who answered") is true about the
+        COLUMN and false about the world, and it left every pre-agents
+        conversation with a blank where its mark belongs plus a "Not recorded"
+        bucket in the agent filter."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="From before agents existed")
+
+        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
+
+        assert "agent-mark--default" in cell
+        assert "agent-mark-ico" in cell
+        assert "Not recorded" not in cell
+
+    def test_a_preview_session_is_not_listed_at_all(self, web_client, admin_cookie, monkeypatch):
+        """A /skills Preview runs as a scratch agent the builder calls "a single
+        invisible row" and every agent listing filters out. Its SESSION was the
+        one place that machinery reached the caller's own history, where it read
+        as an ordinary chat nobody could explain."""
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, id="agt_scratch", name="Template preview", slug="template-preview", status="scratch")
+        sid = _seed(web_client, title="Preview scratch turn", agent_id="agt_scratch")
+
+        html = web_client.get("/chats", cookies=admin_cookie).text
+
+        assert sid not in html
+        assert "Preview scratch turn" not in html
+
+    def test_a_cli_session_is_not_called_automated(self, web_client, admin_cookie, monkeypatch):
+        """`agnes chat <slug>` opens a `Surface.API` session exactly as a
+        schedule does. Keying "nobody started this" on the SURFACE therefore
+        told someone the conversation they were typing in their terminal was
+        machine-generated — and dropped it out of their own sidebar."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Terminal session", surface=Surface.API)
+
+        html = web_client.get("/chats", cookies=admin_cookie).text
+        row = _row(html, sid)
+
+        assert 'data-surface="api"' in row
+        assert "CLI / API" in html, "the surface should be named plainly"
+        assert "Automated" not in html, (
+            "an API-surface session is labelled automated again — the transport "
+            "cannot answer whether anybody started it"
+        )
+
+    def test_a_genuinely_unattended_run_says_so(self, web_client, admin_cookie, monkeypatch):
+        """Which it is comes from the RUN's own trigger. `agent_runs` is
+        Postgres-only, so this drives the resolver directly — on the DuckDB
+        backend these tests run on it is correctly always empty."""
+        import app.chat.agent_display as display
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Pipeline sweep", surface=Surface.API)
+        # The router imports this inside the handler, so the source module is
+        # where it is looked up at call time.
+        monkeypatch.setattr(display, "unattended_session_ids", lambda ids: {sid})
+
+        html = web_client.get("/chats", cookies=admin_cookie).text
+
+        assert "Automated" in html
 
 
 # ── The page ──────────────────────────────────────────────────────────────
@@ -166,9 +318,20 @@ class TestChatsPage:
         assert 'data-owned="1"' in row
         # The row IS the link to the conversation.
         assert f'data-href="/chat?session={sid}"' in row
-        # The agent is on the row — it is the one fact about a conversation that
-        # its title cannot give you.
-        assert "Default agent" in html
+        # The agent is a filterable key on the row — it is the one fact about a
+        # conversation that its title cannot give you. This fixture seeds a
+        # session with no `agent_id`, which is the pre-agents case and reads as
+        # the DEFAULT agent's: before that column there was one chat and it was
+        # that one.
+        assert 'data-agent-label="Agnes"' in row
+        assert "Default agent" not in html, (
+            "the old label is back — it was ALSO what a conversation with a deleted "
+            "agent fell through to, which made it a false claim about who answered"
+        )
+        assert "Not recorded" not in html, (
+            "a pre-agents conversation reads as unknown again — true of the column, "
+            "false about the world, and it costs every such row its mark"
+        )
         # The message count is NOT: it says nothing about which conversation this
         # is, and a column of small numbers is the kind of furniture that made
         # the list read as a table.
@@ -209,9 +372,7 @@ class TestChatsPage:
         assert 'data-opt-count="archived">1</span>' in html
         assert 'data-opt-count="pinned">1</span>' in html
 
-    def test_archiving_unpins_and_an_archived_row_never_reads_as_pinned(
-        self, web_client, admin_cookie, monkeypatch
-    ):
+    def test_archiving_unpins_and_an_archived_row_never_reads_as_pinned(self, web_client, admin_cookie, monkeypatch):
         """The invariant, end to end. A pin means "keep this at the top of my
         list" and archiving means "this is not in my list", so the two cannot
         both hold: archiving clears the pin.
@@ -226,9 +387,7 @@ class TestChatsPage:
         html = web_client.get("/chats", cookies=admin_cookie).text
         assert 'data-pinned="1"' in _row(html, sid)
 
-        r = web_client.put(
-            f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie
-        )
+        r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
         assert r.status_code == 200, r.text
         assert repo.get_session(sid).pinned_at is None, "archiving must clear the pin"
 
@@ -320,9 +479,7 @@ class TestChatsPage:
         # ordering the caller already knows.
         assert html.index("The pinned one") < html.index("Just chatting")
 
-    def test_the_show_block_is_two_groups_in_the_filter_menu(
-        self, web_client, admin_cookie, monkeypatch
-    ):
+    def test_the_show_block_is_two_groups_in_the_filter_menu(self, web_client, admin_cookie, monkeypatch):
         """The FIRST thing in the Filter popover, and TWO groups rather than one
         list of four — because the four were never four of a kind.
 
@@ -502,6 +659,851 @@ class TestArchiveRestoreDelete:
         assert repo.get_session(sid) is None
         assert repo.list_messages(sid) == []
 
+    def test_require_archived_refuses_a_live_conversation(self, web_client, admin_cookie, monkeypatch):
+        """Devin #2529: `agnes chat sessions delete --permanent` enforces
+        "archived only", and a client-side check races an unarchive from
+        another client. With `require_archived=true` the server re-reads the
+        row and refuses a LIVE one with a typed 409 — nothing is deleted."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Still live", messages=2)
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent?require_archived=true", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "not_archived"
+        assert web_client.app.state.chat_repo.get_session(sid) is not None
+
+    def test_require_archived_allows_an_archived_conversation(self, web_client, admin_cookie, monkeypatch):
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Archived then gone")
+        assert (
+            web_client.put(
+                f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie
+            ).status_code
+            == 200
+        )
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent?require_archived=true", cookies=admin_cookie)
+        assert r.status_code == 204, r.text
+        assert web_client.app.state.chat_repo.get_session(sid) is None
+
+    def test_the_web_page_may_still_delete_a_live_conversation(self, web_client, admin_cookie, monkeypatch):
+        """The precondition is opt-in: `/chats`'s own Delete (chats_page.js::
+        destroy, behind its danger confirmation) deliberately works on live
+        rows and must keep working."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Live delete")
+        assert web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie).status_code == 204
+        assert web_client.app.state.chat_repo.get_session(sid) is None
+
+    def test_a_restore_during_teardown_cannot_be_deleted_through(self, web_client, admin_cookie, monkeypatch):
+        """Devin #2529 round 10: `require_archived` checked the flag, then
+        awaited the sandbox teardown, then deleted — so a restore landing in
+        that gap erased a LIVE conversation. The condition now rides the
+        DELETE itself, and the route answers 409."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Restored mid-flight", messages=2)
+        repo = web_client.app.state.chat_repo
+        repo.archive_session(sid)
+
+        import app.api.chat as chat_api
+
+        async def _restore_during_teardown(request, chat_id, *, reason, confirm=False):
+            # The interleaving, made deterministic: another client restores
+            # the conversation while this request is inside the teardown.
+            repo.restore_session(chat_id)
+            return True, ""
+
+        monkeypatch.setattr(chat_api, "_kill_quietly", _restore_during_teardown)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent?require_archived=true", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "not_archived"
+        assert repo.get_session(sid) is not None, "a conversation restored mid-flight must survive"
+
+    def test_a_failed_teardown_keeps_the_row_and_says_so(self, web_client, admin_cookie, monkeypatch):
+        """Devin #2529 round 10: the session row is the only handle an
+        operator has on a sandbox that is still running, so a teardown that
+        failed must not be followed by deleting it — the caller gets a typed,
+        retryable refusal instead of an orphan nobody can find."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Stuck sandbox")
+        repo = web_client.app.state.chat_repo
+
+        import app.api.chat as chat_api
+
+        async def _teardown_fails(request, chat_id, *, reason, confirm=False):
+            return False, "kill_failed"
+
+        monkeypatch.setattr(chat_api, "_kill_quietly", _teardown_fails)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "teardown_failed"
+        assert repo.get_session(sid) is not None, "the row must survive so the sandbox stays discoverable"
+
+    def test_kill_quietly_reports_failure_without_raising(self, web_client, monkeypatch):
+        """Archive keeps ignoring the answer (its row survives either way);
+        only permanent delete acts on it. The helper itself must still never
+        raise."""
+        import asyncio
+        from types import SimpleNamespace
+
+        import app.api.chat as chat_api
+
+        class _Boom:
+            async def kill(self, chat_id, *, reason):
+                raise RuntimeError("runner unreachable")
+
+        class _Fine:
+            async def kill(self, chat_id, *, reason):
+                return None
+
+        def _req(mgr):
+            return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(chat_manager=mgr)))
+
+        assert asyncio.run(chat_api._kill_quietly(_req(None), "c1", reason="t"))[0] is True
+        assert asyncio.run(chat_api._kill_quietly(_req(_Fine()), "c1", reason="t"))[0] is True
+        assert asyncio.run(chat_api._kill_quietly(_req(_Boom()), "c1", reason="t")) == (False, "kill_failed")
+
+    def test_archive_refuses_when_the_teardown_failed(self, web_client, admin_cookie, monkeypatch):
+        """Devin #2529 round 19 REVERSES round 15's fire-and-forget archive.
+
+        The old reasoning was "the row survives, so a sandbox left behind is
+        still reachable through it" — but archiving is exactly what takes the
+        row out of normal history, so a surviving runner ends up attached to
+        something nobody looks at. A failed teardown now refuses the archive
+        and the conversation stays live (visible)."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Archive me anyway")
+
+        import app.api.chat as chat_api
+
+        async def _teardown_fails(request, chat_id, *, reason, confirm=False):
+            assert confirm is True, "archive must ask for confirmation now"
+            return False, "kill_failed"
+
+        monkeypatch.setattr(chat_api, "_kill_quietly", _teardown_fails)
+        r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        body = r.json()["detail"]
+        assert body["error"] == "teardown_failed" and body["reason"] == "kill_failed"
+        assert web_client.app.state.chat_repo.get_session(sid).archived is False
+
+    def test_the_legacy_soft_delete_refuses_on_a_failed_teardown_too(self, web_client, admin_cookie, monkeypatch):
+        """`DELETE /sessions/{id}` archives as well, so it carries the same
+        rule — and now reaches a remote owner instead of 503-ing on a replica
+        that simply does not host the conversation."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Soft delete me")
+
+        import app.api.chat as chat_api
+
+        async def _teardown_fails(request, chat_id, *, reason, confirm=False):
+            return False, "remote_teardown_unconfirmed"
+
+        monkeypatch.setattr(chat_api, "_kill_quietly", _teardown_fails)
+        r = web_client.delete(f"/api/chat/sessions/{sid}", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "teardown_failed"
+        assert web_client.app.state.chat_repo.get_session(sid).archived is False
+
+    def test_the_delete_holds_the_lifecycle_lock_across_its_whole_sequence(self, web_client):
+        """Devin #2529 round 11, the mechanism itself.
+
+        DuckDB cannot remove the children and the parent in one transaction
+        (its FK check does not see same-transaction child deletes), so the
+        conditional delete is three statements — and a restore landing
+        between them kept the conversation but lost its transcript. The
+        backend is single-process by construction, so one process-wide lock
+        over archive/restore/delete IS every writer there is.
+
+        Pinned by OBSERVING the lock rather than by hoping a thread
+        interleaves: while the delete runs, no other thread can take it.
+        """
+        import threading
+
+        from app.chat.persistence import _SESSION_LIFECYCLE_LOCK
+
+        sid = _seed(web_client, title="Locked while deleting", messages=2)
+        repo = web_client.app.state.chat_repo
+        repo.archive_session(sid)
+
+        free_during_delete: list[bool] = []
+        real_conn = repo._conn
+
+        class _ProbingConn:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+            def execute(self, sql, params=None):
+                out = self._inner.execute(sql, params) if params is not None else self._inner.execute(sql)
+                if "DELETE FROM chat_messages" in str(sql):
+
+                    def _try_take() -> None:
+                        got = _SESSION_LIFECYCLE_LOCK.acquire(blocking=False)
+                        free_during_delete.append(got)
+                        if got:
+                            _SESSION_LIFECYCLE_LOCK.release()
+
+                    # Another THREAD: the lock is re-entrant for its owner,
+                    # so asking from this one would always succeed.
+                    t = threading.Thread(target=_try_take)
+                    t.start()
+                    t.join(timeout=5)
+                return out
+
+        repo._conn = _ProbingConn(real_conn)
+        try:
+            assert repo.hard_delete_session(sid, require_archived=True) is True
+        finally:
+            repo._conn = real_conn
+
+        assert free_during_delete == [False], "archive/restore must be locked out for the whole delete sequence"
+
+    def test_an_api_role_forwards_the_teardown_to_the_owning_gateway(self, web_client, admin_cookie, monkeypatch):
+        """Devin #2529 round 15: on an API-only role there is no local
+        `chat_manager` — the sandboxes live in the gateway process — and the
+        delete read that missing manager as "nothing to stop", removing the
+        only row pointing at a sandbox the gateway still owned.
+
+        The teardown is forwarded over the same coordination path
+        `ChatManager.kill` uses from a non-owning replica, and the owner
+        releasing the routing lease is the confirmation."""
+        import app.api.chat as chat_api
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Owned elsewhere")
+        repo = web_client.app.state.chat_repo
+        repo.archive_session(sid)
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+
+        published: list[tuple[str, str]] = []
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            published.append((chat_id, command))
+            # The owner tears the sandbox down and acknowledges it, echoing
+            # the requester's own operation id.
+            inbound.publish_kill_ack(chat_id, (extra or {}).get("op_id", ""), ok=True)
+            return 1
+
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 2.0)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent?require_archived=true", cookies=admin_cookie)
+        assert r.status_code == 204, r.text
+        assert published == [(sid, "kill")], "the teardown must reach the owning gateway"
+        assert repo.get_session(sid) is None
+
+    def test_an_api_role_refuses_the_delete_when_the_owner_never_answers(self, web_client, admin_cookie, monkeypatch):
+        """The other half: forwarded, but the owner still holds the lease
+        when the bounded wait expires — the row stays, so the sandbox stays
+        discoverable, and the caller gets the typed retryable refusal."""
+        import app.api.chat as chat_api
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Owner asleep")
+        repo = web_client.app.state.chat_repo
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            return 1  # forwarded, but the owner never acknowledges
+
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 0.3)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_POLL_SECONDS", 0.05)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "teardown_failed"
+        assert repo.get_session(sid) is not None, "the row must survive so the sandbox stays discoverable"
+
+    def test_an_api_role_refuses_the_delete_when_the_forward_cannot_be_published(
+        self, web_client, admin_cookie, monkeypatch
+    ):
+        import app.api.chat as chat_api
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="No coordination")
+        repo = web_client.app.state.chat_repo
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+
+        async def _boom(chat_id, command, *, reason=None, extra=None):
+            raise inbound.InboundPublishFailed("coordination unavailable")
+
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+        monkeypatch.setattr(inbound, "publish_control", _boom)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 409
+        assert r.json()["detail"]["error"] == "teardown_failed"
+        assert repo.get_session(sid) is not None
+        assert chat_api is not None  # (import kept meaningful for the reader)
+
+    def test_an_unowned_conversation_deletes_on_an_api_role(self, web_client, admin_cookie, monkeypatch):
+        """No lease means no gateway is holding this conversation — which is
+        also what a single-process deployment looks like — so there is
+        nothing to confirm and the delete proceeds."""
+        from app.chat import routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Nobody owns me")
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(None, True))
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 204, r.text
+        assert web_client.app.state.chat_repo.get_session(sid) is None
+
+    def test_archive_waits_for_the_owners_acknowledgement(self, web_client, admin_cookie, monkeypatch):
+        """Round 19: archive uses the SAME confirmation the permanent delete
+        does — the owner acks the teardown, and only then does the
+        conversation leave the history."""
+        import app.api.chat as chat_api
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Archive from the api role")
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+
+        published: list[str] = []
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            published.append(command)
+            inbound.publish_kill_ack(chat_id, (extra or {}).get("op_id", ""), ok=True)
+            return 1
+
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 2.0)
+
+        r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
+        assert r.status_code == 200, r.text
+        assert published == ["kill"]
+        assert web_client.app.state.chat_repo.get_session(sid).archived is True
+
+    def test_archive_refuses_when_the_owner_acks_a_failure(self, web_client, admin_cookie, monkeypatch):
+        import app.api.chat as chat_api
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Owner could not stop it")
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            inbound.publish_kill_ack(
+                chat_id, (extra or {}).get("op_id", ""), ok=False, reason="RuntimeError: docker daemon unreachable"
+            )
+            return 1
+
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 2.0)
+
+        r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["reason"] == "remote_teardown_unconfirmed"
+        assert web_client.app.state.chat_repo.get_session(sid).archived is False
+
+    def test_restoring_is_never_blocked_by_a_teardown(self, web_client, admin_cookie, monkeypatch):
+        """Un-archiving tears nothing down — it must not be refused for a
+        sandbox that could not be stopped."""
+        import app.api.chat as chat_api
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Bring me back")
+        repo = web_client.app.state.chat_repo
+        repo.archive_session(sid)
+
+        async def _teardown_fails(request, chat_id, *, reason, confirm=False):
+            raise AssertionError("restore must not attempt a teardown")
+
+        monkeypatch.setattr(chat_api, "_kill_quietly", _teardown_fails)
+        r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": False}, cookies=admin_cookie)
+        assert r.status_code == 200, r.text
+        assert repo.get_session(sid).archived is False
+
+    def test_a_remote_owner_is_confirmed_even_when_a_local_manager_exists(self, web_client, admin_cookie, monkeypatch):
+        """Devin #2529 round 16: with a manager present but ANOTHER gateway
+        owning the session, `ChatManager.kill` forwards and swallows a failed
+        forward — its return says nothing about the remote sandbox. The
+        delete used to trust it and remove the row anyway.
+
+        Ownership decides the path now: a session owned elsewhere goes
+        through the same confirm helper, manager or no manager."""
+        import app.api.chat as chat_api
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Owned by gateway-2")
+        repo = web_client.app.state.chat_repo
+
+        killed: list[str] = []
+
+        class _LocalManager:
+            async def kill(self, chat_id, *, reason):
+                killed.append(chat_id)
+
+        monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
+        monkeypatch.setattr(
+            routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True)
+        )  # never released
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            return 1
+
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 0.3)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_POLL_SECONDS", 0.05)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "teardown_failed"
+        assert repo.get_session(sid) is not None, "the row must survive an unconfirmed remote teardown"
+        assert killed == [], "a remotely owned session is not torn down through the local manager"
+
+    def test_a_remote_owner_that_releases_lets_the_delete_through(self, web_client, admin_cookie, monkeypatch):
+        import app.api.chat as chat_api
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Gateway-2 answers")
+        repo = web_client.app.state.chat_repo
+
+        class _LocalManager:
+            async def kill(self, chat_id, *, reason):
+                raise AssertionError("a remotely owned session must not be killed locally")
+
+        monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            # Torn down, and says so — under the requester's own op id.
+            inbound.publish_kill_ack(chat_id, (extra or {}).get("op_id", ""), ok=True)
+            return 1
+
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 2.0)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 204, r.text
+        assert repo.get_session(sid) is None
+
+    def test_a_locally_owned_session_still_uses_the_local_manager(self, web_client, admin_cookie, monkeypatch):
+        """Unchanged for the case that is not split: this gateway holds the
+        lease, so its own kill is the answer — no forwarding, no waiting."""
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Mine")
+        repo = web_client.app.state.chat_repo
+
+        killed: list[str] = []
+        published: list[str] = []
+
+        class _LocalManager:
+            async def kill(self, chat_id, *, reason):
+                killed.append(chat_id)
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            published.append(command)
+            return 1
+
+        monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-1", True))
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 204, r.text
+        assert killed == [sid]
+        assert published == [], "a locally owned session needs no forwarding"
+        assert repo.get_session(sid) is None
+
+    def test_an_owner_that_reports_a_failed_teardown_blocks_the_delete(self, web_client, admin_cookie, monkeypatch):
+        """Devin #2529 round 17: the routing lease is released at the START
+        of the owner's kill — before the sandbox is destroyed — so it could
+        never prove the teardown finished. The owner now ACKNOWLEDGES the
+        result, and a failure ack keeps the conversation."""
+        import app.api.chat as chat_api
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Teardown blew up")
+        repo = web_client.app.state.chat_repo
+        owners = {sid: "gateway-2"}
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(owners.get(chat_id), True))
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            # Exactly what the owner does: it releases the routing lease at
+            # the START of its kill — which is why the lease cannot be the
+            # confirmation — and only afterwards finds out the sandbox could
+            # not be destroyed.
+            owners.pop(chat_id, None)
+            inbound.publish_kill_ack(chat_id, ok=False, reason="RuntimeError: docker daemon unreachable")
+            return 1
+
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 2.0)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "teardown_failed"
+        assert repo.get_session(sid) is not None
+
+    def test_a_stale_ack_from_an_earlier_kill_is_not_mistaken_for_this_one(self, web_client, admin_cookie, monkeypatch):
+        """The requester clears the previous result before asking, so what it
+        waits for can only answer its own command."""
+        import app.api.chat as chat_api
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Stale ack")
+        repo = web_client.app.state.chat_repo
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+
+        # An earlier, successful teardown left its answer behind — under its
+        # own operation id, which is why it cannot answer this request.
+        inbound.publish_kill_ack(sid, "an-earlier-operation", ok=True)
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            return 1  # this owner never answers
+
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 0.3)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_POLL_SECONDS", 0.05)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert repo.get_session(sid) is not None
+
+    def test_a_coordination_outage_blocks_the_delete(self, web_client, admin_cookie, monkeypatch):
+        """Devin #2529 round 18: `owner_of` answers `None` both for "nobody
+        holds the lease" and for "the backend could not be reached", so an
+        outage used to read as unowned and the delete removed the only row
+        tracking a sandbox that may still be running elsewhere."""
+        from app.chat import routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Redis is down")
+        repo = web_client.app.state.chat_repo
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+        # Coordination IS configured (this is a role-split deployment)...
+        monkeypatch.setattr("app.coordination.factory.resolve_backend_name", lambda: "redis")
+        # ...and cannot answer.
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(None, False))
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        body = r.json()["detail"]
+        assert body["error"] == "teardown_failed"
+        assert body["reason"] == "coordination_unavailable"
+        assert repo.get_session(sid) is not None, "the row must survive an unknown ownership"
+
+    def test_no_lease_with_coordination_configured_still_deletes(self, web_client, admin_cookie, monkeypatch):
+        """ "Nobody holds it" is a real answer when the backend gave it."""
+        from app.chat import routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Nobody holds it")
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+        monkeypatch.setattr("app.coordination.factory.resolve_backend_name", lambda: "redis")
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(None, True))
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 204, r.text
+        assert web_client.app.state.chat_repo.get_session(sid) is None
+
+    def test_a_deployment_without_coordination_takes_the_local_path(self, web_client, admin_cookie, monkeypatch):
+        """The single-process shape is read from CONFIG, never from a failed
+        call: there is no other process, so there is nothing to confirm."""
+        from app.chat import routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Single process")
+        killed: list[str] = []
+
+        class _LocalManager:
+            async def kill(self, chat_id, *, reason):
+                killed.append(chat_id)
+
+        monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
+        monkeypatch.setattr("app.coordination.factory.resolve_backend_name", lambda: "memory")
+        # Even an unavailable answer is harmless here — nothing else exists.
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(None, False))
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 204, r.text
+        assert killed == [sid]
+        assert web_client.app.state.chat_repo.get_session(sid) is None
+
+    def test_archive_refuses_during_a_coordination_outage(self, web_client, admin_cookie, monkeypatch):
+        """Round 19: unknown ownership is unknown for archive too. Hiding a
+        conversation whose sandbox may be running elsewhere is the thing
+        this rule exists to prevent, so the archive is refused and the
+        conversation stays visible."""
+        from app.chat import routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Archive during an outage")
+        killed: list[str] = []
+
+        class _LocalManager:
+            async def kill(self, chat_id, *, reason):
+                killed.append(chat_id)
+
+        monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
+        monkeypatch.setattr("app.coordination.factory.resolve_backend_name", lambda: "redis")
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(None, False))
+
+        r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["reason"] == "coordination_unavailable"
+        assert killed == [], "ownership is unknown, so nothing is torn down on a guess"
+        assert web_client.app.state.chat_repo.get_session(sid).archived is False
+
+    def test_archive_takes_the_local_path_without_coordination(self, web_client, admin_cookie, monkeypatch):
+        from app.chat import routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Single-process archive")
+        killed: list[str] = []
+
+        class _LocalManager:
+            async def kill(self, chat_id, *, reason):
+                killed.append(chat_id)
+
+        monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
+        monkeypatch.setattr("app.coordination.factory.resolve_backend_name", lambda: "memory")
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(None, False))
+
+        r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
+        assert r.status_code == 200, r.text
+        assert killed == [sid]
+        assert web_client.app.state.chat_repo.get_session(sid).archived is True
+
+    def test_two_concurrent_requesters_do_not_read_each_others_ack(self, web_client, admin_cookie, monkeypatch):
+        """Devin #2529 round 20: the ack used to be keyed per CONVERSATION,
+        so an archive and a delete racing on one conversation could each
+        accept the other's answer. Each request now waits on its own
+        operation id."""
+        import app.api.chat as chat_api
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Two requests, one conversation")
+        repo = web_client.app.state.chat_repo
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 0.3)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_POLL_SECONDS", 0.05)
+
+        seen_ops: list[str] = []
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            op_id = (extra or {}).get("op_id", "")
+            seen_ops.append(op_id)
+            # ANOTHER request's successful teardown is sitting in
+            # coordination; this one is never answered.
+            inbound.publish_kill_ack(chat_id, "somebody-elses-operation", ok=True)
+            return 1
+
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["reason"] == "remote_teardown_unconfirmed"
+        assert repo.get_session(sid) is not None
+        assert seen_ops and seen_ops[0] not in ("", "somebody-elses-operation")
+
+    def test_each_request_mints_its_own_operation_id(self, web_client, admin_cookie, monkeypatch):
+        """Two sequential deletes must not reuse one slot — the second would
+        otherwise be answered by the first's leftover result."""
+        import app.api.chat as chat_api
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        first = _seed(web_client, title="First")
+        second = _seed(web_client, title="Second")
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 2.0)
+
+        ops: list[str] = []
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            op_id = (extra or {}).get("op_id", "")
+            ops.append(op_id)
+            inbound.publish_kill_ack(chat_id, op_id, ok=True)
+            return 1
+
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+
+        for sid in (first, second):
+            assert web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie).status_code == 204
+        assert len(ops) == 2 and ops[0] != ops[1], f"operation ids must be unique per request: {ops}"
+
+    def test_the_ack_slot_is_cleaned_up_after_the_wait(self, web_client, admin_cookie, monkeypatch):
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Tidy up")
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+
+        ops: list[str] = []
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            op_id = (extra or {}).get("op_id", "")
+            ops.append(op_id)
+            inbound.publish_kill_ack(chat_id, op_id, ok=True)
+            return 1
+
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+        assert web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie).status_code == 204
+        assert inbound.read_kill_ack(sid, ops[0]) is None, "the request's slot must not outlive it"
+
+    def test_a_paused_sandbox_is_destroyed_before_the_row_goes(self, web_client, admin_cookie, monkeypatch):
+        """Devin #2529 round 20: a PAUSED sandbox holds no routing lease but
+        still holds its allocation, recorded on the row — and the paused-TTL
+        sweep that would reclaim it walks rows. Deleting the row without
+        checking loses the allocation for good."""
+        from app.chat import routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Paused but allocated")
+        repo = web_client.app.state.chat_repo
+        repo.set_sandbox_ref(sid, sandbox_id="sbx-1", runner_pid=4242)
+
+        released: list[str] = []
+
+        class _LocalManager:
+            async def kill(self, chat_id, *, reason):
+                pass
+
+            async def release_allocated_sandbox(self, chat_id):
+                released.append(chat_id)
+                repo.clear_sandbox_ref(chat_id)
+                return True
+
+        monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(None, True))
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 204, r.text
+        assert released == [sid]
+        assert repo.get_session(sid) is None
+
+    def test_a_paused_sandbox_with_no_one_to_destroy_it_refuses(self, web_client, admin_cookie, monkeypatch):
+        """API role: no lease to forward to and no provider here — nothing
+        addresses that sandbox, so the conversation stays."""
+        from app.chat import routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Paused, unreachable")
+        repo = web_client.app.state.chat_repo
+        repo.set_sandbox_ref(sid, sandbox_id="sbx-2", runner_pid=4243)
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(None, True))
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["reason"] == "sandbox_owner_unknown"
+        assert repo.get_session(sid) is not None
+
+    def test_a_sandbox_that_will_not_die_refuses(self, web_client, admin_cookie, monkeypatch):
+        from app.chat import routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Stuck allocation")
+        repo = web_client.app.state.chat_repo
+        repo.set_sandbox_ref(sid, sandbox_id="sbx-3", runner_pid=4244)
+
+        class _LocalManager:
+            async def kill(self, chat_id, *, reason):
+                pass
+
+            async def release_allocated_sandbox(self, chat_id):
+                return False  # the provider would not let go
+
+        monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(None, True))
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["reason"] == "sandbox_teardown_failed"
+        assert repo.get_session(sid) is not None
+
+    def test_a_conversation_with_no_sandbox_takes_the_local_path(self, web_client, admin_cookie, monkeypatch):
+        from app.chat import routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Nothing allocated")
+        repo = web_client.app.state.chat_repo
+        assert repo.get_session(sid).sandbox_id is None
+
+        released: list[str] = []
+
+        class _LocalManager:
+            async def kill(self, chat_id, *, reason):
+                pass
+
+            async def release_allocated_sandbox(self, chat_id):
+                released.append(chat_id)
+                return True
+
+        monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(None, True))
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 204, r.text
+        assert released == [], "nothing allocated, nothing to release"
+        assert repo.get_session(sid) is None
+
+    def test_a_paused_sandbox_whose_owner_holds_the_lease_is_forwarded(self, web_client, admin_cookie, monkeypatch):
+        """With a lease, the owner is known — the allocation is its business
+        and the ordinary forwarded teardown applies."""
+        import app.api.chat as chat_api
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Paused with an owner")
+        repo = web_client.app.state.chat_repo
+        repo.set_sandbox_ref(sid, sandbox_id="sbx-4", runner_pid=4245)
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            inbound.publish_kill_ack(chat_id, (extra or {}).get("op_id", ""), ok=True)
+            return 1
+
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 2.0)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 204, r.text
+        assert repo.get_session(sid) is None
+
     def test_repo_restore_and_hard_delete_are_idempotent_and_honest(self, web_client, monkeypatch):
         repo = web_client.app.state.chat_repo
         sid = _seed(web_client, title="Round trip")
@@ -514,6 +1516,41 @@ class TestArchiveRestoreDelete:
         # Returns whether there was anything to delete, so a caller can tell a
         # successful delete from a missing row.
         assert repo.hard_delete_session(sid) is False
+
+
+class TestMutationResponsesAreTyped:
+    def test_pin_response_matches_the_model(self, web_client, admin_cookie, monkeypatch):
+        from app.api.chat import SessionPinnedResponse
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Pin me")
+        r = web_client.put(f"/api/chat/sessions/{sid}/pin", json={"pinned": True}, cookies=admin_cookie)
+        assert r.status_code == 200
+        old_untyped = {"id": sid, "pinned": True}
+        assert r.json() == old_untyped
+        assert SessionPinnedResponse.model_validate(r.json()).model_dump() == old_untyped
+
+    def test_rename_response_matches_the_model(self, web_client, admin_cookie, monkeypatch):
+        from app.api.chat import SessionRenamedResponse
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Before")
+        r = web_client.put(f"/api/chat/sessions/{sid}/title", json={"title": "After"}, cookies=admin_cookie)
+        assert r.status_code == 200
+        old_untyped = {"id": sid, "title": "After"}
+        assert r.json() == old_untyped
+        assert SessionRenamedResponse.model_validate(r.json()).model_dump() == old_untyped
+
+    def test_archived_response_matches_the_model(self, web_client, admin_cookie, monkeypatch):
+        from app.api.chat import SessionArchivedResponse
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Archive me")
+        r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
+        assert r.status_code == 200
+        old_untyped = {"id": sid, "archived": True}
+        assert r.json() == old_untyped
+        assert SessionArchivedResponse.model_validate(r.json()).model_dump() == old_untyped
 
 
 # ── The page's own client-side contract ───────────────────────────────────
@@ -609,7 +1646,7 @@ class TestChatsPageScript:
         assert "if (onAllDone) onAllDone();" in page
         bulk = page[page.index('} else if (kind === "archive")') : page.index('} else if (kind === "restore")')]
         assert "announceUndo(" in bulk
-        assert 'Promise.all(going.map(' in bulk, "undo puts back exactly the rows this action moved"
+        assert "Promise.all(going.map(" in bulk, "undo puts back exactly the rows this action moved"
 
     def test_the_shared_undo_toast_accepts_a_callback(self):
         """/chats un-archives with `PUT .../archived {archived:false}`, which the
@@ -663,12 +1700,59 @@ class TestChatsPageScript:
         assert 'if (archived && row.dataset.pinned === "1") setRowPinned(row, false);' in page
 
     def test_menu_offers_archive_only_where_a_caller_supplies_it(self):
-        """The rail and the chat page pass no archive handler and must keep the
-        three-action menu: neither lists archived rows, so archiving there would
-        put a conversation somewhere the caller cannot see it again."""
+        """Delete in the shared menu means PERMANENT delete, so the component
+        offers it only to a caller that passes a real delete handler. The rail
+        and the chat page's action is the soft-archive `DELETE /sessions/{id}`,
+        so they wire it as Archive and pass no `onDelete`: a "Delete" item on
+        them was a destructive label on a reversible action."""
+        menu = MENU_JS.read_text(encoding="utf-8")
+        assert "if (opts.onDelete) {" in menu, "Delete must be offered only where a caller wires it"
         for path in (RAIL_JS, CHAT_JS):
             js = path.read_text(encoding="utf-8")
-            assert "onArchive" not in js, f"{path.name} must not offer Archive"
+            assert "onArchive: () => archiveSession(" in js, f"{path.name} must offer its soft delete as Archive"
+            assert "onDelete" not in js, f"{path.name} has no permanent delete to offer"
+
+    @staticmethod
+    def _body(js: str, signature: str) -> str:
+        """The source of one function, from its signature to the next function
+        at the same (or lower) indentation — enough to see the confirmation
+        copy and the request it guards side by side."""
+        start = js.index(signature)
+        line = js[js.rindex("\n", 0, start) + 1 : start]
+        indent = line[: len(line) - len(line.lstrip())]
+        end = js.find("\n" + indent + "}\n", start)
+        assert end > start, f"could not find the end of {signature!r}"
+        return js[start:end]
+
+    def test_confirmation_copy_matches_the_route_it_guards(self):
+        """Each "are you sure" dialog must promise what its request does.
+
+        The rail and chat-page menus used to say `"<name>" will be permanently
+        deleted.` over `DELETE /api/chat/sessions/{id}` — which archives. Pin
+        each dialog to its route: the soft route's copy says Archive and names
+        where to restore it; only copy guarding `/permanent` may say
+        "permanently deleted"."""
+        for path in (RAIL_JS, CHAT_JS):
+            body = self._body(path.read_text(encoding="utf-8"), "function archiveSession(")
+            assert "/api/chat/sessions/${" in body and '{ method: "DELETE" }' in body
+            assert "/permanent" not in body, f"{path.name}: archive must call the soft route"
+            assert 'title: "Archive conversation?"' in body
+            assert 'confirmText: "Archive"' in body
+            assert "danger: false" in body, f"{path.name}: a reversible action must not look destructive"
+            assert "Chats → Archived" in body, f"{path.name}: the copy must say where to restore it"
+            assert "permanent" not in body.lower().replace("/permanent", ""), (
+                f"{path.name}: archive copy must not promise a permanent delete"
+            )
+        page = PAGE_JS.read_text(encoding="utf-8")
+        destroy = self._body(page, "function destroy(")
+        assert '"/permanent"' in destroy, "/chats Delete must call the hard-delete route"
+        confirm = self._body(page, "function confirmDelete(")
+        assert "will be permanently deleted" in confirm
+        assert "Archive it instead" in confirm, "/chats Delete copy must offer Archive as the alternative"
+        # And the /chats row menu's Delete runs exactly that pair.
+        on_delete = page[page.index("onDelete: function ()") :]
+        on_delete = on_delete[: on_delete.index("});")]
+        assert "confirmDelete(1" in on_delete and "destroy(row)" in on_delete
 
     def test_segments_multi_is_documented_in_the_shared_engine(self):
         """The non-exclusive segment mode is a shared-engine feature, not a
@@ -715,7 +1799,7 @@ class TestNothingIsUnreachable:
         assert page.index("spansSearch: true") < page.index('key: "pinned"')
 
     def test_the_count_has_a_control_behind_it(self):
-        """"7 of 27" is a filter's readout; without something to click it reads
+        """ "7 of 27" is a filter's readout; without something to click it reads
         as a fault. The way into the archived view sits beside the number that
         raises the question, not only inside the Filter menu."""
         html = (TEMPLATES / "chats.html").read_text(encoding="utf-8")
@@ -823,9 +1907,12 @@ class TestRailWorkingSet:
         assert "for (const s of dated.slice(0, RAIL_RECENT_LIMIT))" in rail_js
         assert "for (const s of pinned) pinnedList.appendChild" in rail_js
         chat_js = CHAT_JS.read_text(encoding="utf-8")
-        # `shown` is the list minus empty sessions (`_showsInRail`) — the cap
-        # still lands on the unpinned feed of it and on nothing else.
-        assert "shown.filter(s => !s.pinned).slice(0, RAIL_RECENT_LIMIT)" in chat_js
+        # The feed is also narrowed to conversations the caller actually started
+        # (`_isBackgroundRun` — a scheduled run would otherwise fill all five
+        # rows) and to non-empty ones (`shown`, see `_showsInRail`), but the CAP
+        # still applies to the unpinned feed and to nothing else, which is what
+        # this test is about.
+        assert "shown.filter(s => !s.pinned && !_isBackgroundRun(s)).slice(0, RAIL_RECENT_LIMIT)" in chat_js
         assert "for (const s of shown.filter(s => s.pinned)) pinnedUl.appendChild" in chat_js
 
     def test_rail_renders_no_date_group_headers(self):

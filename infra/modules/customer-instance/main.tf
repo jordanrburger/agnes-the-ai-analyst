@@ -214,18 +214,39 @@ locals {
   # "already exists" — the same duplicate-binding trap
   # oauth_secret_name_template documents.
   kai_agent_any_enabled = anytrue([for inst in local.all_instances : inst.kai_agent_enabled])
-  kai_agent_secrets = local.kai_agent_any_enabled ? setsubtract(toset(compact([
+  kai_agent_secrets = local.kai_agent_any_enabled ? setsubtract(toset(compact(concat([
     var.kai_agent_jwt_secret,
     var.kai_agent_e2b_key_secret,
-  ])), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets))) : toset([])
+  ], [for inst in local.all_instances : inst.kai_agent_e2b_key_secret if inst.kai_agent_enabled]))), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), local.dispatcher_secrets, local.per_instance_oauth_secrets)) : toset([])
 
-  # Opt-in OTLP export: the per-VM headers secret, granted only for the VMs
-  # that name one. Secrets already granted through the runtime maps,
-  # runtime_secrets, the dispatcher, the engine or the OAuth clients are
-  # subtracted — two identical (project, secret, role, member) bindings make
-  # the second apply fail with "already exists", the documented trap.
-  otlp_secrets = setsubtract(
-    toset(compact([for inst in local.all_instances : inst.otlp_headers_secret])),
+  kai_e2b_key_reserved_secrets = setunion(
+    toset(keys(local.runtime_secret_env_effective)),
+    toset(keys(var.runtime_secret_env_multiline)),
+    toset(var.runtime_secrets),
+    toset(flatten([for inst in local.all_instances : keys(inst.runtime_secret_env)])),
+    toset(compact([var.dispatcher_key_secret, var.dispatcher_vertex_sa_secret, var.datadog_api_key_secret, var.kai_agent_jwt_secret])),
+    local.per_instance_oauth_secrets,
+  )
+
+  # What each VM's startup script receives as `runtime_secret_env`: the
+  # module-wide map plus the instance's own, the latter winning.
+  merged_runtime_secret_env = {
+    for inst in local.all_instances :
+    # local.artifacts_secret_env are the module's own two HMAC entries —
+    # module-wide like var.runtime_secret_env, and still overridable by a
+    # per-VM map, which is why they sit in the middle of the merge.
+    inst.name => merge(var.runtime_secret_env, local.artifacts_secret_env, inst.runtime_secret_env)
+  }
+
+  # Per-VM additions to runtime_secret_env: the secret names that appear on
+  # some instance's own map and nowhere else this module already grants.
+  # Subtracting here rather than teaching every other set about this one
+  # keeps the dependency one-directional — the sets below are computed
+  # without knowing per-VM maps exist, so adding one can never turn an
+  # existing grant into the duplicate (project, secret, role, member)
+  # binding that errors the apply with "already exists".
+  per_vm_runtime_secret_env_keys = setsubtract(
+    toset(flatten([for inst in local.all_instances : keys(inst.runtime_secret_env)])),
     setunion(
       toset(keys(var.runtime_secret_env)),
       toset(keys(var.runtime_secret_env_multiline)),
@@ -233,6 +254,7 @@ locals {
       local.dispatcher_secrets,
       local.kai_agent_secrets,
       local.per_instance_oauth_secrets,
+      local.datadog_secrets,
     ),
   )
 
@@ -408,6 +430,124 @@ resource "google_service_account" "vm" {
   project      = var.gcp_project_id
 }
 
+# --- Artifacts (docs/artifacts.md; spec 2026-09-15) ---------------
+#
+# Off by default (var.artifacts_enabled). A dedicated bucket — never the
+# distribution mirror's — because artifact blobs are author content with
+# their own retention (versioned, 30-day soft delete, noncurrent versions
+# purged after 30 days) and their own access story (an HMAC key scoped to
+# THIS bucket only, not the VM SA's general storage.objectAdmin, which does
+# not exist).
+
+resource "random_id" "artifacts_bucket" {
+  count       = var.artifacts_enabled || var.artifacts_keep_bucket ? 1 : 0
+  byte_length = 4
+}
+
+resource "google_storage_bucket" "artifacts" {
+  count                       = var.artifacts_enabled || var.artifacts_keep_bucket ? 1 : 0
+  name                        = "agnes-${var.customer_name}-artifacts-${random_id.artifacts_bucket[0].hex}"
+  project                     = var.gcp_project_id
+  location                    = var.region
+  uniform_bucket_level_access = true
+
+  lifecycle {
+    # A bucket created before the random suffix keeps its name; dropping this
+    # would replace it, and the replacement destroys every stored artifact.
+    ignore_changes = [name]
+
+    precondition {
+      condition     = !var.artifacts_enabled || length(local.artifacts_hosts_in_use) > 0
+      error_message = "artifacts_enabled = true needs a reader host on at least one VM — set artifacts_host (prod) or an instance's own artifacts_host; the reader host has no same-origin fallback."
+    }
+    precondition {
+      condition     = !var.artifacts_enabled || length(distinct(local.artifacts_hosts_in_use)) == length(local.artifacts_hosts_in_use)
+      error_message = "two VMs resolve to the same artifacts_host — each instance needs its own reader hostname (DNS can point a name at only one of them)."
+    }
+    precondition {
+      condition = alltrue([
+        for inst in local.all_instances : !contains(
+          compact([inst.domain, try(inst.domain_alias, "")]),
+          local.artifacts_host_by_vm[inst.name],
+        )
+      ])
+      error_message = "an instance's artifacts_host equals its domain or domain_alias — the reader host must be a separate hostname, and two Caddy site blocks sharing one address stop Caddy from starting."
+    }
+  }
+
+  versioning {
+    enabled = true
+  }
+
+  # Belt-and-suspenders retention: soft delete recovers a HARD delete (bucket
+  # or object) for 30 days; the lifecycle rule below only ever removes
+  # NONCURRENT versions the two-phase blob-delete outbox has already
+  # superseded, never a live object.
+  soft_delete_policy {
+    retention_duration_seconds = 2592000 # 30 days
+  }
+
+  lifecycle_rule {
+    condition {
+      days_since_noncurrent_time = 30
+    }
+    action {
+      type = "Delete"
+    }
+  }
+}
+
+# HMAC key on the VM's own service account — this is what
+# artifacts.object_store.access_key_env / secret_key_env resolve to (S3
+# SigV4 credentials for the GCS S3-interop endpoint). Scoped access below
+# (vm_artifacts_bucket) is what actually limits what the key can reach;
+# the key itself carries no permissions of its own.
+resource "google_storage_hmac_key" "artifacts" {
+  count                 = local.artifacts_hmac ? 1 : 0
+  project               = var.gcp_project_id
+  service_account_email = google_service_account.vm.email
+}
+
+resource "google_secret_manager_secret" "artifacts_access_key" {
+  count     = local.artifacts_hmac ? 1 : 0
+  secret_id = "agnes-${var.customer_name}-artifacts-access-key"
+  project   = var.gcp_project_id
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "artifacts_access_key" {
+  count       = local.artifacts_hmac ? 1 : 0
+  secret      = google_secret_manager_secret.artifacts_access_key[0].id
+  secret_data = google_storage_hmac_key.artifacts[0].access_id
+}
+
+resource "google_secret_manager_secret" "artifacts_secret_key" {
+  count     = local.artifacts_hmac ? 1 : 0
+  secret_id = "agnes-${var.customer_name}-artifacts-secret-key"
+  project   = var.gcp_project_id
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "artifacts_secret_key" {
+  count       = local.artifacts_hmac ? 1 : 0
+  secret      = google_secret_manager_secret.artifacts_secret_key[0].id
+  secret_data = google_storage_hmac_key.artifacts[0].secret
+}
+
+# roles/storage.objectAdmin scoped to the artifacts bucket ONLY — the VM
+# service account otherwise has no bucket-level storage grant at all, so this
+# is strictly additive and cannot reach any other bucket in the project.
+resource "google_storage_bucket_iam_member" "vm_artifacts_bucket" {
+  count  = var.artifacts_enabled ? 1 : 0
+  bucket = google_storage_bucket.artifacts[0].name
+  role   = "roles/storage.objectAdmin"
+  member = "serviceAccount:${google_service_account.vm.email}"
+}
+
 # Grant read access only to the JWT secret this module owns.
 # Not project-wide — if the customer adds unrelated secrets (e.g. Stripe key)
 # to the same project, Agnes VM must NOT be able to read them.
@@ -444,14 +584,54 @@ resource "google_secret_manager_secret_iam_member" "vm_runtime" {
   member    = "serviceAccount:${google_service_account.vm.email}"
 }
 
+# The artifacts HMAC credentials ride the SAME runtime_secret_env
+# mechanism as every other app-level secret (Anthropic, Slack, ...) rather
+# than a bespoke template variable — the module merges its own two entries
+# into the caller-supplied map, so the generic IAM grant below and the
+# generic startup-script env-injection loop pick them up unmodified.
+locals {
+  artifacts_hmac = var.artifacts_enabled && var.artifacts_store_backend == "s3"
+  artifacts_secret_env = local.artifacts_hmac ? {
+    (google_secret_manager_secret.artifacts_access_key[0].secret_id) = "AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY"
+    (google_secret_manager_secret.artifacts_secret_key[0].secret_id) = "AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY"
+  } : {}
+  runtime_secret_env_effective = merge(var.runtime_secret_env, local.artifacts_secret_env)
+
+  # The reader host each VM serves, "" = Artifacts off on that VM. A VM's own
+  # `artifacts_host` wins; the module-wide `var.artifacts_host` applies to the
+  # PROD VM only — module variables reach every VM of the call, and two VMs
+  # claiming one hostname means one of them serves a name DNS never sends it
+  # (and loops on its certificate). A dev VM gets Artifacts by naming its own.
+  artifacts_host_by_vm = {
+    for inst in local.all_instances : inst.name => (
+      !var.artifacts_enabled ? "" :
+      try(inst.artifacts_host, "") != "" ? inst.artifacts_host :
+      inst.name == var.prod_instance.name ? var.artifacts_host : ""
+    )
+  }
+  artifacts_hosts_in_use = compact(values(local.artifacts_host_by_vm))
+}
+
 # Grant read access to secrets that get auto-injected as .env entries (Anthropic,
-# Anthropic, Slack, etc.) per var.runtime_secret_env. The startup script
-# iterates this map and writes one `<env_var>=$(gcloud secrets ...)` line
-# per entry to /opt/agnes/.env.
+# Anthropic, Slack, etc.) per var.runtime_secret_env (plus the artifacts
+# entries merged in above). The startup script iterates this map and writes
+# one `<env_var>=$(gcloud secrets ...)` line per entry to /opt/agnes/.env.
 resource "google_secret_manager_secret_iam_member" "vm_runtime_env" {
-  for_each  = var.runtime_secret_env
+  for_each  = local.runtime_secret_env_effective
   project   = var.gcp_project_id
   secret_id = each.key
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.vm.email}"
+}
+
+# Same grant for secret names that only a per-VM `runtime_secret_env` map
+# names. The shared VM SA means the grant is module-wide even though the
+# .env line is not — per-VM scopes which instance HOLDS the value, not which
+# one could read it (see the OAuth note below).
+resource "google_secret_manager_secret_iam_member" "vm_runtime_env_per_vm" {
+  for_each  = local.per_vm_runtime_secret_env_keys
+  project   = var.gcp_project_id
+  secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${google_service_account.vm.email}"
 }
@@ -488,16 +668,6 @@ resource "google_secret_manager_secret_iam_member" "vm_dispatcher" {
 # it twice errors the apply.
 resource "google_secret_manager_secret_iam_member" "vm_kai_agent" {
   for_each  = local.kai_agent_secrets
-  project   = var.gcp_project_id
-  secret_id = each.value
-  role      = "roles/secretmanager.secretAccessor"
-  member    = "serviceAccount:${google_service_account.vm.email}"
-}
-
-# Per-VM OTLP headers secret (opt-in trace export) — read-only, only for the
-# VMs that set otlp_headers_secret, minus anything already granted above.
-resource "google_secret_manager_secret_iam_member" "vm_otlp" {
-  for_each  = local.otlp_secrets
   project   = var.gcp_project_id
   secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
@@ -704,6 +874,11 @@ resource "google_compute_address" "ip" {
   })
 }
 
+resource "terraform_data" "artifacts_store_backend" {
+  for_each         = { for inst in local.all_instances : inst.name => inst }
+  triggers_replace = local.artifacts_host_by_vm[each.key] != "" ? var.artifacts_store_backend : ""
+}
+
 resource "google_compute_instance" "vm" {
   for_each = { for inst in local.all_instances : inst.name => inst }
 
@@ -735,7 +910,7 @@ resource "google_compute_instance" "vm" {
 
   boot_disk {
     initialize_params {
-      image = "ubuntu-os-cloud/ubuntu-2404-lts-amd64"
+      image = var.boot_image
       size  = each.value.disk_size_gb
       type  = "pd-ssd"
     }
@@ -799,21 +974,41 @@ resource "google_compute_instance" "vm" {
     # 2026-08) — the app-visible value rides `instance_branding_b64`'s
     # `data_source.type` first-boot seed instead. See
     # `instance_data_source_map` above.
-    data_source                     = var.data_source
-    keboola_stack_url               = var.keboola_stack_url
+    data_source       = var.data_source
+    keboola_stack_url = var.keboola_stack_url
+    # #2515 credential-endpoint egress. Assembled here rather than in the
+    # shell so "which leaves are pinned" is reviewable in the plan diff, and
+    # so an instance with no `keboola_stack_url` renders an empty string
+    # (= nothing pinned) instead of three locks pointing at "".
+    config_endpoint_locks = join(",", compact(concat(
+      var.pin_keboola_endpoints && var.keboola_stack_url != "" ? [
+        "data_source.keboola.stack_url=${var.keboola_stack_url}",
+        "auth.keboola.stack_url=${var.keboola_stack_url}",
+        "auth.keboola.oauth_host=${var.keboola_stack_url}",
+      ] : [],
+      [var.config_endpoint_locks],
+    )))
+    llm_base_url_host_allowlist     = var.llm_base_url_host_allowlist
     seed_admin_email                = var.seed_admin_email
     seed_admin_password             = var.enable_seed_password ? var.seed_admin_password : ""
     role                            = each.value.role
     oauth_client_id_secret_name     = try(local.per_vm_oauth[each.value.name].id, "")
     oauth_client_secret_secret_name = try(local.per_vm_oauth[each.value.name].secret, "")
-    runtime_secret_env              = var.runtime_secret_env
-    runtime_secret_env_multiline    = var.runtime_secret_env_multiline
+    # Per-VM entries win, by secret name AND by destination env var — see
+    # local.merged_runtime_secret_env for why the second half is not free.
+    runtime_secret_env           = local.merged_runtime_secret_env[each.value.name]
+    runtime_secret_env_multiline = var.runtime_secret_env_multiline
     # home_route / studio_enabled are likewise NOT forwarded as separate
     # template vars (D1, 2026-08) — see the theme note above; both
     # ride instance_branding_b64 now.
-    data_apps_enabled             = each.value.data_apps_enabled
-    data_apps_subdomain_base      = each.value.data_apps_subdomain_base
-    data_apps_runtime_image       = var.data_apps_runtime_image
+    data_apps_enabled        = each.value.data_apps_enabled
+    data_apps_subdomain_base = each.value.data_apps_subdomain_base
+    data_apps_runtime_image  = var.data_apps_runtime_image
+    # Artifacts: "" host renders no .env lines (feature off on this VM).
+    artifacts_host                = local.artifacts_host_by_vm[each.value.name]
+    artifacts_bucket              = var.artifacts_enabled ? try(google_storage_bucket.artifacts[0].name, "") : ""
+    artifacts_prefix              = "agnes/artifacts/${each.value.name}"
+    artifacts_store_backend       = var.artifacts_store_backend
     enable_watchdog               = var.enable_watchdog
     cloud_logging_logs_active     = local.cloud_logging_logs_active
     alert_webhook_url             = var.alert_webhook_url
@@ -847,17 +1042,12 @@ resource "google_compute_instance" "vm" {
     # rewrites .env from scratch on every boot, so a hand-set value would
     # silently drop back to 0 at the next one.
     kai_sandbox_warm_pool = each.value.kai_sandbox_warm_pool
-    # Opt-in OTLP export (per-VM) + the deployment label. Only the SECRET
-    # NAME reaches the template; the startup script fetches the value.
-    otlp_endpoint        = each.value.otlp_endpoint
-    otlp_headers_secret  = each.value.otlp_headers_secret
-    otlp_capture_content = each.value.otlp_capture_content ? "1" : "0"
-    deployment_env       = each.value.deployment_env != "" ? each.value.deployment_env : each.value.name
+    deployment_env        = each.value.deployment_env != "" ? each.value.deployment_env : each.value.name
     # Per-VM override first, module-wide pin otherwise (see the instance
     # object's kai_agent_image field).
     kai_agent_image             = each.value.kai_agent_image != "" ? each.value.kai_agent_image : var.kai_agent_image
     kai_agent_jwt_secret        = var.kai_agent_jwt_secret
-    kai_agent_e2b_key_secret    = var.kai_agent_e2b_key_secret
+    kai_agent_e2b_key_secret    = each.value.kai_agent_e2b_key_secret != "" ? each.value.kai_agent_e2b_key_secret : var.kai_agent_e2b_key_secret
     extraction_worker_enabled   = each.value.extraction_worker_enabled
     extraction_worker_image     = var.extraction_worker_image
     extraction_worker_mem_limit = each.value.extraction_worker_mem_limit
@@ -889,7 +1079,8 @@ resource "google_compute_instance" "vm" {
   # To propagate module changes, use:
   #   terraform apply -replace='module.agnes.google_compute_instance.vm["agnes-prod"]'
   lifecycle {
-    ignore_changes = [metadata_startup_script]
+    ignore_changes       = [metadata_startup_script]
+    replace_triggered_by = [terraform_data.artifacts_store_backend[each.key]]
 
     # Enabling the dispatcher without its module-wide config would boot a VM
     # whose startup script fails loudly halfway (missing secret name renders
@@ -937,7 +1128,7 @@ resource "google_compute_instance" "vm" {
       condition = !each.value.kai_agent_enabled || (
         (each.value.kai_agent_image != "" || var.kai_agent_image != "") &&
         var.kai_agent_jwt_secret != "" &&
-        var.kai_agent_e2b_key_secret != "" &&
+        (each.value.kai_agent_e2b_key_secret != "" || var.kai_agent_e2b_key_secret != "") &&
         contains(keys(var.kai_agent_env), "HOST_AGENT_IDENTITY") &&
         contains(keys(var.kai_agent_env), "CLOUD_LLM_PROVIDER") &&
         (lookup(var.kai_agent_env, "CLOUD_LLM_PROVIDER", "") != "anthropic" || (
@@ -945,7 +1136,7 @@ resource "google_compute_instance" "vm" {
           contains(keys(var.kai_agent_env), "ANTHROPIC_UPSTREAM_API_KEY")
         ))
       )
-      error_message = "kai_agent_enabled=true on instance ${each.value.name} requires an engine image (the instance's own kai_agent_image or the module's), plus kai_agent_jwt_secret and kai_agent_e2b_key_secret on the module, plus kai_agent_env carrying HOST_AGENT_IDENTITY and CLOUD_LLM_PROVIDER (and the ANTHROPIC_UPSTREAM_URL/ANTHROPIC_UPSTREAM_API_KEY pair when the provider is anthropic) — the engine's env validation refuses to boot without them."
+      error_message = "kai_agent_enabled=true on instance ${each.value.name} requires an engine image (the instance's own kai_agent_image or the module's), plus kai_agent_jwt_secret on the module and a kai_agent_e2b_key_secret (the instance's own or the module's), plus kai_agent_env carrying HOST_AGENT_IDENTITY and CLOUD_LLM_PROVIDER (and the ANTHROPIC_UPSTREAM_URL/ANTHROPIC_UPSTREAM_API_KEY pair when the provider is anthropic) — the engine's env validation refuses to boot without them."
     }
 
     # The docker sandbox backend has two halves that only work together: the
@@ -953,6 +1144,15 @@ resource "google_compute_instance" "vm" {
     # rendered by the startup script off these values, so catch a VM that
     # selects the backend with nothing to run (no engine, or no image) at
     # plan time rather than as a 503 on the first chat.
+    precondition {
+      condition = each.value.kai_agent_e2b_key_secret == "" || !contains(setunion(local.kai_e2b_key_reserved_secrets, toset([
+        google_secret_manager_secret.jwt.secret_id,
+        google_secret_manager_secret.session.secret_id,
+        google_secret_manager_secret.postgres.secret_id,
+      ])), each.value.kai_agent_e2b_key_secret)
+      error_message = "kai_agent_e2b_key_secret \"${each.value.kai_agent_e2b_key_secret}\" on instance ${each.value.name} names a secret this module already grants for another purpose (runtime_secret_env, runtime_secret_env_multiline, runtime_secrets, the dispatcher, Datadog, an OAuth client, the engine JWT or the app's own jwt/session/postgres secrets). Give the E2B key its own secret."
+    }
+
     precondition {
       condition     = contains(["e2b", "docker"], each.value.kai_sandbox_backend)
       error_message = "kai_sandbox_backend on instance ${each.value.name} must be \"e2b\" or \"docker\"."
@@ -986,6 +1186,23 @@ resource "google_compute_instance" "vm" {
       condition     = each.value.kai_sandbox_warm_pool >= 0 && each.value.kai_sandbox_warm_pool <= 64 && floor(each.value.kai_sandbox_warm_pool) == each.value.kai_sandbox_warm_pool
       error_message = "kai_sandbox_warm_pool on instance ${each.value.name} must be a whole number of containers between zero and 64 — the gateway reads anything outside that range as 0 and runs no pool at all."
     }
+
+    # Two secrets may not target one env var on the same VM. The plain and
+    # multiline maps write into one .env namespace, and the fetch block names
+    # its shell variables after the destination — so the later fetch wins and
+    # both emitted lines carry it, ordered by the secret names rather than by
+    # any stated precedence. Refused rather than resolved: neither has a
+    # defensible winner.
+    precondition {
+      condition = length(concat(
+        values(local.merged_runtime_secret_env[each.value.name]),
+        values(var.runtime_secret_env_multiline),
+        )) == length(distinct(concat(
+          values(local.merged_runtime_secret_env[each.value.name]),
+          values(var.runtime_secret_env_multiline),
+      )))
+      error_message = "Two secrets target the same env var on instance ${each.value.name}. runtime_secret_env (module-wide + per-VM) and runtime_secret_env_multiline share one .env namespace, so every destination across all three must be distinct."
+    }
   }
 
   # Ensure VM SA has read access to required secrets BEFORE the VM boots — otherwise
@@ -995,12 +1212,17 @@ resource "google_compute_instance" "vm" {
     google_secret_manager_secret_iam_member.vm_session,
     google_secret_manager_secret_iam_member.vm_runtime,
     google_secret_manager_secret_iam_member.vm_runtime_env,
+    google_secret_manager_secret_iam_member.vm_runtime_env_per_vm,
+    google_secret_manager_secret_iam_member.vm_runtime_env_multiline,
     google_secret_manager_secret_iam_member.vm_oauth,
     google_secret_manager_secret_iam_member.vm_dispatcher,
     google_secret_manager_secret_iam_member.vm_kai_agent,
     google_secret_manager_secret_iam_member.vm_datadog,
     google_secret_manager_secret_version.jwt,
     google_secret_manager_secret_version.session,
+    google_secret_manager_secret_version.artifacts_access_key,
+    google_secret_manager_secret_version.artifacts_secret_key,
+    google_storage_bucket_iam_member.vm_artifacts_bucket,
   ]
 }
 

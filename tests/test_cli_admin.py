@@ -4,7 +4,7 @@ import json
 import pytest
 from unittest.mock import patch, MagicMock
 
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 from cli.main import app
 
 runner = CliRunner()
@@ -382,6 +382,34 @@ class TestUnregisterTable:
             result = runner.invoke(app, ["admin", "unregister-table", "nope", "--yes"])
         assert result.exit_code == 1
 
+    def test_unregister_refusal_prints_the_servers_fix(self):
+        detail = {
+            "reason": "collection_owned_table",
+            "table_id": "orders",
+            "collection_id": "col-1",
+            "fix": "delete the file from its collection to remove the table it was ingested into",
+        }
+        with patch("cli.commands.admin.api_delete", return_value=_resp(409, {"detail": detail})):
+            result = runner.invoke(app, ["admin", "unregister-table", "orders", "--yes"])
+        assert result.exit_code == 1
+        assert "collection_owned_table" in result.output
+        assert "delete the file from its collection" in result.output
+        assert "{" not in result.output
+
+    def test_update_refusal_prints_the_servers_fix(self):
+        detail = {
+            "reason": "collection_owned_table",
+            "table_id": "orders",
+            "collection_id": "col-1",
+            "fix": "delete the file from its collection to remove the table it was ingested into",
+        }
+        with patch("cli.commands.admin.api_put", return_value=_resp(409, {"detail": detail})):
+            result = runner.invoke(app, ["admin", "update-table", "orders", "--source-type", "local"])
+        assert result.exit_code == 1
+        assert "collection_owned_table" in result.output
+        assert "delete the file from its collection" in result.output
+        assert "{" not in result.output
+
     def test_unregister_prompts_without_yes(self):
         """Without --yes, the CLI confirms before destructive action."""
         with patch("cli.commands.admin.api_delete", return_value=_resp(204)) as d:
@@ -537,7 +565,7 @@ def test_admin_set_role_returns_hardfail():
     with a non-zero exit code and a message pointing at the replacement
     (group memberships)."""
     from cli.commands.admin import admin_app
-    from typer.testing import CliRunner
+    from tests._cli import CliRunner
 
     runner = CliRunner()
     result = runner.invoke(admin_app, ["set-role", "abc", "admin"])

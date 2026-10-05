@@ -24,6 +24,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from connectors.keboola.storage_api import StorageApiError
+from tests._system_db import migrated_system_db
 
 
 # ---- classifier -------------------------------------------------------------
@@ -80,10 +81,15 @@ def fake_registry_one_row(monkeypatch, tmp_path):
         def get_last_sync(self, _id):
             return None
 
-        def set_error(self, table_id, msg):
+        def get_table_state(self, _id):
+            # #2606: the cadence gate resolves the whole ROW now, so it can
+            # honour `key_kind`. Never-synced double: no row.
+            return None
+
+        def set_error(self, table_id, msg, key_kind=None):
             self.set_error_calls.append((table_id, msg))
 
-        def set_skipped(self, table_id, reason):
+        def set_skipped(self, table_id, reason, key_kind=None):
             pass
 
         def update_sync(self, **kw):
@@ -134,14 +140,11 @@ def test_materialized_pass_no_flag_on_transient_error(fake_registry_one_row):
 
 
 def _seed_bq_only_registry(tmp_path):
-    import duckdb
 
-    from src.db import _ensure_schema
     from src.repositories.table_registry import TableRegistryRepository
 
     db_path = tmp_path / "system.duckdb"
-    conn = duckdb.connect(str(db_path))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(db_path))
     TableRegistryRepository(conn).register(
         id="m1",
         name="m1",

@@ -2,6 +2,8 @@
 
 import pytest
 
+from tests._system_db import migrated_system_db
+
 
 @pytest.fixture(autouse=True)
 def _clear_email_cache():
@@ -132,12 +134,10 @@ class TestRunWritersStampClientKind:
 def test_v104_backfill_rewrites_email_user_ids(tmp_path):
     """The v104 migration maps audit_log.user_id emails → users.id where the
     email resolves to exactly one account; unresolvable emails stay put."""
-    import duckdb as _duckdb
 
-    from src.db import _ensure_schema, _v103_to_v104
+    from src.db import _v103_to_v104
 
-    conn = _duckdb.connect(str(tmp_path / "mig.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "mig.duckdb"))
     conn.execute(
         "INSERT INTO users (id, email) VALUES ('u-1', 'a@b.c'), "
         "('u-2', 'dup@b.c'), ('u-3', 'DUP@b.c')"
@@ -159,14 +159,11 @@ def test_v104_backfill_rewrites_email_user_ids(tmp_path):
 
 
 def test_log_autofills_duration_from_request_context(tmp_path):
-    import duckdb as _duckdb
 
     from src.audit_context import mark_request_start
-    from src.db import _ensure_schema
     from src.repositories.audit import AuditRepository
 
-    conn = _duckdb.connect(str(tmp_path / "dur.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "dur.duckdb"))
     repo = AuditRepository(conn)
     # outside a request scope → NULL duration (contextvar default)
     repo.log(user_id="u1", action="no.scope")

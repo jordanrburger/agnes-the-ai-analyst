@@ -45,12 +45,15 @@ import pytest
 WORKSPACE_CLAUDE_MD = Path("app/initial_workspace_default/CLAUDE.md")
 SERVER_DEFAULT_TEMPLATE = Path("config/claude_md_template.txt")
 DOCKER_SANDBOX = Path("app/initial_workspace_default/docker-sandbox/Dockerfile")
+BUILTIN_ANALYST_SKILL = Path("src/_builtin_marketplace/plugins/agnes-analyst/skills/agnes-analyst/SKILL.md")
 CLOUD_CHAT_DOC = Path("docs/cloud-chat.md")
 TOUR_JS = Path("app/web/static/js/tour.js")
 CHAT_JS = Path("app/web/static/js/chat.js")
 CHAT_CSS = Path("app/web/static/css/chat.css")
 CHAT_HTML = Path("app/web/templates/chat.html")
 MARKED_JS = Path("app/web/static/vendor/marked.min.js")
+# The sanitizer every rendered answer goes through (moved out of chat.js, ADR-PV-1).
+MARKDOWN_SAFE_JS = Path("app/web/static/js/components/markdown_safe.js")
 
 
 def _read(p: Path) -> str:
@@ -345,7 +348,7 @@ def test_the_section_now_teaches_a_documents_only_worked_example_too():
         r"however you reached it",
         checked,
     ), "the section must say plainly that a file the prose names is a document: claim regardless of how it was found"
-    assert "fact_search" not in section, (
+    assert "graph_search" not in section, (
         "facts is off by default (app/instance_config.py) — naming the specific tool here would "
         "steer every default instance at a tool call that does not exist for it"
     )
@@ -540,6 +543,181 @@ def test_the_sandbox_image_carries_the_curated_office_package_allowlist():
         assert pkg in body, f"{DOCKER_SANDBOX} must bake {pkg.rstrip('>=')} in"
 
 
+def test_the_sandbox_image_carries_jq_because_the_catalog_rails_pipe_through_it():
+    """Third one of these, with an apt package instead of a pip one (#2691).
+
+    The catalog-discovery rails the sandbox agent is handed are pipes —
+    ``agnes catalog --json | jq '.tables[] | select(.id=="<id>")'`` — and the
+    image shipped no ``jq``, so the turn died at ``jq: command not found``.
+    Nothing in the sandbox could fix that: no root, and under
+    ``chat.docker_egress_mode: none`` no route to the apt mirrors either, so
+    the agent silently degraded to a worse discovery path.
+
+    Every half is asserted, and none by substring. ``"jq" in body`` would be
+    satisfied by the *comment* above the install line explaining why jq is
+    there, so deleting the package would leave this green — hence the match on
+    the install instruction itself. And phrasing this as "IF a prompt asks for
+    jq THEN the image must ship it" would pass the day a render stops
+    producing the rail for an unrelated reason, which is exactly when a
+    vacuous guard is worth nothing: so the rails are pinned too. Dropping one
+    therefore fails here, which is the point — whoever removes it has to see
+    the package and the other rail and decide about them deliberately.
+
+    There are two rails, not one, and both reach the same sandbox: the
+    rendered workspace ``CLAUDE.md``, and the built-in ``agnes-analyst``
+    marketplace skill, which ``seed_builtin_marketplace`` publishes and
+    ``WorkdirManager``'s convergence lays into the workspace as a plugin tree
+    (``_reconcile_marketplace_tree``). The first guard written here covered
+    only the prompt, which would have let someone retire that one rail and
+    delete a package the skill still needs.
+    """
+    md = _rendered_server_default_claude_md(is_sandbox=True)
+    assert "| jq " in md, (
+        "the sandbox prompt no longer pipes a command through jq — if that is deliberate, "
+        f"check {BUILTIN_ANALYST_SKILL} too and, if neither rail is left, drop jq from "
+        f"{DOCKER_SANDBOX} and delete this guard in the same change"
+    )
+    assert "| jq " in _read(BUILTIN_ANALYST_SKILL), (
+        f"the built-in agnes-analyst skill no longer pipes through jq — same call as above, "
+        f"the other rail is the rendered {SERVER_DEFAULT_TEMPLATE}"
+    )
+    body = _read(DOCKER_SANDBOX)
+    assert re.search(r"apt-get install[^\n]*\bjq\b", body), (
+        f"{DOCKER_SANDBOX} must install jq: the workspace CLAUDE.md pipes "
+        "`agnes catalog --json` through it and a sandbox can neither install nor "
+        "download it at runtime"
+    )
+
+
+def test_the_sandbox_image_carries_slide_rendering_tools():
+    """TEAG-26: an agent authors a deck with `python-pptx` (baked in above) but
+    has no way to look at what it built — a slide can parse as valid OOXML and
+    still render with overlapping text boxes or a stretched image. Same trap as
+    matplotlib and jq: under `chat.docker_egress_mode: none` the sandbox has no
+    route to apt mirrors once it is running, so this has to be baked into the
+    image or the self-review loop can never work.
+
+    Asserted on the install instruction itself, not just anywhere in the file,
+    for the same reason as the jq guard above: a comment naming the packages
+    would otherwise satisfy a substring check even after the packages were
+    dropped from the actual `apt-get install` line.
+    """
+    body = _read(DOCKER_SANDBOX)
+    assert re.search(r"apt-get install[^\n]*\blibreoffice-impress\b", body), (
+        f"{DOCKER_SANDBOX} must install libreoffice-impress: it converts an agent's own "
+        "`.pptx` to PDF so it can be rendered to PNG for self-review before delivery (TEAG-26)"
+    )
+    assert re.search(r"apt-get install[^\n]*\bpoppler-utils\b", body), (
+        f"{DOCKER_SANDBOX} must install poppler-utils: `pdftoppm` rasterizes the converted "
+        "PDF to PNG so the agent can look at its own slides (TEAG-26)"
+    )
+    assert re.search(r"apt-get install[^\n]*\bfonts-liberation\b", body), (
+        f"{DOCKER_SANDBOX} must install fonts-liberation: without it "
+        "--no-install-recommends leaves only DejaVu/OpenSymbol, so LibreOffice substitutes "
+        "a font for python-pptx's default Calibri theme on every conversion. Substituted "
+        "glyphs have different widths, so the preview can wrap or overflow differently than "
+        "the delivered deck actually will in Office, defeating the review it exists for "
+        "(Devin review on PR #2740)"
+    )
+
+
+def test_the_sandbox_image_carries_document_conversion_tools():
+    """TEAG-220: the image installed `libreoffice-impress` for the slide
+    self-review loop (TEAG-26) but never `libreoffice-writer`/
+    `libreoffice-calc` — so an agent authoring a `.docx`/`.xlsx` has no
+    `soffice` component able to convert it and silently skips the same
+    visual self-check a `.pptx` gets, even though the packages are cheap
+    additions to an image that already carries the LibreOffice apt
+    dependencies.
+
+    Asserted on the install instruction itself, same reason as the
+    `libreoffice-impress` guard above: a comment naming the packages would
+    otherwise satisfy a substring check even after they were dropped from
+    the actual `apt-get install` line.
+    """
+    body = _read(DOCKER_SANDBOX)
+    assert re.search(r"apt-get install[^\n]*\blibreoffice-writer\b", body), (
+        f"{DOCKER_SANDBOX} must install libreoffice-writer: it converts an agent's own "
+        "`.docx` to PDF so it can be rendered to PNG for self-review before delivery (TEAG-220)"
+    )
+    assert re.search(r"apt-get install[^\n]*\blibreoffice-calc\b", body), (
+        f"{DOCKER_SANDBOX} must install libreoffice-calc: it converts an agent's own "
+        "`.xlsx` to PDF so it can be rendered to PNG for self-review before delivery (TEAG-220)"
+    )
+
+
+def test_the_workspace_prompt_teaches_the_slide_render_review_workflow():
+    """Pre-installing the packages (test above) is necessary but not
+    sufficient — an agent that doesn't know `soffice`/`pdftoppm` exist, or
+    when to reach for them, never uses them. Pins the bundled fallback file;
+    see the sibling below for the server-rendered default."""
+    md = _prose(WORKSPACE_CLAUDE_MD)
+    assert "soffice --headless" in md, (
+        "the workspace prompt must teach the pptx-to-pdf conversion step, or the packages "
+        "baked into the sandbox image (TEAG-26) go unused"
+    )
+    assert "pdftoppm" in md, (
+        "the workspace prompt must teach the pdf-to-png step, or the agent has no way to "
+        "actually look at its own slides"
+    )
+    assert "outputs/" in _section(_read(WORKSPACE_CLAUDE_MD), "Slides"), (
+        "the Slides section must say review renders are scratch, not delivery — only the "
+        "final .pptx belongs in outputs/, same rule as Files you produce"
+    )
+
+
+def test_the_server_rendered_default_teaches_the_slide_render_review_workflow():
+    """Same gap as the chart and file-handover rules above: in DEFAULT mode the
+    bundled file is immediately overwritten by this render, so a rule that
+    lives only in the bundled file never reaches an agent on the common
+    path."""
+    md = _collapse_ws(_rendered_server_default_claude_md(is_sandbox=True))
+    assert "soffice --headless" in md
+    assert "pdftoppm" in md
+
+
+def test_a_laptop_workspace_is_not_taught_the_slide_workflow():
+    """The sandbox-only packages (libreoffice-impress, poppler-utils) are not
+    on an analyst's own laptop, so the render-review workflow must stay inside
+    the `is_sandbox` branch — same shape as the outputs/ handover rule."""
+    laptop = _collapse_ws(_rendered_server_default_claude_md(is_sandbox=False))
+    assert "soffice" not in laptop, (
+        "the slide render-review workflow is sandbox-only — a laptop workspace has neither "
+        "libreoffice-impress nor poppler-utils installed"
+    )
+
+
+def test_the_slide_workflow_clears_the_preview_directory_first():
+    """Devin review on PR #2740: `pdftoppm` overwrites each page number it
+    renders but never deletes one, so reviewing a shorter deck after a longer
+    one in the same scratch directory leaves the old deck's trailing slides
+    behind — the agent can mistake a stale PNG for current output and edit the
+    wrong thing. The fix has to run before the FIRST convert of a session too,
+    not just repeats, so it must precede the `soffice` line, not merely follow
+    it."""
+    for md in (_prose(WORKSPACE_CLAUDE_MD), _collapse_ws(_rendered_server_default_claude_md(is_sandbox=True))):
+        assert re.search(r"rm -rf /tmp/slide-preview.*?soffice --headless", md, re.DOTALL), (
+            "the Slides section must clear (or recreate) the scratch preview directory "
+            "before every soffice conversion, or a shorter re-render can leave stale slide "
+            "PNGs from a longer previous deck for the agent to mistakenly review"
+        )
+
+
+def test_the_slide_wording_does_not_drift():
+    """Same pairing as the Charts / Files-you-produce drift guards: two
+    independent files carry this sandbox prose with no shared source, so pin
+    the bundled file equal to the template's `is_sandbox=True` render or an
+    edit to one will silently leave the other behind."""
+    heading = "Slides"
+    bundled = _section(_read(WORKSPACE_CLAUDE_MD), heading)
+    server_default = _section(_rendered_server_default_claude_md(is_sandbox=True), heading)
+    assert bundled == server_default, (
+        f"the sandbox-facing {heading!r} wording differs between {WORKSPACE_CLAUDE_MD} and "
+        f"{SERVER_DEFAULT_TEMPLATE}'s is_sandbox=True branch — keep them identical or this "
+        "guard will always fail"
+    )
+
+
 def test_the_contract_label_matches_what_the_docs_tell_operators_to_expect():
     """The operator note in docs/cloud-chat.md tells the reader to rebuild the
     sandbox image after upgrading Agnes and confirm the new contract with
@@ -561,7 +739,7 @@ def test_the_contract_label_matches_what_the_docs_tell_operators_to_expect():
 
 
 def _dangerous_tags() -> set[str]:
-    block = re.search(r"_DANGEROUS_TAGS = new Set\(\[(.*?)\]\)", _read(CHAT_JS), re.DOTALL)
+    block = re.search(r"_DANGEROUS_TAGS = new Set\(\[(.*?)\]\)", _read(MARKDOWN_SAFE_JS), re.DOTALL)
     assert block, "_DANGEROUS_TAGS moved — re-point this guard"
     return set(re.findall(r'"([a-z]+)"', block.group(1)))
 
@@ -574,7 +752,7 @@ def test_the_sanitizer_keeps_the_chart_channel_open():
     # The blocklist is still doing its job; this is not an argument for a laxer one.
     assert {"script", "iframe", "style", "object"} <= tags
     # …and the attribute pass is what makes an <svg> from an untrusted turn safe.
-    assert 'name.startsWith("on")' in _read(CHAT_JS), "inline handlers must still be stripped"
+    assert 'name.startsWith("on")' in _read(MARKDOWN_SAFE_JS), "inline handlers must still be stripped"
 
 
 def test_smil_and_foreignobject_stay_blocked():
@@ -711,10 +889,9 @@ def test_marked_passes_a_matplotlib_shaped_svg_through_intact():
 def test_the_scheme_allowlist_rejects_a_data_uri_image():
     """Half two: the obvious alternative (`![](data:image/png;base64,…)`) is
     stripped to a broken image, which is why the prompt rule forbids it. Runs
-    the real regex out of chat.js, not a copy of it."""
+    the real regex out of markdown_safe.js, not a copy of it."""
     node = _node()
-    chat = _read(CHAT_JS)
-    decl = re.search(r"const _SAFE_URL_SCHEME_RE = .*?;", chat)
+    decl = re.search(r"const _SAFE_URL_SCHEME_RE = .*?;", _read(MARKDOWN_SAFE_JS))
     assert decl, "_SAFE_URL_SCHEME_RE moved — re-point this guard"
     cases = [
         "data:image/png;base64,AAA",
@@ -733,6 +910,222 @@ def test_the_scheme_allowlist_rejects_a_data_uri_image():
     assert data_ok is False, "a data: image would render — the prompt rule could be relaxed"
     assert js_ok is False, "javascript: must stay refused"
     assert https_ok is True and relative_ok is True, "ordinary image sources must still work"
+
+
+# A hand-written chart the way a live answer carried it: fenced as ```svg, so
+# the reader saw its markup instead of the chart. The asterisks matter — as a
+# markdown paragraph, "zář*" … "* září" would turn into emphasis.
+_FENCED_CHART = (
+    '<svg viewBox="0 0 960 300" width="960" height="300" xmlns="http://www.w3.org/2000/svg">\n'
+    '<text x="20" y="24" font-weight="bold">Revenue per open day</text>\n'
+    '<polyline points="70,179 172,106 275,104" fill="none" stroke="#8a5a2b"/>\n'
+    '<text x="890" y="260">zář*</text>\n'
+    '<text x="60" y="285" fill="#777">* září jen do 26. 9.</text>\n'
+    "</svg>"
+)
+
+
+def _svg_fence_helpers() -> str:
+    block = re.search(r"// ── svg fence helpers ──.*?// ── end svg fence helpers ──", _read(CHAT_JS), re.DOTALL)
+    assert block, "the svg fence helper block moved — re-point this guard"
+    return block.group(0)
+
+
+def _render_answer(md: str, *, answer: bool = True) -> str:
+    """Parse ``md`` the way ``renderAnswerMarkdown`` hands it to marked (or,
+    with ``answer=False``, the way every other ``renderMarkdownSafe`` caller
+    does), running the shipped helper block — not a copy of it."""
+    node = _node()
+    opts = "answerParseOptions()" if answer else "undefined"
+    script = (
+        f"const marked = require({json.dumps(str(MARKED_JS.resolve()))});\n"
+        + _svg_fence_helpers()
+        + f"\nprocess.stdout.write(marked.parse({json.dumps(md)}, {opts}));\n"
+    )
+    # A bounded run: a helper that backtracks on hostile input fails the test
+    # instead of hanging the suite.
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False, timeout=20)
+    assert out.returncode == 0, f"node failed:\n{out.stderr}"
+    return out.stdout
+
+
+def test_a_fenced_svg_chart_renders_as_the_chart():
+    """The chart channel is raw inline ``<svg>``, but a model that wrote the SVG
+    by hand reads it as code and fences it. The fence must not cost the reader
+    the chart: the document comes out verbatim, top-level (which is what the
+    ``.msg-body > svg`` containment rule targets), and the rest of the answer
+    still renders as markdown."""
+    html = _render_answer(f"```svg\n{_FENCED_CHART}\n```\n\n## Závěr\n\nSíť roste.\n")
+    assert "<pre>" not in html and "language-svg" not in html, "the chart still renders as a code block"
+    assert html.startswith('<svg viewBox="0 0 960 300"'), "the chart must be a top-level block"
+    assert '<text x="60" y="285" fill="#777">* září jen do 26. 9.</text>' in html, (
+        "the chart's text must come through untouched — no markdown emphasis inside it"
+    )
+    assert "<h2>Závěr</h2>" in html, "the answer after the chart must still render"
+
+
+@pytest.mark.parametrize("close", ["</svg >", "</svg\n>", "</SVG>"])
+def test_any_valid_spelling_of_the_root_end_tag_renders(close):
+    """XML allows whitespace between an end tag's name and its ``>``, and the
+    HTML parser that finally reads the chart ignores case — a hand-written
+    chart ending in any of these is still one complete document."""
+    html = _render_answer(f'```svg\n<svg viewBox="0 0 10 10"><circle r="5"/>{close}\n```\n')
+    assert html.startswith('<svg viewBox="0 0 10 10">'), f"expected the chart, got:\n{html}"
+
+
+@pytest.mark.parametrize(
+    "inner",
+    [
+        pytest.param("<!-- example: </svg > -->", id="in-a-comment"),
+        pytest.param("<text><![CDATA[a </svg> b]]></text>", id="in-cdata"),
+        pytest.param("<?label <!-- </svg> ?>", id="in-a-processing-instruction"),
+    ],
+)
+def test_an_end_tag_inside_a_comment_or_cdata_does_not_close_the_root(inner):
+    """A literal ``</svg>`` inside a comment, a CDATA section or a processing
+    instruction closes nothing — to the HTML parser that reads the chart, a
+    ``<?…`` runs to its first ``>``, which here is the one ending ``</svg>``
+    itself. The root's own end tag is the first one OUTSIDE them."""
+    html = _render_answer(f'```svg\n<svg viewBox="0 0 10 10">{inner}<circle r="5"/></svg>\n```\n')
+    assert html.startswith('<svg viewBox="0 0 10 10">'), f"expected the chart, got:\n{html}"
+
+
+def test_a_label_whose_lowercase_is_longer_still_renders():
+    """``"İ".toLowerCase()`` is two code units, so offsets found in a
+    lowercased copy of the fence stop pointing into the fence itself — an
+    Istanbul label must not turn the chart back into code."""
+    html = _render_answer('```svg\n<!-- İ -->\n<svg viewBox="0 0 10 10"><text>İstanbul</text></svg>\n```\n')
+    assert html.startswith('<svg viewBox="0 0 10 10"><text>İstanbul</text></svg>'), html
+
+
+def test_a_matplotlib_file_fenced_as_xml_renders_without_its_prolog():
+    """matplotlib's file opens with an XML prolog, a doctype and a comment —
+    which is what makes a model fence it as ``xml``. Only the ``<svg>`` goes
+    into the page."""
+    svg_file = (
+        '<?xml version="1.0" encoding="utf-8" standalone="no"?>\n'
+        '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"\n'
+        '  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n'
+        "<!-- Created with matplotlib -->\n"
+        '<svg xmlns="http://www.w3.org/2000/svg" width="460pt" height="200pt" viewBox="0 0 460 200">\n'
+        ' <g id="figure_1"><text x="20" y="30">Q1</text></g>\n'
+        "</svg>\n"
+    )
+    html = _render_answer(f"```xml\n{svg_file}```\n")
+    assert "<pre>" not in html
+    assert html.startswith('<svg xmlns="http://www.w3.org/2000/svg"'), "the prolog must not reach the page"
+    assert '<text x="20" y="30">Q1</text>' in html
+
+
+@pytest.mark.parametrize(
+    "fence",
+    [
+        pytest.param("```python\nprint('<svg></svg>')\n```\n", id="another-language"),
+        pytest.param('```svg\n<svg viewBox="0 0 10 10">\n<text>half</text>\n', id="still-streaming"),
+        pytest.param('```svg\n<svg viewBox="0 0 10 10"></svg>\nand a note\n```\n', id="prose-after-the-document"),
+        pytest.param('```html\n<div><svg viewBox="0 0 10 10"></svg></div>\n```\n', id="markup-around-it"),
+        pytest.param(
+            '```svg\n<svg viewBox="0 0 10 10"></svg>\nExplanation\n<svg viewBox="0 0 10 10"></svg>\n```\n',
+            id="two-documents-with-prose-between",
+        ),
+        pytest.param(
+            '```svg\n<svg viewBox="0 0 10 10"></svg><svg viewBox="0 0 10 10"></svg>\n```\n',
+            id="two-documents-back-to-back",
+        ),
+        pytest.param('```svg\n<!-- a note\n<svg viewBox="0 0 10 10"></svg>\n```\n', id="unterminated-comment"),
+        # The HTML parser, not an XML one, reads the chart — each of these ends
+        # the root early there, so the fence is not one document to it.
+        pytest.param(
+            '```svg\n<svg viewBox="0 0 10 10"><?pi a > </svg> ?><circle r="5"/></svg>\n```\n',
+            id="pi-ended-by-its-first-bracket",
+        ),
+        pytest.param(
+            '```svg\n<svg viewBox="0 0 10 10"><!-- a --!> </svg> <circle r="5"/> --></svg>\n```\n',
+            id="comment-ended-by-bang-bracket",
+        ),
+        pytest.param(
+            '```svg\n<svg viewBox="0 0 10 10"><!--></svg><circle r="5"/><!-- --></svg>\n```\n',
+            id="abruptly-closed-comment",
+        ),
+        pytest.param(
+            '```svg\n<svg viewBox="0 0 10 10"></svg x><circle r="5"/></svg>\n```\n',
+            id="end-tag-with-junk-attribute",
+        ),
+        pytest.param('```svg\n<svg-chart viewBox="0 0 10 10"></svg>\n```\n', id="root-is-another-element"),
+        # Only the XML spelling of the root's end tag ends a chart. HTML would
+        # tokenize a quoted attribute here, but a chart never needs one, and
+        # declining it keeps every mistake on the "shows as code" side.
+        pytest.param('```svg\n<svg viewBox="0 0 10 10"><circle r="5"/></svg x=">">\n```\n', id="end-tag-quoted-bracket"),
+        pytest.param('```svg\n<svg viewBox="0 0 10 10"><circle r="5"/></svg x=">\n```\n', id="end-tag-open-quote"),
+    ],
+)
+def test_a_fence_that_is_not_one_svg_document_stays_code(fence):
+    """Only a body that IS one SVG document renders. A half-streamed one stays
+    code until its ``</svg>`` arrives; anything else is code the author meant
+    to show."""
+    html = _render_answer(fence)
+    assert html.startswith("<pre><code"), f"expected a code block, got:\n{html}"
+
+
+def test_a_run_of_comments_before_no_svg_is_rejected_in_linear_time():
+    """An answer streams through this check on every render tick, so it must
+    stay linear on hostile input. The first version was a regex whose repeated
+    lazy comment group backtracked across every way of splitting a comment
+    run: measured, 22 comments took 17 ms and each two more roughly tripled
+    it, so this 60-comment fence would have frozen the tab for hours."""
+    html = _render_answer("```svg\n" + "<!-- a -->" * 60 + "x\n```\n")
+    assert html.startswith("<pre><code"), "comments with no document after them are code"
+
+
+def test_many_unfinished_end_tags_are_rejected_in_linear_time():
+    """Each unfinished ``</svg `` used to cost a scan to the end of the fence
+    (``[^>]*`` looking for a ``>`` that never comes), and the stream re-runs
+    the check on every tick. The first unfinished end tag now ends the scan.
+    Sized so the quadratic version blows the subprocess timeout (measured:
+    5.5 s at a quarter of this) while the linear one takes milliseconds."""
+    node = _node()
+    # Built inside node: at 1.2 MB the markdown would not fit on an argv.
+    script = (
+        f"const marked = require({json.dumps(str(MARKED_JS.resolve()))});\n"
+        + _svg_fence_helpers()
+        + '\nconst md = "```svg\\n<svg>" + "</svg ".repeat(200000) + "\\n```\\n";'
+        + "\nprocess.stdout.write(marked.parse(md, answerParseOptions()).slice(0, 40));\n"
+    )
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False, timeout=20)
+    assert out.returncode == 0, f"node failed:\n{out.stderr}"
+    assert out.stdout.startswith("<pre><code"), "an end tag with no closing bracket is not a document yet"
+
+
+def test_only_answers_render_svg_fences():
+    """Plans, tool results and quotes go through ``renderMarkdownSafe`` with no
+    parse options, and keep showing a fence as code — the chart rule is about
+    what an answer means, not a global change to marked."""
+    html = _render_answer(f"```svg\n{_FENCED_CHART}\n```\n", answer=False)
+    assert 'class="language-svg"' in html
+    chat = _read(CHAT_JS)
+    assert "marked.use(" not in chat and "marked.setOptions(" not in chat, (
+        "the svg fence renderer must be per call — a global one reaches every renderMarkdownSafe caller"
+    )
+
+
+def test_a_fenced_chart_goes_through_the_same_sanitizer_as_an_unfenced_one():
+    """The document leaves marked as raw markup, so the answer's parse options
+    must reach the ONE shared renderer, which parses into its inert template
+    BEFORE the sanitizer walks it — a fenced chart gets no trust an unfenced
+    one does not have. The executable half (an `onload` the options emit is
+    stripped) lives in tests/test_markdown_safe_shared.py."""
+    chat = _read(CHAT_JS)
+    fn = re.search(r"function renderMarkdownSafe\(text, parseOptions\) \{.*?\n\}\n", chat, re.DOTALL)
+    assert fn, "renderMarkdownSafe no longer takes parse options — re-point this guard"
+    assert "return window.AgnesMarkdown.render(text, _markdownDecorator(), parseOptions);" in fn.group(0), (
+        "the answer's parse options must reach the shared sanitizing renderer"
+    )
+    shared = _read(MARKDOWN_SAFE_JS)
+    parse_at = shared.find('tpl.innerHTML = window.marked.parse(text || "", parseOptions);')
+    sanitize_at = shared.find("_sanitizeFragment(tpl.content);")
+    assert 0 <= parse_at < sanitize_at, "what the parse options emit must be sanitized after marked emits it"
+    answer = re.search(r"function renderAnswerMarkdown\(content\) \{.*?\n\}\n", chat, re.DOTALL)
+    assert answer and "answerParseOptions()" in answer.group(0), "answers must render svg fences"
 
 
 def test_a_tool_call_row_with_no_tool_name_is_skipped_not_rendered_as_undefined():

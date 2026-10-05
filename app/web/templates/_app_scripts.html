@@ -41,26 +41,39 @@
          treated as ON by the readers, so the switch can only ever be an
          explicit `false`. #}
       window._agOnboardingEnabled = {{ onboarding_enabled() | tojson }};
+      {# The instance's short brand, read by tour.js's `brandShort()` for the
+         popover header and the final step's "Take {brand} to my tools"
+         (#2596). Stamped HERE for both reasons the switch above is: this
+         partial is included from base.html AND base_ds.html, so every page
+         carries it, and it is a classic non-deferred script rather than a
+         module. Stamping it in base_ds.html alone left the three pages still
+         extending base.html (the catalog detail views) with the global
+         undefined — and the rail's checklist can launch the tour from any of
+         them, so a white-labelled instance still read "Agnes is showing you
+         around" there: the very bug #2596 fixes, surviving on three pages.
+         Unlike chat_onboarding.js, tour.js has no server-rendered element to
+         read a `data-brand-short` off, so this global is its only seam. #}
+      window._agBrandShort = {{ instance_brand_short | default('Agnes', true) | tojson }};
+      {# Which rail the welcome tour is describing: under `named_browse_destinations`
+         the Library holds only files, outputs and collections, and two of the
+         tour's cards say so (tour.js reads this once, at module load). #}
+      window._agNamedDestinations = {{ (named_browse_destinations | default(false)) | tojson }};
     </script>
     <!-- Lucide sprite loader (#1503) — injects vendor/lucide-sprite.svg inline
          so `ds.icon()` / `iconEl()` can use SAME-DOCUMENT <use href="#name">
          references (external-document <use> only works in Safari 17.1+).
          See app/web/static/js/icon_sprite.js. -->
     <script src="{{ static_url('js/icon_sprite.js') }}" defer></script>
-    <!-- window.AgnesTime — local-tz timestamp hydrator for <time datetime> tags.
-         See app/web/static/js/datetime.js and the design spec at
-         docs/superpowers/specs/2026-05-26-frontend-timezone-fix-design.md. -->
-    <script src="{{ static_url('js/datetime.js') }}" defer></script>
-    <!-- window.AgnesKindGlyph — THE per-kind glyph set for client-rendered
-         rows, a transcription of the `kind_glyph()` Jinja macro. Loaded
-         globally (not per page) because three surfaces render kinds in JS and
-         each was otherwise keeping its own copy — one of which had already
-         fallen six kinds behind the macro. See js/kind_glyph.js. -->
-    <script src="{{ static_url('js/kind_glyph.js') }}"></script>
-    <!-- window.AgnesIdentity — shared avatar initials + stable color hash, so
-         the user circle renders identically across /admin/users, /admin/adoption,
-         etc. See app/web/static/js/identity.js. -->
-    <script src="{{ static_url('js/identity.js') }}" defer></script>
+    {# window.AgnesTime (datetime.js), window.AgnesIdentity (identity.js) and
+       window.AgnesKindGlyph (kind_glyph.js) used to load here. All three are
+       called from inline page scripts, and everything in this partial is
+       parsed AFTER `{% block content %}` — so from here they could only ever
+       have been parsed after their own callers. kind_glyph.js was the same
+       defect one call deeper: /admin/users builds each row's group chip with
+       `AgnesKindGlyph.groupGlyph()` inside the very `GET /api/users` handler
+       that `AgnesIdentity` already failed in, so a fast endpoint blanked the
+       table either way. They moved to `_shared_globals.html`, included from
+       <head>; see that file for the full story. #}
     <!-- window.AgnesPeopleSearch — the one "find an account by name or
          email" client lookup, so the group drawer's People field and the
          group detail pane's "add someone" search can never drift onto two
@@ -472,6 +485,8 @@
           { label: 'Memory mining (my consent)',  hint: 'privacy',      href: '/me/memory-mining' },
           { label: 'Marketplace',                 hint: 'user',         href: '/marketplace' },
           { label: 'Activity (mine)',             hint: 'user',         href: '/me/activity' },
+          { label: 'What\u2019s new',                  hint: 'user',         href: '/whats-new' },
+          { label: 'Documentation',               hint: 'help',         href: '/documentation' },
           {% if can_report_issue %}
           { label: 'My reports',                  hint: 'user',         href: '/me/issues' },
           {% endif %}

@@ -59,6 +59,18 @@ def env(state_backend, seeded_app_both):
 
     app_id = data_apps_repo().create(slug="survey", name="Survey", owner_user_id="owner1")
 
+    # Deploying needs the authoring capability on top of ownership
+    # (TEAG-138); these tests are about what a deploy does to the catalog.
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    authors = user_groups_repo().create(name="App authors", description="test")
+    user_group_members_repo().add_member("owner1", authors["id"], source="system_seed")
+    resource_grants_repo().create(
+        group_id=authors["id"],
+        resource_type="data_app_authoring",
+        resource_id="data_app_authoring",
+    )
+
     return {
         **seeded_app_both,
         "owner_token": create_access_token("owner1", "owner@test.local"),
@@ -91,6 +103,9 @@ class _FakeRunner:
     def stop(self, slug, mode="recreate"):
         self.stop_calls.append((slug, mode))
         return {"container": "stopped", "ready": False}
+
+    def status(self, slug):
+        return {"container": "running", "ready": True}
 
 
 @pytest.fixture
@@ -839,8 +854,12 @@ class TestDeclareRobustness:
         monkeypatch.setattr(tables_service, "table_registry_repo", lambda: _Flaky())
         app_row = self._app_row(env)
         with pytest.raises(RuntimeError):
-            tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits())
-        result = tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits())
+            tables_service.declare_table(
+                app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
+            )
+        result = tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
+        )
         assert result["created"] is True
         assert real.get(result["view"]) is not None
         assert tables_service.get_table(app_row["id"], "answers") is not None
@@ -853,11 +872,15 @@ class TestDeclareRobustness:
         from src.repositories import table_registry_repo
 
         app_row = self._app_row(env)
-        first = tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits())
+        first = tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
+        )
         table_registry_repo().unregister(first["view"])
         assert table_registry_repo().get(first["view"]) is None
 
-        again = tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits())
+        again = tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
+        )
         assert again["created"] is False
         assert table_registry_repo().get(first["view"]) is not None
 
@@ -870,14 +893,20 @@ class TestDeclareRobustness:
         view = tables_service.declare_table(app_row, "answers", decl, actor_id="owner1", limits=self._limits())["view"]
 
         tables_service.declare_table(
-            app_row, "answers", {"columns": self._COLS, "description": "second"}, actor_id="owner1", limits=self._limits()
+            app_row,
+            "answers",
+            {"columns": self._COLS, "description": "second"},
+            actor_id="owner1",
+            limits=self._limits(),
         )
         stored = tables_service.get_table(app_row["id"], "answers")
         assert stored["description"] == "second"
         assert table_registry_repo().get(view)["description"] == "second"
 
         # Absent key keeps the description; explicit "" clears it.
-        tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits())
+        tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
+        )
         assert tables_service.get_table(app_row["id"], "answers")["description"] == "second"
         tables_service.declare_table(
             app_row, "answers", {"columns": self._COLS, "description": ""}, actor_id="owner1", limits=self._limits()
@@ -890,7 +919,9 @@ class TestDeclareRobustness:
         )
         assert tables_service.get_table(app_row["id"], "answers")["primary_key"] == ["q1"]
         assert table_registry_repo().get(view).get("primary_key") in (["q1"], "q1", '["q1"]')
-        tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits())
+        tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
+        )
         assert tables_service.get_table(app_row["id"], "answers")["primary_key"] == ["q1"]
         tables_service.declare_table(
             app_row, "answers", {"columns": self._COLS, "primary_key": []}, actor_id="owner1", limits=self._limits()
@@ -907,7 +938,9 @@ class TestDeclareRobustness:
 
         def declare(name):
             try:
-                return tables_service.declare_table(app_row, name, {"columns": self._COLS}, actor_id="owner1", limits=limits)
+                return tables_service.declare_table(
+                    app_row, name, {"columns": self._COLS}, actor_id="owner1", limits=limits
+                )
             except tables_service.QuotaExceeded as exc:
                 return exc
 
@@ -928,7 +961,9 @@ class TestDeclareRobustness:
         from src.data_apps import tables_service
 
         monkeypatch.setattr(tables_service, "blob_size", lambda slug, ref, path: 300_000)
-        result = tables_service.apply_tables_file(self._app_row(env), env["slug"], "main", "owner1", limits=self._limits())
+        result = tables_service.apply_tables_file(
+            self._app_row(env), env["slug"], "main", "owner1", limits=self._limits()
+        )
         assert result["status"] == "error"
         assert result["error"] == "tables_file_too_large"
         assert result["detail"]["size_bytes"] == 300_000
@@ -1064,7 +1099,9 @@ class TestDeleteRobustness:
         from src.data_apps import tables_service, tables_store
 
         app_row = self._app_row(env)
-        tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits())
+        tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
+        )
         decl = tables_service.get_table(app_row["id"], "answers")
         source_dir = tables_service._source_dir(decl["source_name"])
 
@@ -1119,7 +1156,10 @@ class TestDeleteRobustness:
         assert blocked.status_code == 409, blocked.text
 
         # The new app's owner is NOT the orphan's owner: 404, never a purge.
-        assert client.delete(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["owner_token"])).status_code == 404
+        assert (
+            client.delete(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["owner_token"])).status_code
+            == 404
+        )
         # An admin can purge it through the same route ...
         purged = client.delete(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["admin_token"]))
         assert purged.status_code == 204, purged.text
@@ -1143,7 +1183,9 @@ class TestDeleteRobustness:
             headers=_auth(env["owner_token"]),
         )
         data_apps_repo().set_data_identity(env["slug"], "viewer")
-        token = mint_viewer_data_token(data_apps_repo().get_by_slug(env["slug"]), {"id": "owner1", "email": "owner@test.local"})
+        token = mint_viewer_data_token(
+            data_apps_repo().get_by_slug(env["slug"]), {"id": "owner1", "email": "owner@test.local"}
+        )
         resp = client.post(
             f"/api/data-apps/{env['slug']}/tables/answers/rows",
             json={"rows": [{"q1": "v"}]},
@@ -1195,7 +1237,9 @@ class TestApplyTablesFileRobustness:
 
         monkeypatch.setattr(tables_service, "blob_size", lambda slug, ref, path: len(tables_json.encode()))
         monkeypatch.setattr(tables_service, "read_blob", lambda slug, ref, path, *, max_bytes: tables_json)
-        return tables_service.apply_tables_file(self._app_row(env), env["slug"], "main", "owner1", limits=self._limits())
+        return tables_service.apply_tables_file(
+            self._app_row(env), env["slug"], "main", "owner1", limits=self._limits()
+        )
 
     def test_a_malformed_entry_is_isolated_and_later_tables_still_apply(self, env, monkeypatch):
         result = self._apply(
@@ -1222,20 +1266,101 @@ class TestApplyTablesFileRobustness:
         from src.data_apps import tables_service
 
         cols = [{"name": "q1", "type": "VARCHAR"}]
-        first = self._apply(env, monkeypatch, json.dumps({"tables": {"answers": {"columns": cols, "description": "one"}}}))
+        first = self._apply(
+            env, monkeypatch, json.dumps({"tables": {"answers": {"columns": cols, "description": "one"}}})
+        )
         assert first["created"] == ["answers"]
-        second = self._apply(env, monkeypatch, json.dumps({"tables": {"answers": {"columns": cols, "description": "two"}}}))
+        second = self._apply(
+            env, monkeypatch, json.dumps({"tables": {"answers": {"columns": cols, "description": "two"}}})
+        )
         assert second["metadata_updated"] == ["answers"] and second["unchanged"] == []
         assert tables_service.get_table(self._app_row(env)["id"], "answers")["description"] == "two"
-        third = self._apply(env, monkeypatch, json.dumps({"tables": {"answers": {"columns": cols, "description": "two"}}}))
+        third = self._apply(
+            env, monkeypatch, json.dumps({"tables": {"answers": {"columns": cols, "description": "two"}}})
+        )
         assert third["unchanged"] == ["answers"] and third["metadata_updated"] == []
+
+    def test_data_packages_key_is_applied_to_the_registry_row(self, env, monkeypatch):
+        """The deploy hook's `data_packages` key (issue #2554) lands on the
+        app's `data_package_ids` column — declarative, sourced from the same
+        file as `tables`, applied by the same call."""
+        from src.data_apps.packages import declared_package_ids_of
+        from src.repositories import data_apps_repo
+
+        result = self._apply(env, monkeypatch, json.dumps({"tables": {}, "data_packages": ["pkg_aaa", "pkg_bbb"]}))
+        assert result["status"] == "applied", result
+        row = data_apps_repo().get_by_slug(env["slug"])
+        assert declared_package_ids_of(row) == ["pkg_aaa", "pkg_bbb"]
+
+    def test_data_packages_key_absent_leaves_prior_declaration_untouched(self, env, monkeypatch):
+        from src.repositories import data_apps_repo
+
+        self._apply(env, monkeypatch, json.dumps({"tables": {}, "data_packages": ["pkg_aaa"]}))
+        # A later deploy whose file doesn't mention data_packages at all must
+        # not silently clear the earlier declaration.
+        result = self._apply(env, monkeypatch, json.dumps({"tables": {}}))
+        assert result["status"] == "applied", result
+        row = data_apps_repo().get_by_slug(env["slug"])
+        assert row["data_package_ids"] == ["pkg_aaa"]
+
+    def test_data_packages_key_explicit_empty_list_clears_declaration(self, env, monkeypatch):
+        from src.repositories import data_apps_repo
+
+        self._apply(env, monkeypatch, json.dumps({"tables": {}, "data_packages": ["pkg_aaa"]}))
+        result = self._apply(env, monkeypatch, json.dumps({"tables": {}, "data_packages": []}))
+        assert result["status"] == "applied", result
+        row = data_apps_repo().get_by_slug(env["slug"])
+        assert row["data_package_ids"] == []
+
+    def test_data_packages_key_wrong_shape_errors_without_applying_tables(self, env, monkeypatch):
+        cols = [{"name": "q1", "type": "VARCHAR"}]
+        result = self._apply(
+            env, monkeypatch, json.dumps({"tables": {"fine": {"columns": cols}}, "data_packages": "not-a-list"})
+        )
+        assert result["status"] == "error"
+        assert result["error"] == "tables_file_invalid_shape"
+
+    def test_deploy_logs_missing_package_grant_independent_of_identity(self, env, monkeypatch):
+        """A viewer-mode app declaring a package its existing audience has no
+        grant on must still surface the warning — `broad_share_risk` alone
+        never fires in viewer mode, so this is a SEPARATE, identity-
+        independent check (Devin Review on #2599, round 5)."""
+        from app.services.library_sharing import set_shares
+        from src.data_apps import tables_service
+        from src.repositories import data_apps_repo, user_group_members_repo, user_groups_repo
+
+        data_apps_repo().set_data_identity(env["slug"], "viewer")
+        groups = user_groups_repo()
+        grp = groups.create(name="deploy-grant-test-grp", description="test", created_by="test")
+        user_group_members_repo().add_member("owner1", grp["id"], source="admin", added_by="test")
+        set_shares(
+            resource_type="data_app", resource_id=env["slug"], group_ids=[grp["id"]], actor_id="owner1", is_admin=True
+        )
+
+        logged: list[dict] = []
+        monkeypatch.setattr(
+            tables_service,
+            "log_safe",
+            lambda **kwargs: logged.append(kwargs),
+        )
+        result = self._apply(env, monkeypatch, json.dumps({"tables": {}, "data_packages": ["pkg_no_grant"]}))
+        assert result["status"] == "applied", result
+
+        actions = [entry["action"] for entry in logged]
+        assert "data_app.missing_package_grant_on_deploy" in actions
+        entry = next(e for e in logged if e["action"] == "data_app.missing_package_grant_on_deploy")
+        assert entry["params"]["missing_package_grants"] == {"pkg_no_grant": [grp["id"]]}
 
     def test_deleting_the_last_table_keeps_the_app_lock_inode(self, env):
         from src.data_apps import tables_service
 
         app_row = self._app_row(env)
         tables_service.declare_table(
-            app_row, "answers", {"columns": [{"name": "q1", "type": "VARCHAR"}]}, actor_id="owner1", limits=self._limits()
+            app_row,
+            "answers",
+            {"columns": [{"name": "q1", "type": "VARCHAR"}]},
+            actor_id="owner1",
+            limits=self._limits(),
         )
         decl = tables_service.get_table(app_row["id"], "answers")
         source_dir = tables_service._source_dir(decl["source_name"])
@@ -1249,7 +1374,11 @@ class TestApplyTablesFileRobustness:
         assert lock_path.stat().st_ino == inode_before, "same inode — a blocked waiter still holds a valid lock"
         # ...and the app can be declared into again from scratch.
         again = tables_service.declare_table(
-            app_row, "answers", {"columns": [{"name": "q1", "type": "VARCHAR"}]}, actor_id="owner1", limits=self._limits()
+            app_row,
+            "answers",
+            {"columns": [{"name": "q1", "type": "VARCHAR"}]},
+            actor_id="owner1",
+            limits=self._limits(),
         )
         assert again["created"] is True
 
@@ -1329,7 +1458,9 @@ class TestRebuildDurability:
 
         app_row = self._app_row(env)
         source = tables.source_name_for(app_row["id"])
-        tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits())
+        tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
+        )
 
         calls = self._flaky_rebuild(monkeypatch, [False])
         result = tables_service.delete_table(app_row["id"], "answers", actor_id="owner1")

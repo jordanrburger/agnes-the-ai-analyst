@@ -128,11 +128,20 @@ jobs:
           docker run --rm --entrypoint python "$IMAGE" -c "
           from src.ingest.retrieval import retrieval_mode
           from src.ingest.text_extract import docling_capability
+          from src.session_analysis.fit import clustering_available
           mode = retrieval_mode()
           docling = docling_capability()
-          print(f'retrieval_mode={mode} docling={docling}')
+          clustering = clustering_available()
+          print(f'retrieval_mode={mode} docling={docling} clustering={clustering}')
           assert mode == 'hybrid', f'expected hybrid retrieval, got {mode}'
           assert docling, 'docling extra is not importable in the rich image'
+          # scikit-learn rides the SAME [embeddings] extra as the embedding
+          # model but behind a separate probe, so a partial install is a real,
+          # distinguishable state: every session-topics-fit job would skip
+          # while retrieval_mode() above still reported hybrid and this image
+          # looked healthy. That silence is exactly what this step exists to
+          # refuse, so the clustering half gets its own assertion.
+          assert clustering, 'scikit-learn (embeddings extra) is not importable in the rich image'
           "
 
       - name: Report the size cost

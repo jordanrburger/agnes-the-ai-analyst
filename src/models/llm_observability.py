@@ -12,7 +12,9 @@ from datetime import datetime
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
+    ForeignKey,
     Index,
     Integer,
     Numeric,
@@ -89,7 +91,15 @@ class ChatMessageFeedback(Base):
     __tablename__ = "chat_message_feedback"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
-    session_id: Mapped[str] = mapped_column(String, nullable=False)
+    #: FK with ON DELETE CASCADE (migration 0130): a permanent delete and a
+    #: concurrent feedback write are two statements against two snapshots,
+    #: so only the database can refuse a rating for a conversation that is
+    #: going away (Devin Review on #2529, round 20).
+    session_id: Mapped[str] = mapped_column(
+        String,
+        ForeignKey("chat_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     turn_id: Mapped[str] = mapped_column(String, nullable=False)
     message_id: Mapped[str | None] = mapped_column(String, nullable=True)
     user_id: Mapped[str] = mapped_column(String, nullable=False)
@@ -101,9 +111,17 @@ class ChatMessageFeedback(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
+    #: ``'user'`` — a person's thumb — or ``'external_outcome'`` — what became
+    #: of an agent run's work, written by the agent-runs outcome endpoint with
+    #: ``user_id='external:<run_id>:<kind>'`` (migration 0152). Session analysis
+    #: reconciles the two on different rungs.
+    source: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'user'"))
+    #: The outcome's reference (e.g. the pull request URL); NULL for a thumb.
+    external_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
         UniqueConstraint("turn_id", "user_id", name="uq_chat_message_feedback_turn_user"),
+        CheckConstraint("source IN ('user', 'external_outcome')", name="ck_chat_message_feedback_source"),
         Index("idx_chat_message_feedback_session", "session_id"),
         Index("idx_chat_message_feedback_created", "created_at"),
     )

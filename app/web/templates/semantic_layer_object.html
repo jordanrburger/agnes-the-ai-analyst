@@ -19,88 +19,21 @@
 {% block head_extra %}
 {% import "macros/_detail.html" as detail with context %}
 {{ detail.styles() }}
-<style>
-.slb-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-3);
-    margin: var(--space-3) 0 0;
-}
-
-.slb-expr {
-    font-family: var(--ds-font-mono, monospace);
-    font-size: 12.5px;
-    background: var(--ds-surface-dim);
-    border: 1px solid var(--ds-border);
-    border-radius: var(--radius-md);
-    padding: var(--space-3);
-    white-space: pre-wrap;
-    word-break: break-word;
-    margin: 0 0 var(--space-3);
-}
-.slb-expr:last-child { margin-bottom: 0; }
-.slb-expr-dialect {
-    display: inline-block;
-    margin-bottom: 4px;
-}
-
-.slb-ai-groups {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: var(--space-4);
-}
-.slb-ai-group h3 {
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--ds-text-primary);
-    margin: 0 0 6px;
-}
-.slb-ai-group ul {
-    margin: 0;
-    padding: 0 0 0 16px;
-    font-size: 12.5px;
-    color: var(--ds-text-secondary);
-}
-.slb-ai-group p.slb-ai-empty {
-    margin: 0;
-    font-size: 12px;
-    color: var(--ds-text-muted);
-    font-style: italic;
-}
-.slb-ai-group--anti_keywords ul { color: var(--ds-accent-danger-ink); }
-
-.slb-rel-sides {
-    display: flex;
-    align-items: center;
-    gap: var(--space-4);
-    font-size: 14px;
-}
-.slb-rel-sides a { font-weight: 600; }
-.slb-rel-arrow { color: var(--ds-text-muted); }
-
-.slb-severity-note {
-    margin: var(--space-2) 0 0;
-    font-size: 12px;
-    color: var(--ds-text-secondary);
-}
-.slb-registry-link {
-    margin: var(--space-3) 0 0;
-    font-size: 12.5px;
-}
-.slb-rule-code {
-    font-family: var(--ds-font-mono, monospace);
-    font-size: 12px;
-    background: var(--ds-surface-dim);
-    border: 1px solid var(--ds-border);
-    border-radius: var(--radius-sm);
-    padding: 2px 6px;
-}
-</style>
+<link rel="stylesheet" href="{{ static_url('css/semantic_layer_object.css') }}">
 {% endblock %}
 
 {% block content %}
 {% import "macros/_detail.html" as detail with context %}
+
+{# The row pin (Devin review, #2534 follow-on): this page's own links —
+   the "see the model" pointer, the hero's back link, a relationship's
+   dataset links, the provenance rail's Model link — must keep threading
+   the `model_id` this page itself was reached with (if any), or navigating
+   past this page falls back to slug-only resolution and can land on a
+   DIFFERENT same-slug row (two sources sharing a slug, one reached via a
+   `source_ref`-pinned model). Additive only: a page reached with no pin
+   builds plain links, same as before. #}
+{% set _mid_qs = ('model_id=' ~ (model_id | urlencode)) if model_id else '' %}
 
 {# The provenance badge stays in the header, next to the name it qualifies:
    "read-only, because a source owns it" is a fact about THIS object, not a
@@ -110,6 +43,13 @@
 <div class="slb-meta">
     {% if is_imported %}
     <span class="badge">Imported from {{ source_label }} — read-only</span>
+    {# The write path for an imported object lives one level up, on the
+       model itself (the F3 "detach & override" escape hatch — see the
+       router's own note above `semantic_layer_detail`), not here. This
+       object's own page stays a pure read-only rendering either way; the
+       link only points at where that door actually is, reusing the same
+       `slug`/`back_tab` the hero's own back link resolves. #}
+    <span class="slb-model-link">&middot; <a href="/semantic-layer/{{ slug | urlencode }}?tab={{ back_tab }}{{ ('&' ~ _mid_qs) if _mid_qs else '' }}">see the model</a></span>
     {% else %}
     <span class="badge">Created in Agnes</span>
     {% endif %}
@@ -135,7 +75,7 @@
      kind='data', name=object_name,
      type_label=object_type_label, meta=_meta,
      description=obj.description or None,
-     back_href='/semantic-layer/' ~ (slug | urlencode) ~ '?tab=' ~ back_tab,
+     back_href='/semantic-layer/' ~ (slug | urlencode) ~ '?tab=' ~ back_tab ~ (('&' ~ _mid_qs) if _mid_qs else ''),
      back_label=model_name,
      body_slot=_badges|trim) %}
 {% endcall %}
@@ -205,13 +145,13 @@
 {{ detail.section_open('Linkage', icon='link') }}
     <div class="slb-rel-sides">
         {% if from_dataset %}
-        <a href="/semantic-layer/{{ slug }}/dataset:{{ obj.from | urlencode }}">{{ obj.from }}</a>
+        <a href="/semantic-layer/{{ slug }}/dataset:{{ obj.from | urlencode }}{{ ('?' ~ _mid_qs) if _mid_qs else '' }}">{{ obj.from }}</a>
         {% else %}
         <span>{{ obj.from }}</span>
         {% endif %}
         <span class="slb-rel-arrow">&rarr;</span>
         {% if to_dataset %}
-        <a href="/semantic-layer/{{ slug }}/dataset:{{ obj.to | urlencode }}">{{ obj.to }}</a>
+        <a href="/semantic-layer/{{ slug }}/dataset:{{ obj.to | urlencode }}{{ ('?' ~ _mid_qs) if _mid_qs else '' }}">{{ obj.to }}</a>
         {% else %}
         <span>{{ obj.to }}</span>
         {% endif %}
@@ -276,7 +216,7 @@
 {# Built as a `{% set %}` block, not string concatenation: the block is
    autoescaped, so a model name carrying markup is escaped before `side_rows`
    emits the row with `| safe`. #}
-{% set _model_link %}<a href="/semantic-layer/{{ slug | urlencode }}">{{ model_name }}</a>{% endset %}
+{% set _model_link %}<a href="/semantic-layer/{{ slug | urlencode }}{{ ('?' ~ _mid_qs) if _mid_qs else '' }}">{{ model_name }}</a>{% endset %}
 {{ detail.side_open('') }}
   {# Source only when a source actually owns the document: for a native model
      the hero badge two lines up already says so, and `side_rows` drops a

@@ -34,13 +34,19 @@ Because the mismatch check runs first, by the time the write mode / guards
 below execute, `principal.agent` (resolved from the path `{id}` by
 `require_session_principal`) IS the calling agent — no separate "look up
 the claim's session" round-trip is needed.
+
+Agent-less sessions (spec 2026-09-15): `require_session_principal` now
+resolves a SOLO session with `agent_id IS NULL` to
+`principal.agent is None`. Such a conversation has no notebook, so this
+route answers `409 no_agent` — after the C2 mismatch check above, never
+before it, and before any `principal.agent[...]` dereference.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict
+from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -48,9 +54,12 @@ from pydantic import BaseModel, field_validator
 
 from app.api.agent_sessions import SessionRuntimePrincipal, require_session_principal
 from app.auth.access import require_agent_profiles_enabled
+from app.chat.artifact_chat import is_artifact_bound
 from app.chat.config import ChatConfig
 from app.chat.turn_context import read_turn, started_no_later_than
-from src.repositories import agent_memories_repo, audit_repo
+from src.audit_helpers import log_safe
+from src.knowledge_directive_scan import scan_for_agent_directives
+from src.repositories import RequiresPostgresBackend, agent_memories_repo, use_pg
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +78,7 @@ _DEFAULTS = ChatConfig()
 
 class RememberBody(BaseModel):
     content: str
+    scope: str | None = None
 
     @field_validator("content")
     @classmethod
@@ -91,28 +101,160 @@ def _audit(
     action: str,
     result: str,
     user_id: str,
-    agent_id: str,
+    agent_id: str | None,
     session_id: str,
-    extra: Dict[str, Any] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> None:
     """Best-effort audit log for a memory-write call — success or deny.
 
-    Mirrors `app.api.broker`'s own deny-audit pattern (e.g.
-    `_require_scope`'s `broker_ticket_scope_mismatch` log): wrapped in
-    try/except so a logging failure is a gap in the audit trail, never a
-    reason to fail a legitimate write or to let a denied one appear to
-    succeed. The C2 `session_mismatch` deny in particular is a
+    Goes through `src.audit_helpers.log_safe`, the one place the
+    "a failed audit write never fails the request it describes" policy
+    lives. The C2 `session_mismatch` deny in particular is a
     prompt-injection signal worth a durable record — a broker-replayed
     request whose claimed calling session doesn't match the path it
     targeted.
+
+    `agent_id` is nullable: a denial on a SOLO agent-less session
+    (`principal.agent is None`, spec 2026-09-15) still gets an audit row,
+    with the field recorded as null rather than the row being dropped.
+
+    Wrapped in try/except even though `log_safe` itself already swallows
+    a broken `audit_repo()` write: this guards the same policy end-to-end
+    against a caller (or test) that replaces `log_safe` itself with
+    something that raises, so a broken audit path can never turn a
+    legitimate deny (e.g. `409 no_agent`) into a `500`.
     """
+    params: dict[str, Any] = {"agent_id": agent_id, "session_id": session_id}
+    if extra:
+        params.update(extra)
     try:
-        params: Dict[str, Any] = {"agent_id": agent_id, "session_id": session_id}
-        if extra:
-            params.update(extra)
-        audit_repo().log(user_id=user_id, action=action, params=params, result=result, client_kind="agent")
+        log_safe(user_id=user_id, action=action, params=params, result=result, client_kind="agent")
     except Exception:
         logger.exception("agent memory audit log failed (action=%s, result=%s)", action, result)
+
+
+MEMORY_ORIGINS = frozenset({"stated", "observed"})
+MEMORY_SCOPES = ("personal", "organization")
+MAX_MEMORY_REASON_CHARS = 200
+
+
+class MemoryWriteRefused(Exception):
+    def __init__(self, status_code: int, code: str, hint: str | None = None) -> None:
+        super().__init__(code)
+        self.status_code = status_code
+        self.code = code
+        self.hint = hint
+
+
+def write_memory(
+    *,
+    user_id: str,
+    agent: dict[str, Any] | None,
+    session: Any,
+    session_id: str,
+    content: str,
+    cfg: ChatConfig,
+    origin: str | None = None,
+    reason: str | None = None,
+    replaces: str | None = None,
+    scope: str | None = None,
+) -> dict[str, Any]:
+    def refuse(
+        status_code: int, code: str, *, hint: str | None = None, extra: dict[str, Any] | None = None
+    ) -> MemoryWriteRefused:
+        _audit(
+            action="agent.memory.write",
+            result=f"denied:{code}",
+            user_id=user_id,
+            agent_id=agent["id"] if agent is not None else None,
+            session_id=session_id,
+            extra={"content_length": len(content or ""), **(extra or {})},
+        )
+        return MemoryWriteRefused(status_code, code, hint)
+
+    if agent is None:
+        raise refuse(409, "no_agent", hint="this conversation runs without an agent profile; memories need one")
+    if is_artifact_bound(session):
+        _audit(
+            action="agent.memory.write",
+            result="denied:companion_session",
+            user_id=user_id,
+            agent_id=agent["id"],
+            session_id=session_id,
+        )
+        raise MemoryWriteRefused(403, "companion_memory_writes_disabled")
+    mode = agent.get("memory_write_mode") or "propose"
+    if mode == "off":
+        raise refuse(403, "memory_writes_disabled")
+
+    text = (content or "").strip()
+    if not text:
+        raise refuse(400, "empty_content")
+    if len(content) > cfg.agent_memory_max_chars:
+        raise refuse(413, "memory_too_large")
+    if origin is not None and origin not in MEMORY_ORIGINS:
+        raise refuse(400, "invalid_origin")
+    if scope is not None and scope not in MEMORY_SCOPES:
+        raise refuse(400, "invalid_scope")
+    if scope == "organization":
+        raise refuse(
+            501, "organization_scope_unavailable", hint="saving a note for everyone is not available yet"
+        )
+    note_reason = (reason or "").strip() or None
+    if note_reason is not None and len(note_reason) > MAX_MEMORY_REASON_CHARS:
+        raise refuse(400, "reason_too_long")
+    if origin == "observed" and note_reason is None:
+        raise refuse(400, "reason_required")
+
+    replaced = (replaces or "").strip() or None
+    if replaced is not None and not use_pg():
+        raise RequiresPostgresBackend("memory replacement")
+    repo = agent_memories_repo()
+    if replaced is not None:
+        target = repo.get(replaced)
+        if target is None or target["agent_id"] != agent["id"] or target["status"] != "active":
+            raise refuse(404, "replaced_memory_not_found")
+
+    since = datetime.now(UTC) - timedelta(hours=1)
+    if repo.count_recent(agent["id"], since) >= cfg.agent_memory_writes_per_hour:
+        raise refuse(429, "memory_rate_limited")
+    if repo.count_pending(agent["id"]) >= cfg.agent_memory_max_pending:
+        raise refuse(429, "memory_pending_full")
+
+    status = "active" if mode == "auto" else "pending"
+    memory_id = str(uuid4())
+    write_started_at = datetime.now(UTC)
+    turn = read_turn(session_id)
+    attribute_turn = turn is not None and turn.is_open() is True and started_no_later_than(turn, write_started_at)
+    repo.create(
+        id=memory_id,
+        agent_id=agent["id"],
+        owner_user_id=agent["owner_user_id"],
+        content=content,
+        source_session_id=session_id,
+        status=status,
+        source_turn_id=turn.turn_id if attribute_turn else None,
+        source_message_id=turn.message_id if attribute_turn else None,
+        origin=origin,
+        reason=note_reason,
+        replaces_id=replaced,
+    )
+    flags = [finding.to_dict() for finding in scan_for_agent_directives(content)]
+    _audit(
+        action="agent.memory.write",
+        result=f"success:{status}",
+        user_id=user_id,
+        agent_id=agent["id"],
+        session_id=session_id,
+        extra={
+            "memory_id": memory_id,
+            "status": status,
+            "content_length": len(content),
+            "turn_id": turn.turn_id if attribute_turn else None,
+            "directive_flags": len(flags),
+        },
+    )
+    return {"id": memory_id, "status": status, "replaces": replaced, "flags": flags}
 
 
 @router.post("/sessions/{session_id}/memories", status_code=201)
@@ -121,121 +263,32 @@ async def remember(
     body: RememberBody,
     request: Request,
     principal: SessionRuntimePrincipal = Depends(require_session_principal),
-) -> Dict[str, Any]:
-    # C2: the calling session (from a broker-minted chat JWT, if present)
-    # must match the path id — see the module docstring. Absent a claim
-    # (interactive owner token / agent PAT — neither is broker-routed), the
-    # path id IS the calling session, already ownership-checked above.
+) -> dict[str, Any]:
     calling_session_id = getattr(request.state, "chat_session_id", None)
     if calling_session_id is not None and calling_session_id != session_id:
         _audit(
             action="agent.memory.write",
             result="denied:session_mismatch",
             user_id=principal.user["id"],
-            agent_id=principal.agent["id"],
+            agent_id=principal.agent["id"] if principal.agent is not None else None,
             session_id=session_id,
             extra={"calling_session_id": calling_session_id},
         )
         raise _err(403, "session_mismatch")
 
-    agent = principal.agent
-    mode = agent.get("memory_write_mode") or "propose"
-    if mode == "off":
-        _audit(
-            action="agent.memory.write",
-            result="denied:memory_writes_disabled",
+    try:
+        written = write_memory(
             user_id=principal.user["id"],
-            agent_id=agent["id"],
+            agent=principal.agent,
+            session=principal.session,
             session_id=session_id,
+            content=body.content,
+            cfg=_chat_config(request),
+            scope=body.scope,
         )
-        raise _err(403, "memory_writes_disabled")
-
-    cfg = _chat_config(request)
-    if len(body.content) > cfg.agent_memory_max_chars:
-        _audit(
-            action="agent.memory.write",
-            result="denied:memory_too_large",
-            user_id=principal.user["id"],
-            agent_id=agent["id"],
-            session_id=session_id,
-            extra={"content_length": len(body.content)},
-        )
-        raise _err(413, "memory_too_large")
-
-    # Rate/pending guards below are read-then-write (count, then create):
-    # concurrent in-flight writes for the same agent can each pass the count
-    # check before any of them commits, so these are SOFT caps — they bound
-    # steady-state growth, not a hard guarantee never to exceed the
-    # configured limit by the number of requests racing at once.
-    repo = agent_memories_repo()
-    since = datetime.now(timezone.utc) - timedelta(hours=1)
-    if repo.count_recent(agent["id"], since) >= cfg.agent_memory_writes_per_hour:
-        _audit(
-            action="agent.memory.write",
-            result="denied:memory_rate_limited",
-            user_id=principal.user["id"],
-            agent_id=agent["id"],
-            session_id=session_id,
-        )
-        raise _err(429, "memory_rate_limited")
-
-    # C3: total-pending cap, independent of the rolling hourly rate limit —
-    # a `propose`-mode agent writing just under the hourly rate forever
-    # would otherwise grow an unbounded backlog of never-reviewed pending
-    # rows. Reaping/ignoring stale pending rows past
-    # `agent_memory_pending_ttl_days` when counting is DEFERRED (no reaper
-    # exists yet, and `count_pending` — the V1c Task 2 repo method — takes
-    # no age cutoff); the config knob is landed now so a future reaper has
-    # somewhere to read its threshold from. Until then this cap counts
-    # every pending row regardless of age, which is the safe (more
-    # conservative, never under-counts) direction to be wrong in.
-    if repo.count_pending(agent["id"]) >= cfg.agent_memory_max_pending:
-        _audit(
-            action="agent.memory.write",
-            result="denied:memory_pending_full",
-            user_id=principal.user["id"],
-            agent_id=agent["id"],
-            session_id=session_id,
-        )
-        raise _err(429, "memory_pending_full")
-
-    status = "active" if mode == "auto" else "pending"
-    memory_id = str(uuid4())
-    # Memory provenance (design 2026-09-08 §3.5, finding B): fill the source
-    # turn/message from the session's live chat turn, but only a turn that
-    # is BOTH still open (``is_open()`` — closed, or a legacy record with no
-    # ``ended_at`` key to say either way, means "no", never "assume open")
-    # AND not newer than this write (``started_no_later_than``, the same
-    # rule the broker applies to a late completion, finding A). A write
-    # that happens outside any live turn — an owner note through the API, a
-    # curator job — must never borrow whatever stale or unrelated turn
-    # `read_turn` still has to return; no provenance is honest, a wrong one
-    # is not.
-    write_started_at = datetime.now(timezone.utc)
-    turn = read_turn(session_id)
-    attribute_turn = turn is not None and turn.is_open() is True and started_no_later_than(turn, write_started_at)
-    repo.create(
-        id=memory_id,
-        agent_id=agent["id"],
-        owner_user_id=agent["owner_user_id"],
-        content=body.content,
-        source_session_id=session_id,
-        status=status,
-        source_turn_id=turn.turn_id if attribute_turn else None,
-        source_message_id=turn.message_id if attribute_turn else None,
-    )
-    _audit(
-        action="agent.memory.write",
-        result=f"success:{status}",
-        user_id=principal.user["id"],
-        agent_id=agent["id"],
-        session_id=session_id,
-        # content length only — never the content itself.
-        extra={
-            "memory_id": memory_id,
-            "status": status,
-            "content_length": len(body.content),
-            "turn_id": turn.turn_id if attribute_turn else None,
-        },
-    )
-    return {"id": memory_id, "status": status}
+    except MemoryWriteRefused as exc:
+        detail: dict[str, Any] = {"code": exc.code}
+        if exc.hint:
+            detail["hint"] = exc.hint
+        raise HTTPException(status_code=exc.status_code, detail=detail) from exc
+    return {"id": written["id"], "status": written["status"]}

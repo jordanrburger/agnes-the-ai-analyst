@@ -525,6 +525,51 @@
         transition: none;
     }
 }
+
+/* ── Source-ref filter chip (#2534) ──────────────────────────────────────
+   Same shape/tokens as the model detail page's own `.slb-filter-chip` (its
+   `q` filter chip) — kept page-local here too, rather than sharing a
+   stylesheet for one small pill. */
+.slb-filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 22rem;
+    height: 28px;
+    padding: 0 5px 0 11px;
+    margin: 0 0 var(--space-4);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ds-primary);
+    background: var(--ds-primary-light);
+    border: 1px solid color-mix(in srgb, var(--ds-primary) 30%, transparent);
+    border-radius: var(--ds-radius-pill);
+}
+.slb-filter-chip__label { flex: none; font-weight: 500; color: var(--ds-text-secondary); }
+.slb-filter-chip__value {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+}
+.slb-filter-chip__x {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 17px;
+    height: 17px;
+    border: none;
+    background: color-mix(in srgb, var(--ds-primary) 14%, transparent);
+    color: var(--ds-primary);
+    border-radius: 50%;
+    font: inherit;
+    font-size: 13px;
+    line-height: 1;
+    text-decoration: none;
+}
+.slb-filter-chip__x:hover { background: var(--ds-primary); color: var(--ds-text-inverse); }
+.slb-filter-chip__x:focus-visible { outline: var(--ds-focus-outline); outline-offset: 1px; }
 </style>
 {% endblock %}
 
@@ -576,6 +621,21 @@
    whole (unbounded) list, so what is added is the glossary (capped at 500)
    and the model cards, not three times anything. #}
 <div class="sl-bucket" data-bucket="models"{% if active_tab != 'models' %} hidden{% endif %}>
+{% if source_ref_filter %}
+{# #2534: `/admin/semantic-sources`' "N models" link narrows the tab to one
+   CONFIGURED source (`source_ref`), a dimension the client-side facet engine
+   above cannot express — a source is often the SAME connector type as another
+   (two git sources both show as "ossie_git" in the Source facet), so only the
+   server, which knows the actual source row, can say which one this is. Same
+   removable-chip shape as the model detail page's `q` filter
+   (`.slb-filter-chip`), kept page-local rather than importing that page's
+   styles for one banner. #}
+<div class="slb-filter-chip" data-testid="sl-source-ref-chip">
+    <span class="slb-filter-chip__label">Showing models from</span>
+    <span class="slb-filter-chip__value">{{ source_ref_name }}</span>
+    <a class="slb-filter-chip__x" href="/semantic-layer?tab=models" aria-label="Clear source filter">&times;</a>
+</div>
+{% endif %}
 {% if models %}
 <div class="fbar-grid sl-grid" id="models-list">
     {# The authoring door, first in the grid. `can_author_model` is the server's
@@ -633,10 +693,21 @@
          m.counts.relationships ~ ' relationship' ~ ('' if m.counts.relationships == 1 else 's') if m.counts.relationships else None,
          m.counts.glossary ~ ' glossary term' ~ ('' if m.counts.glossary == 1 else 's') if m.counts.glossary else None,
        ] | reject('none') | list %}
+    {# #2534 (Devin review): the slug-only detail route always resolves to
+       the NEWEST readable row sharing this slug — right for the unfiltered
+       list, wrong once `source_ref` has picked a specific (possibly older)
+       row to show as this card. Without a pin, a card rendered because
+       source A owns it could open source B's document. `model_id` pins
+       exactly the row this card renders, the same mechanism the Health
+       tab's findings already use (`_readable_model_for_link`). #}
+    {% set _card_href = '/semantic-layer/' ~ m.slug %}
+    {% if source_ref_filter and m.id %}
+    {% set _card_href = _card_href ~ '?model_id=' ~ (m.id | urlencode) %}
+    {% endif %}
     {% set _card = {
          'kind': 'data',
          'title': m.name,
-         'href': '/semantic-layer/' ~ m.slug,
+         'href': _card_href,
          'description': m.description or '',
          'meta': _counts | join(' · '),
          'tags': [] if _is_invalid else (m.dialects or []),
@@ -1088,6 +1159,18 @@
     // query sitting in the box, describing a filter that was not applied.
     const INITIAL_Q = new URLSearchParams(window.location.search).get('q') || '';
 
+    // #2534: same reasoning as INITIAL_Q above, read before the engine's
+    // first apply() can rewrite the address. `source_ref` is a SERVER-side
+    // filter (the client facet engine has no per-configured-source
+    // dimension — see the banner's own note), so nothing here ever changes
+    // its value; it only has to survive being rebuilt by syncUrl() below.
+    // Before this fix, the very first apply() replaceState'd it straight out
+    // of the URL, so the page stayed filtered (the rendered rows never
+    // change) while a reload or a copied link silently opened the whole list
+    // (Devin review, #2534). Clearing it is the chip's `x`, which navigates
+    // to the bare URL rather than going through this function at all.
+    const INITIAL_SOURCE_REF = new URLSearchParams(window.location.search).get('source_ref') || '';
+
     function syncUrl() {
         const active = document.querySelector('#sl-tabs .fbar-seg__btn.is-active');
         const tab = (active && active.getAttribute('data-own')) || 'models';
@@ -1097,6 +1180,7 @@
         // page, so a link to it and a click on its own tab agree.
         if (tab !== 'models') p.set('tab', tab);
         if (q) p.set('q', q);
+        if (INITIAL_SOURCE_REF) p.set('source_ref', INITIAL_SOURCE_REF);
         // …and whatever conversation the reader arrived from (#2258). This
         // rebuilds the query from scratch, so anything not re-set here is
         // erased from the address on the first apply: the back link kept

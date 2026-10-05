@@ -14,6 +14,7 @@ import duckdb
 from fastapi import Depends, HTTPException, Header, Request, status
 
 from app.auth.jwt import verify_token
+from src.auth_error_literals import AUTH_DETAIL_BY_REASON, MISSING_AUTH_HEADER_DETAIL
 from src.db import get_system_db
 
 logger = logging.getLogger(__name__)
@@ -30,23 +31,12 @@ _LOCAL_DEV_GROUPS_CACHE: tuple[str, list[dict]] | None = None
 # Map pat_resolver.ResolutionReason → HTTP 401 `detail` string. Preserves the
 # specific user-facing messages that existed before the pat_resolver refactor
 # (Account deactivated, Token revoked, ...) so tests and admin UX that grep
-# for these phrases keep working.
-_AUTH_DETAIL_BY_REASON = {
-    "deactivated": "Account deactivated",
-    "user_not_found": "User not found",
-    "pat_unknown": "Token unknown",
-    "pat_revoked": "Token revoked",
-    "pat_expired": "Token expired",
-    "pat_mismatch": "Token mismatch",
-    "pat_scope_forbidden": "git_scope_token_not_allowed",
-    "invalid_token": "Invalid or expired token",
-    "no_token": "Invalid or expired token",
-    "agent_pat_wrong_surface": "Agent token not valid on this surface",
-    "agent_pat_agent_deleted": "Agent deleted",
-    "agent_owner_deactivated": "Agent owner deactivated",
-    "pat_parent_revoked": "Token revoked",
-    "session_revoked": "Session revoked — please sign in again",
-}
+# for these phrases keep working. Canonical definition lives in
+# `src/auth_error_literals.py` — `cli/auth_errors.py` derives its
+# `credential_expired` vs `credential_rejected` split from the SAME dict
+# (task-9 re-review New-2), so a reword here propagates there automatically
+# instead of silently diverging from a second, CLI-side copy.
+_AUTH_DETAIL_BY_REASON = AUTH_DETAIL_BY_REASON
 
 
 def auth_detail_for_reason(reason: str | None) -> str:
@@ -364,6 +354,12 @@ def get_current_user(
             if keboola_header_enabled():
                 user, kb_reason = resolve_header_user(sapi_token, request)
                 if user:
+                    # This credential bypasses resolve_token_to_user, the
+                    # seam that keeps Google groups fresh — schedule here too
+                    # (a no-op unless the account's groups come from Google).
+                    from app.auth.pat_resolver import _schedule_group_resync
+
+                    _schedule_group_resync(user)
                     _attach_admin_flag(user, conn)
                     return _stash_user(request, user)
                 if kb_reason == "rate_limited":
@@ -377,7 +373,7 @@ def get_current_user(
                 )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing or invalid Authorization header",
+            detail=MISSING_AUTH_HEADER_DETAIL,
         )
 
     # Shared-secret path for the in-cluster scheduler. Checked before
@@ -422,10 +418,19 @@ def get_current_user(
             # genuinely in force for this exact caller.
             user = _maybe_view_as(user, conn) or user
         _attach_admin_flag(user, conn)
-        # Propagate token kind so audit helpers can tag client_kind correctly.
+        # Propagate token kind so audit helpers can tag client_kind correctly
+        # AND so `app.auth_context.classify_credential` can tell a durable
+        # agent-scoped PAT apart from a plain user PAT — that classifier
+        # already reads `token_type == "agent_pat"` (added for the
+        # desktop-web IA parity design), but nothing stamped it here until
+        # now: an agent PAT resolved through this generic dict branch (as
+        # opposed to a live `agent_session` token, which returns an
+        # `AgentPrincipal` further up) silently read back as a `session`
+        # credential — the widest authority any credential holds, exactly
+        # what an agent-scoped PAT must never be mistaken for.
         payload = verify_token(token) or {}
-        if payload.get("typ") == "pat":
-            user["token_type"] = "pat"
+        if payload.get("typ") in ("pat", "agent_pat"):
+            user["token_type"] = payload.get("typ")
         # Park chat-session claim on request.state so the BQ scan accumulator
         # in app/api/query.py can charge the per-session budget bucket.
         _stash_chat_session_id_from_token(request, token)
@@ -546,13 +551,22 @@ def get_optional_user(
         return None
 
 
+_CHAT_SESSION_TOKEN_TYPES = frozenset({"co_session", "agent_session"})
+
+
 def non_interactive_credential_kind(request: Request) -> Optional[str]:
     """Name the non-interactive credential kind on ``request``, or None.
 
     Returns a short noun phrase — ``"a Storage API token"``, ``"a service
-    token"``, ``"a PAT"`` — naming why this request must not be treated as
-    an interactive session, or ``None`` when it carries one (a browser
-    cookie / session JWT) or no credential at all.
+    token"``, ``"a PAT"``, ``"a chat-session credential"``, ``"an MCP
+    connector token"`` — naming why this request must not be treated as an
+    interactive session, or ``None`` when it carries one (a browser cookie /
+    session JWT) or no credential at all.
+
+    A chat-session credential is any JWT minted for a chat sandbox: the
+    broker's replay identity (``scope="chat"``, or ``typ`` ``co_session`` /
+    ``agent_session``) and the per-user runner token. It is a session JWT by
+    shape, but the sandbox's agent drives it, not a person.
 
     This is the single definition of the rule ``require_session_token``
     enforces. It is a plain function, not a dependency, so surfaces that
@@ -592,6 +606,10 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
         payload = verify_token(token) or {}
         if payload.get("typ") in _PAT_LIKE_TYPES:
             return "a PAT"
+        if payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") == "chat":
+            return "a chat-session credential"
+        if payload.get("scope") == "mcp-oauth":
+            return "an MCP connector token"
     return None
 
 
@@ -667,6 +685,10 @@ def require_session_token(request: Request, user: dict = Depends(get_current_use
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"This endpoint requires an interactive session, not {kind}",
         )
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This endpoint requires an interactive session")
     return user
 
 
@@ -788,6 +810,51 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
         return user
 
     return _dependency
+
+
+_human_credential_base = require_session_or_user_pat(allow_stack_surface=False)
+
+
+def require_human_credential(request: Request, user: dict = Depends(get_current_user)) -> dict:
+    user = _human_credential_base(request, user)
+    denied = HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="This endpoint requires a human credential: an interactive session or your own full-surface PAT",
+    )
+    state = getattr(request, "state", None)
+    if getattr(state, "chat_session_id", None):
+        raise denied
+    payload = getattr(state, "token_payload", None) or {}
+    if payload.get("scope") == "chat" or payload.get("chat_session_id"):
+        raise denied
+    return user
+
+
+_PERSON_PAT_SCOPES = frozenset({"cli-login", "general", "bootstrap-analyst"})
+
+
+def _is_person_token_payload(payload: dict | None) -> bool:
+    if not payload:
+        return False
+    scope = payload.get("scope")
+    if payload.get("typ") == "session":
+        return scope is None
+    if payload.get("typ") == "pat":
+        return scope is None or scope in _PERSON_PAT_SCOPES
+    return False
+
+
+def require_person_credential(request: Request, user: dict = Depends(get_current_user)) -> dict:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.service_accounts import is_person
+
+    payload = getattr(request.state, "token_payload", None)
+    if isinstance(user, PRINCIPAL_TYPES) or not is_person(user) or not _is_person_token_payload(payload):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This endpoint requires a signed-in person's session or their own personal access token",
+        )
+    return user
 
 
 def reject_keboola_header_credential(user: dict = Depends(get_current_user)) -> dict:

@@ -13,15 +13,16 @@ partial unique indexes created in migration 0015 (not by application code).
 
 from __future__ import annotations
 
+import json
 import secrets
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, Surface
+from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, Surface, validate_chat_session_id
 
 
 def _gen_id(prefix: str) -> str:
@@ -50,7 +51,54 @@ def _row_to_session(row) -> ChatSession:
             int(row["relay_protocol_version"]) if row["relay_protocol_version"] is not None else None
         ),
         pinned_at=row["pinned_at"],
+        # `.get`, not `[...]`: these arrive with migration 0145 and a repo
+        # reading a row from a database one revision behind must degrade to
+        # "not a builder session", not raise.
+        profile=row.get("profile"),
+        profile_subject_id=row.get("profile_subject_id"),
+        # Delegation-depth migration; `.get` for the same one-revision-behind reason.
+        # NULL / absent = unknown depth, which the delegation guard refuses.
+        delegation_depth=row.get("delegation_depth"),
+        memory_off=row.get("memory_off"),
+        # 0171, same posture: absent on a database one revision behind.
+        profile_context=_binding_or_none(row.get("profile_context")),
     )
+
+
+#: What a stored ``profile_context`` that is not a JSON object reads back as:
+#: never ``None`` — on an ``artifact-discuss`` row ``None`` means UNBOUND, so
+#: a ``'[]'::jsonb`` there would spawn without its artifact's gates. Every
+#: binding parser refuses this dict as malformed (it has none of their keys).
+MALFORMED_BINDING: dict = {"kind": "__malformed__"}
+
+
+def _binding_or_none(raw: Any) -> dict | None:
+    """The stored binding as a dict, ``None`` for SQL NULL, or
+    :data:`MALFORMED_BINDING` for anything else.
+
+    psycopg decodes ``jsonb`` to a Python value already; a value that is
+    not an object (a row hand-written wrong, a driver that hands the text
+    back undecodable) reads as a malformed binding, so the validator refuses
+    it rather than the row mapping raising on every listing of the user's
+    sessions — and rather than a bound row reading as an unbound one.
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, (str, bytes)):
+        try:
+            decoded = json.loads(raw)
+        except ValueError:
+            return dict(MALFORMED_BINDING)
+        return decoded if isinstance(decoded, dict) else dict(MALFORMED_BINDING)
+    return dict(MALFORMED_BINDING)
+
+
+#: See ``app.chat.persistence._NULL_TS_SENTINEL`` — the same "below every
+#: real timestamp" stand-in for a NULL, tz-aware because these columns are
+#: ``timestamptz``.
+_NULL_TS_SENTINEL = datetime(1, 1, 1, tzinfo=timezone.utc)  # noqa: UP017 — module-wide style
 
 
 class ChatSessionPgRepository:
@@ -67,20 +115,40 @@ class ChatSessionPgRepository:
         title: Optional[str] = None,
         agent_id: Optional[str] = None,
         session_id: Optional[str] = None,
+        profile: Optional[str] = None,
+        profile_subject_id: Optional[str] = None,
+        delegation_depth: int = 0,
+        profile_context: Optional[dict] = None,
+        memory_off: bool = False,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id — see the DuckDB sibling's
         docstring for why an external turn engine needs it. Omitted ⇒
-        generated, as before."""
-        chat_id = session_id or _gen_id("chat")
+        generated, as before.
+
+        ``profile``/``profile_subject_id`` (0145) mark a builder conversation
+        and what it is building, so the rail can leave it out and the builder
+        can find it again. The DuckDB sibling accepts and drops them.
+
+        ``delegation_depth`` (delegation-depth migration) is the depth-1 delegation guard's durable
+        input: 1 for a delegate-target session, 0 otherwise. Written here, at
+        creation, so every later rebuild of the session reads it back.
+
+        ``profile_context`` (0171) is the companion binding — stored verbatim
+        as JSON, never interpreted here. The DuckDB sibling REFUSES it
+        (``RequiresPostgresBackend``) rather than dropping it: a companion
+        without its binding would spawn as a plain chat."""
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
                     "INSERT INTO chat_sessions "
                     "(id, user_email, surface, slack_channel_id, slack_thread_ts, "
-                    "title, started_at, last_message_at, message_count, archived, agent_id) "
+                    "title, started_at, last_message_at, message_count, archived, agent_id, "
+                    "profile, profile_subject_id, delegation_depth, profile_context, memory_off) "
                     "VALUES (:id, :user_email, :surface, :slack_channel_id, "
-                    ":slack_thread_ts, :title, :started_at, NULL, 0, FALSE, :agent_id)"
+                    ":slack_thread_ts, :title, :started_at, NULL, 0, FALSE, :agent_id, "
+                    ":profile, :profile_subject_id, :delegation_depth, CAST(:profile_context AS jsonb), :memory_off)"
                 ),
                 {
                     "id": chat_id,
@@ -91,6 +159,11 @@ class ChatSessionPgRepository:
                     "title": title,
                     "started_at": now,
                     "agent_id": agent_id,
+                    "profile": profile,
+                    "profile_subject_id": profile_subject_id,
+                    "delegation_depth": delegation_depth,
+                    "profile_context": None if profile_context is None else json.dumps(profile_context),
+                    "memory_off": bool(memory_off),
                 },
             )
         fetched = self.get_session(chat_id)
@@ -109,17 +182,163 @@ class ChatSessionPgRepository:
             )
         return _row_to_session(row) if row else None
 
-    def list_sessions(self, user_email: str, *, include_archived: bool = False) -> list[ChatSession]:
+    def list_sessions(
+        self,
+        user_email: str,
+        *,
+        include_archived: bool = False,
+        archived_only: bool = False,
+        after: tuple | None = None,
+        limit: int | None = None,
+        include_profiled: bool = False,
+    ) -> list[ChatSession]:
+        """See ``app.chat.persistence.ChatRepository.list_sessions`` — same
+        contract, same ordering, same keyset semantics (one page of work per
+        page of output). The NULL sentinel is tz-aware here because these
+        columns are ``timestamptz``."""
         sql = "SELECT * FROM chat_sessions WHERE user_email = :user_email"
-        if not include_archived:
+        params: dict = {"user_email": user_email, "null_ts": _NULL_TS_SENTINEL}
+        if not include_profiled:
+            # Only the builders whose own page can find the conversation
+            # again — see RESUMABLE_PROFILES. A profiled session with no
+            # restore path stays in the rail, which is the only way back to
+            # it (Devin Review, #2736).
+            from app.chat.profiles import RESUMABLE_PROFILES
+
+            # ...and only a row the lookup can actually return: the subject is
+            # what it keys on, so a builder session created without a context
+            # (`profile` set, `profile_subject_id` NULL) is reachable from
+            # nowhere else and stays in the rail (Devin Review, #2736).
+            sql += " AND (profile IS NULL OR profile_subject_id IS NULL OR profile <> ALL(:resumable))"
+            params["resumable"] = list(RESUMABLE_PROFILES)
+        if archived_only:
+            sql += " AND archived = TRUE"
+        elif not include_archived:
             sql += " AND archived = FALSE"
-        # Pinned first, most-recently-pinned leading; then plain recency. The
-        # explicit NULLS LAST matters more here than on DuckDB: PG's default for
-        # DESC is NULLS FIRST, which would sort every unpinned row to the top.
-        sql += " ORDER BY pinned_at DESC NULLS LAST, last_message_at DESC NULLS LAST, started_at DESC"
+        if after is not None:
+            sql += (
+                " AND (COALESCE(pinned_at, :null_ts), COALESCE(last_message_at, :null_ts), started_at, id)"
+                " < (COALESCE(:a_pinned, :null_ts), COALESCE(:a_last, :null_ts), :a_started, :a_id)"
+            )
+            params["a_pinned"], params["a_last"], params["a_started"], params["a_id"] = after
+        # COALESCE rather than NULLS LAST so the ordering and the keyset
+        # predicate above are the same expression; `id` closes the order.
+        sql += (
+            " ORDER BY COALESCE(pinned_at, :null_ts) DESC, COALESCE(last_message_at, :null_ts) DESC,"
+            " started_at DESC, id DESC"
+        )
+        if limit is not None:
+            sql += " LIMIT :limit"
+            params["limit"] = int(limit)
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.text(sql), {"user_email": user_email}).mappings().all()
+            rows = conn.execute(sa.text(sql), params).mappings().all()
         return [_row_to_session(r) for r in rows]
+
+    def find_profile_session(
+        self,
+        user_email: str,
+        profile: str,
+        profile_subject_id: str,
+        *,
+        version: Optional[int] = None,
+        subject_aliases: Sequence[str] = (),
+        artifact_bound: bool = False,
+    ) -> Optional[ChatSession]:
+        """The caller's live builder conversation for this subject, if any.
+
+        ``version`` (an ``artifact-companion`` lookup) keeps only the row
+        whose stored binding names that artifact version — a companion is
+        bound to ONE version, so a page showing an older version asks for
+        that version's conversation, not the newest one on the subject.
+
+        Live, so an archived one is not resurrected under the reader — that is
+        what archiving a builder conversation means here: start over.
+
+        At most one row can qualify: creating a builder session releases the
+        earlier ones for its subject (``ChatManager.create_session``), which
+        is what keeps a second tab's transcript reachable rather than hidden
+        behind this query. The ordering is the belt under that — a row
+        predating that rule, or written by another writer, still resolves to
+        the most recent rather than an arbitrary one.
+
+        A row WITH a message outranks a newer EMPTY one: "New conversation"
+        on the companion page drops the adoption and the next Send creates
+        a fresh session, and a fresh session the server refused before its
+        first message is empty and newer — on reload the reader must get the
+        conversation they were having back, not an empty row hiding it. An
+        only-empty row is still found (there is nothing else to continue).
+
+        ``artifact_bound`` (an artifact-bound ``artifact-discuss`` lookup,
+        #2983) keeps only rows carrying the ``artifact_chat`` binding and
+        answers the NEWEST of them by start — "New conversation" creates a
+        fresh bound row, and adopting it (empty or not) is the point.
+        ``subject_aliases`` are further identifiers of the same subject (an
+        artifact's internal id and current share id — the row stores the
+        reference it was opened by), matched like ``profile_subject_id``.
+        """
+        subjects = [profile_subject_id, *[str(a) for a in subject_aliases if a]]
+        params: dict = {"user_email": user_email, "profile": profile, "subjects": subjects}
+        version_clause = ""
+        if version is not None:
+            version_clause = " AND (profile_context ->> 'version') = :version"
+            params["version"] = str(int(version))
+        order = (
+            "ORDER BY EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = chat_sessions.id) DESC, "
+            "started_at DESC, id DESC LIMIT 1"
+        )
+        if artifact_bound:
+            version_clause += " AND (profile_context ->> 'kind') = :bound_kind"
+            params["bound_kind"] = "artifact_chat"
+            order = "ORDER BY started_at DESC, id DESC LIMIT 1"
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_sessions "
+                        "WHERE user_email = :user_email AND profile = :profile "
+                        "AND profile_subject_id = ANY(:subjects) AND archived = FALSE" + version_clause + " " + order
+                    ),
+                    params,
+                )
+                .mappings()
+                .first()
+            )
+        return _row_to_session(row) if row else None
+
+    def release_profile_subject(self, profile_subject_id: str) -> int:
+        """Let go of the sessions that were building ``profile_subject_id``.
+
+        Called when the thing being built is deleted. The marker is what
+        keeps a builder conversation out of the rail, and it is justified by
+        the builder being able to hand it back — which a deleted draft's
+        builder cannot. Left as it was, the transcript would be reachable
+        from nowhere at all (Devin Review, #2736).
+
+        So the subject is dropped and the row archived: the conversation
+        returns to a listing the owner can reach, in the archive rather than
+        the live rail, because the work it was about is over. ``profile``
+        stays — it WAS a builder conversation, and the corpus exclusions that
+        read it are about what it is, not about who can open it.
+
+        Returns how many rows were released.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    # `pinned_at` goes with the archive, exactly as
+                    # `archive_session` does it one method up: pinned means
+                    # "keep this at the top of my list" and archived means
+                    # "this is not in my list", so a row cannot be both. A
+                    # bulk archive that bypasses that method has to keep its
+                    # invariant itself, or a later restore revives a pin for
+                    # a draft that no longer exists (Devin Review, #2736).
+                    "UPDATE chat_sessions SET profile_subject_id = NULL, archived = TRUE, "
+                    "pinned_at = NULL "
+                    "WHERE profile_subject_id = :subject"
+                ),
+                {"subject": profile_subject_id},
+            )
+        return int(result.rowcount or 0)
 
     def get_slack_dm_session(self, slack_channel_id: str) -> Optional[ChatSession]:
         with self._engine.connect() as conn:
@@ -206,7 +425,7 @@ class ChatSessionPgRepository:
             )
         return bool(result.rowcount)
 
-    def hard_delete_session(self, chat_id: str) -> bool:
+    def hard_delete_session(self, chat_id: str, *, require_archived: bool = False) -> bool:
         """Permanently delete ONE session; returns whether a row existed.
 
         Mirrors ``ChatRepository.hard_delete_session``. Postgres has
@@ -222,8 +441,24 @@ class ChatSessionPgRepository:
         while ``llm_calls`` is the spend record — deleting those rows would
         rewrite cost history retroactively, so the row stays and only its
         identity (session, turn, user) is scrubbed.
+
+        ``require_archived=True`` puts the condition INSIDE the delete
+        (Devin Review on #2529, round 10), which is what makes the
+        permanent-delete precondition safe against a concurrent restore: the
+        route cannot check `archived` and delete afterwards without a gap,
+        because the awaited sandbox teardown sits between the two. The
+        cascade means the parent can be deleted FIRST here, so when the
+        condition does not hold nothing at all is touched — the two
+        non-cascading tables are only reached once the row is known to be
+        going.
         """
+        sql = "DELETE FROM chat_sessions WHERE id = :id"
+        if require_archived:
+            sql += " AND archived = TRUE"
         with self._engine.begin() as conn:
+            result = conn.execute(sa.text(sql), {"id": chat_id})
+            if not result.rowcount:
+                return False
             conn.execute(
                 sa.text("DELETE FROM chat_message_feedback WHERE session_id = :id"),
                 {"id": chat_id},
@@ -234,11 +469,7 @@ class ChatSessionPgRepository:
                 ),
                 {"id": chat_id},
             )
-            result = conn.execute(
-                sa.text("DELETE FROM chat_sessions WHERE id = :id"),
-                {"id": chat_id},
-            )
-        return bool(result.rowcount)
+        return True
 
     def set_title(self, chat_id: str, title: str) -> None:
         with self._engine.begin() as conn:
@@ -432,6 +663,14 @@ class ChatSessionPgRepository:
                     sa.text(
                         "SELECT * FROM chat_sessions "
                         "WHERE last_message_at IS NOT NULL "
+                        # A builder conversation is left out here for the
+                        # same two reasons as in `list_completed_between`
+                        # (it is someone configuring Agnes, not talking
+                        # about their data) and as the system identity
+                        # below (it must not occupy the capped page and
+                        # starve an older analyst session out of every
+                        # sweep). Devin Review, #2736.
+                        "AND profile IS NULL "
                         "AND lower(user_email) <> ALL(:system_emails) "
                         "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email "
                         "AND u.kind = :system_kind) "
@@ -499,6 +738,13 @@ class ChatSessionPgRepository:
             "last_message_at IS NOT NULL",
             "last_message_at >= :since",
             "last_message_at < :until",
+            # A builder conversation is the same class of exclusion as the
+            # system-identity one below, arriving by a different door: it runs
+            # under the OWNER's identity on purpose (that is what makes its
+            # tool access theirs), so no identity predicate can see it. It is
+            # still someone configuring an agent rather than a conversation
+            # about their data, and it was being extracted and billed as one.
+            "profile IS NULL",
             "lower(user_email) <> ALL(:system_emails)",
             "NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email AND u.kind = :system_kind)",
         ]

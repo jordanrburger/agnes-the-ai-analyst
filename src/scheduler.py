@@ -15,12 +15,19 @@ Schedule formats:
                              (``9-17``), and steps (``*/15``). day-of-week
                              is 0-6 (0 = Sunday). e.g. ``cron 0 5 * * 1``
                              = 05:00 UTC every Monday.
+    "on_change"            - checked every sync cycle; extracted only when
+                             the upstream source reports a change (Keboola
+                             Storage change detection, see
+                             connectors/keboola/change_detection.py).
+    "manual"               - never picked up by the cadence sweep; only an
+                             explicit ``POST /api/sync/trigger`` with
+                             ``tables=[...]`` extracts it.
 """
 
 import logging
+import os
 import re
-from datetime import date, datetime, time, timedelta, timezone
-from typing import Optional
+from datetime import UTC, date, datetime, time, timedelta
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +47,7 @@ CRON_PATTERN = re.compile(r"^cron (.+)$")
 _CRON_FIELD_RANGES = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 6))
 
 
-def parse_interval_minutes(schedule: str) -> Optional[int]:
+def parse_interval_minutes(schedule: str) -> int | None:
     """Parse an interval schedule into minutes.
 
     Args:
@@ -59,10 +66,157 @@ def parse_interval_minutes(schedule: str) -> Optional[int]:
     return value
 
 
+#: Duration vocabulary for the operator-facing cadence knobs, mapped to
+#: minutes. Deliberately wider than the `every Nm|Nh` schedule grammar above:
+#: a schedule string is written by this codebase, a duration is typed by a
+#: human into instance.yaml, so it accepts the spellings a human reaches for.
+_DURATION_UNITS = {
+    "": 1,  # a bare number means minutes
+    "m": 1,
+    "min": 1,
+    "mins": 1,
+    "minute": 1,
+    "minutes": 1,
+    "h": 60,
+    "hr": 60,
+    "hrs": 60,
+    "hour": 60,
+    "hours": 60,
+    "d": 1440,
+    "day": 1440,
+    "days": 1440,
+    "w": 10080,
+    "week": 10080,
+    "weeks": 10080,
+}
+
+# "1 day", "12h", "every 2 weeks", "90". Integers only — "1.5h" is rejected
+# rather than rounded, because silently halving a cadence is worse than
+# making the operator write "90m".
+_DURATION_PATTERN = re.compile(r"^(?:every\s+)?(\d+)\s*([a-z]*)$")
+
+
+def parse_duration_minutes(value: object) -> int | None:
+    """Parse a human duration into minutes, or ``None`` if it is not one.
+
+    Accepts ``"1 day"``, ``"1 week"``, ``"2 weeks"``, ``"12h"``, ``"90m"``,
+    ``"30 mins"``, an optional leading ``"every "``, and a bare number —
+    which means MINUTES, so a config migrated from an ``*_minutes`` int key
+    keeps its cadence instead of silently acquiring a new unit.
+
+    Returns ``None`` for anything else, including ``None`` itself, a bool
+    (``True`` is an ``int`` in Python, and "enabled: true" must never read as
+    a one-minute cadence), a negative or fractional value, and a compound
+    like ``"1 day 2h"``. Callers decide what an unparsable value means —
+    :func:`app.instance_config.get_session_analysis_config` falls back to its
+    default rather than raising, because this is read on a scheduler tick.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if not isinstance(value, str):
+        return None
+    match = _DURATION_PATTERN.match(value.strip().lower())
+    if not match:
+        return None
+    unit = _DURATION_UNITS.get(match.group(2))
+    if unit is None:
+        return None
+    try:
+        return int(match.group(1)) * unit
+    except ValueError:
+        # CPython refuses `int()` on a string past `sys.get_int_max_str_digits()`
+        # (4300 by default), and an unbounded `\d+` can hand it one — raising on
+        # a scheduler tick and out of the admin validator that owes a 422.
+        # Caught rather than bounded in the pattern: a literal digit cap would
+        # reject a long-but-convertible number that the int spelling of the SAME
+        # YAML value still accepts, so quoting a scalar would quietly swap an
+        # oversized cadence for the default. Everything convertible reaches the
+        # caller's clamp; only what the interpreter itself refuses is unreadable.
+        return None
+
+
+#: Largest-first, so :func:`format_duration_minutes` picks the coarsest unit
+#: that divides evenly. Each entry is (minutes, singular, plural).
+_DURATION_FORMATS = (
+    (10080, "week", "weeks"),
+    (1440, "day", "days"),
+    (60, "hour", "hours"),
+)
+
+
+def format_duration_minutes(minutes: int) -> str:
+    """Render minutes as the words an operator would have typed.
+
+    The inverse of :func:`parse_duration_minutes` for every value it emits,
+    so a cadence configured as ``"1 week"`` is displayed as ``1 week`` rather
+    than ``10080 min``. A value that does not divide evenly into a coarser
+    unit stays in minutes (``90`` -> ``"90 minutes"``); ``0`` is minutes too,
+    since every unit divides it and "0 weeks" would be absurd.
+    """
+    for size, singular, plural in _DURATION_FORMATS:
+        if minutes >= size and minutes % size == 0:
+            count = minutes // size
+            return f"{count} {singular if count == 1 else plural}"
+    return f"{minutes} {'minute' if minutes == 1 else 'minutes'}"
+
+
+def classify_schedule(schedule: str | None) -> str:
+    """Refresh mode a table_registry.sync_schedule string expresses.
+
+    'on_change' — check Keboola Storage on every sync cycle, download only
+    when the table changed upstream; 'manual' — never on the cadence sweep;
+    'always' — empty/None, extracted on every sweep (legacy default);
+    'scheduled' — every/daily/cron, extracted whenever due, unconditionally.
+    """
+    s = (schedule or "").strip().lower()
+    if not s:
+        return "always"
+    if s == "on_change":
+        return "on_change"
+    if s == "manual":
+        return "manual"
+    return "scheduled"
+
+
+#: What the materialized pass runs a row on when its `sync_schedule` is
+#: empty — an operator override first, then the OSS-historical default.
+MATERIALIZED_DEFAULT_SCHEDULE = "every 1h"
+
+
+def effective_sync_schedule(row: dict) -> str | None:
+    """The schedule the sweep ACTUALLY applies to a registry row.
+
+    A stored `sync_schedule` wins as written. An EMPTY one means two different
+    things depending on `query_mode`: a `local` row is extracted on every
+    sweep (legacy default, returned as ``None``), while a `materialized` row
+    falls back to ``AGNES_DEFAULT_SYNC_SCHEDULE`` or
+    :data:`MATERIALIZED_DEFAULT_SCHEDULE` — the one rule
+    `app.api.sync._run_materialized_pass` gates on, so the label an admin
+    reads and the cadence the pass runs never disagree.
+    """
+    raw = (row.get("sync_schedule") or "").strip()
+    if raw:
+        return raw
+    if (row.get("query_mode") or "local") == "materialized":
+        return os.environ.get("AGNES_DEFAULT_SYNC_SCHEDULE", "").strip() or MATERIALIZED_DEFAULT_SCHEDULE
+    return None
+
+
+def refresh_mode_for_row(row: dict) -> str:
+    """`refresh_mode` as every listing surface reports it: `remote` for a
+    row that downloads nothing, otherwise :func:`classify_schedule` of the
+    row's :func:`effective_sync_schedule`."""
+    if (row.get("query_mode") or "local") == "remote":
+        return "remote"
+    return classify_schedule(effective_sync_schedule(row))
+
+
 def is_table_due(
     schedule: str,
-    last_sync_iso: Optional[str],
-    now: Optional[datetime] = None,
+    last_sync_iso: str | None,
+    now: datetime | None = None,
 ) -> bool:
     """Determine whether a table is due for sync based on its schedule.
 
@@ -75,7 +229,18 @@ def is_table_due(
         True if the table should be synced now.
     """
     if now is None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
+
+    schedule_norm = (schedule or "").strip().lower()
+    if schedule_norm == "manual":
+        # Never picked up by the cadence sweep; only an explicit
+        # tables=[...] trigger extracts it (that path never calls
+        # is_table_due at all).
+        return False
+    if schedule_norm == "on_change":
+        # Checked on every sweep; the actual "did it change" decision is
+        # made downstream (Keboola Storage lookup), not here.
+        return True
 
     # Never synced -> always due
     if not last_sync_iso:
@@ -90,7 +255,7 @@ def is_table_due(
 
     # Ensure timezone-aware comparison
     if last_sync.tzinfo is None:
-        last_sync = last_sync.replace(tzinfo=timezone.utc)
+        last_sync = last_sync.replace(tzinfo=UTC)
 
     # Check interval schedule: "every Xm" / "every Xh"
     interval_minutes = parse_interval_minutes(schedule)
@@ -165,7 +330,7 @@ def _is_daily_due(
     return False
 
 
-def _parse_cron_field(spec: str, lo: int, hi: int) -> Optional[set[int]]:
+def _parse_cron_field(spec: str, lo: int, hi: int) -> set[int] | None:
     """Expand a single cron field into the set of values it matches.
 
     Supports ``*``, comma lists (``a,b``), ranges (``a-b``), and steps
@@ -213,7 +378,7 @@ def _parse_cron_field(spec: str, lo: int, hi: int) -> Optional[set[int]]:
     return values or None
 
 
-def _parse_cron_fields(expr: str) -> Optional[list[set[int]]]:
+def _parse_cron_fields(expr: str) -> list[set[int]] | None:
     """Parse a 5-field cron expression into per-field value sets.
 
     Field order: minute, hour, day-of-month, month, day-of-week. Returns
@@ -244,6 +409,44 @@ def _cron_date_matches(d: date, fields: list[set[int]]) -> bool:
     _, _, dom_set, month_set, dow_set = fields
     cron_dow = (d.weekday() + 1) % 7
     return d.day in dom_set and d.month in month_set and cron_dow in dow_set
+
+
+def _next_cron_occurrence(now: datetime, fields: list[set[int]]) -> datetime | None:
+    """The first cron occurrence strictly after ``now``.
+
+    The forward twin of :func:`_is_cron_due`'s backward walk, and deliberately
+    built from the same two pieces (:func:`_parse_cron_fields`,
+    :func:`_cron_date_matches`) so the two cannot disagree about which days a
+    schedule matches — a "next run" that named a day the dispatcher would not
+    actually fire on is worse than no estimate at all.
+
+    Walks DAYS forward and, on the first matching day, takes the EARLIEST
+    in-day (hour, minute) strictly after ``now``. Later days only hold later
+    occurrences, so one comparison per day decides — no minute-by-minute scan.
+
+    Bounded to the same 8 years of days, for the same reason: the longest gap
+    between two fires of a valid 5-field cron is a Feb-29 schedule at 4 years,
+    and 8 absorbs the skipped-century corner. Exhausting the bound returns
+    ``None`` rather than a guess.
+
+    DISPLAY ONLY, like everything else :func:`next_due_at` returns —
+    :func:`is_table_due` remains the only thing that decides a real dispatch.
+    """
+    minute_set, hour_set = fields[0], fields[1]
+    # Minute resolution: cron never fires on sub-minute boundaries, and the
+    # occurrence must be strictly after `now` (a schedule due exactly now has
+    # already been claimed by this tick's dispatch).
+    floor = now.replace(second=0, microsecond=0)
+    day = floor.date()
+    for _ in range(8 * 366):
+        if _cron_date_matches(day, fields):
+            for hour in sorted(hour_set):
+                for minute in sorted(minute_set):
+                    cand = datetime.combine(day, time(hour, minute), tzinfo=now.tzinfo)
+                    if cand > floor:
+                        return cand
+        day += timedelta(days=1)
+    return None
 
 
 def _is_cron_due(
@@ -307,7 +510,7 @@ def _is_cron_due(
     return False
 
 
-def _parse_timestamp(iso_string: str) -> Optional[datetime]:
+def _parse_timestamp(iso_string: str) -> datetime | None:
     """Parse an ISO timestamp string, handling various formats.
 
     Args:
@@ -332,7 +535,7 @@ def _parse_timestamp(iso_string: str) -> Optional[datetime]:
     return None
 
 
-def is_valid_schedule(schedule: Optional[str]) -> bool:
+def is_valid_schedule(schedule: str | None) -> bool:
     """Return True iff ``schedule`` parses as a documented schedule string.
 
     Accepted forms (mirroring the rest of this module):
@@ -346,6 +549,9 @@ def is_valid_schedule(schedule: Optional[str]) -> bool:
         month/day-of-week cron with ``*``, comma lists, ranges, and steps.
         Each field is validated against its range (minute 0-59, hour 0-23,
         day-of-month 1-31, month 1-12, day-of-week 0-6).
+      - ``"on_change"`` — checked on every sync cycle; extracted only when
+        the upstream source reports a change.
+      - ``"manual"`` — never picked up by the cadence sweep.
 
     Anything else — including ``None``, empty string, or a parseable-looking
     but out-of-range value (``"daily 25:00"`` or ``"cron 99 5 7 * *"``) —
@@ -355,6 +561,8 @@ def is_valid_schedule(schedule: Optional[str]) -> bool:
     """
     if not schedule or not isinstance(schedule, str):
         return False
+    if schedule.strip().lower() in ("on_change", "manual"):
+        return True
     interval = parse_interval_minutes(schedule)
     if interval is not None:
         return interval >= 0
@@ -368,10 +576,10 @@ def is_valid_schedule(schedule: Optional[str]) -> bool:
 
 
 def next_due_at(
-    schedule: Optional[str],
-    last_sync_iso: Optional[str],
-    now: Optional[datetime] = None,
-) -> Optional[datetime]:
+    schedule: str | None,
+    last_sync_iso: str | None,
+    now: datetime | None = None,
+) -> datetime | None:
     """Best-effort "when will this next fire" — DISPLAY ONLY (TCRD-226's
     source-card "last/next scheduled run" line). Never the source of truth
     for an actual dispatch decision — that stays :func:`is_table_due`,
@@ -386,13 +594,19 @@ def next_due_at(
       after ``now``, rolling to tomorrow when every listed time today has
       already passed.
 
-    Returns ``None`` for a ``"cron ..."`` schedule (a general
-    next-occurrence solver is out of scope for a one-line UI hint —
-    ``is_table_due`` still evaluates cron schedules correctly, only this
-    display estimate degrades) and for ``None``/empty/invalid input.
+    A daily or cron slot the dispatcher would take on its next sweep (never
+    run, or missed since the last run) is ``now``.
+
+    - ``"cron <5-field expr>"`` — the first occurrence strictly after ``now``
+      (:func:`_next_cron_occurrence`), walked from the same field sets
+      :func:`is_table_due` matches against, so an estimate can never name a
+      day the dispatcher would not fire on.
+
+    Returns ``None`` for ``None``/empty/invalid input, and for a cron
+    expression whose body does not parse.
     """
     if now is None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
     if not is_valid_schedule(schedule):
         return None
     assert schedule is not None  # is_valid_schedule(None) is False, so unreachable below
@@ -405,11 +619,20 @@ def next_due_at(
         if last_sync is None:
             return now
         if last_sync.tzinfo is None:
-            last_sync = last_sync.replace(tzinfo=timezone.utc)
+            last_sync = last_sync.replace(tzinfo=UTC)
         return last_sync + timedelta(minutes=interval_minutes)
+
+    # A slot the dispatcher would take on its next sweep — never run, or one
+    # missed since the last run (`is_table_due` catches those up) — is due
+    # NOW. Estimating the next FUTURE slot instead told a reader "in 20h"
+    # about a run that fires within the minute.
+    def _pending() -> bool:
+        return not last_sync_iso or is_table_due(schedule, last_sync_iso, now=now)
 
     match = DAILY_PATTERN.match(schedule)
     if match:
+        if _pending():
+            return now
         target_times = _parse_daily_times(match.group(1))
         candidates = []
         for hour, minute in target_times:
@@ -419,15 +642,22 @@ def next_due_at(
             candidates.append(candidate)
         return min(candidates) if candidates else None
 
-    # Valid cron (is_valid_schedule already confirmed it parses) — no
-    # next-occurrence estimate.
+    cron_match = CRON_PATTERN.match(schedule)
+    if cron_match:
+        fields = _parse_cron_fields(cron_match.group(1))
+        if fields is None:
+            return None
+        if _pending():
+            return now
+        return _next_cron_occurrence(now, fields)
+
     return None
 
 
 def filter_due_tables(
     table_configs: list[dict],
     sync_state_repo,
-    now: Optional[datetime] = None,
+    now: datetime | None = None,
 ) -> list[dict]:
     """Drop table configs whose ``sync_schedule`` says they are not due.
 
@@ -440,15 +670,19 @@ def filter_due_tables(
         (do NOT silently skip — operator surprise is worse than a redundant
         sync).
 
-    ``sync_state_repo`` is duck-typed: only ``get_last_sync(table_id)`` is
-    called — up to twice per table (canonical key first, legacy name
-    fallback second, see below) — returning a ``datetime`` (tz-aware
-    preferred, naive treated as UTC) or ``None``.
+    ``sync_state_repo`` is duck-typed. It should expose
+    ``get_table_state(table_id) -> row | None``; the whole ROW is needed, not
+    just the timestamp, because the row's ``key_kind`` is what says whether
+    it belongs to this table at all (#2606). A stand-in with only the older
+    ``get_last_sync(table_id) -> datetime | None`` still works and is read
+    the pre-#2606 way — the timestamps are the same, only the provenance
+    check is unavailable. Either way a ``datetime`` may be naive and is then
+    treated as UTC.
     """
-    from src.sync_state_key import resolve_sync_state_key_for_row
+    from src.sync_state_key import fetch_sync_state_row_for_registry_row
 
     if now is None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
     out: list[dict] = []
     for tc in table_configs:
         # B1: sync_state.table_id is the registry `id` when a matching
@@ -465,7 +699,7 @@ def filter_due_tables(
         # last_sync=None on every tick once writers re-key, degrading the
         # filter to "always sync" and defeating the schedule.
         name = tc.get("name") or tc.get("id")
-        table_id = resolve_sync_state_key_for_row(name, tc)
+        table_id = tc.get("id") or name
         schedule = tc.get("sync_schedule")
         if not schedule:
             out.append(tc)
@@ -479,16 +713,29 @@ def filter_due_tables(
             )
             out.append(tc)
             continue
-        last_sync = sync_state_repo.get_last_sync(table_id)
-        if last_sync is None and name and name != table_id:
-            # Legacy fallback: a sync_state row written pre-B1 (or before
-            # the 0071 backfill ran) is keyed by the table's name.
-            last_sync = sync_state_repo.get_last_sync(name)
+        # #2606: resolve the ROW, then read its timestamp — never a bare
+        # keyed read. This gate DECIDES WHETHER TO SYNC, so a foreign row
+        # answering under this table's key does not merely display something
+        # wrong: an orphan named after this table's id, freshly written with
+        # `key_kind='name'`, would keep supplying a recent `last_sync` and
+        # the live table would never be synced at all. The shared resolver
+        # keeps the id-first/name-second lookup this always did (the legacy
+        # fallback below, for a row written pre-B1 under the table's name)
+        # and refuses only a hit the row's own provenance contradicts.
+        _get_state = getattr(sync_state_repo, "get_table_state", None)
+        if _get_state is not None:
+            state = fetch_sync_state_row_for_registry_row(tc, _get_state)
+            last_sync = (state or {}).get("last_sync")
+        else:
+            # Older duck-typed stand-in: timestamps only, no provenance.
+            last_sync = sync_state_repo.get_last_sync(table_id)
+            if last_sync is None and name and name != table_id:
+                last_sync = sync_state_repo.get_last_sync(name)
         if last_sync is None:
             last_sync_iso = None
         else:
             if last_sync.tzinfo is None:
-                last_sync = last_sync.replace(tzinfo=timezone.utc)
+                last_sync = last_sync.replace(tzinfo=UTC)
             last_sync_iso = last_sync.isoformat()
         if is_table_due(schedule, last_sync_iso, now=now):
             out.append(tc)
@@ -500,3 +747,96 @@ def filter_due_tables(
                 last_sync_iso,
             )
     return out
+
+_DAY_NAMES = (
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+)
+
+
+def _and_join(items: list[str]) -> str:
+    if len(items) <= 1:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _hhmm(hour: int, minute: int) -> str:
+    return f"{hour:02d}:{minute:02d}"
+
+
+def _ordinal(n: int) -> str:
+    if 10 <= n % 100 <= 20:
+        return f"{n}th"
+    return f"{n}" + {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+
+
+def describe_schedule(schedule: str | None) -> str:
+    """A cadence the way a person would say it — "Every hour", "Weekdays at
+    06:00 UTC", "Mondays at 09:00 UTC" — for DISPLAY beside (never instead of)
+    the stored expression, which stays the tooltip and the thing you edit.
+
+    Covers the shapes a schedule is almost always written in; anything else,
+    and anything that does not parse, comes back as the raw expression rather
+    than a guess — a wrong plain-English sentence is worse than an honest
+    cron line. Times are UTC because `is_table_due` evaluates UTC; the UI adds
+    the reader's own local time next to them.
+    """
+    raw = (schedule or "").strip()
+    if not raw or not is_valid_schedule(raw):
+        return raw
+    minutes = parse_interval_minutes(raw)
+    if minutes is not None:
+        if minutes <= 0:
+            return raw
+        if minutes % 60 == 0:
+            hours = minutes // 60
+            return "Every hour" if hours == 1 else f"Every {hours} hours"
+        return "Every minute" if minutes == 1 else f"Every {minutes} minutes"
+    daily = DAILY_PATTERN.match(raw)
+    if daily:
+        times = sorted({t.strip() for t in daily.group(1).split(",") if t.strip()})
+        return f"Every day at {_and_join(times)} UTC"
+    cron = CRON_PATTERN.match(raw)
+    if not cron:
+        return raw
+    parts = cron.group(1).split()
+    if len(parts) != 5:
+        return raw
+    minute, hour, dom, month, dow = parts
+    if not minute.isdigit():
+        return raw
+    if hour == "*" and dom == "*" and month == "*" and dow == "*":
+        return f"Every hour at :{int(minute):02d}"
+    if not hour.isdigit():
+        return raw
+    at = _hhmm(int(hour), int(minute))
+    if month != "*":
+        step = re.fullmatch(r"\*/(\d+)", month)
+        # Only a step that divides the year: `*/5` fires in Jan, Jun and Nov,
+        # then Jan again two months later, so "every 5 months" would be false.
+        if step and dom.isdigit() and dow == "*" and int(step.group(1)) > 1 and 12 % int(step.group(1)) == 0:
+            return f"Every {int(step.group(1))} months on the {_ordinal(int(dom))} at {at} UTC"
+        return raw
+    if dom == "*":
+        if dow == "*":
+            return f"Every day at {at} UTC"
+        if dow == "1-5":
+            return f"Weekdays at {at} UTC"
+        if dow in ("0,6", "6,0"):
+            return f"Weekends at {at} UTC"
+        days = dow.split(",")
+        if all(d.isdigit() and 0 <= int(d) <= 6 for d in days):
+            names = [
+                _DAY_NAMES[int(d)] + "s"
+                for d in sorted(set(days), key=lambda d: (int(d) + 6) % 7)
+            ]
+            return f"{_and_join(names)} at {at} UTC"
+        return raw
+    if dom.isdigit() and dow == "*":
+        return f"Monthly on the {_ordinal(int(dom))} at {at} UTC"
+    return raw

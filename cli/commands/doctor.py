@@ -26,7 +26,7 @@ Design: docs/superpowers/specs/2026-08-23-support-bundle-doctor-design.md.
 import json
 import platform
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import typer
@@ -87,7 +87,7 @@ def _collect_auth() -> dict:
     if not token:
         # Detail carries the next step only — the renderer supplies the
         # "not logged in" label, and repeating it read as a stutter.
-        return {"token_present": False, "detail": "run `agnes login`"}
+        return {"token_present": False, "detail": "run `agnes auth login`"}
 
     info: dict = {"token_present": True}
     try:
@@ -117,7 +117,7 @@ def _collect_auth() -> dict:
             info["caller_role"] = (resp.json() or {}).get("caller_role")
         elif resp.status_code == 401:
             info["verified"] = False
-            info["detail"] = "server rejected the token (401) — run `agnes login`"
+            info["detail"] = "server rejected the token (401) — run `agnes auth login`"
         else:
             info["verified"] = None
             info["detail"] = f"auth probe returned HTTP {resp.status_code}"
@@ -171,8 +171,6 @@ def _collect_local_delivery() -> dict:
 
 
 def _collect_error_log_tail() -> list[str] | None:
-    # Same file `cli/client.py:_log_traceback` writes (`_LOG_FILE`); resolved
-    # at call time so `$AGNES_CONFIG_DIR` overrides are honored.
     log_path = _config_dir() / "last-error.log"
     try:
         lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -200,11 +198,58 @@ def _fetch_server_section() -> dict:
     return {"unavailable": f"server returned HTTP {resp.status_code}"}
 
 
+def _collect_clients() -> list[dict]:
+    from cli import clients as client_registry
+
+    rows: list[dict] = []
+    try:
+        enabled = [c for c in client_registry.enabled_clients() if c != "claude-code"]
+    except Exception:  # noqa: BLE001 — diagnostics must not abort
+        return rows
+    for cid in enabled:
+        try:
+            states = client_registry.get(cid).status_global()
+        except Exception as exc:  # noqa: BLE001
+            rows.append({"client": cid, "capability": "adapter", "state": "unknown", "detail": str(exc), "hint": ""})
+            continue
+        rows.extend(
+            {"client": r.client, "capability": r.capability, "state": r.state, "detail": r.detail, "hint": r.hint}
+            for r in states
+        )
+    rows.extend(_collect_workspace_clients())
+    return rows
+
+
+def _collect_workspace_clients() -> list[dict]:
+    from cli import clients as client_registry
+    from cli.lib.workspace_resolve import resolve_data_workspace
+
+    rows: list[dict] = []
+    try:
+        root = resolve_data_workspace()
+        if root is None or not root.exists():
+            return rows
+        ids = [c for c in client_registry.workspace_clients(root) if c != "claude-code"]
+    except Exception:  # noqa: BLE001 — diagnostics must not abort
+        return rows
+    for cid in ids:
+        try:
+            states = client_registry.get(cid).status_workspace(root)
+        except Exception as exc:  # noqa: BLE001
+            rows.append({"client": cid, "capability": "workspace", "state": "unknown", "detail": str(exc), "hint": ""})
+            continue
+        rows.extend(
+            {"client": r.client, "capability": r.capability, "state": r.state, "detail": r.detail, "hint": r.hint}
+            for r in states
+        )
+    return rows
+
+
 def _build_bundle() -> dict:
     from cli.main import _cli_version
 
     return {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "client": {
             "cli_version": _cli_version(),
             "platform": platform.platform(),
@@ -213,6 +258,7 @@ def _build_bundle() -> dict:
             "auth": _collect_auth(),
             "workspace": _collect_workspace(),
             "local_data": _collect_local_delivery(),
+            "clients": _collect_clients(),
             "recent_errors": _collect_error_log_tail(),
         },
         "server": _fetch_server_section(),
@@ -271,6 +317,10 @@ def _render_markdown(bundle: dict) -> str:
 
     local = c["local_data"]
     lines.append(f"- Local data delivery: [{_status_mark(local.get('status'))}] {local.get('detail', '')}")
+
+    for row in c.get("clients") or []:
+        hint = f" — {row['hint']}" if row.get("hint") else ""
+        lines.append(f"- {row['client']}/{row['capability']}: {row['state']} {row.get('detail', '')}{hint}".rstrip())
 
     if c["recent_errors"]:
         lines += [
@@ -357,6 +407,47 @@ def _render_markdown(bundle: dict) -> str:
         "",
     ]
 
+    mirror = server.get("support_mirror", {})
+    lines += ["### Support mirror (issue reports out of this instance)", ""]
+    mirror_status = mirror.get("status")
+    if not mirror:
+        # A server older than this section, not a crash. Saying "crashed"
+        # here would send an operator looking for a server-side exception
+        # that never happened.
+        lines.append("- not reported by this server (older than the support-mirror section)")
+    elif mirror_status == "error":
+        # `support_config.outbound_status()` never grades `error`, so this
+        # can only be `_isolated`'s crash row.
+        lines.append(f"- unavailable: {mirror.get('detail', 'section crashed server-side')}")
+    else:
+        # The verdict is the SERVER's — the same `support_config.
+        # outbound_status()` the new-instance doctor's `support-mirror` check
+        # grades on. Re-deriving it here from the raw gap would put the rule
+        # in two processes, and this one cannot even read the configuration
+        # it would be grading.
+        summary = {
+            "ok": "configured",
+            "info": "not configured — this instance mirrors nowhere",
+            "warning": "PART configured — reports are accepted and none is forwarded",
+        }.get(mirror_status, "unknown state")
+        lines.append(f"- [{_status_mark(mirror_status)}] outbound: {summary}")
+        # Only for the half-configured state. On an instance that mirrors
+        # nowhere the gap is all three variables by definition, and naming
+        # them there turns the common case into three lines of nothing.
+        if mirror_status == "warning":
+            lines += [f"  - {item.get('variable')}: {item.get('why')}" for item in mirror.get("outbound_gap") or []]
+        inbound = mirror.get("inbound_configured")
+        lines.append(
+            f"- [{_status_mark('ok' if inbound else 'info')}] inbound: "
+            f"changes are {'accepted' if inbound else 'not accepted'}"
+        )
+        # Where each shared secret resolves from (env wins over the vault).
+        # Absent on a server older than the vault fallback.
+        sources = mirror.get("secret_sources")
+        if isinstance(sources, dict) and sources:
+            lines.append("- secrets: " + ", ".join(f"{name} from {src}" for name, src in sorted(sources.items())))
+    lines.append("")
+
     secrets = server.get("secrets", {})
     lines += ["### Secrets (presence only — values are never collected)", ""]
     if isinstance(secrets, dict) and secrets and "status" not in secrets:
@@ -398,7 +489,7 @@ def doctor(
     if output:
         path = Path(output)
     else:
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%SZ")
+        stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%SZ")
         path = Path.cwd() / f"agnes-doctor-{stamp}.md"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

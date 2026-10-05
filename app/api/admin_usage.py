@@ -1,8 +1,8 @@
-"""Admin telemetry endpoints: /api/admin/usage/*.
+"""Admin telemetry endpoints: /api/admin/telemetry/*.
 
-Phase C.1: GET /api/admin/usage/export — stream telemetry export as csv|json|parquet
-Phase C.3: POST /api/admin/usage/ask  — LLM Text-to-SQL over usage_* tables
-Phase C.4: POST /api/admin/usage/reprocess, POST /api/admin/usage/prune
+Phase C.1: GET /api/admin/telemetry/export — stream telemetry export as csv|json|parquet
+Phase C.3: POST /api/admin/telemetry/ask  — LLM Text-to-SQL over usage_* tables
+Phase C.4: POST /api/admin/telemetry/reprocess, POST /api/admin/telemetry/prune
 
 All endpoints admin-only. Export writes one audit_log row per call.
 """
@@ -15,8 +15,8 @@ import json
 import logging
 import os
 import time
-from datetime import UTC, datetime, timedelta, timezone
-from typing import Any, Literal, Optional
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -32,7 +32,7 @@ from connectors.llm.exceptions import (
 )
 from connectors.llm.factory import create_vertex_extractor, vertex_config_or_none
 from src.audit_helpers import log_safe
-from src.llm_pricing import cost_usd, resolve_price
+from src.chat_cost import CHAT_COST_WINDOWS, build_payload, window_since
 from src.next_actions import extract_next_actions, normalize_suggestion
 from src.usage_events import collect_server_events
 from src.repositories import (
@@ -48,7 +48,6 @@ from src.usage_ask import (
     validate_select_only,
 )
 
-
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry"])
@@ -59,10 +58,10 @@ _FORMATS = ("csv", "json", "parquet")
 @router.get("/export")
 def export_usage(
     format: Literal["csv", "json", "parquet"] = Query("csv"),
-    since: Optional[str] = Query(None, description="ISO date or datetime; events with occurred_at >= since"),
-    until: Optional[str] = Query(None, description="ISO date or datetime; events with occurred_at < until"),
-    user_id: Optional[str] = Query(None, description="Filter to a single user_id"),
-    source: Optional[Literal["curated", "flea", "builtin"]] = Query(None),
+    since: str | None = Query(None, description="ISO date or datetime; events with occurred_at >= since"),
+    until: str | None = Query(None, description="ISO date or datetime; events with occurred_at < until"),
+    user_id: str | None = Query(None, description="Filter to a single user_id"),
+    source: Literal["curated", "flea", "builtin"] | None = Query(None),
     user: dict = Depends(require_admin),
 ):
     """Stream usage_events filtered by since/until/user_id/source.
@@ -190,7 +189,7 @@ def _stream_parquet(cols, rows):
 
 
 # ---------------------------------------------------------------------------
-# POST /api/admin/usage/ask — LLM Text-to-SQL (Phase C.3)
+# POST /api/admin/telemetry/ask — LLM Text-to-SQL (Phase C.3)
 # ---------------------------------------------------------------------------
 
 _ASK_MODEL = os.environ.get("USAGE_ASK_MODEL", "claude-haiku-4-5-20251001")
@@ -345,7 +344,7 @@ def ask_usage(
 
 
 # ---------------------------------------------------------------------------
-# POST /api/admin/usage/reprocess — force re-extraction (Phase C.4)
+# POST /api/admin/telemetry/reprocess — force re-extraction (Phase C.4)
 # ---------------------------------------------------------------------------
 
 
@@ -411,8 +410,20 @@ def reprocess_usage(
 
 
 # ---------------------------------------------------------------------------
-# POST /api/admin/usage/prune — retention-based event pruning (Phase C.4)
+# POST /api/admin/telemetry/prune — retention-based event pruning (Phase C.4)
 # ---------------------------------------------------------------------------
+
+# Most expired rows ONE prune call deletes on the DuckDB app-state backend, oldest first; the daily job carries a
+# larger backlog over to its next runs. duckdb 1.5.2 aborts the whole process at the next checkpoint when a single
+# delete (nearly) empties a large usage_events table (see UsageRepository.delete_older_than). A call this size took
+# about 5 s on a laptop even with a distinct key per row in every indexed column (100,000 took about 12 s), well
+# inside the scheduler's 60 s request timeout. Postgres has no such limit.
+_DUCKDB_PRUNE_MAX_ROWS = 50_000
+
+
+def _prune_batch_limit() -> int | None:
+    """Rows one prune call may delete: capped on the DuckDB app-state backend, unlimited on Postgres."""
+    return None if use_pg() else _DUCKDB_PRUNE_MAX_ROWS
 
 
 @router.post("/prune")
@@ -426,40 +437,57 @@ def prune_usage(
     see ``app.instance_config.get_usage_events_retention_days``. Default
     retention: unset or ``0`` → no pruning (forever). Daily rollup tables
     untouched — they're tiny and lossy-by-design.
+
+    On the DuckDB app-state backend one call deletes at most a fixed number of
+    expired rows, oldest first; ``capped`` is true in the response when it
+    stopped at that limit, and the daily job carries on with the rest on its
+    next runs. Postgres deletes every expired row in one call.
     """
     from app.instance_config import get_usage_events_retention_days
 
     retention = get_usage_events_retention_days()
     if retention <= 0:
         return {"status": "skipped", "reason": "usage_events retention window unset or 0"}
+    limit = _prune_batch_limit()
     try:
-        deleted = usage_repo().delete_older_than(retention)
+        deleted = usage_repo().delete_older_than(retention, limit=limit)
         after = usage_repo().count_events()
     except Exception as e:
         logger.exception("prune failed")
         raise HTTPException(status_code=500, detail=f"prune failed: {e}")
+    # Stopped at the cap, so there may be more: the next run continues. Never true on Postgres, which has no cap.
+    capped = limit is not None and deleted >= limit
+    if capped:
+        logger.info(
+            "usage prune stopped at its per-run cap of %d rows (DuckDB app-state backend); "
+            "the table now holds %d events and the next runs continue",
+            limit,
+            after,
+        )
 
     try:
         audit_repo().log(
             user_id=user.get("id"),
             action="usage.prune",
-            params={"retention_days": retention, "deleted": deleted, "remaining": after},
+            params={"retention_days": retention, "deleted": deleted, "remaining": after, "capped": capped},
             result="success",
         )
     except Exception:
         logger.exception("audit_log write failed for usage.prune; continuing")
 
-    return {"status": "ok", "retention_days": retention, "deleted": deleted, "remaining": after}
+    return {"status": "ok", "retention_days": retention, "deleted": deleted, "remaining": after, "capped": capped}
 
 
-_CHAT_COST_WINDOWS = {"1d": 1, "7d": 7, "30d": 30, "all": 0}
+# Alias kept for the two sibling endpoints below (llm_cost, feedback) that
+# validate/derive `since` inline rather than through src/chat_cost.py.
+_CHAT_COST_WINDOWS = CHAT_COST_WINDOWS
 
 
 @router.get("/chat-cost")
 def chat_cost(
     request: Request,
     window: str = Query("7d", description="1d|7d|30d|all"),
-    user: Optional[str] = Query(None, description="Restrict to one session owner's email."),
+    user: str | None = Query(None, description="Restrict to one session owner's email."),
     limit: int = Query(50, ge=1, le=500, description="Max (session, model) rows."),
     admin: dict = Depends(require_admin),
 ):
@@ -485,10 +513,9 @@ def chat_cost(
     averages derived here and ``timing_accounting`` playing the same
     honesty role for them (migration 0117: NULL is unknown, not instant).
     """
-    if window not in _CHAT_COST_WINDOWS:
-        raise HTTPException(status_code=400, detail=f"window must be one of {sorted(_CHAT_COST_WINDOWS)}")
-    days = _CHAT_COST_WINDOWS[window]
-    since = datetime.now(timezone.utc) - timedelta(days=days) if days else None
+    if window not in CHAT_COST_WINDOWS:
+        raise HTTPException(status_code=400, detail=f"window must be one of {sorted(CHAT_COST_WINDOWS)}")
+    since = window_since(window)
 
     repo = getattr(request.app.state, "chat_repo", None)
     if repo is None:
@@ -499,136 +526,29 @@ def chat_cost(
     # is the honest answer here — never cache-blind zeros.
     rows = repo.cost_breakdown(since=since, user_email=user, limit=limit)
 
-    sessions: list[dict[str, Any]] = []
-    totals: dict[str, Any] = {
-        "messages": 0,
-        "cache_recorded_messages": 0,
-        "input_tokens": 0,
-        "output_tokens": 0,
-        "cache_read_tokens": 0,
-        "cache_creation_tokens": 0,
-        "cost_usd": 0.0,
-        "timing_recorded_messages": 0,
-        "llm_calls": 0,
-        "llm_duration_ms": 0,
-        "llm_ttfb_ms": 0,
-    }
-    for r in rows:
-        row_cost = cost_usd(
-            model=r.get("model"),
-            input_tokens=int(r.get("tokens_in") or 0),
-            output_tokens=int(r.get("tokens_out") or 0),
-            cache_read_tokens=int(r.get("cache_read_tokens") or 0),
-            cache_creation_tokens=int(r.get("cache_creation_tokens") or 0),
-        )
-        messages = int(r.get("messages") or 0)
-        recorded = int(r.get("cache_recorded_messages") or 0)
-        if recorded == 0:
-            accounting = "unavailable"
-        elif recorded < messages:
-            accounting = "partial"
-        else:
-            accounting = "recorded"
-        timing_recorded = int(r.get("timing_recorded_messages") or 0)
-        llm_calls = int(r.get("llm_calls") or 0)
-        llm_duration_ms = int(r.get("llm_duration_ms") or 0)
-        llm_ttfb_ms = int(r.get("llm_ttfb_ms") or 0)
-        if timing_recorded == 0:
-            timing_accounting = "unavailable"
-        elif timing_recorded < messages:
-            timing_accounting = "partial"
-        else:
-            timing_accounting = "recorded"
-        price = resolve_price(r.get("model"))
-        sessions.append(
-            {
-                "session_id": r.get("session_id"),
-                "user_email": r.get("user_email"),
-                "model": r.get("model"),
-                "priced_as": {
-                    "input_per_mtok": price.input_per_mtok,
-                    "output_per_mtok": price.output_per_mtok,
-                    "cache_read_per_mtok": round(price.cache_read_per_mtok, 6),
-                    "cache_write_per_mtok": round(price.cache_write_per_mtok, 6),
-                },
-                "messages": messages,
-                "cache_recorded_messages": recorded,
-                "cache_accounting": accounting,
-                "input_tokens": int(r.get("tokens_in") or 0),
-                "output_tokens": int(r.get("tokens_out") or 0),
-                "cache_read_tokens": int(r.get("cache_read_tokens") or 0),
-                "cache_creation_tokens": int(r.get("cache_creation_tokens") or 0),
-                "cost_usd": round(row_cost, 6),
-                "timing_recorded_messages": timing_recorded,
-                "timing_accounting": timing_accounting,
-                "llm_calls": llm_calls,
-                "llm_duration_ms": llm_duration_ms,
-                "llm_ttfb_ms": llm_ttfb_ms,
-                "avg_completion_ms": round(llm_duration_ms / llm_calls) if llm_calls else None,
-                "avg_ttfb_ms": round(llm_ttfb_ms / llm_calls) if llm_calls else None,
-                "last_message_at": r.get("last_message_at"),
-            }
-        )
-        totals["timing_recorded_messages"] += timing_recorded
-        totals["llm_calls"] += llm_calls
-        totals["llm_duration_ms"] += llm_duration_ms
-        totals["llm_ttfb_ms"] += llm_ttfb_ms
-        totals["messages"] += messages
-        totals["cache_recorded_messages"] += recorded
-        totals["input_tokens"] += int(r.get("tokens_in") or 0)
-        totals["output_tokens"] += int(r.get("tokens_out") or 0)
-        totals["cache_read_tokens"] += int(r.get("cache_read_tokens") or 0)
-        totals["cache_creation_tokens"] += int(r.get("cache_creation_tokens") or 0)
-        totals["cost_usd"] += row_cost
-
-    totals["cost_usd"] = round(totals["cost_usd"], 6)
-    read_input = totals["input_tokens"] + totals["cache_read_tokens"] + totals["cache_creation_tokens"]
-    # Share of everything the model READ this window that came from cache.
-    # A high share is the signal that a per-turn context re-read is cheap —
-    # the term a hand-built cost model is most likely to price at 10x.
-    totals["cached_input_share"] = round(totals["cache_read_tokens"] / read_input, 4) if read_input else None
-    calls = totals["llm_calls"]
-    totals["avg_completion_ms"] = round(totals["llm_duration_ms"] / calls) if calls else None
-    totals["avg_ttfb_ms"] = round(totals["llm_ttfb_ms"] / calls) if calls else None
-
-    notes = [
+    # Per-model pricing, the accounting labels, and the totals/notes
+    # arithmetic all live in src/chat_cost.py — the same builder the
+    # self-service GET /api/chat/sessions/{chat_id}/cost route uses, so the
+    # two never compute a session's cost by slightly different rules.
+    payload = build_payload(rows, window=window, since=since)
+    payload["notes"].insert(
+        0,
         "Chat only. For every workload (builders, extraction, corporate memory, …) see "
-        "GET /api/admin/telemetry/llm-cost."
-    ]
-    if totals["messages"] and totals["cache_recorded_messages"] < totals["messages"]:
-        notes.append(
-            f"{totals['messages'] - totals['cache_recorded_messages']} of {totals['messages']} assistant "
-            "messages carry no prompt-cache figures (written before migration 0092). Their cached tokens "
-            "are unknown, NOT zero, so cost_usd for those rows is a floor rather than a measurement."
-        )
-    if totals["messages"] and totals["timing_recorded_messages"] < totals["messages"]:
-        notes.append(
-            f"{totals['messages'] - totals['timing_recorded_messages']} of {totals['messages']} assistant "
-            "messages carry no completion timing (written before migration 0117, or by a turn whose "
-            "completions never transited the broker). Their LLM latency is unknown, NOT zero; the "
-            "averages describe only the timed messages."
-        )
-    if not rows:
-        notes.append("No assistant messages in this window.")
+        "GET /api/admin/telemetry/llm-cost.",
+    )
 
     try:
         audit_repo().log(
             user_id=admin.get("id"),
             action="usage.chat_cost",
-            params={"window": window, "user": user, "row_count": len(sessions)},
+            params={"window": window, "user": user, "row_count": len(payload["sessions"])},
             result="success",
             client_kind="web",
         )
     except Exception:
         logger.exception("audit_log write failed for usage.chat_cost; continuing")
 
-    return {
-        "window": window,
-        "since": since,
-        "totals": totals,
-        "sessions": sessions,
-        "notes": notes,
-    }
+    return payload
 
 
 _LLM_COST_GROUPS = ("workload", "agent", "user", "model", "purpose")
@@ -797,7 +717,7 @@ def llm_cost(
     if by not in _LLM_COST_GROUPS:
         raise HTTPException(status_code=400, detail=f"by must be one of {list(_LLM_COST_GROUPS)}")
     days = _CHAT_COST_WINDOWS[window]
-    since = datetime.now(timezone.utc) - timedelta(days=days) if days else None
+    since = datetime.now(UTC) - timedelta(days=days) if days else None
 
     groups: list[dict[str, Any]] = []
     totals: dict[str, Any] = {
@@ -839,13 +759,13 @@ def llm_cost(
 
 @router.get("/llm-calls")
 def llm_calls(
-    session_id: Optional[str] = Query(None),
-    turn_id: Optional[str] = Query(None),
-    job_id: Optional[str] = Query(None),
-    user_id: Optional[str] = Query(None),
+    session_id: str | None = Query(None),
+    turn_id: str | None = Query(None),
+    job_id: str | None = Query(None),
+    user_id: str | None = Query(None),
     limit: int = Query(100, ge=1, le=1000),
-    before: Optional[str] = Query(None, description="ISO timestamp cursor; fetch rows older than this."),
-    before_id: Optional[str] = Query(
+    before: str | None = Query(None, description="ISO timestamp cursor; fetch rows older than this."),
+    before_id: str | None = Query(
         None, description="Row-id tiebreaker for `before`; pass the previous page's `next_before_id`."
     ),
     admin: dict = Depends(require_admin),
@@ -904,10 +824,62 @@ def llm_calls(
     return {"rows": rows, "next_before": next_before, "next_before_id": next_before_id, "notes": notes}
 
 
+def _web_journeys_repo() -> Any:
+    """Resolve the Postgres-only ``web_journey_samples`` repository AS A
+    DEPENDENCY — same reasoning as :func:`_llm_calls_repo` above."""
+    from src.repositories import web_journeys_repo
+
+    return web_journeys_repo()
+
+
+_WEB_JOURNEY_WINDOWS = ("1d", "7d", "30d")
+
+
+@router.get("/web-journeys")
+def web_journeys(
+    window: str = Query("7d", description="1d|7d|30d"),
+    admin: dict = Depends(require_admin),
+    repo: Any = Depends(_web_journeys_repo),
+):
+    """Aggregated p50/p75/p95 (plus mean long-task count, p95 long-task time,
+    and p75 layout shift) per client-measured web-chat journey — the server
+    side of #2951 phase 1. No per-caller row is ever readable here, only the
+    per-journey aggregate the repository computes. Postgres-backed instances
+    only (typed 501 otherwise, since the repo dependency above is resolved
+    before ``window`` is even validated).
+    """
+    if window not in _WEB_JOURNEY_WINDOWS:
+        raise HTTPException(status_code=400, detail=f"window must be one of {list(_WEB_JOURNEY_WINDOWS)}")
+    since = window_since(window)
+    raw = repo.summary(since)
+
+    low_sample = [row["journey"] for row in raw if row["low_sample"]]
+    journeys = [{k: v for k, v in row.items() if k != "low_sample"} for row in raw]
+
+    notes = []
+    if low_sample:
+        notes.append(
+            f"{', '.join(sorted(low_sample))}: fewer than 5 samples in this window, so percentiles are "
+            "withheld rather than shown on a handful of points."
+        )
+    if not journeys:
+        notes.append("No web-journey samples recorded in this window.")
+
+    log_safe(
+        user_id=admin.get("id"),
+        action="usage.web_journeys",
+        params={"window": window, "journey_count": len(journeys)},
+        result="success",
+        client_kind="web",
+    )
+
+    return {"window": window, "journeys": journeys, "notes": notes}
+
+
 @router.get("/feedback")
 def feedback(
     window: str = Query("7d", description="1d|7d|30d|all"),
-    verdict: Optional[str] = Query(None, description="up|down"),
+    verdict: str | None = Query(None, description="up|down"),
     limit: int = Query(100, ge=1, le=1000),
     admin: dict = Depends(require_admin),
     repo: Any = Depends(_feedback_repo),
@@ -921,7 +893,7 @@ def feedback(
     if verdict is not None and verdict not in ("up", "down"):
         raise HTTPException(status_code=400, detail="verdict must be one of ['up', 'down']")
     days = _CHAT_COST_WINDOWS[window]
-    since = datetime.now(timezone.utc) - timedelta(days=days) if days else None
+    since = datetime.now(UTC) - timedelta(days=days) if days else None
 
     rows = repo.list_feedback(since=since, verdict=verdict, limit=limit)
 

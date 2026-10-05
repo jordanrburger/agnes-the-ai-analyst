@@ -26,11 +26,12 @@ from __future__ import annotations
 
 import logging
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.remote_engines import strip_one_trailing_semicolon
 from src.sql_ident import quote_ident
+from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
 
 logger = logging.getLogger(__name__)
 
@@ -209,7 +210,12 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "session_id": "UUID of the owning session.",
             "user_id": "Canonical owner key (users.id); the row-level filter keys on this.",
             "surface": "Where the turn happened: claude_code, web, slack_dm, slack_thread, telegram, …",
-            "turn_uuid": "Unique id of the turn within its session file (idempotency key with session_file).",
+            "turn_uuid": (
+                "Unique id of the turn within its session file (idempotency key with session_file). "
+                "A Claude Code message written over several transcript lines is one turn, "
+                "keyed by the uuid of its first line. A message copied into a forked session "
+                "is recorded once, under the session file that was recorded first."
+            ),
             "parent_uuid": "UUID of the parent transcript event, when known.",
             "model": "Model that served this turn.",
             "input_tokens": "Uncached input tokens for this turn.",
@@ -278,13 +284,13 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         },
     ),
     # Postgres-only, same reasoning as `agnes_turns`/`agnes_extraction_runs`
-    # above: `facts_ingest_runs` landed after the A3 freeze (Alembic revision
+    # above: `graph_ingest_runs` landed after the A3 freeze (Alembic revision
     # 0078, no `src/db.py` ladder step).
     #
     # `filter_kind='admin_only'`, for the same reason as `agnes_extraction_
     # runs`: there is no per-row owner column. `caller` names who triggered
-    # the batch, but `POST /api/facts/ingest` is itself admin-only
-    # (`app/api/facts.py`), so every row's caller is already an admin —
+    # the batch, but `POST /api/graph/ingest` is itself admin-only
+    # (`app/api/graph.py`), so every row's caller is already an admin —
     # scoping "your own" against it would filter admins against each other,
     # not protect analysts from each other. `corpus_ids` names the
     # collections a batch touched, not an owner; building a collection-
@@ -299,13 +305,22 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
     # failure. Admin-only sidesteps that risk entirely: every non-admin
     # caller sees zero rows, admins see every run.
     InternalTable(
+        # DELIBERATELY still `agnes_facts_ingest_runs` after the 2026-09-22
+        # vocabulary alignment renamed the table underneath it. `registry_id`
+        # is what an analyst TYPES IN SQL, and this dataclass has no alias
+        # field — so unlike the REST paths, MCP tools and CLI verbs, a rename
+        # here has no one-release grace available: every saved query, notebook
+        # and data app referencing it would break on the deploy, with no
+        # period in which both spellings work. Where no alias mechanism
+        # exists, stability IS the grace. Rename it only alongside an alias
+        # mechanism, or never.
         registry_id="agnes_facts_ingest_runs",
-        source_table="facts_ingest_runs",
+        source_table="graph_ingest_runs",
         filter_column=None,
         filter_kind="admin_only",
-        display_name="Agnes facts ingest runs",
+        display_name="Agnes graph ingest runs",
         description=(
-            "One row per POST /api/facts/ingest batch — the fact graph's "
+            "One row per POST /api/graph/ingest batch — the node graph's "
             "ingest history, including the real LLM spend ledger "
             "(`llm_usage`). Admin/operator data, not a per-user table — "
             "ingest is admin-only and a run's corpus_ids name collections "
@@ -361,8 +376,25 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "number": "Human id shown as #N.",
             "title": "One-line summary as typed by the reporter.",
             "body": "What happened, as typed by the reporter (may be empty).",
-            "kind": "bug | wrong_answer | request | question | other.",
-            "status": "open | resolved.",
+            "kind": (
+                "Legacy classification, effectively always 'bug': no reporting surface offers a "
+                "picker any more, so nothing sets it except a programmatic caller. Use "
+                "external_category for what a report actually is."
+            ),
+            "external_key": (
+                "The support tracker's own key (e.g. the ticket id), set once the outbound filing "
+                "lands. NULL means no ticket exists yet — never assume one from the row alone."
+            ),
+            "external_category": (
+                "How the support tracker classified it at triage. NULL = no verdict yet: filed "
+                "but not triaged, or older than the tracker sending categories at all. It is not "
+                "a default, so do not substitute one."
+            ),
+            "status": (
+                "open | awaiting_customer | resolved. awaiting_customer is set by the support "
+                "tracker and means support is waiting on the reporter, not the other way round; "
+                "it is not resolved, so count it with open when asking what is outstanding."
+            ),
             "created_by": "Reporter's user id (the row filter).",
             "created_by_email": "Reporter's email for display.",
             "source_surface": "web | cli | mcp — where the report was filed from.",
@@ -396,7 +428,11 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "issue_owner_id": "Reporter's user id, copied from the issue (the row filter).",
             "author_id": "Who wrote it (user id).",
             "author_email": "Who wrote it (email).",
-            "author_kind": "reporter | admin.",
+            "author_kind": (
+                "reporter | admin | support. reporter filed the issue; admin is another user "
+                "of this instance; support wrote it on the external support tracker and it "
+                "was synced in (those rows have no author_id or author_email)."
+            ),
             "body": "The comment text.",
             "created_at": "When it was written.",
         },
@@ -580,12 +616,95 @@ _TABLE_REF_RE = re.compile(
     re.IGNORECASE,
 )
 
+
 # DuckDB dollar-quoted string literals: $$...$$ or $tag$...$tag$. Their body
 # can contain single quotes, so they MUST be stripped before the single-quote
 # scanner runs — otherwise a `'` inside a dollar-quoted block desyncs it,
 # blanking the wrong span and hiding a state-table reference from the scanners
 # below while DuckDB still executes it as live SQL.
-_SQL_DOLLAR_QUOTE_RE = re.compile(r"\$(\w*)\$[\s\S]*?\$\1\$")
+#
+# ReDoS note (security audit F5): this pattern used to be a single regex,
+# ``\$(\w*)\$[\s\S]*?\$\1\$``. A string like ``$t0$x$t1$x...`` (each token
+# closes the one before it) is fast, but many DISTINCT tags that never close
+# is quadratic: `.sub()` retries the lazy body from every opener, and a
+# failed body scan to the next same-tag closer (or end of string) is repeated
+# for each one. ``_strip_dollar_quotes`` below finds the same leftmost-match
+# result without backtracking: every ``$tag$`` TOKEN (opener-shaped span, not
+# yet paired with a closer) is indexed once, up front, into a sorted position
+# list per tag. Indexing itself is linear because every ``$`` character's own
+# tag -- the maximal run of ``\w`` characters right after it (verified equal
+# to ``ch.isalnum() or ch == "_"`` over all 1,114,112 code points), if a `$`
+# immediately follows -- is checked independently, and no two ``$``
+# characters can ever share a character of that run (a ``$`` is never itself
+# a ``\w`` character, so one can't be hiding inside another's run). Each
+# opener then bisects its own tag's list for the first later token, which is
+# its closer if one exists. Overlapping tokens count (``$a$b$`` has tokens at
+# both `$a$` and `$b$`) -- unlike the block comment below, a failed opener
+# does NOT rule out a later one, because a later opener can have a different
+# tag with its own closer.
+def _is_dollar_tag_char(ch: str) -> bool:
+    return ch.isalnum() or ch == "_"
+
+
+def _dollar_quote_tokens(sql: str) -> list[tuple[int, str | None]]:
+    """Every ``$`` character's position in ``sql``, in order, paired with the tag it opens
+    (the text between it and the next ``$``, if the run in between is entirely ``\\w``
+    characters) or ``None`` if it does not open a valid ``$tag$`` shape at all."""
+    n = len(sql)
+    tokens: list[tuple[int, str | None]] = []
+    pos = sql.find("$")
+    while pos != -1:
+        j = pos + 1
+        while j < n and _is_dollar_tag_char(sql[j]):
+            j += 1
+        tokens.append((pos, sql[pos + 1 : j] if j < n and sql[j] == "$" else None))
+        pos = sql.find("$", pos + 1)
+    return tokens
+
+
+def _strip_dollar_quotes(sql: str) -> str:
+    """Equivalent to the old ``_SQL_DOLLAR_QUOTE_RE.sub("''", sql)``, but linear."""
+    tokens = _dollar_quote_tokens(sql)
+    if not tokens:
+        return sql
+    positions_by_tag: dict[str, list[int]] = {}
+    for pos, tag in tokens:
+        if tag is not None:
+            positions_by_tag.setdefault(tag, []).append(pos)
+
+    out: list[str] = []
+    copied = 0  # sql[:copied] is already accounted for in `out`.
+    i = 0
+    total = len(tokens)
+    while i < total:
+        opener_start, tag = tokens[i]
+        if tag is None:
+            i += 1
+            continue
+        opener_end = opener_start + len(tag) + 2  # "$" + tag + "$"
+        candidates = positions_by_tag[tag]
+        k = bisect_left(candidates, opener_end)
+        if k == len(candidates):
+            # No later same-tag token -- this opener has no closer. A LATER
+            # opener may still have one (a different tag), so keep scanning
+            # instead of stopping (unlike the block comment below, whose
+            # single fixed closer makes a failed opener rule out every
+            # later one too).
+            i += 1
+            continue
+        closer_start = candidates[k]
+        match_end = closer_start + len(tag) + 2
+        out.append(sql[copied:opener_start])
+        out.append("''")
+        copied = match_end
+        # `.sub()` is non-overlapping: resume past the whole match, so skip
+        # every already-indexed `$` that falls inside it.
+        i += 1
+        while i < total and tokens[i][0] < match_end:
+            i += 1
+    out.append(sql[copied:])
+    return "".join(out)
+
 
 # DuckDB Postgres-style escape strings: E'...' / e'...' where a backslash
 # escapes the next char (so `E'\''` is the literal `'`). The plain single-quote
@@ -613,8 +732,42 @@ _SQL_STRING_LITERAL_RE = re.compile(r"'(?:''|[^'])*'")
 # SQL comments — block `/* … */` and `--` line forms. Stripped so a
 # comment-wrapped table name (`/**/users/**/`) can't slip past the
 # identifier scan downstream.
-_SQL_BLOCK_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
+#
+# ReDoS note (security audit F5): the block-comment pattern used to be a
+# single regex, ``/\*[\s\S]*?\*/``, applied with ``.sub(" ", s)``. An
+# unterminated ``/*`` repeated many times is quadratic: `.sub()` retries the
+# lazy body from every opener, rescanning to the next `*/` (or end of string)
+# each time. ``_strip_block_comments`` below finds the same leftmost-match
+# result without backtracking: on the FIRST opener with no closer, stop
+# entirely -- a later opener's closer-search window is a SUBSET of an
+# earlier failed one's (it starts later, same end), so if nothing closes the
+# first opener, nothing can close any later one either. Two `/*` can never
+# overlap (the second character of one would have to be the first of the
+# next, but it is fixed as `*`), so `str.find` naturally returns each opener
+# once, left to right.
 _SQL_LINE_COMMENT_RE = re.compile(r"--[^\n]*")
+
+
+def _strip_block_comments(sql: str) -> str:
+    """Equivalent to the old ``_SQL_BLOCK_COMMENT_RE.sub(" ", sql)``, but linear."""
+    opener_pos = sql.find("/*")
+    if opener_pos == -1:
+        return sql
+    out: list[str] = []
+    copied = 0  # sql[:copied] is already accounted for in `out`.
+    while opener_pos != -1:
+        # The closer must start at least 2 characters after the opener, so
+        # "/*/" is not a complete comment (there is no room for both).
+        closer_end = sql.find("*/", opener_pos + 2)
+        if closer_end == -1:
+            break
+        closer_end += 2
+        out.append(sql[copied:opener_pos])
+        out.append(" ")
+        copied = closer_end
+        opener_pos = sql.find("/*", closer_end)
+    out.append(sql[copied:])
+    return "".join(out)
 
 
 def _strip_sql_noise(sql: str) -> str:
@@ -623,10 +776,10 @@ def _strip_sql_noise(sql: str) -> str:
     and E'' escape strings first (their bodies can contain `'` and would desync
     the single-quote scanner), then single-quoted literals, then comments.
     String content is replaced with empty `''` to keep token spacing intact."""
-    s = _SQL_DOLLAR_QUOTE_RE.sub("''", sql)
+    s = _strip_dollar_quotes(sql)
     s = _SQL_ESCAPE_STRING_RE.sub("''", s)
     s = _SQL_STRING_LITERAL_RE.sub("''", s)
-    s = _SQL_BLOCK_COMMENT_RE.sub(" ", s)
+    s = _strip_block_comments(s)
     s = _SQL_LINE_COMMENT_RE.sub(" ", s)
     return s
 
@@ -899,8 +1052,15 @@ def execute_internal_query(
     is_admin: bool,
     sql: str,
     limit: int = 1000,
+    timeout_s: float | None = None,
 ) -> tuple[list[str], list[tuple], bool]:
     """Run a SELECT against per-request-scoped internal views.
+
+    ``timeout_s`` arms the same wall-clock deadline the analytics path uses
+    (:func:`src.query_deadline.arm_query_deadline`) on this statement's own
+    cursor: past it the statement raises ``duckdb.InterruptException``.
+    Interrupting the cursor, not the connection, matters on the admin path,
+    where the connection is the shared system-DuckDB singleton.
 
     Approach: wrap the user SQL in a CTE prefix that defines one
     ``agnes_*`` alias per referenced internal table, each scoped to the
@@ -931,6 +1091,14 @@ def execute_internal_query(
     # The SELECT-only guard upstream (_assert_select_only) tolerates one
     # trailing semicolon, but it would terminate the CTE-wrapped subquery
     # below early; strip the same single trailing semicolon here.
+    # Raw (not comment-aware) is enough HERE, and only here: the single
+    # caller is `/api/query`'s `execute_query`, which already normalized the
+    # real terminator away against a comments-masked copy before routing an
+    # internal-source statement to this function. What reaches this strip is
+    # therefore at most a `;` left inside a trailing comment, where removing
+    # it changes comment text and nothing else. This stays as a second,
+    # defensive pass rather than being deleted — the wrap below must never
+    # embed a terminator, whatever a future caller hands in.
     sql = strip_one_trailing_semicolon(sql)
 
     refs = find_internal_refs(sql)
@@ -983,7 +1151,9 @@ def execute_internal_query(
         # so the boundary is the materialisation, not this CTE.
         cte_parts.append(f"{table.registry_id} AS (SELECT * FROM {table.source_table} {where_clause})")
     cte_prefix = "WITH " + ", ".join(cte_parts)
-    wrapped = f"{cte_prefix} SELECT * FROM ({sql}) AS _agnes_user_query"
+    # `terminate_subquery_body` guards a trailing line comment (left behind
+    # once the `;` above is stripped) from swallowing the closing paren.
+    wrapped = f"{cte_prefix} SELECT * FROM ({terminate_subquery_body(sql)}) AS _agnes_user_query"
 
     if pg:
         conn, _close = _materialized_internal_duckdb(refs, user, is_admin)
@@ -1010,12 +1180,17 @@ def execute_internal_query(
             if _close is not None:
                 _close()
 
+    from src.query_deadline import arm_query_deadline
+
+    deadline = arm_query_deadline(cursor, timeout_s)
     try:
         rows = cursor.execute(wrapped).fetchmany(limit + 1)
         cols = [d[0] for d in cursor.description] if cursor.description else []
         truncated = len(rows) > limit
         return cols, rows[:limit], truncated
     finally:
+        if deadline is not None:
+            deadline.cancel()
         try:
             _cleanup()
         except Exception:

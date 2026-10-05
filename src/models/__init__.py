@@ -10,6 +10,10 @@ from ``src.db_pg`` and adds it to the ``__all__`` re-export below.
 from __future__ import annotations
 
 from src.models.access_policy_revisions import AccessPolicyRevision
+from src.models.agent_credentials import AgentCredential
+from src.models.agent_execution_profiles import AgentExecutionProfile
+from src.models.agent_tool_approvals import AgentToolApproval
+from src.models.agent_triggers import AgentTrigger, AgentTriggerDelivery
 from src.models.agents import (
     Agent,
     AgentArtifact,
@@ -22,27 +26,54 @@ from src.models.agents import (
     IdempotencyKey,
     LlmUsage,
 )
+from src.models.artifacts import (
+    Artifact,
+    ArtifactBlobDeletion,
+    ArtifactCommentMention,
+    ArtifactCommentReply,
+    ArtifactCommentThread,
+    ArtifactCounter,
+    ArtifactDataSnapshot,
+    ArtifactDecision,
+    ArtifactExpiryNotice,
+    ArtifactGrant,
+    ArtifactLink,
+    ArtifactRead,
+    ArtifactSearchIndex,
+    ArtifactUsageEvent,
+    ArtifactUsageTelemetryState,
+    ArtifactUserGrant,
+    ArtifactUserTag,
+    ArtifactVersion,
+    ArtifactWatch,
+    ArtifactWatchChannel,
+    ArtifactWebhook,
+)
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
 from src.models.chat_broker_tickets import ChatBrokerTicket
+from src.models.chat_uploads import ChatUpload
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_tables import DataAppTable
 from src.models.data_apps import DataApp
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
+from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
 from src.models.extraction import ExtractionRun
 from src.models.extraction_conditions import ExtractionCondition
-from src.models.fact_collection_stats import (
+from src.models.graph_collection_stats import (
     EdgeCollectionMembership,
-    FactCollectionMembership,
-    FactCollectionStats,
-    FactCollectionTypeCounts,
+    NodeCollectionMembership,
+    GraphCollectionStats,
+    NodeCollectionTypeCounts,
 )
-from src.models.facts import Claim, Correction, Edge, Fact, FactAlias, FactAliasSource, IngestRun
+from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasSource, IngestRun
 from src.models.facts_llm_cache import FactsLlmCache
-from src.models.issue_reports import IssueComment, IssueReport
+from src.models.google_group_sync_state import GoogleGroupSyncState
+from src.models.group_sync_state import GroupSyncState
+from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
 from src.models.knowledge import (
     KnowledgeContradiction,
@@ -86,6 +117,7 @@ from src.models.misc import (
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
+from src.models.process_restart import ProcessRestartRequest
 from src.models.rbac import (
     ResourceGrant,
     User,
@@ -97,7 +129,15 @@ from src.models.semantic import DataPackageSemanticModel, SemanticModel, Semanti
 from src.models.semantic_coverage import ResourceSourceTag
 from src.models.semantic_feedback import SemanticFeedback
 from src.models.semantic_health_mutes import SemanticHealthMute
+from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
+from src.models.session_saved_views import SessionSavedView
+from src.models.session_topics import (
+    SessionFacetEmbedding,
+    SessionTopic,
+    SessionTopicAssignment,
+    SessionTopicRun,
+)
 from src.models.share_requests import ShareRequest
 from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem
 from src.models.sso import SsoConfig, UserExternalIdentity
@@ -127,23 +167,75 @@ from src.models.telemetry import (
 )
 from src.models.user_journey import UserJourneyState
 from src.models.vault import SystemSecret
+from src.models.wallet import (
+    Merchant,
+    SpendingMandate,
+    Wallet,
+    WalletAllowance,
+    WalletChainEvent,
+    WalletJournalEntry,
+    WalletNotice,
+    WalletPurchase,
+)
+from src.models.wallet_access import AccessCredential, AccessUsage, PurchasedAccess, PurchasedAccessGroup
+from src.models.web_journeys import WebJourneySample
+from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "AccessCredential",
+    "AccessUsage",
+    "PurchasedAccess",
+    "PurchasedAccessGroup",
+    "Merchant",
+    "SpendingMandate",
+    "Wallet",
+    "WalletAllowance",
+    "WalletChainEvent",
+    "WalletJournalEntry",
+    "WalletNotice",
+    "WalletPurchase",
     "AccessPolicyRevision",
     "Agent",
     "AgentArtifact",
+    "AgentCredential",
+    "AgentExecutionProfile",
     "AgentMemory",
     "AgentRun",
     "AgentSchedule",
     "AgentScope",
     "AgentScopeSnapshot",
+    "AgentToolApproval",
+    "AgentTrigger",
+    "AgentTriggerDelivery",
     "AgentWebhook",
+    "Artifact",
+    "ArtifactBlobDeletion",
+    "ArtifactCommentMention",
+    "ArtifactCommentReply",
+    "ArtifactCommentThread",
+    "ArtifactCounter",
+    "ArtifactDataSnapshot",
+    "ArtifactDecision",
+    "ArtifactExpiryNotice",
+    "ArtifactGrant",
+    "ArtifactLink",
+    "ArtifactRead",
+    "ArtifactSearchIndex",
+    "ArtifactUsageEvent",
+    "ArtifactUsageTelemetryState",
+    "ArtifactUserGrant",
+    "ArtifactUserTag",
+    "ArtifactVersion",
+    "ArtifactWatch",
+    "ArtifactWatchChannel",
+    "ArtifactWebhook",
     "AuditLog",
     "BqMetadataCache",
     "ChatBrokerTicket",
     "ChatMessage",
     "ChatMessageFeedback",
     "ChatSession",
+    "ChatUpload",
     "Claim",
     "ColumnMetadata",
     "ConnectionSecret",
@@ -158,24 +250,29 @@ __all__ = [
     "DataPackageSemanticModel",
     "DataPackageTable",
     "DataPackageTool",
+    "DesignSystem",
+    "DesignSystemVersion",
     "Edge",
     "EdgeCollectionMembership",
     "ExportWatermark",
     "ExtractionCondition",
     "ExtractionRun",
-    "Fact",
-    "FactAlias",
-    "FactAliasSource",
-    "FactCollectionMembership",
-    "FactCollectionStats",
-    "FactCollectionTypeCounts",
+    "Node",
+    "NodeAlias",
+    "NodeAliasSource",
+    "NodeCollectionMembership",
+    "GraphCollectionStats",
+    "NodeCollectionTypeCounts",
     "FactsLlmCache",
     "FileCorpus",
     "GlossaryTerm",
+    "GoogleGroupSyncState",
+    "GroupSyncState",
     "IdempotencyKey",
     "IngestRun",
     "InstanceTemplate",
     "IssueComment",
+    "IssueCommentAttachment",
     "IssueReport",
     "Job",
     "KnowledgeContradiction",
@@ -208,6 +305,7 @@ __all__ = [
     "OntologyDraft",
     "PendingCode",
     "PersonalAccessToken",
+    "ProcessRestartRequest",
     "Recipe",
     "ResourceGrant",
     "ResourceSourceTag",
@@ -216,8 +314,15 @@ __all__ = [
     "SemanticHealthMute",
     "SemanticModel",
     "SemanticSource",
+    "SessionAnnotation",
     "SessionFacet",
+    "SessionFacetEmbedding",
     "SessionProcessorState",
+    "SessionSavedView",
+    "UiPreviewFeedback",
+    "SessionTopic",
+    "SessionTopicAssignment",
+    "SessionTopicRun",
     "SetupToken",
     "ShareRequest",
     "SharepointConnectionState",
@@ -258,4 +363,5 @@ __all__ = [
     "UserWorkdir",
     "VerificationEvidence",
     "ViewOwnership",
+    "WebJourneySample",
 ]

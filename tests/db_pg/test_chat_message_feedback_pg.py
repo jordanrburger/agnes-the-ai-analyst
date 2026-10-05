@@ -16,18 +16,33 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
 def repo(pg_engine):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
+
+    # `chat_message_feedback.session_id` is a real FK since migration 0130
+    # (ON DELETE CASCADE — a rating must not outlive its conversation), so
+    # the session these rows hang off has to exist. It did not before, which
+    # only worked because nothing enforced the reference.
+    import sqlalchemy as sa
+
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_sessions (id, user_email, surface, started_at, message_count, archived) "
+                "VALUES ('s1', 'u@x.com', 'web', now(), 0, FALSE) ON CONFLICT (id) DO NOTHING"
+            )
+        )
 
     from src.repositories.chat_message_feedback_pg import ChatMessageFeedbackPgRepository
 
@@ -91,3 +106,55 @@ def test_a_verdict_revised_today_survives_retention_and_shows_in_the_recent_wind
     assert repo.prune_older_than(30) == 0, "a comment revised today is not 40 days old"
     recent = repo.list_feedback(since=datetime.now(UTC) - timedelta(days=1))
     assert [r["verdict"] for r in recent] == ["down"]
+
+
+def test_a_thumb_defaults_to_the_user_source(repo):
+    row = repo.upsert(session_id="s1", turn_id="t1", user_id="u1", verdict="up")
+    assert row["source"] == "user"
+    assert row["external_ref"] is None
+
+
+def test_an_external_outcome_is_labelled_and_idempotent_per_kind(repo):
+    """Migration 0152: the outcome endpoint files one row per (turn, kind)
+    under ``user_id='external:<kind>'``; a re-report updates it."""
+    a = repo.upsert(
+        session_id="s1",
+        turn_id="t1",
+        user_id="external:pr_merged",
+        verdict="up",
+        comment="https://example.com/pr/1",
+        source="external_outcome",
+        external_ref="https://example.com/pr/1",
+    )
+    b = repo.upsert(
+        session_id="s1",
+        turn_id="t1",
+        user_id="external:pr_merged",
+        verdict="up",
+        comment="merged",
+        source="external_outcome",
+        external_ref="https://example.com/pr/1",
+    )
+    assert a["id"] == b["id"]
+    assert b["source"] == "external_outcome" and b["external_ref"] == "https://example.com/pr/1"
+    # The admin feedback queue labels it rather than hiding it.
+    queued = repo.list_feedback()
+    assert [(r["user_id"], r["source"]) for r in queued] == [("external:pr_merged", "external_outcome")]
+    assert repo.list_for_sessions(["s1"])["s1"][0]["source"] == "external_outcome"
+
+
+def test_an_unknown_source_is_refused(repo):
+    with pytest.raises(ValueError):
+        repo.upsert(session_id="s1", turn_id="t1", user_id="u1", verdict="up", source="robot")
+
+
+def test_the_database_itself_refuses_an_unknown_source(repo, pg_engine):
+    import sqlalchemy as sa
+
+    with pytest.raises(sa.exc.IntegrityError), pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_message_feedback (id, session_id, turn_id, user_id, verdict, source) "
+                "VALUES ('f1', 's1', 't1', 'u1', 'up', 'robot')"
+            )
+        )

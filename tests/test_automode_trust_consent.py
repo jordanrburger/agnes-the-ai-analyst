@@ -22,7 +22,6 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.lib.automode import (
     TrustResult,
@@ -30,6 +29,7 @@ from cli.lib.automode import (
     marketplace_trust_entries,
     prune_stale_loopback_declarations,
 )
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

@@ -1,0 +1,199 @@
+# Artifacts operations: MCP tool, CLI command, REST route
+
+Every operation, on all three surfaces. REST routes are relative to the
+main Agnes origin (`$AGNES`) and take `Authorization: Bearer <personal
+access token>`. MCP tools and `agnes artifact` commands accept an artifact
+id, share id or reader link as `ID` (except where noted). REST `{id}` must
+be the artifact id: resolve a share id first with
+`GET /api/artifacts/by-share/{share_id}`. Parameter spellings differ per surface:
+check `tool_docs("<tool>")` or `agnes <command> --help` before a call you
+have not made before.
+
+## Publish and read
+
+| MCP tool | CLI | REST | Who |
+|---|---|---|---|
+| `artifact_create` | `agnes artifact create --html F [--markdown-source F] \| --markdown F` | `POST /api/artifacts` | any signed-in user |
+| `artifact_update` | `agnes artifact update ID --base-version N --html F ...` | `POST /api/artifacts/{id}/versions` | Editors |
+| `artifact_get` | `agnes artifact show ID` | `GET /api/artifacts/{id}` | readers |
+| `artifact_list` | `agnes artifact list [QUERY]` | `GET /api/artifacts` | anyone |
+| `artifact_versions` | `agnes artifact versions ID` / `show ID --version N` | `GET /api/artifacts/{id}/versions[/{n}]` | readers |
+| `artifact_diff` | `agnes artifact diff ID A..B [--format unified\|json\|html]` | `GET /api/artifacts/{id}/diff/{a}..{b}?fmt=` | readers |
+| `artifact_version_delete` | `agnes artifact delete-version ID N` | `DELETE /api/artifacts/{id}/versions/{n}` | Editors |
+| `artifact_pin_head` | `agnes artifact head ID N\|latest` | `PUT /api/artifacts/{id}/head` | Editors |
+| `artifact_set_summary` | `agnes artifact summary ID --set TEXT --keywords a,b` | `PATCH /api/artifacts/{id}/versions/{n}/summary` | the version's author, Editors |
+| `artifact_suggest_summary` | `agnes artifact summary ID --suggest [--apply]` | `POST /api/artifacts/{id}/versions/{n}/summary/suggest` | the version's author, Editors |
+| `artifact_tag` / `artifact_tag_list` | `agnes artifact tag ID --add T` / `agnes artifact tags` | `PUT /api/artifacts/{id}/tags` / `GET /api/artifacts/tags` | you (tags are private) |
+| — | `agnes artifact links ID` | — | readers: prints every link, including the Markdown export |
+
+Create-only fields: `visibility` (all surfaces); REST and CLI also take
+`instance_audience` (`--audience`), `comments_open`, `comments_visible`,
+`password` (`--password` prompts). With MCP, set those afterwards with
+`artifact_settings` / `artifact_password`.
+
+Fields on both create and update: `html` or `markdown` (exactly one),
+`markdown_source` (with `html` only), `title`, `summary`, `keywords`,
+`design_system` (`<id or slug>@<version>`), `queries` (MCP and REST: the
+array of queries; CLI: a `queries.json` file). Update only: `base_version`
+(required), `note`.
+
+## Access and settings
+
+| MCP tool | CLI | REST | Who |
+|---|---|---|---|
+| `artifact_settings` | `agnes artifact settings ID ...` | `PATCH /api/artifacts/{id}` | Editors |
+| `artifact_settings(visibility=)` | `agnes artifact visibility ID instance\|public` | `PUT /api/artifacts/{id}/visibility` | owner |
+| `artifact_share` | `agnes artifact share ID --group GROUP_ID\|--user EMAIL --level L` | `PUT /api/sharing/artifact/{id}` | owner, admin |
+| `artifact_unshare` | `agnes artifact share ID --remove GROUP_ID\|--remove-user EMAIL` | `PUT /api/sharing/artifact/{id}` | owner, admin |
+| `artifact_share_get` | `agnes artifact share ID` | `GET /api/sharing/artifact/{id}` | owner, admin |
+| `artifact_password` | `agnes artifact password ID [--clear]` | `PUT` / `DELETE /api/artifacts/{id}/password` | owner |
+| `artifact_rotate_link` | `agnes artifact rotate-link ID` | `POST /api/artifacts/{id}/rotate-link` | owner |
+| `artifact_trash` | `agnes artifact trash ID` | `DELETE /api/artifacts/{id}` | owner, Editors |
+| `artifact_restore` | `agnes artifact restore ID` | `POST /api/artifacts/{id}/restore` | owner, admin |
+| `artifact_purge(confirm=True)` | `agnes artifact purge ID --yes` | `DELETE /api/artifacts/{id}/purge` | owner |
+
+A trashed artifact is visible only to its owner and admins: an Editor who
+trashes one must ask the owner or an admin to restore it.
+
+`artifact_share` ADDS grants; call it again for the same group or email to
+change the role. `level`: `reader`/`read` (default), `commenter`/`contribute`,
+`editor`/`manage`.
+
+### Settings (`artifact_settings`; only the fields you pass change)
+
+| Field | CLI flag | Values | Meaning |
+|---|---|---|---|
+| `title` | `--title` | text | Rename the artifact. |
+| `status` | `--status` | `draft` \| `final` | `final` freezes versions, comments and head changes; `draft` reopens. |
+| `visibility` | `--visibility` | `instance` \| `public` | Owner only. |
+| `instance_audience` | `--audience` | `shared` (default) \| `everyone` | For `instance` visibility: only shared groups and people, or every signed-in user. |
+| `comments_open` | `--comments-open` / `--comments-limited` | bool, default on | Off: only Commenters and Editors may comment. |
+| `comments_visible` | `--comments-visible` / `--comments-private` | bool, default on | Off: each person sees only their own comments; Editors see all. |
+| `form_responses` | `--form-responses` / `--no-form-responses` | bool, default off | On: the document's form can hand a reader's answer to a confirmation window (`Agnes.respond`); saved as a comment with `origin=form`. Independent of `comments_open` and `comments_visible`. |
+| `reader_menu` | `--reader-menu` / `--no-reader-menu` | bool | The reader page's corner menu. Default set by the instance. |
+| `readership_enabled` | `--readership` / `--no-readership` | bool | Record who opens it (`artifact_reads`); readers see a notice. |
+| `presentation` | `--presentation` | `off` \| `available` (default) \| `start` | `start` opens the link in presentation mode; `off` hides the Present menu item. |
+| `expires_at` | `--expires` | `YYYY-MM-DD`, ISO datetime, or `none` | "Valid until" date. Only on a final artifact (or with `status="final"` in the same call). |
+| `expiry_reminder_days` | `--remind-days` | 0-365, `off`, `default` | Reminder lead time; refused (409) while an admin enforces one for all. |
+| `expiry_remind_editors` | `--remind-editors` / `--no-remind-editors` | bool | Remind Editors too, not only the owner. |
+| `expiry_reminder_agent_id` | `--remind-agent` | agent slug or id, or `none` | An agent that receives the reminder digest; owner or admin only (it runs as the owner). |
+| `chat_enabled` | `--chat` / `--no-chat` | bool, default off | "Ask Agnes" on this artifact: the reader menu's Ask Agnes item and the companion page. Needs the instance switch `artifacts.chat.enabled` (`409 artifact_chat_disabled` otherwise). |
+| `chat_agent` | `--chat-agent` | agent slug or id, or `none` | An agent YOU own whose instructions the companion adopts (`chat_agent_id` in the row); it lends only its instructions, the reader's own access applies. `403 chat_agent_not_owned` for someone else's, `422 invalid_chat_agent` for none of yours. |
+| `chat_suggested_questions` | `--chat-question` (repeatable) / `--no-chat-questions` | list of up to 5 strings, `[]` clears | Questions readers are offered as chips on the Ask Agnes page and in a Discuss conversation until the conversation starts; a click puts the question in the composer for the reader to send. One line each, at most 200 characters, duplicates dropped (`422 invalid_chat_questions`). Write 2-4 short, concrete questions a reader would actually ask about THIS document ("Which region drove the Q3 drop?"), not generic ones. |
+
+## Comments
+
+| MCP tool | CLI | REST |
+|---|---|---|
+| `artifact_comments` | `agnes artifact comments ID [--status S] [--kind K] [--version N] [--origin comment\|form]` | `GET /api/artifacts/{id}/comments` (`?origin=comment\|form`) |
+| `artifact_comment_get` | `agnes artifact comments ID --thread T` | `GET /api/artifacts/{id}/comments/{tid}` |
+| `artifact_comment` | `agnes artifact comment ID --file notes.md [--title T]` or `--body TEXT --quote Q --version N` | `POST /api/artifacts/{id}/comments` |
+| `artifact_comment_reply` | `agnes artifact comment ID --thread T --body TEXT` | `POST /api/artifacts/{id}/comments/{tid}/replies` |
+| `artifact_comment_status` | `agnes artifact comment-status ID T --addressed-in N \| --dismiss [--note] \| --reopen` | `PATCH /api/artifacts/{id}/comments/{tid}` |
+| `artifact_comment_delete` | `agnes artifact comment ID --thread T --delete` | `DELETE /api/artifacts/{id}/comments/{tid}` |
+
+`artifact_comment` and `artifact_comment_reply` also take `mentions`: a
+list of emails (REST: emails or user ids; CLI: `--mention EMAIL`,
+repeatable). Only a person who can read that thread can be mentioned
+(`422 mention_not_allowed` names the person and nothing is written); they
+get an email and a live hint with the link. Threads and replies carry a
+`url`: `…/review#rv-thread-<id>` and `…/review#rv-reply-<id>` (the reply
+link scrolls to and highlights it). A link grants no access.
+
+## Decisions
+
+| MCP tool | CLI | REST | Who |
+|---|---|---|---|
+| `artifact_decisions` | `agnes artifact decision list ID` | `GET /api/artifacts/{id}/decisions` | readers |
+| `artifact_decision_add` | `agnes artifact decision add ID TITLE [--statement ...]` | `POST /api/artifacts/{id}/decisions` | Editors |
+| `artifact_decision_update` | `agnes artifact decision update ID DECISION_ID ...` | `PATCH /api/artifacts/{id}/decisions/{did}` | Editors |
+| `artifact_decision_delete` | `agnes artifact decision delete ID DECISION_ID` | `DELETE /api/artifacts/{id}/decisions/{did}` | Editors |
+| `artifact_decision_suggest` | `agnes artifact decision suggest ID [--version N]` | `POST /api/artifacts/{id}/versions/{n}/decision-suggestions` | Editors |
+
+A decision: `title`, `statement`, `rationale`, `outcome` (`accepted`
+default, `rejected`, `deferred`), `decided_by_name` / `decided_by_user_id`,
+`decided_at`, `version_number`, `source_thread_ids`, `supersedes_id`.
+`suggest` (MCP `number=N`) returns drafts and saves nothing; save one with `add` only after
+the user approved it. Decisions can be written on a `final` artifact, not
+in the bin. Errors: `409 llm_not_configured`, `409 nothing_to_suggest`,
+`502 llm_failed`, `429 rate_limited`, `429 quota_exceeded`.
+
+## Links between artifacts
+
+| MCP tool | CLI | REST | Who |
+|---|---|---|---|
+| `artifact_links` | `agnes artifact connections ID` | `GET /api/artifacts/{id}/links` | readers |
+| `artifact_link_add` | `agnes artifact link add ID TARGET` | `POST /api/artifacts/{id}/related` | Editors of ID; TARGET must be readable |
+| `artifact_link_remove` | `agnes artifact link remove ID TARGET` | `DELETE /api/artifacts/{id}/related/{target_id}` | Editors |
+
+`artifact_list` with `q` also searches the text of the current version;
+each row may carry `search_snippet` and the default sort is `relevance`.
+A link to another artifact inside a document is recorded as a reference
+automatically.
+
+A passage comment is `{"body", "selector": {"exact", "prefix", "suffix"},
+"version"}` over REST; `quote`/`prefix`/`suffix`/`version` in MCP. Limits:
+document comment 200 KB, passage comment and reply 10,000 characters,
+title 200 characters, note 500 characters.
+
+## Live data
+
+| MCP tool | CLI | REST | Who |
+|---|---|---|---|
+| `artifact_data` | `agnes artifact data ID` | `GET /api/artifacts/{id}/data` | readers (SQL shown to Editors) |
+| `artifact_refresh` | `agnes artifact data ID --refresh` | `POST /api/artifacts/{id}/data/refresh` | Editors, `shared` mode |
+| `artifact_data_settings` | `agnes artifact data-settings ID [--mode] [--identity] [--cadence] [--remote] [--public-snapshot]` | `GET` / `PUT /api/artifacts/{id}/data-settings` | Editors |
+| `artifact_code_review` | `agnes artifact code-review ID [--version N] [--rerun]` | `GET /api/artifacts/{id}/code-review`, `POST .../code-review/rerun` | Editors, admins |
+
+How to use them: the `artifact-live-data` skill.
+
+## Readership, webhooks, watches
+
+| MCP tool | CLI | REST |
+|---|---|---|
+| `artifact_reads` | `agnes artifact reads ID` | `GET /api/artifacts/{id}/reads` |
+| `artifact_webhook_add` | `agnes artifact webhook add ID --url URL [--events version,comment]` | `POST /api/artifacts/{id}/webhooks` |
+| `artifact_webhook_list` | `agnes artifact webhook list ID` | `GET /api/artifacts/{id}/webhooks` |
+| `artifact_webhook_test` | `agnes artifact webhook test ID WEBHOOK_ID` | `POST /api/artifacts/{id}/webhooks/{wid}/test` |
+| `artifact_webhook_test_url` | `agnes artifact webhook test-url ID URL` | `POST /api/artifacts/{id}/webhooks/test-url` |
+| `artifact_webhook_remove` | `agnes artifact webhook remove ID WEBHOOK_ID` | `DELETE /api/artifacts/{id}/webhooks/{wid}` |
+| `artifact_watch_channel_add` | `agnes artifact channel add NAME --agent SLUG --instruction TEXT \| --url URL` | `POST /api/me/artifact-watch-channels` |
+| `artifact_watch_channel_list` | `agnes artifact channel list` | `GET /api/me/artifact-watch-channels` |
+| `artifact_watch_channel_update` | `agnes artifact channel update ...` | `PATCH /api/me/artifact-watch-channels/{cid}` |
+| `artifact_watch_channel_test` | `agnes artifact channel test ...` | `POST /api/me/artifact-watch-channels/{cid}/test` |
+| `artifact_watch_channel_remove` | `agnes artifact channel remove ...` | `DELETE /api/me/artifact-watch-channels/{cid}` |
+| `artifact_watch_add` | `agnes artifact watch add ID --channel NAME [--events version,comment]` | `POST /api/artifacts/{id}/watches` |
+| `artifact_watch_list` | `agnes artifact watch list [ID]` | `GET /api/me/artifact-watches`, `GET /api/artifacts/{id}/watches` |
+| `artifact_watch_remove` | `agnes artifact watch remove ID WATCH_ID` | `DELETE /api/artifacts/{id}/watches/{wid}` |
+
+Reads and webhooks are for the owner and Editors; watches and channels
+belong to the person who creates them. Details: `notifications.md`.
+
+## Design systems
+
+| MCP tool | CLI | REST |
+|---|---|---|
+| `design_system_list` | `agnes design-system list` | `GET /api/design-systems` |
+| `design_system_get` | `agnes design-system show REF` | `GET /api/design-systems/{ref}` |
+| `design_system_create` | `agnes design-system create --slug S --name N` / `register FILE` | `POST /api/design-systems` |
+| `design_system_version_add` | `agnes design-system version REF FILE` | `POST /api/design-systems/{ref}/versions` |
+| `design_system_fork` | `agnes design-system fork REF --slug S --name N` | `POST /api/design-systems/{ref}/fork` |
+| `design_system_delete` | `agnes design-system delete REF [--version N]` | `DELETE /api/design-systems/{ref}[/versions/{n}]` |
+| — | `agnes design-system update REF --name N --description D` | `PUT /api/design-systems/{ref}` |
+| `design_system_import_examples` | `agnes design-system import-examples` | `POST /api/admin/design-systems/import-examples` (admin) |
+
+The bundle, starter and CSS are reader-host routes: `design-systems.md`.
+
+## Admin only
+
+| MCP tool | CLI | REST |
+|---|---|---|
+| `admin_artifacts_usage` | `agnes admin artifacts usage` | `GET /api/admin/artifacts/usage` |
+| `admin_artifacts_transfer` | `agnes admin artifacts transfer ARTIFACT_ID --to USER_ID` | `POST /api/admin/artifacts/{id}/transfer-ownership` |
+| `admin_artifacts_audience` | `agnes admin artifacts audience SERVICE_ACCOUNT_ID [--groups a,b \| --clear]` | `GET` / `PUT /api/admin/service-accounts/{id}/artifact-audience` |
+| `admin_artifacts_code_review` | `agnes admin artifacts code-review ARTIFACT_ID --approve\|--revoke --reason TEXT` | `POST /api/admin/artifacts/{id}/code-review` |
+| `admin_artifacts_gc` | `agnes admin artifacts gc` | `POST /api/admin/artifacts/gc` |
+
+The only piece without a tool is the visual side-by-side compare (a page for
+a person: `/p/{share_id}/diff/{a}..{b}?format=visual` on the reader host);
+the text diff is `artifact_diff`.

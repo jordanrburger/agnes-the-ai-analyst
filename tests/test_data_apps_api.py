@@ -37,6 +37,7 @@ def api_env(e2e_env, monkeypatch, shared_app):
     from src.repositories.access_tokens import AccessTokenRepository
     from src.repositories.user_groups import UserGroupsRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.resource_grants import ResourceGrantsRepository
 
     data_dir = e2e_env["data_dir"]
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
@@ -62,6 +63,18 @@ def api_env(e2e_env, monkeypatch, shared_app):
 
         ugm = UserGroupMembersRepository(conn)
         ugm.add_member("admin1", admin_gid, source="system_seed")
+        # `owner1` is a plain (non-admin) account that HOLDS the authoring
+        # capability, `other1` is a plain account that does not. That split is
+        # what lets one file assert both halves of the gate: the authoring
+        # tests read as "an authorised analyst can still do this", and
+        # `TestAuthoringCapabilityGate` as "an ordinary account cannot".
+        authors = ug.create(name="App authors", description="test")
+        ugm.add_member("owner1", authors["id"], source="system_seed")
+        ResourceGrantsRepository(conn).create(
+            group_id=authors["id"],
+            resource_type="data_app_authoring",
+            resource_id="data_app_authoring",
+        )
 
         token_repo = AccessTokenRepository(conn)
         pats: dict[str, str] = {}
@@ -935,9 +948,7 @@ class TestDeployTablesFile:
         assert tables["status"] == "error"
         assert tables["error"] == "tables_file_invalid_json"
 
-    def test_valid_file_on_duckdb_backend_reports_requires_postgres_backend(
-        self, client_as_user, fake_runner, api_env
-    ):
+    def test_valid_file_on_duckdb_backend_reports_requires_postgres_backend(self, client_as_user, fake_runner, api_env):
         """A well-formed file that CAN be parsed still can't be applied here
         — `data_app_tables` is Postgres-only (A3 PG-first ratchet) — but that
         must surface as a distinct, named error rather than an unhandled 500
@@ -955,9 +966,7 @@ class TestDeployTablesFile:
         assert tables["status"] == "error"
         assert tables["error"] == "requires_postgres_backend"
 
-    def test_dev_mode_reads_the_file_from_the_parent_repo_and_draft_branch(
-        self, client_as_user, fake_runner, api_env
-    ):
+    def test_dev_mode_reads_the_file_from_the_parent_repo_and_draft_branch(self, client_as_user, fake_runner, api_env):
         """Mirrors `redeploy_current`'s own clone-slug resolution: a draft
         shares its parent's repo and reads `agnes-config/tables.json` off
         its OWN pinned branch, not `agnes-live`. Landing on
@@ -1171,9 +1180,10 @@ class TestOpLeaseSerialization:
 
     def test_deploy_409s_when_op_lease_held_elsewhere(self, client_as_user, fake_runner, seeded_repo_with_commit):
         """Simulates another in-flight operation (e.g. the proxy's
-        `_trigger_wake`, which never explicitly releases the lease — see
-        that function's docstring) already holding the lease for this
-        slug. `deploy_data_app` must not proceed to `redeploy_current`."""
+        `_trigger_wake`, which only releases the lease once its own wake
+        work completes — see that function's docstring) already holding
+        the lease for this slug. `deploy_data_app` must not proceed to
+        `redeploy_current`."""
         from app.api.data_apps import release_op_lease, try_acquire_op_lease
 
         acquired, holder = try_acquire_op_lease("sapp")
@@ -1254,6 +1264,9 @@ class TestOpLeaseSerialization:
                 finally:
                     with lock:
                         inside["current"] -= 1
+
+            def status(self, slug):
+                return {"container": "running", "ready": True}
 
         monkeypatch.setattr(data_apps_api, "_runner", lambda: _BlockingRunner())
 
@@ -2350,8 +2363,9 @@ class TestOpLeaseCoversTheUpTimeout:
     same name. A flat 120 s TTL was fine when every runner call was capped at
     60 s; with ``up`` now budgeted at 600 s for a cold image pull, the lease
     would expire mid-deploy and let exactly the concurrent operation it exists
-    to prevent through — and the wake path (``_trigger_wake``) never releases
-    it explicitly at all, relying on the TTL alone.
+    to prevent through — and the wake path (``_trigger_wake``) only releases
+    it explicitly once its own work completes, so for the duration of the
+    wake itself the TTL is still the only thing holding it.
     """
 
     def test_ttl_exceeds_the_up_timeout(self):
@@ -2385,3 +2399,383 @@ class TestOpLeaseCoversTheUpTimeout:
         acquired, _holder = data_apps_api.try_acquire_op_lease("sapp")
         assert acquired
         assert seen == [data_apps_api.op_lease_ttl_s()]
+
+
+def _withdraw_authoring_grant() -> None:
+    """Revoke `(App authors, data_app_authoring)` — what an operator does on
+    /admin/access when someone should stop authoring apps."""
+    from src.db import get_system_db
+    from src.repositories.resource_grants import ResourceGrantsRepository
+
+    conn = get_system_db()
+    try:
+        removed = ResourceGrantsRepository(conn).delete_by_resource("data_app_authoring", "data_app_authoring")
+        assert removed >= 1
+    finally:
+        conn.close()
+
+
+class TestAuthoringCapabilityGate:
+    """Authoring a data app is a grantable capability, not something every
+    authenticated account carries (AGN-001, TEAG-138).
+
+    `client_as_other_user` is an ordinary signed-in analyst: a real account
+    with a valid PAT and no `data_app_authoring` grant. Before this gate
+    existed every one of these calls succeeded for it, which is what turned a
+    plain account into code execution in a container holding the app's own
+    credentials. `client_as_user` holds the grant and `admin_client` is an
+    admin, so each refusal below is paired with the same call succeeding for
+    someone entitled to make it — the gate has to close the hole without
+    taking the feature away.
+    """
+
+    def test_create_is_refused_without_the_capability(self, client_as_other_user):
+        r = client_as_other_user.post("/api/data-apps", json={"slug": "nogrant", "name": "N"})
+        assert r.status_code == 403, r.text
+
+    def test_create_is_allowed_with_the_capability(self, client_as_user):
+        r = client_as_user.post("/api/data-apps", json={"slug": "granted", "name": "G"})
+        assert r.status_code == 201, r.text
+
+    def test_create_is_allowed_for_an_admin(self, admin_client):
+        r = admin_client.post("/api/data-apps", json={"slug": "adminapp", "name": "A"})
+        assert r.status_code == 201, r.text
+
+    def test_owner_loses_deploy_when_the_capability_is_withdrawn(self, client_as_user, seeded_repo_with_commit):
+        """Ownership on its own is not authority to run code.
+
+        A non-owner was already refused these routes before this change, so
+        the case that actually moved is this one: the app's own owner, after
+        an operator withdraws the capability. Deploy, the git credential and
+        a draft all re-check it, so withdrawing it stops further code from
+        reaching a container instead of only stopping the next new app.
+        """
+        _withdraw_authoring_grant()
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 403, r.text
+
+    def test_owner_loses_the_git_credential_when_the_capability_is_withdrawn(
+        self, client_as_user, seeded_repo_with_commit
+    ):
+        _withdraw_authoring_grant()
+        r = client_as_user.post("/api/data-apps/sapp/git-credential", json={})
+        assert r.status_code == 403, r.text
+
+    def test_owner_loses_drafts_when_the_capability_is_withdrawn(self, client_as_user, seeded_repo_with_commit):
+        _withdraw_authoring_grant()
+        r = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"})
+        assert r.status_code == 403, r.text
+
+    def test_a_non_owner_without_the_capability_is_still_refused(self, client_as_other_user, seeded_repo_with_commit):
+        """Unchanged behaviour, pinned so the new gate cannot be mistaken for
+        the only thing keeping a stranger out of someone else's app."""
+        for url, body in (
+            ("/api/data-apps/sapp/deploy", {}),
+            ("/api/data-apps/sapp/git-credential", {}),
+            ("/api/data-apps/sapp/drafts", {"branch": "init"}),
+        ):
+            assert client_as_other_user.post(url, json=body).status_code == 403, url
+
+    def test_linking_an_app_does_not_need_the_capability(self, client_as_other_user):
+        """A `repo_mode='linked'` row catalogues an app that runs somewhere
+        else — no repository, no container, no credentials, nothing of ours
+        executes. It is governance, not authoring, so the gate deliberately
+        stops short of it: narrowing the finding must not quietly take away a
+        feature the finding was not about.
+        """
+        r = client_as_other_user.post(
+            "/api/data-apps",
+            json={
+                "slug": "linked1",
+                "name": "Linked",
+                "repo_mode": "linked",
+                "external_url": "https://example.com/app",
+            },
+        )
+        assert r.status_code == 201, r.text
+
+    def test_reading_an_app_does_not_need_the_capability(self, client_as_other_user, api_env):
+        """The gate is on authoring only. Listing stays open to every account
+        — an analyst who may not write an app can still be granted a view of
+        one, which is the `(data_app, <slug>)` grant's whole job."""
+        r = client_as_other_user.get("/api/data-apps")
+        assert r.status_code == 200, r.text
+
+    def test_changing_data_identity_is_refused_when_the_capability_is_withdrawn(self, api_env, seeded_repo_with_commit):
+        """Changing `data_identity` redeploys, and a redeploy re-clones the
+        app's branch — for an external repo that can start code that never went
+        through the gated deploy. Found by an adversarial review of the first
+        version of this change, which let the route through because it reads as
+        a metadata edit.
+        """
+        _withdraw_authoring_grant()
+        r = api_env["client"].patch(
+            "/api/data-apps/sapp",
+            json={"data_identity": "viewer"},
+            headers=_auth(api_env["owner_pat"]),
+        )
+        assert r.status_code == 403, r.text
+
+    def test_editing_a_description_still_works_without_the_capability(self, api_env, seeded_repo_with_commit):
+        """The same route, the branch that writes a column and starts nothing.
+        Gating the whole handler would have taken this away."""
+        _withdraw_authoring_grant()
+        r = api_env["client"].patch(
+            "/api/data-apps/sapp",
+            json={"description": "still editable"},
+            headers=_auth(api_env["owner_pat"]),
+        )
+        assert r.status_code == 200, r.text
+
+    def test_minting_a_credential_fails_when_the_owner_cannot_author(self, admin_client, seeded_repo_with_commit):
+        """The credential carries the OWNER's identity, so an admin minting one
+        for an owner without the capability would get a token the git gate
+        refuses. Fail here instead of handing back a dead credential."""
+        _withdraw_authoring_grant()
+        r = admin_client.post("/api/data-apps/sapp/git-credential", json={})
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"] == "owner_cannot_author"
+
+    def test_a_refused_draft_leaves_no_row_behind(self, admin_client, seeded_repo_with_commit):
+        """The draft's credential is minted for the PARENT's owner, so an owner
+        without the capability refuses the call. Refusing after the row and
+        branch were written would leave an orphan whose retry then reads as
+        `slug_exists`."""
+        _withdraw_authoring_grant()
+        r = admin_client.post("/api/data-apps/sapp/drafts", json={"branch": "init"})
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"] == "owner_cannot_author"
+
+        listed = admin_client.get("/api/data-apps/sapp")
+        assert listed.status_code == 200, listed.text
+        assert listed.json().get("drafts") in (None, []), listed.text
+
+    def test_capability_is_revocable_between_requests(self, client_as_user, api_env):
+        """Withdrawing the grant takes effect on the next request — the check
+        is live, not baked into the caller's token at sign-in."""
+        r = client_as_user.post("/api/data-apps", json={"slug": "before", "name": "B"})
+        assert r.status_code == 201, r.text
+
+        _withdraw_authoring_grant()
+
+        r = client_as_user.post("/api/data-apps", json={"slug": "after", "name": "A"})
+        assert r.status_code == 403, r.text
+
+
+class TestDeployWaitsForReadiness:
+    @pytest.fixture
+    def fast_wait(self, monkeypatch):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.05)
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_DEAD_GRACE_S", 0.01)
+
+    def test_healthy_container_is_running_and_ready(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait
+    ):
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["state"] == "running"
+        assert body["ready"] is True
+        assert client_as_user.get("/api/data-apps/sapp").json()["state"] == "running"
+
+    def test_becomes_ready_partway_through_the_wait(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 5.0)
+        answers = iter([{"container": "running", "ready": False}] * 3)
+        fake_runner.status = lambda slug: next(answers, {"container": "running", "ready": True})
+
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 200, r.text
+        assert r.json()["state"] == "running"
+
+    def test_still_starting_when_the_wait_runs_out_is_202_deploying(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait
+    ):
+        fake_runner._status = {"container": "running", "ready": False}
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 202, r.text
+        body = r.json()
+        assert body["state"] == "deploying"
+        assert body["ready"] is False
+        assert body["deployed_sha"]
+        row = client_as_user.get("/api/data-apps/sapp").json()
+        assert row["state"] == "deploying"
+        assert row["deployed_sha"] == body["deployed_sha"]
+
+    def test_readiness_endpoint_flips_a_202_deploy_to_running(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait
+    ):
+        fake_runner._status = {"container": "running", "ready": False}
+        assert client_as_user.post("/api/data-apps/sapp/deploy", json={}).status_code == 202
+        fake_runner._status = {"container": "running", "ready": True}
+        r = client_as_user.get("/api/data-apps/sapp/readiness")
+        assert r.json() == {"state": "running", "ready": True}
+
+    @pytest.mark.parametrize("container", ["stopped", "absent"])
+    def test_dead_container_is_502_and_error_state(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait, container
+    ):
+        fake_runner._status = {"container": container, "ready": False}
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 502, r.text
+        assert r.json()["detail"]["error"] == "app_failed_to_start"
+        row = client_as_user.get("/api/data-apps/sapp").json()
+        assert row["state"] == "error"
+        assert "exited" in (row.get("state_detail") or "")
+
+    def test_wait_of_zero_does_not_poll_and_reports_deploying(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.0)
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 202, r.text
+        assert r.json()["state"] == "deploying"
+        assert ("status", False) not in fake_runner.thread_checks
+
+    def test_status_probe_failing_reads_as_still_starting_not_dead(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait
+    ):
+        def boom(slug):
+            raise RunnerUnavailable("connection refused")
+
+        fake_runner.status = boom
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 202, r.text
+        assert client_as_user.get("/api/data-apps/sapp").json()["state"] == "deploying"
+
+    def test_a_restart_blip_is_not_a_dead_container(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 5.0)
+        answers = iter([{"container": "stopped", "ready": False}] * 3)
+        fake_runner.status = lambda slug: next(answers, {"container": "running", "ready": True})
+
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 200, r.text
+
+    def test_dead_for_longer_than_the_grace_fails_the_deploy(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.005)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 5.0)
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_DEAD_GRACE_S", 0.05)
+        fake_runner._status = {"container": "stopped", "ready": False}
+
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 502, r.text
+
+    def test_a_wait_shorter_than_the_grace_still_catches_a_dead_container(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.2)
+        fake_runner._status = {"container": "stopped", "ready": False}
+
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 502, r.text
+
+    def test_row_is_deploying_while_the_wait_runs(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 5.0)
+        seen: list[str] = []
+
+        def status(slug):
+            seen.append(data_apps_api.data_apps_repo().get_by_slug(slug)["state"])
+            return {"container": "running", "ready": True}
+
+        fake_runner.status = status
+        assert client_as_user.post("/api/data-apps/sapp/deploy", json={}).status_code == 200
+        assert seen[0] == "deploying"
+
+    def test_op_lease_outlives_the_longest_wait(self):
+        import app.api.data_apps as data_apps_api
+        from src.data_apps.runner_client import up_timeout
+
+        assert data_apps_api.op_lease_ttl_s() >= up_timeout() + data_apps_api._DEPLOY_WAIT_MAX_S
+
+    def test_wait_never_runs_on_the_event_loop(self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait):
+        client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert "status" not in fake_runner.on_loop()
+
+    def test_configured_wait_is_clamped(self, monkeypatch):
+        import app.api.data_apps as data_apps_api
+
+        for raw, want in [
+            (None, 30.0),
+            ("junk", 30.0),
+            (float("nan"), 30.0),
+            (float("inf"), 30.0),
+            (-5, 0.0),
+            (0, 0.0),
+            (12, 12.0),
+            (99999, 120.0),
+        ]:
+            cfg = {} if raw is None else {"deploy_wait_seconds": raw}
+            monkeypatch.setattr(data_apps_api, "_effective_config", lambda cfg=cfg: cfg)
+            assert data_apps_api._deploy_wait_seconds() == want, raw
+
+
+class TestStateLabel:
+    @pytest.mark.parametrize(
+        "state,label",
+        [
+            ("created", "not deployed"),
+            ("deploying", "deploying"),
+            ("running", "running"),
+            ("sleeping", "sleeping"),
+            ("stopped", "stopped"),
+            ("error", "error"),
+            ("linked", "linked"),
+            ("something_new", "something_new"),
+        ],
+    )
+    def test_mapping(self, state, label):
+        import app.api.data_apps as data_apps_api
+
+        assert data_apps_api.state_label(state) == label
+
+    def test_never_deployed_app_reads_not_deployed(self, client_as_user, fake_runner, seeded_repo_with_commit):
+        body = client_as_user.get("/api/data-apps/sapp").json()
+        assert body["state"] == "created"
+        assert body["state_label"] == "not deployed"
+
+    def test_slow_deploy_reads_deploying_then_running(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.05)
+        fake_runner._status = {"container": "running", "ready": False}
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 202
+        assert r.json()["state_label"] == "deploying"
+        assert client_as_user.get("/api/data-apps/sapp").json()["state_label"] == "deploying"
+        fake_runner._status = {"container": "running", "ready": True}
+        assert client_as_user.get("/api/data-apps/sapp/readiness").json()["state"] == "running"
+        assert client_as_user.get("/api/data-apps/sapp").json()["state_label"] == "running"
+
+    def test_finished_deploy_carries_running_label(self, client_as_user, fake_runner, seeded_repo_with_commit):
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 200
+        assert r.json()["state_label"] == "running"

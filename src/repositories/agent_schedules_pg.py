@@ -3,17 +3,43 @@
 Mirrors ``src/repositories/agent_schedules.py`` (the DuckDB impl) on the
 ``AgentSchedulesRepository`` public surface. Cross-engine parity is covered
 by ``tests/db_pg/test_agent_schedules_contract.py``.
+
+``response_format`` (``migrations/versions/0164_sched_response_format.py``)
+is the one column this side has and the DuckDB sibling does
+not — a genuine schema change on an existing pre-A3 pair is still
+Postgres-only under the A3 ratchet (``CLAUDE.md`` -> "Dual-backend
+discipline"). Written with ``json.dumps``/read with ``json.loads`` rather
+than handed to SQLAlchemy's JSON type directly, matching
+``src/repositories/agent_runs_pg.py``'s ``outcome_json`` handling — both
+repos read via raw ``sa.text(...)`` + ``mappings()`` rather than the ORM.
 """
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-_UPDATABLE = frozenset({"name", "schedule", "prompt", "enabled"})
+_UPDATABLE = frozenset({"name", "schedule", "prompt", "enabled", "response_format"})
+
+
+def _decode(row: Any) -> Optional[Dict[str, Any]]:
+    if row is None:
+        return None
+    d = dict(row)
+    fmt = d.get("response_format")
+    if isinstance(fmt, str):
+        # Normally round-trips as a dict already (PG JSON column); decode
+        # defensively in case a hand-written backfill left it as text — same
+        # rationale as agent_runs_pg.py's _decode for outcome_json.
+        try:
+            d["response_format"] = json.loads(fmt)
+        except (TypeError, ValueError):
+            d["response_format"] = None
+    return d
 
 
 class AgentSchedulesPgRepository:
@@ -30,6 +56,7 @@ class AgentSchedulesPgRepository:
         schedule: str,
         prompt: str,
         enabled: bool = True,
+        response_format: Optional[Dict[str, Any]] = None,
     ) -> None:
         # last_run_at stamped at creation — cadence anchors here, no
         # immediate catch-up fire for a brand-new row. Mirrors the DuckDB
@@ -40,9 +67,11 @@ class AgentSchedulesPgRepository:
                 sa.text(
                     """
                     INSERT INTO agent_schedules
-                      (id, agent_id, name, schedule, prompt, enabled, last_run_at, created_at, updated_at)
+                      (id, agent_id, name, schedule, prompt, enabled, response_format,
+                       last_run_at, created_at, updated_at)
                     VALUES
-                      (:id, :agent_id, :name, :schedule, :prompt, :enabled, :last_run_at, :created_at, :updated_at)
+                      (:id, :agent_id, :name, :schedule, :prompt, :enabled,
+                       CAST(:response_format AS JSON), :last_run_at, :created_at, :updated_at)
                     """
                 ),
                 {
@@ -52,6 +81,7 @@ class AgentSchedulesPgRepository:
                     "schedule": schedule,
                     "prompt": prompt,
                     "enabled": enabled,
+                    "response_format": json.dumps(response_format) if response_format is not None else None,
                     "last_run_at": now,
                     "created_at": now,
                     "updated_at": now,
@@ -61,7 +91,7 @@ class AgentSchedulesPgRepository:
     def get(self, id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
             row = conn.execute(sa.text("SELECT * FROM agent_schedules WHERE id = :id"), {"id": id}).mappings().first()
-        return dict(row) if row else None
+        return _decode(row)
 
     def get_by_name(self, agent_id: str, name: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -73,7 +103,7 @@ class AgentSchedulesPgRepository:
                 .mappings()
                 .first()
             )
-        return dict(row) if row else None
+        return _decode(row)
 
     def list_for_agent(self, agent_id: str) -> List[Dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -85,7 +115,51 @@ class AgentSchedulesPgRepository:
                 .mappings()
                 .all()
             )
-        return [dict(r) for r in rows]
+        return [d for d in (_decode(r) for r in rows) if d is not None]
+
+    def list_for_owner(self, owner_user_id: str) -> List[Dict[str, Any]]:
+        """Every schedule belonging to this owner's LIVE agents, newest first.
+
+        The read behind the activity view, which asks "what do I have
+        scheduled" across a stack rather than one agent at a time. Joined
+        rather than composed from ``list_for_agent`` per agent so the question
+        costs one query instead of one per agent — and so the agent's name
+        arrives with the row, since every caller needs it to say WHOSE
+        schedule this is.
+
+        `is_default` rides along with the name because a caller drawing the
+        agent's MARK needs to know which register it wears — the default agent
+        has no monogram anywhere else in the product, and deriving one would
+        put a confident "DE" (for the word "Default") on screen.
+
+        `agent_status` rides along for the same kind of reason: the sweep
+        refuses to dispatch a schedule whose agent is still a draft
+        (``_dispatch_if_due``), so a listing without it would show a confident
+        "Next run in 2h" for a row that is not going to run.
+
+        Soft-deleted agents are excluded. Their schedules are deleted with the
+        agent (``delete_for_agent`` in the agent-delete cascade), so a row
+        surviving here would be one the sweep already refuses to dispatch
+        (``_dispatch_if_due`` returns early on ``deleted_at``) — listing it
+        would promise a run that cannot happen.
+        """
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT s.*, a.name AS agent_name, a.slug AS agent_slug, "
+                        "a.is_default AS agent_is_default, a.status AS agent_status "
+                        "FROM agent_schedules s "
+                        "JOIN agents a ON a.id = s.agent_id "
+                        "WHERE a.owner_user_id = :owner_user_id AND a.deleted_at IS NULL "
+                        "ORDER BY s.created_at DESC"
+                    ),
+                    {"owner_user_id": owner_user_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [d for d in (_decode(r) for r in rows) if d is not None]
 
     def count_for_agent(self, agent_id: str) -> int:
         with self._engine.connect() as conn:
@@ -103,16 +177,32 @@ class AgentSchedulesPgRepository:
                 .mappings()
                 .all()
             )
-        return [dict(r) for r in rows]
+        return [d for d in (_decode(r) for r in rows) if d is not None]
 
-    def update(self, id: str, **fields: Any) -> None:
+    def update(self, id: str, *, reanchor_at: Optional[datetime] = None, **fields: Any) -> None:
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
         if not fields:
             return
-        set_clauses = [f"{col} = :{col}" for col in fields]
         params: Dict[str, Any] = dict(fields)
+        set_clauses = []
+        for col in fields:
+            if col == "response_format":
+                # Explicit CAST, same as create() — the generic `col =
+                # :col` shape below would bind the JSON-encoded string as
+                # plain text with nothing telling Postgres which column
+                # type to coerce it to.
+                set_clauses.append("response_format = CAST(:response_format AS JSON)")
+                params["response_format"] = (
+                    json.dumps(params["response_format"]) if params["response_format"] is not None else None
+                )
+            else:
+                set_clauses.append(f"{col} = :{col}")
+        if reanchor_at is not None:
+            # Same statement as the cadence edit — see the DuckDB sibling.
+            set_clauses.append("last_run_at = :reanchor_at")
+            params["reanchor_at"] = reanchor_at
         set_clauses.append("updated_at = :updated_at")
         params["updated_at"] = datetime.now(timezone.utc)
         params["id"] = id
@@ -130,6 +220,14 @@ class AgentSchedulesPgRepository:
         """See ``AgentSchedulesRepository.delete_for_agent``'s docstring."""
         with self._engine.begin() as conn:
             conn.execute(sa.text("DELETE FROM agent_schedules WHERE agent_id = :agent_id"), {"agent_id": agent_id})
+
+    def reanchor(self, id: str, now: datetime) -> None:
+        """See ``AgentSchedulesRepository.reanchor``'s docstring."""
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE agent_schedules SET last_run_at = :now, updated_at = :now WHERE id = :id"),
+                {"now": now, "id": id},
+            )
 
     def claim_for_run(self, id: str, expected_last_run_at: Optional[datetime], now: datetime) -> bool:
         """See ``AgentSchedulesRepository.claim_for_run``'s docstring — same

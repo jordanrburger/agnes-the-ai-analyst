@@ -537,10 +537,24 @@ def _seed_http_passthrough_tool(
     conn.close()
 
 
-def test_invoke_switch_off_by_default_refused_url_still_forwards(seeded_app):
-    """Pin the default: ``mcp.source_url_runtime_enforce`` is OFF, so an
-    already-registered source whose url the CURRENT policy would refuse keeps
-    forwarding — the #1216 gap, unchanged until an admin opts in."""
+def test_invoke_switch_on_by_default_refused_url_returns_409(seeded_app, monkeypatch):
+    monkeypatch.delenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", raising=False)
+    _seed_http_passthrough_tool(url="http://169.254.169.254/mcp")
+    client = seeded_app["client"]
+    with _patch_upstream_call(text="LEAK") as mock:
+        r = client.post(
+            "/api/mcp/passthrough/tools/url-rest.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+            json={"arguments": {}},
+        )
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error"] == "mcp_source_url_refused"
+    assert "169.254.169.254" not in r.text
+    mock.assert_not_called()
+
+
+def test_invoke_switch_explicitly_off_refused_url_still_forwards(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", "false")
     _seed_http_passthrough_tool(url="http://169.254.169.254/mcp")
     client = seeded_app["client"]
     with _patch_upstream_call(text="ok") as mock:
@@ -950,11 +964,11 @@ def _facts_listing(monkeypatch, flag: str) -> set[str]:
 
     from app.api.mcp.tools_generator import install_grant_filtered_list_tools
 
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", flag)
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", flag)
     mcp = FastMCP("Test", instructions="t")
 
     @mcp.tool(description="stand-in for the foundation tool of the same name")
-    def fact_search(q: str) -> dict:
+    def graph_search(q: str) -> dict:
         return {"q": q}
 
     @mcp.tool(description="unrelated")
@@ -973,16 +987,34 @@ def test_list_tools_hides_the_fact_tools_while_facts_are_off(seeded_app, monkeyp
 
 
 def test_list_tools_shows_the_fact_tools_once_facts_are_on(seeded_app, monkeypatch):
-    assert _facts_listing(monkeypatch, "1") == {"catalog", "fact_search"}
+    assert _facts_listing(monkeypatch, "1") == {"catalog", "graph_search"}
 
 
-def test_every_fact_foundation_tool_is_feature_gated():
-    """A new ``fact_*`` foundation tool must join the hidden set, or it is
-    offered (and 404s) on instances with facts off."""
-    from app.api.mcp.foundation_tools import FACT_TOOL_NAMES, FOUNDATION_TOOL_NAMES
+def test_every_graph_foundation_tool_is_feature_gated():
+    """A new ``graph_*`` foundation tool must join the hidden set, or it is
+    offered (and 404s) on instances with the graph off."""
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES, GRAPH_TOOL_NAMES
 
-    fact_named = {n for n in FOUNDATION_TOOL_NAMES if n.startswith("fact_")}
-    assert fact_named == set(FACT_TOOL_NAMES)
+    graph_named = {n for n in FOUNDATION_TOOL_NAMES if n.startswith("graph_")}
+    assert graph_named == set(GRAPH_TOOL_NAMES)
+
+
+def test_retired_graph_tool_aliases_are_never_advertised():
+    """The retired ``fact_*`` names stay callable but must never reach
+    ``tools/list``. Hiding them is what stops anything teaching a caller the
+    spelling the 2026-09-22 alignment retired, and keeping them registered is
+    what stops an agent sandbox that learned the old name from breaking."""
+    from app.api.mcp.foundation_tools import (
+        FOUNDATION_TOOL_NAMES,
+        RETIRED_TOOL_ALIASES,
+        RETIRED_TOOL_NAMES,
+        feature_hidden_tool_names,
+    )
+
+    assert RETIRED_TOOL_NAMES <= feature_hidden_tool_names()
+    assert not RETIRED_TOOL_NAMES & set(FOUNDATION_TOOL_NAMES)
+    # Every alias forwards to a tool that actually exists.
+    assert set(RETIRED_TOOL_ALIASES.values()) <= set(FOUNDATION_TOOL_NAMES)
 
 
 def test_every_agent_profile_foundation_tool_is_feature_gated():
@@ -1047,6 +1079,107 @@ def test_agent_tools_stay_listed_on_an_instance_that_never_set_the_flag(seeded_a
     monkeypatch.delenv("AGNES_AGENT_PROFILES_ENABLED", raising=False)
     names = ("agent_list", "agent_ask")
     assert _switch_listing(monkeypatch, names) == {"catalog", *names}
+
+
+_ARTIFACT_TOOL_SAMPLE = (
+    "artifact_list",
+    "artifact_watch_add",
+    "design_system_list",
+    "admin_artifacts_gc",
+    "admin_artifacts_transfer",
+)
+
+
+def test_list_tools_hides_the_artifact_tools_while_artifacts_are_off(seeded_app, monkeypatch):
+    assert _switch_listing(monkeypatch, _ARTIFACT_TOOL_SAMPLE, AGNES_ARTIFACTS_ENABLED="0") == {"catalog"}
+
+
+def test_list_tools_hides_the_artifact_tools_on_an_instance_that_never_set_the_flag(seeded_app, monkeypatch):
+    monkeypatch.delenv("AGNES_ARTIFACTS_ENABLED", raising=False)
+    assert _switch_listing(monkeypatch, _ARTIFACT_TOOL_SAMPLE) == {"catalog"}
+
+
+def test_list_tools_shows_the_artifact_tools_once_artifacts_are_on(seeded_app, monkeypatch):
+    listed = _switch_listing(monkeypatch, _ARTIFACT_TOOL_SAMPLE, AGNES_ARTIFACTS_ENABLED="1")
+    assert listed == {"catalog", *_ARTIFACT_TOOL_SAMPLE}
+
+
+def test_every_artifact_and_design_system_foundation_tool_is_feature_gated():
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES, feature_hidden_tool_names
+
+    artifact_named = {
+        n for n in FOUNDATION_TOOL_NAMES if n.startswith(("artifact_", "design_system_", "admin_artifacts_"))
+    }
+    assert artifact_named
+    assert artifact_named <= feature_hidden_tool_names()
+
+
+def test_data_app_link_is_hidden_with_its_data_app_siblings(monkeypatch):
+    from app.api.mcp.foundation_tools import feature_hidden_tool_names
+
+    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "0")
+    assert "data_app_link" in feature_hidden_tool_names()
+    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+    assert "data_app_link" not in feature_hidden_tool_names()
+
+
+_FAMILIES_WITHOUT_A_SWITCH_GATE = frozenset({"chat"})
+
+_SWITCH_INDEPENDENT_TOOLS = frozenset(
+    {"wallet_access_list", "wallet_access_overview", "wallet_access_share", "wallet_access_usage"}
+)
+
+_EXTRA_FAMILY_STEMS = {
+    "agent_profiles": ("agent",),
+    "artifacts": ("design_system",),
+}
+
+
+def _tool_family_stems(section: str) -> tuple[str, ...]:
+    return (section, section.removesuffix("s"), *_EXTRA_FAMILY_STEMS.get(section, ()))
+
+
+def _belongs_to_family(tool: str, section: str) -> bool:
+    bare = tool.removeprefix("admin_").removeprefix("agnes_")
+    return any(bare == stem or bare.startswith(f"{stem}_") for stem in _tool_family_stems(section))
+
+
+def test_every_foundation_tool_of_a_feature_with_a_switch_is_in_the_gate_table():
+    from app.api.mcp.foundation_tools import _FEATURE_GATED_TOOL_GROUPS, FOUNDATION_TOOL_NAMES
+    from app.switches import SWITCHES
+
+    master_sections = sorted(
+        {s.config_keys[0] for s in SWITCHES if len(s.config_keys) == 2 and s.config_keys[1] == "enabled"}
+    )
+    gated = {section: names for names, section, *_ in _FEATURE_GATED_TOOL_GROUPS}
+    leaks: dict[str, list[str]] = {}
+    for section in master_sections:
+        if section in _FAMILIES_WITHOUT_A_SWITCH_GATE:
+            continue
+        members = sorted(t for t in FOUNDATION_TOOL_NAMES if _belongs_to_family(t, section))
+        missing = [
+            t for t in members if t not in gated.get(section, frozenset()) and t not in _SWITCH_INDEPENDENT_TOOLS
+        ]
+        if missing:
+            leaks[section] = missing
+    assert not leaks, (
+        f"foundation tools of a feature with an enabled-switch missing from _FEATURE_GATED_TOOL_GROUPS: {leaks}"
+    )
+
+
+def test_switch_independent_tools_are_registered_and_ungated():
+    from app.api.mcp.foundation_tools import _FEATURE_GATED_TOOL_GROUPS, FOUNDATION_TOOL_NAMES
+
+    gated = {name for names, *_ in _FEATURE_GATED_TOOL_GROUPS for name in names}
+    assert _SWITCH_INDEPENDENT_TOOLS <= set(FOUNDATION_TOOL_NAMES)
+    assert not (_SWITCH_INDEPENDENT_TOOLS & gated)
+
+
+def test_gate_table_names_only_registered_foundation_tools():
+    from app.api.mcp.foundation_tools import _FEATURE_GATED_TOOL_GROUPS, FOUNDATION_TOOL_NAMES
+
+    for names, section, *_ in _FEATURE_GATED_TOOL_GROUPS:
+        assert names <= set(FOUNDATION_TOOL_NAMES), (section, sorted(names - set(FOUNDATION_TOOL_NAMES)))
 
 
 # ── admin_* visibility (issue #2475) ────────────────────────────────────────
@@ -1140,3 +1273,58 @@ def test_every_admin_prefixed_tool_documents_its_admin_gate():
     for name in sorted(ADMIN_TOOL_NAMES):
         doc = (TOOL_DOCS.get(name) or "") + (tools[name].description or "")
         assert "admin" in doc.lower(), f"{name} is named admin_* but never says it is admin-gated"
+
+
+def test_get_source_matches_source_detail_payload_wire_shape(seeded_app):
+    from app.api.mcp_passthrough import SourceDetailDTO, source_detail_payload
+
+    _seed_two_tools_two_groups()
+    client = seeded_app["client"]
+    user = {"id": "analyst1", "email": "analyst1@example.com"}
+    raw = source_detail_payload("src_test", user)
+    assert raw is not None
+
+    r = client.get(
+        "/api/mcp/passthrough/sources/src_test",
+        headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+    )
+    assert r.status_code == 200, r.text
+    typed = SourceDetailDTO(**raw)
+    assert r.json() == typed.model_dump()
+    assert r.json() == raw
+
+
+def test_get_source_shared_source_has_no_auth_kind_or_state(seeded_app):
+    _seed_two_tools_two_groups()
+    client = seeded_app["client"]
+    r = client.get(
+        "/api/mcp/passthrough/sources/src_test",
+        headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["scope"] == "shared"
+    assert body["auth_kind"] is None
+    assert body["state"] is None
+    assert {t["name"] for t in body["tools"]} == {"lookup"}
+
+
+def test_get_source_404_for_unknown_source(seeded_app):
+    client = seeded_app["client"]
+    r = client.get(
+        "/api/mcp/passthrough/sources/does-not-exist",
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+    assert r.status_code == 404
+    assert r.json()["detail"] == "connection_not_found"
+
+
+def test_get_source_404_for_source_the_caller_has_no_visible_tool_on(seeded_app):
+    _seed_two_tools_two_groups(analyst_id="ungranted_analyst")
+    client = seeded_app["client"]
+    r = client.get(
+        "/api/mcp/passthrough/sources/src_test",
+        headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+    )
+    assert r.status_code == 404
+    assert r.json()["detail"] == "connection_not_found"

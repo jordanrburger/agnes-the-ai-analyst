@@ -21,7 +21,7 @@ from typing import Any
 
 import duckdb
 
-from services.session_pipeline.contract import ProcessorResult, SessionProcessor
+from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult, SessionProcessor
 from services.session_pipeline.lib import compute_file_hash
 from src.repositories import (
     session_processor_state_repo,
@@ -183,7 +183,7 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
     if not feature_enabled("sessions", "include_chat", env_var="AGNES_SESSIONS_INCLUDE_CHAT", default=True):
         return 0
 
-    from app.chat.session_export import export_chat_session_jsonl, is_chat_export_stale
+    from app.chat.session_export import chat_transcript_path, export_chat_session_jsonl, is_chat_export_stale
     from src.repositories import chat_session_repo, users_repo
 
     try:
@@ -207,7 +207,10 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
             # Not an analyst session -- see the docstring. Nothing to check,
             # nothing to write.
             continue
-        target = effective_dir / owner["id"] / f"chat-{s.id}.jsonl"
+        try:
+            target = chat_transcript_path(effective_dir / owner["id"], s.id)
+        except ValueError:
+            continue
         # Same staleness rule the on-demand admin transcript viewer uses
         # (app/api/admin_sessions.py::transcript, via
         # ensure_chat_transcript_current) — one shared definition of "is
@@ -436,6 +439,11 @@ def run_processor(
 
         attempts += 1
 
+        # The tick's deadline travels with the call so a processor's LLM
+        # budget is "what is left of this tick", never a fixed cap that can
+        # start at second 149 of a 150-second tick and run on for two more
+        # minutes (Devin Review on #2700).
+        _tick_token = TICK_DEADLINE.set(loop_start + time_budget_seconds if time_budget_seconds is not None else None)
         try:
             result = processor.process_session(
                 jsonl_path,
@@ -453,6 +461,8 @@ def run_processor(
             stats["errors"] += 1
             stats["errors_detail"].append({"session": session_key, "error": str(e)})
             continue
+        finally:
+            TICK_DEADLINE.reset(_tick_token)
 
         if not isinstance(result, ProcessorResult):
             # Defensive: Protocol can't enforce the return type at runtime,

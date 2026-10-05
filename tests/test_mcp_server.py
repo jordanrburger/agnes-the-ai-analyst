@@ -166,7 +166,7 @@ class TestCatalogTool:
         mock_data = {"tables": [{"id": "orders", "name": "Orders", "query_mode": "local"}]}
         with patch("cli.mcp.server.api_get_json", return_value=mock_data) as m:
             result = srv.catalog()
-        m.assert_called_once_with("/api/v2/catalog")
+        m.assert_called_once_with("/api/v2/catalog", surface="mcp")
         assert result["tables"][0]["id"] == "orders"
 
     def test_catalog_raises_on_error(self):
@@ -235,14 +235,14 @@ class TestQueryTool:
         srv = _import_server()
         mock_data = {"columns": ["id", "name"], "rows": [[1, "Alice"]], "truncated": False}
         with patch("cli.mcp.server.api_post_json", return_value=mock_data) as m:
-            result = srv.query("SELECT id, name FROM users LIMIT 5")
+            result = srv.query("SELECT id, name FROM users LIMIT 5", scope="server")
         m.assert_called_once_with("/api/query", {"sql": "SELECT id, name FROM users LIMIT 5", "limit": 1000})
         assert result["columns"] == ["id", "name"]
 
     def test_query_respects_limit(self):
         srv = _import_server()
         with patch("cli.mcp.server.api_post_json", return_value={"columns": [], "rows": []}) as m:
-            srv.query("SELECT 1", limit=50)
+            srv.query("SELECT 1", limit=50, scope="server")
         _, payload = m.call_args[0]
         assert payload["limit"] == 50
 
@@ -265,7 +265,7 @@ class TestQueryTool:
             },
         }
         with patch("cli.mcp.server.api_post_json", return_value=payload):
-            result = srv.query("SELECT id, blob FROM t")
+            result = srv.query("SELECT id, blob FROM t", scope="server")
         assert result["rows"] == rows
         advisory = result.get("semantic_validation")
         if advisory is not None:
@@ -277,7 +277,7 @@ class TestQueryTool:
 
         with patch("cli.mcp.server.api_post_json", side_effect=V2ClientError(400, "syntax error")):
             with pytest.raises(ValueError, match="query"):
-                srv.query("SELECT broken syntax !!!!")
+                srv.query("SELECT broken syntax !!!!", scope="server")
 
 
 class TestQueryLocalTool:
@@ -428,6 +428,35 @@ class TestPullTool:
         # And the broken key is gone — locks against silent re-introduction.
         assert "elapsed_s" not in result
 
+    def test_pull_surfaces_access_policy_auto_snapshot_fields(self, tmp_path):
+        """Devin review, PR #2618, round 2 finding 2: an MCP client has no
+        other way to learn that a policied table was auto-fetched (or
+        declined for exceeding the cost cap) than through this response --
+        the same reasoning that already got `snapshot_views_blocked` a key
+        here (#1129 review)."""
+        srv = _import_server()
+        from cli.lib.pull import PullResult
+
+        mock_result = PullResult(
+            tables_updated=1,
+            parquets_total=3,
+            access_policy_auto_snapshots=["orders"],
+            access_policy_auto_snapshot_skipped=[{"table": "huge_orders", "reason": "cost_cap_exceeded"}],
+        )
+
+        with (
+            patch("cli.mcp.server.get_server_url", return_value="http://localhost:8000"),
+            patch("cli.mcp.server.get_token", return_value="tok_test"),
+            patch("cli.lib.pull.run_pull", return_value=mock_result),
+            patch.dict("os.environ", {"AGNES_LOCAL_DIR": str(tmp_path)}),
+        ):
+            result = srv.pull()
+
+        assert result["access_policy_auto_snapshots"] == ["orders"]
+        assert result["access_policy_auto_snapshot_skipped"] == [
+            {"table": "huge_orders", "reason": "cost_cap_exceeded"}
+        ]
+
     def test_pull_raises_without_token(self):
         srv = _import_server()
         with (
@@ -550,14 +579,14 @@ class TestOutputGuard:
         big = {"columns": ["x"], "rows": [["y" * 5000]], "truncated": False}
         with patch("cli.mcp.server.api_post_json", return_value=big):
             with pytest.raises(MCPOutputTooLarge, match="output cap"):
-                srv.query("SELECT x FROM t")
+                srv.query("SELECT x FROM t", scope="server")
 
     def test_query_under_cap_passes(self, monkeypatch):
         srv = _import_server()
         monkeypatch.setenv("AGNES_MCP_MAX_OUTPUT_CHARS", "1000")
         small = {"columns": ["x"], "rows": [[1]], "truncated": False}
         with patch("cli.mcp.server.api_post_json", return_value=small):
-            assert srv.query("SELECT x FROM t") == small
+            assert srv.query("SELECT x FROM t", scope="server") == small
 
     def test_query_local_over_cap_raises(self, monkeypatch, tmp_path):
         import duckdb

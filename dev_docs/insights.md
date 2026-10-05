@@ -1,5 +1,7 @@
 # Activity Center
 
+> **Historical (2026-09 note):** describes the original demo mockup built on the legacy Flask `webapp/` (the files listed below no longer exist). Today `/activity-center` is a 308 redirect to `/admin/activity` (`app/web/router.py`), a live admin observability page rendered from `app/web/templates/activity_center.html` — not mock data.
+
 Enterprise data intelligence demo page for the webapp dashboard.
 
 ## Purpose

@@ -1,0 +1,5 @@
+{
+  "routes": {
+    "artifacts-preview.tsx": "Three-pane library browser (sidebar, grouped list, inspector) that no IndexPage or DetailPage layout expresses"
+  }
+}

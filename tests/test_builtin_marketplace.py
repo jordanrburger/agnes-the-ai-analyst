@@ -11,8 +11,8 @@ Covers:
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
-
 
 # ---------------------------------------------------------------------------
 # Bundled content structure
@@ -43,6 +43,19 @@ def test_builtin_marketplace_json_present():
     names = {p["name"] for p in plugins}
     assert "agnes-analyst" in names
     assert "agnes-operator" in names
+
+
+def test_every_builtin_plugin_lists_the_version_its_plugin_json_declares():
+    from src.marketplace import _BUILTIN_CONTENT_DIR, PLUGIN_MANIFEST_REL
+
+    manifest = json.loads((_BUILTIN_CONTENT_DIR / PLUGIN_MANIFEST_REL).read_text())
+    for entry in manifest["plugins"]:
+        plugin_json = _BUILTIN_CONTENT_DIR / entry["source"] / ".claude-plugin" / "plugin.json"
+        declared = json.loads(plugin_json.read_text()).get("version")
+        assert entry["version"] == declared, (
+            f"{entry['name']}: marketplace.json lists {entry['version']} but plugin.json declares {declared}; "
+            "agnes refresh-marketplace updates a plugin only when the listed version changes"
+        )
 
 
 def test_builtin_plugin_dirs_exist():
@@ -79,14 +92,78 @@ def test_builtin_plugin_skills_are_discoverable():
     from src.marketplace_listing import list_inner_skills
 
     expected = {
-        # agnes-web-guide is the marketplace mirror of the bundled chat skill;
-        # tests/test_web_guide_skill_sync.py pins it byte-identical.
-        "agnes-analyst": ["agnes-analyst", "agnes-web-guide"],
+        # agnes-web-guide is a marketplace mirror of a bundled chat skill
+        # (tests/test_web_guide_skill_sync.py pins it byte-identical).
+        # agnes-data-apps-handoff has no bundled counterpart by design — it
+        # is local-workspace-only (see the "not bundled into the hosted chat
+        # template" guard below).
+        "agnes-analyst": ["agnes-analyst", "agnes-data-apps-handoff", "agnes-web-guide"],
         "agnes-operator": ["agnes-operator"],
+        # artifact-collaboration (wave 3) teaches both sides of the feedback
+        # loop; artifact-live-data and artifact-publisher predate it.
+        "artifact-publisher": [
+            "artifact-collaboration",
+            "artifact-content-systems",
+            "artifact-live-data",
+            "artifact-publisher",
+        ],
     }
     for slug, skills in expected.items():
         plugin_dir = _BUILTIN_CONTENT_DIR / "plugins" / slug
         assert list_inner_skills(plugin_dir) == skills
+
+
+def test_artifact_plugin_ships_the_artifacts_assistant_subagent():
+    """The artifact plugin carries a Claude Code subagent that knows the
+    whole feature. Claude Code discovers ``agents/*.md`` in a plugin by
+    convention (no manifest entry), and the marketplace listing enumerates it
+    through the same helper."""
+    from src.marketplace import _BUILTIN_CONTENT_DIR
+    from src.marketplace_listing import _parse_frontmatter, list_inner_agents
+
+    plugin_dir = _BUILTIN_CONTENT_DIR / "plugins" / "artifact-publisher"
+    assert list_inner_agents(plugin_dir) == ["artifacts-assistant"]
+    for slug in ("agnes-analyst", "agnes-operator"):
+        assert list_inner_agents(_BUILTIN_CONTENT_DIR / "plugins" / slug) == []
+
+    text = (plugin_dir / "agents" / "artifacts-assistant.md").read_text(encoding="utf-8")
+    fm = _parse_frontmatter(text)
+    assert fm.get("description")
+    # It inherits the session's tools on purpose (the Agnes MCP server's
+    # artifact_* tools carry whatever name the user registered it under).
+    assert "tools" not in fm
+    for skill in ("artifact-publisher", "artifact-live-data", "artifact-collaboration"):
+        assert f"`{skill}`" in text
+    # The manifest does not need to (and must not wrongly) point elsewhere.
+    manifest = json.loads((plugin_dir / ".claude-plugin" / "plugin.json").read_text())
+    assert "agents" not in manifest
+
+
+def test_data_apps_handoff_skill_is_not_bundled_into_the_hosted_chat_template():
+    """The hand-off skill (issue #2554) targets the analyst's LOCAL Claude
+    Code workspace — it walks the analyst through pulling a data app's
+    declared package(s) into their OWN stack via `agnes stack add` / `agnes
+    pull`, none of which exist in a hosted chat sandbox. `agnes init`/`agnes
+    update` never seeds a skills tree for a laptop directly — the only path
+    that reaches one is the built-in marketplace's `agnes-analyst` plugin,
+    which `agnes refresh-marketplace` installs — so this skill lives ONLY
+    there.
+
+    Regression guard for Devin Review on #2599 ("Local-only skill aborts
+    hosted chats"): an earlier revision also bundled this skill under
+    `app/initial_workspace_default/`, which `app/chat/workdir.py`'s
+    `WorkdirManager` copies into every hosted chat sandbox unconditionally.
+    Its own body tells the agent to detect it has no local Agnes CLI stack
+    and stop — exactly what a hosted sandbox has, so a normal hosted
+    question like "dig into the data behind this app" aborted instead of
+    following the hosted workflow (`agnes app show`, catalog, server-side
+    queries) that `app/initial_workspace_default/CLAUDE.md` already
+    documents for that case.
+    """
+    bundled = Path("app/initial_workspace_default/.claude/skills/agnes-data-apps-handoff")
+    assert not bundled.exists(), f"{bundled} must not exist — see this test's docstring"
+    mirror = Path("src/_builtin_marketplace/plugins/agnes-analyst/skills/agnes-data-apps-handoff/SKILL.md")
+    assert mirror.is_file(), f"{mirror} is missing — the local-only skill must still live in the marketplace"
 
 
 # ---------------------------------------------------------------------------
@@ -114,7 +191,7 @@ def test_seed_builtin_marketplace_idempotent(tmp_path, monkeypatch):
     # Route all repos to this single DuckDB connection.
     monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
 
-    from src.marketplace import seed_builtin_marketplace, BUILTIN_MARKETPLACE_SLUG
+    from src.marketplace import BUILTIN_MARKETPLACE_SLUG, seed_builtin_marketplace
 
     seed_builtin_marketplace()
     seed_builtin_marketplace()  # second call must not raise or duplicate
@@ -143,7 +220,7 @@ def test_seed_builtin_marketplace_clears_stale_last_error(tmp_path, monkeypatch)
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
 
-    from src.marketplace import seed_builtin_marketplace, BUILTIN_MARKETPLACE_SLUG
+    from src.marketplace import BUILTIN_MARKETPLACE_SLUG, seed_builtin_marketplace
     from src.repositories.marketplace_registry import MarketplaceRegistryRepository
 
     seed_builtin_marketplace()
@@ -197,7 +274,7 @@ def test_seed_builtin_marketplace_populates_plugin_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
 
-    from src.marketplace import seed_builtin_marketplace, BUILTIN_MARKETPLACE_SLUG
+    from src.marketplace import BUILTIN_MARKETPLACE_SLUG, seed_builtin_marketplace
 
     seed_builtin_marketplace()
 
@@ -213,13 +290,13 @@ def test_seed_builtin_marketplace_populates_plugin_cache(tmp_path, monkeypatch):
 
 
 def test_seed_builtin_marketplace_seeds_rbac_grants(tmp_path, monkeypatch):
-    """After seeding, resource_grants exist for Everyone→analyst and Admin→operator."""
+    """After seeding, resource_grants exist for Everyone→analyst, Everyone→artifact-publisher and Admin→operator."""
     conn = _setup_duckdb_repos(tmp_path)
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
 
-    from src.marketplace import seed_builtin_marketplace, BUILTIN_MARKETPLACE_SLUG
+    from src.marketplace import BUILTIN_MARKETPLACE_SLUG, seed_builtin_marketplace
 
     seed_builtin_marketplace()
 
@@ -227,6 +304,7 @@ def test_seed_builtin_marketplace_seeds_rbac_grants(tmp_path, monkeypatch):
     expected = {
         f"{slug}/agnes-analyst": "Everyone",
         f"{slug}/agnes-operator": "Admin",
+        f"{slug}/artifact-publisher": "Everyone",
     }
     for resource_id, group_name in expected.items():
         row = conn.execute(
@@ -388,7 +466,7 @@ def test_boot_seed_clears_a_stale_sync_error(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
 
-    from src.marketplace import seed_builtin_marketplace, BUILTIN_MARKETPLACE_SLUG
+    from src.marketplace import BUILTIN_MARKETPLACE_SLUG, seed_builtin_marketplace
     from src.repositories import marketplace_registry_repo
 
     seed_builtin_marketplace()
@@ -415,8 +493,8 @@ def test_contributed_registry_row_seed_clears_a_stale_sync_error(tmp_path, monke
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
 
-    from src.skill_contribution import _ensure_registry_row, CONTRIBUTED_MARKETPLACE_SLUG
     from src.repositories import marketplace_registry_repo
+    from src.skill_contribution import CONTRIBUTED_MARKETPLACE_SLUG, _ensure_registry_row
 
     _ensure_registry_row(registered_by="test")
     marketplace_registry_repo().update_sync_status(
@@ -490,8 +568,7 @@ def test_sync_facts_call_a_failed_attempt_an_attempt():
         "timestamp 'Last synced' — it is stamped on failed attempts too"
     )
     assert "Last synced" in helper and "Last attempt" in helper, (
-        "both wordings must exist: a success says 'Last synced', a failure "
-        "says 'Last attempt ... failed'"
+        "both wordings must exist: a success says 'Last synced', a failure says 'Last attempt ... failed'"
     )
 
 
@@ -509,8 +586,7 @@ def test_failed_attempt_hands_the_error_to_a_tooltip_not_the_sentence():
     helper = _sync_schedule_helper()
     failure = helper.split("Last attempt")[1].split("Last synced")[0]
     assert 'title="${esc(m.last_error)}"' in failure, (
-        "the full error belongs in a title attribute, hoverable like the "
-        "table row's badge"
+        "the full error belongs in a title attribute, hoverable like the table row's badge"
     )
     assert "failed: ${esc(m.last_error)}" not in helper, (
         "the error must not be inlined into the visible sentence — it runs "
@@ -546,12 +622,9 @@ def test_edit_modal_states_the_sync_schedule():
     template = Path("app/web/templates/admin_marketplaces.html").read_text(encoding="utf-8")
     edit_modal = template.split('id="edit-modal"')[1].split("<!-- Sync result modal -->")[0]
     assert 'id="edit-sync-schedule"' in edit_modal, (
-        "the Edit modal must state the sync schedule — that is the surface "
-        "#1956 item 15 names"
+        "the Edit modal must state the sync schedule — that is the surface #1956 item 15 names"
     )
-    assert 'id="edit-sync-help"' in edit_modal, (
-        "the next run and last-sync status belong with the field"
-    )
+    assert 'id="edit-sync-help"' in edit_modal, "the next run and last-sync status belong with the field"
 
 
 def test_edit_modal_sync_schedule_is_not_editable_and_never_submitted():
@@ -567,15 +640,10 @@ def test_edit_modal_sync_schedule_is_not_editable_and_never_submitted():
     template = Path("app/web/templates/admin_marketplaces.html").read_text(encoding="utf-8")
     edit_modal = template.split('id="edit-modal"')[1].split("<!-- Sync result modal -->")[0]
     field = edit_modal.split('id="edit-sync-schedule"')[1].split(">")[0]
-    assert "disabled" in field, (
-        "the sync-schedule input must be disabled until the cadence is "
-        "actually configurable"
-    )
+    assert "disabled" in field, "the sync-schedule input must be disabled until the cadence is actually configurable"
 
     payload = template.split("const payload = {")[1].split("};")[0]
-    assert "edit-sync-schedule" not in payload, (
-        "the read-only schedule must never be read into the PATCH payload"
-    )
+    assert "edit-sync-schedule" not in payload, "the read-only schedule must never be read into the PATCH payload"
 
 
 def test_both_modals_read_the_sync_schedule_from_one_helper():
@@ -608,6 +676,7 @@ def test_both_modals_read_the_sync_schedule_from_one_helper():
 # aligned the two function signatures and let this branch's body serve as
 # the continuation for both, so main's assertions never reached the
 # merge output for any resolution to choose.
+
 
 def test_plugin_availability_is_one_control_with_two_positions():
     """This page answers ONE question, and it is not "who gets it".
@@ -657,8 +726,8 @@ def test_no_user_facing_control_says_system():
     # the history of a retired control is exactly the thing worth keeping in
     # the source. A guard that cannot tell copy from commentary would push the
     # next author to delete the explanation instead of the string.
-    visible = re.sub(r"<!--.*?-->|\{#.*?#\}|/\*.*?\*/", "", template, flags=re.S)
-    visible = re.sub(r"^\s*//.*$", "", visible, flags=re.M)
+    visible = re.sub(r"<!--.*?-->|\{#.*?#\}|/\*.*?\*/", "", template, flags=re.DOTALL)
+    visible = re.sub(r"^\s*//.*$", "", visible, flags=re.MULTILINE)
     for banned in ("Mark as system", "Unmark system", ">SYSTEM<"):
         assert banned not in visible, f"user-facing copy still says: {banned}"
 
@@ -679,8 +748,7 @@ def test_availability_control_carries_a_discoverable_explanation():
     help_text = template.split("reachHelpText =")[1].split(";")[0]
     assert "this instance" in help_text
     assert "even from groups granted it" in help_text, (
-        "an admin must be told Off overrides a grant — it is the only way this "
-        "switch can surprise them"
+        "an admin must be told Off overrides a grant — it is the only way this switch can surprise them"
     )
     assert "Access" in help_text, "it must name the page that decides who gets it"
     # And it must NOT reintroduce the retired word.
@@ -727,3 +795,121 @@ def test_hub_sync_signal_ignores_bundled_rows(tmp_path, monkeypatch):
     sig = _resolve_marketplace_sync()
     assert sig is not None and sig.count == 1
     conn.close()
+
+
+def test_artifact_publisher_is_required_for_everyone_on_first_seed(tmp_path, monkeypatch):
+    """The artifacts know-how is in every user's stack by default; an admin's
+    later change to 'available' survives the next boot's re-seed."""
+    conn = _setup_duckdb_repos(tmp_path)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
+
+    from src.marketplace import BUILTIN_MARKETPLACE_SLUG, seed_builtin_marketplace
+    from src.repositories import resource_grants_repo
+
+    seed_builtin_marketplace()
+    rid = f"{BUILTIN_MARKETPLACE_SLUG}/artifact-publisher"
+    row = conn.execute(
+        "SELECT id, requirement FROM resource_grants WHERE resource_type = 'marketplace_plugin' AND resource_id = ?",
+        [rid],
+    ).fetchone()
+    assert row is not None and row[1] == "required"
+
+    resource_grants_repo().update_requirement(row[0], "available")
+    seed_builtin_marketplace()
+    again = conn.execute("SELECT requirement FROM resource_grants WHERE id = ?", [row[0]]).fetchone()
+    assert again[0] == "available"
+    conn.close()
+
+
+def _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch):
+    conn = _setup_duckdb_repos(tmp_path)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
+
+    from src.marketplace import seed_builtin_marketplace
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+
+    seed_builtin_marketplace()
+    users_repo().create(id="u-plain", email="plain@example.com", name="plain")
+    everyone = user_groups_repo().get_by_name("Everyone")["id"]
+    user_group_members_repo().add_member("u-plain", everyone, source="system_seed")
+    return conn
+
+
+def _served_plugin_names(conn, user) -> set[str]:
+    from src.marketplace_filter import resolve_user_marketplace
+
+    return {p["original_name"] for p in resolve_user_marketplace(conn, user)}
+
+
+def test_artifact_publisher_is_not_served_while_artifacts_are_off(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+
+    assert _served_plugin_names(conn, {"id": "u-plain"}) == set()
+    conn.close()
+
+
+def test_artifact_publisher_is_served_once_artifacts_are_on(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+
+    assert "artifact-publisher" in _served_plugin_names(conn, {"id": "u-plain"})
+    conn.close()
+
+
+def test_artifact_publisher_gate_follows_the_switch_on_every_call(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    user = {"id": "u-plain"}
+
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    assert "artifact-publisher" in _served_plugin_names(conn, user)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+    assert "artifact-publisher" not in _served_plugin_names(conn, user)
+    conn.close()
+
+
+def test_artifact_publisher_is_not_resolved_for_an_agent_scope_while_artifacts_are_off(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    from src.marketplace_filter import _entries_for_grant_keys
+
+    keys = frozenset({"agnes-builtin/artifact-publisher"})
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+    assert _entries_for_grant_keys(keys) == []
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    assert [e["original_name"] for e in _entries_for_grant_keys(keys)] == ["artifact-publisher"]
+    conn.close()
+
+
+def test_my_stack_lists_no_artifact_publisher_while_artifacts_are_off(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    import asyncio
+
+    from app.api.my_stack import get_my_stack
+
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+    off = asyncio.run(get_my_stack(user={"id": "u-plain"}, conn=conn))
+    assert "artifact-publisher" not in {p.plugin_name for p in off.curated}
+
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    on = asyncio.run(get_my_stack(user={"id": "u-plain"}, conn=conn))
+    publisher = next(p for p in on.curated if p.plugin_name == "artifact-publisher")
+    assert publisher.is_required is True
+    conn.close()
+
+
+def test_every_skill_of_a_feature_gated_builtin_plugin_is_feature_gated_too():
+    from app.chat.workdir import _FEATURE_GATED_SKILLS
+    from app.switches import get_switch
+    from src.marketplace import _BUILTIN_CONTENT_DIR, BUILTIN_MARKETPLACE_SLUG
+    from src.marketplace_filter import _FEATURE_GATED_PLUGINS
+
+    assert _FEATURE_GATED_PLUGINS
+    for (slug, plugin), switch_name in _FEATURE_GATED_PLUGINS.items():
+        assert slug == BUILTIN_MARKETPLACE_SLUG
+        switch = get_switch(switch_name)
+        skills = sorted(p.name for p in (_BUILTIN_CONTENT_DIR / "plugins" / plugin / "skills").iterdir() if p.is_dir())
+        assert skills
+        for skill in skills:
+            assert _FEATURE_GATED_SKILLS.get(skill) == (*switch.config_keys, switch.env_var, switch.default), skill

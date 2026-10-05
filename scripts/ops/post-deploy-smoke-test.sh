@@ -9,7 +9,8 @@
 #   1. Public API checks — health, DB schema, CLI wheel. No token needed.
 #   2. Authenticated API checks — query/catalog/marketplace, plus the
 #      new-instance doctor (POST /api/admin/doctor/new-instance): login-door,
-#      email-delivery, chat-grant, agent-scope, app-state-backend, branding.
+#      email-delivery, chat-grant, agent-scope, app-state-backend,
+#      support-mirror, branding.
 #      Needs an admin bearer: $AGNES_PAT, or (on a VM) SCHEDULER_API_TOKEN
 #      read from $AGNES_OPT_DIR/.env.
 #   3. Host-side consistency checks — COMPOSE_FILE ↔ instance.yaml backend,
@@ -28,6 +29,7 @@ AGNES_URL="${1:-${AGNES_URL:-http://localhost:8000}}"
 AGNES_PAT="${2:-${AGNES_PAT:-}}"
 OPT_DIR="${AGNES_OPT_DIR:-/opt/agnes}"
 ENV_FILE="$OPT_DIR/.env"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agnes-compose-file.sh"
 PASS=0
 FAIL=0
 WARN=0
@@ -118,11 +120,15 @@ else
     echo "  SKIP query (no PAT)"
 fi
 
-# 5. Catalog endpoint (requires PAT)
+# 5. Catalog endpoint (requires PAT). The route is /api/catalog/tables: the
+#    catalog router has no bare /api/catalog, which the web catch-all answers
+#    404 — and this check used to request that and accept 404, so it could not
+#    fail on a missing catalog route. Any valid bearer gets 200 (an empty list
+#    included), so 200 is the only pass.
 if [ -n "$AGNES_PAT" ]; then
-    CATALOG_HTTP=$(curl -s -o /dev/null -w "%{http_code}" "$AGNES_URL/api/catalog" \
+    CATALOG_HTTP=$(curl -s -o /dev/null -w "%{http_code}" "$AGNES_URL/api/catalog/tables" \
       -H "Authorization: Bearer $AGNES_PAT" 2>/dev/null || echo "000")
-    if [[ "$CATALOG_HTTP" =~ ^(200|404)$ ]]; then
+    if [ "$CATALOG_HTTP" = "200" ]; then
         check "catalog endpoint (HTTP $CATALOG_HTTP)" "true"
     else
         check "catalog endpoint (HTTP $CATALOG_HTTP)" "false"
@@ -131,11 +137,15 @@ else
     echo "  SKIP catalog (no PAT)"
 fi
 
-# 6. Marketplace.zip (requires PAT)
+# 6. Marketplace feed (requires PAT). The route is /marketplace.zip; there is no
+#    /api/marketplace.zip (the web catch-all answers it 404, which this check
+#    used to accept). Any valid bearer gets 200 — a fresh instance still serves
+#    the built-in bundle — and 304 needs an If-None-Match this request never
+#    sends, so 200 is the only pass.
 if [ -n "$AGNES_PAT" ]; then
-    MARKET_HTTP=$(curl -s -o /dev/null -w "%{http_code}" "$AGNES_URL/api/marketplace.zip" \
+    MARKET_HTTP=$(curl -s -o /dev/null -w "%{http_code}" "$AGNES_URL/marketplace.zip" \
       -H "Authorization: Bearer $AGNES_PAT" 2>/dev/null || echo "000")
-    if [[ "$MARKET_HTTP" =~ ^(200|204|304|404)$ ]]; then
+    if [ "$MARKET_HTTP" = "200" ]; then
         check "marketplace.zip (HTTP $MARKET_HTTP)" "true"
     else
         check "marketplace.zip (HTTP $MARKET_HTTP)" "false"
@@ -204,16 +214,9 @@ if [ -f "$ENV_FILE" ]; then
     INSTANCE_YAML="$STATE_DIR/instance.yaml"
 
     # 8. COMPOSE_FILE ↔ instance.yaml database.backend.
-    #    The startup script derives COMPOSE_FILE from instance.yaml on boot,
-    #    but a live DuckDB→Postgres migration (agnes-state-applier) updates
-    #    only instance.yaml — auto-upgrade then re-runs `docker compose up`
-    #    from the stale .env and silently drops the postgres sidecar. The
-    #    backend read below deliberately mirrors the startup script's own
-    #    (first `backend:` line wins) — the point is to predict what the
-    #    writer of COMPOSE_FILE would do, not to parse YAML better than it.
     BACKEND=""
     if [ -f "$INSTANCE_YAML" ]; then
-        BACKEND=$(sed -n 's/^[[:space:]]*backend:[[:space:]]*//p' "$INSTANCE_YAML" 2>/dev/null | head -1 | tr -d '"' || true)
+        BACKEND=$(agnes_database_backend "$INSTANCE_YAML" || true)
     fi
     case "$BACKEND" in
         side_car|side_car_in_progress)
@@ -258,13 +261,15 @@ if [ -f "$ENV_FILE" ]; then
     TLS_STATE="tls_mode=${TLS_MODE:-<unset>} domain=${DOMAIN:-<unset>} certs=$CERTS_OK"
     # An ACME instance (tls_mode=caddy with a DOMAIN) is the one shape where an
     # empty certs dir is normal rather than dangerous: Let's Encrypt certs live
-    # in caddy's own volume and $CERTS_DIR is just the read-only bind mount, so
-    # it exists and stays empty for the whole life of a healthy instance. The
-    # applier does add the tls overlay off that bare directory, but it restarts
-    # only `app scheduler` with --no-deps, so the caddy the startup script
-    # brought up under --profile tls keeps running and keeps terminating TLS --
-    # closing plain :8000 is then the intended outcome, not an outage. Failing
-    # here would exit 1 on precisely the instances this gate is run against.
+    # in caddy's own storage -- the host /data/caddy on a Terraform-deployed VM,
+    # the caddy_data volume on the plain compose chain -- and $CERTS_DIR is just
+    # the read-only bind mount, so it exists and stays empty for the whole life
+    # of a healthy instance. The applier does add the tls overlay off that bare
+    # directory, but it restarts only `app scheduler` with --no-deps, so the
+    # caddy the startup script brought up under --profile tls keeps running and
+    # keeps terminating TLS -- closing plain :8000 is then the intended outcome,
+    # not an outage. Failing here would exit 1 on precisely the instances this
+    # gate is run against.
     ACME_SHAPE="false"
     if [ "$TLS_MODE" = "caddy" ] && [ -n "$DOMAIN" ]; then
         ACME_SHAPE="true"

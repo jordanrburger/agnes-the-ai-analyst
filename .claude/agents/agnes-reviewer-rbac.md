@@ -63,8 +63,10 @@ Should be zero.
 For any NEW route added under `app/api/` in the diff (except health checks,
 webhooks, OAuth callbacks, internal/SSE), verify the same change also adds:
 - a CLI command under `cli/commands/` (HTTP via `cli/client.py`), and
-- an MCP tool (`cli/mcp/server.py` static `@mcp.tool()` or a `tool_registry`
-  passthrough row).
+- an MCP tool (a foundation tool in `app/api/mcp/foundation_tools.py`, or a
+  `tool_registry` passthrough row via `app/api/mcp/tools_generator.py`; the
+  stdio `cli/mcp/server.py` is a closed set pinned by
+  `tests/test_mcp_tool_parity.py`).
 Missing either surface is BLOCKING per the `CONTRIBUTING.md` sync-map
 ("API coverage (REST × CLI × MCP)"). Cite the new endpoint's `file:line` and the
 missing surface. Two structural gates back this: `tests/test_documentation_api_triple_surface.py`

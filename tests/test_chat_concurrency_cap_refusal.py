@@ -18,8 +18,8 @@ Two halves, and they have to meet:
   cap = 3") and cannot be shown to anyone;
 * the client maps that onto the shared copy in `chat_errors.js` — named cause,
   caution tone (a cap the reader can clear is not a fault), and the titles of
-  the conversations holding the slots, because "delete one" is only actionable
-  if you know which.
+  the conversations holding the slots, because "wait for one, or delete it"
+  is only actionable if you know which.
 
 The client half runs the shipped functions under node, in the style of
 `tests/test_chat_starter_click.py`: grepping for `refusalCopy` would pass with
@@ -36,14 +36,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 CHAT_JS = Path("app/web/static/js/chat.js")
 CHAT_ERRORS_JS = Path("app/web/static/js/chat_errors.js")
@@ -62,8 +61,7 @@ def manager(tmp_path):
     from app.chat.manager import ChatManager
     from app.chat.workdir import WorkdirManager
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     provider = MagicMock()
     provider.spawn = AsyncMock()
@@ -131,8 +129,7 @@ def test_the_producer_side_refusal_carries_the_numbers_without_ids(tmp_path) -> 
     from app.chat.config import ChatConfig
     from app.chat.manager import ConcurrencyCapHit, resolve_or_create_slack_session
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
 
     import app.chat.manager as manager_mod
@@ -260,19 +257,28 @@ def _slice_fn(src: str, opener: str) -> str:
     return src[start : src.index("\n}\n", start) + 3]
 
 
-def _notice(err: dict, sessions_cache: list[dict] | None = None) -> dict:
+def _notice(err: dict, sessions_cache: list[dict] | None = None, brand: str | None = None) -> dict:
     """Run chat.js's `_submitFailureNotice` against its real dependencies.
 
-    The two helpers are sliced out (chat.js is not importable under node — it
+    The helpers are sliced out (chat.js is not importable under node — it
     reaches for `document` at module scope) but `refusalCopy` and
     `requestErrorTone` are imported from the shipped `chat_errors.js`, so what
     this asserts on is the real mapping and the real sentences.
+
+    The outage sentence names the instance's own brand via `_brandName()`,
+    which reads `#chat-agent-select`'s `data-brand` off the live document —
+    faked here as a single node, `brand=None` leaving it absent for the
+    "Agnes" fallback (same seam as `TestWhoseNameIsInTheCopy` in
+    `tests/test_chat_reach_line.py`).
     """
     src = CHAT_JS.read_text(encoding="utf-8")
+    fake_wrap = "null" if brand is None else json.dumps({"dataset": {"brand": brand}})
     script = "\n".join(
         [
             f"import {{ refusalCopy, requestErrorTone }} from {json.dumps(CHAT_ERRORS_JS.resolve().as_uri())};",
             f"const _sessionsCache = {json.dumps(sessions_cache or [])};",
+            f"const document = {{ getElementById: () => ({fake_wrap}) }};",
+            _slice_fn(src, "function _brandName() {"),
             _slice_fn(src, "function _submitFailureNotice(err) {"),
             _slice_fn(src, "function _openConversationTitles(ids) {"),
             f"process.stdout.write(JSON.stringify(_submitFailureNotice({json.dumps(err)})));",
@@ -304,11 +310,13 @@ def test_a_cap_refusal_names_the_cap_on_screen() -> None:
     # Both numbers, said as numbers.
     assert "3 conversations" in msg, msg
     assert "allows 3" in msg, msg
-    # …and what closes one. "Delete", not "close": DELETE /sessions/{id} kills
-    # the live session and frees the slot; there is no "close" control to hunt
-    # for.
+    # …and what closes one. Every conversation the cap can still name is
+    # genuinely running (TEAG-214 / #2833 stopped idle/awaiting-answer ones
+    # from holding a slot at all), so deleting one no longer throws away an
+    # answer the reader already has — it rides alongside waiting, not in
+    # place of the destructive advice this used to be.
+    assert "wait" in msg.lower(), msg
     assert "delete" in msg.lower(), msg
-    assert "sidebar" in msg.lower(), msg
     # The typed question is not lost, and the reader is told so.
     assert "back in the box" in msg.lower(), msg
     # The three things it must NOT say. The first is the bug: an outage
@@ -327,9 +335,8 @@ def test_a_cap_refusal_is_a_caution_not_a_fault() -> None:
 
 
 def test_a_cap_refusal_names_the_conversations_holding_the_slots() -> None:
-    """ "Delete one" is only actionable if the reader knows which ones count.
-    Four conversations that answered an hour ago look exactly like four that
-    are still working."""
+    """ "Wait for one, or delete it" is only actionable if the reader knows
+    which ones — the ids alone do not say that."""
     notice = _notice(
         {
             "status": 429,
@@ -384,6 +391,15 @@ def test_a_failure_nobody_explained_keeps_the_outage_sentence() -> None:
     assert notice["message"] == "Agnes couldn't be reached just now. Your question is back in the box."
     assert notice["tone"] == "error"
     assert notice["items"] == []
+
+
+def test_a_branded_instance_names_itself_in_the_outage_sentence() -> None:
+    """TEAG-217: the outage sentence names the product, so on a white-labelled
+    instance it has to name THEIRS — same rule as every other sentence that
+    names Agnes on screen (`TestWhoseNameIsInTheCopy`)."""
+    notice = _notice({"message": "WebSocket did not open within 6 s"}, brand="Example Analytics")
+    assert notice["message"] == "Example Analytics couldn't be reached just now. Your question is back in the box."
+    assert notice["tone"] == "error"
 
 
 def test_a_server_fault_is_not_described_as_a_cap_or_as_unreachable() -> None:

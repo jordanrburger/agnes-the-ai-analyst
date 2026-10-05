@@ -27,9 +27,12 @@ mirroring the singleton-cache shape used by
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import threading
+from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -60,6 +63,12 @@ OBJECT_STORE_MD5_METADATA_HEADER = f"x-amz-meta-{_MD5_METADATA_KEY}"
 # here requires that; it is just one fewer thing to explain if someone reads
 # them side by side.
 _HASH_CHUNK_BYTES = 8192
+
+#: Default chunk size for `open_stream`. 1 MiB is large enough that a 25 MiB
+#: artifact costs ~25 hops between the event loop and a worker thread, and
+#: small enough that a concurrent download costs a megabyte of memory rather
+#: than the whole object.
+_READ_CHUNK_BYTES = 1024 * 1024
 
 
 def hash_file_md5(path: str | Path, chunk_size: int = _HASH_CHUNK_BYTES) -> str:
@@ -95,11 +104,17 @@ _BOTO3_MISSING_MSG = (
 )
 
 
+class PresignNotSupported(RuntimeError):
+    pass
+
+
 class ObjectStore(Protocol):
     """Seam every object-store backend implements — currently only
     :class:`S3ObjectStore`, but keeping this a ``Protocol`` (rather than an
     ABC every caller imports) means WF-2/WF-3/WF-4 depend on the method
     shapes, not a concrete class."""
+
+    can_presign: bool
 
     def presign_get(self, key: str, ttl_s: int = 900) -> str:
         """Return a short-TTL presigned GET URL for *key*."""
@@ -131,12 +146,43 @@ class ObjectStore(Protocol):
         presigning + fetching over HTTP."""
         ...
 
+    def open_stream(self, key: str, *, chunk_size: int = _READ_CHUNK_BYTES) -> Iterator[bytes] | None:
+        """A LAZY reader over the object at *key*, or ``None`` if it does not
+        exist. The lazy counterpart to :meth:`get_bytes`, for a caller serving
+        the bytes onward instead of holding them.
+
+        Every call in the returned iterator is blocking (it is a network read
+        under the hood), so an async caller must drive it off the event loop —
+        one chunk per hop, never the whole object. Closing the iterator
+        (``.close()``) releases the underlying response; a caller that stops
+        early must do so.
+
+        Exists because an artifact can be 25 MiB by default and downloads are
+        concurrent: :meth:`get_bytes` buffers the whole object per request,
+        which is fine for the small generated payloads it was written for and
+        is not fine for a download endpoint (Devin review round 5 on #2489).
+        """
+        ...
+
     def delete_object(self, key: str) -> None:
         """Delete the object at *key*. A no-op (never raises) if it does
         not exist — mirrors S3's own DELETE semantics. Used by the
         `DELETE /api/v1/agents/{id}` cascade (agent-api V1b Task 8, C14) to
         scrub harvested-artifact blobs when their owning agent is deleted."""
         ...
+
+    def list_keys(self, prefix: str) -> Iterator[str]:
+        """Yield every key under *prefix* (paginated). Used by the
+        artifacts reconcile job; the distribution mirror keeps its own
+        marker index and does not call this."""
+        ...
+
+    def iter_bytes(self, key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]:
+        """Stream the object at *key* in *chunk_size* pieces without holding
+        it in memory. Raises ``KeyError(key)`` when the object is absent."""
+        ...
+
+    def last_modified(self, key: str) -> datetime | None: ...
 
 
 def _normalize_key(prefix: str, key: str) -> str:
@@ -156,6 +202,8 @@ class S3ObjectStore:
     SeaweedFS, or any other managed bucket that speaks the S3 API.
     """
 
+    can_presign = True
+
     def __init__(
         self,
         *,
@@ -165,11 +213,12 @@ class S3ObjectStore:
         region: str | None = None,
         access_key: str | None = None,
         secret_key: str | None = None,
+        timeout_s: float | None = None,
     ) -> None:
         if boto3 is None:
             raise RuntimeError(_BOTO3_MISSING_MSG)
         self.bucket = bucket
-        self.prefix = prefix.strip("/")
+        self.prefix = _normalize_key(prefix, "")
 
         client_kwargs: dict = {}
         if endpoint_url:
@@ -200,6 +249,11 @@ class S3ObjectStore:
         client_kwargs["config"] = (
             existing_config.merge(checksum_config) if existing_config is not None else checksum_config
         )
+
+        if timeout_s is not None:
+            client_kwargs["config"] = client_kwargs["config"].merge(
+                _timeout_config(timeout_s)
+            )
 
         self._client = boto3.client("s3", **client_kwargs)
 
@@ -251,11 +305,98 @@ class S3ObjectStore:
         body = response["Body"].read()
         return bytes(body)
 
+    def open_stream(self, key: str, *, chunk_size: int = _READ_CHUNK_BYTES) -> Iterator[bytes] | None:
+        """See `ObjectStore.open_stream`. Yields at most `chunk_size` bytes at
+        a time and always closes the response body, including when the caller
+        abandons the iterator (a client that disconnects mid-download) — an
+        unclosed body holds its connection out of the pool until GC."""
+        try:
+            response = self._client.get_object(Bucket=self.bucket, Key=self._key(key))
+        except Exception as exc:
+            if _is_not_found(exc):
+                return None
+            raise
+        body = response["Body"]
+
+        def _chunks() -> Iterator[bytes]:
+            try:
+                # botocore's StreamingBody has `iter_chunks`; anything else
+                # duck-typed here (a test double, a future backend) just needs
+                # `read(n)`.
+                iter_chunks = getattr(body, "iter_chunks", None)
+                if callable(iter_chunks):
+                    yield from iter_chunks(chunk_size)
+                    return
+                while True:
+                    chunk = body.read(chunk_size)
+                    if not chunk:
+                        return
+                    yield bytes(chunk)
+            finally:
+                close = getattr(body, "close", None)
+                if callable(close):
+                    with contextlib.suppress(Exception):
+                        close()
+
+        return _chunks()
+
     def delete_object(self, key: str) -> None:
         # S3's DeleteObject is already idempotent/no-op-on-missing-key —
         # no need to duck-type a not-found error away here the way
         # head_md5/get_bytes do.
         self._client.delete_object(Bucket=self.bucket, Key=self._key(key))
+
+    def list_keys(self, prefix: str) -> Iterator[str]:
+        full = self._key(prefix)
+        if (prefix.endswith("/") or not prefix.strip("/")) and full and not full.endswith("/"):
+            full += "/"
+        paginator = self._client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=full):
+            for obj in page.get("Contents", []) or []:
+                key = obj["Key"]
+                yield key[len(self.prefix) + 1 :] if self.prefix and key.startswith(self.prefix + "/") else key
+
+    def iter_bytes(self, key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]:
+        try:
+            resp = self._client.get_object(Bucket=self.bucket, Key=self._key(key))
+        except Exception as exc:  # botocore ClientError
+            if _is_not_found(exc):
+                raise KeyError(key) from exc
+            raise
+        body = resp["Body"]
+        try:
+            for chunk in body.iter_chunks(chunk_size):
+                if chunk:
+                    yield chunk
+        finally:
+            close = getattr(body, "close", None)
+            if callable(close):
+                with contextlib.suppress(Exception):
+                    close()
+
+    def last_modified(self, key: str) -> datetime | None:
+        try:
+            response = self._client.head_object(Bucket=self.bucket, Key=self._key(key))
+        except Exception as exc:
+            if _is_not_found(exc):
+                return None
+            raise
+        value = response.get("LastModified")
+        if not isinstance(value, datetime):
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
+
+
+def _timeout_config(timeout_s: float) -> Config:
+    from botocore.config import Config as _Config
+
+    return _Config(
+        connect_timeout=timeout_s,
+        read_timeout=timeout_s,
+        retries={"max_attempts": 1},
+    )
 
 
 def _no_flexible_checksums_config() -> Config:

@@ -84,6 +84,11 @@ _SCAN_ROOTS = (
     # `catalog_view.table_columns` is where the column list's
     # `effective_schema` filter lives now (#2258).
     REPO_ROOT / "app" / "web" / "catalog_view.py",
+    # `library_page`'s row-gathering body (incl. its `get_accessible_tables`
+    # call, see the EXEMPT entry below) moved here wholesale -- the same
+    # "extraction must not silently leave this ratchet's view" reasoning as
+    # `catalog_view.py` above (desktop-web IA parity, task 1).
+    REPO_ROOT / "app" / "library_model.py",
     # `app/services/` holds the query-reach rule the chat landing and the
     # memory follow-up chip share (`chat_reach.queryable_tables`, spec
     # 2026-09-16 §2.3) — extracted out of `router.py`, so it is scanned for
@@ -238,8 +243,10 @@ def scan_policy_relevant_nodes(files: list[Path] | None = None) -> dict[str, set
 COVERED: frozenset[str] = frozenset(
     {
         # Task 7 -- rewrite_sql substitutes every policied table reference
-        # in the caller's own SQL text before it reaches DuckDB.
-        "app/api/query.py::execute_query",
+        # in the caller's own SQL text before it reaches DuckDB. The body of
+        # `POST /api/query` (execute_query) lives in run_catalog_query, which
+        # the route and the Artifacts live-data runner both call.
+        "app/api/query.py::run_catalog_query",
         "app/api/query.py::run_remote_select_to_arrow",
         # Task 8 -- table_id-shaped surfaces: policied_relation +
         # policied_from_sql build the FROM clause (these have no caller SQL
@@ -340,6 +347,7 @@ EXEMPT: frozenset[str] = frozenset(
         # and no caller of it forwards min/max/sample_values/top_values,
         # because it never returns them.
         "app/api/chat_citation.py::_table",
+        "app/api/catalog.py::get_catalog_table_detail",
         # `_metric` resolves a `metric:` chip out of `metric_definitions` —
         # a DEFINITION (description, grain, expression, the SQL text as
         # authored), never a registered table's rows or columns. Its
@@ -458,6 +466,15 @@ EXEMPT: frozenset[str] = frozenset(
         # 13 entry already covers (which suppresses profile stats for a
         # non-admin caller once a policy IS attached).
         "app/api/admin.py::policy_builder_columns",
+        # `_profile_table_on_demand_bg` -- the on-demand background profile
+        # `policy_builder_columns` (already EXEMPT above) fires when it finds
+        # no saved profile. Same writes-only shape as `app/api/sync.py::
+        # _run_sync`'s own post-sync profile loop: it WRITES the raw
+        # profile via `profile_repo().save(...)` for later, RBAC-gated reads
+        # to consume, and returns nothing to any HTTP caller -- it runs as a
+        # FastAPI `BackgroundTask`, detached from the request/response cycle
+        # by the time it executes.
+        "app/api/admin.py::_profile_table_on_demand_bg",
         # POST /api/query/hybrid -- spec §8 names this one explicitly: "out
         # of scope by §12's admin bypass, not by omission". K2 (RLS review
         # #1979) sharpened what that admin bypass means here: this
@@ -519,7 +536,13 @@ EXEMPT: frozenset[str] = frozenset(
         "app/api/semantic_model_builder.py::_table_candidates",
         "app/api/sync.py::_build_manifest_for_user",
         "app/web/router.py::_chat_capability_snapshot",
-        "app/web/router.py::library_page",
+        # Was "app/web/router.py::library_page" -- the row-gathering body
+        # (incl. this `get_accessible_tables` hit, part of the Definitions
+        # strip's metric-visibility filter, same catalog-metadata shape as
+        # the surfaces just above) moved into `build_library_model` when the
+        # route was extracted (desktop-web IA parity, task 1); the route
+        # itself now only calls the model and renders page chrome.
+        "app/library_model.py::build_library_model",
         # knowledge_search's table hits are catalog cards built by
         # `src/search/unified.py::_table_scores` (id/name/description/
         # pivot_hint) -- `columns_json` (admin-authored doc metadata, not a
@@ -549,6 +572,17 @@ EXEMPT: frozenset[str] = frozenset(
         # that SQL or returns a row. ─────────────────────────────────────
         "app/api/metrics.py::list_metrics",
         "app/api/metrics.py::get_metric",
+        # TEAG-218's gate-6 health check: `EXPLAIN`s a metric's stored SQL
+        # against the analytics DuckDB to catch a definition that doesn't
+        # actually run (never a full execute -- no row is ever fetched, only
+        # a query PLAN or a binder/syntax error). `GET /api/admin/
+        # semantic-layer/health` (this function's only caller) is
+        # `require_admin`-gated already, and Admin is the god-mode
+        # short-circuit on every authorization check (CLAUDE.md's Access
+        # control section) -- so table policies, which exist to filter a
+        # NON-admin caller's rows/columns, have nothing to enforce on this
+        # surface even before considering that EXPLAIN returns no row value.
+        "src/semantic/coverage.py::_metrics_fail_to_execute",
         # The flat metric/glossary projection, now the model list's "All
         # metrics" / "All glossary" tabs (#1707 N5 folded /catalog/semantics
         # into /semantic-layer; that route is a 308 and reads nothing).
@@ -624,13 +658,6 @@ EXEMPT: frozenset[str] = frozenset(
         # admin/no-policy case in app/api/catalog.py's profile endpoints
         # has something to show); returns nothing to any HTTP caller.
         "app/api/sync.py::_run_sync",
-        # Materializes an UPLOADED FILE into a brand-new, per-user
-        # extract.duckdb -- explicitly documented as never touching
-        # table_registry ("This intentionally does NOT mutate the
-        # server-side admin table_registry"). Table access policies apply
-        # to REGISTERED tables; this path creates one that was never
-        # registered in the first place.
-        "app/api/chat_uploads.py::_register_workspace_table",
         # ── issue #2147 backlog item 5: the expanded scan roots
         # (services/, app/worker/, app/chat/, cli/, src/) ────────────────
         # `agnes admin autodoc-tables` -- a local, operator-run typer CLI
@@ -648,7 +675,7 @@ EXEMPT: frozenset[str] = frozenset(
         # the ALREADY-POLICY-FILTERED result to a local parquet and
         # registers a LOCAL DuckDB view over it. Enforcement already
         # happened server-side by the time this code runs.
-        "cli/commands/snapshot.py::_create_snapshot",
+        "cli/lib/snapshot.py::create_snapshot_core",
         # `agnes pull` -- client-side CLI, same "already enforced server-side"
         # shape as the snapshot command above: these three functions rebuild
         # LOCAL DuckDB views over parquets `agnes pull` already downloaded
@@ -687,10 +714,13 @@ EXEMPT: frozenset[str] = frozenset(
         # repo().register(...)` is ever called a few lines later -- the
         # table_id does not exist in the registry yet at the point this scan
         # root's detector fires, so no access policy could possibly be
-        # attached to it. Same "creates a table that was never registered in
-        # the first place" shape as `app/api/chat_uploads.py::
-        # _register_workspace_table` above.
+        # attached to it.
         "src/ingest/tabular.py::ingest_tabular",
+        # `master_view_answers` runs a `SELECT 1 ... LIMIT 0` existence probe
+        # against the master view of a table the ingest worker has just
+        # written, and returns only a bool -- no row, column or value reaches
+        # any caller, and it has no principal to filter by.
+        "src/ingest/collection_lock.py::master_view_answers",
         # `SyncOrchestrator._attach_and_create_views` -- ATTACHes each
         # source's `extract.duckdb` and creates the RAW master views
         # themselves: the exact `SELECT * FROM <name>` base view every

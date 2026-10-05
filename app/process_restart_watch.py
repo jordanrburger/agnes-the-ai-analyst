@@ -1,0 +1,151 @@
+"""Per-process watcher for admin-triggered restarts.
+
+Started from ``app/main.py``'s lifespan on every app process (api, gateway,
+worker, or all three). It reads the newest ``process_restart_requests`` id
+as its baseline — every older request is already satisfied by this process
+having started — then polls for newer rows. The first that addresses this
+process (``src.process_restart.request_matches``) is acked in the row and
+answered with :func:`trigger_self_restart`: the same SIGTERM ``docker stop``
+sends, so uvicorn finishes in-flight requests and the lifespan drains the
+worker exactly as on a deploy, with a hard-exit backstop for a shutdown that
+never finishes. The container's restart policy starts the process again.
+
+Postgres-only, like the table: on the frozen DuckDB app-state backend the
+loop returns at once. Design:
+``docs/superpowers/specs/2026-09-29-admin-process-restart-design.md``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+import signal
+import threading
+from collections.abc import Callable
+
+from src.process_restart import (
+    APP_POLL_INTERVAL_SECONDS,
+    OUTCOME_RESTARTING,
+    OUTCOME_SKIPPED_UNSUPERVISED,
+    RESTART_EXIT_CODE,
+    request_matches,
+    supervisor_detected,
+)
+
+logger = logging.getLogger(__name__)
+
+#: Past the worker's own drain budget, how long the backstop still waits for
+#: the graceful path before exiting hard. With the default 45 s drain this is
+#: 60 s — the containers' ``stop_grace_period``, i.e. when ``docker stop``
+#: would have sent SIGKILL.
+_HARD_EXIT_MARGIN_S = 15.0
+
+
+def _identity() -> tuple[str, list[str], list[str]]:
+    from app.roles import Role, active_roles
+    from app.worker.runtime import default_worker_id, selected_lanes
+
+    roles = sorted(r.value for r in active_roles())
+    lanes = list(selected_lanes()) if Role.WORKER in active_roles() else []
+    return default_worker_id(), roles, lanes
+
+
+def _hard_exit_deadline_s() -> float:
+    from app.worker.runtime import _drain_timeout_s
+
+    return _drain_timeout_s() + _HARD_EXIT_MARGIN_S
+
+
+def _hard_exit() -> None:
+    logger.error("process restart: graceful shutdown still running at the deadline; exiting now")
+    for handler in logging.getLogger().handlers:
+        with contextlib.suppress(OSError, ValueError):
+            handler.flush()
+    os._exit(RESTART_EXIT_CODE)
+
+
+def trigger_self_restart(*, hard_exit_after_s: float | None = None) -> None:
+    """Shut this process down the way ``docker stop`` would.
+
+    SIGTERM runs uvicorn's graceful shutdown and the lifespan's drains; when
+    they finish, uvicorn re-raises the signal and the process ends (status
+    143) without waiting on a handler thread that never returns. A daemon
+    timer covers a graceful shutdown that itself never finishes: a
+    self-initiated exit — unlike ``docker stop`` — has no SIGKILL coming.
+    """
+    deadline = _hard_exit_deadline_s() if hard_exit_after_s is None else hard_exit_after_s
+    timer = threading.Timer(deadline, _hard_exit)
+    timer.daemon = True
+    timer.name = "process-restart-hard-exit"
+    timer.start()
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+def _repo():
+    from src.repositories import process_restart_requests_repo
+
+    return process_restart_requests_repo()
+
+
+async def restart_watch_loop(
+    *,
+    poll_interval_s: float = APP_POLL_INTERVAL_SECONDS,
+    restart: Callable[[], None] | None = None,
+    supervised: Callable[[], bool] = supervisor_detected,
+) -> None:
+    """Poll for restart requests addressed to this process; see module
+    docstring. Returns after triggering a restart."""
+    from app.api.health_probes import to_thread_drain_on_cancel
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return
+    identity: tuple[str, list[str], list[str]] | None = None
+    baseline: int | None = None
+    while True:
+        try:
+            if identity is None:
+                identity = _identity()
+            process_id, roles, lanes = identity
+            if baseline is None:
+                baseline = await to_thread_drain_on_cancel(lambda: _repo().latest_id())
+            else:
+                rows = await to_thread_drain_on_cancel(lambda after=baseline: _repo().list_after(after))
+                for row in rows:
+                    baseline = max(baseline, row["id"])
+                    if not request_matches(row["target"], row["lane"], roles=roles, lanes=lanes):
+                        continue
+                    outcome = OUTCOME_RESTARTING if supervised() else OUTCOME_SKIPPED_UNSUPERVISED
+                    entry = {"process_id": process_id, "roles": roles, "lanes": lanes, "outcome": outcome}
+                    try:
+                        await to_thread_drain_on_cancel(lambda rid=row["id"], e=entry: _repo().ack(rid, e))
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        # The ack is bookkeeping; the restart is the point.
+                        logger.warning("process restart: ack of request %s failed", row["id"], exc_info=True)
+                    if outcome == OUTCOME_SKIPPED_UNSUPERVISED:
+                        logger.warning(
+                            "process restart: request %s (target=%s) addresses this process, but it is not the "
+                            "main process of a container, so nothing would start it again; not restarting",
+                            row["id"],
+                            row["target"],
+                        )
+                        continue
+                    logger.warning(
+                        "process restart: request %s (target=%s lane=%s by %s) — restarting %s",
+                        row["id"],
+                        row["target"],
+                        row["lane"],
+                        row["requested_by"],
+                        process_id,
+                    )
+                    (restart or trigger_self_restart)()
+                    return
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("process restart: poll failed; retrying", exc_info=True)
+        await asyncio.sleep(poll_interval_s)

@@ -156,16 +156,20 @@ _VERB_PATH_ALLOWLIST = frozenset(
         "/api/catalog/profile/{table_name}/refresh",
         # BQ metadata cache refresh — on-demand operator trigger for a single registry row
         "/api/v2/metadata-cache/refresh",
+        # Artifact live-data refresh — enqueues one deduplicated worker job
+        # that re-runs the artifact's queries; same trigger shape as the
+        # profile/metadata-cache refreshes above (the reader host mirrors it).
+        "/api/artifacts/{artifact_id}/data/refresh",
         # Cache warmup — manual trigger (idempotent fire-and-forget)
         "/api/admin/cache-warmup/run",
         # Registry rebuild — fire-and-forget; rebuilds the extract + master
         # views once. Companion to register-table's defer_rebuild (bulk onboarding).
         "/api/admin/registry/rebuild",
-        # Fact-graph collection-stats summary rebuild (TCRD-296 synthesis
+        # Node-graph collection-stats summary rebuild (TCRD-296 synthesis
         # E.21) — same fire-and-forget recompute-in-place shape as the
         # registry rebuild directly above; "rebuild" isn't a state change on
         # a single addressable resource.
-        "/api/admin/facts/stats/rebuild",
+        "/api/admin/graph/stats/rebuild",
         # Store submission rescan — re-runs guardrail scan on an existing submission
         "/api/admin/store/submissions/{submission_id}/rescan",
         # Telemetry export — GET because it streams a report, not a resource collection
@@ -241,6 +245,12 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         # call retries. An admin has to see WHICH, and a bodyless 204 cannot
         # say. response_model=SubscriptionTeardownResult.
         "/api/admin/sharepoint/connections/{connection_id}/subscriptions",
+        # Library membership remove returns the row's authoritative,
+        # post-removal `access` block (spec §5.2: "never the request's own
+        # optimistic guess") — the same reason `agnes library remove` prints
+        # the resulting state rather than a bare confirmation. A bodyless
+        # 204 cannot report that.
+        "/api/library/{kind}/{item_id}/membership",
     }
 )
 
@@ -278,6 +288,12 @@ def test_delete_returns_204(spec):
 
 _CREATOR_POST_ALLOWLIST = frozenset(
     {
+        # Chat upload (TEAG-212): POST predates the sibling GET added for the
+        # cross-chat attach picker, and has shipped as 200 (the response
+        # names the on-disk path/table registration outcome, not a distinct
+        # resource id a client would GET back) since before this rule
+        # existed. GET on the same path lists the caller's own uploads.
+        "/api/chat/uploads",
         # Config upserts — update existing config, not create a new resource
         "/api/admin/server-config",
         "/api/sync/settings",
@@ -295,6 +311,10 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         "/auth/logout",
         # Subscription upsert — sets per-table enabled flags, not a pure create
         "/api/sync/table-subscriptions",
+        # Saved-view upsert — saving a name that already exists REPLACES that
+        # view (two identical names in a dropdown are worse than an
+        # overwrite), so the same call is as often an edit as a create.
+        "/api/admin/sessions/views",
         # Auth flows — 200 is conventional for token/session responses
         "/auth/email/verify",
         "/auth/password/reset",
@@ -370,6 +390,11 @@ _PUBLIC_API_PATHS = frozenset(
         # a session/PAT (app/api/sharepoint_webhooks.py). Mirrors app/main.py's
         # own _PUBLIC_API_PATHS.
         "/api/webhooks/sharepoint/{connection_id}",
+        # Inbound agent-trigger receiver — an external system is the caller,
+        # admitted by the trigger's HMAC signature, gated by
+        # agents.inbound_triggers.enabled (app/api/agent_triggers.py).
+        # Mirrors app/main.py's own _PUBLIC_API_PATHS.
+        "/api/v1/triggers/{trigger_id}/fire",
     }
 )
 
@@ -396,40 +421,15 @@ def test_protected_endpoints_declare_auth_errors(spec):
     )
 
 
-# ---------------------------------------------------------------------------
-# Rule 5 — Every mutating /api/admin/ endpoint must carry Depends(require_admin)
-#
-# Rationale: admin endpoints gate privileged operations (user management,
-# registry mutations, server config, marketplace ingestion). A future author
-# who forgets the decorator opens an unauthenticated write path. Static code
-# review misses this; runtime dependency introspection via FastAPI's
-# ``route.dependant`` tree catches it automatically on every test run.
-#
-# Whitelist: intentional public-admin paths (none today). Add here only if
-# an endpoint genuinely must be reachable without authentication, with a
-# comment explaining the rationale.
-# ---------------------------------------------------------------------------
-
 _PUBLIC_ADMIN_MUTATING: frozenset[str] = frozenset(
     # Example entry shape (none currently):
     # "/api/admin/some-public-endpoint",  # reason: liveness probe, no secrets
 )
 
 
-def test_admin_mutating_endpoints_all_require_admin():
-    """Phase 7.12 — every POST/PUT/PATCH/DELETE under /api/admin/
-    must carry Depends(require_admin) somewhere in its dependency
-    chain.
-
-    Catches a future endpoint authored without the auth decorator.
-    The static rule (manual code-review for the decorator) is
-    brittle; this runtime introspection is enforceable every CI run.
-
-    If this test fails with a non-empty offenders list, it means an
-    unguarded write path exists in the admin API — do NOT whitelist
-    it without explicit security sign-off.
-    """
+def test_admin_endpoints_all_require_admin():
     from fastapi.routing import APIRoute
+
     from app.auth.access import require_admin, require_admin_all_surface
     from app.main import create_app
 
@@ -458,16 +458,14 @@ def test_admin_mutating_endpoints_all_require_admin():
             continue
         if not route.path.startswith("/api/admin/"):
             continue
-        mutating = route.methods - {"GET", "HEAD", "OPTIONS"}
-        if not mutating:
-            continue  # read-only endpoint — separate concern
-        if route.path in _PUBLIC_ADMIN_MUTATING:
-            continue  # explicitly whitelisted
+        if route.path in _PUBLIC_ADMIN_MUTATING and route.methods.isdisjoint({"GET", "HEAD", "OPTIONS"}):
+            continue
         if not _has_require_admin(route.dependant):
-            offenders.append(f"{','.join(sorted(mutating))} {route.path}")
+            offenders.append(f"{','.join(sorted(route.methods))} {route.path}")
 
     assert not offenders, (
-        "These mutating /api/admin/ endpoints lack Depends(require_admin):\n  "
+        "These /api/admin/ endpoints lack Depends(require_admin):\n  "
         + "\n  ".join(offenders)
-        + "\n\nDo NOT add to _PUBLIC_ADMIN_MUTATING without explicit security sign-off."
+        + "\n\nEvery method under /api/admin/ is admin-gated, reads included. "
+        "Do NOT add an exception here, or to _PUBLIC_ADMIN_MUTATING, without explicit security sign-off."
     )

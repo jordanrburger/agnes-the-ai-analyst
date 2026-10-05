@@ -12,6 +12,16 @@ back at the floor starts it again. Guards below pin both halves, plus the two
 places that legitimately re-arm it (submit, fresh transcript) and the one
 scroll this file performs that can move UP (the composer growing).
 
+A second class of guards (TEAG-125) covers the opposite direction: content
+UNDER a reader at the floor can SHRINK (a collapsed tool-call group, a
+withheld sources/next_actions trailer, the finalize collapse clamp), which
+the browser answers by clamping `scrollTop` down and firing one `scroll`
+event — indistinguishable, by position alone, from the reader scrolling up.
+The fix tells them apart by where the clamp lands: a genuine scroll-up moves
+AWAY from the floor, never exactly onto it, so an unowned decrease that lands
+AT the (new, smaller) floor is adopted rather than read as the reader
+leaving.
+
 Static-source + node-executed guards against app/web/static/js/chat.js, the
 same contract style as tests/test_chat_tool_rendering_ui.py — there is no
 headless browser in CI.
@@ -82,6 +92,13 @@ const $ = (id) => (id === "chat-messages" ? msgs : id === "chat-jump-latest" ? j
 // A reader's gesture: the offset moves, then the frame's scroll event fires.
 const scrollTo = (top) => { msgs.scrollTop = top; onMessagesScroll(); };
 const grow = (px) => { msgs.scrollHeight += px; };   // fires no scroll event
+// The browser clamps scrollTop to the new floor when content shrinks, and
+// dispatches the one scroll event that clamp causes.
+const shrink = (px) => { msgs.scrollHeight -= px; msgs.scrollTop = msgs.scrollTop; onMessagesScroll(); };
+// The same clamp before its scroll event has been dispatched: the browser
+// applies the clamp at layout, but delivers the event at the next rendering
+// opportunity — after any maybeScrollToBottom() the same task already ran.
+const shrinkNoEvent = (px) => { msgs.scrollHeight -= px; msgs.scrollTop = msgs.scrollTop; };
 """
 
 
@@ -154,6 +171,117 @@ def test_the_slack_zone_only_applies_on_the_way_back_down():
       process.stdout.write(JSON.stringify({ stuck: _stickToBottom }));
     """)
     assert res["stuck"] is False
+
+
+def test_the_swap_is_followed_even_before_the_clamp_event_arrives():
+    """Real-browser ordering of the mid-turn swap: renderToolCallStart removes
+    the dots, appends the card and calls maybeScrollToBottom() in ONE task; the
+    clamp's scroll event is dispatched only at the next rendering opportunity.
+    So the drift check in maybeScrollToBottom() sees the clamped offset first —
+    it, not onMessagesScroll, must recognise the shrink."""
+    res = _run("""
+      scrollTo(4000); noteSelfScroll(msgs);
+      grow(60); maybeScrollToBottom();       // dots shown after a tool result
+      shrinkNoEvent(60 - 8);                 // dots removed, card appended, clamp applied
+      maybeScrollToBottom();                 // same task: the drift check runs first
+      const beforeEvent = { stuck: _stickToBottom, hidden: jump.hidden };
+      onMessagesScroll();                    // the clamp's scroll event, one frame later
+      const afterEvent = { stuck: _stickToBottom, hidden: jump.hidden };
+      grow(40); maybeScrollToBottom();       // prose after the tool run
+      const later = {
+        stuck: _stickToBottom, hidden: jump.hidden,
+        distanceFromFloor: floor() - msgs.scrollTop,
+      };
+      process.stdout.write(JSON.stringify({ beforeEvent, afterEvent, later }));
+    """)
+    assert res["beforeEvent"] == {"stuck": True, "hidden": True}, (
+        "the drift check must read a clamp onto the floor as ours, not as the reader leaving"
+    )
+    assert res["afterEvent"] == {"stuck": True, "hidden": True}
+    assert res["later"]["stuck"] is True
+    assert res["later"]["hidden"] is True
+    assert res["later"]["distanceFromFloor"] <= 1
+
+
+def test_scrolling_one_notch_up_still_stops_following_and_the_button_waits_for_120px():
+    """Control for the shrink guards below: a genuine scroll-up must keep
+    stopping the stream at any distance, and the jump button must still wait
+    for SCROLL_STICK_PX before appearing — the shrink fix only changes what
+    happens when an unowned drop lands EXACTLY on the floor."""
+    res = _run("""
+      scrollTo(4000);                 // at the floor, following
+      scrollTo(3950);                 // one notch up, 50px — well short of 120
+      const stuckAt50 = _stickToBottom;
+      const hiddenAt50 = jump.hidden;
+      scrollTo(3850);                 // 150px up — past SCROLL_STICK_PX
+      const hiddenAt150 = jump.hidden;
+      scrollTo(4000);                 // back to the floor
+      const stuckBack = _stickToBottom;
+      const hiddenBack = jump.hidden;
+      process.stdout.write(JSON.stringify(
+        { stuckAt50, hiddenAt50, hiddenAt150, stuckBack, hiddenBack }));
+    """)
+    assert res["stuckAt50"] is False, "a scroll-up stops following at any distance"
+    assert res["hiddenAt50"] is True, "still within SCROLL_STICK_PX, nothing to jump to yet"
+    assert res["hiddenAt150"] is False, "past SCROLL_STICK_PX, the way back is offered"
+    assert res["stuckBack"] is True, "arriving back at the floor resumes following"
+    assert res["hiddenBack"] is True
+
+
+# ── a shrink under a reader at the floor is not a scroll-up (TEAG-125) ───────
+#
+# The browser clamps scrollTop when content beneath the reader shrinks, and
+# that clamp fires the exact same `scroll` event a genuine scroll-up does.
+# What tells them apart is where it lands: a scroll-up moves AWAY from the
+# floor; a shrink-clamp lands EXACTLY on the (new, smaller) floor. Before the
+# fix both detectors read the clamp as "the reader left" and stopped
+# following, while the jump button stayed hidden because the reader never
+# left the floor — so the next append silently walked off the bottom of the
+# screen with no way back.
+
+
+def test_a_large_shrink_at_the_floor_does_not_stop_following():
+    res = _run("""
+      scrollTo(4000);                        // at the floor (5000 - 1000), following
+      shrink(1500);                          // e.g. the finalize collapse clamp
+      const afterShrink = { stuck: _stickToBottom, hidden: jump.hidden };
+      grow(300); maybeScrollToBottom();      // the next token / tool card
+      const afterAppend = {
+        stuck: _stickToBottom, hidden: jump.hidden,
+        distanceFromFloor: floor() - msgs.scrollTop,
+      };
+      process.stdout.write(JSON.stringify({ afterShrink, afterAppend }));
+    """)
+    assert res["afterShrink"] == {"stuck": True, "hidden": True}, (
+        "a 1500px shrink at the floor is the browser clamping, not the reader leaving"
+    )
+    assert res["afterAppend"]["stuck"] is True
+    assert res["afterAppend"]["hidden"] is True
+    assert res["afterAppend"]["distanceFromFloor"] <= 1, "the next append is followed to the floor"
+
+
+def test_the_dots_to_tool_card_shrink_swap_does_not_stop_following():
+    """The routine mid-turn case: the thinking placeholder (~60px) is replaced
+    by a collapsed tool card (~8px), a net shrink at the floor on every
+    result -> think -> next-call step of a tool-heavy turn."""
+    res = _run("""
+      scrollTo(4000); noteSelfScroll(msgs);
+      grow(60); maybeScrollToBottom();       // dots shown after a tool result
+      const withDots = { stuck: _stickToBottom };
+      shrink(60 - 8);                        // dots removed, tool card appended
+      const afterSwap = { stuck: _stickToBottom, hidden: jump.hidden };
+      for (let i = 0; i < 10; i++) { grow(40); maybeScrollToBottom(); }   // prose after
+      const later = {
+        stuck: _stickToBottom, hidden: jump.hidden,
+        distanceFromFloor: floor() - msgs.scrollTop,
+      };
+      process.stdout.write(JSON.stringify({ withDots, afterSwap, later }));
+    """)
+    assert res["withDots"]["stuck"] is True
+    assert res["afterSwap"] == {"stuck": True, "hidden": True}
+    assert res["later"]["stuck"] is True
+    assert res["later"]["hidden"] is True
+    assert res["later"]["distanceFromFloor"] <= 1, "prose appends after the swap are followed"
 
 
 # ── our own scrolls are not the reader's ─────────────────────────────────────
@@ -252,9 +380,7 @@ def test_submitting_and_opening_a_transcript_both_re_arm_following():
     assert "resumeFollowingStream();" in submit, (
         "a reader parked up the previous turn is put back on the stream by their own submit"
     )
-    assert submit.index("resumeFollowingStream();") < submit.index(
-        'renderMessage({ role: "user", content: text });'
-    )
+    assert submit.index("resumeFollowingStream();") < submit.index('renderMessage({ role: "user", content: text });')
     assert js.index("function scrollToLatestMessage() {") < js.index(
         "resumeFollowingStream();\n  el.scrollTop = el.scrollHeight;"
     )
@@ -371,4 +497,3 @@ def test_both_gesture_handlers_are_gated_on_the_predicate():
     assert "if (e.deltaY < 0 && gestureCanScrollTranscriptUp(el, e.target)) stopFollowingStream();" in js
     touchmove = js.split('el.addEventListener("touchmove"', 1)[1].split("}, { passive: true });", 1)[0]
     assert "gestureCanScrollTranscriptUp(el, e.target)" in touchmove
-

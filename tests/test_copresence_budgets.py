@@ -13,16 +13,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 
-from src.db import _ensure_schema
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager, LiveSession, SinkEntry
 from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import coordination, reset_coordination_for_tests
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture(autouse=True)
@@ -43,8 +42,7 @@ def _reset_coordination():
 
 def _make_repo(conn=None):
     if conn is None:
-        conn = duckdb.connect(":memory:")
-        _ensure_schema(conn)
+        conn = migrated_system_db()
     return ChatRepository(conn)
 
 
@@ -65,8 +63,7 @@ def _make_workdir_mgr(tmp_path: Path, repo) -> WorkdirManager:
 
 
 def _make_manager(tmp_path: Path) -> ChatManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = _make_repo(conn)
     wdm = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -160,8 +157,7 @@ def co_manager_live(tmp_path):
     Returns (mgr, live, owner_email, collab_email).
     Uses rate_messages_per_hour=5 so per-sender rate tests can pre-fill the window.
     """
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = _make_repo(conn)
     wdm = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()

@@ -37,12 +37,27 @@
    every bar that still owns its search is untouched. */
 .fbar--center { justify-content: center; }
 
-/* Search — the dominant control. */
+/* Search — the dominant control. The `>` child combinators below target only
+   the legacy bare `<svg>` + `<input>` markup (both always direct children of
+   `.fbar__search` in every Jinja template). The React SPA archetypes
+   (web/src/patterns/IndexSection.tsx) render `@keboola/design`'s SearchInput
+   here instead, which wraps its own input/icon one level deeper and supplies
+   its own border/background/icon layout — a plain descendant selector would
+   also match those nested elements and fight the design system's chrome, so
+   scoping to a direct child leaves the DS component alone. */
 .fbar__search { position: relative; flex: 1 1 220px; min-width: 0; max-width: 420px; display: flex; align-items: center; }
-.fbar__search svg { position: absolute; left: 11px; width: 16px; height: 16px; color: var(--ds-text-muted); pointer-events: none; }
-.fbar__search input { width: 100%; height: 38px; padding: 0 12px 0 34px; font: inherit; font-size: 14px; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 9px; }
-.fbar__search input::placeholder { color: var(--ds-text-muted); }
-.fbar__search input:focus { outline: none; border-color: var(--ds-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 20%, transparent); }
+.fbar__search > svg { position: absolute; left: 11px; width: 16px; height: 16px; color: var(--ds-text-muted); pointer-events: none; }
+.fbar__search > input { width: 100%; height: 38px; padding: 0 12px 0 34px; font: inherit; font-size: 14px; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 9px; }
+.fbar__search > input::placeholder { color: var(--ds-text-muted); }
+.fbar__search > input:focus { outline: none; border-color: var(--ds-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 20%, transparent); }
+
+/* The DS SearchInput's own root wrapper has no intrinsic width (it sizes to
+   content), so left alone it collapses inside `.fbar__search`'s flex row.
+   `.fbar__search-input` is passed as SearchInput's own `className` prop
+   (IndexSection.tsx) — the one supported way to reach the wrapper without
+   touching DS internals — to make it fill the same box the legacy bare
+   `<input>` used to via `width: 100%` above. */
+.fbar__search-input { width: 100%; }
 
 /* Segmented control — fixed width, never shrinks (labels would clip). */
 .fbar-seg { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; padding: 3px; background: color-mix(in srgb, var(--ds-text-primary) 5%, transparent); border: 1px solid var(--ds-border); border-radius: 10px; }
@@ -85,6 +100,10 @@
 .fbar-filter__btn:disabled svg { color: var(--ds-text-muted); }
 .fbar-filter__btn:disabled:hover { border-color: var(--ds-border); }
 .fbar-filter__n { min-width: 18px; height: 18px; padding: 0 5px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--ds-text-inverse); background: var(--ds-primary); border-radius: var(--ds-radius-pill); }
+/* The badge is `hidden` at zero; the `display: inline-grid` above is an author
+   rule and beats the UA `[hidden]` one, so without this a "0" badge showed on
+   every unfiltered toolbar. */
+.fbar-filter__n[hidden] { display: none; }
 
 .fbar-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 264px; max-height: 60vh; overflow-y: auto; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 12px; box-shadow: var(--ds-shadow-md); padding: 6px; }
 .fbar-menu[hidden] { display: none; }
@@ -1112,6 +1131,9 @@ button.fbar-card__access--fixed:hover svg { color: var(--ds-text-secondary); }
 .fbar-cat__none { padding: 8px 10px; font-size: 12.5px; color: var(--ds-text-muted); }
 .fbar-cat__none[hidden] { display: none; }
 .fbar-menu__opt[hidden] { display: none; }
+/* A category search miss (setupCatSearch) — its own mark, so it never fights
+   the page's `hidden` on an option that would return nothing. */
+.fbar-menu__opt.fbar-menu__opt--miss { display: none; }
 
 @media (max-width: 760px) {
   /* No room beside the menu on a phone — stack the options underneath. The

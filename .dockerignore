@@ -14,11 +14,28 @@ build/
 .pytest_cache
 .mypy_cache
 .claude/
+.agents/
+.codex/
 .idea
 node_modules/
 tests/
 docs/
+# ...except the starter design-system bundles: they are documentation AND
+# the payload of POST /api/admin/design-systems/import-examples, which the
+# server reads from disk at runtime.
+!docs/examples/design-systems
+# ...and the docs the server renders from disk: /documentation/api and the MCP
+# documentation_api tool read docs/api-reference.md, /marketplace/format-guide
+# reads docs/curated-marketplace-format.md, and the wheel built in this image
+# (/cli/latest) force-includes api-reference.md for `agnes docs api`. Without
+# these the pages fall back to "unavailable". Guarded by
+# tests/test_runtime_docs_ship.py; keep tests/e2e/Dockerfile.e2e.dockerignore in step.
+!docs/api-reference.md
+!docs/curated-marketplace-format.md
 dev_docs/
 infra/
 server/
 docs/ZS_PADAK_*
+web/node_modules/
+web/gates/output/
+app/web/static/spa/

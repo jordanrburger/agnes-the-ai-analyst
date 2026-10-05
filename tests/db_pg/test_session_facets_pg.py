@@ -115,9 +115,16 @@ def test_same_thread_id_in_two_corpora_does_not_collide(pg_engine, monkeypatch):
 def test_summary_counts_by_category_and_success(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     repo.upsert(_row("t1", task_category="data-analysis", task_succeeded=True))
-    repo.upsert(_row("t2", task_category="data-analysis", task_succeeded=False,
-                     failure_category="technical", is_technical_failure=True,
-                     failure_type="tool_error"))
+    repo.upsert(
+        _row(
+            "t2",
+            task_category="data-analysis",
+            task_succeeded=False,
+            failure_category="technical",
+            is_technical_failure=True,
+            failure_type="tool_error",
+        )
+    )
     repo.upsert(_row("t3", task_category="sql-authoring", task_succeeded=True))
     out = repo.summary(since=None, source=None)
     assert out["total"] == 3
@@ -226,10 +233,24 @@ def test_summary_counts_the_technical_split_from_the_stored_column(pg_engine, mo
     failure-type vocabulary — reconciliation already decided it per row."""
     repo = _make_repo(pg_engine, monkeypatch)
     repo.upsert(_row("ok1", task_succeeded=True))
-    repo.upsert(_row("t1", task_succeeded=False, is_technical_failure=True,
-                     failure_category="technical", failure_type="tool_error"))
-    repo.upsert(_row("b1", task_succeeded=False, is_technical_failure=False,
-                     failure_category="behavioral", failure_type="capability_gap"))
+    repo.upsert(
+        _row(
+            "t1",
+            task_succeeded=False,
+            is_technical_failure=True,
+            failure_category="technical",
+            failure_type="tool_error",
+        )
+    )
+    repo.upsert(
+        _row(
+            "b1",
+            task_succeeded=False,
+            is_technical_failure=False,
+            failure_category="behavioral",
+            failure_type="capability_gap",
+        )
+    )
 
     out = repo.summary(since=None, source=None)
     assert out["technical_failures"] == 1
@@ -296,8 +317,7 @@ def test_null_conversation_end_policy(pg_engine, monkeypatch):
     assert repo.upsert(_row("stored_real", conversation_end=None, task_label="nothing known")) is False
 
     rows = {
-        r["thread_id"]: r
-        for r in repo.list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
+        r["thread_id"]: r for r in repo.list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
     }
     assert rows["stored_null"]["task_label"] == "a real timestamp"
     assert rows["stored_real"]["task_label"] == "a real timestamp"
@@ -366,9 +386,7 @@ def test_audit_flags_a_row_that_contradicts_itself(pg_engine, monkeypatch):
     repo.upsert(_row("ok", task_succeeded=True, user_sentiment="positive", estimated_satisfaction=5))
     repo.upsert(_row("succeeded_but_angry", task_succeeded=True, user_sentiment="frustrated"))
     repo.upsert(_row("succeeded_but_unhappy", task_succeeded=True, estimated_satisfaction=1))
-    repo.upsert(
-        _row("failed_but_delighted", task_succeeded=False, user_sentiment="positive", estimated_satisfaction=5)
-    )
+    repo.upsert(_row("failed_but_delighted", task_succeeded=False, user_sentiment="positive", estimated_satisfaction=5))
 
     assert repo.audit(since=None, source=None)["contradictions"] == 3
 
@@ -390,6 +408,23 @@ def test_audit_does_not_count_rule_1_working_as_a_contradiction(pg_engine, monke
             user_sentiment="positive",
             estimated_satisfaction=5,
             success_signal_source="explicit_feedback",
+        )
+    )
+    assert repo.audit(since=None, source=None)["contradictions"] == 0
+
+
+def test_an_external_outcome_overriding_the_model_is_not_a_contradiction(pg_engine, monkeypatch):
+    """Same reasoning one rung down (autonomous-coding-agents §G): a PR that
+    was reverted after a conversation that read as a happy success is the
+    external-outcome rung working, not the row disagreeing with itself."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(
+        _row(
+            "reverted",
+            task_succeeded=False,
+            user_sentiment="positive",
+            estimated_satisfaction=5,
+            success_signal_source="external_outcome",
         )
     )
     assert repo.audit(since=None, source=None)["contradictions"] == 0
@@ -433,9 +468,7 @@ def test_flagged_filter_returns_exactly_what_the_audit_counted(pg_engine, monkey
 
     a = repo.audit(since=None, source=None)
     flagged_total = repo.count_facets(source=None, category=None, succeeded=None, flag="any")
-    rows = repo.list_facets(
-        source=None, category=None, succeeded=None, limit=50, offset=0, flag="any"
-    )
+    rows = repo.list_facets(source=None, category=None, succeeded=None, limit=50, offset=0, flag="any")
     # The audit reports the UNION directly, so the table and the number the
     # page prints beside it are the same quantity — not a sum of overlapping
     # counts that would over-report whenever one row trips two checks.
@@ -481,9 +514,7 @@ def test_the_unclassified_row_opens_only_its_own_conversations(pg_engine, monkey
     repo.upsert(_row("blanked", task_category="   "))
 
     n = repo.count_facets(source=None, category=repo.UNCLASSIFIED, succeeded=None)
-    rows = repo.list_facets(
-        source=None, category=repo.UNCLASSIFIED, succeeded=None, limit=50, offset=0
-    )
+    rows = repo.list_facets(source=None, category=repo.UNCLASSIFIED, succeeded=None, limit=50, offset=0)
     assert n == len(rows) == 2
     assert {r["thread_id"] for r in rows} == {"nulled", "blanked"}
 
@@ -569,9 +600,7 @@ def test_flags_agree_with_the_filter_that_selected_the_row(pg_engine, monkeypatc
     repo.upsert(_row("uc", task_success_confidence=0.9, task_category="other"))
 
     for check in ("low_confidence", "unlabelled", "uncategorised"):
-        rows = repo.list_facets(
-            source=None, category=None, succeeded=None, limit=50, offset=0, flag=check
-        )
+        rows = repo.list_facets(source=None, category=None, succeeded=None, limit=50, offset=0, flag=check)
         assert rows, f"{check} selected nothing"
         for r in rows:
             assert check in r["flags"], f"{r['thread_id']} fetched by {check} but does not report it"
@@ -586,29 +615,24 @@ def test_a_single_opposing_signal_is_a_contradiction_either_way(pg_engine, monke
     strongest disagreement a row can carry — was counted as consistent.
     """
     repo = _make_repo(pg_engine, monkeypatch)
-    repo.upsert(_row("failed_but_delighted", task_succeeded=False,
-                     user_sentiment="neutral", estimated_satisfaction=5))
-    repo.upsert(_row("failed_but_positive", task_succeeded=False,
-                     user_sentiment="positive", estimated_satisfaction=3))
-    repo.upsert(_row("succeeded_but_unhappy", task_succeeded=True,
-                     user_sentiment="neutral", estimated_satisfaction=1))
-    repo.upsert(_row("succeeded_but_angry", task_succeeded=True,
-                     user_sentiment="frustrated", estimated_satisfaction=3))
+    repo.upsert(_row("failed_but_delighted", task_succeeded=False, user_sentiment="neutral", estimated_satisfaction=5))
+    repo.upsert(_row("failed_but_positive", task_succeeded=False, user_sentiment="positive", estimated_satisfaction=3))
+    repo.upsert(_row("succeeded_but_unhappy", task_succeeded=True, user_sentiment="neutral", estimated_satisfaction=1))
+    repo.upsert(_row("succeeded_but_angry", task_succeeded=True, user_sentiment="frustrated", estimated_satisfaction=3))
     # Consistent rows, one of each verdict, must stay out of the count.
     repo.upsert(_row("fine", task_succeeded=True, user_sentiment="positive", estimated_satisfaction=5))
-    repo.upsert(_row("fairly_failed", task_succeeded=False, user_sentiment="frustrated",
-                     estimated_satisfaction=1))
+    repo.upsert(_row("fairly_failed", task_succeeded=False, user_sentiment="frustrated", estimated_satisfaction=1))
 
     assert repo.audit(since=None, source=None)["contradictions"] == 4
     flagged = {
         r["thread_id"]
-        for r in repo.list_facets(
-            source=None, category=None, succeeded=None, limit=50, offset=0, flag="contradiction"
-        )
+        for r in repo.list_facets(source=None, category=None, succeeded=None, limit=50, offset=0, flag="contradiction")
     }
     assert flagged == {
-        "failed_but_delighted", "failed_but_positive",
-        "succeeded_but_unhappy", "succeeded_but_angry",
+        "failed_but_delighted",
+        "failed_but_positive",
+        "succeeded_but_unhappy",
+        "succeeded_but_angry",
     }
 
 
@@ -634,3 +658,512 @@ def test_null_and_blank_categories_are_one_overview_row(pg_engine, monkeypatch):
     # And the row's count is the length of the list it opens.
     n = repo.count_facets(source=None, category=repo.UNCLASSIFIED, succeeded=None)
     assert n == unclassified[0]["total"] == 4
+
+
+# ---------------------------------------------------------------------------
+# The late-feedback sweep's two reads/writes.
+# ---------------------------------------------------------------------------
+
+
+def test_rows_for_threads_returns_only_the_asked_for_threads(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1"))
+    repo.upsert(_row("t2"))
+    repo.upsert(_row("t3"))
+
+    rows = repo.rows_for_threads("chat", ["t1", "t3", "missing"])
+
+    assert set(rows) == {"t1", "t3"}
+    assert rows["t1"]["success_signal_source"] == "llm_verdict"
+
+
+def test_rows_for_threads_is_scoped_to_the_corpus(pg_engine, monkeypatch):
+    """``thread_id`` alone is not the key — an analyst session and a chat
+    thread can carry the same id, and the sweep is chat-only."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("shared-id"))
+    repo.upsert(_row("shared-id", source="analyst"))
+
+    rows = repo.rows_for_threads("chat", ["shared-id"])
+
+    assert list(rows) == ["shared-id"]
+    assert rows["shared-id"]["source"] == "chat"
+
+
+def test_rows_for_threads_short_circuits_on_an_empty_list(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    assert repo.rows_for_threads("chat", []) == {}
+
+
+def test_update_reconciliation_rewrites_only_the_verdict_columns(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1", task_summary="the original summary", task_category="sql-authoring"))
+
+    written = repo.update_reconciliation(
+        source="chat",
+        thread_id="t1",
+        expected_conversation_end=datetime(2026, 9, 1, 10, 5, tzinfo=UTC),
+        expected_prompt_version=1,
+        extracted_at=datetime(2026, 9, 3, 0, 0, tzinfo=UTC),
+        task_succeeded=False,
+        failure_type="quality_issue",
+        failure_detail="User rated the answer negatively.",
+        failure_category="behavioral",
+        is_technical_failure=False,
+        success_signal_source="explicit_feedback",
+    )
+
+    assert written is True
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["task_succeeded"] is False
+    assert row["failure_type"] == "quality_issue"
+    assert row["success_signal_source"] == "explicit_feedback"
+    assert row["extracted_at"] == datetime(2026, 9, 3, 0, 0, tzinfo=UTC)
+    # The LLM-extracted facets are NOT the sweep's to rewrite: it never saw
+    # the transcript. This is the whole reason it is a targeted UPDATE and
+    # not a read-modify-upsert of the full row.
+    assert row["task_summary"] == "the original summary"
+    assert row["task_category"] == "sql-authoring"
+
+
+def test_update_reconciliation_refuses_a_superseded_row(pg_engine, monkeypatch):
+    """A fresh extraction landed between the sweep's read and its write.
+
+    The sweep read a row at one ``(conversation_end, prompt_version)`` and
+    decided a verdict from it; if the stored row has moved on, that verdict
+    was computed against a row that no longer exists and must not be applied.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1"))
+    # The conversation gained a turn and was re-extracted.
+    repo.upsert(_row("t1", conversation_end=datetime(2026, 9, 1, 10, 9, tzinfo=UTC)))
+
+    written = repo.update_reconciliation(
+        source="chat",
+        thread_id="t1",
+        expected_conversation_end=datetime(2026, 9, 1, 10, 5, tzinfo=UTC),
+        expected_prompt_version=1,
+        extracted_at=datetime(2026, 9, 3, 0, 0, tzinfo=UTC),
+        task_succeeded=False,
+        failure_type="quality_issue",
+        failure_detail="d",
+        failure_category="behavioral",
+        is_technical_failure=False,
+        success_signal_source="explicit_feedback",
+    )
+
+    assert written is False
+    assert repo.rows_for_threads("chat", ["t1"])["t1"]["task_succeeded"] is True
+
+
+def test_update_reconciliation_matches_a_null_conversation_end(pg_engine, monkeypatch):
+    """``conversation_end`` is genuinely NULL for a session with no timestamped
+    messages. ``= NULL`` is never true, so the guard must compare with
+    ``IS NOT DISTINCT FROM`` or such a row could never be swept at all."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1", conversation_end=None))
+
+    written = repo.update_reconciliation(
+        source="chat",
+        thread_id="t1",
+        expected_conversation_end=None,
+        expected_prompt_version=1,
+        extracted_at=datetime(2026, 9, 3, 0, 0, tzinfo=UTC),
+        task_succeeded=True,
+        failure_type="",
+        failure_detail="",
+        failure_category=None,
+        is_technical_failure=False,
+        success_signal_source="explicit_feedback",
+    )
+
+    assert written is True
+    assert repo.rows_for_threads("chat", ["t1"])["t1"]["success_signal_source"] == "explicit_feedback"
+
+
+def test_update_reconciliation_on_a_missing_row_is_false_not_an_error(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    assert (
+        repo.update_reconciliation(
+            source="chat",
+            thread_id="never-extracted",
+            expected_conversation_end=None,
+            expected_prompt_version=1,
+            extracted_at=datetime(2026, 9, 3, 0, 0, tzinfo=UTC),
+            task_succeeded=True,
+            failure_type="",
+            failure_detail="",
+            failure_category=None,
+            is_technical_failure=False,
+            success_signal_source="explicit_feedback",
+        )
+        is False
+    )
+
+
+def test_upsert_does_not_downgrade_an_explicit_feedback_verdict(pg_engine, monkeypatch):
+    """A concurrent extraction that never saw the feedback must not win.
+
+    Extraction A reads a conversation at 10:00 with no feedback and starts its
+    LLM call. A thumb lands at 10:01. The sweep reconciles the row to
+    `explicit_feedback` and advances its cursor past 10:01. A then finishes
+    and upserts at the SAME `(conversation_end, prompt_version)` — which the
+    freshness guard accepts, because equal versions pass its `>=` test — and
+    replaces every verdict column with its pre-feedback result. Nothing
+    repairs the row afterwards: feedback moves neither freshness field, and
+    the sweep's watermark is already past the update.
+
+    Rule 1's precedence is what settles this, expressed at the storage layer:
+    at one conversation state and one prompt generation, a verdict backed by a
+    real user thumb outranks one inferred without it.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1"))
+    assert repo.update_reconciliation(
+        source="chat",
+        thread_id="t1",
+        expected_conversation_end=datetime(2026, 9, 1, 10, 5, tzinfo=UTC),
+        expected_prompt_version=1,
+        extracted_at=datetime(2026, 9, 2, 1, 0, tzinfo=UTC),
+        task_succeeded=False,
+        failure_type="quality_issue",
+        failure_detail="User rated the answer negatively.",
+        failure_category="behavioral",
+        is_technical_failure=False,
+        success_signal_source="explicit_feedback",
+        feedback_seen_at=datetime(2026, 9, 2, 0, 59, tzinfo=UTC),
+    )
+
+    # The slow extraction lands last, carrying the pre-feedback verdict — and
+    # having seen no feedback at all.
+    written = repo.upsert(_row("t1", task_succeeded=True, success_signal_source="llm_verdict"))
+
+    assert written is True, "its facets are still written"
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["task_succeeded"] is False
+    assert row["success_signal_source"] == "explicit_feedback"
+
+
+def test_upsert_may_still_write_its_own_explicit_feedback_verdict(pg_engine, monkeypatch):
+    """The guard is about DOWNGRADES, not about freezing the row.
+
+    An extraction that DID see the feedback reconciles Rule 1 itself and
+    stores `explicit_feedback` too — that write must still land, or a
+    re-extraction of a thumbed conversation could never refresh its facets.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1", task_succeeded=False, success_signal_source="explicit_feedback"))
+
+    written = repo.upsert(
+        _row(
+            "t1",
+            task_succeeded=False,
+            success_signal_source="explicit_feedback",
+            task_summary="a fresher extraction of the same state",
+        )
+    )
+
+    assert written is True
+    assert repo.rows_for_threads("chat", ["t1"])["t1"]["task_summary"] == "a fresher extraction of the same state"
+
+
+def test_a_newer_prompt_generation_still_overrides_explicit_feedback(pg_engine, monkeypatch):
+    """A PROMPT_VERSION bump must rewrite everything — that is its whole point.
+
+    The downgrade guard is scoped to an equal freshness pair, so it must not
+    block a newer generation from replacing the row.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1", task_succeeded=False, success_signal_source="explicit_feedback"))
+
+    written = repo.upsert(_row("t1", prompt_version=2, task_succeeded=True, success_signal_source="llm_verdict"))
+
+    assert written is True
+    assert repo.rows_for_threads("chat", ["t1"])["t1"]["success_signal_source"] == "llm_verdict"
+
+
+def test_a_newer_extraction_keeps_the_user_verdict_but_updates_its_facets(pg_engine, monkeypatch):
+    """The equal-pair guard is not enough on its own.
+
+    An extraction can already be running on a LATER conversation state when
+    the thumb arrives. It carries a pre-feedback record, but its newer
+    `conversation_end` takes the freshness guard's first branch and is
+    accepted unconditionally — restoring the model's verdict after the sweep
+    wrote Rule 1, with the feedback cursor already past it.
+
+    The newer transcript facets are genuinely fresher and must land. Only the
+    six verdict columns are held back, and only when the incoming row is NOT
+    itself feedback-derived: an extraction that saw the thumb reconciles Rule
+    1 inline and writes `explicit_feedback` too, so it is unaffected.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(
+        _row(
+            "t1",
+            task_succeeded=False,
+            success_signal_source="explicit_feedback",
+            feedback_seen_at=datetime(2026, 9, 2, 9, 0, tzinfo=UTC),
+        )
+    )
+
+    written = repo.upsert(
+        _row(
+            "t1",
+            conversation_end=datetime(2026, 9, 1, 10, 9, tzinfo=UTC),
+            task_succeeded=True,
+            failure_type="",
+            failure_category=None,
+            success_signal_source="llm_verdict",
+            task_summary="the continued conversation",
+        )
+    )
+
+    assert written is True, "the newer state must land"
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["task_summary"] == "the continued conversation", "fresher facets applied"
+    assert row["conversation_end"] == datetime(2026, 9, 1, 10, 9, tzinfo=UTC)
+    # ...but the user's own verdict survives.
+    assert row["task_succeeded"] is False
+    assert row["success_signal_source"] == "explicit_feedback"
+
+
+def test_a_newer_extraction_that_saw_the_feedback_writes_its_verdict(pg_engine, monkeypatch):
+    """The hold-back must not freeze a legitimately feedback-derived update."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(
+        _row(
+            "t1",
+            task_succeeded=False,
+            failure_type="quality_issue",
+            success_signal_source="explicit_feedback",
+        )
+    )
+
+    repo.upsert(
+        _row(
+            "t1",
+            conversation_end=datetime(2026, 9, 1, 10, 9, tzinfo=UTC),
+            task_succeeded=True,
+            failure_type="",
+            success_signal_source="explicit_feedback",
+        )
+    )
+
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["task_succeeded"] is True, "an up-thumb on the newer state must apply"
+    assert row["failure_type"] == ""
+
+
+def test_a_newer_generation_still_replaces_a_user_verdict_outright(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1", task_succeeded=False, success_signal_source="explicit_feedback"))
+
+    repo.upsert(
+        _row(
+            "t1",
+            conversation_end=datetime(2026, 9, 1, 10, 9, tzinfo=UTC),
+            prompt_version=2,
+            task_succeeded=True,
+            success_signal_source="llm_verdict",
+        )
+    )
+
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["success_signal_source"] == "llm_verdict"
+    assert row["task_succeeded"] is True
+
+
+def test_an_older_feedback_snapshot_cannot_replace_a_newer_verdict(pg_engine, monkeypatch):
+    """Two `explicit_feedback` verdicts still need ordering between them.
+
+    Extraction A snapshots a thumbs-DOWN, then blocks in its LLM call. The
+    user flips to thumbs-UP. The sweep stores the success and advances its
+    cursor. A finishes and writes — and its row also says
+    `success_signal_source="explicit_feedback"`, so a guard comparing only
+    that field accepts it and restores the withdrawn failure permanently.
+
+    Ordering is what the row stores: `feedback_seen_at`, the newest feedback
+    each writer actually observed. A verdict computed from older feedback
+    never replaces one computed from newer.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    down_at = datetime(2026, 9, 2, 9, 0, tzinfo=UTC)
+    up_at = datetime(2026, 9, 2, 9, 5, tzinfo=UTC)
+
+    # A read the thumbs-down, but the sweep's thumbs-up lands first.
+    repo.upsert(_row("t1", task_succeeded=False, success_signal_source="explicit_feedback", feedback_seen_at=down_at))
+    assert repo.update_reconciliation(
+        source="chat",
+        thread_id="t1",
+        expected_conversation_end=datetime(2026, 9, 1, 10, 5, tzinfo=UTC),
+        expected_prompt_version=1,
+        extracted_at=datetime(2026, 9, 2, 9, 6, tzinfo=UTC),
+        task_succeeded=True,
+        failure_type="",
+        failure_detail="",
+        failure_category=None,
+        is_technical_failure=False,
+        success_signal_source="explicit_feedback",
+        feedback_seen_at=up_at,
+    )
+
+    # Now A finishes, carrying the stale thumbs-down.
+    repo.upsert(
+        _row(
+            "t1",
+            task_succeeded=False,
+            failure_type="quality_issue",
+            success_signal_source="explicit_feedback",
+            feedback_seen_at=down_at,
+            task_summary="A's own summary",
+        )
+    )
+
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["task_succeeded"] is True, "the withdrawn thumbs-down must not come back"
+    assert row["feedback_seen_at"] == up_at
+    # A's non-verdict facets are still fresher than nothing and do land.
+    assert row["task_summary"] == "A's own summary"
+
+
+def test_an_extraction_that_saw_newer_feedback_wins(pg_engine, monkeypatch):
+    """The ordering must work in both directions, not just freeze the row."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    old = datetime(2026, 9, 2, 9, 0, tzinfo=UTC)
+    new = datetime(2026, 9, 2, 9, 5, tzinfo=UTC)
+
+    repo.upsert(_row("t1", task_succeeded=False, success_signal_source="explicit_feedback", feedback_seen_at=old))
+    repo.upsert(_row("t1", task_succeeded=True, success_signal_source="explicit_feedback", feedback_seen_at=new))
+
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["task_succeeded"] is True
+    assert row["feedback_seen_at"] == new
+
+
+def test_update_reconciliation_refuses_an_older_feedback_snapshot(pg_engine, monkeypatch):
+    """Two sweeps can race each other, not just a sweep and an extraction.
+
+    Sweep A reads a thumbs-down and stalls. The user flips to thumbs-up, sweep
+    B reads that and stores success. A then finishes: the conversation has not
+    changed, so A's compare-and-set on `(conversation_end, prompt_version)`
+    still matches and it restores the withdrawn failure. Ordering by the
+    feedback version each sweep saw is what settles it — the same rule
+    `upsert` uses, applied to this writer too.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1"))
+    down_at = datetime(2026, 9, 2, 9, 0, tzinfo=UTC)
+    up_at = datetime(2026, 9, 2, 9, 5, tzinfo=UTC)
+
+    def _reconcile(succeeded: bool, seen_at):
+        return repo.update_reconciliation(
+            source="chat",
+            thread_id="t1",
+            expected_conversation_end=datetime(2026, 9, 1, 10, 5, tzinfo=UTC),
+            expected_prompt_version=1,
+            extracted_at=datetime(2026, 9, 2, 9, 6, tzinfo=UTC),
+            task_succeeded=succeeded,
+            failure_type="" if succeeded else "quality_issue",
+            failure_detail="",
+            failure_category=None if succeeded else "behavioral",
+            is_technical_failure=False,
+            success_signal_source="explicit_feedback",
+            feedback_seen_at=seen_at,
+        )
+
+    assert _reconcile(True, up_at) is True
+    assert _reconcile(False, down_at) is False, "the stalled sweep must not restore the old thumb"
+
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["task_succeeded"] is True
+    assert row["feedback_seen_at"] == up_at
+
+
+def test_update_reconciliation_accepts_a_newer_feedback_snapshot(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1"))
+    common = dict(
+        source="chat",
+        thread_id="t1",
+        expected_conversation_end=datetime(2026, 9, 1, 10, 5, tzinfo=UTC),
+        expected_prompt_version=1,
+        extracted_at=datetime(2026, 9, 2, 9, 6, tzinfo=UTC),
+        failure_type="",
+        failure_detail="",
+        failure_category=None,
+        is_technical_failure=False,
+        success_signal_source="explicit_feedback",
+    )
+    assert repo.update_reconciliation(
+        **common, task_succeeded=False, feedback_seen_at=datetime(2026, 9, 2, 9, 0, tzinfo=UTC)
+    )
+    assert repo.update_reconciliation(
+        **common, task_succeeded=True, feedback_seen_at=datetime(2026, 9, 2, 9, 5, tzinfo=UTC)
+    )
+    assert repo.rows_for_threads("chat", ["t1"])["t1"]["task_succeeded"] is True
+
+
+def test_a_prompt_upgrade_replaces_the_model_but_not_a_newer_verdict(pg_engine, monkeypatch):
+    """Prompt version and feedback version are independent clocks.
+
+    A v2 extraction reads the conversation before a thumbs-down and blocks in
+    its LLM call. The sweep applies the thumb to the stored v1 row and moves
+    on. The v2 extraction then lands: it is a newer GENERATION, which orders
+    the model's facets — but it says nothing about whose feedback snapshot is
+    newer, and its own is older. Letting the prompt bump disable the verdict
+    guard restored the withdrawn success permanently.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    old_feedback = datetime(2026, 9, 2, 9, 0, tzinfo=UTC)
+    new_feedback = datetime(2026, 9, 2, 9, 5, tzinfo=UTC)
+
+    repo.upsert(
+        _row(
+            "t1",
+            task_succeeded=False,
+            failure_type="quality_issue",
+            failure_category="behavioral",
+            success_signal_source="explicit_feedback",
+            feedback_seen_at=new_feedback,
+        )
+    )
+
+    repo.upsert(
+        _row(
+            "t1",
+            prompt_version=2,
+            task_succeeded=True,
+            failure_type="",
+            failure_category=None,
+            success_signal_source="llm_verdict",
+            feedback_seen_at=old_feedback,
+            task_summary="what v2 made of it",
+        )
+    )
+
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["prompt_version"] == 2, "the generation bump lands"
+    assert row["task_summary"] == "what v2 made of it", "and rewrites the model's facets"
+    # ...but not a verdict derived from newer feedback than it saw.
+    assert row["task_succeeded"] is False
+    assert row["success_signal_source"] == "explicit_feedback"
+    assert row["feedback_seen_at"] == new_feedback
+
+
+def test_a_prompt_upgrade_that_saw_the_same_feedback_rewrites_the_verdict(pg_engine, monkeypatch):
+    """A bump must still be able to re-decide — that is the point of a bump."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    seen = datetime(2026, 9, 2, 9, 0, tzinfo=UTC)
+
+    repo.upsert(_row("t1", task_succeeded=False, success_signal_source="explicit_feedback", feedback_seen_at=seen))
+    repo.upsert(
+        _row(
+            "t1",
+            prompt_version=2,
+            task_succeeded=True,
+            success_signal_source="explicit_feedback",
+            feedback_seen_at=seen,
+        )
+    )
+
+    assert repo.rows_for_threads("chat", ["t1"])["t1"]["task_succeeded"] is True

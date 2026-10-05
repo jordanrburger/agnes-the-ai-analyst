@@ -17,17 +17,12 @@ from __future__ import annotations
 import logging
 import uuid
 
-import duckdb
-
-from src.db import (
-    SYSTEM_ADMIN_GROUP,
-    SYSTEM_EVERYONE_GROUP,
-    _ensure_schema,
-)
+from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP
 from src.repositories.audit import AuditRepository
 from src.repositories.user_group_members import UserGroupMembersRepository
 from src.repositories.users import UserRepository
 from src.user_identity import normalize_email
+from tests._system_db import migrated_system_db
 
 
 def _run_seed_admin_block_with_failure(conn, email: str, boom: Exception) -> None:
@@ -100,8 +95,7 @@ def _run_seed_admin_block(conn, email: str) -> str:
 def test_seed_admin_lands_in_both_admin_and_everyone():
     """The seed admin must be in both groups so Everyone-scoped Required
     grants surface for them on /catalog without manual operator action."""
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
 
     user_id = _run_seed_admin_block(conn, "dev@localhost")
 
@@ -122,8 +116,7 @@ def test_seed_admin_lands_in_both_admin_and_everyone():
 def test_seed_admin_is_idempotent_on_re_run():
     """Re-running ``seed_admin`` (lifespan startup hook fires every
     boot) must not duplicate membership rows."""
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
 
     user_id = _run_seed_admin_block(conn, "dev@localhost")
     _run_seed_admin_block(conn, "dev@localhost")  # re-fire
@@ -166,8 +159,7 @@ def test_seed_admin_failure_is_logged_and_recorded_durably():
     (with the traceback) and recorded to ``audit_log`` — not swallowed into
     ``logger.warning`` with no durable trace, which is what made a failed
     seed invisible short of reading container logs on the VM."""
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
 
     caplog_records: list[logging.LogRecord] = []
 

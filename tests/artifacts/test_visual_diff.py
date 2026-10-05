@@ -1,0 +1,66 @@
+"""Block-level text comparison behind the side-by-side preview highlight."""
+
+from __future__ import annotations
+
+from src.artifacts.visual_diff import MAX_KEY_CHARS, block_texts, changed_keys
+
+BASE = """
+<html><head><style>p { color: red }</style><script>var x = "<p>no</p>";</script></head>
+<body>
+<h1>Quarterly report</h1>
+<p>Revenue grew   by
+ ten percent.</p>
+<ul><li>North</li><li>South</li></ul>
+<table><tr><th>Region</th><th>Sales</th></tr><tr><td>North</td><td>100</td></tr></table>
+<template><p>hidden</p></template>
+</body></html>
+"""
+
+
+def test_block_texts_normalizes_and_skips_script_style_template():
+    blocks = block_texts(BASE)
+    assert blocks[:2] == ["Quarterly report", "Revenue grew by ten percent."]
+    assert "hidden" not in blocks
+    assert "no" not in blocks
+    assert not any("color" in b for b in blocks)
+
+
+def test_block_texts_removes_zero_width_and_skips_empty():
+    assert block_texts("<p>a\u200bb</p><p>   </p><li></li>") == ["ab"]
+
+
+def test_identical_documents_have_no_changes():
+    assert changed_keys(BASE, BASE) == []
+
+
+def test_added_paragraph_is_changed_on_the_new_side_only():
+    new = BASE.replace("</ul>", "</ul><p>A brand new finding.</p>")
+    assert changed_keys(new, BASE) == ["A brand new finding."]
+    assert changed_keys(BASE, new) == []
+
+
+def test_removed_paragraph_is_changed_on_the_old_side():
+    new = BASE.replace("<p>Revenue grew   by\n ten percent.</p>", "")
+    assert changed_keys(BASE, new) == ["Revenue grew by ten percent."]
+    assert changed_keys(new, BASE) == []
+
+
+def test_changed_list_item():
+    new = BASE.replace("<li>South</li>", "<li>South-East</li>")
+    assert changed_keys(new, BASE) == ["South-East"]
+    assert changed_keys(BASE, new) == ["South"]
+
+
+def test_changed_table_cell():
+    new = BASE.replace("<td>100</td>", "<td>120</td>")
+    assert changed_keys(new, BASE) == ["120"]
+
+
+def test_keys_are_truncated():
+    long = "x" * 1000
+    keys = changed_keys(f"<p>{long}</p>", "")
+    assert keys == ["x" * MAX_KEY_CHARS]
+
+
+def test_garbage_input_never_raises():
+    assert changed_keys("<p><li><td>unclosed", "<<<>>></p></p>") == ["unclosed"]

@@ -30,9 +30,11 @@ import json
 import logging
 import os
 import signal
+import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -40,6 +42,14 @@ from typing import Optional
 import httpx
 
 from app.logging_config import setup_logging
+from src.process_restart import (
+    OUTCOME_RESTARTING,
+    OUTCOME_SKIPPED_UNSUPERVISED,
+    RESTART_EXIT_CODE,
+    SCHEDULER_DRAIN_SECONDS,
+    TARGET_SCHEDULER,
+    supervisor_detected,
+)
 from src.scheduler import is_table_due
 
 setup_logging(__name__)
@@ -59,19 +69,25 @@ _LAST_RUN_PATH = Path(os.environ.get("DATA_DIR", "/data")) / "state" / "schedule
 _last_run_lock = threading.Lock()
 
 
-def _load_last_run(job_names: set[str]) -> dict[str, "str | None"]:
+def _load_last_run(job_names: set[str], keep_others: bool = False) -> dict[str, "str | None"]:
     """Seed last_run from the durable file, keyed to the current job set.
 
     Only keys still present in ``job_names`` are carried over (a renamed or
     removed job's stale entry is dropped); jobs with no persisted entry start
     at ``None`` (== "never ran, due now"), preserving first-boot behavior.
+
+    ``keep_others`` also carries the persisted entries of names outside
+    ``job_names``. The startup call sets it: a row that is not configured at
+    start can appear later (runtime reconcile), and ``_persist_last_run``
+    writes this dict back whole, so dropping its entry here would erase the
+    row's last run the first time any job finishes.
     """
     seeded: dict[str, str | None] = {name: None for name in job_names}
     try:
         if _LAST_RUN_PATH.exists():
             stored = json.loads(_LAST_RUN_PATH.read_text())
             for name, ts in stored.items():
-                if name in seeded and isinstance(ts, str):
+                if isinstance(ts, str) and (keep_others or name in seeded):
                     seeded[name] = ts
             logger.info(
                 "scheduler: restored last_run for %d/%d jobs from %s",
@@ -182,6 +198,16 @@ _DEFAULTS = {
     # the smallest min() below, same judgement as SESSION_FACETS. Omitted on
     # a DuckDB-backed instance; see `_next_action_mining_schedule`.
     "SCHEDULER_NEXT_ACTION_MINING_INTERVAL": 24 * 60 * 60,
+    # Conversation-topic clustering (design 2026-09-16), assign-tick cadence.
+    # Only ONE scheduler row (`session-topics-assign`) — the fit is
+    # job-chained off the assign tick, not cron'd (see
+    # `_session_topics_schedule`), so this interval alone drives both the
+    # embed/assign work AND how promptly a refit trigger (no active run, a
+    # stale run, or drift over threshold) gets noticed. Hourly by default,
+    # same cadence class as session-facets — every tick can spend real
+    # embedding-model time. Omitted entirely when clustering is off; see
+    # `_session_topics_schedule`.
+    "SCHEDULER_SESSION_TOPICS_INTERVAL": 60 * 60,
     # BigQuery metadata refresh: walks remote registry rows and updates the
     # persistent ``bq_metadata_cache``. Default 4 h — long enough that the
     # cumulative BQ jobs API cost stays negligible on a typical 10–50-table
@@ -210,11 +236,6 @@ _DEFAULTS = {
     # Daily prune of usage_events older than USAGE_EVENTS_RETENTION_DAYS
     # (default 0 = forever). Rollups are not pruned.
     "SCHEDULER_USAGE_PRUNE_INTERVAL": 86400,
-    # Jira self-healing pair (parity with the legacy Data Broker
-    # jira-sla-poll.timer / jira-consistency.timer). Both endpoints
-    # short-circuit when JIRA_* env vars are unset, so customers without
-    # Jira ingest pay no cost for these jobs running on the default schedule.
-    #
     # Consistency still matches its systemd unit (30min); the SLA poll
     # deliberately does not match its 15min one. The poll walks every open
     # ticket serially (connectors/jira/scripts/poll_sla.py), so on a busy
@@ -337,9 +358,8 @@ def _iw_sync_schedule() -> Optional[str]:
     Any non-empty value that fails ``is_valid_schedule`` falls back to the
     default — defensive, matching ``_seconds_to_schedule``'s posture — so a
     typo in the env / YAML never produces a schedule string ``is_table_due``
-    would silently ignore. ``build_jobs`` runs once at container start, so a
-    UI edit to ``sync_schedule`` takes effect only on the next scheduler
-    restart.
+    would silently ignore. The scheduler re-derives its rows every minute
+    (:func:`reconcile_tick`), so an edit applies within about a minute.
     """
     from src.scheduler import is_valid_schedule
 
@@ -425,6 +445,44 @@ def _acl_sync_schedule() -> str:
         hours = 4
     schedule = f"every {hours}h"
     return schedule if is_valid_schedule(schedule) else "every 4h"
+
+
+def _support_sync_schedule() -> "str | None":
+    """``every Nm`` row for ``support-sync``, or ``None`` when no tracker is
+    configured.
+
+    Off by default, same registration discipline as
+    :func:`_conversation_export_schedule`: absent config means no scheduler
+    row at all rather than a guessed cadence. The cadence is the operator's
+    own ``support.retry_interval`` — this is the retry path, and the
+    immediate sends are what decide how long a reporter actually waits.
+    """
+    try:
+        from app import support_config
+        from src.repositories import use_pg
+
+        # Both credentials, and the backend. ONE predicate, shared with the
+        # handler's own re-check, so the two cannot restate the condition
+        # differently and drift — which is what #2669 is really about.
+        #
+        # Not the cutover: the handler's comment phase never consults one,
+        # so an instance that lost its cutover still has deliverable
+        # reporter follow-ups and needs this row to retry them. See
+        # `support_config.outbound_can_reach_tracker`.
+        #
+        # `issue_reports` is Postgres-only (A3), so on a DuckDB instance the
+        # handler can only skip — and a row that enqueues a job every
+        # interval to be told that is a standing red mark for nothing. A
+        # backend mismatch must not be attempted, the same reason
+        # `_session_facets_schedule` gates on `use_pg()`.
+        if not support_config.outbound_can_reach_tracker():
+            return None
+        if not use_pg():
+            return None
+        return _seconds_to_schedule(support_config.retry_interval_seconds())
+    except Exception:
+        logger.exception("scheduler: failed to read the support config")
+        return None
 
 
 def _conversation_export_schedule() -> Optional[str]:
@@ -533,6 +591,102 @@ def _next_action_mining_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no next-action-mining row")
         return None
     return _seconds_to_schedule(_read_positive_int("SCHEDULER_NEXT_ACTION_MINING_INTERVAL"))
+
+
+def _artifacts_expiry_reminders_schedule() -> "str | None":
+    """``every 15m`` for ``artifacts-expiry-reminders`` on Postgres, else
+    ``None`` (omitted, same discipline as :func:`_next_action_mining_schedule`).
+    A fixed cadence: it bounds how late a reminder may be, and is not an
+    operator knob."""
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifacts-expiry-reminders row")
+        return None
+    return "every 15m"
+
+
+def _wallet_reconcile_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no wallet-reconcile row")
+        return None
+    return "every 1m"
+
+
+def _wallet_catalog_sync_schedule() -> "str | None":
+    try:
+        from app.switches import switch_value
+        from src.repositories import use_pg
+
+        if not use_pg() or not switch_value("wallet"):
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read the wallet switch; no wallet-catalog-sync row")
+        return None
+    return "every 1h"
+
+
+def _artifacts_usage_telemetry_schedules() -> "tuple[str, str] | None":
+    """``(flush, daily)`` schedules for workspace usage telemetry on
+    Postgres, else ``None`` (omitted, same discipline as
+    :func:`_artifacts_expiry_reminders_schedule`). Fixed cadences from the
+    spec (2026-09-26 §2 "Pipeline"): the flush every minute, the daily
+    summary at 00:15 UTC for the previous UTC day. Both handlers read
+    ``artifacts.usage_telemetry.enabled`` live on every tick, so the rows
+    need no restart when an admin turns the feature on."""
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifacts usage-telemetry rows")
+        return None
+    return "every 1m", "daily 00:15"
+
+
+def _session_topics_schedule() -> "str | None":
+    """``every Nh``/``every Nm`` row for the ``session-topics-assign`` job
+    (design 2026-09-16), or ``None`` when clustering is off.
+
+    Only ONE row, for the assign kind. The fit (``session-topics-fit``) is
+    job-chained from the assign tick (``app.worker.kinds_session_topics
+    .run_assign`` enqueues it under a fixed idempotency key once it decides a
+    refit is due — no active run, a stale run, or drift over threshold)
+    rather than cron'd on its own cadence: the refit trigger is measured
+    state, not a schedule guessed in advance. Mirrors ``distribution-mirror``
+    's event-chained shape (``app/worker/kinds.py``).
+
+    Returns ``None`` — the row OMITTED rather than emitted-and-no-oped — when
+    ``session_analysis.clustering`` is off, same off-by-default registration
+    discipline as :func:`_session_facets_schedule` and
+    :func:`_conversation_export_schedule`. The handler itself
+    (``app/worker/kinds_session_topics.py``) also re-checks the same config
+    before doing any work, belt-and-braces against a stray/manual enqueue,
+    exactly as those two features' handlers do.
+
+    Cadence is ``SCHEDULER_SESSION_TOPICS_INTERVAL`` (default hourly) — a
+    dedicated knob, not ``session_analysis.interval_minutes``, which paces a
+    different job (facet extraction) over a different read of the corpus.
+    """
+    try:
+        from app.instance_config import get_session_analysis_clustering_config
+
+        cfg = get_session_analysis_clustering_config()
+    except Exception:
+        logger.exception("scheduler: failed to read session_analysis.clustering config")
+        return None
+    if cfg is None:
+        return None
+    return _seconds_to_schedule(_read_positive_int("SCHEDULER_SESSION_TOPICS_INTERVAL"))
 
 
 #: Daily, off-peak. See :func:`_subscription_renewal_schedule` for why this
@@ -749,6 +903,11 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "conversation-export",
         "idempotency_key": "conversation-export",
     },
+    # The outbound support mirror's retry half. The write paths deliver
+    # immediately; this picks up whatever they did not finish. Registered only
+    # when a tracker is configured AND the app-state backend is Postgres (see
+    # _support_sync_schedule); the handler re-checks both itself.
+    "support-sync": {"kind": "support-sync", "idempotency_key": "support-sync"},
     # design 2026-09-14: chat-corpus conversation facet extraction. The
     # handler (app/worker/kinds_session_facets.py) no-ops when
     # session_analysis is off, when the chat corpus is excluded, or on a
@@ -764,6 +923,42 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "next-action-mining": {
         "kind": "next-action-mining",
         "idempotency_key": "next-action-mining",
+    },
+    # design 2026-09-16: conversation-topic clustering, assign half. The
+    # handler (app/worker/kinds_session_topics.py::run_assign) no-ops when
+    # session_analysis.clustering is off, the embeddings extra is absent, or
+    # on a DuckDB-backed instance. Like session-facets above, this row is
+    # registered only when clustering IS on (see _session_topics_schedule)
+    # rather than enqueued unconditionally.
+    "session-topics-assign": {
+        "kind": "session-topics-assign",
+        "idempotency_key": "session-topics-assign",
+    },
+    # Artifact expiry reminders (spec 2026-09-26 §1). Postgres only — the
+    # notice outbox is a Postgres-only table; the handler also no-ops while
+    # `artifacts.enabled` is off, which it reads live on every tick.
+    "artifacts-expiry-reminders": {
+        "kind": "artifacts-expiry-reminders",
+        "idempotency_key": "artifacts-expiry-reminders",
+    },
+    "wallet-reconcile": {
+        "kind": "wallet-reconcile",
+        "idempotency_key": "wallet-reconcile",
+    },
+    "wallet-catalog-sync": {
+        "kind": "wallet-catalog-sync",
+        "idempotency_key": "wallet-catalog-sync",
+    },
+    # Workspace usage telemetry (spec 2026-09-26 §2). Postgres only — the
+    # outbox is a Postgres-only table; both handlers no-op while
+    # `artifacts.usage_telemetry.enabled` is off, read live on every tick.
+    "artifacts-usage-telemetry-flush": {
+        "kind": "artifacts-usage-telemetry-flush",
+        "idempotency_key": "artifacts-usage-telemetry-flush",
+    },
+    "artifacts-usage-daily": {
+        "kind": "artifacts-usage-daily",
+        "idempotency_key": "artifacts-usage-daily",
     },
 }
 
@@ -1028,16 +1223,14 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             "POST",
             900,
         ),
-        # Usage event retention pruning. Reads USAGE_EVENTS_RETENTION_DAYS
-        # on the server side; short-circuits when unset or 0. Runs daily
-        # (default 86400s). Rollup tables untouched.
-        ("usage-prune", _seconds_to_schedule(usageprune), "/api/admin/usage/prune", "POST", 60),
-        # Jira self-healing pair (parity with the legacy Data Broker
-        # ``jira-sla-poll.timer`` and ``jira-consistency.timer`` systemd
-        # units). Both endpoints short-circuit when the JIRA_* env vars
-        # are not set, so a customer without Jira ingest pays nothing
-        # for these scheduler entries.
-        #
+        # Usage event retention pruning. The server reads the window from
+        # USAGE_EVENTS_RETENTION_DAYS or `retention.usage_events_days` and
+        # short-circuits when it is unset or 0. Runs daily (default 86400s).
+        # On the DuckDB app-state backend one run deletes a bounded batch of
+        # rows, so a big backlog drains over several runs. Rollup tables
+        # untouched. The route sits under the admin telemetry router
+        # (`/api/admin/telemetry`), not `/api/admin/usage`.
+        ("usage-prune", _seconds_to_schedule(usageprune), "/api/admin/telemetry/prune", "POST", 60),
         # poll-sla: refreshes elapsed_millis + status on open tickets
         # whose snapshot would otherwise stagnate between webhooks.
         # consistency-check: compares Jira API ↔ raw JSON ↔ parquet and
@@ -1093,6 +1286,13 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         # Fixed daily slot, not an interval env var — 06:15 is free (offset
         # from audit-prune 05:30 / retention-prune 05:45 above).
         ("data-app-tables-compact", "daily 06:15", "/api/data-apps/compact-tables", "POST", 600),
+        # Artifacts GC (Task 8, spec §6, §18): drains the two-phase
+        # blob-deletion outbox, expires reserved versions whose upload
+        # never landed, and reconciles the bucket against the metadata
+        # database. The route enqueues three worker job kinds and
+        # self-gates on `artifacts.enabled` (a disabled instance's
+        # daily tick is a quiet no-op, not a failed job).
+        ("artifacts-gc", "daily 05:45", "/api/admin/artifacts/gc", "POST", 900),
     ]
 
     # Initial Workspace Template nightly auto-sync (#622 Slice 3 PR-B).
@@ -1188,6 +1388,22 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    # The outbound support mirror's retry half. `_support_sync_schedule()` ->
+    # None omits this row entirely — no tracker configured, or a DuckDB
+    # app-state backend the PG-only tables cannot live on.
+    support_sync_sched = _support_sync_schedule()
+    if support_sync_sched is not None:
+        jobs.append(
+            (
+                "support-sync",
+                support_sync_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["support-sync"],
+            )
+        )
+
     # design 2026-09-14: conversation facet extraction, one row per corpus.
     # Both are omitted entirely when `session_analysis.enabled` is false or
     # the corpus is not in `session_analysis.corpora` — see
@@ -1233,7 +1449,204 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    # design 2026-09-16: conversation-topic clustering. Only ONE row — the
+    # fit is job-chained off the assign tick, not cron'd (see
+    # _session_topics_schedule) — omitted entirely when
+    # session_analysis.clustering is off, same registration discipline as
+    # the two facets rows above.
+    topics_assign_sched = _session_topics_schedule()
+    if topics_assign_sched is not None:
+        jobs.append(
+            (
+                "session-topics-assign",
+                topics_assign_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-topics-assign"],
+            )
+        )
+
+    # Artifact expiry reminders (spec 2026-09-26 §1) — Postgres only, see
+    # `_artifacts_expiry_reminders_schedule`.
+    expiry_sched = _artifacts_expiry_reminders_schedule()
+    if expiry_sched is not None:
+        jobs.append(
+            (
+                "artifacts-expiry-reminders",
+                expiry_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifacts-expiry-reminders"],
+            )
+        )
+
+    wallet_sched = _wallet_reconcile_schedule()
+    if wallet_sched is not None:
+        jobs.append(
+            (
+                "wallet-reconcile",
+                wallet_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["wallet-reconcile"],
+            )
+        )
+
+    catalog_sched = _wallet_catalog_sync_schedule()
+    if catalog_sched is not None:
+        jobs.append(
+            (
+                "wallet-catalog-sync",
+                catalog_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["wallet-catalog-sync"],
+            )
+        )
+
+    # Workspace usage telemetry (spec 2026-09-26 §2) — Postgres only, see
+    # `_artifacts_usage_telemetry_schedules`.
+    telemetry_scheds = _artifacts_usage_telemetry_schedules()
+    if telemetry_scheds is not None:
+        for name, sched in zip(("artifacts-usage-telemetry-flush", "artifacts-usage-daily"), telemetry_scheds):
+            jobs.append((name, sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
+
     return jobs
+
+
+# --- Runtime reconcile (#2855) -------------------------------------------------
+#
+# ``build_jobs()`` used to run once at start, so a row whose presence or
+# cadence comes from runtime-editable config (``support-sync``, the
+# ``session_analysis`` rows) was frozen until the next restart. The loop now
+# re-derives the rows every RECONCILE_INTERVAL_SECONDS and applies the diff to
+# the live list. Adding a row and changing its schedule take effect on the next
+# reconcile; removing one waits for two consecutive absences, because several
+# row helpers read the vault or the database and report a transient failure as
+# "not configured" (``_support_sync_schedule`` returns None on any exception),
+# which must not unregister a retry row for a blip.
+
+#: How often the loop re-derives the job rows. A constant, not a setting: it is
+#: only the latency between an admin save and the row appearing.
+RECONCILE_INTERVAL_SECONDS = 60
+#: Consecutive reconciles a row must be absent from before it is dropped.
+_REMOVE_AFTER_MISSES = 2
+#: Extra pool workers over the job count at start, for rows added later.
+_RECONCILE_WORKER_HEADROOM = 8
+
+
+@dataclass
+class ReconcileResult:
+    added: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+    updated: list[str] = field(default_factory=list)
+
+    def __bool__(self) -> bool:
+        return bool(self.added or self.removed or self.updated)
+
+
+class _LogOnce(logging.Filter):
+    """Drop a record already emitted through this filter.
+
+    Row helpers log a warning for a bad config value on every call; called once
+    a minute that would fill the log with the same line.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._seen: set[tuple[int, str]] = set()
+        self._thread = threading.get_ident()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        # Pool workers log through this same logger while a reconcile runs;
+        # only the thread that built the rows is subject to the dedup.
+        if record.thread != self._thread:
+            return True
+        key = (record.levelno, record.getMessage())
+        if key in self._seen:
+            return False
+        self._seen.add(key)
+        return True
+
+
+@dataclass
+class _ReconcileState:
+    #: job name -> consecutive reconciles it has been absent from build_jobs()
+    misses: dict[str, int] = field(default_factory=dict)
+    log_once: _LogOnce = field(default_factory=_LogOnce)
+
+
+def reconcile_jobs(
+    jobs: list,
+    fresh: list,
+    misses: dict[str, int],
+    last_run: dict[str, "str | None"],
+) -> ReconcileResult:
+    """Apply ``fresh`` (a new ``build_jobs()``) to ``jobs`` in place.
+
+    Only the main loop thread reads ``jobs``, so mutating it between ticks is
+    safe. ``last_run`` keeps the entry of a removed row (its cadence survives a
+    quick re-enable); a row seen for the first time is seeded from the durable
+    file, and is due at once when it has never run.
+    """
+    result = ReconcileResult()
+    fresh_by_name = {row[0]: row for row in fresh}
+    live_names = {row[0] for row in jobs}
+
+    for i, row in enumerate(list(jobs)):
+        new = fresh_by_name.get(row[0])
+        if new is None:
+            misses[row[0]] = misses.get(row[0], 0) + 1
+            continue
+        misses.pop(row[0], None)
+        if new != row:
+            jobs[i] = new
+            result.updated.append(row[0])
+
+    for name in [n for n, count in misses.items() if count >= _REMOVE_AFTER_MISSES]:
+        jobs[:] = [row for row in jobs if row[0] != name]
+        del misses[name]
+        result.removed.append(name)
+
+    new_names = [row[0] for row in fresh if row[0] not in live_names]
+    if new_names:
+        unseen = {n for n in new_names if n not in last_run}
+        if unseen:
+            last_run.update(_load_last_run(unseen))
+        for row in fresh:
+            if row[0] in new_names:
+                jobs.append(row)
+                result.added.append(row[0])
+    return result
+
+
+def reconcile_tick(jobs: list, last_run: dict[str, "str | None"], state: _ReconcileState) -> ReconcileResult:
+    """One reconcile: rebuild the rows and apply the diff, never raising.
+
+    A failed ``build_jobs()`` leaves the list as it is and does not count as a
+    miss; the failure is logged once per distinct message.
+    """
+    logger.addFilter(state.log_once)
+    try:
+        try:
+            fresh = build_jobs()
+        except Exception:
+            logger.warning("scheduler: could not re-derive the job rows; keeping the current ones", exc_info=True)
+            return ReconcileResult()
+        result = reconcile_jobs(jobs, fresh, state.misses, last_run)
+    finally:
+        logger.removeFilter(state.log_once)
+    for name in result.added:
+        logger.info("scheduler: job added at runtime: %s", name)
+    for name in result.updated:
+        logger.info("scheduler: job schedule changed at runtime: %s", name)
+    for name in result.removed:
+        logger.info("scheduler: job removed at runtime: %s", name)
+    return result
 
 
 _running = True
@@ -1284,11 +1697,195 @@ def _call_api(
         return False
 
 
+# --- Admin-triggered restart (spec 2026-09-29) --------------------------------
+#
+# An admin asks for a scheduler restart through POST
+# /api/admin/processes/restart (the /admin/server-config "Restart scheduler
+# now" button, `agnes admin process restart scheduler`). The scheduler has no
+# database, so it polls the app once per tick for a request newer than the
+# baseline it read at start, acks it, lets in-flight job calls finish for a
+# bounded moment, and exits; the container's restart policy starts it again,
+# and the fresh process runs build_jobs() against the current config.
+
+_RESTART_SIGNAL_ENDPOINT = "/api/admin/processes/restart-signal"
+_RESTART_SIGNAL_TIMEOUT_SEC = 10
+#: After the app answers that it has no restart feature (404, or 501 on the
+#: DuckDB app-state backend), ask again only this many ticks later.
+_RESTART_SIGNAL_BACKOFF_TICKS = 10
+
+_restart_requested = False
+#: Wall-clock start of this scheduler process — see _check_restart's
+#: no-baseline branch.
+_process_started_at: "datetime | None" = None
+#: Clock skew tolerated between this container and the database when judging
+#: whether a request is newer than this process.
+_RESTART_CLOCK_SKEW_SECONDS = 120
+
+
+class _RestartSignalUnsupported(Exception):
+    """The app has no restart feature to ask (older image, or DuckDB state)."""
+
+
+def _process_identity() -> str:
+    return f"{socket.gethostname()}:{os.getpid()}"
+
+
+def _auth_headers() -> dict:
+    token = _get_auth_token()
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def _poll_restart_signal(after: int) -> tuple[int, "dict | None"]:
+    """``(latest_id, pending)`` from the app; ``pending`` is the newest
+    scheduler restart request with an id above ``after``.
+
+    Raises :class:`_RestartSignalUnsupported` on 404/501 and any other
+    exception on a transport or HTTP failure (the caller keeps its baseline).
+    """
+    resp = httpx.get(
+        f"{API_URL}{_RESTART_SIGNAL_ENDPOINT}",
+        params={"target": TARGET_SCHEDULER, "after": after},
+        headers=_auth_headers(),
+        timeout=_RESTART_SIGNAL_TIMEOUT_SEC,
+    )
+    if resp.status_code in (404, 501):
+        raise _RestartSignalUnsupported(resp.status_code)
+    resp.raise_for_status()
+    body = resp.json()
+    return int(body.get("latest_id") or 0), body.get("pending")
+
+
+def _ack_restart(request_id: int, outcome: str) -> None:
+    """Best effort — the restart itself never waits on the ack."""
+    try:
+        httpx.post(
+            f"{API_URL}/api/admin/processes/restarts/{int(request_id)}/ack",
+            json={"process_id": _process_identity(), "roles": [TARGET_SCHEDULER], "lanes": [], "outcome": outcome},
+            headers=_auth_headers(),
+            timeout=_RESTART_SIGNAL_TIMEOUT_SEC,
+        )
+    except Exception:
+        logger.warning("scheduler: could not ack restart request %s", request_id, exc_info=True)
+
+
+def _restart_baseline() -> "int | None":
+    """The newest restart request id at start — every older one is already
+    satisfied by this process having started. ``None`` when the app cannot
+    be asked yet; the first successful poll then sets it, honouring a request
+    made in the meantime (see :func:`_check_restart`)."""
+    try:
+        latest, _pending = _poll_restart_signal(0)
+        return latest
+    except Exception:
+        logger.info("scheduler: restart signal unavailable at start; will retry each tick", exc_info=True)
+        return None
+
+
+def _check_restart(baseline: "int | None") -> tuple["int | None", bool]:
+    """One poll. Returns ``(new_baseline, restart_now)``.
+
+    Raises :class:`_RestartSignalUnsupported` so the caller can back off.
+    """
+    if baseline is None:
+        # The app was unreachable at start, so no baseline was read. A request
+        # made since then must not be swallowed by taking today's newest id:
+        # honour the newest scheduler request if no scheduler has answered it
+        # and it is no older than this process.
+        latest, pending = _poll_restart_signal(0)
+        if not pending or pending.get("acks") or not _requested_since_start(pending):
+            return latest, False
+        baseline = latest
+    else:
+        _latest, pending = _poll_restart_signal(baseline)
+        if not pending:
+            return baseline, False
+    request_id = int(pending["id"])
+    if not supervisor_detected():
+        logger.warning(
+            "scheduler: restart request %s received, but this process is not the main process of a container, "
+            "so nothing would start it again; not restarting",
+            request_id,
+        )
+        _ack_restart(request_id, OUTCOME_SKIPPED_UNSUPERVISED)
+        return request_id, False
+    logger.warning("scheduler: restart request %s (by %s) — restarting", request_id, pending.get("requested_by"))
+    _ack_restart(request_id, OUTCOME_RESTARTING)
+    return request_id, True
+
+
+def _requested_since_start(pending: dict) -> bool:
+    if _process_started_at is None:
+        return False
+    try:
+        requested = datetime.fromisoformat(str(pending.get("requested_at")))
+    except ValueError:
+        return False
+    if requested.tzinfo is None:
+        requested = requested.replace(tzinfo=timezone.utc)
+    return (requested - _process_started_at).total_seconds() >= -_RESTART_CLOCK_SKEW_SECONDS
+
+
+def _drain_for_restart(
+    in_flight: set[str],
+    in_flight_lock: threading.Lock,
+    in_flight_started: dict[str, str],
+    last_run: dict[str, "str | None"],
+    *,
+    budget_s: float = SCHEDULER_DRAIN_SECONDS,
+    poll_s: float = 0.5,
+) -> list[str]:
+    """Wait up to ``budget_s`` for in-flight job calls, then record the
+    start time of any still running as its ``last_run``: the app is already
+    executing it, and a restarted scheduler would otherwise fire it again on
+    its first tick. Returns the names still in flight."""
+    deadline = time.monotonic() + budget_s
+    while time.monotonic() < deadline:
+        with in_flight_lock:
+            if not in_flight:
+                break
+        time.sleep(poll_s)
+    with in_flight_lock:
+        remaining = sorted(in_flight)
+    if remaining:
+        for name in remaining:
+            started = in_flight_started.get(name)
+            if started:
+                last_run[name] = started
+        _persist_last_run(last_run)
+        logger.warning("scheduler: restarting with job calls still in flight (left to the app): %s", remaining)
+    return remaining
+
+
+def _exit_for_restart() -> None:
+    for handler in logging.getLogger().handlers:
+        try:
+            handler.flush()
+        except (OSError, ValueError):
+            logger.debug("scheduler: log handler flush failed before restart exit")
+    # os._exit, not a return: a job call still in flight is a non-daemon
+    # executor thread the interpreter would join for up to its whole timeout.
+    # Non-zero (EX_TEMPFAIL) so an `on-failure` restart policy restarts it too.
+    os._exit(RESTART_EXIT_CODE)
+
+
 def run():
+    global _running, _restart_requested, _process_started_at
+    _process_started_at = datetime.now(timezone.utc)
     signal.signal(signal.SIGTERM, _signal_handler)
     signal.signal(signal.SIGINT, _signal_handler)
 
-    jobs = build_jobs()
+    # Read BEFORE build_jobs(): a config save followed by a restart request
+    # then either precedes this baseline (and build_jobs() below sees the
+    # save) or follows it (and the poll below restarts us).
+    restart_baseline = _restart_baseline()
+    restart_backoff = 0
+
+    reconcile_state = _ReconcileState()
+    logger.addFilter(reconcile_state.log_once)
+    try:
+        jobs = build_jobs()
+    finally:
+        logger.removeFilter(reconcile_state.log_once)
     tick = resolved_tick_seconds()
     grace = resolved_startup_grace_seconds()
     bqmeta_offset = resolved_bq_metadata_initial_offset_seconds()
@@ -1314,7 +1911,7 @@ def run():
         logger.info("Scheduler shutdown during startup grace; exiting.")
         return
 
-    last_run: dict[str, str | None] = _load_last_run({name for name, *_ in jobs})
+    last_run: dict[str, str | None] = _load_last_run({name for name, *_ in jobs}, keep_others=True)
 
     # Suppress the first ``bq-metadata-refresh`` fire by pretending the
     # job ran ``bqmeta_offset`` seconds ago at startup. ``is_table_due``
@@ -1342,12 +1939,14 @@ def run():
     # admin endpoint's per-processor lock would 409 most of them, but
     # they'd still be wasted requests + audit-log noise).
     in_flight: set[str] = set()
+    in_flight_started: dict[str, str] = {}
     in_flight_lock = threading.Lock()
-    executor = ThreadPoolExecutor(max_workers=max(4, len(jobs)))
+    executor = ThreadPoolExecutor(max_workers=max(4, len(jobs)) + _RECONCILE_WORKER_HEADROOM)
 
+    next_reconcile = time.monotonic() + RECONCILE_INTERVAL_SECONDS
     while _running:
         now_iso = datetime.now(timezone.utc).isoformat()
-        for job in jobs:
+        for job in list(jobs):
             # Most rows are a 5-tuple; the four enqueue-migrated jobs
             # (see _ENQUEUE_BODIES) carry a 6th json_body element.
             name, schedule, endpoint, method, timeout_sec = job[:5]
@@ -1359,6 +1958,7 @@ def run():
                     # Previous tick's invocation hasn't returned yet; skip.
                     continue
                 in_flight.add(name)
+                in_flight_started[name] = now_iso
             logger.info("Running job: %s (%s)", name, schedule)
             executor.submit(
                 _run_job,
@@ -1372,7 +1972,33 @@ def run():
                 in_flight_lock,
                 json_body,
             )
+        if restart_backoff > 0:
+            restart_backoff -= 1
+        else:
+            try:
+                restart_baseline, restart_now = _check_restart(restart_baseline)
+            except _RestartSignalUnsupported:
+                restart_backoff = _RESTART_SIGNAL_BACKOFF_TICKS
+                restart_now = False
+            except Exception:
+                logger.debug("scheduler: restart signal poll failed; retrying next tick", exc_info=True)
+                restart_now = False
+            if restart_now:
+                _restart_requested = True
+                _running = False
+                break
+        if time.monotonic() >= next_reconcile:
+            next_reconcile = time.monotonic() + RECONCILE_INTERVAL_SECONDS
+            reconcile_tick(jobs, last_run, reconcile_state)
         time.sleep(tick)
+
+    if _restart_requested:
+        logger.info("Scheduler restarting; waiting up to %.0fs for in-flight jobs.", SCHEDULER_DRAIN_SECONDS)
+        _drain_for_restart(in_flight, in_flight_lock, in_flight_started, last_run)
+        executor.shutdown(wait=False, cancel_futures=True)
+        logger.info("Scheduler exiting for restart.")
+        _exit_for_restart()
+        return
 
     logger.info("Scheduler stopping; waiting for in-flight jobs.")
     executor.shutdown(wait=True)

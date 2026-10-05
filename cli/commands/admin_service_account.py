@@ -59,16 +59,14 @@ def _resolve_service_account_id(ref: str) -> str:
     raise typer.Exit(1)
 
 
-def _parse_ttl(ttl: Optional[str]) -> Optional[int]:
-    """Parse "30d", "90d", "365d", "never" → days (int) or None. Mirrors
+def _parse_ttl(ttl: Optional[str]) -> int:
+    """Parse "30d", "90d", "365d" → days. Mirrors
     cli/commands/tokens.py's own ``_parse_ttl`` — kept as a private copy
     rather than a shared import, since the two commands' Typer apps have no
     other coupling and this is the only thing they'd share."""
-    if not ttl or ttl.lower() in ("never", "none", "no-expiry"):
-        return None
-    m = re.fullmatch(r"(\d+)d", ttl.lower().strip())
+    m = re.fullmatch(r"(\d+)d", (ttl or "").lower().strip())
     if not m:
-        raise typer.BadParameter(f"Invalid TTL: {ttl}. Use e.g. 30d, 90d, 365d, or 'never'.")
+        raise typer.BadParameter(f"Invalid TTL: {ttl!r}. Use e.g. 30d, 90d or 365d; tokens expire within 365d.")
     return int(m.group(1))
 
 
@@ -119,7 +117,7 @@ def list_accounts(as_json: bool = typer.Option(False, "--json")):
 def mint_token(
     ref: str = typer.Argument(..., help="Service account id, slug, or email"),
     name: str = typer.Option(..., "--name", help="Human label for the token"),
-    ttl: str = typer.Option("90d", "--ttl", help="Lifetime (e.g. 30d, 90d, 365d, never)"),
+    ttl: str = typer.Option("90d", "--ttl", help="Lifetime, at most 365d (e.g. 30d, 90d, 365d)"),
     raw: bool = typer.Option(False, "--raw", help="Print only the raw token (for CI)"),
 ):
     """Mint a PAT FOR the service account. Requires an interactive admin

@@ -123,7 +123,7 @@ class TestTheHelper:
         assert owned_model_counts([src]) == {"ss_kbc": 1}
 
     def test_an_unresolvable_provenance_reports_none_not_a_confident_zero(self, system_db):
-        """"Cannot say" and "owns nothing" are different statements.
+        """ "Cannot say" and "owns nothing" are different statements.
 
         ``resolve_provenance``'s legacy branch validates the claimed ref
         against LIVE state (the default Keboola connection), so a source that
@@ -179,8 +179,72 @@ class TestTheHelper:
         assert annotated[0]["owned_model_count"] == 1
         assert "owned_model_count" not in src, "the repo row itself is left alone"
 
+    def test_with_owned_model_count_also_reports_the_resolved_source_ref(self, system_db):
+        """#2534 (Devin review): a caller filtering `semantic_models` down to
+        "this configured source" must use the RESOLVED ref, which for a
+        default (non-migrated) source happens to equal its own id."""
+        src = _source("ss_a", kind="git")
+
+        annotated = with_owned_model_count([src])
+
+        assert annotated[0]["owned_model_source_ref"] == "ss_a"
+
+    def test_the_resolved_source_ref_differs_from_the_id_for_a_migrated_source(self, system_db):
+        """The exact bug: a migrated Keboola source's models are stamped
+        under its connection id, not its own `semantic_sources` row id — so
+        a caller that filters by `s.id` (as the admin page's link used to)
+        opens an empty list even though this row's own count is positive."""
+        src = _source(
+            "ss_kbc",
+            kind="connection",
+            adapter="keboola_metastore",
+            config={
+                "connection_id": "conn-1",
+                "provenance": {"source": "keboola_metastore", "source_ref": "conn-1"},
+            },
+        )
+        _model("m1", source="keboola_metastore", source_ref="conn-1")
+
+        annotated = with_owned_model_count([src])
+
+        assert annotated[0]["owned_model_count"] == 1
+        assert annotated[0]["owned_model_source_ref"] == "conn-1"
+        assert annotated[0]["owned_model_source_ref"] != src["id"]
+
+    def test_the_resolved_source_ref_is_none_when_unresolvable(self, system_db):
+        src = _source(
+            "ss_bad",
+            kind="connection",
+            adapter="native",
+            config={"provenance": {"source": "someone_elses_scope"}},
+        )
+
+        annotated = with_owned_model_count([src])
+
+        assert annotated[0]["owned_model_count"] is None
+        assert annotated[0]["owned_model_source_ref"] is None
+
 
 class TestTheListEndpoint:
+    def test_every_source_carries_its_resolved_source_ref(self, seeded_app):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        _source(
+            "ss_kbc",
+            kind="connection",
+            adapter="keboola_metastore",
+            config={
+                "connection_id": "conn-1",
+                "provenance": {"source": "keboola_metastore", "source_ref": "conn-1"},
+            },
+        )
+        _model("m1", source="keboola_metastore", source_ref="conn-1")
+
+        resp = c.get("/api/admin/semantic-sources", headers=_auth(token))
+
+        assert resp.status_code == 200, resp.text
+        row = next(r for r in resp.json() if r["id"] == "ss_kbc")
+        assert row["owned_model_source_ref"] == "conn-1"
+
     def test_every_source_carries_its_owned_model_count(self, seeded_app):
         c, token = seeded_app["client"], seeded_app["admin_token"]
         _source("ss_full", kind="git")

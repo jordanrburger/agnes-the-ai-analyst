@@ -1,0 +1,566 @@
+"""Design systems — main-origin REST API (spec §12, §13).
+
+**Postgres-only** (A3 PG-first ratchet, same posture as
+``app/api/artifacts.py``): every route resolves ``design_systems_repo()``
+through :func:`_repo` first, so a DuckDB-backed instance answers the typed
+``501`` before touching anything else; the object store (needed once a
+bundle version is uploaded) is resolved lazily and its absence turns into a
+clean ``503``, never an unhandled 500.
+
+Gate: ``get_current_user`` for every route, with an owner-or-Admin check
+INSIDE the handler for every mutation — the catalogue itself is readable by
+any signed-in user (spec §12: "catalogue readable by every signed-in user"),
+so 404 is reserved for a row that genuinely does not exist, and a
+non-owner's mutation attempt answers 403 (existence is not a secret here,
+unlike an artifact). Every mutation needs a PERSON: a restricted principal
+(agent, co-session or data-app viewer credential) answers ``403
+principal_not_supported`` — a design system has no grant a principal's
+intersection could carry, so acting as its person would be that person's
+full authority (review #4). Handlers are plain ``def`` so the database and
+object-store I/O runs in the thread pool (review #9).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from app.api.artifacts_models import (
+    DesignSystemDetail,
+    DesignSystemExampleOut,
+    DesignSystemExamplesResponse,
+    DesignSystemOut,
+    DesignSystemsListResponse,
+    DesignSystemVersionCreated,
+)
+from app.artifacts.access import human_id, require_artifacts_enabled, require_person
+from app.auth.access import is_user_admin, require_admin
+from app.auth.dependencies import get_current_user
+from src.artifacts.designs import BundleError, DesignLimits, validate_bundle
+from src.audit_helpers import log_safe
+
+router = APIRouter(
+    prefix="/api/design-systems", tags=["design-systems"], dependencies=[Depends(require_artifacts_enabled)]
+)
+
+#: The starter bundles shipped with the source tree — one JSON file per
+#: design system, ``{slug, name, description, note, bundle}``, where
+#: ``bundle`` is exactly what ``POST /api/design-systems/{ref}/versions``
+#: takes. They are documentation AND the payload of the admin bootstrap
+#: below, which is why ``.dockerignore`` un-ignores this one directory out
+#: of ``docs/``.
+EXAMPLE_DESIGN_SYSTEMS_DIR = Path(__file__).resolve().parents[2] / "docs" / "examples" / "design-systems"
+
+
+def load_example_design_systems() -> list[dict[str, Any]]:
+    """Read the shipped starter bundles, slug-ordered and deterministic.
+
+    Returns ``[]`` when the directory is absent rather than raising — the
+    endpoint turns that into a typed ``503``, and the guard test asserts the
+    directory IS there, so a build that drops it fails loudly in CI instead
+    of quietly at an operator's first click.
+    """
+    if not EXAMPLE_DESIGN_SYSTEMS_DIR.is_dir():
+        return []
+    examples: list[dict[str, Any]] = []
+    for path in sorted(EXAMPLE_DESIGN_SYSTEMS_DIR.glob("*.json")):
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        examples.append(
+            {
+                "slug": doc["slug"],
+                "name": doc["name"],
+                "description": doc.get("description"),
+                "bundle": doc["bundle"],
+            }
+        )
+    return examples
+
+
+def _repo() -> Any:
+    """The PG-only repo, resolved AS A DEPENDENCY — see module docstring."""
+    from src.repositories import design_systems_repo
+
+    return design_systems_repo()
+
+
+def _store_or_503() -> Any:
+    from src.artifacts.store import ArtifactsStoreUnavailable, artifacts_object_store
+
+    try:
+        return artifacts_object_store()
+    except ArtifactsStoreUnavailable as exc:
+        raise HTTPException(status_code=503, detail={"error": "storage_unavailable", "message": str(exc)}) from exc
+
+
+def _limits() -> DesignLimits:
+    from app.instance_config import artifacts_limits
+
+    return DesignLimits.from_config(artifacts_limits()["design_systems"])
+
+
+def _bundle_error(exc: BundleError) -> HTTPException:
+    code = (
+        "component_executable"
+        if any(f.get("code") == "component_executable" for f in exc.findings)
+        else "invalid_bundle"
+    )
+    return HTTPException(status_code=422, detail={"error": code, "message": str(exc), "findings": exc.findings})
+
+
+def _get_or_404(repo: Any, ref: str) -> dict:
+    row = repo.get(ref)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"error": "design_system_not_found"})
+    return row
+
+
+def _require_owner(user: Any, row: dict) -> None:
+    """Owner or Admin, as a person. A restricted principal (``AgentPrincipal``
+    or any other ``PRINCIPAL_TYPES`` member) is refused outright: acting as
+    the human it is scoped to — even only for OWNERSHIP — handed an agent
+    with an empty scope that human's whole design-system authority
+    (review #4); inheriting their Admin god-mode was review B-1."""
+    uid = require_person(user)
+    is_admin = is_user_admin(uid)
+    if row["owner_user_id"] != uid and not is_admin:
+        raise HTTPException(status_code=403, detail={"error": "insufficient_level", "message": "owner or Admin only"})
+
+
+class DesignSystemCreate(BaseModel):
+    slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$")
+    name: str = Field(max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+
+
+class DesignSystemUpdate(BaseModel):
+    name: str | None = Field(default=None, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+
+
+class BundleSubmit(BaseModel):
+    bundle: dict
+
+
+class ForkRequest(BaseModel):
+    slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$")
+    name: str = Field(max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+
+
+def _enqueue_deletions(repo: Any, keys: list[str]) -> None:
+    """Queue bundle keys on the SAME durable outbox artifacts use.
+
+    ``artifact_blob_deletions.artifact_id`` is nullable precisely for
+    this: a design-system bundle is a different owning table, but the same
+    object store and the same worker drain it (spec §18), so there is no
+    reason for a second outbox.
+    """
+    if not keys:
+        return
+    from src.repositories import artifacts_repo
+
+    with repo.engine.begin() as conn:
+        artifacts_repo().enqueue_blob_deletions(conn, None, keys)
+
+
+def _enrich_with_owner_and_guide_url(rows: list[dict]) -> list[dict]:
+    from app.instance_config import artifacts_config
+    from src.repositories import users_repo
+
+    cfg = artifacts_config()
+    emails = users_repo().get_by_ids(list({row["owner_user_id"] for row in rows}))
+    for row in rows:
+        row["owner_email"] = emails.get(row["owner_user_id"]) or row["owner_user_id"]
+        row["guide_url"] = (
+            f"https://{cfg['host']}/ds/{row['slug']}" if cfg.get("host") and row.get("head_version") else None
+        )
+    return rows
+
+
+@router.get("", response_model=DesignSystemsListResponse, response_model_exclude_unset=True)
+def list_design_systems(
+    owner: str | None = None, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
+) -> dict:
+    from app.instance_config import artifacts_config
+
+    owner_id = human_id(user) if owner == "me" else None
+    return {
+        "data": _enrich_with_owner_and_guide_url(repo.list(owner_user_id=owner_id)),
+        "reader_host_configured": bool(artifacts_config().get("host")),
+    }
+
+
+@router.post("", status_code=201, response_model=DesignSystemOut, response_model_exclude_unset=True)
+def create_design_system(
+    body: DesignSystemCreate, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
+) -> dict:
+    uid = require_person(user)
+    limits = _limits()
+    if repo.count_for_owner(uid) >= limits.max_per_owner:
+        raise HTTPException(
+            status_code=429,
+            detail={"error": "quota_exceeded", "message": f"you already own {limits.max_per_owner} design systems"},
+        )
+    try:
+        ds = repo.create(slug=body.slug, name=body.name, description=body.description, owner_user_id=uid)
+    except Exception as exc:  # duplicate slug -> IntegrityError from the DB driver
+        raise HTTPException(status_code=409, detail={"error": "slug_taken", "message": str(exc)}) from exc
+    log_safe(user_id=uid, action="design_system.create", resource=ds["id"], params={"slug": ds["slug"]})
+    return ds
+
+
+@router.get("/{ref}", response_model=DesignSystemDetail, response_model_exclude_unset=True)
+def get_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)) -> dict:
+    ds = _get_or_404(repo, ref)
+    return {
+        **ds,
+        "versions": [
+            {k: v[k] for k in ("number", "bundle_bytes", "author_user_id", "created_at")}
+            for v in repo.list_versions(ds["id"])
+        ],
+    }
+
+
+@router.put("/{ref}", response_model=DesignSystemOut, response_model_exclude_unset=True)
+def update_design_system(
+    ref: str, body: DesignSystemUpdate, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
+) -> dict:
+    ds = _get_or_404(repo, ref)
+    _require_owner(user, ds)
+    updated = repo.update_meta(ds["id"], name=body.name, description=body.description)
+    log_safe(user_id=human_id(user), action="design_system.update", resource=ds["id"], params={})
+    return updated
+
+
+@router.delete("/{ref}", status_code=204)
+def delete_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)) -> None:
+    ds = _get_or_404(repo, ref)
+    _require_owner(user, ds)
+    keys = repo.delete(ds["id"])
+    _enqueue_deletions(repo, keys)
+    log_safe(user_id=human_id(user), action="design_system.delete", resource=ds["id"], params={"slug": ds["slug"]})
+
+
+@router.post(
+    "/{ref}/versions", status_code=201, response_model=DesignSystemVersionCreated, response_model_exclude_unset=True
+)
+def submit_bundle_version(
+    ref: str, body: BundleSubmit, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
+) -> dict:
+    import hashlib
+    import json
+
+    ds = _get_or_404(repo, ref)
+    _require_owner(user, ds)
+    limits = _limits()
+    if len(repo.list_versions(ds["id"])) >= limits.max_versions:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "retention_full",
+                "message": f"this design system already has {limits.max_versions} versions",
+            },
+        )
+    try:
+        bundle, warnings = validate_bundle(body.bundle, limits=limits)
+    except BundleError as exc:
+        raise _bundle_error(exc) from exc
+    store = _store_or_503()
+    payload = json.dumps(bundle, ensure_ascii=False).encode("utf-8")
+    sha = hashlib.sha256(payload).hexdigest()
+    md5 = hashlib.md5(payload, usedforsecurity=False).hexdigest()
+    with repo.engine.begin() as conn:
+        number = repo.allocate_version_number(conn, ds["id"])
+        key = f"design-systems/{ds['id']}/v{number}/bundle.json"
+        store.put_bytes(key, payload, md5)
+        version = repo.add_version(
+            conn,
+            ds["id"],
+            number,
+            bundle_key=key,
+            bundle_sha256=sha,
+            bundle_bytes=len(payload),
+            author_user_id=human_id(user),
+        )
+    log_safe(
+        user_id=human_id(user),
+        action="design_system.version",
+        resource=ds["id"],
+        params={"number": number, "warnings": len(warnings)},
+    )
+    return {**version, "warnings": warnings}
+
+
+@router.post("/{ref}/fork", status_code=201, response_model=DesignSystemOut, response_model_exclude_unset=True)
+def fork_design_system(
+    ref: str, body: ForkRequest, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
+) -> dict:
+    import json
+
+    uid = require_person(user)
+    source = _get_or_404(repo, ref)
+    if source.get("head_version") is None:
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "invalid_state", "message": "the source design system has no version to fork"},
+        )
+    limits = _limits()
+    if repo.count_for_owner(uid) >= limits.max_per_owner:
+        raise HTTPException(
+            status_code=429,
+            detail={"error": "quota_exceeded", "message": f"you already own {limits.max_per_owner} design systems"},
+        )
+    store = _store_or_503()
+    head = repo.get_version(source["id"], source["head_version"])
+    payload = store.get_bytes(head["bundle_key"]) or b"{}"
+    try:
+        fork = repo.create(
+            slug=body.slug,
+            name=body.name,
+            description=body.description,
+            owner_user_id=uid,
+            forked_from={"slug": source["slug"], "version": source["head_version"]},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail={"error": "slug_taken", "message": str(exc)}) from exc
+    import hashlib
+
+    with repo.engine.begin() as conn:
+        number = repo.allocate_version_number(conn, fork["id"])
+        key = f"design-systems/{fork['id']}/v{number}/bundle.json"
+        store.put_bytes(key, payload, hashlib.md5(payload, usedforsecurity=False).hexdigest())
+        repo.add_version(
+            conn,
+            fork["id"],
+            number,
+            bundle_key=key,
+            bundle_sha256=hashlib.sha256(payload).hexdigest(),
+            bundle_bytes=len(payload),
+            author_user_id=uid,
+        )
+    log_safe(
+        user_id=uid,
+        action="design_system.fork",
+        resource=fork["id"],
+        params={"forked_from": json.dumps(fork["forked_from"])},
+    )
+    return repo.get(fork["id"])
+
+
+@router.delete("/{ref}/versions/{number}", status_code=204)
+def delete_bundle_version(
+    ref: str, number: int, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
+) -> None:
+    ds = _get_or_404(repo, ref)
+    _require_owner(user, ds)
+    try:
+        row = repo.delete_version(ds["id"], number)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail={"error": "version_not_found"}) from exc
+    _enqueue_deletions(repo, [row["bundle_key"]] if row.get("bundle_key") else [])
+    log_safe(user_id=human_id(user), action="design_system.delete", resource=ds["id"], params={"number": number})
+
+
+# ---------------------------------------------------------------------------
+# Admin bootstrap — the starter design systems shipped with the source tree
+# ---------------------------------------------------------------------------
+# A separate router because the path lives under `/api/admin/...` (the prefix
+# an operator surface wears here, cf. `app/api/artifacts_admin.py`), not
+# under the catalogue's own `/api/design-systems`.
+admin_router = APIRouter(
+    prefix="/api/admin/design-systems", tags=["design-systems"], dependencies=[Depends(require_artifacts_enabled)]
+)
+
+
+class ImportExamplesResponse(BaseModel):
+    imported: list[str] = Field(description="Slugs created by this call.")
+    skipped: list[str] = Field(description="Slugs that already existed and were left untouched.")
+    upgraded: list[str] = Field(
+        default_factory=list,
+        description="Slugs whose head was an unchanged shipped bundle and got the current one as a new version.",
+    )
+    conflicts: list[str] = Field(
+        default_factory=list,
+        description="Slugs that exist but were changed since they shipped (or are someone else's); left untouched.",
+    )
+
+
+SHIPPED_DIGESTS_FILE = Path(__file__).resolve().parents[2] / "src" / "artifacts" / "design_system_shipped_digests.json"
+
+
+def bundle_digest(bundle: dict) -> str:
+    import hashlib
+
+    return hashlib.sha256(json.dumps(bundle, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def load_shipped_digests() -> dict[str, list[str]]:
+    if not SHIPPED_DIGESTS_FILE.is_file():
+        return {}
+    return json.loads(SHIPPED_DIGESTS_FILE.read_text(encoding="utf-8"))
+
+
+def _examples_unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail={
+            "error": "examples_unavailable",
+            "message": f"no starter design systems found at {EXAMPLE_DESIGN_SYSTEMS_DIR}",
+        },
+    )
+
+
+@admin_router.get(
+    "/examples",
+    response_model=DesignSystemExamplesResponse,
+    responses={503: {"description": "The image ships no starter design systems."}},
+)
+def list_example_design_systems(user: Any = Depends(require_admin)) -> DesignSystemExamplesResponse:
+    """The starter design systems shipped with the source tree — a
+    read-only listing of what ``POST .../import-examples`` would create, so
+    a caller can tell which of them are already installed without importing
+    anything."""
+    examples = load_example_design_systems()
+    if not examples:
+        raise _examples_unavailable()
+    return DesignSystemExamplesResponse(
+        data=[
+            DesignSystemExampleOut(slug=e["slug"], name=e["name"], description=e.get("description")) for e in examples
+        ]
+    )
+
+
+@admin_router.post("/import-examples", response_model=ImportExamplesResponse)
+def import_example_design_systems(
+    user: Any = Depends(require_admin), repo: Any = Depends(_repo)
+) -> ImportExamplesResponse:
+    """Create the starter design systems an instance ships with (spec §12).
+
+    Idempotent by slug. A slug whose head already carries the current
+    bundle is ``skipped``. A slug whose head is a bundle Agnes shipped
+    earlier, unchanged (its digest is in ``design_system_shipped_digests.json``),
+    gets the current bundle as a new version and is reported as
+    ``upgraded``. Any other existing slug — edited since, or someone's own
+    design system under that name — is a ``conflict`` and is never touched.
+
+    Each created row also gets its bundle as version 1, which is what makes
+    it usable from the "New artifact" dialog immediately (a design system
+    with no version has nothing to render against).
+    """
+    examples = load_example_design_systems()
+    if not examples:
+        raise _examples_unavailable()
+
+    uid = human_id(user)
+    limits = _limits()
+    pending = [e for e in examples if repo.get(e["slug"]) is None]
+    store = None
+    skipped: list[str] = []
+    upgraded: list[str] = []
+    conflicts: list[str] = []
+    shipped = load_shipped_digests()
+    to_upgrade: list[tuple[dict, dict]] = []
+    for example in (e for e in examples if e not in pending):
+        try:
+            bundle, _warnings = validate_bundle(example["bundle"], limits=limits)
+        except BundleError as exc:
+            raise _bundle_error(exc) from exc
+        outcome = _upgrade_outcome(repo, example["slug"], bundle_digest(bundle), shipped)
+        if outcome == "upgrade" and len(repo.list_versions(repo.get(example["slug"])["id"])) >= limits.max_versions:
+            outcome = "conflict"
+        if outcome == "upgrade":
+            to_upgrade.append((repo.get(example["slug"]), bundle))
+        elif outcome == "conflict":
+            conflicts.append(example["slug"])
+        else:
+            skipped.append(example["slug"])
+    if pending and repo.count_for_owner(uid) + len(pending) > limits.max_per_owner:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "error": "quota_exceeded",
+                "message": (
+                    f"importing {len(pending)} starter design systems would take you past "
+                    f"{limits.max_per_owner}, the per-owner limit"
+                ),
+            },
+        )
+    if to_upgrade:
+        store = _store_or_503()
+    for ds, bundle in to_upgrade:
+        _add_bundle_version(repo, store, ds["id"], bundle, uid)
+        log_safe(user_id=uid, action="design_system.version", resource=ds["id"], params={"slug": ds["slug"]})
+        upgraded.append(ds["slug"])
+    if not pending:
+        return ImportExamplesResponse(
+            imported=[], skipped=sorted(skipped), upgraded=sorted(upgraded), conflicts=sorted(conflicts)
+        )
+
+    store = store or _store_or_503()
+    imported: list[str] = []
+    for example in pending:
+        try:
+            bundle, _warnings = validate_bundle(example["bundle"], limits=limits)
+        except BundleError as exc:
+            raise _bundle_error(exc) from exc
+        try:
+            ds = repo.create(
+                slug=example["slug"],
+                name=example["name"],
+                description=example["description"],
+                owner_user_id=uid,
+            )
+        except Exception:
+            # Lost a race with a concurrent import (or a hand-created slug)
+            # between the pre-scan above and here — that is exactly the state
+            # "skip what exists" wants, so record it and carry on.
+            skipped.append(example["slug"])
+            continue
+        _add_bundle_version(repo, store, ds["id"], bundle, uid)
+        # One row per created design system, under the same cataloged action
+        # the ordinary create path writes — an admin bootstrap is still ten
+        # creations, not one unnamed bulk event.
+        log_safe(user_id=uid, action="design_system.create", resource=ds["id"], params={"slug": ds["slug"]})
+        imported.append(ds["slug"])
+
+    return ImportExamplesResponse(
+        imported=imported, skipped=sorted(skipped), upgraded=sorted(upgraded), conflicts=sorted(conflicts)
+    )
+
+
+def _upgrade_outcome(repo: Any, slug: str, current_digest: str, shipped: dict[str, list[str]]) -> str:
+    ds = repo.get(slug)
+    head = ds.get("head_version") if ds else None
+    version = repo.get_version(ds["id"], int(head)) if head else None
+    head_digest = version.get("bundle_sha256") if version else None
+    if head_digest == current_digest:
+        return "skip"
+    if head_digest and head_digest in shipped.get(slug, []):
+        return "upgrade"
+    return "conflict"
+
+
+def _add_bundle_version(repo: Any, store: Any, ds_id: str, bundle: dict, uid: str) -> None:
+    import hashlib
+
+    payload = json.dumps(bundle, ensure_ascii=False).encode("utf-8")
+    with repo.engine.begin() as conn:
+        number = repo.allocate_version_number(conn, ds_id)
+        key = f"design-systems/{ds_id}/v{number}/bundle.json"
+        store.put_bytes(key, payload, hashlib.md5(payload, usedforsecurity=False).hexdigest())
+        repo.add_version(
+            conn,
+            ds_id,
+            number,
+            bundle_key=key,
+            bundle_sha256=hashlib.sha256(payload).hexdigest(),
+            bundle_bytes=len(payload),
+            author_user_id=uid,
+        )
+
+
+__all__ = ["admin_router", "router"]

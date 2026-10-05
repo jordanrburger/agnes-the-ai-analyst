@@ -33,10 +33,121 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
+from app.api._display_name import DISPLAY_NAME_MAX_LEN, normalize_display_name
 from app.auth.dependencies import _get_db, get_current_user, require_session_token
 from src.repositories import audit_repo, usage_repo, users_repo
 
 router = APIRouter(prefix="/api/me", tags=["me"])
+
+
+def _external_identity_for(account_id: str) -> dict | None:
+    """The caller's linked external identity (design 2026-08-28), best-effort.
+
+    Mirrors ``GET /api/me/external-identity``'s shape so `agnes whoami`'s
+    *Linked identity* line and `external_identity` JSON field keep working
+    without a second HTTP round-trip (task-7-review I-3) — same live repo
+    lookup, deliberately NOT a JWT claim, so link state stays revocable.
+
+    ``None`` when the lookup cannot answer at all: no resolvable account id
+    (e.g. an `AgentPrincipal` turn), or the feature is unavailable on this
+    instance's backend (`user_external_identities_repo` is Postgres-only,
+    A3 — on a frozen DuckDB app-state backend it raises
+    `RequiresPostgresBackend`, which must degrade this field, not the whole
+    identity answer). ``{"linked": False}`` when the lookup succeeds and
+    finds nothing.
+    """
+    if not account_id:
+        return None
+    try:
+        from src.repositories import user_external_identities_repo
+
+        row = user_external_identities_repo().get_by_user_id(account_id)
+    except Exception:  # noqa: BLE001 - identity must answer even when linkage lookup fails
+        return None
+    if row is None:
+        return {"linked": False}
+    return {
+        "linked": True,
+        "provider_type": row["provider_type"],
+        "tenant_id": row["tenant_id"],
+        "subject": row["subject"],
+        "linked_at": row["linked_at"],
+        "last_login_at": row["last_login_at"],
+    }
+
+
+@router.get("")
+async def get_me(
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """Who the caller is and what this instance offers them (spec §5.5).
+
+    Composes the session principal, the feature flags the rail template
+    already evaluates, and the journey — so a client never has to scrape the
+    rail to learn whether Agents or News exist for this account.
+    """
+    from app.auth_context import build_auth_context
+    from app.instance_config import (
+        get_instance_brand,
+        get_instance_brand_short,
+        get_instance_id,
+    )
+    from app.services.journey import JOURNEY_STEP_KEYS
+    from src.repositories import user_journey_repo
+
+    auth = build_auth_context(user, request=request)
+    name = str(user.get("name") or "") if isinstance(user, dict) else ""
+    try:
+        journey = user_journey_repo().get(auth.account_id)
+    except Exception:  # noqa: BLE001 - identity must answer even when the journey read fails
+        journey = {}
+    # The SAME step list the rail's onboarding card counts against
+    # (`app.services.journey.JOURNEY_STEP_KEYS`) — task-7-review C-2: a
+    # second, locally-invented step list here disagreed with the rail's own
+    # progress ring for the same user (wrong numerator, denominator matched
+    # by coincidence). `first_asked` is one of the six counted steps, so
+    # "started" collapses to "have any of them fired yet".
+    completed = sum(1 for key in JOURNEY_STEP_KEYS if journey.get(key))
+    return {
+        "account_id": auth.account_id,
+        "name": name,
+        "first_name": name.split()[0] if name.split() else "",
+        "email": auth.email,
+        "is_admin": auth.is_admin,
+        "admin_elevated": auth.admin_elevated,
+        "credential": auth.credential,
+        "features": auth.features,
+        "brand": {"name": get_instance_brand(), "short": get_instance_brand_short()},
+        "instance": {"id": get_instance_id(), "web_url": _web_url(request)},
+        "journey": {
+            "started": completed > 0,
+            "completed_steps": completed,
+            "total_steps": len(JOURNEY_STEP_KEYS),
+        },
+        "external_identity": _external_identity_for(auth.account_id),
+    }
+
+
+def _web_url(request: Request) -> str:
+    """The absolute base URL a client should use to open this instance in a
+    browser — never empty (Devin Review on #2529).
+
+    `PUBLIC_URL` / `server.public_url` wins when the operator configured it:
+    it is the only value that is right for a surface with no inbound request
+    at all (the Slack bot's deep links) and for an instance behind a proxy
+    whose public name differs from what any one request reports. When it is
+    unset, the caller's OWN request is the next best evidence of how this
+    instance is reachable — `app.auth.public_url.public_base_url` is the
+    same resolver every other absolute-link surface here uses (pinned
+    `AGNES_BASE_URL`/`SERVER_URL` first, then the request's proxy-aware
+    origin), so the desktop bootstrapping against a perfectly reachable
+    server no longer has to invent a URL from an empty string.
+    """
+    from app.auth.public_url import public_base_url
+    from app.instance_config import get_public_url
+
+    return get_public_url() or public_base_url(request=request)
 
 
 class OnboardedRequest(BaseModel):
@@ -153,11 +264,13 @@ async def post_setup_code(
 # PATCH /api/me/display-name — self-service display name edit (issue #1036)
 # ---------------------------------------------------------------------------
 
-_DISPLAY_NAME_MAX_LEN = 120
-
 
 class DisplayNameRequest(BaseModel):
-    name: str = Field(..., max_length=_DISPLAY_NAME_MAX_LEN, description="New display name (max 120 chars).")
+    name: str = Field(
+        ...,
+        description="New display name (max 120 chars).",
+        json_schema_extra={"maxLength": DISPLAY_NAME_MAX_LEN},
+    )
 
 
 @router.patch("/display-name", status_code=status.HTTP_200_OK)
@@ -177,7 +290,7 @@ async def patch_display_name(
 
     Returns ``{"status": "ok", "name": "<new name>"}`` on success.
     """
-    stripped = body.name.strip()
+    stripped = normalize_display_name(body.name)
     users_repo().update_display_name(user["id"], stripped)
     audit_repo().log(
         user_id=user["id"],

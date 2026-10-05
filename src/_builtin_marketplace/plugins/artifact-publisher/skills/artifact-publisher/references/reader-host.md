@@ -1,0 +1,81 @@
+# The reader host
+
+Artifacts are served from their own host (`https://<reader host>`, e.g.
+`hub.agnes.example.com`), separate from the main Agnes origin that holds
+the management API. Use these routes to READ an artifact over HTTP —
+especially one you cannot reach through the management API (see below).
+
+## Authentication
+
+- A machine client sends the same personal access token as for the API:
+  `Authorization: Bearer <token>`. No browser sign-in is needed.
+- A `public` artifact needs no token at all.
+- A password-protected public link: send `X-Artifact-Password: <password>`.
+  Browsers get an unlock form instead. Editors reading with their own token
+  do not need the password.
+- Never put a token or password in a URL.
+
+## Routes
+
+| Route | Returns |
+|---|---|
+| `GET /p/{share_id}` | The head version as the reader sees it: your HTML streamed with Agnes's reader menu and live-data helper appended |
+| `GET /p/{share_id}/raw` | The stored HTML exactly, nothing appended (`?download=1` downloads it as an attachment: a redirect to a short-lived store URL, or streamed through Agnes when the instance sets `artifacts.download_mode: stream`) |
+| `GET /p/{share_id}/v/{n}` | One version (`?raw=1` without the reader menu) |
+| `GET /p/{share_id}/export/markdown` | The head as Markdown (`?v=N` for another version) — see below |
+| `GET /p/{share_id}/source` | The retained source: the author's Markdown, or, for HTML published without `markdown_source`, the HTML as escaped plain text |
+| `GET /p/{share_id}/meta` | JSON: `title`, `status`, `visibility`, `head_version`, `head_mode`, `design_system`, `protected`, `expires_at`, `presentation`, `your_level`, `your_role` — readable even while password-locked |
+| `GET /p/{share_id}/live` | JSON change pointer (`head_version`, `updated_at`, `versions_count`, `comment_threads`, `comment_replies`, `status`) for cheap polling |
+| `GET /p/{share_id}/versions` | Version history JSON (`?format=html` for a picker page) |
+| `GET /p/{share_id}/diff/{a}..{b}` | Diff of two versions (`?format=unified\|json\|html\|visual`; `visual` is a side-by-side page for a person) |
+| `GET /p/{share_id}/comments` | The comment threads you may see, plus `may_comment` |
+| `POST /p/{share_id}/comments` | Add a comment (`Content-Type: application/json`): `{"body", "title"?, "version"?}` for a document comment, `{"body", "exact", "prefix"?, "suffix"?, "version"?}` for a passage comment |
+| `POST /p/{share_id}/comments/{thread_id}/replies` | Reply: `{"body"}` |
+| `POST /p/{share_id}/comments/{thread_id}/status` | `{"status": "addressed"\|"dismissed"\|"open", "addressed_in_version"?, "note"?}` — Editors; a comment's author may dismiss their own open comment |
+| `GET /p/{share_id}/respond` | The confirmation window for a form answer; the answer rides in the URL fragment (never sent to a server). Opened by `Agnes.respond`, not called directly |
+| `POST /p/{share_id}/responses` | Save the answer as a comment with `origin=form`, from that window, with the reader's session and CSRF token. Errors: `401 sign_in_required`, `403 view_as_read_only`, `403 form_responses_disabled`, `422 form_response_empty`, `413 form_response_too_large` (limit 32768 bytes) |
+| `GET /p/{share_id}/review` | The browser review page (select text to comment) |
+| `GET /ds`, `GET /ds/{ref}` | Design-system gallery and style guide (see `design-systems.md`) |
+| `GET /context`, `GET /llms.txt` | Machine-readable route and authentication description for any agent holding a link |
+| `GET /skill`, `GET /agent` | This know-how as one Markdown document, and the matching subagent definition |
+
+## Form responses helper
+
+When the artifact's `form_responses` setting is on, the page's script gets
+`Agnes.formResponses()` (true when on) and `Agnes.respond({title, body})`.
+Call `respond` from a click handler after `DOMContentLoaded`: it opens the
+confirmation window with `window.open`, and nothing is stored until the
+reader presses Save. It resolves `{opened: true}` and rejects with
+`error.code` `popup_blocked`, `too_large` (the answer would not fit in a
+URL), `not_enabled` or `invalid_body` (missing or blank `body`). The
+document never learns whether the reader saved. `window.Agnes` exists with
+this setting even without live data, so detect live data with `Agnes.data()`
+(a `no_data` rejection means none), never by testing `window.Agnes`.
+Recipe: `SKILL.md`, *Feedback form*.
+
+## Markdown export
+
+`/export/markdown` returns the author's own Markdown byte for byte when the
+version has it (published as `markdown`, or as `html` with
+`markdown_source`); otherwise a lossy conversion of the HTML, in which
+charts, SVG and embedded images degrade to placeholders. The
+`X-Artifact-Markdown-Source` header says which: `original` or `converted`.
+Exports are rate-limited per artifact per client (default 20 per hour).
+
+## When the management API says 404 but you have a link
+
+Management access (MCP, CLI, `/api/artifacts`) needs a grant on the
+artifact. A `public` link is readable by anyone, so a signed-in user
+without a grant can open it on the reader host while `artifact_get(<link>)`
+answers 404. In that case read `/meta`, `/export/markdown` and `/comments`
+on the reader host with the user's token; the user may comment there too
+when `may_comment` is true.
+
+## How a page is served
+
+A normal page streams the stored HTML with Agnes's helper markup appended,
+under a sandboxing Content-Security-Policy without `allow-same-origin`: the
+document gets an opaque origin, cannot read the reader's session, has no
+storage, and can reach only the reader host itself (scripts and styles from
+`/_static/`, fonts, and the live-data routes). What the policy allows is
+listed in `visualizations.md`.

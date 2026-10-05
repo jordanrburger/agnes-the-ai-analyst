@@ -6,6 +6,10 @@
 {% set page_hero_subtitle = "Per-session JSONL viewer." %}
 
 {% block head_extra %}
+{# The viewer's JS lives in static/js/session_transcript_model.js (pure:
+   grouping, turns, waterfall maths, content classification — tested under
+   node) and static/js/session_transcript.js (DOM). This template is the
+   shell and the page CSS. #}
 <style>
 .obs-page { font: 14px/1.5 var(--font-sans, system-ui); color: var(--text-primary, #111827); }
 .obs-topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px;
@@ -48,9 +52,6 @@
 .td-toggle { display: block; margin-top: 6px; color: var(--ds-primary); font-size: 12px;
   background: none; border: 0; padding: 0; cursor: pointer; }
 .td-toggle:hover { text-decoration: underline; }
-.td-jump { color: var(--ds-primary); font-size: 11px; background: none; border: 0;
-  padding: 0; cursor: pointer; white-space: nowrap; }
-.td-jump:hover { text-decoration: underline; }
 .td-pre { background: var(--border-light, #f3f4f6); border-radius: 6px;
   padding: 10px 12px; margin: 0; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: pre-wrap; word-break: break-word; max-height: 280px; overflow: auto; }
@@ -63,6 +64,147 @@
                  background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
                  font-size: 13px; line-height: 1.45; }
 .td-unverified b { font-weight: 600; }
+
+/* Controls live OUTSIDE `.td-events`, so collapsing turns or hiding tool
+   calls can never hide the controls themselves. `display:flex` outranks the
+   UA sheet's `[hidden]{display:none}`, so honour the attribute explicitly. */
+.td-controls { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  margin: 0 0 14px; }
+.td-controls[hidden] { display: none; }
+
+/* A call with no result, or a result with no call. Both are evidence (an
+   interrupted session; a truncated JSONL), so both are stated in the card
+   rather than left as an empty half. */
+.td-note { margin: 0; padding: 8px 10px; border-radius: 6px; font-size: 12px;
+  line-height: 1.45; color: var(--ds-text-secondary);
+  background: color-mix(in srgb, var(--ds-text-primary) 4%, transparent);
+  border: 1px dashed var(--ds-border); }
+.td-section-label + .td-note { margin-top: 0; }
+.td-event-body > .td-note + .td-section-label { margin-top: 12px; }
+.td-event-body > .td-pre + .td-section-label,
+.td-event-body > .td-pre + .td-note { margin-top: 12px; }
+/* ---- Turns ---- */
+.td-turn { border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface);
+  margin-bottom: 12px; overflow: hidden; }
+.td-turn.has-errors { border-color: var(--ds-accent-danger-line); }
+.td-turn-head { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 12px; align-items: start;
+  padding: 10px 14px; background: var(--ds-surface-sunken); cursor: pointer; border: 0; width: 100%;
+  text-align: left; font: inherit; color: inherit; }
+.td-turn-title { font-weight: 600; color: var(--ds-primary); white-space: nowrap; }
+.td-turn-prompt, .td-turn-reply { margin: 0; font-size: 13px; overflow: hidden; display: -webkit-box;
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
+.td-turn-reply { grid-column: 2; color: var(--ds-text-secondary); }
+.td-turn-chips { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; font-size: 11px; }
+.td-chip { padding: 1px 8px; border-radius: var(--ds-radius-pill); background: var(--ds-surface);
+  border: 1px solid var(--ds-border); color: var(--ds-text-secondary); white-space: nowrap;
+  font-variant-numeric: tabular-nums; }
+.td-chip.cost { color: var(--ds-accent-success-ink); border-color: var(--ds-accent-success-line); }
+.td-chip.td-turn-errors { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink);
+  border-color: var(--ds-accent-danger-line); }
+.td-turn-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.td-turn.is-collapsed .td-turn-body { display: none; }
+
+/* ---- Waterfall ---- */
+.td-wf { border: 1px solid var(--ds-border-light); border-radius: 8px; padding: 8px 10px; font-size: 11px; }
+.td-wf-axis, .td-wf-row { display: grid; grid-template-columns: minmax(80px, 180px) 1fr; gap: 8px;
+  align-items: center; }
+.td-wf-axis { color: var(--ds-text-muted); margin-bottom: 4px; }
+.td-wf-ticks { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.td-wf-row { cursor: pointer; padding: 2px 0; border: 0; background: none; font: inherit; color: inherit;
+  text-align: left; width: 100%; }
+.td-wf-row:hover { background: var(--ds-surface-sunken); }
+.td-wf-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--ds-font-mono); }
+.td-wf-track { position: relative; height: 12px; background: var(--ds-surface-sunken); border-radius: 3px; }
+.td-wf-bar { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 3px; }
+.td-wf-bar.user { background: var(--ds-kind-agent); }
+.td-wf-bar.assistant { background: var(--ds-primary); }
+.td-wf-bar.tool { background: var(--ds-accent-warn-line); }
+.td-wf-bar.is-error { background: var(--ds-accent-danger-line); }
+.td-wf-note { font-style: italic; }
+
+/* ---- Session header extras ---- */
+.td-session-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; font-size: 11px; }
+.td-session-chips .td-chip { font-family: var(--ds-font-mono); }
+.td-timeline { display: flex; gap: 2px; height: 10px; margin: 10px 0 0; max-width: 640px; }
+.td-timeline[hidden] { display: none; }
+.td-timeline-seg { flex-basis: 0; min-width: 6px; border: 0; padding: 0; border-radius: 2px;
+  background: var(--ds-primary-light); cursor: pointer; }
+.td-timeline-seg.is-error { background: var(--ds-accent-danger-line); }
+
+/* ---- Readable content ---- */
+.td-block + .td-section-label, .td-block + .td-note { margin-top: 12px; }
+.td-block-tools { display: flex; gap: 10px; justify-content: flex-end; margin: 0 0 4px; }
+.td-block-tools button { background: none; border: 0; padding: 0; font-size: 11px;
+  color: var(--ds-primary); cursor: pointer; }
+/* pre-wrap: AgnesIssueMarkdown leaves soft line breaks as newline
+   characters and relies on its container to keep them, as the issue
+   thread's does. */
+.td-md { font-size: 13px; line-height: 1.55; max-height: 320px; overflow: auto; word-break: break-word;
+  white-space: pre-wrap; }
+.td-md h1, .td-md h2, .td-md h3, .td-md h4 { font-size: 14px; font-weight: 600; margin: 10px 0 4px; }
+.td-md h1 { font-size: 16px; }
+.td-md p { margin: 0 0 8px; }
+.td-md ul, .td-md ol { margin: 0 0 8px; padding-left: 22px; }
+.td-md ul { list-style: disc; }
+.td-md ol { list-style: decimal; }
+.td-md code { font-family: var(--ds-font-mono); font-size: 12px; background: var(--ds-surface-sunken);
+  padding: 0 4px; border-radius: 4px; }
+.td-md pre { background: var(--ds-code-bg); color: var(--ds-code-ink); padding: 8px 10px; border-radius: 6px;
+  overflow: auto; }
+.td-md pre code { background: none; padding: 0; color: inherit; }
+.td-md blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 3px solid var(--ds-border);
+  color: var(--ds-text-secondary); }
+.td-md table { border-collapse: collapse; margin: 0 0 8px; }
+.td-md th, .td-md td { border: 1px solid var(--ds-border-light); padding: 3px 8px; }
+.td-md a { color: var(--ds-text-link); }
+.td-md > :first-child { margin-top: 0; }
+.td-md > :last-child { margin-bottom: 0; }
+.td-table-wrap { max-height: 320px; overflow: auto; border: 1px solid var(--ds-border-light); border-radius: 6px; }
+.td-table { border-collapse: collapse; font-size: 12px; width: 100%; }
+.td-table th, .td-table td { border-bottom: 1px solid var(--ds-border-light); padding: 4px 8px;
+  text-align: left; vertical-align: top; white-space: nowrap; }
+.td-table th { background: var(--ds-surface-sunken); position: sticky; top: 0; }
+.td-table-note { font-size: 11px; color: var(--ds-text-muted); margin: 4px 0 0; }
+.td-json { font: 12px/1.5 var(--ds-font-mono); max-height: 320px; overflow: auto;
+  background: var(--ds-code-bg); color: var(--ds-code-ink); border-radius: 6px; padding: 8px 10px; }
+.td-json details { margin-left: 14px; }
+.td-json summary { cursor: pointer; margin-left: -14px; color: var(--ds-code-comment); }
+.td-json .k { color: var(--ds-code-keyword); }
+.td-json .s { color: var(--ds-code-string); white-space: pre-wrap; word-break: break-word; }
+.td-json .n { color: var(--ds-code-literal); }
+/* A CSV field inside a JSON tree renders as a table: give it the page's
+   surface, not the code block's dark ink, or its header disappears. */
+.td-json .td-table-wrap { background: var(--ds-surface); color: var(--ds-text-primary);
+  margin: 4px 0; font-family: var(--ds-font); }
+.td-event.expanded .td-md, .td-event.expanded .td-table-wrap,
+.td-event.expanded .td-json { max-height: none; }
+.td-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px;
+  font-size: 12px; margin: 0; }
+.td-fields dt { color: var(--ds-text-secondary); font-family: var(--ds-font-mono); }
+.td-fields dd { margin: 0; min-width: 0; word-break: break-word; }
+.td-out-error { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink);
+  border: 1px solid var(--ds-accent-danger-line); border-radius: 6px; }
+.td-event.is-error { border-left: 4px solid var(--ds-accent-danger-line); }
+
+/* ---- Attributes drawer ---- */
+.td-attrs { margin-top: 10px; font-size: 12px; }
+.td-attrs summary { cursor: pointer; color: var(--ds-text-secondary); }
+.td-attrs h4 { margin: 8px 0 2px; font-size: 10px; letter-spacing: 0.4px; text-transform: uppercase; }
+.td-attrs h4.meta { color: var(--ds-kind-agent); }
+.td-attrs h4.tokens { color: var(--ds-primary); }
+.td-attrs h4.model { color: var(--ds-accent-info-ink); }
+
+/* ---- Hide tool calls ---- */
+.td-run { display: flex; flex-direction: column; gap: 8px; }
+.td-run-pill { display: none; align-self: flex-start; border: 1px solid var(--ds-border);
+  background: var(--ds-surface-sunken); border-radius: var(--ds-radius-pill); padding: 2px 10px;
+  font-size: 12px; color: var(--ds-text-secondary); cursor: pointer; }
+.td-run-pill.has-errors { border-color: var(--ds-accent-danger-line); color: var(--ds-accent-danger-ink);
+  background: var(--ds-accent-danger-bg); }
+.td-events[data-tools="hidden"] .td-run:not(.is-open) > .td-event { display: none; }
+.td-events[data-tools="hidden"] .td-run:not(.is-open) > .td-run-pill { display: inline-block; }
+.td-hide-tools { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; cursor: pointer; }
 </style>
 {% endblock %}
 
@@ -70,7 +212,7 @@
 {# Design-system component macros — the 2 header buttons (Next error +
    Download .jsonl) render via `ds.button` (auto-imported by base_ds).
    JS-rendered event cards stay page-local. #}
-<div class="obs-page">
+<div class="obs-page" id="td-root" data-username="{{ username }}" data-session-file="{{ session_file }}">
 
   <header class="obs-topbar">
     <div class="obs-topbar-left">
@@ -79,6 +221,8 @@
         &nbsp;·&nbsp; <code>{{ username }}/{{ session_file }}</code>
       </p>
       <div class="td-meta" id="td-meta"></div>
+      <div class="td-session-chips" id="td-session-chips"></div>
+      <div class="td-timeline" id="td-timeline" role="group" aria-label="Turns" hidden></div>
     </div>
     <div class="obs-topbar-right">
       {{ ds.button('↡ Next error', variant='secondary', size='sm',
@@ -89,351 +233,18 @@
     </div>
   </header>
 
-  <section class="td-events" id="td-events">
+  <section class="td-controls" id="td-controls" hidden>
+    <label class="td-hide-tools"><input type="checkbox" id="td-hide-tools"> Hide tool calls</label>
+    {{ ds.button('Collapse all', variant='secondary', size='sm', type='button', id='td-collapse-all') }}
+    {{ ds.button('Expand all', variant='secondary', size='sm', type='button', id='td-expand-all') }}
+  </section>
+
+  <section class="td-events" id="td-events" data-tools="shown">
     <div class="obs-empty" id="td-loading">Loading transcript…</div>
   </section>
 </div>
 
-<script>
-(function() {
-  const username = {{ username | tojson }};
-  const sessionFile = {{ session_file | tojson }};
-  const eventsRoot = document.getElementById('td-events');
-  const loading = document.getElementById('td-loading');
-  const metaRoot = document.getElementById('td-meta');
-  const nextErrBtn = document.getElementById('td-prev-err');
-
-  function escapeHtml(s) {
-    if (s == null) return '';
-    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  }
-  function fmtTime(iso) {
-    if (!iso) return '';
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return iso;
-    return d.toISOString().slice(11, 19) + 'Z';
-  }
-  function fmtDuration(s) {
-    if (s == null) return '—';
-    if (s < 60) return Math.round(s) + 's';
-    if (s < 3600) return Math.round(s / 60) + 'm';
-    return (s / 3600).toFixed(1) + 'h';
-  }
-  function fmtTokens(n) {
-    if (n == null) return '—';
-    if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
-    if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
-    return String(n);
-  }
-  function renderMeta(s, tokens, counts) {
-    // `tokens` and `counts` are computed server-side from the transcript's
-    // own turns (TCRD-222 pattern) — exact for the file being viewed,
-    // independent of the UsageProcessor's tick (and of pre-v10 summary rows
-    // whose tool_calls excluded MCP/subagent calls). tokens null = the JSONL
-    // carries no usage blocks; render an honest dash, never a zero.
-    const tokensHtml = tokens
-      ? '<div><b>Tokens:</b> ' + escapeHtml(fmtTokens(tokens.total))
-        + ' <span title="input / output / cache read / cache creation">('
-        + escapeHtml(fmtTokens(tokens.input)) + ' in / '
-        + escapeHtml(fmtTokens(tokens.output)) + ' out / '
-        + escapeHtml(fmtTokens((tokens.cache_read || 0) + (tokens.cache_creation || 0))) + ' cache)</span></div>'
-      : '<div><b>Tokens:</b> —</div>';
-    const calls = counts ? counts.tool_calls : (s ? s.tool_calls : null);
-    const errs = counts ? counts.tool_errors : (s ? s.tool_errors : null);
-    // The MCP slice explains an MCP-heavy total at a glance; omitted at 0.
-    const mcpNote = counts && counts.mcp_calls
-      ? ' <span title="MCP tool calls, included in the total">(' + escapeHtml(String(counts.mcp_calls)) + ' MCP)</span>'
-      : '';
-    const countsHtml =
-      '<div><b>Tool calls:</b> ' + escapeHtml(String(calls ?? '—')) + mcpNote + '</div>' +
-      '<div><b>Errors:</b> ' + escapeHtml(String(errs ?? '—')) + '</div>';
-    if (!s || !Object.keys(s).length) {
-      metaRoot.innerHTML = countsHtml + tokensHtml +
-        '<div><i>Summary not extracted yet (UsageProcessor hasn\'t run).</i></div>';
-      return;
-    }
-    // "Tool calls" totals every agent-initiated call — native tool_use +
-    // MCP tools + subagent dispatches — because `tool_errors` counts
-    // `is_error` across all of them. Rendering the native count alone made
-    // an MCP-heavy session read "Tool calls: 2, Errors: 15".
-    const nativeCalls = s.tool_calls;
-    const mcpCalls = s.mcp_calls ?? 0;
-    const subagentCalls = s.subagent_dispatches ?? 0;
-    const totalCalls = nativeCalls == null ? null : nativeCalls + mcpCalls + subagentCalls;
-    const parts = [(nativeCalls || 0) + ' native'];
-    if (mcpCalls) parts.push(mcpCalls + ' MCP');
-    if (subagentCalls) parts.push(subagentCalls + ' subagent');
-    const callsHtml = totalCalls == null
-      ? '<div><b>Tool calls:</b> —</div>'
-      : '<div><b>Tool calls:</b> ' + escapeHtml(String(totalCalls))
-        + (parts.length > 1
-            ? ' <span title="native tools · MCP tools · subagent dispatches">('
-              + escapeHtml(parts.join(' · ')) + ')</span>'
-            : '')
-        + '</div>';
-    const errorsHtml = '<div><b>Errors:</b> ' + escapeHtml(String(s.tool_errors ?? '—'))
-      + (totalCalls != null && s.tool_errors != null
-          ? ' <span title="errored results across all call kinds">of '
-            + escapeHtml(String(totalCalls)) + ' calls</span>'
-          : '')
-      + '</div>';
-    metaRoot.innerHTML =
-      '<div><b>Started:</b> ' + escapeHtml(s.started_at || '—') + '</div>' +
-      '<div><b>Active:</b> ' + escapeHtml(fmtDuration(s.active_seconds)) + '</div>' +
-      callsHtml +
-      errorsHtml +
-      '<div><b>Model:</b> ' + escapeHtml(s.primary_model || '—') + '</div>' +
-      tokensHtml +
-      activityLinkHtml(s);
-  }
-
-  function activityLinkHtml(s) {
-    // Cross-trail pivot: the same person's audit/sync/llm timeline around
-    // this session. Needs the summary's resolved users.id — absent for
-    // orphaned users or a not-yet-processed file, and the link with it.
-    if (!s || !s.user_id || !s.started_at) return '';
-    const started = new Date(s.started_at).getTime();
-    if (isNaN(started)) return '';
-    const minutesBack = (Date.now() - started) / 60000;
-    // Snap to the activity page's own window options so its range dropdown
-    // stays in sync with what the link asked for.
-    const windowMin = [60, 360, 1440, 10080, 43200].find(w => w >= minutesBack + 5) || 43200;
-    const href = '/admin/activity?user_id=' + encodeURIComponent(s.user_id) + '&window=' + windowMin;
-    return '<div><a class="td-activity-link" href="' + escapeHtml(href) + '">Activity timeline ↗</a></div>';
-  }
-
-  function renderEvent(ev, idx) {
-    const el = document.createElement('div');
-    el.className = 'td-event';
-    el.dataset.idx = idx;
-    el.id = 'ev-' + idx;
-    if (ev.kind === 'tool_result' && ev.is_error) el.classList.add('is-error');
-    if ((ev.kind === 'tool_use' || ev.kind === 'tool_result') && ev.tool_use_id) {
-      // Pairing hooks: wirePairs() links each call to its result by this id.
-      el.dataset.kind = ev.kind;
-      el.dataset.tuid = ev.tool_use_id;
-    }
-
-    let chipClass = ev.kind;
-    let chipLabel = ev.kind;
-    if (ev.kind === 'text') {
-      chipClass = ev.role || 'user';
-      chipLabel = ev.role || 'message';
-    }
-    if (ev.kind === 'tool_result' && ev.is_error) chipClass += ' is-error';
-
-    let headRight = '';
-    if (ev.kind === 'tool_use' || ev.kind === 'tool_result') {
-      // tool_result events carry the tool_name of the call they answer
-      // (server-resolved via tool_use_id) so the card is labeled by tool,
-      // not by an opaque toolu_… id.
-      headRight = '<span class="td-tool-name">' + escapeHtml(ev.tool_name || ev.tool_use_id || '') + '</span>';
-    }
-
-    el.innerHTML =
-      '<div class="td-event-head">' +
-        '<span class="td-role-chip ' + chipClass + '">' + escapeHtml(chipLabel) + '</span>' +
-        headRight +
-        // The timestamp doubles as the card's permalink (#ev-N), so "look
-        // at event 42 in this session" is a shareable URL.
-        '<a class="td-ts" href="#ev-' + idx + '" title="Link to this event">' +
-          escapeHtml(fmtTime(ev.ts) || '#') + '</a>' +
-      '</div>' +
-      '<div class="td-event-body" id="td-body-' + idx + '"></div>';
-
-    const body = el.querySelector('#td-body-' + idx);
-    if (ev.kind === 'text') {
-      const pre = document.createElement('pre');
-      pre.className = 'td-text';
-      pre.textContent = ev.text || '';
-      body.appendChild(pre);
-    } else if (ev.kind === 'tool_use') {
-      const label = document.createElement('div');
-      label.className = 'td-section-label'; label.textContent = 'Input';
-      body.appendChild(label);
-      const pre = document.createElement('pre');
-      pre.className = 'td-pre';
-      pre.textContent = ev.input == null ? '—' : JSON.stringify(ev.input, null, 2);
-      body.appendChild(pre);
-    } else if (ev.kind === 'tool_result') {
-      const label = document.createElement('div');
-      label.className = 'td-section-label';
-      label.textContent = ev.is_error ? 'Tool output (ERROR)' : 'Tool output';
-      body.appendChild(label);
-      const pre = document.createElement('pre');
-      pre.className = 'td-pre';
-      pre.textContent = ev.text || '—';
-      body.appendChild(pre);
-    }
-
-    const toggle = document.createElement('button');
-    toggle.className = 'td-toggle';
-    toggle.type = 'button';
-    toggle.textContent = 'Expand';
-    toggle.setAttribute('aria-expanded', 'false');
-    toggle.setAttribute('aria-controls', 'td-body-' + idx);
-    toggle.addEventListener('click', () => {
-      el.classList.toggle('expanded');
-      const expanded = el.classList.contains('expanded');
-      toggle.textContent = expanded ? 'Collapse' : 'Expand';
-      toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    });
-    body.appendChild(toggle);
-
-    return el;
-  }
-
-  function flashCard(el) {
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    // Element.animate() keyframes don't resolve CSS custom properties the
-    // way inline styles do — resolve the token to its computed color first.
-    const line = getComputedStyle(el).getPropertyValue('--ds-primary').trim();
-    el.animate(
-      [{ outline: `3px solid ${line}` }, { outline: '3px solid transparent' }],
-      { duration: 1500 }
-    );
-  }
-
-  function fmtCallDuration(ms) {
-    const s = ms / 1000;
-    if (s < 10) return s.toFixed(1) + 's';
-    if (s < 120) return Math.round(s) + 's';
-    return Math.round(s / 60) + 'm';
-  }
-
-  // Tie inputs to outputs: for every tool_use_id with both a call and a
-  // result card, put a jump link in each header that scrolls to (and
-  // flashes) the counterpart — several calls to the same tool in one turn
-  // stay distinguishable because the pairing key is the id, not the name.
-  // The same pairing yields the call's measured duration (result ts − call
-  // ts), shown on the call card. Exported chat sessions stamp one time on
-  // the whole turn, so their delta is 0 and no duration renders — omitted,
-  // not "0.0s": that zero would read as a measurement.
-  function wirePairs(events) {
-    const uses = {}, results = {};
-    eventsRoot.querySelectorAll('.td-event[data-tuid]').forEach(el => {
-      (el.dataset.kind === 'tool_use' ? uses : results)[el.dataset.tuid] = el;
-    });
-    const useTs = {}, resTs = {};
-    (events || []).forEach(ev => {
-      if (!ev.tool_use_id || !ev.ts) return;
-      const t = new Date(ev.ts).getTime();
-      if (isNaN(t)) return;
-      if (ev.kind === 'tool_use') useTs[ev.tool_use_id] = t;
-      // First result wins — a duplicate result echo must not stretch the duration.
-      else if (ev.kind === 'tool_result' && !(ev.tool_use_id in resTs)) resTs[ev.tool_use_id] = t;
-    });
-    const addJump = (from, to, label, title) => {
-      const btn = document.createElement('button');
-      btn.className = 'td-jump';
-      btn.type = 'button';
-      btn.textContent = label;
-      btn.title = title;
-      btn.addEventListener('click', () => flashCard(to));
-      from.querySelector('.td-event-head').insertBefore(btn, from.querySelector('.td-ts'));
-    };
-    Object.keys(uses).forEach(tuid => {
-      const res = results[tuid];
-      if (!res) return;
-      const delta = resTs[tuid] - useTs[tuid];
-      if (delta > 0) {
-        const dur = document.createElement('span');
-        dur.className = 'td-duration';
-        dur.title = 'Time between this call and its result';
-        dur.textContent = fmtCallDuration(delta);
-        uses[tuid].querySelector('.td-event-head').insertBefore(dur, uses[tuid].querySelector('.td-ts'));
-      }
-      addJump(uses[tuid], res, 'result ↓', 'Jump to this call’s output');
-      addJump(res, uses[tuid], 'call ↑', 'Jump to the input that produced this output');
-    });
-  }
-
-  fetch('/api/admin/sessions/' + encodeURIComponent(username) + '/' +
-        encodeURIComponent(sessionFile) + '/transcript', { credentials: 'same-origin' })
-    .then(r => r.json().then(body => ({ ok: r.ok, status: r.status, body })))
-    .then(({ ok, status, body }) => {
-      loading.remove();
-      if (!ok) {
-        // A non-2xx (typically 404) must never render as "an empty
-        // transcript" -- that read as "the session has nothing" when it
-        // actually meant "not exported yet" or "no such session", and an
-        // operator investigating a live incident couldn't tell the two
-        // apart. `detail` is either a plain string (legacy path-safety
-        // errors) or our structured {error, hint} body (chat-session
-        // freshness -- app/api/admin_sessions.py::transcript).
-        const detail = body && body.detail;
-        const message = (detail && typeof detail === 'object' && detail.hint)
-          || (typeof detail === 'string' ? detail : null)
-          || ('Failed to load transcript (HTTP ' + status + ')');
-        eventsRoot.innerHTML = '<div class="obs-empty">' + escapeHtml(message) + '</div>';
-        return;
-      }
-      const d = body;
-      renderMeta(d.summary, d.tokens, d.counts);
-      // The endpoint brings a chat export current before serving it, but it
-      // cannot always confirm that it managed to -- a session store that
-      // didn't answer leaves a real file on disk whose currency is unknown.
-      // We still show that file (during an incident it is often the only
-      // evidence there is), so the one thing we must not do is let it read
-      // as the whole conversation.
-      const fresh = d.freshness;
-      if (fresh && fresh.verified === false) {
-        const warn = document.createElement('div');
-        warn.className = 'td-unverified';
-        warn.id = 'td-unverified';
-        warn.innerHTML = '<span aria-hidden="true">\u26A0</span><span><b>Possibly incomplete.</b> ' +
-          escapeHtml(fresh.hint || 'This transcript could not be confirmed current.') + '</span>';
-        eventsRoot.appendChild(warn);
-      }
-      const events = d.events || [];
-      let errorCount = 0;
-      events.forEach((ev, i) => {
-        eventsRoot.appendChild(renderEvent(ev, i));
-        if (ev.kind === 'tool_result' && ev.is_error) errorCount++;
-      });
-      wirePairs(events);
-      // Deep link: /admin/sessions/…#ev-12 scrolls to (and flashes) that
-      // card once the transcript has rendered — and again on every in-page
-      // permalink click, so the hash link behaves like the jump buttons.
-      const followHash = () => {
-        if (!/^#ev-\d+$/.test(location.hash)) return;
-        const target = document.getElementById(location.hash.slice(1));
-        if (target) flashCard(target);
-      };
-      followHash();
-      window.addEventListener('hashchange', followHash);
-      if (errorCount > 0) {
-        nextErrBtn.hidden = false;
-        nextErrBtn.textContent = '↡ Next error (' + errorCount + ')';
-        let cursor = -1;
-        nextErrBtn.addEventListener('click', () => {
-          const errs = [...eventsRoot.querySelectorAll('.td-event.is-error')];
-          if (!errs.length) return;
-          cursor = (cursor + 1) % errs.length;
-          errs[cursor].scrollIntoView({ behavior: 'smooth', block: 'center' });
-          // Element.animate() keyframes don't resolve CSS custom properties the
-          // way inline styles do — resolve the token to its computed color first.
-          const dangerLine = getComputedStyle(errs[cursor]).getPropertyValue('--ds-accent-danger-line').trim();
-          errs[cursor].animate(
-            [{ outline: `3px solid ${dangerLine}` }, { outline: '3px solid transparent' }],
-            { duration: 1500 }
-          );
-        });
-      }
-      if (!events.length) {
-        // Append, never innerHTML= : an unverified export that is ALSO empty
-        // is the case where the warning matters most ("nothing here" vs
-        // "we could not check whether anything is here"), and replacing the
-        // container's contents is exactly what would drop it.
-        const empty = document.createElement('div');
-        empty.className = 'obs-empty';
-        empty.textContent = 'No conversational events in this JSONL (only system / summary turns).';
-        eventsRoot.appendChild(empty);
-      }
-    })
-    .catch(e => {
-      loading.textContent = 'Failed to load transcript: ' + e.message;
-    });
-})();
-</script>
+<script src="{{ static_url('js/issue_markdown.js') }}"></script>
+<script src="{{ static_url('js/session_transcript_model.js') }}"></script>
+<script src="{{ static_url('js/session_transcript.js') }}"></script>
 {% endblock %}

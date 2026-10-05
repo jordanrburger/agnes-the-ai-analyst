@@ -21,7 +21,6 @@ import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 
 import app.chat.routing as routing_mod
@@ -33,7 +32,7 @@ from app.chat.types import Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination, reset_coordination_for_tests
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 from tests.chat_fakes import FakeHandle, _wait_until
 
 
@@ -121,8 +120,7 @@ def two_gateways(tmp_path: Path) -> tuple[ChatManager, ChatManager]:
     manager's ``_live`` dict is shared (each is a fresh instance), matching
     two separate gateway PROCESSES that happen to share both the
     coordination backend and the underlying session storage."""
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     mgr_a = _make_manager(tmp_path / "gw-a", repo)
     mgr_b = _make_manager(tmp_path / "gw-b", repo)
@@ -548,6 +546,26 @@ class TestCrossGatewayRouting:
 
         asyncio.run(_run())
 
+    def test_a_forwarded_send_records_the_accepted_id_and_returns_the_row(self, two_gateways, monkeypatch):
+        """Devin Review on #2701: the same-process dedup fallback the claim
+        fails open to must be recorded after a successful forward exactly as
+        after a local persist, and the persisted row id comes back."""
+        mgr_a, mgr_b = two_gateways
+
+        async def _run():
+            _as_gateway(monkeypatch, "gw-a")
+            chat_id, _handle_a = await _spawn_owned_session(mgr_a)
+
+            _as_gateway(monkeypatch, "gw-b")
+            message_id = await mgr_b.send_user_message(chat_id, "forwarded hello", client_msg_id="submit-fw-1")
+            assert message_id, "the forwarded path returns the persisted row id"
+            assert (chat_id, "submit-fw-1") in mgr_b._accepted_msg_ids
+
+            _as_gateway(monkeypatch, "gw-a")
+            await mgr_a.kill(chat_id, reason="test_done")
+
+        asyncio.run(_run())
+
     def test_coordination_unavailable_on_forward_raises_clean_error(self, two_gateways, monkeypatch):
         """A coordination-backend blip in the publish path must surface as
         a clean, specific InboundPublishFailed — not a crash, and not a
@@ -916,6 +934,62 @@ class TestCrossGatewayRouting:
             assert mgr_a.active_count_for_user("u@x") == 0
             _as_gateway(monkeypatch, "gw-b")
             assert mgr_b.active_count_for_user("u@x") == 0
+
+        asyncio.run(_run())
+
+    def test_forwarded_send_enforces_concurrency_cap_before_persist(self, two_gateways, monkeypatch):
+        """Devin review on #2862 ("Forwarded messages bypass conversation
+        cap"): a message for a session hosted on ANOTHER gateway took
+        send_user_message's forward branch straight to
+        produce_inbound_user_message with no cap check at all — the owning
+        gateway's _inbound_consumer_loop then delivered it regardless,
+        letting a sender exceed their cap purely by sending through a
+        replica that doesn't own the idle session. enforce_concurrency_cap_
+        on_resume (the module-level twin used by that forwarding path) must
+        refuse it BEFORE the row is persisted, exactly like the direct-owner
+        path's own check."""
+        from app.chat.manager import ConcurrencyCapHit
+        from app.chat.session_status import build_status, publish_session_status
+
+        mgr_a, mgr_b = two_gateways
+
+        async def _run():
+            _as_gateway(monkeypatch, "gw-a")
+            # chat3 first, and turned idle again, BEFORE chat1/chat2 exist:
+            # cap=2 counts a just-created, never-turned session too (the
+            # existing "never turned always counts" rule), so creating all
+            # three at once would hit the cap on the create itself, before
+            # this test ever gets to the forwarded resume it means to check.
+            chat3, _h3 = await _spawn_owned_session(mgr_a)
+            await mgr_a.send_user_message(chat3, "one turn, then idle")
+            live3 = mgr_a._live[chat3]
+            live3.turn_in_flight = False
+            # Published explicitly (mirroring what a real turn's close does
+            # via _publish_status) so the cross-replica status snapshot
+            # genuinely says "idle" rather than leaving the last-published
+            # "running" from its own turn.
+            publish_session_status("u@x", build_status(live3, outcome="completed"))
+
+            chat1, _h1 = await _spawn_owned_session(mgr_a)
+            await mgr_a.send_user_message(chat1, "keep me running")
+            chat2, _h2 = await _spawn_owned_session(mgr_a)
+            await mgr_a.send_user_message(chat2, "keep me running too")
+            # Both cap slots (2) are now held by chat1/chat2; chat3 is idle
+            # and cap-exempt — exactly the state a forwarded resume must
+            # still be checked against.
+            assert mgr_a.active_count_for_user("u@x") == 2
+
+            _as_gateway(monkeypatch, "gw-b")
+            before = len(mgr_b._repo.list_recent_messages(chat3, limit=10))
+            with pytest.raises(ConcurrencyCapHit):
+                await mgr_b.send_user_message(chat3, "resume me from gw-b")
+            after = len(mgr_b._repo.list_recent_messages(chat3, limit=10))
+            assert after == before, "refused before persist -- no new row from the forwarded send"
+
+            _as_gateway(monkeypatch, "gw-a")
+            await mgr_a.kill(chat1, reason="test_done")
+            await mgr_a.kill(chat2, reason="test_done")
+            await mgr_a.kill(chat3, reason="test_done")
 
         asyncio.run(_run())
 

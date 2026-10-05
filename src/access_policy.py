@@ -43,6 +43,7 @@ outright rather than guessed.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import re
 import uuid
@@ -52,6 +53,7 @@ from typing import Any
 import sqlglot
 from sqlglot import exp
 
+from src.registry_view_name import view_name_for_registry_row
 from src.sql_ident import quote_ident
 
 # The three identity values a policy body may bind (§6.2). Duplicated here
@@ -92,6 +94,8 @@ class PoliciedRelation:
     params: dict  # bind values for the $vars actually referenced (subset of user_email/user_id/user_groups)
     policied: bool
     table_id: str
+    name: str = dataclasses.field(default="", compare=False)
+    view_name: str = dataclasses.field(default="", compare=False)
 
 
 class PolicyIdentityUnresolvable(Exception):
@@ -213,7 +217,7 @@ def assert_policied_reads_unique(conn, policied_table_ids, principal) -> None:
         if not relation.policied:
             continue
         try:
-            described = conn.execute(f"DESCRIBE ({relation.relation_sql})", relation.params).fetchall()
+            described = conn.execute(f"DESCRIBE ({catalog_relation_sql(relation)})", relation.params).fetchall()
         except Exception as exc:
             raise PolicyError(table_id) from exc
         assert_unique_output_columns([r[0] for r in described], table_id)
@@ -246,14 +250,16 @@ def policied_relation(table_id: str, principal, *, dialect: str = "duckdb") -> P
 
     row = _resolve_table_row(table_id)
     resolved_id = row["id"]
-    base_view_sql = f"SELECT * FROM {quote_ident(row['name'])}"
+    view_name = view_name_for_registry_row(row)
+    names = {"name": row["name"], "view_name": view_name}
+    base_view_sql = f"SELECT * FROM {quote_ident(view_name)}"
     policy_sql = row.get("access_policy_sql")
 
     if not policy_sql:
-        return PoliciedRelation(relation_sql=base_view_sql, params={}, policied=False, table_id=resolved_id)
+        return PoliciedRelation(relation_sql=base_view_sql, params={}, policied=False, table_id=resolved_id, **names)
 
     if _is_admin_bypass(principal):
-        return PoliciedRelation(relation_sql=base_view_sql, params={}, policied=False, table_id=resolved_id)
+        return PoliciedRelation(relation_sql=base_view_sql, params={}, policied=False, table_id=resolved_id, **names)
 
     user_id, user_email, live_groups = _resolve_identity(principal, table_id=resolved_id)
     referenced, pattern_positioned = _policy_variable_usage(policy_sql, table_id=resolved_id)
@@ -291,7 +297,7 @@ def policied_relation(table_id: str, principal, *, dialect: str = "duckdb") -> P
     else:
         relation_sql = policy_sql
 
-    return PoliciedRelation(relation_sql=relation_sql, params=params, policied=True, table_id=resolved_id)
+    return PoliciedRelation(relation_sql=relation_sql, params=params, policied=True, table_id=resolved_id, **names)
 
 
 def _transpile_policy_to_bigquery(policy_sql: str, *, table_id: str) -> str:
@@ -729,6 +735,14 @@ def _scan_unparseable_for_policied_table(sql: str, principal, resolve) -> str | 
     return None
 
 
+def catalog_relation_sql(relation: PoliciedRelation) -> str:
+    if not (relation.policied and relation.name and relation.view_name):
+        return relation.relation_sql
+    if relation.name.lower() == relation.view_name.lower():
+        return relation.relation_sql
+    return policied_from_sql(relation, table_name=relation.name, source_sql=quote_ident(relation.view_name))
+
+
 def rewrite_sql(
     sql: str,
     principal,
@@ -869,7 +883,7 @@ def rewrite_sql(
         alias_node = alias_node.copy() if alias_node is not None else exp.TableAlias(this=table.this.copy())
 
         sentinel = f"__agnes_policy_{uuid.uuid4().hex}__"
-        sentinel_relation_sql[sentinel] = relation.relation_sql
+        sentinel_relation_sql[sentinel] = catalog_relation_sql(relation)
         table.replace(exp.Subquery(this=exp.Var(this=sentinel), alias=alias_node))
 
         merged_params.update(relation.params)
@@ -982,17 +996,29 @@ def policied_from_sql(relation: PoliciedRelation, *, table_name: str, source_sql
         raise ValueError("policied_from_sql() called on a non-policied relation -- use source_sql directly instead")
 
     body = relation.relation_sql
-    source_cte = f"{quote_ident(table_name)} AS (SELECT * FROM {source_sql})"
-
     try:
         with_node = _leading_with_node(sqlglot.parse_one(body, read="duckdb"))
     except Exception:
         with_node = None
 
+    authored_ctes = (
+        {(cte.alias_or_name or "").lower() for cte in with_node.expressions if isinstance(cte, exp.CTE)}
+        if with_node is not None
+        else set()
+    )
+    cte_names = [table_name]
+    if relation.view_name and relation.view_name.lower() != table_name.lower():
+        cte_names.append(relation.view_name)
+    source_ctes = [
+        f"{quote_ident(n)} AS (SELECT * FROM {source_sql})" for n in cte_names if n.lower() not in authored_ctes
+    ]
+    source_cte = ", ".join(source_ctes)
+
     if with_node is None:
-        # The common case: a plain SELECT. Byte-identical to what this
-        # function has always produced.
         return f"(WITH {source_cte} {relation.relation_sql})"
+
+    if not source_ctes:
+        return f"({body})"
 
     is_recursive = bool(with_node.args.get("recursive"))
     skip_tokens = 2 if is_recursive else 1
@@ -1056,7 +1082,7 @@ def effective_schema(table_id: str, principal) -> list[dict] | None:
 
     row = _resolve_table_row(relation.table_id)
     masked_names = masked_output_columns(row.get("access_policy_sql") or "")
-    base_ref = quote_ident(row["name"])
+    base_ref = quote_ident(view_name_for_registry_row(row))
 
     conn = get_analytics_db_readonly()
     try:
@@ -1367,7 +1393,12 @@ def _mapping_table_state(mapping_row: dict) -> tuple[str, Any]:
     sync -- never a live ``COUNT(*)``.
     """
     from src.repositories import sync_state_repo
-    from src.sync_state_key import COUNT_UNAVAILABLE_MARKER
+    from src.sync_state_key import (
+        COUNT_UNAVAILABLE_MARKER,
+        KEY_KIND_ID,
+        KEY_KIND_NAME,
+        KEY_KIND_UNKNOWN,
+    )
 
     if (mapping_row.get("query_mode") or "").lower() == "remote":
         return "remote_unknown", None
@@ -1386,13 +1417,23 @@ def _mapping_table_state(mapping_row: dict) -> tuple[str, Any]:
     # legacy one always won: zero rows on it vetoed a healthy mapping
     # table, and rows on it hid a mapping table that is genuinely empty
     # now (#1979, review follow-up).
+    #
+    # #2606: the row now says which of the two it is (`key_kind`), so a hit
+    # it contradicts is refused rather than taken -- an orphan keyed by the
+    # NAME of an unregistered table no longer answers for a live mapping
+    # table whose `id` happens to equal that name. A legacy `'unknown'` row
+    # (and every row on the DuckDB app-state backend, which has no such
+    # column) is still accepted from either direction, exactly as before.
     state = None
-    for key in dict.fromkeys((mapping_row.get("id"), mapping_row.get("name"))):
-        if not key:
+    for key, refuses in (
+        (mapping_row.get("id"), KEY_KIND_NAME),
+        (mapping_row.get("name"), KEY_KIND_ID),
+    ):
+        if not key or (state is not None):
             continue
-        state = sync_state_repo().get_table_state(key)
-        if state:
-            break
+        candidate = sync_state_repo().get_table_state(key)
+        if candidate and (candidate.get("key_kind") or KEY_KIND_UNKNOWN) != refuses:
+            state = candidate
 
     if not state:
         return "never_synced", None

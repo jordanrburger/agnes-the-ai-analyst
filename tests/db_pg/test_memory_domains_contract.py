@@ -23,6 +23,8 @@ import duckdb
 import pytest
 import sqlalchemy as sa
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -39,12 +41,22 @@ _SEED_ITEMS = (
     ("ki_req", "Third fact (required)", True),
 )
 
+_SEED_PERSONAL_ITEMS = (
+    ("ki_mine", "My note", False, "me@x.com"),
+    ("ki_theirs", "Their mandate", True, "them@x.com"),
+)
+
 
 def _seed_knowledge_items_duckdb(conn) -> None:
     for kid, title, required in _SEED_ITEMS:
         conn.execute(
             "INSERT INTO knowledge_items (id, title, is_required) VALUES (?, ?, ?)",
             [kid, title, required],
+        )
+    for kid, title, required, source_user in _SEED_PERSONAL_ITEMS:
+        conn.execute(
+            "INSERT INTO knowledge_items (id, title, is_required, is_personal, source_user) VALUES (?, ?, ?, TRUE, ?)",
+            [kid, title, required, source_user],
         )
 
 
@@ -54,6 +66,14 @@ def _seed_knowledge_items_pg(engine) -> None:
             conn.execute(
                 sa.text("INSERT INTO knowledge_items (id, title, is_required) VALUES (:id, :title, :req)"),
                 {"id": kid, "title": title, "req": required},
+            )
+        for kid, title, required, source_user in _SEED_PERSONAL_ITEMS:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO knowledge_items (id, title, is_required, is_personal, source_user) "
+                    "VALUES (:id, :title, :req, TRUE, :source_user)"
+                ),
+                {"id": kid, "title": title, "req": required, "source_user": source_user},
             )
 
 
@@ -69,13 +89,12 @@ def _make_duckdb_repo(tmp_path):
 
 def _make_pg_repo(pg_engine, monkeypatch):
     """Run migrations on the per-test PG engine, then return a PG repo."""
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     _seed_knowledge_items_pg(pg_engine)
 
@@ -265,6 +284,22 @@ def test_count_items_by_domain_consistent(repo):
     # A domain with no items has no row at all — callers .get() with a
     # known-zero default rather than expecting an entry.
     assert b not in counts
+
+
+def test_count_items_by_domain_hides_other_contributors_personal_items(repo):
+    did = repo.create(
+        name="P",
+        slug="cnt-personal",
+        description=None,
+        icon=None,
+        color=None,
+        created_by="u",
+    )
+    for item_id in ("ki_1", "ki_mine", "ki_theirs"):
+        repo.add_item(did, item_id, added_by="u")
+    assert repo.count_items_by_domain()[did] == (3, 1)
+    assert repo.count_items_by_domain(privileged=False, viewer_email="me@x.com")[did] == (2, 0)
+    assert repo.count_items_by_domain(privileged=False, viewer_email=None)[did] == (1, 0)
 
 
 def test_list_items_of_domain_projects_the_real_required_flag(repo):

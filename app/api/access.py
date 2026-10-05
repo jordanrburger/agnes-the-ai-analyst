@@ -17,7 +17,6 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime
-from typing import List, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -27,25 +26,29 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.resource_types import ResourceType, list_resource_types
-from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL, carrier_group_id
-from src.grant_scopes import audience_id as audience_of_grant
-from src.grant_scopes import grants_reaching_user
-from src.grant_scopes import normalize as normalize_scope
-from src.grant_scopes import takes_everyone_scope
-from src.grant_sources import ACCESS_PAGE, describe as describe_grant_source
-from src.grant_sources import section_for as grant_section
-from src.grant_sources import resolve_source
+from connectors.sharepoint import site_group_map
 from src.audit_helpers import log_safe
-from src.repositories.user_groups import SystemGroupProtected
-
+from src.grant_scopes import (
+    EVERYONE_TARGET_ID,
+    EVERYONE_TARGET_LABEL,
+    carrier_group_id,
+    grants_reaching_user,
+    takes_everyone_scope,
+)
+from src.grant_scopes import audience_id as audience_of_grant
+from src.grant_scopes import normalize as normalize_scope
+from src.grant_sources import ACCESS_PAGE, resolve_source
+from src.grant_sources import describe as describe_grant_source
+from src.grant_sources import section_for as grant_section
 from src.repositories import (
     audit_repo,
     resource_grants_repo,
+    tool_registry_repo,
     user_group_members_repo,
     user_groups_repo,
     users_repo,
-    tool_registry_repo,
 )
+from src.repositories.user_groups import SystemGroupProtected
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +65,7 @@ def _audit(
     actor_id: str,
     action: str,
     resource: str,
-    params: Optional[dict] = None,
+    params: dict | None = None,
 ) -> None:
     try:
         safe = None
@@ -93,10 +96,11 @@ _SYNC_MANAGED_SENTINELS: dict = {
         "Microsoft Entra ID group sync",
         "the Entra admin center",
     ),
+    "system:okta-sync": ("okta_managed_readonly", "Okta group sync", "the Okta admin console"),
 }
 
 
-def _sync_managed_reason(g: dict) -> Optional[tuple]:
+def _sync_managed_reason(g: dict) -> tuple | None:
     """Whether a group row is owned by an external sync writer — admin UI/
     API treat such rows as read-only. Returns the matching
     ``_SYNC_MANAGED_SENTINELS`` entry, or ``None`` when the group is
@@ -187,7 +191,7 @@ def _validate_resource_type(value: str) -> ResourceType:
 # ---------------------------------------------------------------------------
 
 
-@router.get("/resource-types", response_model=List[dict])
+@router.get("/resource-types", response_model=list[dict])
 async def get_resource_types(
     user: dict = Depends(require_admin),
 ):
@@ -207,7 +211,7 @@ async def get_resource_types(
 # ---------------------------------------------------------------------------
 
 
-def _search_corpus_files(q: str, limit: int) -> List[dict]:
+def _search_corpus_files(q: str, limit: int) -> list[dict]:
     """``corpus_file`` search: a real query, not a filter over
     ``_corpus_file_blocks()`` — that projection is now capped per
     collection (see its docstring) and would miss most files."""
@@ -243,7 +247,7 @@ def _search_corpus_files(q: str, limit: int) -> List[dict]:
     return out
 
 
-@router.get("/access/resources/{resource_type}/search", response_model=List[dict])
+@router.get("/access/resources/{resource_type}/search", response_model=list[dict])
 async def search_grantable_resources(
     resource_type: str,
     q: str = Query(..., min_length=2, max_length=200),
@@ -276,7 +280,7 @@ async def search_grantable_resources(
 
     spec = RESOURCE_TYPES[rtype]
     q_low = q_norm.lower()
-    out: List[dict] = []
+    out: list[dict] = []
     for block in spec.list_blocks():
         for item in block.get("items", []):
             hay = " ".join(
@@ -676,7 +680,7 @@ async def access_overview(
 class GroupResponse(BaseModel):
     id: str
     name: str
-    description: Optional[str] = None
+    description: str | None = None
     is_system: bool = False
     # 'system' | 'custom' | 'google_sync'. ``custom`` = created by an admin
     # via the UI/CLI (no system marker, no google-sync marker on
@@ -686,8 +690,8 @@ class GroupResponse(BaseModel):
     # membership for those rows, so the chip should advertise that, not
     # the seed mechanism. Unmapped Admin/Everyone stay 'system'.
     origin: str = "custom"
-    created_at: Optional[str] = None
-    created_by: Optional[str] = None
+    created_at: str | None = None
+    created_by: str | None = None
     member_count: int = 0
     grant_count: int = 0
     # True iff the row is owned by Google sync — admin UI hides edit/delete
@@ -700,17 +704,17 @@ class GroupResponse(BaseModel):
     # so operators can see *which* Workspace group is wired to the system
     # row. Null for regular google_sync rows (their email is already in
     # `name`) and for unmapped system rows.
-    mapped_email: Optional[str] = None
+    mapped_email: str | None = None
 
 
 class CreateGroupRequest(BaseModel):
     name: str
-    description: Optional[str] = None
+    description: str | None = None
 
 
 class UpdateGroupRequest(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
+    name: str | None = None
+    description: str | None = None
 
 
 def _derive_origin(g: dict) -> str:
@@ -745,7 +749,7 @@ def _derive_origin(g: dict) -> str:
     return "custom"
 
 
-def _mapped_email(g: dict) -> Optional[str]:
+def _mapped_email(g: dict) -> str | None:
     """The Workspace group email that funnels members into a system row.
 
     Only returns a value when the row is the seeded ``Admin`` system group
@@ -785,7 +789,7 @@ def _group_to_response(
     )
 
 
-@router.get("/groups", response_model=List[GroupResponse])
+@router.get("/groups", response_model=list[GroupResponse])
 async def list_groups(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -1066,6 +1070,10 @@ async def delete_group(
         f"group:{group_id}",
         {"name": g["name"]},
     )
+    try:
+        site_group_map.scrub_group_from_connections(group_id, actor_id=user["id"])
+    except Exception:
+        logger.exception("could not scrub deleted group %s from SharePoint site-group maps", group_id)
 
 
 # ---------------------------------------------------------------------------
@@ -1076,18 +1084,18 @@ async def delete_group(
 class MemberResponse(BaseModel):
     user_id: str
     email: str
-    name: Optional[str] = None
+    name: str | None = None
     active: bool = True
     source: str
-    added_at: Optional[str] = None
-    added_by: Optional[str] = None
+    added_at: str | None = None
+    added_by: str | None = None
 
 
 class AddMemberRequest(BaseModel):
     email: str
 
 
-@router.get("/groups/{group_id}/members", response_model=List[MemberResponse])
+@router.get("/groups/{group_id}/members", response_model=list[MemberResponse])
 async def list_members(
     group_id: str,
     user: dict = Depends(require_admin),
@@ -1174,6 +1182,11 @@ async def remove_member(
             status_code=409,
             detail="Cannot remove the last admin — at least one user must remain in the Admin group",
         )
+    if group["name"] == "Everyone":
+        raise HTTPException(
+            status_code=409,
+            detail="Everyone is automatic membership — every active account belongs to it and it cannot be removed individually",
+        )
     # Only delete admin-source rows from this endpoint. Google-sync rows
     # rebuild themselves on next login; system_seed rows survive deploys.
     removed = members.remove_member(user_id, group_id, require_source="admin")
@@ -1202,15 +1215,15 @@ class GrantResponse(BaseModel):
     group_name: str
     resource_type: str
     resource_id: str
-    assigned_at: Optional[str] = None
-    assigned_by: Optional[str] = None
+    assigned_at: str | None = None
+    assigned_by: str | None = None
     # v49: 'available' | 'required' — Required tier is in-stack by default
     # for every group member without an explicit subscription.
     requirement: str = "available"
     # WHO the grant reaches: null for the members of `group_id`, 'everyone'
     # for every account. When set, `group_id`/`group_name` name the CARRIER
     # row the scope is stored on and must not be read as the audience.
-    scope: Optional[str] = None
+    scope: str | None = None
 
 
 class CreateGrantRequest(BaseModel):
@@ -1230,7 +1243,7 @@ class CreateGrantRequest(BaseModel):
     # admin's "required" pick as "available" — looks like the save
     # silently failed. Default kept at None so callers that don't
     # explicitly pass a value still land at DB's column default.
-    requirement: Optional[str] = None
+    requirement: str | None = None
     # ``'everyone'`` makes this grant reach every account rather than the
     # members of ``group_id``. This is the ONE writer of that state — an
     # admin used to reach it by marking a plugin "system" on
@@ -1238,7 +1251,7 @@ class CreateGrantRequest(BaseModel):
     # its own vocabulary, and applied to plugins only. Withheld for the four
     # types where "everyone" is not a coherent audience
     # (``grant_scopes.SCOPE_WITHHELD_TYPES``).
-    scope: Optional[str] = None
+    scope: str | None = None
 
 
 def _grant_to_response(g: dict) -> GrantResponse:
@@ -1255,10 +1268,10 @@ def _grant_to_response(g: dict) -> GrantResponse:
     )
 
 
-@router.get("/grants", response_model=List[GrantResponse])
+@router.get("/grants", response_model=list[GrantResponse])
 async def list_grants(
-    resource_type: Optional[str] = None,
-    group_id: Optional[str] = None,
+    resource_type: str | None = None,
+    group_id: str | None = None,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -1326,6 +1339,14 @@ async def reconcile_everyone_scope(
     return report
 
 
+def _refuse_purchased_grant(grant: dict, user: dict, surface: str) -> None:
+    if grant.get("resource_type") != "mcp_source":
+        return
+    from app.api.mcp_policy import refuse_purchased_access_source
+
+    refuse_purchased_access_source(grant.get("resource_id"), user_id=user.get("id"), surface=surface)
+
+
 @router.post("/grants", response_model=GrantResponse, status_code=201)
 async def create_grant(
     payload: CreateGrantRequest,
@@ -1333,6 +1354,23 @@ async def create_grant(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     rt = _validate_resource_type(payload.resource_type)
+    if rt.value == "artifact":
+        # Artifact sharing has ONE writer, the sharing API: it takes the
+        # artifact's reach lock, checks the live-data audience and bumps
+        # `share_generation` so data tokens minted under the old reach die.
+        # A grant minted here did none of that (formal/artifact_sharing,
+        # PR #2969 decision 3). Existing rows keep working and stay
+        # listable/deletable here.
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "use_artifact_sharing",
+                "message": (
+                    "Artifacts are shared through the sharing API, not the generic grant API: "
+                    "PUT /api/sharing/artifact/{id} or `agnes artifact share ARTIFACT --group G --level reader`."
+                ),
+            },
+        )
     # Feature gate: refuse to mint grants for a resource type disabled by
     # `is_resource_type_enabled` (all types are enabled unconditionally as of
     # v19 — this exists for a future type whose runtime enforcement isn't
@@ -1347,6 +1385,10 @@ async def create_grant(
         )
     if not payload.resource_id.strip():
         raise HTTPException(status_code=400, detail="resource_id is required")
+    if rt.value == "mcp_source":
+        from app.api.mcp_policy import refuse_purchased_access_source
+
+        refuse_purchased_access_source(payload.resource_id.strip(), user_id=user.get("id"), surface="grant_create")
     if not user_groups_repo().get(payload.group_id):
         raise HTTPException(status_code=404, detail="Group not found")
     grants = resource_grants_repo()
@@ -1533,6 +1575,7 @@ async def update_grant_requirement(
     existing = grants.get(grant_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Grant not found")
+    _refuse_purchased_grant(existing, user, "grant_update")
     if payload.requirement == "required":
         _reject_required_on_user_published(
             _validate_resource_type(existing["resource_type"]),
@@ -1617,6 +1660,7 @@ async def delete_grant(
     existing = grants.get(grant_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Grant not found")
+    _refuse_purchased_grant(existing, user, "grant_delete")
 
     # The v39 guard that refused this delete for an Automatic-for-everyone
     # plugin is gone, with the fanout that made it necessary. Marking a plugin
@@ -1684,8 +1728,8 @@ class UserMembershipResponse(BaseModel):
     # membership chips identically to the user list and the groups page.
     origin: str = "custom"
     source: str
-    added_at: Optional[str] = None
-    added_by: Optional[str] = None
+    added_at: str | None = None
+    added_by: str | None = None
 
 
 class AddUserToGroupRequest(BaseModel):
@@ -1694,7 +1738,7 @@ class AddUserToGroupRequest(BaseModel):
 
 @router.get(
     "/users/{user_id}/memberships",
-    response_model=List[UserMembershipResponse],
+    response_model=list[UserMembershipResponse],
 )
 async def list_user_memberships(
     user_id: str,
@@ -1807,6 +1851,11 @@ async def remove_user_from_group(
             status_code=409,
             detail="Cannot remove the last admin — at least one user must remain in the Admin group",
         )
+    if group["name"] == "Everyone":
+        raise HTTPException(
+            status_code=409,
+            detail="Everyone is automatic membership — every active account belongs to it and it cannot be removed individually",
+        )
     members = user_group_members_repo()
     removed = members.remove_member(user_id, group_id, require_source="admin")
     if not removed:
@@ -1833,15 +1882,15 @@ class EffectiveAccessItem(BaseModel):
     #: is typically not a member of it, so naming it would answer the reader's
     #: "through which of their groups?" with a group that has nothing to do
     #: with them.
-    via_groups: List[dict]
+    via_groups: list[dict]
     #: Human name for `resource_id`, resolved through the SAME
     #: `ResourceTypeSpec.list_blocks()` projection `/api/admin/access-overview`
     #: uses, so the two surfaces cannot disagree about what a thing is called.
     #: Falls back to the id when a grant no longer resolves — a dangling grant
     #: is a real state and must render as itself rather than vanish.
-    name: Optional[str] = None
+    name: str | None = None
     #: Where a reader can open the thing, when the type has a page for it.
-    href: Optional[str] = None
+    href: str | None = None
     #: True when the id could not be resolved to a live resource at all.
     unresolved: bool = False
 
@@ -1892,7 +1941,7 @@ def _resource_display_index(types_needed: set) -> dict:
             continue
         try:
             blocks = spec.list_blocks()
-        except Exception:  # noqa: BLE001
+        except Exception:
             # One unreadable projection must not blank the whole page; those
             # rows fall back to their ids.
             logger.exception("effective-access: list_blocks failed for %s", raw)
@@ -1932,7 +1981,7 @@ class TablePolicyDiagnosis(BaseModel):
     """
 
     applies: bool
-    rows_visible: Optional[int] = None
+    rows_visible: int | None = None
     # 'ok' | 'empty_slice' | 'mapping_empty' | 'policy_error'
     # | 'identity_unresolvable' | 'not_granted'
     #
@@ -1945,7 +1994,7 @@ class TablePolicyDiagnosis(BaseModel):
     # read -- reporting only the readable ones made the absent tables
     # indistinguishable from tables that do not exist.
     reason: str
-    note: Optional[str] = None
+    note: str | None = None
 
 
 class TableAccessDiagnosis(BaseModel):
@@ -1960,7 +2009,7 @@ class TableAccessDiagnosis(BaseModel):
 
 class EffectiveAccessResponse(BaseModel):
     is_admin: bool
-    items: List[EffectiveAccessItem]
+    items: list[EffectiveAccessItem]
     # §10.2 — one entry per table this principal can actually read, in the
     # STACK-GATED sense `src.rbac.get_accessible_tables` already uses for
     # authorization — NOT the legacy per-table `resource_grants` rows
@@ -1969,7 +2018,7 @@ class EffectiveAccessResponse(BaseModel):
     # access flows entirely through a data-package stack `items` would
     # carry zero `resource_type='table'` rows at all). Additive: `items`
     # keeps its existing shape and meaning untouched.
-    tables: List[TableAccessDiagnosis] = []
+    tables: list[TableAccessDiagnosis] = []
 
 
 def _table_access_diagnoses(
@@ -1977,7 +2026,7 @@ def _table_access_diagnoses(
     conn: duckdb.DuckDBPyConnection,
     *,
     include_unreachable: bool = False,
-) -> List[TableAccessDiagnosis]:
+) -> list[TableAccessDiagnosis]:
     """§10.2 — one :class:`TableAccessDiagnosis` per table ``principal`` can
     actually read. Internal tables (``agnes_sessions`` / ``_telemetry`` /
     ``_audit``) have their own row-level RBAC and no ``table_registry`` row
@@ -2151,14 +2200,14 @@ def _count_through_relation(relation) -> int:
     own SELECT in an outer COUNT, bound with its own params, against the
     analytics connection every registered table's master view lives on.
     """
-    from src.access_policy import PolicyError
+    from src.access_policy import PolicyError, catalog_relation_sql
     from src.db import get_analytics_db_readonly
 
     conn = get_analytics_db_readonly()
     try:
         try:
             return conn.execute(
-                f"SELECT COUNT(*) FROM ({relation.relation_sql}) AS __agnes_effective_access_count__",
+                f"SELECT COUNT(*) FROM ({catalog_relation_sql(relation)}) AS __agnes_effective_access_count__",
                 relation.params,
             ).fetchone()[0]
         except Exception as exc:
@@ -2259,20 +2308,20 @@ class LibraryPreviewItem(BaseModel):
     # available only once subscribed) — the delivery half of the answer.
     materialized: bool
     # The analyst page for the row, when a slug exists to link to.
-    href: Optional[str] = None
+    href: str | None = None
 
 
 class LibraryPreviewSection(BaseModel):
     kind: str
     label: str
-    items: List[LibraryPreviewItem]
+    items: list[LibraryPreviewItem]
 
 
 class LibraryPreviewResponse(BaseModel):
     # 'auto' (every grant is a membership) or 'classic' (available grants
     # need a subscription) — the UI words the not-in-stack state off this.
     mode: str
-    sections: List[LibraryPreviewSection]
+    sections: list[LibraryPreviewSection]
 
 
 @router.get(

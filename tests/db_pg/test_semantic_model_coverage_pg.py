@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _COVERAGE = "/api/admin/semantic-model/coverage"
@@ -25,13 +27,12 @@ def pg_state(pg_engine, tmp_path, monkeypatch):
     """Postgres app-state backend, migrated to head, repos routed to it."""
     import importlib
 
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
@@ -628,7 +629,7 @@ class TestTheCli:
 
     Under ``admin`` since #1707 Block 6 — the endpoints are all
     ``require_admin``. The old ``agnes semantic-model coverage …`` spelling
-    still runs as a hidden deprecated alias (covered in
+    was a hidden deprecated alias and is gone (pinned in
     ``tests/test_cli_semantic_consolidation.py``).
 
     Lives here rather than in ``tests/test_cli_api_parity.py``: that harness

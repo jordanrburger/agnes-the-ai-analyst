@@ -5,9 +5,9 @@ from datetime import UTC
 from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -352,8 +352,31 @@ class TestAuthImportToken:
         assert token_file.exists()
         data = json.loads(token_file.read_text())
         # v19: token.json no longer carries a role label (auth derives admin
-        # from group memberships server-side).
-        assert data == {"access_token": token, "email": "bob@example.com"}
+        # from group memberships server-side). It does record the server the
+        # token was issued for, so `get_token()` never sends it elsewhere.
+        assert data == {"access_token": token, "email": "bob@example.com", "server": "http://example.test"}
+
+    def test_import_token_asks_for_the_token_without_echo_when_omitted(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("AGNES_SERVER", "http://example.test")
+        token = self._make_jwt(email="bob@example.com")
+
+        with self._mock_verify(200):
+            result = runner.invoke(app, ["auth", "import-token"], input=token + "\n")
+
+        assert result.exit_code == 0, result.output
+        assert "Token:" in result.output
+        assert token not in result.output
+        data = json.loads((tmp_path / "config" / "token.json").read_text())
+        assert data["access_token"] == token
+
+    def test_import_token_with_an_empty_prompt_answer_exits_1(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("AGNES_SERVER", "http://example.test")
+
+        with self._mock_verify(200):
+            result = runner.invoke(app, ["auth", "import-token"], input="\n")
+
+        assert result.exit_code == 1
+        assert not (tmp_path / "config" / "token.json").exists()
 
     def test_import_token_401_does_not_overwrite_existing(self, tmp_path, monkeypatch):
         """A 401 response aborts import and leaves the prior token file untouched."""
@@ -429,7 +452,7 @@ class TestAuthImportToken:
         assert ok_result.exit_code == 0, ok_result.output
         token_file = tmp_path / "config" / "token.json"
         data = json.loads(token_file.read_text())
-        assert data == {"access_token": token, "email": "carol@example.com"}
+        assert data == {"access_token": token, "email": "carol@example.com", "server": "http://example.test"}
 
     def _mock_verify_raises(self, exc):
         """Patch cli.commands.auth.httpx.Client so the verify GET raises `exc`."""
@@ -454,6 +477,7 @@ class TestAuthImportToken:
         assert json.loads(token_file.read_text()) == {
             "access_token": token,
             "email": "erin@example.com",
+            "server": "http://example.test",
         }
 
     def test_import_token_read_timeout_proceeds_with_warning(self, tmp_path, monkeypatch):
@@ -472,6 +496,7 @@ class TestAuthImportToken:
         assert json.loads(token_file.read_text()) == {
             "access_token": token,
             "email": "frank@example.com",
+            "server": "http://example.test",
         }
 
     def test_import_token_connect_error_still_aborts(self, tmp_path, monkeypatch):
@@ -504,11 +529,13 @@ class TestAuthImportToken:
 
 class TestAuthWhoami:
     def test_whoami_no_token(self):
-        """Whoami exits when no token is stored."""
+        """Whoami exits when no token is stored, via the shared
+        `not_signed_in` typed error (task-9 review I-3)."""
         with patch("cli.commands.auth.get_token", return_value=None):
             result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 1
-        assert "Not logged in" in result.output
+        assert "Not signed in" in result.output
+        assert "agnes auth login" in result.output
 
     def test_whoami_sandbox_reports_brokered_identity(self, monkeypatch):
         """In a chat sandbox (AGNES_SESSION_ID set, no token by design) whoami
@@ -557,6 +584,17 @@ class TestAuthWhoami:
         assert "Not logged in" not in result.output
         assert "brokered session identity" in result.output
 
+    @staticmethod
+    def _mock_unreachable_server():
+        """task-7-review I-6: these legacy-decode tests exercise the
+        OFFLINE fallback (`GET /api/me` never answers), so `_fetch_me` must
+        be mocked to fail deterministically — never left to make a real,
+        unmocked HTTP call to `http://localhost:8000` that only "worked" by
+        luck (nothing listening there on the reviewer's/CI's machine)."""
+        import httpx
+
+        return patch("cli.commands.auth._fetch_me", side_effect=httpx.ConnectError("connection refused"))
+
     def test_whoami_valid_token(self):
         """Whoami decodes JWT and shows user info. v19: no role claim."""
         import jwt as pyjwt
@@ -568,14 +606,17 @@ class TestAuthWhoami:
         )
         with patch("cli.commands.auth.get_token", return_value=token):
             with patch("cli.commands.auth.get_server_url", return_value="http://localhost:8000"):
-                result = runner.invoke(app, ["auth", "whoami"])
+                with self._mock_unreachable_server():
+                    with patch("cli.commands.auth._fetch_external_identity", return_value=None):
+                        result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 0
         assert "alice@example.com" in result.output
 
     def test_whoami_invalid_token(self):
         """Whoami with garbled token exits with error."""
-        with patch("cli.commands.auth.get_token", return_value="not.a.jwt"):
-            result = runner.invoke(app, ["auth", "whoami"])
+        with patch("cli.commands.auth.get_token", return_value="not.a.jwt"), self._mock_unreachable_server():
+            with patch("cli.commands.auth._fetch_external_identity", return_value=None):
+                result = runner.invoke(app, ["auth", "whoami"])
         # May succeed or fail depending on jwt decode — either way no traceback
         assert result.exit_code in (0, 1)
 
@@ -593,7 +634,9 @@ class TestAuthWhoami:
         )
         with patch("cli.commands.auth.get_token", return_value=token):
             with patch("cli.commands.auth.get_server_url", return_value="http://localhost:8000"):
-                result = runner.invoke(app, ["auth", "whoami"])
+                with self._mock_unreachable_server():
+                    with patch("cli.commands.auth._fetch_external_identity", return_value=None):
+                        result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 0
         assert "Token:" in result.output
         assert "valid until" in result.output
@@ -605,16 +648,18 @@ class TestAuthWhoami:
         token = pyjwt.encode({"email": "alice@example.com"}, "secret", algorithm="HS256")
         with patch("cli.commands.auth.get_token", return_value=token):
             with patch("cli.commands.auth.get_server_url", return_value="http://localhost:8000"):
-                result = runner.invoke(app, ["auth", "whoami"])
+                with self._mock_unreachable_server():
+                    with patch("cli.commands.auth._fetch_external_identity", return_value=None):
+                        result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 0
         assert "expiry unknown" in result.output
 
 
 def test_da_login_sends_password(monkeypatch):
     import httpx
-    from typer.testing import CliRunner
 
     from cli.commands import auth as auth_mod
+    from tests._cli import CliRunner
 
     captured = {}
 
@@ -646,10 +691,10 @@ def test_da_login_sends_password(monkeypatch):
 
 def test_da_auth_token_create_calls_api(monkeypatch):
     import httpx
-    from typer.testing import CliRunner
 
     from cli.commands import tokens as tok_mod
     from cli.commands.auth import auth_app
+    from tests._cli import CliRunner
 
     captured = {}
 
@@ -694,3 +739,21 @@ def test_resolve_verify_timeout(raw, expected):
     from cli.commands.auth import _resolve_verify_timeout
 
     assert _resolve_verify_timeout(raw) == expected
+
+
+def test_refresh_groups_shows_server_message_for_a_refusal(monkeypatch):
+    import httpx
+
+    message = "This account does not sign in with Google, so it has no Workspace groups to refresh."
+    body = {"detail": {"error": "not_google_account", "message": message}}
+    monkeypatch.setattr("cli.commands.auth.get_token", lambda: "test-token")
+    monkeypatch.setattr("cli.commands.auth.get_server_url", lambda: "http://example.test")
+    monkeypatch.setattr(
+        httpx.Client,
+        "post",
+        lambda self, url, **kw: httpx.Response(409, json=body, request=httpx.Request("POST", url)),
+    )
+    result = runner.invoke(app, ["auth", "refresh-groups"])
+    assert result.exit_code == 1
+    assert message in result.output
+    assert "{'error'" not in result.output

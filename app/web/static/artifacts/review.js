@@ -1,0 +1,1332 @@
+/* The review shell — the TRUSTED half of spec §8.4.
+ *
+ * The trust boundary, stated once: the document under review runs in an
+ * opaque origin inside `<iframe sandbox="allow-scripts">`, and everything it
+ * says arrives here as a `postMessage`. This file therefore treats every
+ * message as untrusted DATA:
+ *
+ *   - `event.source` must be the review frame's own window. `event.origin` is
+ *     the string "null" for a sandboxed frame, so it cannot be used as the
+ *     check — the source identity can.
+ *   - every field is schema-checked (`readSelection` / `readAnchored`): the
+ *     right type, a length bound, and nothing else carried through.
+ *
+ * And the part that makes a forged selection harmless: the SERVER verifies
+ * that `selector.exact` occurs in the referenced version's text before it
+ * creates a thread (422 `anchor_not_found`). An author script can propose a
+ * wrong quote from its own document and nothing more.
+ *
+ * All comment reads and writes go to the reader host's own routes
+ * (`/p/{share_id}/comments…`) with `credentials: "same-origin"`, so the
+ * viewer cookie and the unlock cookie ride along and no main-origin
+ * credential is involved at any point.
+ *
+ * Two kinds of comment share the list: a PASSAGE comment (a quote, made by
+ * selecting text in the document) and a DOCUMENT comment (Markdown about the
+ * whole version — typically what someone's assistant sent). Each has a
+ * status: open / addressed (in vN) / dismissed, which only an Editor moves;
+ * the author may withdraw their own open comment.
+ */
+(function () {
+  "use strict";
+
+  var script = document.currentScript;
+  var SHARE = script ? String(script.getAttribute("data-share") || "") : "";
+  if (!SHARE) { return; }
+  var PATH = "/p/" + encodeURIComponent(SHARE);
+
+  var MAX_QUOTE = 2000;
+  var MAX_BODY = 20000;
+  var MAX_DOCUMENT_BODY = 200 * 1024;
+  var LIVE_INTERVAL_MS = 10000;
+  var SCROLL_GRACE_MS = 4000;
+  var RESTART_RETRY_MS = 10000;
+  var RESTART_RETRY_LIMIT_MS = 180000;
+  var RESTARTING = "Agnes is restarting. Your text is kept here; send it again in a minute.";
+  var WAITING = "Agnes is restarting. Your text is kept and will be sent automatically when it is back.";
+
+  var threads = [];
+  var drafts = {};
+  var anchored = {};
+  var selection = null;
+  var activeId = null;
+  var headVersion = null;
+  var canComment = false;
+  var canModerate = false;
+  var docScrollY = null;
+  var docLoadedAt = Date.now();
+  var liveSnapshot = null;
+  var mentionStores = {};
+  var targetReplyId = null;
+  var busy = {};
+  var failures = {};
+  var composerSend = null;
+  var peopleFilter = [];
+  var peopleNames = {};
+  var STATUS_FILTER_KEY = "agnes.review.status-filter";
+  var STATUS_FILTERS = ["all", "open", "addressed", "dismissed"];
+  var THREAD_ORDER_KEY = "agnes.review.thread-order";
+  var THREAD_ORDERS = ["newest", "oldest"];
+  var statusFilter = storedChoice(STATUS_FILTER_KEY, STATUS_FILTERS, "open");
+  var threadOrder = storedChoice(THREAD_ORDER_KEY, THREAD_ORDERS, "newest");
+  var peopleSearch = "";
+  var filterMenuOpen = false;
+  var peopleListOpen = false;
+  var pendingFocusKey = null;
+  var pinnedOnOpen = [];
+  var MENTION_DEBOUNCE_MS = 200;
+  var MOBILE_QUERY = "(max-width: 55rem)";
+  var VIEW_LABELS = {
+    "comments": "Comments",
+    "composing-passage": "Comment on selection",
+    "composing-document": "Comment on the whole document"
+  };
+  var mview = "reading";
+  var pendingSelection = null;
+  var backThreadId = null;
+  var openerNode = null;
+  var viewportFrame = null;
+  var actionPressedAt = 0;
+  var ACTION_PRESS_GRACE_MS = 1500;
+
+  function $(id) { return document.getElementById(id); }
+  function show(node, on) { if (node) { node.hidden = !on; } }
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) { node.className = cls; }
+    if (text !== undefined && text !== null) { node.textContent = String(text); }
+    return node;
+  }
+
+  function openLinksOutside(fragment) {
+    fragment.querySelectorAll("a[href]").forEach(function (link) {
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener noreferrer");
+    });
+  }
+
+  function markdownBody(text) {
+    var source = text || "";
+    if (!window.AgnesMarkdown) { return el("p", "rv-text", source); }
+    var node = el("div", "rv-text rv-md");
+    node.innerHTML = window.AgnesMarkdown.render(source, openLinksOutside, { breaks: true });
+    return node;
+  }
+
+  function badge(text, kind) {
+    return el("span", "badge" + (kind ? " badge--" + kind : ""), text);
+  }
+
+  function setError(node, message) {
+    if (!node) { return; }
+    node.classList.remove("wait");
+    node.textContent = message || "";
+    node.hidden = !message;
+  }
+
+  function setWaiting(node) {
+    if (!node) { return; }
+    setError(node, WAITING);
+    node.classList.add("wait");
+  }
+
+  function when(value) {
+    return String(value || "").replace("T", " ").replace("+00:00", "");
+  }
+
+  function who(row) {
+    if (row && row.author_name) { return String(row.author_name); }
+    return "unknown";
+  }
+
+  function statusLabel(thread) {
+    if (thread.status === "addressed") {
+      return thread.addressed_in_version ? "addressed in v" + thread.addressed_in_version : "addressed";
+    }
+    return thread.status === "dismissed" ? "dismissed" : "open";
+  }
+
+  /* ------------------------------------------------------------- fetch */
+
+  function headers(withBody) {
+    var out = {};
+    if (withBody) { out["Content-Type"] = "application/json"; }
+    return out;
+  }
+
+  function message(status, data, text) {
+    if (data && typeof data.message === "string") { return data.message; }
+    if (data && typeof data.error === "string") { return data.error; }
+    if (data && typeof data.detail === "string") { return data.detail; }
+    if (status === 502 || status === 503 || status === 504) { return RESTARTING; }
+    if (text && text.trim().charAt(0) !== "<") { return "HTTP " + status + ": " + text.slice(0, 300); }
+    return "HTTP " + status;
+  }
+
+  function call(path, options) {
+    var opts = options || {};
+    var hasBody = opts.body !== undefined;
+    return fetch(PATH + path, {
+      method: opts.method || "GET",
+      credentials: "same-origin",
+      headers: headers(hasBody),
+      body: hasBody ? JSON.stringify(opts.body) : undefined
+    }).then(function (resp) {
+      return resp.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (err) { data = null; }
+        if (!resp.ok) {
+          var err2 = new Error(message(resp.status, data, text));
+          err2.status = resp.status;
+          throw err2;
+        }
+        return data;
+      });
+    });
+  }
+
+  function restarting(err) {
+    return err.status === 502 || err.status === 503;
+  }
+
+  function send(path, options, hooks) {
+    var started = Date.now();
+    function expired() { return Date.now() - started >= RESTART_RETRY_LIMIT_MS; }
+    function pause() {
+      return new Promise(function (resolve) { window.setTimeout(resolve, RESTART_RETRY_MS); });
+    }
+    function stopIfCancelled() {
+      if (!hooks.cancelled || !hooks.cancelled()) { return; }
+      var err = new Error("cancelled");
+      err.cancelled = true;
+      throw err;
+    }
+    function retry() {
+      stopIfCancelled();
+      if (!hooks.landed) { return attempt(); }
+      return call("/comments").then(function (data) {
+        stopIfCancelled();
+        if (hooks.landed((data && data.threads) || [])) { return data; }
+        if (expired()) { throw new Error(RESTARTING); }
+        return attempt();
+      }, function (err) {
+        if (!restarting(err) || expired()) { throw err; }
+        return pause().then(retry);
+      });
+    }
+    function attempt() {
+      return call(path, options).catch(function (err) {
+        if (!restarting(err) || expired()) { throw err; }
+        if (hooks.onWait) { hooks.onWait(); }
+        return pause().then(retry);
+      });
+    }
+    return attempt();
+  }
+
+  function countMyThreads(list, body) {
+    return list.filter(function (t) { return t.mine && t.body === body; }).length;
+  }
+
+  function countReplies(list, threadId, body) {
+    var thread = list.filter(function (t) { return t.id === threadId; })[0];
+    if (!thread) { return 0; }
+    return (thread.replies || []).filter(function (r) { return r.body === body; }).length;
+  }
+
+  function threadLink(threadId) {
+    return location.origin + PATH + "/review#rv-thread-" + threadId;
+  }
+
+  function replyLink(replyId) {
+    return location.origin + PATH + "/review#rv-reply-" + replyId;
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text);
+    }
+    return new Promise(function (resolve, reject) {
+      var field = document.createElement("textarea");
+      field.value = text;
+      document.body.appendChild(field);
+      field.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
+      document.body.removeChild(field);
+      if (ok) { resolve(); } else { reject(new Error("copy failed")); }
+    });
+  }
+
+  function copyButton(getLink) {
+    var node = el("button", "btn btn-sm", "Copy link");
+    node.type = "button";
+    node.addEventListener("click", function (event) {
+      event.stopPropagation();
+      copyText(getLink()).then(function () {
+        node.textContent = "Link copied";
+      }, function () {
+        node.textContent = "Copy failed";
+      }).then(function () {
+        window.setTimeout(function () { node.textContent = "Copy link"; }, 1500);
+      });
+    });
+    return node;
+  }
+
+  function attachMentions(box, storeKey, threadId) {
+    var store = mentionStores[storeKey] || (mentionStores[storeKey] = {});
+    var popup = null;
+    var options = [];
+    var selected = 0;
+    var timer = null;
+    var token = null;
+
+    function close() {
+      if (popup) { popup.remove(); popup = null; }
+      options = [];
+      token = null;
+    }
+
+    function tokenBeforeCaret() {
+      var upto = box.value.slice(0, box.selectionStart);
+      var match = /(^|\s)@([^\s@]{1,40})$/.exec(upto);
+      if (!match) { return null; }
+      return { query: match[2], start: upto.length - match[2].length - 1 };
+    }
+
+    function choose(person) {
+      var label = String(person.name || person.email || "");
+      Object.keys(store).forEach(function (other) {
+        if (other !== person.user_id && store[other] === label) { label = label + " (" + person.email + ")"; }
+      });
+      var end = box.selectionStart;
+      box.value = box.value.slice(0, token.start) + "@" + label + " " + box.value.slice(end);
+      var caret = token.start + label.length + 2;
+      box.setSelectionRange(caret, caret);
+      store[person.user_id] = label;
+      box.dispatchEvent(new Event("input"));
+      close();
+      box.focus();
+    }
+
+    function paint() {
+      if (!popup) {
+        popup = el("ul", "rv-mentions");
+        box.parentNode.insertBefore(popup, box.nextSibling);
+      }
+      popup.textContent = "";
+      options.forEach(function (person, index) {
+        var row = el("li", "rv-mention" + (index === selected ? " is-selected" : ""));
+        row.appendChild(el("span", "rv-who", person.name || person.email));
+        row.appendChild(el("span", "rv-when", person.email));
+        row.addEventListener("mousedown", function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          choose(person);
+        });
+        popup.appendChild(row);
+      });
+    }
+
+    function search() {
+      var found = tokenBeforeCaret();
+      if (!found) { close(); return; }
+      token = found;
+      var path = "/comments/mentionable?q=" + encodeURIComponent(found.query) +
+        (threadId ? "&thread=" + encodeURIComponent(threadId) : "");
+      call(path).then(function (data) {
+        var current = tokenBeforeCaret();
+        if (!current || current.query !== found.query || current.start !== found.start) { return; }
+        token = current;
+        options = (data && data.data) || [];
+        selected = 0;
+        if (options.length) { paint(); } else { close(); }
+      }, close);
+    }
+
+    box.addEventListener("input", function () {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(search, MENTION_DEBOUNCE_MS);
+    });
+    box.addEventListener("click", function (event) { event.stopPropagation(); });
+    box.addEventListener("blur", function () { window.setTimeout(close, 150); });
+    box.addEventListener("keydown", function (event) {
+      if (!popup || !options.length) { return; }
+      if (event.key === "ArrowDown") { selected = (selected + 1) % options.length; paint(); event.preventDefault(); }
+      else if (event.key === "ArrowUp") { selected = (selected + options.length - 1) % options.length; paint(); event.preventDefault(); }
+      else if (event.key === "Enter" || event.key === "Tab") { choose(options[selected]); event.preventDefault(); }
+      else if (event.key === "Escape") { close(); event.preventDefault(); }
+    });
+
+    return {
+      collect: function () {
+        var remaining = box.value;
+        return Object.keys(store).sort(function (a, b) {
+          return store[b].length - store[a].length;
+        }).filter(function (userId) {
+          var at = remaining.indexOf("@" + store[userId]);
+          if (at === -1) { return false; }
+          remaining = remaining.slice(0, at) + remaining.slice(at + store[userId].length + 1);
+          return true;
+        });
+      },
+      reset: function () { mentionStores[storeKey] = {}; store = mentionStores[storeKey]; }
+    };
+  }
+
+  /* --------------------------------------------- message schema checks */
+
+  /* A selection the frame proposed. Every field is coerced to a bounded
+     string; anything else is rejected outright rather than "cleaned". */
+  function readSelection(data) {
+    if (!data || typeof data.exact !== "string") { return null; }
+    var exact = data.exact.slice(0, MAX_QUOTE);
+    if (!exact.replace(/\s+/g, "")) { return null; }
+    return {
+      exact: exact,
+      prefix: typeof data.prefix === "string" ? data.prefix.slice(0, 200) : "",
+      suffix: typeof data.suffix === "string" ? data.suffix.slice(0, 200) : "",
+      pending: data.pending === true
+    };
+  }
+
+  /* Which thread ids anchored. Only ids we ALREADY know are accepted, so the
+     frame cannot invent a thread by naming one. */
+  function readAnchored(data) {
+    var known = {};
+    threads.forEach(function (t) { known[String(t.id)] = true; });
+    var out = {};
+    var list = Array.isArray(data && data.tids) ? data.tids : [];
+    for (var i = 0; i < list.length; i++) {
+      var tid = String(list[i]);
+      if (known[tid]) { out[tid] = true; }
+    }
+    return out;
+  }
+
+  /* ------------------------------------------------------------ render */
+
+  function fold(text) {
+    return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+
+  function personKey(row) {
+    if (row && row.author_key) { return "k:" + row.author_key; }
+    return "n:" + who(row);
+  }
+
+  function threadKeys(thread) {
+    var keys = {};
+    keys[personKey(thread)] = true;
+    (thread.replies || []).forEach(function (reply) { keys[personKey(reply)] = true; });
+    return keys;
+  }
+
+  function participants() {
+    var map = {};
+    threads.forEach(function (thread) {
+      var seen = {};
+      [thread].concat(thread.replies || []).forEach(function (row) {
+        var key = personKey(row);
+        var entry = map[key] || (map[key] = { key: key, name: who(row), count: 0, mine: false });
+        if (row.mine) { entry.mine = true; }
+        if (!seen[key]) { seen[key] = true; entry.count += 1; }
+      });
+    });
+    return Object.keys(map).map(function (key) { return map[key]; });
+  }
+
+  function threadVisible(thread) {
+    if (statusFilter !== "all" && (thread.status || "open") !== statusFilter) { return false; }
+    if (!peopleFilter.length) { return true; }
+    var keys = threadKeys(thread);
+    return peopleFilter.some(function (key) { return keys[key]; });
+  }
+
+  function visibleThreads() { return threads.filter(threadVisible); }
+
+  function storedChoice(key, allowed, fallback) {
+    try {
+      var saved = window.localStorage.getItem(key);
+      return allowed.indexOf(saved) === -1 ? fallback : saved;
+    } catch (err) {
+      return fallback;
+    }
+  }
+
+  function rememberChoice(key, value) {
+    try { window.localStorage.setItem(key, value); } catch (err) { return; }
+  }
+
+  function setStatusFilter(value, remember) {
+    statusFilter = STATUS_FILTERS.indexOf(value) === -1 ? "all" : value;
+    $("rv-status-filter").value = statusFilter;
+    if (remember) { rememberChoice(STATUS_FILTER_KEY, statusFilter); }
+  }
+
+  function setThreadOrder(value) {
+    threadOrder = THREAD_ORDERS.indexOf(value) === -1 ? "newest" : value;
+    $("rv-sort").value = threadOrder;
+    rememberChoice(THREAD_ORDER_KEY, threadOrder);
+  }
+
+  function orderedThreads(list) {
+    return threadOrder === "oldest" ? list.slice() : list.slice().reverse();
+  }
+
+  function showPostedThread() {
+    var posted = threads[threads.length - 1];
+    if (threadOrder !== "oldest" || !posted) { return; }
+    var node = $("rv-thread-" + posted.id);
+    if (node && node.scrollIntoView) { node.scrollIntoView({ block: "nearest" }); }
+  }
+
+  function revealThread(thread) {
+    if (threadVisible(thread)) { return; }
+    peopleFilter = [];
+    setStatusFilter("all", false);
+    sendAnchors();
+  }
+
+  function countLabel(shown) {
+    if (shown !== threads.length) { return shown + " of " + threads.length + " threads"; }
+    return threads.length + (threads.length === 1 ? " thread" : " threads");
+  }
+
+  function noMatchText(hidden) {
+    if (statusFilter !== "open" || peopleFilter.length) { return "No threads match these filters."; }
+    return "No open threads. " + hidden + " addressed or dismissed " + (hidden === 1 ? "is" : "are") + " hidden.";
+  }
+
+  function applyFilters() {
+    renderThreads();
+    sendAnchors();
+  }
+
+  function togglePerson(key) {
+    var at = peopleFilter.indexOf(key);
+    if (at === -1) { peopleFilter = peopleFilter.concat([key]); } else {
+      peopleFilter = peopleFilter.filter(function (other) { return other !== key; });
+    }
+    pendingFocusKey = key;
+    applyFilters();
+  }
+
+  function onlyPerson(key) {
+    peopleFilter = peopleFilter.length === 1 && peopleFilter[0] === key ? [] : [key];
+    applyFilters();
+  }
+
+  function toggleMe(myKeys) {
+    var all = myKeys.every(function (key) { return peopleFilter.indexOf(key) !== -1; });
+    peopleFilter = peopleFilter.filter(function (key) { return myKeys.indexOf(key) === -1; });
+    if (!all) { peopleFilter = peopleFilter.concat(myKeys); }
+    pendingFocusKey = "me";
+    applyFilters();
+  }
+
+  function clearFilters() {
+    peopleFilter = [];
+    setStatusFilter("all", true);
+    peopleSearch = "";
+    $("rv-people-search").value = "";
+    applyFilters();
+  }
+
+  function setFilterMenu(open, refocus) {
+    filterMenuOpen = open;
+    peopleListOpen = false;
+    $("rv-filter-btn").setAttribute("aria-expanded", open ? "true" : "false");
+    show($("rv-filter-pop"), open);
+    renderPeople();
+    if (open) { $("rv-status-filter").focus(); }
+    if (refocus) { $("rv-filter-btn").focus(); }
+  }
+
+  function setPeopleList(open) {
+    if (open === peopleListOpen) { return; }
+    peopleListOpen = open;
+    if (open) { pinnedOnOpen = peopleFilter.slice(); }
+    renderPeople();
+  }
+
+  function peopleRow(key, name, count, checked, onChange) {
+    var item = el("li", "rv-people-row");
+    var label = el("label", "rv-people-label");
+    var box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = checked;
+    box.setAttribute("data-key", key);
+    box.addEventListener("change", onChange);
+    label.appendChild(box);
+    label.appendChild(el("span", "rv-people-name", name));
+    label.appendChild(el("span", "rv-when", count));
+    item.appendChild(label);
+    return { item: item, box: box };
+  }
+
+  function renderPeople() {
+    var all = participants();
+    all.forEach(function (person) { peopleNames[person.key] = person.name; });
+    var shown = all.length >= 2 || peopleFilter.length > 0;
+    show($("rv-people"), shown);
+    show($("rv-people-list"), peopleListOpen);
+    if (!shown || !filterMenuOpen || !peopleListOpen) { return; }
+
+    var list = $("rv-people-list");
+    var focused = document.activeElement;
+    var keepKey = focused && list.contains(focused) ? focused.getAttribute("data-key") : null;
+    list.textContent = "";
+    var focusTarget = null;
+    var wantKey = pendingFocusKey || keepKey;
+    var query = fold(peopleSearch);
+    var mine = all.filter(function (person) { return person.mine; });
+    if (mine.length && !query) {
+      var myKeys = mine.map(function (person) { return person.key; });
+      var myCount = threads.filter(function (thread) {
+        var keys = threadKeys(thread);
+        return myKeys.some(function (key) { return keys[key]; });
+      }).length;
+      var meRow = peopleRow("me", "Me", myCount, myKeys.every(function (key) {
+        return peopleFilter.indexOf(key) !== -1;
+      }), function () { toggleMe(myKeys); });
+      list.appendChild(meRow.item);
+      if (wantKey === "me") { focusTarget = meRow.box; }
+    }
+    all.filter(function (person) {
+      return !query || fold(person.name).indexOf(query) !== -1;
+    }).sort(function (a, b) {
+      var sa = pinnedOnOpen.indexOf(a.key) !== -1 ? 0 : 1;
+      var sb = pinnedOnOpen.indexOf(b.key) !== -1 ? 0 : 1;
+      return sa - sb || a.name.localeCompare(b.name);
+    }).forEach(function (person) {
+      var row = peopleRow(person.key, person.name, person.count, peopleFilter.indexOf(person.key) !== -1,
+        function () { togglePerson(person.key); });
+      list.appendChild(row.item);
+      if (wantKey === person.key) { focusTarget = row.box; }
+    });
+    if (focusTarget) { focusTarget.focus(); }
+    pendingFocusKey = null;
+  }
+
+  function renderChips() {
+    var list = $("rv-chips");
+    list.textContent = "";
+    var present = {};
+    participants().forEach(function (person) { present[person.key] = true; });
+    peopleFilter.forEach(function (key) {
+      var name = peopleNames[key] || "unknown";
+      var chip = el("li", "rv-chip" + (present[key] ? "" : " is-stale"));
+      chip.appendChild(el("span", null, name));
+      var remove = el("button", "rv-chip-x", "\u00d7");
+      remove.type = "button";
+      remove.setAttribute("aria-label", "Remove filter: " + name);
+      remove.addEventListener("click", function () {
+        peopleFilter = peopleFilter.filter(function (other) { return other !== key; });
+        applyFilters();
+      });
+      chip.appendChild(remove);
+      list.appendChild(chip);
+    });
+  }
+
+  function whoNode(row) {
+    var key = personKey(row);
+    var selected = peopleFilter.indexOf(key) !== -1;
+    var only = peopleFilter.length === 1 && selected;
+    var node = el("button", "rv-who rv-who-btn" + (selected ? " is-match" : ""), who(row));
+    node.type = "button";
+    node.setAttribute("aria-pressed", only ? "true" : "false");
+    node.setAttribute("title", only ? "Show all comments" : "Show only comments by " + who(row));
+    node.addEventListener("click", function (event) {
+      event.stopPropagation();
+      onlyPerson(key);
+    });
+    return node;
+  }
+
+  function renderThreads() {
+    var list = $("rv-threads");
+    if (!list) { return; }
+    list.textContent = "";
+    var shown = visibleThreads();
+    $("rv-count").textContent = countLabel(shown.length);
+    $("rv-nomatch").textContent = noMatchText(threads.length - shown.length);
+    show($("rv-empty"), threads.length === 0);
+    show($("rv-nomatch"), threads.length > 0 && shown.length === 0);
+    show($("rv-filters"), threads.length > 0 || peopleFilter.length > 0);
+    show($("rv-clear-filters"), peopleFilter.length > 0 || shown.length < threads.length);
+    $("rv-filter-btn").classList[shown.length < threads.length ? "add" : "remove"]("is-on");
+    orderedThreads(shown).forEach(function (thread) { list.appendChild(threadCard(thread)); });
+    renderPeople();
+    renderChips();
+    show($("rv-closed"), !canComment);
+    updateBar();
+  }
+
+  function isMobile() {
+    return !!(window.matchMedia && window.matchMedia(MOBILE_QUERY).matches);
+  }
+
+  function applyViewport() {
+    viewportFrame = null;
+    var root = $("rv-root");
+    var vv = window.visualViewport;
+    if (!vv || !root || !root.style || !root.style.setProperty) { return; }
+    root.style.setProperty("--rv-vh", vv.height + "px");
+    root.style.setProperty("--rv-vtop", vv.offsetTop + "px");
+    root.style.setProperty("--rv-vbottom", Math.max(0, window.innerHeight - vv.offsetTop - vv.height) + "px");
+    var active = document.activeElement;
+    var side = $("rv-side");
+    if (mview === "comments" && active && active.tagName === "TEXTAREA" && side && side.contains && side.contains(active) && active.scrollIntoView) {
+      active.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function scheduleViewport() {
+    if (viewportFrame !== null) { return; }
+    if (!window.requestAnimationFrame) { applyViewport(); return; }
+    viewportFrame = window.requestAnimationFrame(applyViewport);
+  }
+
+  function updateBar() {
+    var count = threads.length;
+    var countButton = $("rv-mcount");
+    if (countButton) {
+      countButton.textContent = count ? countLabel(visibleThreads().length) : "No comments yet";
+    }
+    var reading = mview === "reading";
+    var action = $("rv-maction");
+    if (action) {
+      action.textContent = (pendingSelection || selection) ? "Comment on selection" : "Add comment";
+      show(action, canComment && reading);
+    }
+    show($("rv-mback"), backThreadId !== null && reading);
+  }
+
+  function setMView(next, opener) {
+    var overlay = next !== "reading";
+    if (mview === "reading" && overlay) { openerNode = opener || $("rv-mcount"); }
+    mview = next;
+    if (overlay) { backThreadId = null; }
+    var root = $("rv-root");
+    if (root) { root.setAttribute("data-mview", next); }
+    var side = $("rv-side");
+    var label = overlay ? VIEW_LABELS[next] : VIEW_LABELS.comments;
+    if (side && overlay) { side.hidden = false; }
+    if (side) {
+      side.setAttribute("role", overlay ? "dialog" : "complementary");
+      side.setAttribute("aria-modal", overlay ? "true" : "false");
+      side.setAttribute("aria-label", label);
+    }
+    $("rv-mtitle").textContent = label;
+    if (overlay) { scheduleViewport(); }
+    updateBar();
+  }
+
+  function dismissView() {
+    if (mview === "reading") { return; }
+    if (mview === "composing-passage" && !$("rv-comment").value.trim()) {
+      releaseComposer();
+      selection = null;
+      show($("rv-composer"), false);
+    }
+    setMView("reading");
+    var target = openerNode;
+    if (!target || target.hidden) { target = $("rv-mcount"); }
+    openerNode = null;
+    if (target && target.focus) { target.focus(); }
+  }
+
+  function leaveComposing() {
+    if (mview === "composing-passage" || mview === "composing-document") { setMView("reading"); }
+  }
+
+  function selectionWithin(node) {
+    var selection = window.getSelection ? window.getSelection() : null;
+    if (!node || !selection || selection.isCollapsed || !selection.rangeCount || !String(selection)) { return false; }
+    return selection.getRangeAt(0).intersectsNode(node);
+  }
+
+  function threadCard(thread) {
+    var item = el("li", "rv-thread");
+    item.id = "rv-thread-" + thread.id;
+    var isDocument = thread.kind === "document";
+    if (thread.status && thread.status !== "open") { item.classList.add("is-resolved"); }
+    if (activeId === thread.id) { item.classList.add("is-active"); }
+
+    var top = el("div", "rv-thread-top");
+    top.appendChild(whoNode(thread));
+    top.appendChild(el("span", "rv-when", when(thread.created_at)));
+    if (thread.version_number !== headVersion) {
+      top.appendChild(badge("v" + thread.version_number));
+    }
+    if (isDocument) { top.appendChild(badge("document")); }
+    top.appendChild(badge(statusLabel(thread), thread.status === "open" ? "" : "live"));
+    item.appendChild(top);
+
+    if (isDocument) {
+      if (thread.title) { item.appendChild(el("strong", "rv-title", thread.title)); }
+    } else {
+      var selector = thread.selector || {};
+      item.appendChild(el("div", "rv-quote", selector.exact || ""));
+      if (!anchored[String(thread.id)]) {
+        item.appendChild(el("div", "rv-orphan", "quote not found on this version"));
+      }
+    }
+    if (thread.status_note) { item.appendChild(el("p", "rv-hint", "Note: " + thread.status_note)); }
+    item.appendChild(markdownBody(thread.body));
+
+    var replies = thread.replies || [];
+    if (replies.length) {
+      var replyList = el("ul", "rv-replies");
+      replies.forEach(function (reply) {
+        var row = document.createElement("li");
+        row.id = "rv-reply-" + reply.id;
+        if (targetReplyId === reply.id) { row.classList.add("is-target"); }
+        var head = el("div", "rv-thread-top");
+        head.appendChild(whoNode(reply));
+        head.appendChild(el("span", "rv-when", when(reply.created_at)));
+        if (peopleFilter.indexOf(personKey(reply)) !== -1) {
+          row.classList.add("is-match");
+          head.appendChild(badge("matches filter", "live"));
+        }
+        head.appendChild(copyButton(function () { return replyLink(reply.id); }));
+        row.appendChild(head);
+        row.appendChild(markdownBody(reply.body));
+        replyList.appendChild(row);
+      });
+      item.appendChild(replyList);
+    }
+
+    /* The SERVER decides what each caller may actually do (an Editor moves
+       any thread, an author withdraws or deletes their own) and says so in
+       the error line; these buttons only follow what it told us. */
+    item.appendChild(threadActions(thread));
+    item.addEventListener("click", function (event) {
+      if (selectionWithin(item)) { return; }
+      var control = event.target && event.target.closest && event.target.closest("textarea, input, button, a");
+      activeId = thread.id;
+      renderThreads();
+      if (!control && !isDocument && anchored[String(thread.id)]) {
+        if (isMobile()) {
+          setMView("reading");
+          backThreadId = thread.id;
+          updateBar();
+        }
+        revealInFrame(thread.id);
+      }
+    });
+    return item;
+  }
+
+  function threadActions(thread) {
+    var wrap = el("div", null);
+    var errBox = el("p", "err");
+    errBox.id = "rv-thread-err-" + thread.id;
+    errBox.hidden = true;
+    if (busy[thread.id] === "waiting") {
+      setWaiting(errBox);
+    } else if (failures[thread.id]) {
+      setError(errBox, failures[thread.id]);
+    }
+
+    var box = el("textarea", "rv-field");
+    var draft = drafts[thread.id] || "";
+    box.value = draft;
+    /* An unfinished reply keeps the box open across re-renders; an empty one
+       folds away again. Drafts live OUTSIDE the DOM so a live refresh cannot
+       eat what somebody is typing. */
+    box.hidden = !draft;
+    box.placeholder = "Reply…";
+    box.addEventListener("input", function () {
+      if (box.value) { drafts[thread.id] = box.value; } else { delete drafts[thread.id]; }
+    });
+
+    function run(button, handler) {
+      busy[thread.id] = "sending";
+      delete failures[thread.id];
+      button.disabled = true;
+      setError(errBox, "");
+      handler().then(function () {
+        delete busy[thread.id];
+        renderThreads();
+      }, function (err) {
+        delete busy[thread.id];
+        failures[thread.id] = err.message;
+        renderThreads();
+      });
+    }
+
+    var threadHooks = {
+      onWait: function () {
+        busy[thread.id] = "waiting";
+        setWaiting($("rv-thread-err-" + thread.id));
+      }
+    };
+
+    var actions = el("div", "rv-actions");
+    var base = "/comments/" + encodeURIComponent(thread.id);
+    var replyMentions = canComment ? attachMentions(box, "reply:" + thread.id, thread.id) : null;
+
+    function button(label, cls, onClick) {
+      var node = el("button", "btn btn-sm" + (cls ? " " + cls : ""), label);
+      node.type = "button";
+      node.disabled = !!busy[thread.id];
+      node.addEventListener("click", function (event) {
+        event.stopPropagation();
+        onClick(node);
+      });
+      actions.appendChild(node);
+      return node;
+    }
+
+    function setStatus(node, body) {
+      run(node, function () {
+        return send(base + "/status", { method: "POST", body: body }, threadHooks).then(loadThreads);
+      });
+    }
+
+    if (canComment) {
+      button("Reply", "", function (node) {
+        if (box.hidden) { box.hidden = false; box.focus(); return; }
+        var text = box.value.trim();
+        if (!text) { box.hidden = true; delete drafts[thread.id]; return; }
+        var replyBody = text.slice(0, MAX_BODY);
+        var repliesBefore = countReplies(threads, thread.id, replyBody);
+        run(node, function () {
+          return send(base + "/replies", {
+            method: "POST",
+            body: { body: replyBody, mentions: replyMentions.collect() }
+          }, {
+            onWait: threadHooks.onWait,
+            landed: function (list) { return countReplies(list, thread.id, replyBody) > repliesBefore; }
+          }).then(function () {
+            box.value = "";
+            delete drafts[thread.id];
+            replyMentions.reset();
+            return loadThreads();
+          });
+        });
+      });
+    }
+    actions.appendChild(copyButton(function () { return threadLink(thread.id); }));
+    if (canModerate) {
+      if (thread.status === "open") {
+        if (headVersion) {
+          button("Addressed in v" + headVersion, "", function (node) {
+            setStatus(node, { status: "addressed", addressed_in_version: headVersion });
+          });
+        }
+        button("Dismiss", "", function (node) { setStatus(node, { status: "dismissed" }); });
+      } else {
+        button("Reopen", "", function (node) { setStatus(node, { status: "open" }); });
+      }
+    } else if (thread.mine && thread.status === "open") {
+      button("Withdraw", "", function (node) { setStatus(node, { status: "dismissed" }); });
+    }
+    if (canModerate || thread.mine) {
+      button("Delete", "btn-danger", function (node) {
+        if (!window.confirm("Delete this comment? This is permanent.")) { return; }
+        run(node, function () {
+          return send(base, { method: "DELETE" }, {
+            onWait: threadHooks.onWait,
+            landed: function (list) { return !list.some(function (t) { return t.id === thread.id; }); }
+          }).then(loadThreads);
+        });
+      });
+    }
+
+    wrap.appendChild(box);
+    wrap.appendChild(actions);
+    wrap.appendChild(errBox);
+    return wrap;
+  }
+
+  function focusThread(tid, opener) {
+    activeId = tid;
+    renderThreads();
+    if (isMobile()) { setMView("comments", opener); } else { show($("rv-side"), true); }
+    var node = $("rv-thread-" + tid);
+    if (node && node.scrollIntoView) { node.scrollIntoView({ block: "center" }); }
+  }
+
+  function revealInFrame(tid) {
+    var frame = $("rv-frame");
+    if (!frame || !frame.contentWindow) { return; }
+    frame.contentWindow.postMessage({ type: "pub-reveal", tid: String(tid) }, "*");
+  }
+
+  /* --------------------------------------------------------- composer */
+
+  function releaseComposer() {
+    composerSend = null;
+    $("rv-post").disabled = false;
+  }
+
+  function fillComposer(data) {
+    releaseComposer();
+    selection = data;
+    $("rv-quote").textContent = data.exact;
+    setError($("rv-composer-error"), "");
+    show($("rv-composer"), true);
+    updateBar();
+  }
+
+  function openComposer(data) {
+    fillComposer(data);
+    show($("rv-side"), true);
+    $("rv-comment").focus();
+  }
+
+  function startMobileComment() {
+    if (!canComment) { return; }
+    var action = $("rv-maction");
+    if (pendingSelection || selection) {
+      if (pendingSelection) { fillComposer(pendingSelection); }
+      pendingSelection = null;
+      setMView("composing-passage", action);
+      $("rv-comment").focus();
+      return;
+    }
+    setMView("composing-document", action);
+    $("rv-doc-comment").focus();
+  }
+
+  function closeComposer() {
+    releaseComposer();
+    selection = null;
+    passageMentions.reset();
+    $("rv-comment").value = "";
+    show($("rv-composer"), false);
+    leaveComposing();
+    updateBar();
+  }
+
+  function submitComment() {
+    if (!selection) { return; }
+    if (!canComment) {
+      setError($("rv-composer-error"), "Commenting is not open to you on this artifact.");
+      return;
+    }
+    var text = $("rv-comment").value.trim();
+    if (!text) { setError($("rv-composer-error"), "Write something first."); return; }
+    var token = {};
+    function current() { return composerSend === token; }
+    var body = text.slice(0, MAX_BODY);
+    var before = countMyThreads(threads, body);
+    composerSend = token;
+    $("rv-post").disabled = true;
+    setError($("rv-composer-error"), "");
+    send("/comments", {
+      method: "POST",
+      body: {
+        version: headVersion,
+        exact: selection.exact,
+        prefix: selection.prefix,
+        suffix: selection.suffix,
+        body: body,
+        mentions: passageMentions.collect()
+      }
+    }, {
+      onWait: function () { if (current()) { setWaiting($("rv-composer-error")); } },
+      cancelled: function () { return !current(); },
+      landed: function (list) { return countMyThreads(list, body) > before; }
+    }).then(function () {
+      if (current()) { closeComposer(); }
+      return loadThreads().then(showPostedThread);
+    }).catch(function (err) {
+      if (err.cancelled || !current()) { return; }
+      /* The quote and the typed text stay in the composer, so a refused
+         write can be corrected and re-sent rather than retyped. */
+      setError($("rv-composer-error"), err.message);
+    }).then(function () {
+      if (current()) { releaseComposer(); }
+    });
+  }
+
+  function submitDocumentComment() {
+    var box = $("rv-doc-comment");
+    var errBox = $("rv-doc-error");
+    var text = box.value.trim();
+    if (!text) { setError(errBox, "Write something first."); return; }
+    if (text.length > MAX_DOCUMENT_BODY) { setError(errBox, "That is over 200 KB."); return; }
+    var button = $("rv-doc-post");
+    button.disabled = true;
+    setError(errBox, "");
+    var before = countMyThreads(threads, text);
+    send("/comments", {
+      method: "POST",
+      body: { version: headVersion, body: text, mentions: documentMentions.collect() }
+    }, {
+      onWait: function () { setWaiting(errBox); },
+      landed: function (list) { return countMyThreads(list, text) > before; }
+    }).then(function () {
+      setError(errBox, "");
+      box.value = "";
+      documentMentions.reset();
+      leaveComposing();
+      return loadThreads().then(showPostedThread);
+    }).catch(function (err) {
+      setError(errBox, err.message);
+    }).then(function () { button.disabled = false; });
+  }
+
+  /* ------------------------------------------------------------ loads */
+
+  function loadThreads() {
+    return call("/comments").then(function (data) {
+      threads = (data && data.threads) || [];
+      canComment = !!(data && data.may_comment);
+      canModerate = !!(data && data.may_moderate);
+      show($("rv-doc-composer"), canComment);
+      show($("rv-hint"), canComment);
+      if (!canComment) { closeComposer(); }
+      renderThreads();
+      sendAnchors();
+    }, function (err) {
+      setError($("rv-error"), err.message);
+    });
+  }
+
+  function viewedVersionNumber() {
+    var match = /[?&]v=(\d+)/.exec(location.search);
+    return match ? parseInt(match[1], 10) : null;
+  }
+
+  function loadVersions() {
+    return call("/versions").then(function (data) {
+      headVersion = data ? data.head_version : null;
+      $("rv-head").textContent = headVersion ? "commenting on v" + headVersion : "no live version";
+    }, function (err) {
+      setError($("rv-error"), err.message);
+    });
+  }
+
+  function sendAnchors() {
+    var frame = $("rv-frame");
+    if (!frame || !frame.contentWindow) { return; }
+    /* Only passage comments have a quote to highlight. */
+    var list = visibleThreads().filter(function (thread) { return thread.kind !== "document"; }).map(function (thread) {
+      var selector = thread.selector || {};
+      return {
+        tid: thread.id,
+        exact: selector.exact || "",
+        prefix: selector.prefix || "",
+        suffix: selector.suffix || ""
+      };
+    });
+    /* "*" is unavoidable in this direction: the frame's origin is opaque, so
+       there is no origin string to name. It is also harmless — the payload is
+       quotes from the frame's own document, which it already has. */
+    frame.contentWindow.postMessage({ type: "pub-anchors", anchors: list }, "*");
+  }
+
+  /* ------------------------------------------------------------- live */
+
+  function atTop() {
+    if (docScrollY === null) { return (Date.now() - docLoadedAt) < SCROLL_GRACE_MS; }
+    return docScrollY === 0;
+  }
+
+  /* True only when swapping the document destroys nothing and yanks nothing. */
+  function safeToSwap() {
+    if (!atTop()) { return false; }
+    var comment = $("rv-comment");
+    if (comment && comment.value.trim()) { return false; }
+    var docComment = $("rv-doc-comment");
+    if (docComment && docComment.value.trim()) { return false; }
+    for (var tid in drafts) {
+      if (Object.prototype.hasOwnProperty.call(drafts, tid) && String(drafts[tid]).trim()) { return false; }
+    }
+    var composer = $("rv-composer");
+    if (composer && !composer.hidden) { return false; }
+    if (pendingSelection) { return false; }
+    return true;
+  }
+
+  function reloadFrame() {
+    var frame = $("rv-frame");
+    if (frame) {
+      frame.src = PATH + "/review/frame" + (headVersion ? "?v=" + headVersion : "");
+      docScrollY = null;
+      docLoadedAt = Date.now();
+    }
+    pendingSelection = null;
+    updateBar();
+    show($("rv-live"), false);
+  }
+
+  function pollLive() {
+    call("/live").then(function (data) {
+      var next = data
+        ? String(data.head_version) + "/" + String(data.comment_threads) + "/" + String(data.comment_replies)
+        : "";
+      if (liveSnapshot === null) { liveSnapshot = next; return; }
+      if (next === liveSnapshot) { return; }
+      if (selectionWithin($("rv-threads"))) { return; }
+      var headMoved = !data || String(data.head_version) !== String(headVersion);
+      liveSnapshot = next;
+      loadThreads();
+      if (!headMoved) { return; }
+      loadVersions().then(function () {
+        if (safeToSwap()) { reloadFrame(); return; }
+        $("rv-live-text").textContent =
+          "v" + (data ? data.head_version : "?") + " of this artifact has been published.";
+        show($("rv-live"), true);
+      });
+    }, function () { /* a poll failure is not news; the next one will tell */ });
+  }
+
+  /* ---------------------------------------------------------- messages */
+
+  window.addEventListener("message", function (event) {
+    var frame = $("rv-frame");
+    /* Source identity, not `event.origin`: a sandboxed frame's origin is the
+       literal string "null", which every other opaque origin also reports. */
+    if (!frame || event.source !== frame.contentWindow) { return; }
+    var data = event.data;
+    if (!data || typeof data !== "object") { return; }
+    if (data.type === "pub-ready") { sendAnchors(); return; }
+    if (data.type === "pub-scroll") {
+      var y = Number(data.y);
+      docScrollY = isFinite(y) && y > 0 ? y : 0;
+      return;
+    }
+    if (data.type === "pub-anchored") { anchored = readAnchored(data); renderThreads(); return; }
+    if (data.type === "pub-select-clear") {
+      if (Date.now() - actionPressedAt < ACTION_PRESS_GRACE_MS) { return; }
+      if (isMobile() && mview !== "composing-passage") { pendingSelection = null; updateBar(); }
+      return;
+    }
+    if (data.type === "pub-select") {
+      var picked = readSelection(data);
+      if (isMobile()) {
+        if (picked && canComment && mview !== "composing-passage") { pendingSelection = picked; updateBar(); }
+        return;
+      }
+      if (picked && picked.pending) { return; }
+      /* A reader who may not comment gets no composer at all: opening one
+         and refusing only on "Comment" asked for text that could never be
+         sent. The "closed" note in its place says why. */
+      if (picked && canComment) { openComposer(picked); }
+      return;
+    }
+    if (data.type === "pub-open" && typeof data.tid === "string") { focusThread(data.tid); }
+  });
+
+  /* ----------------------------------------------------------- wiring */
+
+  var passageMentions = attachMentions($("rv-comment"), "passage", null);
+  var documentMentions = attachMentions($("rv-doc-comment"), "document", null);
+
+  $("rv-post").addEventListener("click", submitComment);
+  $("rv-doc-post").addEventListener("click", submitDocumentComment);
+  $("rv-cancel").addEventListener("click", closeComposer);
+  $("rv-toggle").addEventListener("click", function () {
+    if (isMobile()) {
+      if (mview === "comments") { dismissView(); } else { setMView("comments", $("rv-toggle")); }
+      return;
+    }
+    var side = $("rv-side");
+    show(side, side.hidden);
+  });
+  $("rv-mcount").addEventListener("click", function () { setMView("comments", $("rv-mcount")); });
+  $("rv-maction").addEventListener("pointerdown", function () { actionPressedAt = Date.now(); });
+  $("rv-maction").addEventListener("touchstart", function () { actionPressedAt = Date.now(); });
+  $("rv-maction").addEventListener("click", startMobileComment);
+  $("rv-mback").addEventListener("click", function () {
+    var tid = backThreadId;
+    if (tid === null) { return; }
+    focusThread(tid, $("rv-mback"));
+  });
+  $("rv-mclose").addEventListener("click", dismissView);
+  $("rv-backdrop").addEventListener("click", dismissView);
+  window.addEventListener("keydown", function (event) {
+    if (event && event.key === "Escape") { dismissView(); }
+  });
+  if (window.visualViewport && window.visualViewport.addEventListener) {
+    window.visualViewport.addEventListener("resize", scheduleViewport);
+    window.visualViewport.addEventListener("scroll", scheduleViewport);
+  }
+  var mobileQuery = window.matchMedia ? window.matchMedia(MOBILE_QUERY) : null;
+  if (mobileQuery && mobileQuery.addEventListener) {
+    mobileQuery.addEventListener("change", function () {
+      if (!mobileQuery.matches) { setMView("reading"); }
+    });
+  }
+  setMView("reading");
+  $("rv-live-go").addEventListener("click", reloadFrame);
+  $("rv-filter-btn").addEventListener("click", function () { setFilterMenu(!filterMenuOpen, false); });
+  $("rv-fmenu").addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && filterMenuOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      setFilterMenu(false, true);
+    }
+  });
+  document.addEventListener("click", function (event) {
+    if (!filterMenuOpen) { return; }
+    if (!$("rv-fmenu").contains(event.target)) { setFilterMenu(false, false); return; }
+    if (!$("rv-people-field").contains(event.target)) { setPeopleList(false); }
+  }, true);
+  $("rv-fmenu").addEventListener("focusin", function (event) {
+    if (!$("rv-people-field").contains(event.target)) { setPeopleList(false); }
+  });
+  $("rv-sort").value = threadOrder;
+  $("rv-sort").addEventListener("change", function () {
+    setThreadOrder($("rv-sort").value);
+    renderThreads();
+  });
+  $("rv-status-filter").value = statusFilter;
+  $("rv-status-filter").addEventListener("change", function () {
+    setStatusFilter($("rv-status-filter").value, true);
+    applyFilters();
+  });
+  $("rv-clear-filters").addEventListener("click", clearFilters);
+  $("rv-people-search").addEventListener("focus", function () { setPeopleList(true); });
+  $("rv-people-search").addEventListener("click", function () { setPeopleList(true); });
+  $("rv-people-search").addEventListener("input", function () {
+    peopleSearch = $("rv-people-search").value;
+    if (peopleListOpen) { renderPeople(); } else { setPeopleList(true); }
+  });
+
+  /* ------------------------------------------------------------ start */
+
+  /* A link straight to one thread: `/review#rv-thread-<id>` (the head's
+     page — the composer posts to the head, so the link must not open an
+     older version) is what a comment's creation result (`url`) and the chat
+     agent's confirmation hand a reader. The threads load after the page, so
+     the browser's own fragment jump finds nothing — focus it here, once,
+     when they are in. */
+  function focusThreadFromHash() {
+    var hash = location.hash || "";
+    var reply = /^#rv-reply-([A-Za-z0-9_-]+)$/.exec(hash);
+    if (reply) {
+      var owner = threads.filter(function (t) {
+        return (t.replies || []).some(function (r) { return String(r.id) === reply[1]; });
+      })[0];
+      if (!owner) { return; }
+      targetReplyId = reply[1];
+      revealThread(owner);
+      focusThread(owner.id);
+      var row = $("rv-reply-" + reply[1]);
+      if (row && row.scrollIntoView) { row.scrollIntoView({ block: "center" }); }
+      return;
+    }
+    var match = /^#rv-thread-([A-Za-z0-9_-]+)$/.exec(hash);
+    if (!match) { return; }
+    var wanted = match[1];
+    targetReplyId = null;
+    var target = threads.filter(function (t) { return String(t.id) === wanted; })[0];
+    if (!target) { return; }
+    revealThread(target);
+    focusThread(wanted);
+  }
+
+  window.addEventListener("hashchange", focusThreadFromHash);
+  loadVersions().then(loadThreads).then(focusThreadFromHash);
+  window.setInterval(pollLive, LIVE_INTERVAL_MS);
+})();

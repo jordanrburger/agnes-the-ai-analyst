@@ -211,10 +211,18 @@
     --username-preview-color: #64748b;
 }
 
-* {
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
+/* The reset sits in a cascade layer so it ranks below `@keboola/design`'s own
+   layers (base, utilities) on SPA pages. Unlayered, it beat every DS utility
+   regardless of specificity and stripped the padding off SearchInput and
+   friends. This file loads first, so `agnes-reset` is the lowest layer
+   declared; it still overrides UA defaults and, having zero specificity,
+   already lost to every other legacy rule, so Jinja pages render as before. */
+@layer agnes-reset {
+    * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+    }
 }
 
 body {
@@ -531,7 +539,14 @@ html[data-ui-layout="rail"] body.detail-page footer {
        the title says the same thing in words). */
     color: var(--ds-warn-ink);
 }
-.pnote-body { min-width: 0; }
+.pnote-body { min-width: 0; flex: 1 1 auto; }
+/* The one action a notice may carry: a small secondary button at the right
+   edge, centred on the panel, never shrinking under a long sentence. */
+.pnote-cta { flex-shrink: 0; align-self: center; margin-left: 8px; white-space: nowrap; }
+@media (max-width: 640px) {
+    .pnote--acts { flex-wrap: wrap; }
+    .pnote-cta { margin-left: 25px; }
+}
 .pnote-title {
     display: flex;
     align-items: center;
@@ -668,13 +683,13 @@ a.logo:hover h1 { color: var(--primary); }
        the link / accent colour elsewhere; only the filled button
        background flips to green. */
     background-color: var(--ds-primary);
-    color: white;
+    color: var(--ds-primary-ink);
     font-weight: 500;
     transition: all 0.15s ease;
 }
 
 .btn-primary:hover {
-    background-color: var(--ds-primary-dark);
+    background-color: var(--ds-primary-hover, var(--ds-primary-dark));
     box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-primary) 30%, transparent);
 }
 
@@ -1779,7 +1794,7 @@ footer {
 
 .btn-primary-v2 {
     background-color: var(--primary);
-    color: white;
+    color: var(--ds-primary-ink);
 }
 
 .btn-primary-v2:hover {
@@ -4640,23 +4655,40 @@ a.news-cta:hover { background: #0056A3; }
 
 .btn-primary {
     background-color: var(--ds-primary);
-    color: #fff;
+    color: var(--ds-primary-ink);
     border: 1px solid var(--ds-primary);
     transition: all 0.15s ease;
 }
 .btn-primary:hover,
 .btn-primary-v2:hover,
 .modal-btn.primary:hover {
-    background-color: var(--ds-primary-dark);
-    border-color: var(--ds-primary-dark);
+    background-color: var(--ds-primary-hover, var(--ds-primary-dark));
+    border-color: var(--ds-primary-hover, var(--ds-primary-dark));
     box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-primary) 30%, transparent);
 }
 
 .btn-secondary {
     background-color: var(--surface);
     color: var(--text-primary);
-    border: 1px solid var(--border);
+    /* border split into longhands, not `border: 1px solid var(--border)` —
+       proven no-op for Jinja pages (same var(--border), same value, same
+       shorthand-vs-longhand rendering), but load this page's `.btn-secondary`
+       inside the React SPA mount (#agnes-spa) and `@keboola/design`'s own
+       compiled stylesheet re-scopes ITS OWN `--border` token to that same id
+       (an ID beats this file's `:root`), as a bare RGB triplet consumed
+       elsewhere as `rgb(var(--border) / <alpha>)` rather than this file's hex
+       colour. A shorthand referencing the shadowed name substitutes an
+       invalid <color> and drops the WHOLE shorthand — width and style too,
+       not just color (#3039). Longhands confine the fallout to
+       border-color alone, and the `#agnes-spa` rule below gives that one
+       longhand a token the design system does not shadow — an invalid
+       border-color would otherwise fall back to currentColor (a dark
+       outline). `--ds-border` is what `--border` resolves to on Jinja pages. */
+    border-width: 1px;
+    border-style: solid;
+    border-color: var(--border);
 }
+#agnes-spa .btn-secondary { border-color: var(--ds-border); }
 .btn-secondary:hover,
 .btn-secondary-v2:hover,
 .modal-btn:not(.primary):not(.danger):hover {
@@ -4743,6 +4775,10 @@ a.news-cta:hover { background: #0056A3; }
     color: inherit;
 }
 .info-panel-accent__body { font-size: var(--text-sm); line-height: 1.55; }
+/* The body is usually prose; a list in it indents to the panel's own rhythm
+   rather than the 40px UA default. */
+.info-panel-accent__body ul,
+.info-panel-accent__body ol { margin: 8px 0 0 0; padding-left: 20px; }
 .info-panel-accent--info {
     background: var(--ds-accent-info-bg);
     color: var(--ds-accent-info-ink);
@@ -5023,6 +5059,41 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
    keeps. Layout a particular head needs (a flex row for a badge beside
    the name, `overflow-wrap` for a name that can be one long token)
    stays page-local: it is that page's anatomy, not the type scale. */
+/* ── The page eyebrow ─────────────────────────────────────────────────
+   The line ABOVE a page title, naming the named entry the reader came
+   through when the title itself cannot say it.
+
+   /library is the case it exists for: Marketplace, Data Packages and
+   Memory are three nav rows into one page, and `?section=` selects a tab
+   without filtering within it — so the h1 must keep saying "Library"
+   (heading it "Data packages" over a list that also holds Files and
+   Memory would claim a narrowing that never happened), while the reader
+   still needs some confirmation that the name they clicked and the page
+   they got are the same place. That confirmation is this line.
+
+   Same name/scale discipline as `.page-title` and `.page-lede` below:
+   one rule, opted into by name. Sized under the lede and set in the
+   secondary ink rather than the accent — it orients, it does not
+   announce, and an accent here would out-shout the title it introduces. */
+.page-eyebrow,
+.page-header--plain .page-header__eyebrow {
+    margin: 0 0 2px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    color: var(--ds-text-secondary);
+}
+
+/* The Agents area head (macros/_agent_tabs.html `head`): shared by /agents
+   and /agents/schedules so the tab strip below it sits at one height. */
+.ag-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; margin: 8px 0 0; padding-bottom: 24px; }
+.ag-head h1 { display: flex; align-items: center; gap: 10px; }
+/* A page-level notice is the FIRST thing in the surface band, under the tab
+   strip, on every page of an area — never in the head, where it would move
+   the strip. One margin below it, whatever follows. */
+.idx-band-inner > .pnote, .idx-band-inner > div > .pnote { margin: 0 0 20px; }
 .page-title,
 .page-header--plain .page-header__title {
     margin: 0;
@@ -5061,7 +5132,6 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     color: var(--ds-text-muted);
     max-width: 68ch;
 }
-.page-header--plain .page-header__eyebrow { color: var(--ds-text-muted); }
 .page-header--plain a {
     color: var(--ds-primary-dark);
     text-decoration: underline;
@@ -5589,7 +5659,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     background: var(--ds-surface-dim);
     border-bottom: 1px solid var(--ds-border);
     font-weight: var(--font-semibold);
-    color: var(--ds-text-muted);
+    color: var(--ds-text-secondary);
     font-size: var(--text-xs);
     text-transform: uppercase;
     letter-spacing: 0.4px;

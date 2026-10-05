@@ -1,8 +1,15 @@
 """Instance configuration — loads instance.yaml and exposes to FastAPI."""
 
 import logging
+import math
 import os
-from typing import Any
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any, Final
+
+from src.scheduler import parse_duration_minutes
 
 logger = logging.getLogger(__name__)
 
@@ -467,12 +474,67 @@ def load_instance_config(*, strict: bool = False) -> dict:
         _last_built_instance_config_id = id(_instance_config)
         return _instance_config
 
+    # LAST, over both layers: a deployment-pinned credential endpoint wins
+    # over whatever instance.yaml (static or overlay) holds underneath it.
+    # Applied here rather than at each reader so a single place decides, and
+    # applied to the value that is about to be cached so the early cache-hit
+    # return above and the degraded `_last_good_config` returns both serve an
+    # already-pinned config.
+    base = _apply_config_endpoint_locks(base)
+
     _instance_config = base
     _last_good_config = base
     _loaded_once = True
     _overlay_cache_fingerprint = current_fingerprint
     _last_built_instance_config_id = id(_instance_config)
     return _instance_config
+
+
+def _apply_config_endpoint_locks(config: dict) -> dict:
+    """Overwrite each credential-endpoint leaf an operator pinned through
+    ``AGNES_CONFIG_ENDPOINT_LOCKS`` with the pinned value (#2515).
+
+    The write side (``POST /api/admin/server-config``) refuses a patch that
+    touches a pinned leaf, so in the ordinary case the two agree and this is a
+    no-op. It still has to run: the overlay may already hold an older value
+    from before the operator pinned the field, a restored backup or a
+    hand-edited file can reintroduce one, and the static
+    ``config/instance.yaml`` is never written through the editor at all. What
+    makes the lock real is that the value the READERS see comes from the
+    deployment.
+
+    Never raises — a lock that cannot be applied must not take config loading
+    (i.e. every request path) down with it.
+    """
+    try:
+        from src.orchestrator_security import get_config_endpoint_locks
+
+        locks = get_config_endpoint_locks()
+    except Exception:  # an unreadable policy is "nothing pinned", never an outage
+        logger.exception("could not resolve the pinned credential endpoints; serving config as loaded")
+        return config
+    if not locks:
+        return config
+    for path, value in locks.items():
+        node = config
+        for key in path[:-1]:
+            child = node.get(key)
+            if not isinstance(child, dict):
+                child = {}
+                node[key] = child
+            node = child
+        previous = node.get(path[-1])
+        node[path[-1]] = value
+        if previous is not None and previous != value:
+            _warn_once(
+                f"endpoint_lock:{'.'.join(path)}",
+                (
+                    f"instance.yaml sets {'.'.join(path)}={previous!r} but the deployment pins it to "
+                    f"{value!r} via AGNES_CONFIG_ENDPOINT_LOCKS — the pinned value is in force. "
+                    "Remove the stale value from the config, or drop the lock on the deployment side."
+                ),
+            )
+    return config
 
 
 def get_value(*keys, default=None) -> Any:
@@ -529,6 +591,70 @@ def feature_enabled(*keys: str, env_var: str | None = None, default: bool = Fals
         if raw_env is not None:
             return coerce_flag_value(raw_env, default)
     return coerce_flag_value(get_value(*keys, default=default), default)
+
+
+#: Config keys and env vars the 2026-09-22 graph vocabulary alignment retired,
+#: mapped to what replaced them. Read-side only, honoured for ONE release so an
+#: `instance.yaml` or `.env` written against the old spelling keeps working
+#: through the upgrade instead of silently falling back to the default — which,
+#: for `graph.enabled`, means the whole graph going dark on an instance that
+#: had deliberately switched it on. Remove with the 0139 view drop.
+LEGACY_CONFIG_KEYS: dict[tuple[str, ...], tuple[str, ...]] = {
+    ("graph", "enabled"): ("facts", "enabled"),
+    ("graph", "visibility_mode"): ("facts", "visibility_mode"),
+    ("graph", "single_valued_edges"): ("facts", "single_valued_edges"),
+}
+LEGACY_ENV_VARS: dict[str, str] = {
+    "AGNES_GRAPH_ENABLED": "AGNES_FACTS_ENABLED",
+    "AGNES_GRAPH_VISIBILITY_MODE": "AGNES_FACTS_VISIBILITY_MODE",
+}
+
+_LEGACY_WARNED: set[str] = set()
+
+
+def _warn_legacy_once(what: str, replacement: str) -> None:
+    """Name a retired spelling once per process, never once per read."""
+    if what in _LEGACY_WARNED:
+        return
+    _LEGACY_WARNED.add(what)
+    logger.warning(
+        "Config %s is retired and stops being read after the next release; rename it to %s.",
+        what,
+        replacement,
+    )
+
+
+def get_value_with_legacy(*keys: str, default: Any = None) -> Any:
+    """:func:`get_value`, falling back to the pre-rename key when unset.
+
+    The current spelling always wins, so an operator who has migrated pays
+    nothing for the fallback and one who has not is warned by name.
+    """
+    value = get_value(*keys, default=None)
+    if value is not None:
+        return value
+    legacy = LEGACY_CONFIG_KEYS.get(tuple(keys))
+    if legacy:
+        value = get_value(*legacy, default=None)
+        if value is not None:
+            _warn_legacy_once(".".join(legacy), ".".join(keys))
+            return value
+    return default
+
+
+def feature_enabled_with_legacy(*keys: str, env_var: str | None = None, default: bool = False) -> bool:
+    """:func:`feature_enabled` over :func:`get_value_with_legacy`."""
+    if env_var:
+        raw_env = os.environ.get(env_var)
+        if raw_env is not None:
+            return coerce_flag_value(raw_env, default)
+        legacy_env = LEGACY_ENV_VARS.get(env_var)
+        if legacy_env:
+            raw_env = os.environ.get(legacy_env)
+            if raw_env is not None:
+                _warn_legacy_once(legacy_env, env_var)
+                return coerce_flag_value(raw_env, default)
+    return coerce_flag_value(get_value_with_legacy(*keys, default=default), default)
 
 
 # The switch registry moved to `app/switches.py` so that a switch's type,
@@ -613,8 +739,10 @@ def get_public_url() -> str:
     """Absolute base URL of this instance (scheme + host, no trailing slash).
 
     Resolution order: ``PUBLIC_URL`` env var (Terraform-friendly, overrides
-    everything) > ``server.public_url`` in instance.yaml > ``""`` (unset).
-    The env-overrides-yaml shape mirrors :func:`get_home_route`.
+    everything) > ``server.public_url`` in instance.yaml > the pinned origin
+    of :func:`app.auth.public_url.pinned_public_base_url` (``AGNES_BASE_URL``,
+    then ``SERVER_URL``, which the instance module writes at boot) > ``""``
+    (unset). The env-overrides-yaml shape mirrors :func:`get_home_route`.
 
     Needed by surfaces that have no inbound HTTP request to derive the host
     from — notably the Slack bot, which runs over Socket Mode and must mint
@@ -622,8 +750,33 @@ def get_public_url() -> str:
     fall back to a root-relative path when this is empty, so an unset value
     degrades gracefully rather than crashing.
     """
-    raw = os.environ.get("PUBLIC_URL") or get_value("server", "public_url", default="")
-    return (raw or "").strip().rstrip("/")
+    raw = (os.environ.get("PUBLIC_URL") or get_value("server", "public_url", default="") or "").strip()
+    if raw:
+        return raw.rstrip("/")
+    return _pinned_public_origin()
+
+
+def _pinned_public_origin() -> str:
+    """``AGNES_BASE_URL`` / ``SERVER_URL`` when it is an absolute http(s) URL, else ``""``.
+
+    Compose files carry ``SERVER_URL`` as a bare ``host:port`` too. That value
+    is not used: callers append a path to it and some trust it as an origin
+    (artifact ``frame-ancestors``, the OAuth ``redirect_uri``), so guessing its
+    scheme could hand them a transport the host does not serve. Unset is what
+    they already handle, loudly where it matters (``HandoffUnavailable``).
+    """
+    from urllib.parse import urlsplit
+
+    from app.auth.public_url import pinned_public_base_url
+
+    pinned = (pinned_public_base_url() or "").strip().rstrip("/")
+    try:
+        parts = urlsplit(pinned)
+    except ValueError:
+        return ""
+    if parts.scheme in ("http", "https") and parts.netloc:
+        return pinned
+    return ""
 
 
 def get_gws_oauth_credentials() -> dict:
@@ -851,13 +1004,33 @@ def get_nav_style() -> str:
     old ``ui_layout`` knob.
 
     Resolution: ``AGNES_NAV_STYLE`` env > ``instance.nav_style`` in
-    instance.yaml > ``"rail"`` — delegated to the ``nav_style`` entry in
+    instance.yaml > the operator brand file's ``shell`` (``sidebar``→rail,
+    ``topnav``→topbar; only when an operator brand is active, see
+    :func:`app.branding.brand_nav_style`) > ``"rail"``. The first two and the
+    default are delegated to the ``nav_style`` entry in
     :data:`app.switches.SWITCHES` (kind ``select``, ``on_invalid="default"``),
     so the knob rides the same registry every operator switch is derived
-    from instead of a hand-rolled ``os.environ.get`` / ``get_value`` pair
-    (the sync-map row for a new user-visible switch). An unrecognised value
-    falls back to ``"rail"`` rather than stripping the navigation.
+    from. An unrecognised value falls back to ``"rail"`` rather than
+    stripping the navigation — and a knob that is SET but empty is one of
+    those: it counts as an explicit override, so it lands on ``"rail"``
+    rather than deferring to the brand.
     """
+    # `is None`, not `or`: `switch_value` stops at the env var the moment it is
+    # SET, empty included, and resolves `""` through `on_invalid="default"` to
+    # rail. Asking with `or` would read past an empty `AGNES_NAV_STYLE` to
+    # instance.yaml — and past both to the brand's shell — and then hand the
+    # answer to a `switch_value` that never looked at either. The check has to
+    # mirror the resolution it is gating.
+    explicit = os.environ.get("AGNES_NAV_STYLE")
+    if explicit is None:
+        explicit = get_value("instance", "nav_style", default=None)
+    if explicit is None:
+        # Local import: app.branding imports this module at module level.
+        from app.branding import brand_nav_style
+
+        from_brand = brand_nav_style()
+        if from_brand is not None:
+            return from_brand
     from app.switches import switch_value
 
     return switch_value("nav_style")
@@ -885,6 +1058,30 @@ def get_rail_library_bands_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("rail_library_bands"))
+
+
+def get_named_browse_destinations_enabled() -> bool:
+    """Whether the rail draws Marketplace, Data Packages, Memory and Activity
+    center as their own named pages instead of Library bands / a hidden
+    profile-menu page.
+
+    Off by default: the rail and ``/library`` render exactly as they do
+    today, and the three sections stay Library bands (or, with
+    ``rail_library_bands`` also on, rail rows that open a band). On, the
+    rail draws four extra rows — Marketplace, Data Packages, Memory, and
+    Activity center — each its own page (``/marketplace``, ``/data-packages``,
+    ``/memory``, ``/me/activity``), Library narrows to just ``files`` and
+    ``data_app``, and ``rail_library_bands``'s three rows are suppressed (this
+    switch wins — see ``app/web/browse_destinations.py``).
+
+    Resolution: ``AGNES_NAMED_BROWSE_DESTINATIONS`` env >
+    ``instance.named_browse_destinations`` in instance.yaml > ``False`` —
+    delegated to the ``named_browse_destinations`` entry in
+    :data:`app.switches.SWITCHES`.
+    """
+    from app.switches import switch_value
+
+    return bool(switch_value("named_browse_destinations"))
 
 
 def get_home_automode_visibility() -> bool:
@@ -1092,8 +1289,470 @@ def get_agent_profiles_enabled() -> bool:
     return feature_enabled("agent_profiles", "enabled", env_var="AGNES_AGENT_PROFILES_ENABLED", default=True)
 
 
+def get_agent_inbound_triggers_enabled() -> bool:
+    """Whether the public inbound-trigger endpoint
+    (``POST /api/v1/triggers/{trigger_id}/fire``) answers at all.
+
+    OFF by default: it is an endpoint that acts without a session credential
+    — admission is only the trigger's own HMAC signature — so an operator
+    opts in explicitly. ``agent_profiles.enabled`` is not a sufficient gate
+    for that. While off the fire route answers ``404`` for every id, exactly
+    like an unknown trigger. The owner-facing management routes stay
+    available so triggers can be prepared before the switch is flipped.
+
+    Resolution: ``AGNES_AGENT_INBOUND_TRIGGERS_ENABLED`` env >
+    ``agents.inbound_triggers.enabled`` YAML > False — the
+    ``agent_inbound_triggers`` entry in ``app.switches.SWITCHES``.
+    """
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_inbound_triggers"))
+
+
+def get_agent_execution_config() -> dict:
+    """``agents.execution`` block — the operator's bounds on agent execution
+    profiles (``app/agent_execution_policy.py``): ``allowed_templates``,
+    ``allowed_egress_hosts``, ``max_turns_ceiling``, ``tool_timeout_s_ceiling``,
+    ``run_budget_usd_ceiling``. Always a dict (an absent or explicitly null
+    block is ``{}``); defaults and coercion live in
+    ``app.agent_execution_policy.policy_from_config``.
+    """
+    block = get_value("agents", "execution", default={})
+    return block if isinstance(block, dict) else {}
+
+
+_GENERIC_INSTANCE_NAME = "AI Harness"
+
+
+def _instance_brand_is_configured() -> bool:
+    """True when the operator set ``instance.brand`` (env or YAML) to a real
+    value. Mirrors :func:`get_instance_brand`'s own resolution order, but
+    with an EMPTY default at the ``get_value`` call — that function's own
+    default is already ``"Agnes"``, so it cannot tell "the operator typed
+    Agnes" apart from "nobody set this at all"; this only needs the latter.
+    """
+    raw = os.environ.get("AGNES_INSTANCE_BRAND")
+    if raw is None:
+        raw = get_value("instance", "brand", default="")
+    return bool((raw or "").strip())
+
+
+def _read_instance_id_file(path) -> str:
+    """The id stored in `path`, or `""` when there is none to read.
+
+    `""` covers a missing file, an unreadable one, AND a file that exists
+    but holds nothing usable — the remnant of a first boot that died between
+    creating the file and writing to it (`_publish_instance_id` exists so
+    that window is gone, but a file left by an older build is still out
+    there). An empty id is never a legitimate value: it would make
+    `generated_for.instance_id` an empty string on every response forever,
+    so it reads as "absent" and gets regenerated.
+    """
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def _exclusive_create_instance_id(path, value: str) -> str:
+    """Create `path` holding `value`, only if it does not exist yet.
+
+    The create-only primitive for filesystems where `os.link` is not
+    available (the `os.link` publish below is preferred because it also
+    closes the crash window). `O_CREAT | O_EXCL` is the compare-and-set:
+    exactly one of N concurrent processes creates the file and every other
+    one gets `FileExistsError` and reads the winner's value, so identity can
+    never split (Devin Review on #2529, round 5 — the earlier fallback was a
+    plain `os.replace`, which is last-writer-wins: two replicas could each
+    replace and each return their OWN id).
+
+    Returns the id now in the file — `value` when this call created it, the
+    winner's value when it lost the race, and `""` when the file exists but
+    is still the empty remnant of an interrupted boot (the caller repairs).
+    """
+    try:
+        fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        return _read_instance_id_file(path)
+    try:
+        os.write(fd, value.encode())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    # Verified by re-reading the FINAL path, never by assuming our own write
+    # won (Devin Review on #2529, round 6): between the exclusive create and
+    # this write the name existed but was zero bytes, and a repairer that
+    # sampled it in that window could have replaced the file underneath us —
+    # we would then have written into an unlinked inode and reported an id
+    # nobody can read back. Reading the path is what makes both sides report
+    # the id that is actually persisted.
+    return _read_instance_id_file(path) or value
+
+
+def _publish_instance_id(path, value: str) -> str:
+    """Put `value` in `path` atomically; return whichever id ended up there.
+
+    The id file is only ever PUBLISHED complete — written to a temp file in
+    the same directory, fsynced, and only then given its final name (the
+    same publish-by-rename shape the parquet writers use). The previous
+    version opened the destination itself with `O_CREAT | O_EXCL` and wrote
+    into it afterwards, so a crash in between left a zero-byte
+    `.instance_id` that every later boot read as "" (Devin Review on
+    #2529) — identity and the Library answering with an empty instance id,
+    until someone deleted the file by hand.
+
+    `os.link` keeps the concurrency guarantee the `O_EXCL` version had: it
+    is an atomic create-only publish, so exactly one of N racing first boots
+    wins and every loser reads the winner's id instead of overwriting it.
+    ONLY `FileExistsError` means "someone else won"; any other `OSError`
+    (`EPERM`, `ENOTSUP`, a filesystem with no hard links at all) means the
+    publish mechanism is unavailable, and that falls back to the exclusive
+    create above — never to a bare `os.replace`, which would let two
+    replicas return two different ids for one instance.
+    """
+    import tempfile
+
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".instance_id.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(value)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.link(tmp, path)
+            # Same read-back verification as the exclusive create above: the
+            # persisted value is the answer, never our own assumption.
+            return _read_instance_id_file(path) or value
+        except FileExistsError:
+            existing = _read_instance_id_file(path)
+            if existing:
+                # Lost the race to a concurrent creator — its id is the
+                # instance's id, ours is thrown away.
+                return existing
+            return _repair_empty_instance_id(path, tmp, value)
+        except OSError:
+            # Hard links unavailable on this filesystem — fall back to the
+            # exclusive create, which is still compare-and-set.
+            published = _exclusive_create_instance_id(path, value)
+            return published or _repair_empty_instance_id(path, tmp, value)
+    finally:
+        # `os.link` leaves the temp name behind (the content now has two
+        # names); `os.replace` consumed it. Either way nothing may be left
+        # in the state dir.
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+#: How long a repairer waits for another process's in-progress publish
+#: before treating the zero-byte file as a genuine crash remnant, and how
+#: long a caller that lost the repair lock waits for the winner's value.
+#: Generous on purpose: the wait costs nothing when the file really is an
+#: abandoned remnant (nobody else is publishing, so the first re-read after
+#: the grace period still shows empty), while a real in-progress creator
+#: publishes within microseconds.
+#: How long a caller that lost the repair lock waits for the winner's value
+#: before looking at whether the holder is still alive.
+_REPAIR_WAIT_SECONDS = 2.0
+#: The shorter of the two: how long a repairer HOLDING the lock waits for a
+#: possible in-progress exclusive creator to write its bytes. An exclusive
+#: creator publishes within microseconds of taking the name, so this is four
+#: orders of magnitude of headroom — and it is paid at most once per
+#: instance, only when a genuine remnant is being repaired.
+_CREATE_GRACE_SECONDS = 0.5
+_REPAIR_POLL_SECONDS = 0.02
+#: A lock this old is abandoned even if some process still answers to its
+#: recorded pid (a pid can be reused). Deliberately GENEROUS — minutes, not
+#: the seconds a waiter is willing to block: breaking a live holder's lock is
+#: how two repairers end up publishing two different ids, and the repair
+#: itself is a handful of filesystem operations, so any real holder is gone
+#: from here long before this elapses (Devin Review on #2529, round 11).
+_REPAIR_LOCK_MAX_AGE_SECONDS = 600.0
+
+
+def _await_instance_id(path, deadline: float) -> str:
+    """Poll `path` until it holds an id or `deadline` passes."""
+    import time
+
+    while True:
+        existing = _read_instance_id_file(path)
+        if existing or time.monotonic() >= deadline:
+            return existing
+        time.sleep(_REPAIR_POLL_SECONDS)
+
+
+def _lock_owner_token() -> str:
+    """What this process writes into the repair lock: its pid and the wall
+    time it took the lock. Wall time, not `monotonic`, because the reader is
+    a DIFFERENT process."""
+    import os as _os
+    import time
+
+    return f"{_os.getpid()} {time.time():.3f}"
+
+
+def _lock_is_abandoned(lock) -> bool:
+    """Whether the repair lock may be broken.
+
+    ONLY two things justify it (Devin Review on #2529, round 11 — a plain
+    timeout does not): the recorded owner is gone, or the lock is older than
+    `_REPAIR_LOCK_MAX_AGE_SECONDS`. A slow holder is still a holder; taking
+    its lock away is exactly how two repairers publish two different ids.
+
+    An unreadable or malformed lock counts as abandoned — it cannot name an
+    owner to protect, and something has to be able to clear it.
+    """
+    import os as _os
+    import time
+
+    try:
+        raw = lock.read_text().strip()
+    except OSError:
+        return True
+    parts = raw.split()
+    if len(parts) != 2:
+        return True
+    try:
+        pid, taken_at = int(parts[0]), float(parts[1])
+    except ValueError:
+        return True
+    if time.time() - taken_at > _REPAIR_LOCK_MAX_AGE_SECONDS:
+        return True
+    try:
+        _os.kill(pid, 0)
+    except ProcessLookupError:
+        return True  # the owner is gone
+    except PermissionError:
+        return False  # alive, owned by another user
+    except OSError:
+        return False
+    return False
+
+
+def _repair_empty_instance_id(path, tmp, value: str) -> str:
+    """Replace the zero-byte remnant of an interrupted boot with a real id.
+
+    Every hard rule here comes from one failure mode (Devin Review on #2529,
+    rounds 6 and 11 — "concurrent repair splits instance identity"):
+
+    - **Never unlink the id file.** A lock-free read seeing zero bytes does
+      not prove the file is abandoned: it may belong to an exclusive creator
+      that has not written yet, and deleting it makes that creator write
+      into an orphaned inode and report an id that was never persisted. The
+      replacement is published OVER the remnant with `os.replace`.
+    - **Only one repairer at a time.** `os.replace` on its own is
+      last-writer-wins, so the repair is serialized by an `O_EXCL` lock file
+      beside the id — the same create-only primitive the publish uses.
+      Everyone who loses the lock waits for the winner's value instead of
+      publishing one of their own.
+    - **Never break a LIVE lock.** A waiter that gave up waiting checks
+      whether the holder still exists (`os.kill(pid, 0)`) and how old the
+      lock is; only a dead owner or a lock older than
+      `_REPAIR_LOCK_MAX_AGE_SECONDS` may be cleared, and clearing it
+      restarts the whole read-then-repair sequence rather than assuming
+      anything about what the previous holder had done.
+    - **Release only your OWN lock.** The holder re-reads the lock before
+      unlinking it: if it was broken and retaken while this call was slow,
+      the file at that path belongs to somebody else and must not be
+      removed.
+    - **Wait before concluding "remnant".** Under the lock the file is
+      re-read, and then polled for a grace period: an in-progress creator
+      publishes in microseconds, whereas a real remnant stays empty for the
+      whole wait (and only costs that wait once per instance, ever).
+    """
+    import time
+
+    existing = _read_instance_id_file(path)
+    if existing:
+        return existing
+    lock = path.with_name(path.name + ".repair.lock")
+    token = _lock_owner_token()
+    try:
+        lock_fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        # Another process is repairing right now — its value is the
+        # instance's id.
+        waited = _await_instance_id(path, time.monotonic() + _REPAIR_WAIT_SECONDS)
+        if waited:
+            return waited
+        if not _lock_is_abandoned(lock):
+            # A live holder that is merely slow: keep waiting for ITS value
+            # rather than starting a competing repair.
+            waited = _await_instance_id(path, time.monotonic() + _REPAIR_LOCK_MAX_AGE_SECONDS)
+            if waited:
+                return waited
+            if not _lock_is_abandoned(lock):
+                raise RuntimeError(f"instance id repair lock {lock} held by a live process for too long")
+        try:
+            os.unlink(str(lock))
+        except OSError:
+            pass
+        # Start over from the top: the id file may have been published while
+        # we waited, and the next attempt must see that rather than assume.
+        return _repair_empty_instance_id(path, tmp, value)
+    try:
+        os.write(lock_fd, token.encode())
+        os.fsync(lock_fd)
+    except OSError:
+        pass
+    try:
+        # Re-read UNDER the lock: the previous holder may have just
+        # published, in which case there is nothing left to repair.
+        existing = _await_instance_id(path, time.monotonic() + _CREATE_GRACE_SECONDS)
+        if existing:
+            return existing
+        os.replace(tmp, path)
+        return _read_instance_id_file(path) or value
+    finally:
+        os.close(lock_fd)
+        try:
+            if lock.read_text().strip() == token:
+                os.unlink(str(lock))
+        except OSError:
+            pass
+
+
+def _persisted_instance_id() -> str:
+    """Read-or-create the plain, non-secret instance id file.
+
+    Deliberately its OWN helper rather than `app.secrets._load_or_generate`
+    (task-2-review Finding 4): that helper is built for genuinely sensitive
+    values (`.jwt_secret`, `.session_secret`) and chmods the file `0600` and
+    logs "Auto-generated <secret> -> <path>" — both wrong for an identifier
+    that is meant to be read by any caller of `GET /api/library` and is not
+    a credential. Reuses `app.secrets._state_dir()` purely for the directory
+    resolution (`${STATE_DIR}` env var, else `${DATA_DIR}/state`) — the same
+    private-but-already-reused-in-this-file helper `load_instance_config`
+    calls a few functions up for the overlay path — not for the
+    generate-and-persist behavior itself.
+
+    A file that exists but holds nothing usable is treated as ABSENT and
+    regenerated (`_read_instance_id_file`), so an interrupted first boot
+    repairs itself on the next call instead of pinning the instance's
+    identity to "" forever. A file holding anything else is never rewritten:
+    the value could have been placed there deliberately by an operator, and
+    this function's job is to have ONE stable id, not to enforce a format.
+    """
+    import uuid
+
+    from app.secrets import _state_dir
+
+    env_override = os.environ.get("AGNES_INSTANCE_ID", "")
+    if env_override:
+        return env_override
+    path = _state_dir() / ".instance_id"
+    existing = _read_instance_id_file(path)
+    if existing:
+        return existing
+    if path.exists():
+        logger.warning(
+            "instance id file %s is empty — regenerating it (an interrupted first boot can leave one behind)",
+            path,
+        )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    generated = uuid.uuid4().hex
+    value = _publish_instance_id(path, generated)
+    if value == generated:
+        logger.info("Generated instance id -> %s (set AGNES_INSTANCE_ID to use a fixed value)", path)
+    return value
+
+
+def get_instance_id() -> str:
+    """Stable per-instance identifier — `generated_for.instance_id` in
+    `GET /api/library` (and, from Task 7 on, `GET /api/me`).
+
+    An explicit `instance.id` in `instance.yaml` wins when set (an operator
+    running several instances behind one Terraform module may want a
+    predictable value). Otherwise a persisted id under `${STATE_DIR}/.
+    instance_id` (`_persisted_instance_id`), generated once and reused
+    forever — deliberately never a per-process random value, which would
+    make every replica of the SAME instance, or the same instance across a
+    restart, report a different identity. Stability across processes (not
+    just within one) is what `tests/test_api_library.py::
+    test_instance_id_is_stable_across_processes` proves, via a subprocess
+    re-import rather than two calls in the same interpreter.
+    """
+    configured = get_value("instance", "id")
+    if configured:
+        return str(configured)
+    return _persisted_instance_id()
+
+
 def get_instance_name() -> str:
-    return get_value("instance", "name", default="AI Harness")
+    """Deployment display name for page titles, email subjects and the login
+    page's H1 — see :func:`get_instance_brand` for how this differs from the
+    *product* brand.
+
+    ``"AI Harness"`` is both this function's own fallback AND the literal
+    placeholder ``config/instance.yaml.example`` ships for this key, so an
+    operator who white-labels the product (sets ``instance.brand``, a logo,
+    brand copy) without separately touching ``instance.name`` ends up with
+    that value "set" to the vendor's own generic placeholder rather than
+    truly absent (#2596) — every page title then read "... — AI Harness"
+    even though the instance was, in every way that mattered to the
+    operator, branded. Since ~85 templates consume this value directly with
+    no brand-aware fallback of their own, the fix lives here rather than at
+    each call site: when the resolved name is empty OR is that placeholder
+    verbatim, fall through to the instance brand when THAT has been
+    customized. An instance that customized neither knob keeps the
+    vendor-neutral placeholder — silently becoming "Agnes" instead would
+    trade one unattributed default for another (see
+    ``app/services/instance_doctor.py::check_branding``, which treats a bare
+    "Agnes" the same way).
+
+    Resolution: ``instance.name`` YAML (no env override) > the instance
+    brand, if customized > ``"AI Harness"``.
+    """
+    value = _configured_instance_name()
+    if value and value != _GENERIC_INSTANCE_NAME:
+        return value
+    if _instance_brand_is_configured():
+        return get_instance_brand()
+    return _GENERIC_INSTANCE_NAME
+
+
+def _configured_instance_name() -> str:
+    """``instance.name`` as a stripped string, or ``""`` when unset.
+
+    One function because :func:`get_instance_name` and
+    :func:`_instance_name_is_derived` must agree byte for byte about what the
+    operator configured — two copies of this normalization is two chances for
+    the admin config surface to disagree with the page titles.
+
+    ``str()`` is not defensive dressing: YAML parses an unquoted ``name:
+    2026`` as an int and ``name: yes`` as a bool, nothing type-checks this
+    key on the way in, and the admin panel is not its only writer. Calling
+    ``.strip()`` on that scalar raised ``AttributeError`` out of a resolver
+    that ~85 templates and all three auth emails call, so a single unquoted
+    line in ``instance.yaml`` took out ``/login`` and every rendered page.
+    The previous one-line resolver never touched string methods and so
+    survived it — this is a regression the fallback introduced, not a
+    pre-existing hazard.
+    """
+    return str(get_value("instance", "name", default="") or "").strip()
+
+
+def _instance_name_is_derived() -> bool:
+    """True when :func:`get_instance_name` answered from the BRAND rather
+    than from ``instance.name``.
+
+    Read by ``app/api/config_surface.py``, which otherwise infers the source
+    tier from "the value differs from the built-in default, so yaml supplied
+    it" — an inference this derivation breaks. Without it the admin config
+    surface reports ``source: "yaml"`` for a row whose ``instance.yaml`` has
+    no ``name:`` line at all, and an operator debugging config goes looking
+    for a key that is not there.
+
+    Deliberately the same two conditions ``get_instance_name`` itself
+    branches on, in the same order, and reading the key through the same
+    :func:`_configured_instance_name` — a second opinion about when the
+    derivation fires is exactly the drift this predicate exists to avoid.
+    """
+    value = _configured_instance_name()
+    if value and value != _GENERIC_INSTANCE_NAME:
+        return False
+    return _instance_brand_is_configured()
 
 
 def get_instance_subtitle() -> str:
@@ -1148,6 +1807,29 @@ def get_instance_brand() -> str:
     return value or "Agnes"
 
 
+# What a browser's URL parser drops before it looks for a scheme: tab and line breaks anywhere, and C0
+# controls plus space at either end. `java<TAB>script:` and `<0x01>javascript:` are `javascript:` to it.
+_URL_DROPPED = str.maketrans("", "", "\t\n\r")
+_URL_EDGE_CHARS = "".join(map(chr, range(0x21)))
+_URL_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*(?=:)")
+_SAFE_LINK_SCHEMES = frozenset({"http", "https"})
+
+
+def is_safe_link_href(value: str) -> bool:
+    """False for an ``href`` whose scheme would run or load something instead of opening a page.
+
+    The privacy policy link is an ``<a href>`` on the pre-auth /login page and in every footer.
+    Jinja autoescape keeps a quote from leaving the attribute but does nothing about the SCHEME, so
+    ``javascript:`` or ``data:`` would run on click. Allowed: ``http:``, ``https:`` and anything with no
+    scheme (a path, ``//host/path``, ``?q``, ``#anchor``), which inherits the page's own; ``mailto:`` is not,
+    because ``/privacy`` redirects to this value and a crawler cannot follow it. The value is read the way a
+    browser's URL parser reads it (see ``_URL_DROPPED``).
+    """
+    candidate = str(value or "").translate(_URL_DROPPED).strip(_URL_EDGE_CHARS)
+    match = _URL_SCHEME_RE.match(candidate)
+    return match is None or match.group(0).lower() in _SAFE_LINK_SCHEMES
+
+
 def get_privacy_policy_url() -> str:
     """The operator's own privacy policy, when they have one.
 
@@ -1164,11 +1846,16 @@ def get_privacy_policy_url() -> str:
 
     Resolution: ``AGNES_PRIVACY_POLICY_URL`` env > ``instance.privacy_policy_url``
     YAML > ``""`` (render the built-in page).
+
+    A scheme other than ``http(s):`` (see :func:`is_safe_link_href`) resolves to ``""`` so the
+    built-in page renders instead of a link a browser should not follow. ``str()`` because YAML
+    can hand back a scalar that is not a string.
     """
     raw = os.environ.get("AGNES_PRIVACY_POLICY_URL")
     if raw is None:
         raw = get_value("instance", "privacy_policy_url", default="")
-    return (raw or "").strip()
+    value = str(raw or "").strip()
+    return value if is_safe_link_href(value) else ""
 
 
 def get_instance_brand_short() -> str:
@@ -1514,6 +2201,22 @@ def get_custom_scripts() -> list[dict]:
     return out
 
 
+_WORKSPACE_DIR_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def is_safe_workspace_dir_name(value: str) -> bool:
+    """True for a single-segment folder name that the install guide's UNQUOTED commands can carry.
+
+    The guide prints it inside ``mkdir -p ~/<name>``, ``cd ~/<name>`` and a ``yolo()`` function it tells the
+    analyst to append to ``~/.zshrc`` (a PowerShell profile on Windows), and HTML escaping is not shell
+    quoting. ASCII letters and digits, ``_``, ``.`` and ``-`` (the first is a letter or digit), and nothing
+    else: a space splits the word, a parenthesis is enough for zsh to run code (``.(e:cmd:)`` is a glob
+    qualifier), and the launcher word (``src.launcher_word``) keeps ASCII alphanumerics only, so a name
+    without one would leave the guide with a blank command.
+    """
+    return _WORKSPACE_DIR_NAME_RE.fullmatch(value) is not None
+
+
 def get_workspace_dir_name() -> str:
     """Filesystem-safe folder name for the analyst's local workspace
     (``~/<workspace_dir_name>``). Defaults to :func:`get_instance_brand`
@@ -1529,9 +2232,15 @@ def get_workspace_dir_name() -> str:
     raw = os.environ.get("AGNES_WORKSPACE_DIR_NAME")
     if raw is None:
         raw = get_value("instance", "workspace_dir", default="")
-    explicit = (raw or "").strip()
+    explicit = str(raw or "").strip()
     if explicit:
-        return explicit
+        if is_safe_workspace_dir_name(explicit):
+            return explicit
+        # It is pasted into a shell command by the install guide, so an unusable name is not honoured.
+        _warn_once(
+            "workspace_dir",
+            f"instance.workspace_dir={explicit!r} is not a plain folder name; using the derived one",
+        )
     import re
 
     derived = re.sub(r"[^A-Za-z0-9]", "", get_instance_brand())
@@ -1634,28 +2343,141 @@ THEME_CSS_VAR_MAP: dict[str, tuple[str, ...]] = {
 }
 
 
-def get_theme_css_overrides() -> dict[str, str]:
-    """CSS custom-property overrides for the operator `theme:` block.
+# A denylist, not a CSS parser. It names what can END a declaration or open a new construct: `;` `{` `}`,
+# the tag, at-rule and escape starters `<` `>` `@` `\`, comments, and the two functions people reach for
+# to load or run something (`url(`, `expression(`). It ALSO names the three characters Jinja autoescape
+# turns into entities (`'` `"` `&` become `&#39;` `&#34;` `&amp;`): `_theme.html` writes the value inside a
+# <style> element, which does not decode entities, so the `;` of the entity ends the declaration and what
+# follows it becomes a declaration of its own. A quoted font family therefore never worked; write
+# `Inter, system-ui, sans-serif`. A value that stays inside the declaration (`image-set(...)`) is not this
+# check's business, and an allowlist strict enough to stop it would refuse harmless values too
+# (`calc(1px + 2px)`), where a false positive blocks every theme save.
+_UNSAFE_CSS_VALUE_RE = re.compile(r"""[;{}<>@\\'"&]|/\*|\burl\s*\(|\bexpression\s*\(|javascript:""", re.IGNORECASE)
 
-    Returns ``{css_var_name: value}`` for every key the operator actually
-    set (never an empty value) — both the legacy `--*` family and, per
-    :data:`THEME_CSS_VAR_MAP`, the matching `--ds-*` design-system token.
-    Rendered by ``_theme.html`` into one inline `<style>` block whose
-    selector is deliberately at least as specific as every
-    `:root[data-theme="…"]` block in ``design-tokens.css``, so the
-    override reliably wins regardless of which theme palette is active —
-    see that template for the selector rationale.
+
+def clean_css_value(value: object) -> str | None:
+    """``value`` as it may be written into a ``--x: <value>;`` declaration, or ``None`` when it cannot be.
+
+    A trailing ``;`` (and the blanks around it) is dropped: it is a common copy-paste from a stylesheet, it
+    rendered as an empty declaration and worked, so it stays working. Anything that could end the declaration
+    early, or that autoescape would turn into an entity, makes the whole value unusable. A number is text.
     """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return str(value)
+    if not isinstance(value, str):
+        return None
+    text = value.strip().rstrip("; \t\r\n")
+    return None if _UNSAFE_CSS_VALUE_RE.search(text) else text
+
+
+def get_theme_css_overrides() -> dict[str, str]:
+    """CSS custom-property overrides for ``_theme.html``.
+
+    Two layers, in this order:
+
+    1. The operator **brand file** (``app.branding.brand_css_overrides``) —
+       contributes nothing unless ``AGNES_BRAND_FILE``/``instance.brand_file``
+       points at a valid file, because the selector ``_theme.html`` renders
+       under matches every ``data-theme`` palette.
+    2. The operator ``theme:`` block — both the legacy ``--*`` family and, per
+       :data:`THEME_CSS_VAR_MAP`, the matching ``--ds-*`` token. Applied last,
+       so a hand-set ``theme.primary`` still wins over a brand.
+
+    Returns ``{css_var_name: value}`` for every key actually set (never an
+    empty value). Rendered by ``_theme.html`` into one inline `<style>` block
+    whose selector is deliberately at least as specific as every
+    `:root[data-theme="…"]` block in ``design-tokens.css`` — see that template
+    for the selector rationale.
+    """
+    # Local import: app.branding imports this module at module level.
+    from app.branding import brand_css_overrides
+
+    overrides: dict[str, str] = dict(brand_css_overrides())
     theme = get_theme()
     if not isinstance(theme, dict):
-        return {}
-    overrides: dict[str, str] = {}
+        return overrides
+    operator_fills: dict[str, str] = {}
     for key, value in theme.items():
         if not value or key == "font_url":
             continue
-        for css_var in THEME_CSS_VAR_MAP.get(key, ()):
-            overrides[css_var] = value
+        css_vars = THEME_CSS_VAR_MAP.get(key, ())
+        if not css_vars:
+            continue
+        cleaned = clean_css_value(value)
+        if cleaned is None:
+            # Already stored (before the write-time check existed) or set outside the editor. This runs on
+            # every page render, so it is reported once per key.
+            _warn_once(
+                f"theme.{key}",
+                f"theme.{key} ignored: it holds characters that could end its CSS declaration",
+            )
+            continue
+        if not cleaned:
+            continue
+        for css_var in css_vars:
+            overrides[css_var] = cleaned
+        operator_fills[key] = cleaned
+    if "primary" in operator_fills:
+        # The label on the fill follows the operator's fill in every theme:
+        # otherwise a dark theme's own label (dark, for its lightened green)
+        # would land on a dark operator primary.
+        primary, hover = operator_fills["primary"], operator_fills.get("primary_dark")
+        ink = _primary_ink_for(primary)
+        overrides["--ds-primary-ink"] = ink
+        button_hover = _primary_button_hover_for(primary, ink, hover)
+        if button_hover is not None:
+            overrides["--ds-primary-hover"] = button_hover
     return overrides
+
+
+# The two labels a primary fill can take: the light themes' white, and the
+# dark themes' canvas colour (`--ds-primary-ink` in design-tokens.css's
+# `:root[data-theme="dark"]` block).
+_PRIMARY_INKS: Final = ("#ffffff", "#0c1224")
+
+
+def _primary_ink_for(fill: str) -> str:
+    """The label for an operator ``theme.primary``: white, the label every
+    operator primary had before the dark themes set their own, unless white
+    misses AA (4.5:1) on the fill and the dark label reads better. A fill that
+    is not a plain hex colour (``rgb(...)``, a named colour) cannot be
+    measured, so it keeps white."""
+    from app.branding import contrast_ratio, hex_to_rgb_triplet
+
+    white = _PRIMARY_INKS[0]
+    try:
+        rgb = hex_to_rgb_triplet(fill)
+    except ValueError:
+        return white
+    if contrast_ratio(hex_to_rgb_triplet(white), rgb) >= 4.5:
+        return white
+    return max(_PRIMARY_INKS, key=lambda ink: contrast_ratio(hex_to_rgb_triplet(ink), rgb))
+
+
+def _primary_button_hover_for(primary: str, ink: str, hover: str | None) -> str | None:
+    """The primary button's hover fill (``--ds-primary-hover``), or ``None``
+    to keep ``theme.primary_dark`` as the hover. The button keeps ``ink`` on
+    hover, so an operator hover is kept only when ``ink`` reads on it (or it
+    cannot be measured); without one, the theme's stock hover (its own green
+    or blue) would sit under an operator's label, so the hover is always
+    derived.
+
+    The derived fill is the primary nudged away from the label (toward black
+    under white, toward white under the dark label), which only raises the
+    label's contrast. It is a button-only variable: ``--ds-primary-dark`` also
+    colours links and text on light surfaces, so it stays as configured."""
+    from app.branding import contrast_ratio, hex_to_rgb_triplet
+
+    if hover is not None:
+        try:
+            if contrast_ratio(hex_to_rgb_triplet(ink), hex_to_rgb_triplet(hover)) >= 4.5:
+                return None
+        except ValueError:
+            return None  # an unmeasurable hover is left as written
+    away = "#000000" if ink == _PRIMARY_INKS[0] else "#ffffff"
+    return f"color-mix(in srgb, {primary} 90%, {away})"
 
 
 def get_auth_config() -> dict:
@@ -1693,6 +2515,9 @@ _DATA_APPS_ENV_DEFAULTS = {
     # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — deploy-time exposure
     # scan mode (#1946): `warn` (default) / `block` / `off`.
     "deploy_checks": "warn",
+    # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — seconds `POST .../deploy`
+    # waits for the container's healthcheck (#2816); 0 = do not wait.
+    "deploy_wait_seconds": 30,
     # App-owned tables (data-apps write-back path, task C) — flat caps, plain
     # ints, mirrored in `app/api/data_apps.py::_CONFIG_DEFAULTS` and
     # `src.data_apps.tables_service.TableLimits`.
@@ -1875,29 +2700,11 @@ def get_mcp_connector_ui_enabled() -> bool:
 
 
 def get_mcp_source_url_runtime_enforce() -> bool:
-    """Whether the DNS-free url-policy check also runs at the two credentialed
-    forward seams, not only when a source is configured (#1216).
-
-    Reads ``mcp.source_url_runtime_enforce`` (env
-    ``AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE``). **Defaults to False**: a source
-    that is enabled and was registered before ``check_source_url`` existed, or
-    before ``mcp.source_url_strict`` was turned on, keeps forwarding exactly as
-    it does today until an admin opts in — flipping this on for the first time
-    is what turns a working (if policy-violating) integration into a refused
-    one, with no prior warning to whoever calls that tool next.
-
-    Before turning this on, review the ``url_policy_verdict`` column on the
-    admin MCP source list (``GET /api/admin/mcp-sources`` /
-    ``agnes admin mcp source list``) for any ``would_refuse`` row and fix its
-    url first — this switch converts each one from a silent warning into a
-    refused call. See ``app.api.mcp_policy.enforce_source_url_runtime_policy``,
-    the one helper both forward seams share.
-    """
     return feature_enabled(
         "mcp",
         "source_url_runtime_enforce",
         env_var="AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE",
-        default=False,
+        default=True,
     )
 
 
@@ -1965,9 +2772,9 @@ def get_audit_retention_days() -> int:
     ``blocked_bundle_ttl_days``'s "0 = retain indefinitely" convention).
     ``sync_history``, ``llm_usage`` and ``agent_scope_snapshots`` now have
     their own opt-in ``retention.*_days`` knobs (Track E3 Slice 1, default
-    0 = off — see the ``get_*_retention_days`` functions below); chat
-    transcripts and CLI session JSONLs still have no retention policy — see
-    docs/observability.md.
+    0 = off — see the ``get_*_retention_days`` functions below), and so do
+    the transcript files of the session store
+    (``retention.session_transcripts_days``) — see docs/observability.md.
     """
     val = get_value("audit", "retention_days", default=365)
     try:
@@ -2020,6 +2827,14 @@ def get_chat_feedback_retention_days() -> int:
         return 0
 
 
+def get_session_transcripts_retention_days() -> int:
+    val = get_value("retention", "session_transcripts_days", default=0)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 0
+
+
 def get_llm_calls_retention_days() -> int:
     """How many days to keep ``llm_calls`` rows (the LLM observability
     ledger, design 2026-09-08) before the daily ``retention-prune``
@@ -2035,6 +2850,26 @@ def get_llm_calls_retention_days() -> int:
         return max(0, int(val))
     except (TypeError, ValueError):
         return 0
+
+
+def get_web_journey_retention_days() -> int:
+    """How many days to keep ``web_journey_samples`` rows (client-measured
+    web-chat journey timings, #2951 phase 1) before the daily
+    ``retention-prune`` scheduler job deletes them.
+
+    Reads ``retention.web_journeys_days``. Default **90** — unlike the
+    opt-in-only knobs above, these rows carry no content and no user id (a
+    duration, a journey label, a long-task/layout-shift figure), so keeping
+    a bounded default window rather than forever is the safer default
+    without needing an admin to opt in first. Postgres-only table — on a
+    DuckDB-backed instance the pruner resolves no repo and reports nothing
+    pruned rather than raising.
+    """
+    val = get_value("retention", "web_journeys_days", default=90)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 90
 
 
 def get_collections_search_max_chunks() -> int:
@@ -2085,7 +2920,7 @@ def get_agent_scope_snapshots_retention_days() -> int:
 
 def get_usage_events_retention_days() -> int:
     """How many days to keep ``usage_events`` rows before ``POST
-    /api/admin/usage/prune`` (``agnes admin usage prune``) deletes them.
+    /api/admin/telemetry/prune`` (``agnes admin telemetry prune``) deletes them.
 
     ``USAGE_EVENTS_RETENTION_DAYS`` env var wins when set (back-compat with
     the original Phase C.4 knob, still the documented CLI-facing name);
@@ -2361,6 +3196,391 @@ def distribution_object_store_config() -> dict | None:
     }
 
 
+# --- Artifacts (spec docs/superpowers/specs/2026-09-15-publications- --
+# --- design.md, §16-17) ---------------------------------------------------
+
+_DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX = "agnes/artifacts"
+
+_ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
+    "max_html_bytes": 31457280,
+    "max_versions_per_day": 200,
+    "max_comments_per_hour": 100,
+    "form_response_max_bytes": 32768,
+    "max_live_versions": 50,
+    "max_concurrent_streams": 32,
+    "max_exports_per_hour": 20,
+    "diff_max_bytes": 2097152,
+    # Live data (wave 2, spec §2.4). `max_rows_per_query` is the instance
+    # default a query's own `max_rows` is clamped to; the hard ceiling no
+    # setting can raise lives in `src/artifacts/queries.py`.
+    "max_rows_per_query": 5000,
+    "query_timeout_s": 60,
+    "max_result_bytes": 5242880,
+    "max_refreshes_per_day": 500,
+    # Floor under the author-set cadence: a document that could refresh every
+    # second would turn every reader's tab into a query generator.
+    "min_refresh_interval_s": 60,
+    "default_refresh_interval_s": 3600,
+    # Readership + change webhooks (wave 2 Task 5, spec §3).
+    "max_webhooks_per_artifact": 5,
+    "max_reads_listed": 200,
+    # Readers' watch channels (src/artifacts/watches.py): one user's reusable
+    # delivery targets. Watches themselves are uncapped beyond one per
+    # (artifact, channel) — the channel's digest window bounds the cost.
+    "max_watch_channels_per_user": 20,
+    # "Send test" to a URL that is not a webhook yet (an arbitrary URL, so
+    # capped per caller per hour).
+    "max_webhook_tests_per_hour": 20,
+}
+
+_ARTIFACTS_DS_LIMIT_DEFAULTS: dict = {
+    "max_bundle_bytes": 2097152,
+    "max_per_owner": 20,
+    "max_versions": 50,
+    "max_versions_per_day": 20,
+    "max_tokens": 5000,
+    "max_token_depth": 16,
+    "max_alias_depth": 32,
+    "max_components": 100,
+    "max_component_bytes": 65536,
+    "max_guidance_bytes": 262144,
+    "max_palette": 12,
+    "max_description_chars": 500,
+    "max_font_links": 4,
+    "font_hosts": ["fonts.googleapis.com"],
+}
+
+
+def _artifacts_section(*path: str, default=None):
+    """``artifacts.<path>`` from instance.yaml."""
+    return get_value("artifacts", *path, default=default)
+
+
+def _artifacts_env(name: str) -> str | None:
+    """``AGNES_ARTIFACTS_<name>`` from the environment."""
+    return os.environ.get(f"AGNES_ARTIFACTS_{name}")
+
+
+def _positive_int(value: Any, default: int) -> int:
+    """``value`` as an int >= 1, else ``default`` (a typo never becomes 0)."""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return number if number >= 1 else default
+
+
+def artifacts_config() -> dict:
+    """``artifacts:`` block — the Artifacts feature (spec 2026-09-15).
+
+    ``enabled`` is the switch ``artifacts``; ``host`` is the dedicated
+    reader hostname (REQUIRED when enabled, see ``validate_artifacts``).
+    """
+    raw = dict(_artifacts_section(default={}) or {})
+    _summaries_raw = raw.get("summaries") if isinstance(raw.get("summaries"), dict) else {}
+    _code_review_raw = raw.get("code_review") if isinstance(raw.get("code_review"), dict) else {}
+    _status_bars_raw = raw.get("status_bars") if isinstance(raw.get("status_bars"), dict) else {}
+    _expiry_warning_days_raw = _status_bars_raw.get("expiry_warning_days")
+    try:
+        _expiry_warning_days = int(_expiry_warning_days_raw)
+        if _expiry_warning_days < 0:
+            _expiry_warning_days = 14
+    except (TypeError, ValueError):
+        _expiry_warning_days = 14
+    _draft_mode = _status_bars_raw.get("draft")
+    if _draft_mode not in ("badge", "full"):
+        _draft_mode = "badge"
+    # Expiry-reminder settings (migration 0168, spec §1 Settings): the
+    # instance-wide default lead time and whether it is enforced on every
+    # artifact. Read by `ArtifactsService.effective_reminder_days` per call,
+    # not cached, so an admin save applies to the next request.
+    _expiry_reminders_raw = raw.get("expiry_reminders") if isinstance(raw.get("expiry_reminders"), dict) else {}
+    try:
+        _expiry_reminders_default_days = int(_expiry_reminders_raw.get("default_days"))
+        if not (1 <= _expiry_reminders_default_days <= 365):
+            _expiry_reminders_default_days = 14
+    except (TypeError, ValueError):
+        _expiry_reminders_default_days = 14
+    _telemetry_raw = raw.get("usage_telemetry") if isinstance(raw.get("usage_telemetry"), dict) else {}
+    _telemetry_endpoint = str(_telemetry_raw.get("endpoint") or "").strip()
+    _telemetry_scope = _telemetry_raw.get("scope")
+    if _telemetry_scope not in ("all", "live", "static"):
+        _telemetry_scope = "all"
+    cfg = {
+        "enabled": bool(raw.get("enabled", False)),
+        "host": str(raw.get("host") or "").strip().lower().rstrip("."),
+        "external_access": str(raw.get("external_access") or "allow"),
+        "default_visibility": str(raw.get("default_visibility") or "instance"),
+        "reader_menu_default": bool(raw.get("reader_menu_default", True)),
+        "upload_grace_seconds": int(raw.get("upload_grace_seconds") or 900),
+        # Wave 3: ask the server-side LLM for a summary + keywords when a
+        # version is published without an author summary. Off by default —
+        # it sends the document's text to the instance's `ai:` provider.
+        "summaries_llm_enabled": coerce_flag_value(
+            (raw.get("summaries") or {}).get("llm_enabled") if isinstance(raw.get("summaries"), dict) else None,
+            default=False,
+        ),
+        # "Generate with AI" in the summary editor (on demand, independent
+        # of the switch above): per-user calls per minute and the whole-call
+        # model budget in seconds.
+        "summaries_suggest_per_minute": _positive_int(_summaries_raw.get("suggest_per_minute"), 10),
+        "summaries_suggest_timeout_seconds": _positive_int(_summaries_raw.get("suggest_timeout_seconds"), 60),
+        # The security review a version needs before `viewer`-mode data
+        # reaches its script (src/artifacts/code_review.py). ON by default:
+        # switched off (or with no server-side model), viewer data waits for
+        # an admin to approve each version. The deterministic scan runs
+        # either way. `model` overrides the `ai:` block's model for this job
+        # only; the timeout is the whole review's budget (all chunks).
+        "code_review_enabled": coerce_flag_value(_code_review_raw.get("enabled"), default=True),
+        "code_review_model": str(_code_review_raw.get("model") or "").strip() or None,
+        "code_review_timeout_seconds": _positive_int(_code_review_raw.get("timeout_seconds"), 120),
+        "code_review_max_input_chars": _positive_int(_code_review_raw.get("max_input_chars"), 200_000),
+        "code_review_chunk_chars": _positive_int(_code_review_raw.get("chunk_chars"), 60_000),
+        # An Editor's re-runs of a failed check (each is one model call):
+        # at most `rerun_limit` per version per `rerun_window_seconds`, and
+        # none within `error_cooldown_seconds` of the failure. Admins exempt.
+        "code_review_rerun_limit": _positive_int(_code_review_raw.get("rerun_limit"), 3),
+        "code_review_rerun_window_seconds": _positive_int(_code_review_raw.get("rerun_window_seconds"), 86_400),
+        "code_review_error_cooldown_seconds": _positive_int(_code_review_raw.get("error_cooldown_seconds"), 600),
+        # Reader-host status bars (design 2026-09-25 §2): how many calendar
+        # days (UTC) before `expires_at` the muted "Expires on {date}" bar
+        # starts showing (0 disables the warning, the Expired bar still
+        # shows), and whether a draft artifact's bar renders as a small
+        # persistent badge (default) or the always-expanded full bar.
+        "status_bars_expiry_warning_days": _expiry_warning_days,
+        "status_bars_draft_mode": _draft_mode,
+        # Expiry-reminder settings (migration 0168, spec §1 Settings):
+        # instance-wide default lead time (1-365 days) and whether it
+        # overrides every artifact's own `expiry_reminder_days`. Read per
+        # call by `ArtifactsService.effective_reminder_days`.
+        "expiry_reminders_default_days": _expiry_reminders_default_days,
+        "expiry_reminders_enforce": coerce_flag_value(_expiry_reminders_raw.get("enforce"), default=False),
+        # Workspace usage telemetry (OTLP/HTTP logs, design
+        # 2026-09-26 §2). The auth headers are a vault secret
+        # (``artifacts/usage_telemetry_headers``), never here. Read per
+        # send (``src/artifacts/usage_telemetry.py``), so a save applies to
+        # the next send without a restart.
+        "usage_telemetry": {
+            "enabled": coerce_flag_value(_telemetry_raw.get("enabled"), default=False),
+            "endpoint": _telemetry_endpoint,
+            "scope": _telemetry_scope,
+            "include_identity": coerce_flag_value(_telemetry_raw.get("include_identity"), default=False),
+            "events": coerce_flag_value(_telemetry_raw.get("events"), default=True),
+        },
+    }
+    env_code_review = _artifacts_env("CODE_REVIEW_ENABLED")
+    if env_code_review is not None:
+        cfg["code_review_enabled"] = coerce_flag_value(env_code_review, default=True)
+    env_summaries = _artifacts_env("SUMMARIES_LLM_ENABLED")
+    if env_summaries is not None:
+        cfg["summaries_llm_enabled"] = coerce_flag_value(env_summaries, default=False)
+    env_enabled = _artifacts_env("ENABLED")
+    if env_enabled is not None:
+        cfg["enabled"] = coerce_flag_value(env_enabled, default=False)
+    env_host = _artifacts_env("HOST")
+    if env_host is not None:
+        cfg["host"] = env_host.strip().lower().rstrip(".")
+    env_ext = _artifacts_env("EXTERNAL_ACCESS")
+    if env_ext in ("allow", "deny"):
+        cfg["external_access"] = env_ext
+    if cfg["external_access"] not in ("allow", "deny"):
+        cfg["external_access"] = "allow"
+    if cfg["default_visibility"] not in ("instance", "public"):
+        cfg["default_visibility"] = "instance"
+    return cfg
+
+
+def artifact_chat_enabled() -> bool:
+    """Whether "Ask Agnes" in artifacts is on for this instance —
+    ``artifacts.chat.enabled`` (spec 2026-09-27 §5.2), default off.
+
+    Read on EVERY call, straight from :func:`get_value`: the key is editable
+    in ``/admin/server-config`` and gates every per-artifact chat setting
+    write (and, later, the companion session itself), so a save must reach
+    the next call without a restart. Deliberately not a key of
+    :func:`artifacts_config` — that dict is rebuilt per call too, but this is
+    the one function every gate reads, and a stray non-object ``chat`` value
+    in the yaml reads as off rather than raising into a request.
+    """
+    return coerce_flag_value(get_value("artifacts", "chat", "enabled", default=False), default=False)
+
+
+ARTIFACT_CHAT_SELECTION_IMAGES_MAX = 3
+ARTIFACT_CHAT_SELECTION_IMAGES_DEFAULT = 3
+
+
+def artifact_chat_selection_images() -> int:
+    raw = get_value("artifacts", "chat", "selection_images", default=ARTIFACT_CHAT_SELECTION_IMAGES_DEFAULT)
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return ARTIFACT_CHAT_SELECTION_IMAGES_DEFAULT
+    return max(1, min(ARTIFACT_CHAT_SELECTION_IMAGES_MAX, raw))
+
+
+ARTIFACT_DOWNLOAD_MODES = ("redirect", "stream")
+
+
+def effective_download_mode(store: Any = None) -> str:
+    if not getattr(store, "can_presign", True):
+        return "stream"
+    raw = get_value("artifacts", "download_mode", default="redirect")
+    return raw if raw in ARTIFACT_DOWNLOAD_MODES else "redirect"
+
+
+def artifacts_object_store_config() -> dict | None:
+    def _v(name: str, default=None):
+        return _artifacts_env(f"OBJECT_STORE_{name.upper()}") or _artifacts_section(
+            "object_store", name, default=default
+        )
+
+    backend = artifacts_object_store_backend()
+    prefix = (_v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or "").strip() or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX
+    if backend == "local":
+        return {"backend": backend, "root": artifacts_local_store_root(), "prefix": prefix}
+    bucket = (_v("bucket") or "").strip()
+    if not bucket:
+        return None
+    return {
+        "backend": backend,
+        "bucket": bucket,
+        "endpoint_url": (_v("endpoint_url") or "").strip() or None,
+        "prefix": prefix,
+        "region": (_v("region") or "").strip() or None,
+    }
+
+
+def artifacts_object_store_backend() -> str:
+    return str(_artifacts_section("object_store", "backend", default="s3") or "").strip().lower() or "s3"
+
+
+def artifacts_local_store_root() -> str:
+    from app.utils import get_data_dir
+
+    configured = str(_artifacts_section("object_store", "root", default="") or "").strip()
+    return configured or str(get_data_dir() / "artifacts-store")
+
+
+ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME: Final = "artifacts/object_store_access_key"
+ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME: Final = "artifacts/object_store_secret_key"
+
+
+@dataclass(frozen=True)
+class ArtifactsStoreCredentials:
+    source: str
+    access_key: str | None = field(default=None, repr=False)
+    secret_key: str | None = field(default=None, repr=False)
+
+
+ARTIFACTS_STORE_CREDENTIALS_CACHE_TTL_S: Final = 5.0
+
+
+class ArtifactsStoreVaultUnreadable(RuntimeError):
+    pass
+
+
+_artifacts_store_vault_cache_lock = threading.Lock()
+_artifacts_store_vault_cache: tuple[str, float, tuple[str | None, str | None] | None] | None = None
+
+
+def _artifacts_store_vault_read() -> tuple[str | None, str | None] | None:
+    from src.repositories import system_secrets_repo
+
+    names = (ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME, ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME)
+    rows = system_secrets_repo().get_many(names)
+    unreadable = [name for name in names if name in rows and rows[name] is None]
+    for name in unreadable:
+        logger.warning("artifacts object-store credentials: vault row %s exists but cannot be decrypted", name)
+    if unreadable:
+        return None
+    return (rows.get(names[0]) or None, rows.get(names[1]) or None)
+
+
+def _artifacts_store_vault_pair() -> tuple[str | None, str | None]:
+    global _artifacts_store_vault_cache
+    from app.utils import get_data_dir
+
+    scope = str(get_data_dir())
+    cached = _artifacts_store_vault_cache
+    if (
+        cached is not None
+        and cached[0] == scope
+        and time.monotonic() - cached[1] < ARTIFACTS_STORE_CREDENTIALS_CACHE_TTL_S
+    ):
+        value = cached[2]
+    else:
+        value = _artifacts_store_vault_read()
+        with _artifacts_store_vault_cache_lock:
+            _artifacts_store_vault_cache = (scope, time.monotonic(), value)
+    if value is None:
+        raise ArtifactsStoreVaultUnreadable("an artifacts object-store vault row cannot be decrypted")
+    return value
+
+
+def reset_artifacts_object_store_credentials_cache() -> None:
+    global _artifacts_store_vault_cache
+    with _artifacts_store_vault_cache_lock:
+        _artifacts_store_vault_cache = None
+
+
+def _artifacts_store_legacy_env_pair() -> tuple[str | None, str | None]:
+    access_key_env = _artifacts_env("OBJECT_STORE_ACCESS_KEY_ENV") or _artifacts_section(
+        "object_store", "access_key_env"
+    )
+    secret_key_env = _artifacts_env("OBJECT_STORE_SECRET_KEY_ENV") or _artifacts_section(
+        "object_store", "secret_key_env"
+    )
+    return (
+        (os.environ.get(access_key_env) if access_key_env else None) or None,
+        (os.environ.get(secret_key_env) if secret_key_env else None) or None,
+    )
+
+
+def artifacts_object_store_credentials() -> ArtifactsStoreCredentials:
+    try:
+        vault_access, vault_secret = _artifacts_store_vault_pair()
+    except ArtifactsStoreVaultUnreadable:
+        return ArtifactsStoreCredentials("invalid")
+    except Exception:
+        logger.warning("artifacts object-store credentials: the vault is unreadable", exc_info=True)
+        return ArtifactsStoreCredentials("invalid")
+    if vault_access and vault_secret:
+        return ArtifactsStoreCredentials("vault", vault_access, vault_secret)
+    if vault_access or vault_secret:
+        return ArtifactsStoreCredentials("invalid")
+    env_access, env_secret = _artifacts_store_legacy_env_pair()
+    if env_access and env_secret:
+        return ArtifactsStoreCredentials("legacy_env", env_access, env_secret)
+    return ArtifactsStoreCredentials("default_chain")
+
+
+_ARTIFACTS_STORE_KEYLESS_SOURCES: Final = {"gcs": "adc", "local": "none"}
+
+
+def artifacts_object_store_credential_source() -> str:
+    from src.artifacts.store import ArtifactsStoreUnavailable, resolve_store
+
+    reset_artifacts_object_store_credentials_cache()
+    try:
+        snapshot, _ = resolve_store()
+    except ArtifactsStoreUnavailable:
+        backend = artifacts_object_store_backend()
+    else:
+        return snapshot.credentials.source
+    if backend == "s3":
+        return artifacts_object_store_credentials().source
+    return _ARTIFACTS_STORE_KEYLESS_SOURCES.get(backend, "not_configured")
+
+
+def artifacts_limits() -> dict:
+    raw = dict(_artifacts_section("limits", default={}) or {})
+    out: dict = {k: int(raw.get(k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
+    ds_raw = dict(_artifacts_section("design_systems", default={}) or {})
+    out["design_systems"] = {
+        k: (list(ds_raw.get(k, d)) if isinstance(d, list) else int(ds_raw.get(k, d)))
+        for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()
+    }
+    return out
+
+
 #: The four per-feature SharePoint switches that `sharepoint.enabled` replaced.
 #: Each entry is ``(env_var, yaml_path)``. Kept as data rather than four
 #: hand-written checks so a fifth retirement is one tuple, not another branch.
@@ -2525,7 +3745,12 @@ def _clamped_int(raw: object, *, default: int, lo: int, hi: int) -> int:
     """
     try:
         value = int(raw)  # type: ignore[call-overload]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError is not hypothetical: YAML parses `.inf` / `-.inf` as
+        # real floats, `int(float("inf"))` raises it, and without it here the
+        # exception escapes the resolver — a 500 on every page that reads the
+        # config and a crash in the worker, for one malformed knob that is
+        # supposed to fall back to its default like any other.
         return default
     return max(lo, min(hi, value))
 
@@ -2541,9 +3766,48 @@ _SESSION_ANALYSIS_CORPORA = ("chat", "analyst")
 SESSION_ANALYSIS_BOUNDS: dict[str, tuple[int, int, int]] = {
     # key: (default, lo, hi)
     "max_conversations_per_run": (500, 1, 10000),
-    "interval_minutes": (60, 5, 1440),
+    # Ceiling is one week, not one day: "sweep less often than daily" is a
+    # reasonable thing to want from a feature where every tick spends LLM
+    # money, and 1440 made it unsayable. It stops at a week because the
+    # `max_conversations_per_run` cap means a slower cadence can leave a
+    # busy instance with a backlog it never drains.
+    "interval_minutes": (60, 5, 10080),
     "max_concurrent": (8, 1, 32),
 }
+
+
+def _resolve_session_analysis_interval() -> int:
+    """Minutes between sweeps, clamped to the block's bounds.
+
+    Two spellings, one resolved int. ``interval`` is a duration an operator
+    writes ("1 day", "1 week", "12h"); ``interval_minutes`` is the original
+    int key, kept working because every instance already running carries it.
+    ``interval`` wins when both are set — it is the one someone added on
+    purpose.
+
+    An unparsable ``interval`` falls through to ``interval_minutes`` rather
+    than to the default, so a typo in the new key cannot throw away a valid
+    value in the old one. Nothing here raises: this is read on a scheduler
+    tick, and a typo should degrade the cadence, not take the tick down.
+    """
+    default, lo, hi = SESSION_ANALYSIS_BOUNDS["interval_minutes"]
+    raw = get_value("session_analysis", "interval", default=None)
+    # Emptiness is a string question, and only strings are asked it: `str()`
+    # on a large enough int raises the same 4300-digit ValueError as `int()`
+    # on a long enough string, so stringifying an arbitrary YAML scalar just
+    # to test it for blankness would raise before the parser was reached.
+    if raw is not None and (not isinstance(raw, str) or raw.strip()):
+        parsed = parse_duration_minutes(raw)
+        if parsed is not None:
+            return max(lo, min(hi, parsed))
+        logger.warning(
+            "session_analysis.interval=%r is not a duration I can read "
+            "(try '1 day', '12h', '90m') — falling back to interval_minutes",
+            raw,
+        )
+    return _clamped_int(
+        get_value("session_analysis", "interval_minutes", default=default), default=default, lo=lo, hi=hi
+    )
 
 
 def get_session_analysis_config() -> dict | None:
@@ -2576,7 +3840,7 @@ def get_session_analysis_config() -> dict | None:
         return _clamped_int(get_value("session_analysis", key, default=default), default=default, lo=lo, hi=hi)
 
     max_per_run = _bounded("max_conversations_per_run")
-    interval_minutes = _bounded("interval_minutes")
+    interval_minutes = _resolve_session_analysis_interval()
     max_concurrent = _bounded("max_concurrent")
 
     return {
@@ -2586,3 +3850,81 @@ def get_session_analysis_config() -> dict | None:
         "max_conversations_per_run": max_per_run,
         "max_concurrent": max_concurrent,
     }
+
+
+#: (default, lo, hi) per clustering knob. Mirrors SESSION_ANALYSIS_BOUNDS
+#: above; the commented block in config/instance.yaml.example documents the
+#: same numbers.
+SESSION_ANALYSIS_CLUSTERING_BOUNDS: dict[str, tuple[int, int, int]] = {
+    "target_topic_size": (200, 20, 5000),
+    "min_topic_size": (5, 2, 100),
+    "min_conversations": (100, 10, 100_000),
+    "max_topics": (500, 2, 2000),
+    "refit_interval_days": (7, 1, 365),
+    "random_seed": (42, 0, 2**31 - 1),
+    "max_embed_per_run": (2000, 1, 50_000),
+}
+
+_DRIFT_THRESHOLD_DEFAULT = 0.20
+_DRIFT_THRESHOLD_LO = 0.01
+_DRIFT_THRESHOLD_HI = 1.0
+
+
+def get_session_analysis_clustering_config() -> dict | None:
+    """Resolved ``session_analysis.clustering`` block, or ``None`` when off.
+
+    Returns ``None`` — not a dict carrying ``enabled: False`` — so every
+    caller guards with one ``if cfg is None: return``, matching
+    :func:`get_session_analysis_config`.
+
+    Two gates, not one: clustering additionally requires the ``embeddings``
+    extra (a different image variant), so an instance running facets on the
+    default image must be able to leave clustering off deliberately rather
+    than have it read as a misconfiguration.
+
+    Malformed values are clamped or defaulted, never raised: this is read on a
+    scheduler tick.
+    """
+    if get_session_analysis_config() is None:
+        return None
+    # NOTE the varargs key path. `feature_enabled(*keys)` and `get_value(*keys)`
+    # traverse nested dicts one key per argument — a dotted "clustering.enabled"
+    # is looked up as a LITERAL key, silently misses, and returns the default.
+    if not feature_enabled(
+        "session_analysis",
+        "clustering",
+        "enabled",
+        env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
+        default=False,
+    ):
+        return None
+
+    resolved: dict = {}
+    for key, (default, lo, hi) in SESSION_ANALYSIS_CLUSTERING_BOUNDS.items():
+        resolved[key] = _clamped_int(
+            get_value("session_analysis", "clustering", key, default=default),
+            default=default,
+            lo=lo,
+            hi=hi,
+        )
+
+    raw_drift = get_value("session_analysis", "clustering", "refit_drift_threshold", default=_DRIFT_THRESHOLD_DEFAULT)
+    try:
+        drift = float(raw_drift)
+    except (TypeError, ValueError):
+        drift = _DRIFT_THRESHOLD_DEFAULT
+    if not math.isfinite(drift):
+        # `.nan` is the dangerous one, and it is dangerous QUIETLY: YAML
+        # parses it as a real float, so `float()` never raises, and every
+        # comparison against it is False — which means `min(HI, nan)` returns
+        # HI and the clamp hands back 1.0. A drift RATIO cannot exceed 1.0
+        # and `_refit_reason` compares with `>`, so the threshold that looks
+        # merely strict is in fact unreachable, and drift-triggered refits
+        # stop happening at all with nothing logged. `-.inf` fails the other
+        # way, clamping to 0.0 and refitting on every single tick. Neither is
+        # a threshold anyone meant, so both take the documented fallback for
+        # a malformed value rather than a clamp.
+        drift = _DRIFT_THRESHOLD_DEFAULT
+    resolved["refit_drift_threshold"] = max(_DRIFT_THRESHOLD_LO, min(_DRIFT_THRESHOLD_HI, drift))
+
+    return resolved

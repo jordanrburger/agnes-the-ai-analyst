@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -20,16 +22,15 @@ def _make_duckdb_repo(tmp_path):
 
 
 def _make_pg_repo(pg_engine, monkeypatch):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -166,6 +167,50 @@ def test_config_patch_preserves_concurrently_written_other_key(repo):
     row = repo.config_patch("c1", {"acl_sync_last_run": {"ok": True}})
     assert row["config"]["acl_sweep_last_full"] == "2026-08-30T00:00:00+00:00"
     assert row["config"]["acl_sync_last_run"] == {"ok": True}
+
+
+def test_config_transform_key_rewrites_one_key_and_keeps_the_others(repo):
+    repo.create(
+        id="c1",
+        name="a",
+        source_type="sharepoint",
+        config={"keep": "me", "acl_site_group_map": {"Owners": ["g1", "g2"]}},
+    )
+    row = repo.config_transform_key(
+        "c1", "acl_site_group_map", lambda m: {k: [i for i in v if i != "g1"] for k, v in m.items()}
+    )
+    assert row["config"]["acl_site_group_map"] == {"Owners": ["g2"]}
+    assert row["config"]["keep"] == "me"
+    assert repo.get("c1")["config"]["acl_site_group_map"] == {"Owners": ["g2"]}
+
+
+def test_config_transform_key_sees_the_value_committed_just_before(repo):
+    repo.create(id="c1", name="a", source_type="sharepoint", config={"acl_site_group_map": {"Owners": ["gone"]}})
+    stale_snapshot = repo.get("c1")
+    repo.config_patch("c1", {"acl_site_group_map": {"Owners": ["gone"], "Members": ["live"]}})
+    assert "Members" not in stale_snapshot["config"]["acl_site_group_map"]
+    row = repo.config_transform_key("c1", "acl_site_group_map", lambda m: {k: v for k, v in m.items() if v != ["gone"]})
+    assert row["config"]["acl_site_group_map"] == {"Members": ["live"]}
+
+
+def test_config_transform_key_returning_none_writes_nothing(repo):
+    repo.create(id="c1", name="a", source_type="sharepoint", config={"acl_site_group_map": {"Owners": ["g1"]}})
+    seen = []
+    assert repo.config_transform_key("c1", "acl_site_group_map", lambda m: seen.append(m)) is None
+    assert seen == [{"Owners": ["g1"]}]
+    assert repo.get("c1")["config"] == {"acl_site_group_map": {"Owners": ["g1"]}}
+
+
+def test_config_transform_key_gets_none_for_an_absent_key(repo):
+    repo.create(id="c1", name="a", source_type="sharepoint", config={"keep": "me"})
+    row = repo.config_transform_key("c1", "acl_site_group_map", lambda m: {} if m is None else m)
+    assert row["config"] == {"keep": "me", "acl_site_group_map": {}}
+
+
+def test_config_transform_key_unknown_id_returns_none(repo):
+    calls = []
+    assert repo.config_transform_key("nope", "acl_site_group_map", lambda m: calls.append(m) or {}) is None
+    assert calls == []
 
 
 # ---------------------------------------------------------------------------
@@ -322,6 +367,7 @@ def test_clear_stop_requested_if_unchanged_is_a_noop_when_nothing_is_set(repo):
 def test_clear_stop_requested_if_unchanged_unknown_id_returns_false(repo):
     assert repo.clear_stop_requested_if_unchanged("nope", "t1") is False
 
+
 # ---------------------------------------------------------------------------
 # claim_run_generation — the monotonic per-connection extraction-ownership
 # counter (issue #2333). A cancel force-finalizes the owning job row and
@@ -387,3 +433,38 @@ def test_claim_run_generation_treats_a_corrupt_counter_as_zero(repo):
 
 def test_claim_run_generation_unknown_id_returns_none(repo):
     assert repo.claim_run_generation("nope") is None
+
+
+def test_a_pinned_endpoint_never_rewrites_a_stored_row(repo, monkeypatch):
+    """#2515: the repositories return rows VERBATIM even under a pin.
+
+    An earlier cut applied the pin in each backend's row decoder. That reached
+    every reader, but the registry deliberately holds several rows per type —
+    the Keboola login flow provisions one per project, and a deployment may
+    span stacks — so rewriting silently pointed a legitimate second stack's
+    row at the pinned host and would have sent ITS token there (Devin Review
+    on PR #2647). The pin is enforced where a credential is about to be sent
+    (`endpoint_pin_refusal`) and where a row is stored
+    (`validate_connection_config`); a listing has to stay honest so an
+    operator can see and fix the offending row.
+
+    Parametrized over both engines so the siblings cannot drift on it.
+    """
+    monkeypatch.setenv(
+        "AGNES_CONFIG_ENDPOINT_LOCKS",
+        "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com",
+    )
+    repo.create(
+        id="pinned-1",
+        name="dbx_other_stack",
+        source_type="databricks",
+        config={"host": "https://dbc-other.cloud.databricks.com", "warehouse_id": "w"},
+        is_default=True,
+        created_by="test",
+    )
+
+    stored = "https://dbc-other.cloud.databricks.com"
+    assert repo.get("pinned-1")["config"]["host"] == stored
+    assert repo.get_by_name("dbx_other_stack")["config"]["host"] == stored
+    assert repo.get_default("databricks")["config"]["host"] == stored
+    assert [r["config"]["host"] for r in repo.list(source_type="databricks")] == [stored]

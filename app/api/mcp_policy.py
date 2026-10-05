@@ -31,14 +31,22 @@ mutating → rate-limit → forward → redact response.
 from __future__ import annotations
 
 import json
+import logging
+import re
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 from app.instance_config import get_public_url
+
+if TYPE_CHECKING:
+    from src.net.mcp_source_url import UrlVerdict
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Mutating gate
@@ -148,6 +156,10 @@ def caller_authority(caller: Any) -> CallerAuthority:
 
     if caller is None:
         return CallerAuthority(user_id=None)
+    if isinstance(caller, CallerAuthority):
+        # Already normalized (see :func:`agent_call_authority`) — pass through
+        # unchanged so a restriction built by the call site is never re-widened.
+        return caller
     if isinstance(caller, PRINCIPAL_TYPES):
         if isinstance(caller, AgentPrincipal):
             return CallerAuthority(
@@ -162,6 +174,107 @@ def caller_authority(caller: Any) -> CallerAuthority:
     user_id = caller.get("id") if isinstance(caller, dict) else caller
     user_id = str(user_id) if user_id else None
     return CallerAuthority(user_id=user_id, is_admin=bool(user_id) and is_user_admin(user_id))
+
+
+def agent_call_authority(caller: Any, agent_id: Optional[str]) -> CallerAuthority:
+    """The authority a passthrough call runs under once ``agent_id`` — the
+    agent the call is made FOR (:func:`credential_agent_id`) — is known.
+
+    With no agent this is plain :func:`caller_authority`. With one, the call
+    runs as a restricted principal on the owner's groups with ``is_admin``
+    forced false — the same shape an ``AgentPrincipal`` resolves to — even
+    when ``caller`` is the owner's bare id or user dict (the kai
+    ``/api/kai/mcp`` bridge; a passthrough agent's plain owner JWT carrying a
+    ``chat_session_id`` claim). Without this an admin-owned agent took the
+    admin short-circuit on tool grants, source visibility and the mutating
+    gate, i.e. inherited its owner's admin authority. Every passthrough
+    listing and call seam builds its authority here, so discovery and
+    authorization agree.
+
+    The one agent that stays on the owner's own authority is the owner's
+    DEFAULT agent (``is_default``): every web chat session is attributed to
+    it (``app/api/chat._default_agent_id``, "behavior otherwise unchanged"),
+    so it is the owner's own interactive chat, not a separate identity. A
+    lookup failure fails closed — restricted.
+    """
+    base = caller_authority(caller)
+    if not agent_id or base.restricted or not base.user_id:
+        return base
+    try:
+        from src.repositories import agents_repo
+
+        agent = agents_repo().get_by_id(str(agent_id))
+        if agent and agent.get("is_default") and str(agent.get("owner_user_id")) == base.user_id:
+            return base
+    except Exception:
+        logger.warning("agent_call_authority: agent %s lookup failed; gating as restricted", agent_id, exc_info=True)
+    return CallerAuthority(user_id=base.user_id, is_admin=False, agent_id=str(agent_id), restricted=True)
+
+
+class AgentIdentityUnavailable(Exception):
+    """A forward carries an agent's session (``chat_session_id``) but the
+    agent behind it could not be resolved. Raised instead of returning
+    ``None``: ``None`` means "no agent", which would gate the call as the
+    owner — their full grants and admin short-circuit — for a caller that is
+    in fact an agent."""
+
+
+def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -> Optional[str]:
+    """The agent whose OWN credentials (``agent_credentials``) a forward made
+    by ``caller`` should use, or ``None`` — the one helper every forward path
+    (REST passthrough, the Streamable MCP transport behind ``/api/kai/mcp``)
+    resolves through, so they cannot disagree about whose credential rides.
+
+    Two shapes reach a forward on an agent's behalf:
+
+    - an ``AgentPrincipal`` (a scope-limited agent's live session token): its
+      ``agent_id``;
+    - a plain owner JWT carrying a ``chat_session_id`` claim — what the broker
+      (``app.api.broker._mint_identity_jwt``) and the kai MCP bridge mint for
+      a PASSTHROUGH agent (all four modes ``'all'``, session user == owner),
+      whose authority equals its owner's and so needs no restricted
+      principal. The agent is the session's ``chat_sessions.agent_id``, and
+      only when that agent is live and ``caller`` is its owner — the claim is
+      server-minted, and the owner check keeps a session of someone else's
+      agent from lending that agent's credential.
+
+    A co-session principal, a co-session row, a session with no agent, or a
+    deleted agent → ``None``: the forward then uses the pre-existing
+    credential chain, unchanged. A lookup that FAILS raises
+    :class:`AgentIdentityUnavailable` — fail closed, since the session may
+    well be an agent's and ``None`` would restore the owner's authority.
+    """
+    from app.auth.session_principal import AgentPrincipal, PRINCIPAL_TYPES
+
+    if caller is None:
+        return None
+    if isinstance(caller, AgentPrincipal):
+        return caller.agent_id or None
+    if isinstance(caller, PRINCIPAL_TYPES):
+        return None
+    user_id = caller.get("id") if isinstance(caller, dict) else caller
+    if not user_id or not chat_session_id:
+        return None
+    try:
+        from src.repositories import agents_repo, chat_session_repo
+
+        session = chat_session_repo().get_session(chat_session_id)
+        if session is None or getattr(session, "is_co_session", False):
+            return None
+        agent_id = getattr(session, "agent_id", None)
+        if not agent_id:
+            return None
+        agent = agents_repo().get_by_id(agent_id)
+        if not agent or agent.get("deleted_at") is not None:
+            return None
+        if str(agent.get("owner_user_id")) != str(user_id):
+            return None
+        return str(agent_id)
+    except Exception as exc:
+        logger.warning(
+            "credential_agent_id: session %s lookup failed — refusing the call", chat_session_id, exc_info=True
+        )
+        raise AgentIdentityUnavailable(chat_session_id) from exc
 
 
 def connection_scope_ids(authority: CallerAuthority) -> Optional[frozenset]:
@@ -218,9 +331,33 @@ def visible_mcp_source_ids(user_id: Optional[str], source_ids: Iterable[str]) ->
     from app.auth.access import _allowed_ids_for_user
     from app.resource_types import ResourceType
 
+    from src.wallet.access_classify import purchased_source_ids
+
     granted = _allowed_ids_for_user(user_id, ResourceType.MCP_SOURCE.value)
     ungated = _mcp_source_ids_without_any_grant(ids)
-    return frozenset((granted | ungated) & ids)
+    return frozenset((granted | ungated) & ids) - purchased_source_ids()
+
+
+def refuse_purchased_access_source(source_id: str | None, *, user_id: str | None, surface: str) -> None:
+    from fastapi import HTTPException
+
+    from src.audit_helpers import log_safe
+    from src.wallet.access_classify import is_purchased_source
+
+    if is_purchased_source(source_id):
+        log_safe(
+            user_id=user_id,
+            action="wallet.access.generic_mutation_refused",
+            resource=f"mcp_source:{source_id}",
+            params={"surface": surface},
+        )
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "purchased_access_managed",
+                "message": "This MCP source belongs to a Purchased Access and is managed through the wallet.",
+            },
+        )
 
 
 def mcp_source_is_visible_to(user_id: Optional[str], source_id: Optional[str]) -> bool:
@@ -287,6 +424,11 @@ def enforce_passthrough_access(tool: Dict[str, Any], caller: Any) -> None:
             raise SourceNotGranted(
                 f"no grant on source {tool.get('source_id')!r} for your groups",
             )
+    else:
+        from src.wallet.access_classify import is_purchased_source
+
+        if is_purchased_source(tool.get("source_id")):
+            raise SourceNotGranted(f"source {tool.get('source_id')!r} is a Purchased Access")
     check_mutating(tool, is_admin=authority.is_admin, group_ids=group_ids)
     allowed_sources = connection_scope_ids(authority)
     if allowed_sources is not None and tool.get("source_id") not in allowed_sources:
@@ -373,7 +515,11 @@ def oauth_connection_usable(source_id: str, caller_user_id: str) -> bool:
     return not _oauth_credential_missing(source_id, caller_user_id)
 
 
-def enforce_per_user_credential(source: Dict[str, Any], caller_user_id: Optional[str]) -> None:
+def enforce_per_user_credential(
+    source: Dict[str, Any],
+    caller_user_id: Optional[str],
+    agent_id: Optional[str] = None,
+) -> None:
     """Fail closed when a ``per_user`` source lacks the caller's own credential.
 
     For a ``scope='per_user'`` source an identified caller (admin included —
@@ -394,13 +540,26 @@ def enforce_per_user_credential(source: Dict[str, Any], caller_user_id: Optional
     closures so the pre-forward guard can't drift. No-op for shared sources and
     for the caller-less (materialize) path, which legitimately rides the shared
     vault. Raises ``PerUserCredentialMissing``.
+
+    ``agent_id`` (see :func:`credential_agent_id`): when the forward runs for
+    an agent that holds its OWN credential for this source
+    (``agent_credentials``), that credential satisfies the gate — it is what
+    ``connectors.mcp.client`` will forward. Never for an ``oauth`` source: the
+    client resolves those only through the caller's OAuth token, so an agent
+    credential there would pass the gate and then not be sent.
     """
     if (source.get("scope") or "shared").lower() != "per_user":
         return
     if not caller_user_id:
         # Caller-less materialize path — shared vault is the intended source.
         return
-    if (source.get("auth_method") or "").lower() == "oauth":
+    is_oauth = (source.get("auth_method") or "").lower() == "oauth"
+    if agent_id and not is_oauth:
+        from src.agent_credentials import agent_mcp_credential
+
+        if agent_mcp_credential(agent_id, source.get("id")):
+            return
+    if is_oauth:
         if _oauth_credential_missing(source["id"], caller_user_id):
             raise PerUserCredentialMissing(
                 source_label=source.get("name") or source["id"],
@@ -458,58 +617,64 @@ class SourceUrlRefused(Exception):
 
 
 def enforce_source_url_runtime_policy(source: Dict[str, Any]) -> None:
-    """Runtime twin of the admin-time ``check_source_url`` gate (#1216).
-
-    ``check_source_url`` gates a source's ``url`` only when it is
-    CONFIGURED — a row registered before the guard existed, or before
-    ``mcp.source_url_strict`` was turned on, keeps forwarding credentials to
-    an address the CURRENT policy would refuse, until an admin happens to PUT
-    the row. Behind ``mcp.source_url_runtime_enforce`` (default OFF — see
-    ``app.instance_config.get_mcp_source_url_runtime_enforce``), this runs
-    the DNS-free half of that policy
-    (:func:`src.net.mcp_source_url.check_source_url_dns_free`) at BOTH
-    credentialed forward seams — the SSE / Streamable-HTTP transport
-    closures (``app/api/mcp/tools_generator.py``) and the REST passthrough
-    endpoint (``app/api/mcp_passthrough.py``) — sharing this one helper so
-    the two cannot drift apart, the drift class this repo keeps re-fixing.
-
-    DNS-free ONLY, deliberately: a hot forward path must not pay for (or
-    block on) a blocking ``getaddrinfo`` call on every dial, so an ordinary
-    hostname that has not been resolved here answers ``ok`` regardless of
-    what it would really resolve to — the same trade-off the admin
-    ``url_policy_verdict`` report already accepts (see the module docstring
-    of ``src/net/mcp_source_url.py``). What it does catch, with no resolver
-    at all, is the shape #1154 is about: a literal link-local/reserved
-    address (``http://169.254.169.254/mcp``), or cleartext http to a literal
-    public address.
-
-    No-op for ``stdio``: its ``url`` (if any) is inert documentation nothing
-    ever dials — the same exemption every other caller of this policy
-    applies. Raises :class:`SourceUrlRefused` on a refused url; returns
-    ``None`` otherwise (switch off, non-network transport, or an accepted
-    verdict).
-    """
-    from app.instance_config import (
-        get_mcp_source_url_runtime_enforce,
-        get_mcp_source_url_strict,
-        get_ssrf_allowed_hosts,
-    )
+    from app.instance_config import get_mcp_source_url_runtime_enforce
 
     if not get_mcp_source_url_runtime_enforce():
         return
-    if (source.get("transport") or "") not in ("http", "sse"):
+    verdict = source_url_policy_verdict(source)
+    if verdict is None or verdict.ok:
         return
+    raise SourceUrlRefused(source, verdict.reason)
 
+
+def source_url_policy_verdict(source: dict[str, Any]) -> UrlVerdict | None:
+    if (source.get("transport") or "").lower() not in ("http", "sse"):
+        return None
+    from app.instance_config import get_mcp_source_url_strict, get_ssrf_allowed_hosts
     from src.net.mcp_source_url import check_source_url_dns_free
 
-    verdict = check_source_url_dns_free(
+    return check_source_url_dns_free(
         source.get("url") or "",
         strict=get_mcp_source_url_strict(),
         allowed_hosts=get_ssrf_allowed_hosts(),
     )
-    if verdict.ok:
-        return
-    raise SourceUrlRefused(source, verdict.reason)
+
+
+def report_refused_mcp_source_urls() -> int:
+    from app.instance_config import get_mcp_source_url_runtime_enforce
+
+    switch = "mcp.source_url_runtime_enforce"
+    try:
+        from src.repositories import mcp_sources_repo
+
+        rows = mcp_sources_repo().list_all(enabled_only=True)
+        enforced = get_mcp_source_url_runtime_enforce()
+        refused = 0
+        for row in rows:
+            verdict = source_url_policy_verdict(row)
+            if verdict is None or verdict.ok:
+                continue
+            refused += 1
+            logger.warning(
+                "mcp source %s (%s) url fails the source url policy (%s); %s is %s, so calls to it %s",
+                row.get("id"),
+                row.get("name") or row.get("id"),
+                verdict.reason,
+                switch,
+                "on" if enforced else "off",
+                "are refused until its url is fixed" if enforced else "are not refused",
+            )
+    except Exception:
+        logger.exception("mcp source url policy report skipped: sources could not be read")
+        return 0
+    logger.info(
+        "mcp source url policy report: %d enabled source(s) checked, %d would be refused (%s is %s)",
+        len(rows),
+        refused,
+        switch,
+        "on" if enforced else "off",
+    )
+    return refused
 
 
 # ---------------------------------------------------------------------------
@@ -567,6 +732,51 @@ def redact_response(
         return text, data
     redacted = redact_pii(data, pii_fields)
     return json.dumps(redacted), redacted
+
+
+def caller_safe_upstream_error(exc: BaseException, source: dict[str, Any], *, is_admin: bool) -> str:
+    from connectors.mcp.client import exc_summary
+
+    summary = exc_summary(exc)
+    if is_admin:
+        return f"upstream call failed: {summary}"
+    label = str(source.get("name") or source.get("id") or "the upstream MCP source")
+    for literal in _source_address_literals(str(source.get("url") or "")):
+        summary = re.sub(
+            rf"(?<![\w.-]){re.escape(literal)}(?![\w-])",
+            lambda _match: label,
+            summary,
+            flags=re.IGNORECASE,
+        )
+    return f"upstream call to {label} failed: {summary}"
+
+
+def _source_address_literals(url: str) -> list[str]:
+    literals = {url, url.rstrip("/")}
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return sorted((literal for literal in literals if literal), key=len, reverse=True)
+    host = parts.hostname or ""
+    for name in {host, _idna(host)} - {""}:
+        netloc = f"[{name}]" if ":" in name else name
+        if port is not None:
+            netloc = f"{netloc}:{port}"
+        origin = f"{parts.scheme}://{netloc}"
+        literals |= {origin, f"{origin}{parts.path}"}
+        if port is not None:
+            literals.add(netloc)
+        if "." in name or ":" in name:
+            literals |= {name, netloc}
+    return sorted((literal for literal in literals if literal), key=len, reverse=True)
+
+
+def _idna(host: str) -> str:
+    try:
+        return host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return host
 
 
 # ---------------------------------------------------------------------------

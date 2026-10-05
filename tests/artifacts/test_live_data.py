@@ -1,0 +1,1408 @@
+"""``LiveDataService`` — whose authority runs the SQL, and what is kept.
+
+Postgres-backed (every ``artifacts*`` table is PG-only under the A3
+ratchet) with three doubles: a :class:`tests.artifacts.fakes.FakeObjectStore`
+for the snapshot objects, a fake query runner and an in-memory cache. A real
+runner wants an analytics DuckDB, a registry and a bucket, none of which say
+anything about the four rules this class exists to get right: the identity a
+query runs under, the author's cadence, the fencing on a superseded refresh,
+and a failure keeping the last good data.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+
+from src.artifacts.errors import ArtifactError
+from tests.artifacts.fakes import FakeObjectStore
+from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
+
+HOST = "hub.agnes.example.com"
+
+CATALOG = [
+    {"id": "orders", "query_mode": "local"},
+    {"id": "web_sessions", "query_mode": "remote"},
+]
+
+QUERIES = [
+    {"name": "revenue", "sql": "SELECT 1 AS n FROM orders", "description": "money"},
+    {"name": "regions", "sql": "SELECT 2 AS n FROM orders", "description": None},
+]
+
+
+# -- doubles -------------------------------------------------------------
+
+
+@dataclass
+class FakeResult:
+    columns: list = field(default_factory=lambda: ["n"])
+    rows: list = field(default_factory=lambda: [[1]])
+    truncated: bool = False
+    bytes_scanned: int | None = None
+
+
+class FakeRunner:
+    """Records every call, so a test can assert WHICH user dict ran it."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        #: name -> result or exception, keyed by the query's SQL.
+        self.results: dict[str, Any] = {}
+        self.default = FakeResult()
+
+    def run(self, sql: str, *, user: dict, max_rows: int, timeout_s: int):
+        self.calls.append({"sql": sql, "user": user, "max_rows": max_rows, "timeout_s": timeout_s})
+        outcome = self.results.get(sql, self.default)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+class FakeCache:
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+        self.ttls: dict[str, int] = {}
+
+    def kv_set(self, key: str, value: str, ttl_s: int | None = None) -> None:
+        self.values[key] = value
+        self.ttls[key] = ttl_s
+
+    def kv_get(self, key: str) -> str | None:
+        return self.values.get(key)
+
+
+class FakeCatalog:
+    def list_all(self):
+        return CATALOG
+
+
+class FakeUsers:
+    def __init__(self) -> None:
+        self.rows = {
+            "svc": {"id": "svc", "email": "svc@example.com", "active": True, "groups": ["Sales"]},
+            "u2": {"id": "u2", "email": "b@example.com", "active": True, "groups": ["Reps"]},
+            "gone": {"id": "gone", "email": "x@example.com", "active": False},
+        }
+
+    def get_by_id(self, user_id: str):
+        return self.rows.get(user_id)
+
+
+# -- fixtures ------------------------------------------------------------
+
+
+def _upgrade(pg_engine) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, "head")
+
+
+def _seed(pg_engine) -> None:
+    with pg_engine.begin() as conn:
+        for uid, email in (("u1", "a@example.com"), ("u2", "b@example.com"), ("svc", "svc@example.com")):
+            conn.execute(
+                sa.text("INSERT INTO users (id, email, created_at) VALUES (:id, :email, now()) ON CONFLICT DO NOTHING"),
+                {"id": uid, "email": email},
+            )
+
+
+@pytest.fixture
+def store() -> FakeObjectStore:
+    return FakeObjectStore()
+
+
+@pytest.fixture
+def runner() -> FakeRunner:
+    return FakeRunner()
+
+
+@pytest.fixture
+def cache() -> FakeCache:
+    return FakeCache()
+
+
+@pytest.fixture
+def limits() -> dict:
+    from app.instance_config import artifacts_limits
+
+    return artifacts_limits()
+
+
+@pytest.fixture
+def repos(pg_engine, monkeypatch):
+    _upgrade(pg_engine)
+    _seed(pg_engine)
+    from src.repositories.artifact_data_pg import ArtifactDataPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+    # The service resolves the catalog through the factory at call time.
+    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: FakeCatalog(), raising=False)
+    return {
+        "pub": ArtifactsPgRepository(pg_engine),
+        "data": ArtifactDataPgRepository(pg_engine),
+    }
+
+
+@pytest.fixture
+def svc(repos, store, limits):
+    from src.artifacts.service import ArtifactsService
+    from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
+    from src.repositories.design_systems_pg import DesignSystemsPgRepository
+
+    engine = repos["data"].engine
+    return ArtifactsService(
+        repo=repos["pub"],
+        comments_repo=ArtifactCommentsPgRepository(engine),
+        store=store,
+        limits=limits,
+        config={
+            "enabled": True,
+            "host": HOST,
+            "external_access": "allow",
+            "default_visibility": "instance",
+            "reader_menu_default": True,
+            "upload_grace_seconds": 900,
+        },
+        design_systems_repo=DesignSystemsPgRepository(engine),
+    )
+
+
+class FakeAudience:
+    """The audience rule, switchable per test (default: covered)."""
+
+    def __init__(self) -> None:
+        self.ok = True
+
+    def covers(self, artifact: dict) -> bool:
+        return self.ok
+
+
+class FakeAccess:
+    """Table access per (user id, table id); everything readable by default."""
+
+    def __init__(self) -> None:
+        self.denied: set[tuple[str, str]] = set()
+
+    def can_read(self, user: dict, table_id: str) -> bool:
+        return (str(user.get("id")), table_id) not in self.denied
+
+
+@pytest.fixture
+def audience() -> FakeAudience:
+    return FakeAudience()
+
+
+@pytest.fixture
+def access() -> FakeAccess:
+    return FakeAccess()
+
+
+@pytest.fixture
+def live(repos, store, runner, cache, limits, audience, access):
+    from src.artifacts.live_data import LiveDataService
+
+    return LiveDataService(
+        repo=repos["pub"],
+        data_repo=repos["data"],
+        store=store,
+        runner=runner,
+        cache=cache,
+        limits=limits,
+        users_repo=FakeUsers(),
+        catalog_repo=FakeCatalog(),
+        audience_check=audience.covers,
+        table_access=access.can_read,
+    )
+
+
+def _artifact(svc, repos, *, mode: str, queries=QUERIES, **settings) -> dict:
+    pub = svc.create(
+        actor={"id": "u1"},
+        title="t",
+        content={"html": "<p>a</p>"},
+        visibility="instance",
+        instance_audience="everyone",
+        comments_open=False,
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+        queries=queries,
+    )
+    fields = {"data_mode": mode, "refresh_min_interval_s": 3600}
+    if mode == "shared":
+        fields["data_identity_user_id"] = "svc"
+    fields.update(settings)
+    repos["pub"].set_data_settings(pub["id"], **fields)
+    return repos["pub"].get(pub["id"])
+
+
+VIEWER = {"id": "u2", "email": "b@example.com", "groups": ["Reps"]}
+
+
+# -- the bundle carries the queries --------------------------------------
+
+
+def test_the_version_bundle_stores_queries_json_with_its_hash(svc, repos, store):
+    pub = _artifact(svc, repos, mode="none")
+    version = repos["pub"].get_version(pub["id"], 1)
+    assert version["queries_key"].endswith("/v1/queries.json")
+    stored = json.loads(store.objects[version["queries_key"]])
+    assert [q["name"] for q in stored["queries"]] == ["revenue", "regions"]
+    assert len(version["queries_hash"]) == 64
+
+
+def test_an_artifact_without_queries_keeps_a_null_key(svc, repos):
+    pub = _artifact(svc, repos, mode="none", queries=None)
+    version = repos["pub"].get_version(pub["id"], 1)
+    assert version["queries_key"] is None and version["queries_hash"] is None
+
+
+# -- shared refresh ------------------------------------------------------
+
+
+def test_a_shared_refresh_runs_as_the_service_account_and_stores_objects(svc, repos, live, store, runner):
+    pub = _artifact(svc, repos, mode="shared")
+    out = live.refresh_shared(pub, actor_user_id="u1")
+
+    assert out["refreshed"] is True
+    assert out["generation"] == 1
+    assert sorted(out["results"]) == ["regions", "revenue"]
+    # Ran as the backing account, never as the person who pressed Refresh.
+    assert {c["user"]["id"] for c in runner.calls} == {"svc"}
+    for name in ("revenue", "regions"):
+        row = repos["data"].get(pub["id"], name)
+        key = row["object_key"]
+        # Immutable and run-qualified, so an overlapping run can never
+        # overwrite the object a winner published.
+        assert re.fullmatch(rf"artifacts/{pub['id']}/data/g1\.[0-9a-f]+\.[0-9a-f]+/{name}\.json", key)
+        payload = json.loads(store.objects[key])
+        assert payload["rows"] == [[1]]
+        assert row["row_count"] == 1
+        assert row["generation"] == 1
+        assert row["refreshed_by"] == "svc"
+        assert row["last_error"] is None
+
+
+def test_a_second_refresh_claims_the_next_generation(svc, repos, live):
+    pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=60)
+    assert live.refresh_shared(pub, actor_user_id="u1")["generation"] == 1
+    _age_snapshots(repos, pub["id"], seconds=3600)
+    assert live.refresh_shared(pub, actor_user_id="u1")["generation"] == 2
+    assert repos["data"].latest_generation(pub["id"]) == 2
+
+
+def test_a_refused_identity_is_never_downgraded_to_the_caller(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="shared", data_identity_user_id="gone")
+    with pytest.raises(ArtifactError) as exc:
+        live.refresh_shared(pub, actor_user_id="u1")
+    assert exc.value.code == "data_identity_unavailable"
+    assert runner.calls == []
+
+
+def test_refreshing_the_wrong_mode_is_refused(svc, repos, live):
+    pub = _artifact(svc, repos, mode="viewer")
+    with pytest.raises(ArtifactError) as exc:
+        live.refresh_shared(pub, actor_user_id="u1")
+    assert exc.value.code == "data_mode_mismatch"
+
+
+# -- cadence -------------------------------------------------------------
+
+
+def _age_snapshots(repos, artifact_id: str, *, seconds: int) -> None:
+    """Move every snapshot's ``refreshed_at`` into the past."""
+    with repos["data"].engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_data_snapshots SET refreshed_at = refreshed_at - CAST(:s AS INTERVAL) "
+                "WHERE artifact_id = :pid"
+            ),
+            {"s": f"{seconds} seconds", "pid": artifact_id},
+        )
+
+
+def test_inside_the_cadence_a_refresh_returns_the_last_result_and_the_next_time(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    ran = len(runner.calls)
+
+    again = live.refresh_shared(pub, actor_user_id="u1")
+    assert again["refreshed"] is False
+    assert again["generation"] == 1
+    assert sorted(again["results"]) == ["regions", "revenue"]
+    assert again["next_allowed_at"] is not None
+    # A cadence refusal is an ANSWER, not an error, and it runs no SQL.
+    assert len(runner.calls) == ran
+    assert live.can_refresh(pub) is False
+
+
+def test_the_cadence_expires_and_can_refresh_says_so(svc, repos, live):
+    pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=120)
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert live.can_refresh(pub) is False
+    _age_snapshots(repos, pub["id"], seconds=121)
+    assert live.can_refresh(pub) is True
+    assert live.next_allowed_at(pub) is None
+
+
+def test_the_cadence_floor_wins_over_a_too_eager_author(svc, repos, live, limits):
+    pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=1)
+    live.refresh_shared(pub, actor_user_id="u1")
+    pending = live.next_allowed_at(pub)
+    assert pending is not None
+    assert pending > datetime.now(UTC) + timedelta(seconds=limits["min_refresh_interval_s"] - 10)
+
+
+# -- fencing -------------------------------------------------------------
+
+
+def test_a_superseded_refresh_writes_nothing(svc, repos, live, monkeypatch):
+    """A slow run whose head moved under it must not resurrect old data."""
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=7200)
+
+    stale = dict(pub)
+    stale["head_version"] = (pub["head_version"] or 1) + 5  # the head moved on
+    out = live.refresh_shared(stale, actor_user_id="u1")
+    assert out["refreshed"] is False and out.get("superseded") is True
+    assert repos["data"].latest_generation(pub["id"]) == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"data_mode": "viewer", "data_identity_user_id": None},
+        {"data_identity_user_id": "u2"},
+        {"remote_allowed": True},
+    ],
+)
+def test_a_data_settings_change_mid_run_fences_the_refresh(svc, repos, live, runner, change):
+    """Results computed under the OLD identity/mode must not become current
+    once a manager changed the data settings while the run was in flight."""
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=7200)
+    before = repos["data"].get(pub["id"], "revenue")
+
+    original_run = runner.run
+    changed = []
+
+    def run_then_change(sql, **kw):
+        if not changed:
+            repos["pub"].set_data_settings(pub["id"], **change)
+            changed.append(True)
+        return original_run(sql, **kw)
+
+    runner.run = run_then_change  # type: ignore[method-assign]
+    out = live.refresh_shared(pub, actor_user_id="u1")
+    assert out["refreshed"] is False and out.get("superseded") is True
+    assert repos["data"].latest_generation(pub["id"]) == 1
+    assert repos["data"].get(pub["id"], "revenue")["object_key"] == before["object_key"]
+
+
+@pytest.mark.parametrize("revoke", ["deactivate", "delete"])
+def test_a_backing_account_revoked_mid_run_fences_the_refresh(svc, repos, live, runner, revoke):
+    """The backing account is re-read inside the fenced commit: an account
+    deactivated (or removed) while the queries ran must not publish their
+    results, although neither the head nor the data settings moved."""
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=7200)
+    before = repos["data"].get(pub["id"], "revenue")
+
+    original_run = runner.run
+    users = live.users
+
+    def run_then_revoke(sql, **kw):
+        if revoke == "deactivate":
+            users.rows["svc"]["active"] = False
+        else:
+            users.rows.pop("svc", None)
+        return original_run(sql, **kw)
+
+    runner.run = run_then_revoke  # type: ignore[method-assign]
+    out = live.refresh_shared(pub, actor_user_id="u1")
+    assert out["refreshed"] is False and out.get("superseded") is True
+    assert repos["data"].latest_generation(pub["id"]) == 1
+    assert repos["data"].get(pub["id"], "revenue")["object_key"] == before["object_key"]
+
+
+def test_a_run_whose_generation_was_already_claimed_writes_nothing(svc, repos, live):
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=7200)
+
+    original = repos["data"].latest_generation
+
+    def racing(artifact_id, *, conn=None):
+        # Another worker landed generation 2 while ours was running.
+        return original(artifact_id, conn=conn) + (1 if conn is not None else 0)
+
+    repos["data"].latest_generation = racing  # type: ignore[assignment]
+    try:
+        out = live.refresh_shared(pub, actor_user_id="u1")
+    finally:
+        del repos["data"].latest_generation
+    assert out["refreshed"] is False and out.get("superseded") is True
+    assert repos["data"].get(pub["id"], "revenue")["generation"] == 1
+
+
+# -- failures and empties ------------------------------------------------
+
+
+def test_a_failing_query_keeps_the_last_snapshot_and_records_the_error(svc, repos, live, runner, store):
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    good_key = repos["data"].get(pub["id"], "revenue")["object_key"]
+    good = json.loads(store.objects[good_key])
+    _age_snapshots(repos, pub["id"], seconds=7200)
+
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("warehouse is down")
+    out = live.refresh_shared(pub, actor_user_id="u1")
+
+    assert out["results"]["revenue"]["error"] == "warehouse is down"
+    assert out["results"]["regions"]["error"] is None
+    row = repos["data"].get(pub["id"], "revenue")
+    assert row["last_error"] == "warehouse is down"
+    assert row["row_count"] == 1  # the last good count, not zeroed
+    # The object is untouched: the document keeps showing its last good data.
+    assert row["object_key"] == good_key
+    assert json.loads(store.objects[good_key]) == good
+    assert live.snapshot(pub, "revenue")["rows"] == [[1]]
+
+
+def test_an_empty_result_is_a_success_not_an_error(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="shared")
+    runner.default = FakeResult(columns=["n"], rows=[])
+    out = live.refresh_shared(pub, actor_user_id="u1")
+    assert out["refreshed"] is True
+    assert out["results"]["revenue"] == {"row_count": 0, "truncated": False, "error": None}
+    snapshot = live.snapshot(pub, "revenue")
+    assert snapshot["rows"] == [] and snapshot["columns"] == ["n"] and snapshot["last_error"] is None
+
+
+def test_an_unreadable_snapshot_object_is_an_error_not_an_empty_result(svc, repos, live, store):
+    """The row says 1 row, no error; the object behind it is gone. Serving
+    ``rows=[]`` with ``row_count=1`` would pass corrupted data off as valid."""
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    key = repos["data"].get(pub["id"], "revenue")["object_key"]
+    del store.objects[key]
+
+    snapshot = live.snapshot(pub, "revenue")
+    assert snapshot["last_error"] == "snapshot_unavailable"
+    assert "rows" not in snapshot
+    assert snapshot["row_count"] is None
+
+    store.objects[key] = b"{not json"
+    assert live.snapshot(pub, "revenue")["last_error"] == "snapshot_unavailable"
+
+
+def test_an_artifact_with_no_queries_cannot_be_refreshed(svc, repos, live, limits):
+    """An empty manifest stores nothing, so the cadence never engages; every
+    request would otherwise enqueue (and be charged for) another no-op run."""
+    from src.artifacts.live_data import shared_refresh_pending
+
+    shared = _artifact(svc, repos, mode="shared", queries=[])
+    with pytest.raises(ArtifactError) as exc:
+        shared_refresh_pending(live, shared)
+    assert exc.value.code == "data_disabled" and exc.value.status == 409
+
+    viewer = _artifact(svc, repos, mode="viewer", queries=[])
+    with pytest.raises(ArtifactError) as exc:
+        live.refresh_viewer(viewer, viewer=VIEWER)
+    assert exc.value.code == "data_disabled"
+
+    # A job queued before the queries were removed is a free no-op: with a
+    # cap of one, two runs would exhaust it if either were charged.
+    limits["max_refreshes_per_day"] = 1
+    live.refresh_shared(shared, actor_user_id="u1")
+    live.refresh_shared(shared, actor_user_id="u1")
+
+
+def test_a_result_over_the_byte_cap_is_refused_per_query(svc, repos, live, runner, limits):
+    limits["max_result_bytes"] = 200
+    pub = _artifact(svc, repos, mode="shared")
+    runner.default = FakeResult(columns=["n"], rows=[[i] for i in range(500)])
+    out = live.refresh_shared(pub, actor_user_id="u1")
+    assert "limit" in out["results"]["revenue"]["error"]
+    assert repos["data"].get(pub["id"], "revenue")["last_error"]
+
+
+# -- viewer mode ---------------------------------------------------------
+
+
+def test_a_viewer_refresh_runs_as_the_viewer_and_is_never_stored(svc, repos, live, runner, store, cache, limits):
+    pub = _artifact(svc, repos, mode="viewer")
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+
+    assert out["refreshed"] is True
+    assert out["results"]["revenue"]["rows"] == [[1]]
+    # The policy-bound identity is the VIEWER's own dict, passed through whole.
+    assert [c["user"] for c in runner.calls] == [VIEWER, VIEWER]
+    # Nothing shared: no object, no snapshot row.
+    assert not [k for k in store.objects if "/data/" in k]
+    assert repos["data"].list(pub["id"]) == []
+    # Cached for that viewer alone, for two cadences: the entry must outlive
+    # the moment the next refresh becomes due, or a failure then would have
+    # no last-good rows to carry forward.
+    key = next(iter(cache.values))
+    assert key.startswith(f"artdata:{pub['id']}:u2:")
+    assert cache.ttls[key] == 7200
+
+
+def test_a_slower_older_viewer_refresh_does_not_overwrite_a_newer_one(svc, repos, live, runner, cache, monkeypatch):
+    """Two tabs of one reader refresh at once: the run that STARTED later wins
+    even if the earlier one finishes last."""
+    pub = _artifact(svc, repos, mode="viewer")
+    # Shaped as a real run writes it: rows plus the validity bindings every
+    # cached result carries (its tables, their policy revision, its expiry).
+    # An entry without them is withheld on serve, by design.
+    newer = {
+        "refreshed_at": "2999-01-01T00:00:00+00:00",
+        "results": {
+            "revenue": {
+                "rows": [[42]],
+                "refreshed_at": "2999-01-01T00:00:00+00:00",
+                "expires_at": "2999-01-02T00:00:00+00:00",
+                "tables": ["orders"],
+                "policies": {"orders": None},
+            }
+        },
+    }
+    calls = {"n": 0}
+
+    def cached(artifact, viewer):
+        calls["n"] += 1
+        # First read (carry-forward) sees nothing; the re-read before the
+        # write sees the newer run that finished meanwhile.
+        return None if calls["n"] == 1 else newer
+
+    monkeypatch.setattr(live, "_viewer_cached", cached)
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+    assert out["refreshed"] is False
+    assert out["results"]["revenue"]["rows"] == [[42]]
+    assert not cache.values, "the older run must not write over the newer one"
+
+
+def test_one_viewers_cache_is_not_another_viewers(svc, repos, live, cache):
+    pub = _artifact(svc, repos, mode="viewer")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    other = {"id": "u1", "email": "a@example.com"}
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == [[1]]
+    assert live.snapshot(pub, "revenue", viewer=other) is None
+    assert live.can_refresh(pub, other) is True
+    assert live.can_refresh(pub, VIEWER) is False
+    assert len(cache.values) == 1
+
+
+def test_a_data_settings_change_retires_every_viewers_cached_result(svc, repos, live, runner, cache):
+    """Switching data off and back to viewer mode, with the manifest
+    unchanged, must not hand a reader their pre-change rows: the settings
+    write bumps ``share_generation``, which invalidates the data tokens, and
+    the viewer cache has to follow it or the new token reads old results."""
+    pub = _artifact(svc, repos, mode="viewer")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == [[1]]
+
+    repos["pub"].set_data_settings(pub["id"], data_mode="none")
+    repos["pub"].set_data_settings(pub["id"], data_mode="viewer")
+    current = repos["pub"].get(pub["id"])
+    assert current["share_generation"] > pub["share_generation"]
+
+    assert live.snapshot(current, "revenue", viewer=VIEWER) is None
+    assert live.can_refresh(current, VIEWER) is True
+    ran = len(runner.calls)
+    out = live.refresh_viewer(current, viewer=VIEWER)
+    assert out["refreshed"] is True and len(runner.calls) > ran
+
+
+def test_a_viewer_inside_the_cadence_gets_the_cached_result_back(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="viewer")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    ran = len(runner.calls)
+    again = live.refresh_viewer(pub, viewer=VIEWER)
+    assert again["refreshed"] is False
+    assert again["results"]["revenue"]["rows"] == [[1]]
+    assert again["next_allowed_at"] is not None
+    assert len(runner.calls) == ran
+
+
+def test_a_failing_viewer_query_reports_per_query_and_keeps_the_rest(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="viewer")
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("policy blew up")
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+    assert out["results"]["revenue"]["error"] == "policy blew up"
+    assert out["results"]["revenue"]["rows"] == []
+    assert out["results"]["regions"]["rows"] == [[1]]
+
+
+def _age_viewer_cache(cache, *, seconds: int) -> None:
+    """Move every cached viewer stamp into the past (the cadence reads them)."""
+    for key, raw in list(cache.values.items()):
+        payload = json.loads(raw)
+
+        def _back(stamp):
+            return (datetime.fromisoformat(stamp) - timedelta(seconds=seconds)).isoformat() if stamp else stamp
+
+        payload["refreshed_at"] = _back(payload.get("refreshed_at"))
+        for result in (payload.get("results") or {}).values():
+            for field_name in ("refreshed_at", "last_attempt_at"):
+                if field_name in result:
+                    result[field_name] = _back(result[field_name])
+        cache.values[key] = json.dumps(payload)
+
+
+def test_a_failed_viewer_refresh_keeps_the_last_good_rows(svc, repos, live, runner, cache):
+    """PR #2744 review: a transient failure used to replace the viewer's
+    cached rows with an empty error result. It now carries them forward,
+    labelled with the error and with their own (older) success time."""
+    pub = _artifact(svc, repos, mode="viewer", refresh_min_interval_s=3600)
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(columns=["amount"], rows=[[20], [30]], truncated=True)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    _age_viewer_cache(cache, seconds=7000)
+    first_success = live.snapshot(pub, "revenue", viewer=VIEWER)["refreshed_at"]
+
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("warehouse is down")
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+
+    assert out["refreshed"] is True
+    revenue = out["results"]["revenue"]
+    assert revenue["rows"] == [[20], [30]] and revenue["columns"] == ["amount"]
+    assert revenue["row_count"] == 2 and revenue["truncated"] is True
+    assert revenue["error"] == "warehouse is down"
+    assert revenue["refreshed_at"] == first_success  # stale data is not relabelled fresh
+    assert revenue["last_attempt_at"] > first_success
+
+    snapshot = live.snapshot(pub, "revenue", viewer=VIEWER)
+    assert snapshot["rows"] == [[20], [30]]
+    assert snapshot["last_error"] == "warehouse is down"
+    assert snapshot["stale_seconds"] >= 7000
+    # The sibling that succeeded is fresh.
+    assert live.snapshot(pub, "regions", viewer=VIEWER)["stale_seconds"] < 60
+
+    manifest = {q["name"]: q for q in live.manifest_for(pub, viewer=VIEWER)["queries"]}
+    assert manifest["revenue"]["last_error"] == "warehouse is down"
+    assert manifest["revenue"]["refreshed_at"] == first_success
+    assert manifest["revenue"]["last_attempt_at"] == revenue["last_attempt_at"]
+    # A failed query may be retried now, as before.
+    assert live.can_refresh(pub, VIEWER) is True
+
+    # A second failure in a row still keeps the same last-good rows and time.
+    again = live.refresh_viewer(pub, viewer=VIEWER)
+    assert again["results"]["revenue"]["rows"] == [[20], [30]]
+    assert again["results"]["revenue"]["refreshed_at"] == first_success
+
+
+def test_a_viewer_query_that_never_succeeded_stays_empty_on_failure(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="viewer")
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("policy blew up")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+    revenue = out["results"]["revenue"]
+    assert revenue["rows"] == [] and revenue["refreshed_at"] is None
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["refreshed_at"] is None
+
+
+# -- the manifest a document reads --------------------------------------
+
+
+def test_the_manifest_reports_mode_freshness_and_whether_a_refresh_may_run(svc, repos, live):
+    pub = _artifact(svc, repos, mode="shared")
+    before = live.manifest_for(pub)
+    assert before["mode"] == "shared"
+    assert [q["name"] for q in before["queries"]] == ["revenue", "regions"]
+    assert before["can_refresh"] is True and before["next_allowed_at"] is None
+    assert before["generation"] == 0
+    assert all(q["refreshed_at"] is None for q in before["queries"])
+
+    live.refresh_shared(pub, actor_user_id="u1")
+    after = live.manifest_for(pub)
+    assert after["generation"] == 1 and after["can_refresh"] is False
+    assert after["next_allowed_at"] is not None
+    entry = next(q for q in after["queries"] if q["name"] == "revenue")
+    assert entry["row_count"] == 1 and entry["stale_seconds"] >= 0 and entry["last_error"] is None
+    assert entry["description"] == "money"
+
+
+def test_a_mode_of_none_exposes_no_queries_at_all(svc, repos, live):
+    pub = _artifact(svc, repos, mode="none")
+    manifest = live.manifest_for(pub)
+    assert manifest["mode"] == "none" and manifest["queries"] == []
+    assert manifest["can_refresh"] is False
+
+
+def test_the_manifest_is_revalidated_against_the_current_catalog(svc, repos, live, monkeypatch):
+    """The bundle is immutable; ``remote_allowed`` and the catalog are not."""
+    pub = _artifact(svc, repos, mode="shared", remote_allowed=True)
+    live.store.objects[repos["pub"].get_version(pub["id"], 1)["queries_key"]] = json.dumps(
+        {"schema": 1, "queries": [{"name": "remote_one", "sql": "SELECT * FROM web_sessions", "max_rows": 10}]}
+    ).encode()
+    assert live.manifest(pub).names == ["remote_one"]
+
+    repos["pub"].set_data_settings(pub["id"], remote_allowed=False)
+    tightened = repos["pub"].get(pub["id"])
+    with pytest.raises(ArtifactError) as exc:
+        live.manifest(tightened)
+    assert exc.value.code == "invalid_queries"
+
+
+def test_the_runner_is_capped_by_the_instance_limits(svc, repos, live, runner, limits):
+    limits["max_rows_per_query"] = 25
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert {c["max_rows"] for c in runner.calls} == {25}
+    assert {c["timeout_s"] for c in runner.calls} == {limits["query_timeout_s"]}
+
+
+def test_the_daily_refresh_counter_is_charged_and_capped(svc, repos, live, limits):
+    limits["max_refreshes_per_day"] = 1
+    pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=60)
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=3600)
+    with pytest.raises(ArtifactError) as exc:
+        live.refresh_shared(pub, actor_user_id="u1")
+    assert exc.value.code == "refresh_quota_exhausted"
+
+
+def test_the_daily_refresh_cap_is_per_artifact_not_per_actor(svc, repos, live, limits):
+    """The shared backing account pays for every run, whoever pressed Refresh,
+    so a second actor must not get a fresh budget of their own."""
+    limits["max_refreshes_per_day"] = 1
+    pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=60)
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=3600)
+    with pytest.raises(ArtifactError) as exc:
+        live.refresh_shared(pub, actor_user_id="u2")
+    assert exc.value.code == "refresh_quota_exhausted"
+
+
+# -- review fixes --------------------------------------------------------
+
+
+def _replace_head_queries(svc, repos, pub, queries) -> dict:
+    """Publish a new head version with a different query set."""
+    svc.submit_version(
+        actor={"id": "u1"},
+        artifact_id=pub["id"],
+        content={"html": "<p>b</p>"},
+        note=None,
+        base_version=pub["head_version"],
+        title=None,
+        design_system_ref=None,
+        queries=queries,
+    )
+    return repos["pub"].get(pub["id"])
+
+
+def test_a_query_the_head_no_longer_has_is_not_servable(svc, repos, live):
+    """A stored snapshot outlives its query; the token must not reach it."""
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    pub = _replace_head_queries(svc, repos, pub, [QUERIES[1]])
+    assert repos["data"].get(pub["id"], "revenue") is not None  # still stored
+    with pytest.raises(ArtifactError) as exc:
+        live.snapshot(pub, "revenue")
+    assert exc.value.code == "no_such_query" and exc.value.status == 404
+
+
+def test_a_snapshot_from_another_query_set_is_not_served_or_counted(svc, repos, live):
+    """Same name, different SQL: the old rows are not this query's answer."""
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    changed = [dict(QUERIES[0], sql="SELECT 3 AS n FROM orders"), QUERIES[1]]
+    pub = _replace_head_queries(svc, repos, pub, changed)
+    assert live.snapshot(pub, "revenue") is None
+    entry = next(q for q in live.manifest_for(pub)["queries"] if q["name"] == "revenue")
+    assert entry["refreshed_at"] is None
+    # The new query set has no data yet, so the cadence does not hold it back.
+    assert live.can_refresh(pub) is True
+
+
+def test_overlapping_runs_write_distinct_objects(svc, repos, live, store, monkeypatch):
+    """Two runs claiming the same generation never share an object key."""
+    pub = _artifact(svc, repos, mode="shared")
+    original = repos["data"].latest_generation
+
+    def racing(artifact_id, *, conn=None):
+        # Another worker commits generation 1 between our claim and our fence.
+        return original(artifact_id, conn=conn) + (1 if conn is not None else 0)
+
+    repos["data"].latest_generation = racing  # type: ignore[assignment]
+    try:
+        loser = live.refresh_shared(pub, actor_user_id="u1")
+    finally:
+        del repos["data"].latest_generation
+    assert loser.get("superseded") is True
+    loser_keys = set(store.objects) - {k for k in store.objects if k.startswith("artifacts/")}
+    winner = live.refresh_shared(pub, actor_user_id="u1")
+    assert winner["refreshed"] is True
+    published = {r["object_key"] for r in repos["data"].list(pub["id"])}
+    assert published and not (published & loser_keys)
+
+
+def test_a_failed_retry_keeps_the_last_successful_time_and_does_not_block_the_next(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=3600)
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=7200)
+    before = repos["data"].get(pub["id"], "revenue")["refreshed_at"]
+
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("warehouse is down")
+    runner.results["SELECT 2 AS n FROM orders"] = RuntimeError("warehouse is down")
+    live.refresh_shared(pub, actor_user_id="u1")
+
+    row = repos["data"].get(pub["id"], "revenue")
+    assert row["refreshed_at"] == before  # stale data is not relabelled fresh
+    assert row["last_attempt_at"] is not None and row["last_attempt_at"] > before
+    assert live.snapshot(pub, "revenue")["stale_seconds"] >= 7200
+    # The cadence counts from the last SUCCESS, so a retry is allowed now.
+    assert live.can_refresh(pub) is True
+
+
+def test_a_first_run_that_fails_has_no_refresh_time(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="shared")
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("warehouse is down")
+    live.refresh_shared(pub, actor_user_id="u1")
+    row = repos["data"].get(pub["id"], "revenue")
+    assert row["refreshed_at"] is None and row["object_key"] == ""
+    snapshot = live.snapshot(pub, "revenue")
+    assert snapshot["rows"] == [] and snapshot["last_error"] == "warehouse is down"
+    assert snapshot["refreshed_at"] is None
+
+
+def test_viewer_mode_runs_under_the_viewer_row_whose_groups_resolve_live(svc, repos, live, runner):
+    """Review claim: the viewer dict lacks groups. Not so -- the policy layer
+    and catalog RBAC both derive groups from ``id`` at run time
+    (``src.access_policy._resolve_identity`` / ``src.rbac.get_accessible_tables``),
+    so the dict needs the identity, which it carries."""
+    pub = _artifact(svc, repos, mode="viewer")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert {c["user"]["id"] for c in runner.calls} == {"u2"}
+    assert {c["user"]["email"] for c in runner.calls} == {"b@example.com"}
+
+
+# -- second review round -------------------------------------------------
+
+
+def test_a_viewer_result_over_the_byte_cap_is_refused_per_query(svc, repos, live, runner, cache, limits):
+    """Viewer mode applies the same per-query byte cap as shared mode: the
+    oversized query becomes that query's error, the others still return."""
+    limits["max_result_bytes"] = 200
+    pub = _artifact(svc, repos, mode="viewer")
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(columns=["n"], rows=[[i] for i in range(500)])
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+    assert "limit" in out["results"]["revenue"]["error"]
+    assert out["results"]["revenue"]["rows"] == []
+    assert out["results"]["regions"]["rows"] == [[1]]
+    # The oversized rows never reached the cache either.
+    assert all(len(v) < 1000 for v in cache.values.values())
+
+
+def test_a_failed_query_is_retried_even_when_a_sibling_succeeded(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=3600)
+    runner.results["SELECT 2 AS n FROM orders"] = RuntimeError("warehouse is down")
+    live.refresh_shared(pub, actor_user_id="u1")
+    # revenue succeeded just now, regions failed: the cadence must not hold
+    # regions empty for the whole hour.
+    assert live.can_refresh(pub) is True
+
+    del runner.results["SELECT 2 AS n FROM orders"]
+    out = live.refresh_shared(pub, actor_user_id="u1")
+    assert out["refreshed"] is True and out["results"]["regions"]["error"] is None
+    # Once the whole manifest has succeeded, the cadence applies again.
+    assert live.can_refresh(pub) is False
+
+
+def test_a_failed_viewer_query_is_retried_inside_the_cadence(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="viewer")
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("policy blew up")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert live.can_refresh(pub, VIEWER) is True
+    del runner.results["SELECT 1 AS n FROM orders"]
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert live.can_refresh(pub, VIEWER) is False
+
+
+def test_retrying_a_failed_query_is_still_bounded_by_the_daily_cap(svc, repos, live, runner, limits):
+    limits["max_refreshes_per_day"] = 2
+    pub = _artifact(svc, repos, mode="shared")
+    runner.results["SELECT 2 AS n FROM orders"] = RuntimeError("warehouse is down")
+    live.refresh_shared(pub, actor_user_id="u1")
+    live.refresh_shared(pub, actor_user_id="u1")
+    with pytest.raises(ArtifactError) as err:
+        live.refresh_shared(pub, actor_user_id="u1")
+    assert err.value.code == "refresh_quota_exhausted"
+
+
+# -- third review round --------------------------------------------------
+
+
+def test_two_runs_claiming_the_same_generation_commit_exactly_once(svc, repos, live):
+    """Two overlapping shared refreshes both claim generation 1 and both reach
+    the commit. Without a real fence, both read "max generation 0" under READ
+    COMMITTED and the later upsert silently replaces the earlier one at the
+    same generation. The commit's per-artifact lock makes the second run see
+    the first one's rows and abandon."""
+    import threading
+
+    pub = _artifact(svc, repos, mode="shared")
+    original = repos["data"].latest_generation
+    # Hold each run at its fence read until the other has reached it too. With
+    # the lock in place the second run cannot reach the read while the first
+    # holds it, so the wait times out and the first run proceeds alone.
+    barrier = threading.Barrier(2)
+
+    def fenced(artifact_id, *, conn=None):
+        value = original(artifact_id, conn=conn)
+        if conn is not None:
+            try:
+                barrier.wait(timeout=2)
+            except threading.BrokenBarrierError:
+                pass
+        return value
+
+    repos["data"].latest_generation = fenced  # type: ignore[assignment]
+    outcomes: list[dict] = []
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            outcomes.append(live.refresh_shared(pub, actor_user_id="u1"))
+        except Exception as exc:  # noqa: BLE001 -- surfaced by the assertion below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    try:
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+    finally:
+        del repos["data"].latest_generation
+    assert not errors
+    assert sorted(bool(o["refreshed"]) for o in outcomes) == [False, True]
+    loser = next(o for o in outcomes if not o["refreshed"])
+    assert loser.get("superseded") is True
+    rows = repos["data"].list(pub["id"])
+    assert {r["generation"] for r in rows} == {1}
+    # Every published row belongs to ONE run: the winner's objects.
+    assert len({r["object_key"].split("/")[3] for r in rows}) == 1
+
+
+# -- typed values are JSON-safe at the source -----------------------------
+
+
+def _typed_result() -> FakeResult:
+    import uuid
+    from datetime import date
+    from decimal import Decimal
+
+    return FakeResult(
+        columns=["d", "t", "x", "u", "b", "nan", "n", "s", "f", "ok", "none"],
+        rows=[
+            [
+                date(2026, 9, 22),
+                datetime(2026, 9, 22, 10, 30, tzinfo=UTC),
+                Decimal("1.50"),
+                uuid.UUID("12345678-1234-5678-1234-567812345678"),
+                b"ab",
+                float("nan"),
+                7,
+                "x",
+                2.5,
+                True,
+                None,
+            ]
+        ],
+    )
+
+
+# What ``POST /api/query`` returns for the same cells: primitives pass
+# through, everything else is ``str()`` -- so an artifact reading a query sees
+# exactly what an analyst running it sees. A non-finite float has no JSON form
+# at all, so it becomes null rather than an unparseable ``NaN``.
+_TYPED_ROW = [
+    "2026-09-22",
+    "2026-09-22 10:30:00+00:00",
+    "1.50",
+    "12345678-1234-5678-1234-567812345678",
+    "b'ab'",
+    None,
+    7,
+    "x",
+    2.5,
+    True,
+    None,
+]
+
+
+def test_typed_values_are_stored_json_safe_by_a_shared_refresh(svc, repos, live, runner, store):
+    runner.default = _typed_result()
+    pub = _artifact(svc, repos, mode="shared")
+    out = live.refresh_shared(pub, actor_user_id="u1")
+
+    assert out["results"]["revenue"]["error"] is None
+    row = repos["data"].get(pub["id"], "revenue")
+    assert row["last_error"] is None
+    payload = json.loads(store.objects[row["object_key"]])
+    assert payload["rows"] == [_TYPED_ROW]
+
+
+def test_typed_values_are_cached_and_returned_json_safe_by_a_viewer_refresh(svc, repos, live, runner, cache):
+    runner.default = _typed_result()
+    pub = _artifact(svc, repos, mode="viewer")
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+
+    assert out["results"]["revenue"]["error"] is None
+    assert out["results"]["revenue"]["rows"] == [_TYPED_ROW]
+    # Strict encoding: what the reader route hands to JSONResponse must
+    # encode with no ``default=`` fallback and no NaN.
+    json.dumps(out, allow_nan=False)
+    cached = json.loads(next(iter(cache.values.values())))
+    assert cached["results"]["revenue"]["rows"] == [_TYPED_ROW]
+
+
+# -- a snapshot answers for the authority that produced it (review #3) ----
+
+
+def test_a_snapshot_is_never_served_under_another_backing_account(svc, repos, live, runner):
+    """Refresh under a restricted account, switch to an account that may not
+    read the table, then widen: the reader must not receive the first
+    account's rows, and the old snapshot must not hold the cadence either."""
+    pub = _artifact(svc, repos, mode="shared")
+    runner.default = FakeResult(rows=[["restricted"]])
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert live.snapshot(pub, "revenue")["rows"] == [["restricted"]]
+
+    repos["pub"].set_data_settings(pub["id"], data_identity_user_id="u2")
+    current = repos["pub"].get(pub["id"])
+
+    assert live.snapshot(current, "revenue") is None
+    assert all(q["row_count"] is None for q in live.manifest_for(current)["queries"])
+    assert live.can_refresh(current) is True
+
+    runner.default = FakeResult(rows=[["own"]])
+    out = live.refresh_shared(current, actor_user_id="u1")
+    assert out["refreshed"] is True
+    assert runner.calls[-1]["user"]["id"] == "u2"
+    assert live.snapshot(current, "revenue")["rows"] == [["own"]]
+
+
+def test_switching_back_to_the_first_account_does_not_resurrect_its_old_snapshot(svc, repos, live):
+    """Bound to the settings generation as well as the account: A -> B -> A
+    must not bring back a snapshot produced before either change."""
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    repos["pub"].set_data_settings(pub["id"], data_identity_user_id="u2")
+    repos["pub"].set_data_settings(pub["id"], data_identity_user_id="svc")
+    assert live.snapshot(repos["pub"].get(pub["id"]), "revenue") is None
+
+
+def test_sharing_a_link_rotation_or_trash_keep_the_dashboard(svc, repos, live, runner):
+    """Who may READ is the audience rule's business, checked on every serve;
+    a sharing change, a link rotation or trash + restore does not change what
+    produces the rows, so the snapshot stays servable and nothing re-runs."""
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    ran = len(runner.calls)
+    with repos["pub"].engine.begin() as conn:
+        repos["pub"].bump_share_generation(conn, pub["id"])  # a sharing change
+    repos["pub"].rotate_share_id(pub["id"])
+    svc.trash(actor={"id": "u1"}, artifact_id=pub["id"])
+    svc.restore(actor={"id": "u1"}, artifact_id=pub["id"])
+
+    current = repos["pub"].get(pub["id"])
+    assert current["share_generation"] > pub["share_generation"]
+    assert current["data_generation"] == pub["data_generation"]
+    assert live.snapshot(current, "revenue")["rows"] == [[1]]
+    assert live.can_refresh(current) is False  # still fresh: no re-run forced
+    assert len(runner.calls) == ran
+
+
+@pytest.mark.parametrize(
+    ("change", "retires"),
+    [
+        ({"data_identity_user_id": "u2"}, True),
+        ({"remote_allowed": True}, True),
+        ({"data_mode": "viewer", "data_identity_user_id": None}, True),
+        ({"data_identity_user_id": "svc"}, False),  # re-saving the same account
+        ({"refresh_min_interval_s": 7200}, False),
+        ({"readership_enabled": True}, False),
+        ({"public_snapshot_allowed": True}, False),
+    ],
+)
+def test_only_a_change_of_producer_moves_the_data_generation(svc, repos, live, change, retires):
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    repos["pub"].set_data_settings(pub["id"], **change)
+    current = repos["pub"].get(pub["id"])
+    assert (current["data_generation"] > pub["data_generation"]) is retires
+    if current["data_mode"] == "shared":
+        served = live.snapshot(current, "revenue")
+        assert (served is None) is retires
+
+
+def test_a_failed_run_under_a_new_account_does_not_carry_the_old_accounts_rows(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="shared")
+    runner.default = FakeResult(rows=[["restricted"]])
+    live.refresh_shared(pub, actor_user_id="u1")
+    repos["pub"].set_data_settings(pub["id"], data_identity_user_id="u2")
+    current = repos["pub"].get(pub["id"])
+
+    runner.default = RuntimeError("warehouse is down")
+    out = live.refresh_shared(current, actor_user_id="u1")
+    assert out["results"]["revenue"]["error"] == "warehouse is down"
+    row = repos["data"].get(pub["id"], "revenue")
+    assert row["object_key"] == "" and row["refreshed_at"] is None
+    assert row["refreshed_by"] == "u2"
+    snapshot = live.snapshot(current, "revenue")
+    assert snapshot["rows"] == [] and snapshot["refreshed_at"] is None
+    assert snapshot["last_error"] == "warehouse is down"
+
+
+def test_a_settings_change_waits_for_an_in_flight_commit_and_then_retires_it(svc, repos, live):
+    """The commit row-locks the artifact, so a settings change cannot land
+    between the fence and the upserts; it waits, and its generation bump
+    then retires what the run published."""
+    import threading
+
+    pub = _artifact(svc, repos, mode="shared")
+    original_upsert = repos["data"].upsert
+    changer: list[threading.Thread] = []
+    blocked: list[bool] = []
+
+    def upsert(conn, **kw):
+        if not changer:
+            thread = threading.Thread(
+                target=lambda: repos["pub"].set_data_settings(pub["id"], data_identity_user_id="u2")
+            )
+            thread.start()
+            changer.append(thread)
+            thread.join(0.5)
+            blocked.append(thread.is_alive())
+        return original_upsert(conn, **kw)
+
+    repos["data"].upsert = upsert  # type: ignore[method-assign]
+    try:
+        out = live.refresh_shared(pub, actor_user_id="u1")
+    finally:
+        del repos["data"].upsert
+    changer[0].join(10)
+    assert out["refreshed"] is True
+    assert blocked == [True], "the settings write must wait for the snapshot commit"
+    current = repos["pub"].get(pub["id"])
+    assert current["data_identity_user_id"] == "u2"
+    assert live.snapshot(current, "revenue") is None
+
+
+def test_a_refresh_the_audience_rule_no_longer_allows_runs_nothing(svc, repos, live, runner, audience):
+    """Re-checked when the job runs, not only when it was enqueued."""
+    pub = _artifact(svc, repos, mode="shared")
+    audience.ok = False
+    with pytest.raises(ArtifactError) as exc:
+        live.refresh_shared(pub, actor_user_id="u1")
+    assert exc.value.code == "audience_exceeded"
+    assert runner.calls == []
+
+
+# -- an authorization failure is not a transient one (review #7) ---------
+
+
+def _denied() -> Exception:
+    from fastapi import HTTPException
+
+    return HTTPException(status_code=403, detail="Table 'orders' is not in your stack.")
+
+
+def test_a_shared_authorization_failure_drops_the_accounts_last_rows(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=7200)
+
+    runner.results["SELECT 1 AS n FROM orders"] = _denied()
+    live.refresh_shared(pub, actor_user_id="u1")
+    row = repos["data"].get(pub["id"], "revenue")
+    assert row["object_key"] == "" and row["row_count"] == 0 and row["refreshed_at"] is None
+    snapshot = live.snapshot(pub, "revenue")
+    assert snapshot["rows"] == [] and "not in your stack" in snapshot["last_error"]
+    # The sibling that still succeeds is unaffected.
+    assert live.snapshot(pub, "regions")["rows"] == [[1]]
+
+
+def test_a_viewer_authorization_failure_evicts_the_cached_rows(svc, repos, live, runner, cache):
+    pub = _artifact(svc, repos, mode="viewer")
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[[99]])
+    live.refresh_viewer(pub, viewer=VIEWER)
+    _age_viewer_cache(cache, seconds=7200)
+
+    runner.results["SELECT 1 AS n FROM orders"] = _denied()
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+    revenue = out["results"]["revenue"]
+    assert revenue["rows"] == [] and revenue["refreshed_at"] is None
+    assert "not in your stack" in revenue["error"]
+    cached = json.loads(next(iter(cache.values.values())))
+    assert cached["results"]["revenue"]["rows"] == []
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == []
+
+
+def test_cached_viewer_rows_are_rechecked_against_current_table_access(svc, repos, live, runner, cache, access):
+    """A revoked grant must not keep being answered out of the cache — on a
+    snapshot read and in the manifest — and a withheld result does not hold
+    the refresh back behind the cadence: the refresh runs, and the query
+    layer's own denial then evicts the rows."""
+    pub = _artifact(svc, repos, mode="viewer")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == [[1]]
+
+    access.denied.add(("u2", "orders"))
+    snapshot = live.snapshot(pub, "revenue", viewer=VIEWER)
+    assert snapshot["rows"] == [] and "not in your stack" in snapshot["last_error"]
+    manifest = {q["name"]: q for q in live.manifest_for(pub, viewer=VIEWER)["queries"]}
+    assert manifest["revenue"]["row_count"] == 0 and manifest["revenue"]["last_error"]
+    assert live.next_allowed_at(pub, VIEWER) is None
+    runner.results["SELECT 1 AS n FROM orders"] = _denied()
+    again = live.refresh_viewer(pub, viewer=VIEWER)
+    assert again["results"]["revenue"]["rows"] == []
+
+    access.denied.clear()  # access restored: the next refresh serves again
+    del runner.results["SELECT 1 AS n FROM orders"]
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == [[1]]
+
+
+# -- viewer cache commits are atomic (review #18) ------------------------
+
+
+def test_an_older_viewer_run_cannot_overwrite_a_newer_one_between_check_and_write(
+    svc, repos, live, runner, cache, monkeypatch
+):
+    """The older run is paused AFTER its "is there a newer result?" check and
+    BEFORE its write. The newer run must not be able to commit in that gap
+    (the commit lock holds it), so the older run writes first and the newer
+    one then replaces it — the final cache holds the newer result."""
+    import threading
+
+    pub = _artifact(svc, repos, mode="viewer")
+
+    def run(sql, **kw):
+        return FakeResult(rows=[[threading.current_thread().name]])
+
+    runner.run = run  # type: ignore[method-assign]
+    in_gap = threading.Event()
+    release = threading.Event()
+    original = live._viewer_cached
+    calls: dict[str, int] = {}
+
+    def cached(artifact, viewer):
+        name = threading.current_thread().name
+        calls[name] = calls.get(name, 0) + 1
+        value = original(artifact, viewer)
+        # older: 1 = cadence, 2 = carry-forward, 3 = the commit's re-read
+        if name == "older" and calls[name] == 3:
+            in_gap.set()
+            release.wait(10)
+        return value
+
+    monkeypatch.setattr(live, "_viewer_cached", cached)
+    older = threading.Thread(name="older", target=lambda: live.refresh_viewer(pub, viewer=VIEWER))
+    older.start()
+    assert in_gap.wait(10)
+    newer = threading.Thread(name="newer", target=lambda: live.refresh_viewer(pub, viewer=VIEWER))
+    newer.start()
+    newer.join(0.5)
+    assert newer.is_alive(), "the newer run must wait for the older run's commit"
+    release.set()
+    older.join(10)
+    newer.join(10)
+
+    final = json.loads(next(iter(cache.values.values())))
+    assert final["results"]["revenue"]["rows"] == [["newer"]]
+
+
+# -- usage telemetry (spec 2026-09-26 §2): one data_refresh event per completed run --
+
+
+@pytest.fixture
+def emitted(monkeypatch):
+    calls: list[tuple] = []
+
+    def _emit(event_name, artifact, *, actor=None, attributes=None, conn=None):
+        if event_name == "agnes.artifact.data_refresh":  # not the create's version event
+            calls.append((event_name, artifact["id"], actor, dict(attributes or {})))
+
+    monkeypatch.setattr("src.artifacts.usage_telemetry.emit", _emit)
+    return calls
+
+
+def test_a_completed_shared_refresh_emits_one_data_refresh_event(svc, repos, live, emitted):
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert emitted == [
+        ("agnes.artifact.data_refresh", pub["id"], {"id": "u1"}, {"agnes.data.mode": "shared", "agnes.data.ok": True})
+    ]
+    # Inside the cadence nothing ran, so nothing completed.
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert len(emitted) == 1
+
+
+def test_a_principal_requested_shared_refresh_exports_no_identity(svc, repos, live, emitted):
+    """Devin 4113370508: an agent-requested refresh is not the person
+    behind the agent acting — the event's actor is marked as a principal,
+    so ``is_human`` is false and no identity is exported."""
+    from src.artifacts.usage_telemetry import is_human
+
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1", by_principal=True)
+    ((_name, _pid, actor, _attrs),) = emitted
+    assert actor["id"] == "u1" and is_human(actor) is False
+
+
+def test_enqueue_refresh_carries_whether_a_principal_asked(live, repos):
+    payloads: list[dict] = []
+
+    class _Jobs:
+        def enqueue(self, kind, payload, **_kw):
+            payloads.append(payload)
+            return {"id": f"job{len(payloads)}"}
+
+    live._jobs = _Jobs()
+    live.enqueue_refresh("p1", "u1", by_principal=True)
+    live.enqueue_refresh("p2", "u1")
+    assert [p["requested_by_principal"] for p in payloads] == [True, False]
+
+
+def test_a_completed_viewer_refresh_emits_one_event_as_the_viewer(svc, repos, live, emitted):
+    pub = _artifact(svc, repos, mode="viewer")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert emitted == [
+        ("agnes.artifact.data_refresh", pub["id"], VIEWER, {"agnes.data.mode": "viewer", "agnes.data.ok": True})
+    ]
+
+
+def test_a_failing_telemetry_hook_never_fails_the_refresh(svc, repos, live, monkeypatch):
+    def boom(*_a, **_k):
+        raise RuntimeError("telemetry down")
+
+    pub = _artifact(svc, repos, mode="shared")
+    monkeypatch.setattr("src.artifacts.usage_telemetry.emit", boom)
+    assert live.refresh_shared(pub, actor_user_id="u1")["refreshed"] is True
+
+
+def test_a_failed_query_reports_ok_false_and_no_error_text(svc, repos, live, runner, emitted):
+    pub = _artifact(svc, repos, mode="shared")
+    runner.default = RuntimeError("warehouse said: secret detail")
+    live.refresh_shared(pub, actor_user_id=None)
+    ((_name, _pid, actor, attrs),) = emitted
+    assert actor is None and attrs == {"agnes.data.mode": "shared", "agnes.data.ok": False}

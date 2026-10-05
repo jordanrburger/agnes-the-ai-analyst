@@ -47,3 +47,42 @@ def test_gateway_and_api_reverse_proxy_rules_untouched():
     assert "reverse_proxy @gateway gateway:8000" in text
     assert "reverse_proxy api1:8000 api2:8000" in text
     assert "lb_policy round_robin" in text
+
+
+def _reader_block() -> str:
+    text = _text()
+    start = text.index("http://{$AGNES_ARTIFACTS_HOST:")
+    return text[start:]
+
+
+def test_reader_host_block_is_inert_by_default_and_plain_http():
+    block = _reader_block()
+    assert block.startswith("http://{$AGNES_ARTIFACTS_HOST:artifacts.invalid}:8080 {")
+
+
+def test_reader_host_block_keeps_the_app_owned_header_posture():
+    block = _reader_block()
+    for header in (
+        "X-Frame-Options",
+        "Content-Security-Policy",
+        "X-Content-Type-Options",
+        "Referrer-Policy",
+        "Cache-Control",
+    ):
+        assert header not in block
+    assert '?Strict-Transport-Security "max-age=31536000"' in block
+    assert "-Server" in block
+
+
+def test_reader_host_block_denies_metrics_and_streams_through_the_api_upstreams():
+    block = _reader_block()
+    assert "@metrics path /metrics" in block
+    assert "respond @metrics 404" in block
+    assert "reverse_proxy api1:8000 api2:8000" in block
+    assert "flush_interval -1" in block
+    assert "gateway" not in block
+
+
+def test_compose_passes_the_reader_host_to_the_mtier_proxy():
+    compose = (_CADDYFILE.parent.parent.parent / "docker-compose.mtier.yml").read_text()
+    assert "AGNES_ARTIFACTS_HOST=${AGNES_ARTIFACTS_HOST:-artifacts.invalid}" in compose

@@ -52,7 +52,8 @@ from urllib.parse import quote
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.access import require_chat_access
+from app.auth.dependencies import _get_db
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
 
 logger = logging.getLogger(__name__)
@@ -439,7 +440,14 @@ def _table(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, A
             ),
         )
 
-    state = sync_state_repo().get_table_state(ref) or {}
+    # #2606: resolve through the shared helper, never the raw `ref`. A
+    # `key_kind='name'` row belonging to an unregistered table whose NAME
+    # equals this table's id would otherwise render as this table's rows,
+    # size and last sync — the registry list already refuses that row, so a
+    # detail view that accepts it is the same bug on a quieter surface.
+    from src.sync_state_key import fetch_sync_state_row_for_registry_row
+
+    state = fetch_sync_state_row_for_registry_row(table, sync_state_repo().get_table_state) or {}
     rows = state.get("rows")
     out["title"] = table.get("name") or ref
     out["subtitle"] = table.get("id") or ref
@@ -557,7 +565,7 @@ _RESOLVERS = {"metric": _metric, "glossary": _glossary, "table": _table, "docume
 async def get_citation(
     kind: str = Query(..., description="One of table / metric / glossary / document"),
     ref: str = Query(..., min_length=1, description="The claim's ref, exactly as the answer wrote it"),
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_chat_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """What the chat's citation panel should show for one `sources` claim.

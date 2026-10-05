@@ -44,6 +44,39 @@ def test_glossary_search_is_a_foundation_tool():
     assert "glossary_search" in FOUNDATION_TOOL_NAMES
 
 
+def test_metric_registry_tools_are_foundation_tools():
+    """`metric_definitions` had no agent surface at all: 134 foundation tools
+    and not one over the metric registry. The chat sandbox on the `kai-agent`
+    provider ships no `agnes` binary, so `agnes catalog --metrics` was not a
+    fallback either — it could not read a canonical definition before writing
+    metric SQL.
+
+    Foundation surface ONLY, deliberately: both are plain HTTP self-calls
+    with nothing that needs a local process, which is exactly what
+    `test_stdio_tool_set_is_exactly_the_documented_set` reserves the stdio
+    surface for. Every stdio caller (an analyst's laptop, the `docker` chat
+    provider) has the `agnes` binary and reads the same registry through
+    `agnes catalog --metrics`.
+    """
+    import cli.mcp.server as stdio
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+    for name in ("metrics_list", "metric_get"):
+        assert name in FOUNDATION_TOOL_NAMES, f"{name} missing from the HTTP foundation surface"
+        assert not hasattr(stdio, name), f"{name} must not join the closed stdio set"
+
+
+def test_metric_registry_tools_are_declared_read_only():
+    """Both are GETs. The flag is load-bearing on the chat surface: a tool
+    without `readOnlyHint` raises an approval card, and a card in front of
+    "look up the definition before you write the SQL" is what makes an agent
+    skip the lookup."""
+    from app.api import mcp_http
+
+    for name in ("metrics_list", "metric_get"):
+        assert _tools_by_name(mcp_http.mcp)[name].annotations.readOnlyHint is True
+
+
 def test_semantic_model_tools_are_foundation_tools():
     """Open semantic-layer contract (Task 12)."""
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
@@ -151,6 +184,15 @@ def test_the_irreversible_semantic_admin_tools_are_declared_destructive():
         assert ann.destructiveHint is True, f"{name} must be flagged destructive"
 
 
+def test_agent_job_files_tools_are_foundation_tools():
+    """An agent run's generated output files (TEAG-234) — the job_id-scoped
+    counterpart to `agent_job_get`, on the same two foundation transports."""
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+    for name in ("agent_job_files", "agent_job_file_download"):
+        assert name in FOUNDATION_TOOL_NAMES
+
+
 def test_activity_tool_is_a_foundation_tool():
     """Unified Activity Center timeline (E3 slice 2) — CLI/REST/web had no
     MCP counterpart before this."""
@@ -193,7 +235,12 @@ def test_data_apps_sharing_tools_are_foundation_tools():
     (TCRD-291)."""
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
-    for name in ("data_app_share_get", "data_app_share", "data_app_set_data_identity"):
+    for name in (
+        "data_app_share_get",
+        "data_app_share",
+        "data_app_set_data_identity",
+        "data_app_set_data_package_ids",
+    ):
         assert name in FOUNDATION_TOOL_NAMES
 
 
@@ -248,6 +295,11 @@ STDIO_TOOL_NAMES = frozenset(
         "pull",
         "server_info",
         "tool_docs",
+        "snapshot_create",
+        "snapshot_list",
+        "snapshot_drop",
+        "disk_info",
+        "skills_show",
         # Knowledge + collections
         "knowledge_search",
         "collections_list",
@@ -276,6 +328,7 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_share_get",
         "data_app_share",
         "data_app_set_data_identity",
+        "data_app_set_data_package_ids",
         # App-owned tables (data-apps write-back path, task C).
         "data_app_tables_list",
         "data_app_table_declare",
@@ -471,6 +524,11 @@ _TITLE_VERBS = {
     # was simply missing these two, same reasoning as detach/reattach above.
     "declare",
     "append",
+    # External outcomes (autonomous-coding-agents §G) — `agent_run_report_outcome`.
+    "report",
+    # An agent run's generated output files (TEAG-234) — `agent_job_file_download`.
+    "download",
+    "buy",
 }
 
 
@@ -589,7 +647,12 @@ def test_a_shared_tool_takes_the_same_arguments_on_both_servers():
     shared = sorted(set(http) & set(stdio))
     assert shared, "expected the two servers to share tools; the AST scan found none"
 
-    drift = {name: {"http": http[name], "stdio": stdio[name]} for name in shared if set(http[name]) != set(stdio[name])}
+    stdio_only = {"query": {"scope"}}
+    drift = {
+        name: {"http": http[name], "stdio": stdio[name]}
+        for name in shared
+        if set(http[name]) != set(stdio[name]) - stdio_only.get(name, set())
+    }
     assert not drift, (
         "these tools take different arguments on the HTTP and stdio MCP servers — "
         f"the contract an agent reads depends on which server it reached: {drift}"
@@ -602,7 +665,7 @@ def test_fact_edges_is_a_registered_foundation_tool():
     it on every transport."""
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
-    assert "fact_edges" in FOUNDATION_TOOL_NAMES
+    assert "graph_edges" in FOUNDATION_TOOL_NAMES
 
 
 def test_collection_get_reads_the_files_endpoint_on_both_servers():

@@ -6,15 +6,16 @@ import json
 from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
 from cli.query_hints import (
     column_not_found_hint,
     missing_table,
+    policied_table_snapshot_hint,
     remote_table_hint,
     unregistered_table_hint,
 )
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -53,6 +54,36 @@ class TestMissingTableHelper:
         hint = remote_table_hint("unit_economics", surface="mcp")
         assert "query" in hint
         assert "agnes query --remote" not in hint
+
+    def test_policied_table_snapshot_hint_cli_surface(self):
+        hint = policied_table_snapshot_hint("orders", surface="cli")
+        assert "orders" in hint
+        assert "server_only" in hint
+        assert "agnes snapshot create orders" in hint
+
+    def test_policied_table_snapshot_hint_mcp_surface(self):
+        hint = policied_table_snapshot_hint("orders", surface="mcp")
+        assert "orders" in hint
+        assert "server_only" in hint
+        assert "agnes snapshot create" not in hint
+
+    def test_policied_table_snapshot_hint_drops_policy_claim_when_unpolicied(self):
+        """Devin review (PR #2519): `server_only` alone does not mean a
+        policy is attached — the hint must not tell an analyst their
+        `snapshot create` fetch is "policy-applied" for a table with no
+        policy to apply."""
+        hint = policied_table_snapshot_hint("orders", surface="cli", policied=False)
+        assert "policy-applied" not in hint
+        assert "agnes snapshot create orders" in hint
+
+        mcp_hint = policied_table_snapshot_hint("orders", surface="mcp", policied=False)
+        assert "policy-applied" not in mcp_hint
+
+    def test_policied_table_snapshot_hint_default_keeps_policy_claim(self):
+        """Backward-compatible default: an existing caller that doesn't pass
+        `policied` keeps the original "policy-applied" wording."""
+        hint = policied_table_snapshot_hint("orders", surface="cli")
+        assert "policy-applied" in hint
 
 
 class TestColumnAndUnregisteredTableHintsReExported:
@@ -198,3 +229,51 @@ class TestScopeConflicts:
             result = runner.invoke(app, ["query", "SELECT 1 AS id", "--remote"])
         assert result.exit_code == 0
         mock_post.assert_called_once()
+
+
+class TestProfileMismatchNeverFallsBack:
+    @pytest.fixture
+    def foreign_ws(self, tmp_config, monkeypatch):
+        from cli import profile
+
+        cfg = tmp_config / "config"
+        (cfg / "config.yaml").write_text("server: https://agnes.example.com\n", encoding="utf-8")
+        (cfg / "profiles" / "acme").mkdir(parents=True)
+        (cfg / "profiles" / "acme" / "config.yaml").write_text(
+            "server: https://agnes.acme.example.com\n", encoding="utf-8"
+        )
+        ws = tmp_config / "local"
+        (ws / ".claude").mkdir(parents=True, exist_ok=True)
+        (ws / ".claude" / "init-complete").write_text("", encoding="utf-8")
+        profile.bind_workspace(ws, "acme", "https://agnes.acme.example.com")
+        plain = tmp_config / "plain"
+        plain.mkdir()
+        monkeypatch.chdir(plain)
+        for name in ("AGNES_PROFILE", "AGNES_SESSION_ID", "AGNES_SERVER"):
+            monkeypatch.delenv(name, raising=False)
+        profile.set_explicit_profile(None)
+        yield ws
+        profile.set_explicit_profile(None)
+
+    @pytest.mark.parametrize("args", [["query", "select 1"], ["query", "--scope", "local", "select 1"]])
+    def test_query_refuses(self, foreign_ws, args):
+        with patch("cli.client.api_post", side_effect=AssertionError("must not run server-side")):
+            result = runner.invoke(app, args)
+        assert result.exit_code == 2, result.output
+        assert "bound to CLI profile 'acme'" in result.output
+        assert 'agnes --profile default query --remote "<SQL>"' in result.output
+        assert "agnes --profile acme <command>" in result.output
+        assert "select 1" not in result.output
+
+    def test_remote_is_unaffected(self, foreign_ws):
+        payload = {"columns": ["id"], "rows": [[1]], "truncated": False}
+        with patch("cli.client.api_post", return_value=_resp(200, payload)):
+            result = runner.invoke(app, ["query", "--remote", "select 1"])
+        assert result.exit_code == 0, result.output
+
+    def test_explore_refuses(self, foreign_ws):
+        with patch("cli.client.api_get", side_effect=AssertionError("must not run server-side")):
+            result = runner.invoke(app, ["explore", "orders"])
+        assert result.exit_code == 2, result.output
+        assert "bound to CLI profile 'acme'" in result.output
+        assert "agnes --profile default explore --remote" in result.output

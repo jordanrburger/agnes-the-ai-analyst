@@ -51,7 +51,41 @@ PROMPT_KIND = "facts-extraction"
 #: the rendered ontology), so an admin override or an ontology edit
 #: invalidates it automatically — this constant exists so a default-prompt
 #: edit is legible in the state file rather than only as a hash change.
-PROMPT_VERSION = "2"
+PROMPT_VERSION = "3"
+
+#: Generation-side ceiling on ONE ``evidence.quote``, in characters, stated
+#: to the model in rule 1 below.
+#:
+#: There was no generation-side quote-length instruction at all before this,
+#: so the model emitted quotes of arbitrary length and the pass paid output
+#: tokens for every character of them. (``INLINE_QUOTE_MAX_CHARS`` in
+#: :mod:`src.repositories.graph_pg` is unrelated: a READ-side cap that
+#: shortens a quote for inline display long after it was paid for.)
+#:
+#: 240, not lower, because this is a ceiling on WASTE and not a budget an
+#: honest quote should ever feel. The repo's own planted eval corpus
+#: (``tests/fixtures/eval/planted_corpus_small``) carries fact-stating
+#: quotes with a median of 85 characters and a maximum of 152, so 240 sits
+#: ~1.6x above the longest quote that corpus needs — it cannot bind on a
+#: sentence that states a fact, which is what rule 11 requires a quote to
+#: do. What it does bind is the 300-400 character tail the cost-levers
+#: measurement prices at 62-69% of this stage's whole output
+#: (``docs/superpowers/specs/2026-09-02-fact-extraction-cost-levers.md``
+#: §3, sensitivity table).
+#:
+#: It is stated to the model and NEVER enforced in process: truncating a
+#: quote after the fact would keep it verbatim (a prefix of a substring is
+#: still a substring) while silently turning a fact-stating quote into a
+#: co-occurrence one — exactly what rule 11 exists to prevent. The run
+#: report's ``facts_quote_chars`` histogram is how an operator sees whether
+#: the ceiling binds on their corpus at all, and what a tighter one would
+#: be worth.
+#:
+#: The prompt below is a STATIC literal by contract (see this module's
+#: docstring) and it contains JSON braces, so it is never ``.format()``-ed
+#: — the number is written out there and pinned to this constant by
+#: ``tests/test_facts_extraction.py``.
+QUOTE_MAX_CHARS = 240
 
 DEFAULT_EXTRACTION_PROMPT = """\
 You are a knowledge-graph extraction agent. You read ONE document at a time
@@ -62,10 +96,10 @@ emit graph facts conforming EXACTLY to the ontology given below.
 
 ```
 NODES
-{"id": "...", "type": "...", "attrs": {...}, "evidence": [{"doc_id": "...", "quote": "..."}]}
+{"id": "...", "type": "...", "attrs": {...}, "evidence": [{"quote": "..."}]}
 ...
 EDGES
-{"src": "...", "type": "...", "dst": "...", "attrs": {...}, "evidence": [{"doc_id": "...", "quote": "..."}]}
+{"src": "...", "type": "...", "dst": "...", "attrs": {...}, "evidence": [{"quote": "..."}]}
 ...
 ```
 
@@ -84,9 +118,16 @@ the streams. Emit the `NODES` header even when you have no nodes, and the
    or row text, never a paraphrase. Never paraphrase, never summarize,
    never "clean up", never translate. If you cannot point to an exact
    substring supporting a fact, DO NOT emit the fact.
-2. **`doc_id` is always the document you are reading**, taken from its
-   metadata row. You cite what you saw, not what you infer must exist
-   elsewhere.
+   **Quote the SHORTEST span that states the fact, and never more than
+   240 characters.** A longer quote costs more and proves no more.
+   If no span under that length states the fact, quote the single sentence
+   that states it most directly — never pad a quote with surrounding
+   context, and never fall back to a span that merely mentions the
+   entities (see rule 11).
+2. **Never write a `doc_id`.** Every evidence entry cites the ONE document
+   you are reading, so the citation is filled in for you — an `evidence`
+   entry carries `quote` and nothing else. You cite what you saw in THIS
+   document, never what you infer must exist elsewhere.
 3. **Only the types in the ontology.** No new node types, no new edge types,
    no new attribute names on your own initiative. Unknown-but-valuable
    information is dropped, not improvised — schema changes go through a

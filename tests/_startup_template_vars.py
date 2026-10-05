@@ -39,6 +39,11 @@ BASE_VARS: dict = {
     "acme_email": "ops@example.com",
     "data_source": "keboola",
     "keboola_stack_url": "https://connection.example.com",
+    # #2515 credential-endpoint egress. Both default to "" in the module, and
+    # empty is the unconfigured shape the rendered `.env` must omit entirely —
+    # `tests/test_credential_endpoint_egress.py` renders both shapes.
+    "config_endpoint_locks": "",
+    "llm_base_url_host_allowlist": "",
     "seed_admin_email": "admin@example.com",
     "seed_admin_password": "",
     "role": "prod",
@@ -49,6 +54,11 @@ BASE_VARS: dict = {
     "data_apps_enabled": False,
     "data_apps_subdomain_base": "",
     "data_apps_runtime_image": "example/runtime:1",
+    # Artifacts: "" host = the feature is off on this VM (no .env lines).
+    "artifacts_host": "",
+    "artifacts_bucket": "",
+    "artifacts_prefix": "",
+    "artifacts_store_backend": "s3",
     "enable_watchdog": True,
     "cloud_logging_logs_active": True,
     "alert_webhook_url": "",
@@ -65,9 +75,6 @@ BASE_VARS: dict = {
     "kai_agent_pg_mem_limit": "1g",
     "kai_agent_broker_mcp_enabled": False,
     "kai_agent_broker_otlp_enabled": False,
-    "otlp_endpoint": "",
-    "otlp_headers_secret": "",
-    "otlp_capture_content": "0",
     "deployment_env": "agnes-test",
     "kai_agent_image": "",
     "kai_agent_jwt_secret": "",

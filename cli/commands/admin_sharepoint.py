@@ -128,6 +128,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import time
 from datetime import date
 from pathlib import Path
@@ -145,12 +146,12 @@ scope_app = typer.Typer(help="SharePoint connect wizard scope management")
 connection_app = typer.Typer(help="SharePoint connection management")
 collections_app = typer.Typer(help="SharePoint per-scope collection management")
 acl_app = typer.Typer(help="SharePoint ACL-mirroring configuration")
-facts_app = typer.Typer(help="SharePoint facts-extraction ledger maintenance")
+graph_app = typer.Typer(help="SharePoint facts-extraction ledger maintenance")
 admin_sharepoint_app.add_typer(scope_app, name="scope")
 admin_sharepoint_app.add_typer(connection_app, name="connection")
 admin_sharepoint_app.add_typer(collections_app, name="collections")
 admin_sharepoint_app.add_typer(acl_app, name="acl")
-admin_sharepoint_app.add_typer(facts_app, name="facts")
+admin_sharepoint_app.add_typer(graph_app, name="facts")
 
 # `runs` renders a nine-column table (connection through error). A default,
 # terminal-detected width truncates every cell to a few characters when
@@ -162,7 +163,7 @@ _RETRY_MODES = ("off", "on_gate_fail", "always")
 _PROVIDERS = ("inherit", "anthropic", "vertex")
 
 
-def _fail(resp) -> None:
+def _fail(resp, hint: str | None = None) -> None:
     try:
         body = resp.json()
     except Exception:
@@ -181,7 +182,77 @@ def _fail(resp) -> None:
     else:
         msg = resp.text or f"HTTP {resp.status_code}"
     typer.echo(f"Error ({resp.status_code}): {msg}", err=True)
+    if hint:
+        typer.echo(hint, err=True)
     raise typer.Exit(1)
+
+
+def _invalid_group_ids_hint(resp, mapping: dict[str, list[str]], edited: str | None, connection_id: str) -> str | None:
+    """What to do about a ``400 invalid_group_id`` from the site-group-map
+    PATCH.
+
+    That endpoint re-validates the WHOLE map, so an entry mapped to an Agnes
+    group that has since been deleted fails every later call, and the bare
+    error code never says which entry. ``mapping`` is what this call sent, so
+    it can name the site group holding each unknown id. ``edited`` is the site
+    group this call just wrote (``None`` for ``--unmap``): its ids came from
+    ``--group``, not from the stored map.
+
+    One stale entry is dropped with ``--unmap``. Several cannot be: a call
+    changes one site group and the server validates the whole map, so each
+    call is rejected for the others. The admin page's "Map site groups…"
+    form sends the whole map in one request and drops groups that no longer
+    exist, so that is what several stale entries are pointed at. ``None``
+    for any other error, and for a server that does not list the ids.
+    """
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if resp.status_code != 400 or not isinstance(detail, dict):
+        return None
+    if detail.get("error") != "invalid_group_id":
+        return None
+    ids = detail.get("group_ids")
+    unknown = [gid for gid in ids if isinstance(gid, str)] if isinstance(ids, list) else []
+    lines: list[str] = []
+    typed = [gid for gid in mapping.get(edited, []) if gid in unknown] if edited else []
+    if typed:
+        lines.append(
+            f"  --group names Agnes group(s) that do not exist: {', '.join(typed)} "
+            "(ids: `agnes admin group list --json`)"
+        )
+    stale = {
+        site_group: [gid for gid in group_ids if gid in unknown]
+        for site_group, group_ids in mapping.items()
+        if site_group != edited and any(gid in unknown for gid in group_ids)
+    }
+    for site_group, gone in stale.items():
+        name = shlex.quote(site_group)
+        lines.append(f"  Site group {name} maps Agnes group(s) that no longer exist: {', '.join(gone)}")
+    if len(stale) == 1:
+        name = shlex.quote(next(iter(stale)))
+        lines.append(
+            f"  Drop it: agnes admin sharepoint acl map-site-group {connection_id} --site-group {name} --unmap"
+        )
+    if stale:
+        together = (
+            'clear them together with "Map site groups…" on this connection in Admin > Data sources '
+            "(/admin/data-sources), then Save"
+        )
+        if len(stale) > 1:
+            lines.append(
+                "  A call changes one site group and the server validates the whole map, "
+                f"so these cannot be dropped one at a time: {together}."
+            )
+        else:
+            lines.append(f"  If that fails again for another site group, several are stale: {together}.")
+    held = {gid for group_ids in mapping.values() for gid in group_ids}
+    elsewhere = [gid for gid in unknown if gid not in held]
+    if elsewhere:
+        lines.append(f"  The server also reports unknown group id(s): {', '.join(elsewhere)}")
+    return "\n".join(lines) or None
 
 
 @admin_sharepoint_app.command("extract")
@@ -364,7 +435,7 @@ def facts_extract(
 
     Refuses with a clear reason rather than a bare HTTP error: ``409
     facts_extraction_disabled`` (``extraction.facts.enabled`` or
-    ``facts.enabled`` is off), ``409 facts_extraction_already_running`` (one
+    ``graph.enabled`` is off), ``409 facts_extraction_already_running`` (one
     is already queued/running for this connection), ``404`` (unknown or
     non-SharePoint connection id).
     """
@@ -387,7 +458,7 @@ def facts_extract(
     typer.echo(f"Enqueued sharepoint-facts-extraction job {body.get('job_id')} (status: {body.get('status')})")
 
 
-@facts_app.command("reset")
+@graph_app.command("reset")
 def facts_reset(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     no_claims: bool = typer.Option(
@@ -755,6 +826,11 @@ def collections_consolidate(
 
 
 def _print_shard_plan(body: Dict[str, Any]) -> None:
+    scope_errors = body.get("scope_errors") or []
+    if scope_errors:
+        _console.print(f"[red]{len(scope_errors)} scope(s) could not be planned and would be skipped by a crawl:[/red]")
+        for entry in scope_errors:
+            typer.echo(f"  {entry.get('scope')}: {entry.get('error')}")
     mode = body.get("mode")
     if mode == "inline":
         _console.print(
@@ -1878,11 +1954,26 @@ def facts_config(
         help="Remove the vertex_region override — falls back to extraction.facts.vertex_region, then this "
         "instance's ai.vertex.region.",
     ),
+    cache_user_turn: Optional[bool] = typer.Option(
+        None,
+        "--cache-user-turn/--no-cache-user-turn",
+        help="Per-connection override for the user-turn prompt-cache breakpoint: bill the corrective retry's "
+        "re-send of the document as a cache read (0.1x) instead of fresh input (1.0x). The 1.25x cache WRITE "
+        "is paid on EVERY document and the read only on a RETRIED one, so this pays exactly when THIS "
+        "connection's retry rate clears 27.8% — read facts_retries / docs_extracted off its own run report "
+        "rather than turning it on by default. Forced off under retry_mode 'off'.",
+    ),
+    clear_cache_user_turn: bool = typer.Option(
+        False,
+        "--clear-cache-user-turn",
+        help="Remove the cache_user_turn override — falls back to extraction.facts.cache_user_turn.",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Set (or clear) this connection's own ``extraction.facts.retry_mode``,
-    ``extraction.facts.transport``, ``extraction.facts.provider`` and/or
-    ``extraction.facts.vertex_region``, overriding the instance-level
+    ``extraction.facts.transport``, ``extraction.facts.provider``,
+    ``extraction.facts.vertex_region`` and/or
+    ``extraction.facts.cache_user_turn``, overriding the instance-level
     defaults (cost-levers task, lever A) — a curated, high-stakes connection
     can keep the corrective retry ON and run sync (a dropped quote there is
     a lost citation, and its facts should land in minutes) while a
@@ -1915,20 +2006,29 @@ def facts_config(
     if clear_vertex_region and vertex_region is not None:
         typer.echo("Error: pass either --vertex-region or --clear-vertex-region, not both", err=True)
         raise typer.Exit(1)
+    if clear_cache_user_turn and cache_user_turn is not None:
+        typer.echo(
+            "Error: pass either --cache-user-turn/--no-cache-user-turn or --clear-cache-user-turn, not both",
+            err=True,
+        )
+        raise typer.Exit(1)
     touching_transport = clear_transport or transport is not None
     touching_provider = clear_provider or provider is not None
     touching_vertex_region = clear_vertex_region or vertex_region is not None
+    touching_cache_user_turn = clear_cache_user_turn or cache_user_turn is not None
     if (
         not clear
         and retry_mode is None
         and not touching_transport
         and not touching_provider
         and not touching_vertex_region
+        and not touching_cache_user_turn
     ):
         typer.echo(
             "Error: one of --retry-mode or --clear is required "
             "(or --transport / --clear-transport / --provider / --clear-provider / "
-            "--vertex-region / --clear-vertex-region)",
+            "--vertex-region / --clear-vertex-region / --cache-user-turn / "
+            "--clear-cache-user-turn)",
             err=True,
         )
         raise typer.Exit(1)
@@ -1949,17 +2049,29 @@ def facts_config(
     # transport/provider/vertex-region-only call re-sends the connection's
     # current retry override rather than wiping it.
     payload: dict = {"retry_mode": retry_mode}
-    if not clear and retry_mode is None and (touching_transport or touching_provider or touching_vertex_region):
-        current = api_get(f"/api/admin/sharepoint/connections/{connection_id}")
-        if current.status_code == 200:
-            facts_now = (((current.json().get("config") or {}).get("extraction") or {}).get("facts")) or {}
-            payload["retry_mode"] = facts_now.get("retry_mode")
+    if (
+        not clear
+        and retry_mode is None
+        and (touching_transport or touching_provider or touching_vertex_region or touching_cache_user_turn)
+    ):
+        current = api_get(f"/api/admin/source-connections/{connection_id}")
+        if current.status_code != 200:
+            # Same hard stop `crawl-config`'s own pre-read takes, and for
+            # the same reason: `retry_mode` keeps the "omitted == cleared"
+            # contract, so shrugging off a failed GET and sending the PATCH
+            # with a null would wipe a retry override this call never meant
+            # to touch.
+            _fail(current)
+        facts_now = (((current.json().get("config") or {}).get("extraction") or {}).get("facts")) or {}
+        payload["retry_mode"] = facts_now.get("retry_mode")
     if touching_transport:
         payload["transport"] = None if clear_transport else transport
     if touching_provider:
         payload["provider"] = None if clear_provider else provider
     if touching_vertex_region:
         payload["vertex_region"] = None if clear_vertex_region else vertex_region
+    if touching_cache_user_turn:
+        payload["cache_user_turn"] = None if clear_cache_user_turn else cache_user_turn
 
     resp = api_patch(
         f"/api/admin/sharepoint/connections/{connection_id}/extraction/facts-config",
@@ -1985,6 +2097,9 @@ def facts_config(
     resolved_vr = body.get("vertex_region") or {}
     if resolved_vr:
         typer.echo(f"vertex_region: {resolved_vr.get('value')} (source: {resolved_vr.get('source')})")
+    resolved_cut = body.get("cache_user_turn") or {}
+    if resolved_cut:
+        typer.echo(f"cache_user_turn: {resolved_cut.get('value')} (source: {resolved_cut.get('source')})")
 
 
 @admin_sharepoint_app.command("crawl-config")
@@ -2048,7 +2163,7 @@ def crawl_config(
     if touching_min_modified:
         payload["min_modified"] = None if clear else min_modified
     elif schedule is not None:
-        current = api_get(f"/api/admin/sharepoint/connections/{connection_id}")
+        current = api_get(f"/api/admin/source-connections/{connection_id}")
         if current.status_code != 200:
             # A pre-read that fails is a hard stop, never a shrug: sending
             # the PATCH without `min_modified` would let that "omitted ==
@@ -2159,6 +2274,12 @@ def acl_map_site_group(
     map in one call; this command reads the connection's current map first
     and only changes the ONE ``--site-group`` entry, so mapping a second
     site group later never clobbers the first.
+
+    A ``400 invalid_group_id`` is that same re-validation: an entry mapped
+    earlier to an Agnes group that has since been deleted fails every later
+    call. The error then names the site group holding it and the command
+    that drops it; several stale entries cannot be dropped one call at a
+    time, so it points at the admin page's "Map site groups…" form instead.
     """
     if group and unmap:
         typer.echo("Error: --group and --unmap are mutually exclusive", err=True)
@@ -2167,7 +2288,7 @@ def acl_map_site_group(
         typer.echo("Error: pass --group (repeatable) or --unmap", err=True)
         raise typer.Exit(1)
 
-    current = api_get(f"/api/admin/sharepoint/connections/{connection_id}")
+    current = api_get(f"/api/admin/source-connections/{connection_id}")
     if current.status_code != 200:
         _fail(current)
     mapping = dict((current.json().get("config") or {}).get("acl_site_group_map") or {})
@@ -2181,7 +2302,8 @@ def acl_map_site_group(
         json={"mapping": mapping},
     )
     if resp.status_code != 200:
-        _fail(resp)
+        hint = _invalid_group_ids_hint(resp, mapping, None if unmap else site_group, connection_id)
+        _fail(resp, hint)
     result = resp.json()
     if as_json:
         typer.echo(json.dumps(result, indent=2))

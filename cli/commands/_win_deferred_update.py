@@ -296,28 +296,54 @@ def _sha256(path: str) -> str:
 
 def _write_status(config_dir: str, *, success: bool, reason: str | None = None) -> None:
     """Mirror ``cli.upgrade_status.record_outcome`` from outside the venv:
-    reset the failure counter on success, increment + record reason on failure."""
+    reset the failure counter on success, increment + record reason on
+    failure.
+
+    Read-modify-write: preserves every OTHER key already in the file,
+    notably the pending "what's new" hint
+    (``last_upgrade_from``/``last_upgrade_to``/``changelog_hint_shown``)
+    ``cli/commands/self_upgrade.py::_spawn_windows_deferred_update`` stages
+    there before spawning this helper. An earlier version of this function
+    overwrote the whole file with only its own 3-4 keys, silently dropping
+    that hint the moment the deferred install finished."""
     p = os.path.join(config_dir, "upgrade_status.json")
-    prior_failures = 0
+    prior: dict = {}
     try:
         if os.path.exists(p):
             with open(p, encoding="utf-8") as fh:
-                prior = json.load(fh)
-            v = prior.get("consecutive_failures", 0)
-            if isinstance(v, int) and v >= 0:
-                prior_failures = v
+                loaded = json.load(fh)
+            if isinstance(loaded, dict):
+                prior = loaded
     except (OSError, json.JSONDecodeError):
+        prior = {}
+    prior_failures = prior.get("consecutive_failures", 0)
+    if not isinstance(prior_failures, int) or prior_failures < 0:
         prior_failures = 0
-    entry = {
-        "last_attempt_ts": time.time(),
-        "last_outcome": "success" if success else "failure",
-        "consecutive_failures": 0 if success else prior_failures + 1,
-    }
+    entry = dict(prior)
+    entry["last_attempt_ts"] = time.time()
+    entry["last_outcome"] = "success" if success else "failure"
+    entry["consecutive_failures"] = 0 if success else prior_failures + 1
+    entry.pop("last_failure_reason", None)
     if not success and reason:
         entry["last_failure_reason"] = reason[:200]
+    if success:
+        # `warned_at_failures` (cli.upgrade_status.mark_warned) rides on the
+        # PRIOR failure streak. A merged write leaves it in place unless
+        # cleared here, so a later, entirely NEW streak that climbs back to
+        # the same count as the old one silently skips its warning (`should_
+        # warn`'s "already warned at this count" check sees the stale value
+        # and matches) -- the analyst never finds out self-upgrade is failing
+        # again. `cli.upgrade_status.record_outcome` doesn't carry this key
+        # forward on success either; this mirrors that.
+        entry.pop("warned_at_failures", None)
+    # Atomic replace, no lock: this helper runs while the venv is being
+    # swapped, when the deferred-update sentinel keeps statusline and other
+    # `agnes` invocations from touching this file.
+    tmp = p + ".tmp"
     try:
-        with open(p, "w", encoding="utf-8") as fh:
+        with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(entry, fh)
+        os.replace(tmp, p)
     except OSError:
         pass
 
@@ -358,8 +384,10 @@ def _clear_updating(config_dir: str) -> None:
 
 
 def run(parent_pid: int, staged_wheel: str, expected_version: str,
-        config_dir: str, rollback_wheel: str | None = None) -> int:
+        config_dir: str, rollback_wheel: str | None = None,
+        install_state_dir: str | None = None) -> int:
     """Full deferred-update flow. Returns process exit code (0 success)."""
+    state_dir = install_state_dir or config_dir
     _log(config_dir, f"deferred update start: pid={parent_pid} wheel={staged_wheel} "
                      f"expect={expected_version} rollback={rollback_wheel or '-'}")
     _wait_for_exit(parent_pid)
@@ -367,7 +395,7 @@ def run(parent_pid: int, staged_wheel: str, expected_version: str,
     # Ask short agnes commands (the statusline) to step aside for the swap, so
     # they aren't re-locking the venv `uv` is replacing on every render. Cleared
     # in `finally` — a crash leaves only a stale sentinel, ignored past its TTL.
-    _set_updating(config_dir)
+    _set_updating(state_dir)
     try:
         rc, detail = _uv_install(staged_wheel, config_dir=config_dir)
         if rc != 0:
@@ -378,7 +406,7 @@ def run(parent_pid: int, staged_wheel: str, expected_version: str,
 
         ok, detail = _installed_version_ok(expected_version)
         if ok:
-            _record_last_known_good(config_dir, staged_wheel, expected_version)
+            _record_last_known_good(state_dir, staged_wheel, expected_version)
             _write_status(config_dir, success=True)
             _log(config_dir, f"SUCCESS: installed {expected_version}")
             return 0
@@ -397,7 +425,7 @@ def run(parent_pid: int, staged_wheel: str, expected_version: str,
                      reason=detail or f"windows deferred: smoke failed for {expected_version}")
         return 1
     finally:
-        _clear_updating(config_dir)
+        _clear_updating(state_dir)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -409,7 +437,8 @@ def main(argv: list[str] | None = None) -> int:
     expected_version = args[2]
     config_dir = args[3]
     rollback_wheel = args[4] if len(args) > 4 and args[4] else None
-    return run(parent_pid, staged_wheel, expected_version, config_dir, rollback_wheel)
+    install_state_dir = args[5] if len(args) > 5 and args[5] else config_dir
+    return run(parent_pid, staged_wheel, expected_version, config_dir, rollback_wheel, install_state_dir)
 
 
 if __name__ == "__main__":

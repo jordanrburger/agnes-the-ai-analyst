@@ -8,9 +8,13 @@ too. Full design: `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.
 
 1. Work on a branch (or an isolated git worktree).
 2. TDD: write the failing test first, then the minimal implementation.
-3. Keep changes vendor-agnostic — this is the public OSS distribution. No
-   customer-specific deployments, project IDs, internal hostnames, or
-   cross-references to private repos in code, config, comments, docs, or commits.
+3. Keep customer-specific content out of what ships. The repository is private,
+   so docs, PRs and commits may reference internal repositories and Linear
+   issues — but the Docker image built from it runs on every customer's
+   instance, so code, comments, config defaults, templates and root files
+   (including `changelog.d/` fragments) must not name a customer, project ID,
+   internal hostname, service-account email, instance slug or secret. See
+   `CLAUDE.md` → *Customer-specific content stays out of what ships*.
 4. Run the **fast lane** before pushing (2:57): `.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q`. The full suite runs in CI on the push — do not run it locally as a matter of routine.
 5. Add a CHANGELOG fragment (`changelog.d/<slug>.md`, see `changelog.d/README.md`) for any user-visible behavior change. A feature/fix PR never edits `CHANGELOG.md` itself — only the daily release-cut PR does, when it folds the fragments in.
 
@@ -45,7 +49,9 @@ anyone else's. For an organization member's PR that approval comes from a
 clean Devin verdict (`.github/workflows/devin-clean-approves.yml`, added in #2339, approves on
 "No Issues Found" and dismisses its approval when a later verdict lists
 issues), so the gate reads **CI green + Devin clean = the author queues**. An
-outside collaborator's PR and the daily release-cut PR need a human approval.
+outside collaborator's PR needs a human approval; the daily release-cut PR is
+approved by `release-cut-approve.yml`, and by a human only while its token is
+missing — a human always queues it.
 Like a human's approval under this ruleset, Devin's persists across later
 pushes (Devin re-reviews only some of them) and falls to a later Devin review
 that lists issues. What follows from that, for an agent or a person:
@@ -85,12 +91,13 @@ that lists issues. What follows from that, for an agent or a person:
   and who opens it — for a member's PR that is Devin's verdict (fix what it
   flagged, resolve the threads, and push or wait for Devin to analyse the
   head — a rebase counts once Devin's status lands on the new head); for an outside
-  collaborator's or the cut PR, a named human approver — in the PR or the
+  collaborator's PR — or the cut PR while `release-cut-approve.yml` has no
+  token — a named human approver — in the PR or the
   issue, and re-ping that person every two hours until it moves. Two long autonomous runs lost 18 h and 33 h each modelling
   "needs an approving review" for a badge that was never the gate (#2295).
 - **Un-draft only when you would merge as-is** (`CLAUDE.md`: "ready for review"
   means "ready to merge"). Where a human approval is the gate — an outside
-  collaborator's PR, the cut PR — name that approver at un-draft time, so the
+  collaborator's PR, or the cut PR while its approver has no token — name that approver at un-draft time, so the
   blocker has an owner from the first minute; for a member's PR the approver is
   Devin's verdict and there is nobody to name.
 - **Bypass is the exception, with a stated reason.** `internal` members can
@@ -190,8 +197,8 @@ PR into a stack base or a `claude/*` branch gets **no workflow run at all**
 and shows a **green rollup that asserted nothing**, which reads exactly like a
 passing run. Stack work that needs CI targets `integration`, or lives on a
 `feature/**` branch (the `push` trigger covers those). When you check a PR's
-status, confirm the check NAMES are present (`test-shard (1..8)`,
-`test-pg (1..8)`) — "no red" is not the same as "tested". Stack bases are
+status, confirm the check NAMES are present (`test-shard (1..12)`,
+`test-pg (1..16)`) — "no red" is not the same as "tested". Stack bases are
 also unprotected, so `gh pr merge --auto` on one merges immediately rather
 than waiting for anything.
 
@@ -229,11 +236,33 @@ mirror is missing.
 | New web page | extends `base_ds.html` / `base_page.html` (never `base.html`); CSS in `head_extra` | BLOCKING | `tests/test_design_system_contract.py` (partial) |
 | A template or JS string that renders a cover `<img>` for a grid card or page hero | carries the perf contract for its layout: a grid card (`width:100%` of its column) carries `loading="lazy" decoding="async" width height srcset sizes`; a page hero (fixed-size tile) is eager with `fetchpriority="high"`, never lazy, fetches the fixed 480-px variant directly, and never carries a srcset. Exempt: an external (non-mirrored) cover URL never gets a srcset — there's no `?w=` variant to request for it; a one-off admin upload preview/thumbnail (e.g. `admin_corporate_memory.html`'s `onCoverFilePickedCmd`) isn't a repeated card layout and carries none of this contract | BLOCKING | `tests/test_cover_image_perf_contract.py` (partial — the JS string sites aren't pinned by tests) |
 | New/renamed/removed user-facing web page or admin-nav entry | the chat agent's web-UI guide `app/initial_workspace_default/.claude/skills/agnes-web-guide/` — add/update/remove the page's entry so the agent describes the same product the user sees | BLOCKING | `tests/test_web_guide_skill_sync.py` (both directions: unmentioned live page, mentioned dead path) |
+| A change a user can see — a page, label, button, CLI command or flag, default, or who may do what — that a page in `app/user_docs/` describes | the page itself, in the same PR: those are the user documentation served at `/documentation` on every instance and the text the chat agent answers "how do I…?" from, so a stale page is repeated to users as fact. A new user-facing feature adds or extends a page; one behind a switch declares `requires:`. Rules: [`docs/user-documentation.md`](docs/user-documentation.md) | BLOCKING | partial — `tests/test_user_docs.py` fails a link to a page that no longer exists, a direction by screen position, or an unknown placeholder; whether the prose is still TRUE is review only |
+| A new, renamed or redefined domain term a user, admin or API caller sees — an entity or concept name in a payload field, CLI verb, MCP tool, UI label, config key or doc heading | `GLOSSARY.md`, in the same PR, following the `agnes-domain-language` skill (`.claude/skills/agnes-domain-language/`): the canonical term, a one-to-two-sentence definition with no implementation detail, and the synonyms to avoid. A word already on an _Avoid_ list never enters user-visible text | BLOCKING | none — review only (`agnes-reviewer-rules` §11) |
 | New/changed CLI or MCP read/find command | command-UX standard (`.claude/skills/agnes-conventions/references/command-ux.md`): default scope = auto/everywhere, origin labeled, `--scope` (never a new boolean scope flag), positional term + `--limit` + `--json`, "not found" hints the next step | BLOCKING | `scripts/verify_syncmap.py` (new boolean scope flag only — the rest is review) |
+| API change that refreshes `tests/snapshots/openapi.json` | `web/src/api/schema.d.ts`, which is GENERATED from that snapshot — `make update-openapi-snapshot` regenerates both, or `pnpm --dir web gen:api` on its own. A snapshot refreshed alone lands on `main` already drifted, and CI's `web` job then fails on the merge-queue build of the NEXT, unrelated PR | BLOCKING | `scripts/verify_syncmap.py` (the two paths must move together in one diff) + the `web` job's generated-files guard in `.github/workflows/ci.yml` (exact, but only once the tree is merged) |
 | New MCP foundation tool | defined in `app/api/mcp/foundation_tools.py` + name appended to `FOUNDATION_TOOL_NAMES` — never hand-added to a single transport module | BLOCKING | `tests/test_mcp_tool_parity.py` |
+| New local client adapter (a coding client Agnes converges on a user's machine, next to Claude Code and Codex) | a `ClientDef` in `src/clients.py` `CLIENTS` + `cli/clients/<id>.py` registered in `cli/clients/__init__.py` + shim-based contract tests (model: `tests/test_client_codex.py`) + its row in the `docs/clients.md` capability table + a `scripts/dev/codex_compat_probe.py`-style probe of the real client | BLOCKING | `tests/test_clients_docs.py` (table vs `CLIENTS`) + `tests/test_client_adapter_boundary.py` + `tests/test_clients_registry.py` |
+| New Access Adapter (a Merchant whose prepaid access an agent can buy) | the adapter in `src/wallet/access_adapters.py` `ADAPTERS` with its pinned purchase URL, extraction pointer, MCP endpoint, balance URL and tool allowlist + its foundation tools in `app/api/mcp/foundation_tools.py` and its runtime tools in every agent runtime + the approval classification of each tool name + captured fixtures + `docs/on-prem-deployment.md` Appendix A row for its hosts + `app/user_docs/purchased-access.md` | BLOCKING | none — review only |
+| New dependency on a cloud provider's own service (Secret Manager, a native GCS/S3/Blob client, a managed queue, Cloud Logging, KMS, the metadata server, a `google.cloud.*`/`boto3`/`azure.*` import outside `connectors/`) | explicit approval before it is written, and the PR body states the on-prem outcome: the same code path through a portable seam (the default), an on-prem alternative behind the same interface, or deliberately unavailable on-prem with a clean failure and a row in `docs/on-prem-deployment.md` Appendix B. A new outbound destination adds a row to Appendix A. Full rule: `CLAUDE.md` → "Cloud-agnostic by default — on-prem parity" | BLOCKING | none — review only |
+| Any added or changed code line, in any language, tests included | no comment, `TODO`/`FIXME` or commented-out code — the why goes in the PR description. Runtime-consumed docstrings (FastAPI route/model, MCP tool, Typer/Click command) and tool directives (`# noqa`, `# type: ignore[...]`) are not comments. Full rule: `CLAUDE.md` → "No comments in code" | BLOCKING | none — review only |
+| New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why. Full rule: `CLAUDE.md` → "New configuration values and secrets" | BLOCKING | none — review only |
 | New user-visible switch (feature flag, theme, layout, mode) | an entry in `app.switches.SWITCHES` + a row in `docs/feature-flags.md` (see that doc's "How to add a switch") — never a hand-rolled `os.environ.get(...)` / `get_value(...)` pair | BLOCKING | `tests/test_switches.py` (registry integrity) + `tests/test_admin_configure_api.py` (editable-section derivation) |
 | Feature/fix PR | never a version bump, `server.json` edit, `CHANGELOG.md` edit, or `[Unreleased]` rename — the daily `release-cut`-labeled PR (`.github/workflows/daily-cut.yml`) owns the cut, once a day, per `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (a version bump suppresses the CHANGELOG-bullet check, so a feature PR sneaking one in evades that guard — review catches it) |
-| Prompt rule edited in `app/initial_workspace_default/CLAUDE.md` (chat-sandbox-only bundled fallback) | mirror the same section in `config/claude_md_template.txt` (server-rendered — `WorkdirManager.run_init` overwrites the bundled file with this on the sandbox's common path, `is_sandbox=True`; `agnes init` on a laptop also renders this template via `GET /api/welcome`, but with `is_sandbox=False`, so a section whose wording differs by surface must branch on `is_sandbox` rather than stay literally identical — see the "Charts" section for the pattern) | BLOCKING | `tests/test_chat_answer_provenance_and_charts.py::test_the_say_where_it_came_from_section_does_not_drift` (surface-invariant sections) + `::test_the_charts_sandbox_wording_does_not_drift` + `::test_the_file_handover_wording_does_not_drift` (surface-dependent sections — pin the bundled file against the template's `is_sandbox=True` *render*, not its raw source) |
+| Prompt rule edited in `app/initial_workspace_default/CLAUDE.md` (chat-sandbox-only bundled fallback) | mirror the same section in `config/claude_md_template.txt` (server-rendered — `WorkdirManager.run_init` overwrites the bundled file with this on the sandbox's common path, `is_sandbox=True`; `agnes init` on a laptop also renders this template via `GET /api/welcome`, but with `is_sandbox=False`, so a section whose wording differs by surface must branch on `is_sandbox` rather than stay literally identical — see the "Charts" section for the pattern) | BLOCKING | `tests/test_chat_answer_provenance_and_charts.py::test_the_say_where_it_came_from_section_does_not_drift` (surface-invariant sections) + `::test_the_charts_sandbox_wording_does_not_drift` + `::test_the_file_handover_wording_does_not_drift` (surface-dependent sections — pin the bundled file against the template's `is_sandbox=True` *render*, not its raw source) + `tests/test_chat_general_question_rails.py` (the "General questions" and "Pictures and illustrations" sections, plus their condensed copy in `app/chat/agent_profile.py::GENERAL_QUESTION_RAILS` — a persona replaces the file, so a rule that lives only in the file never reaches a persona-backed agent) |
+| Dependency added to (or dropped from) the chat-sandbox image, `app/initial_workspace_default/docker-sandbox/Dockerfile` (apt or pip) | bump `LABEL agnes.chat-sandbox.contract` with a `vN:` note saying what a stale image loses, the same number in `docs/cloud-chat.md`'s "confirm the contract label reads `N`", and a case in that file's sandbox-image guards. The image is operator-built and a sandbox has no root and, under `chat.docker_egress_mode: none`, no egress — so nothing the image omits can be obtained at runtime, and a turn that needed it degrades silently rather than failing. `matplotlib` (v2), the office packages (v3, #1977), the `mcp` pin (v4) and `jq` (v5, #2691) are the same bug four times | BLOCKING | `tests/test_chat_answer_provenance_and_charts.py::test_the_contract_label_matches_what_the_docs_tell_operators_to_expect` (partial — pins the label and the docs number to each other, not either to the dependency) |
+| `/api/` route gains or loses a typed success response (`response_model=` / Pydantic return) | `make update-openapi-snapshot` + `python scripts/list_untyped_api_routes.py --write` (the ratchet only shrinks; a NEW untyped route needs a reason in the PR) | BLOCKING | `tests/test_openapi_snapshot.py` + `tests/test_api_response_typing_ratchet.py` |
+| Field added/changed in `app/brand_assets/brand.schema.json` | `scripts/brand_from_tokens.py` (`PAPER_TO_REGISTRY`) + regenerated `app/brand_assets/agnes-paper.json` + `app/branding.py` (`BRAND_TO_THEME_KEY`/`BRAND_TO_DS_EXTRA`) + `docs/branding.md` table | BLOCKING | `tests/test_brand_schema.py`, `tests/test_brand_from_tokens.py`, `tests/test_branding.py::test_default_brand_is_identity_over_paper_tokens` |
+| New or changed `--ds-*` token in the `paper`, `blue`, bare `:root` or `dark` blocks of `design-tokens.css` | regenerate `app/brand_assets/agnes-{paper,navy,blue}.json` (`python scripts/brand_from_tokens.py`) | BLOCKING | `tests/test_brand_from_tokens.py::test_committed_default_brand_is_fresh`, `::test_legacy_theme_brand_validates_and_is_fresh` |
+| Parameter-free GET HTML route added/removed under `app/web/` | `web/gates/pages.json` (`.venv/bin/python scripts/list_web_routes.py --write`) — a new page is gated or the manifest test fails | BLOCKING | `tests/test_web_pages_manifest.py` |
+| Template or design-system CSS change under `app/web/templates/`, `app/web/static/css/` | the parity selftest stays green (mask a live element, never widen `maxDiffRatio`), the a11y allowlist `web/gates/a11y-allowlist.json` only shrinks | BLOCKING | `frontend-gates` workflow (`web/gates/parity.spec.ts`, `web/gates/a11y.spec.ts`) + `tests/test_design_system_contract.py` via the post-edit hook |
+| New state-panel kind in `macros/_state.html`, new AG-UI event type in `app/api/agent_sse.py`, new `nav_style` option, or new `data-theme` palette | `config/schemas/ui-vocabulary.json` enum + the design spec that owns the vocabulary | BLOCKING | `tests/test_ui_vocabulary_contract.py` |
+| A `web/spa-routes.json` entry is added, or its `spa` flag flips | the file route under `web/src/routes/`; `src/audit_posture.py` GET entries for BOTH `<path>` and `/_legacy<path>`; the page test (`tests/test_admin_*_page.py`) re-pointed to `/_legacy<path>` for its server-rendered assertions, plus a shell test. A flip additionally turns the parity and a11y gates on for that path (`web/gates/parity.spec.ts`, `web/gates/a11y.spec.ts` skip while nothing is `spa: true`), so it lands only with `frontend-gates` green | BLOCKING | partial — `tests/test_spa_shell.py` + `tests/test_audit_read_posture.py` |
+| A `response_model` is added or changed on a route the SPA consumes | `tests/snapshots/openapi.json` via `make update-openapi-snapshot`; `web/src/api/schema.d.ts` via `pnpm --dir web gen:api`; both committed | BLOCKING | `tests/test_openapi_snapshot.py` + the `web` CI job's `git diff --exit-code` drift guard |
+| A page `<style>` block is extracted to `app/web/static/css/<page>.css` | the `<link>` in the Jinja template AND the `stylesheets` list of that route's `web/spa-routes.json` entry | BLOCKING | `tests/test_web_asset_reachability.py` + `tests/test_spa_shell.py` |
+| A page is flipped to React (`spa: true`) while its Jinja template still exists | An entry in `web/mirrors.json` naming both heads and every shared CSS/JS file; removed again in the commit that deletes the template. A page built in React with no Jinja rendering declares `"legacy": false` instead and has no entry | BLOCKING | yes — `tests/test_frontend_mirrors.py` |
+| A file named by a `web/mirrors.json` entry changes | The other head of that page changes too, or the PR body says why one side is deliberately different | advisory at edit time (`scripts/frontend_mirror_notice.py` hook), blocking in CI | partial — `frontend-gates` compares the two renderings |
+| Agent, skill, slash command or path rule added, renamed, removed or re-described under `.claude/` | the generated Codex layer: run `scripts/dev/sync_codex_kit.py` and commit what it writes (`.agents/skills/`, `.codex/agents/`, and each explicit-only skill's `agents/openai.yaml`) | BLOCKING | `tests/test_codex_kit.py` |
+| New or changed hook in `.claude/settings.json` | port it to `.codex/hooks.json` as a dispatch through `scripts/codex_hook.py` (Codex reads that file from the main checkout even in a worktree), or exempt the event in `tests/test_codex_kit.py` with a reason | BLOCKING | `tests/test_codex_kit.py` |
 
 ### Parity enforcement reality
 
@@ -270,6 +299,12 @@ callbacks, and internal/SSE routes — must also be:
 > privilege-escalation seam, not a convenience. Classify them `_EXEMPT` with
 > a pointer to this paragraph.
 
+> **Standing exemption — spending-authority writes.** Endpoints that create
+> or change what an agent may spend (Spending Mandates, Spending Allowances,
+> the wallet key and RPC URL, Merchant status, freezes) are human-only:
+> CLI-reachable, never MCP, never reachable from a sandbox (ADR-0003).
+> Classify them `_EXEMPT` with a pointer to this paragraph.
+
 > **Standing exemption — operator security-posture diagnostics.** Endpoints
 > whose *response* enumerates the instance's security/auth configuration
 > posture (which login doors exist, whether bootstrap is still open, mail
@@ -298,3 +333,17 @@ endpoint is neither classified as triple-surface (`_COHORT`, CLI + MCP verified)
 nor consciously REST-only (`_EXEMPT`). Existing endpoints are grandfathered. The
 review check below catches wiring *quality* the gates can't see (e.g. a CLI
 command that exists but calls the wrong endpoint).
+
+### Frontend toolchain (web/)
+
+Only needed if your change touches `web/`. Node >= 22 with corepack
+(`corepack enable && corepack prepare pnpm@11.9.0 --activate`), then
+`pnpm --dir web install`. The one command that mirrors CI is
+`pnpm --dir web check` (eslint, prettier check, tsc, vitest, vite build).
+The post-edit hook runs eslint `--fix` + prettier on every edited
+`web/src/**/*.ts(x)` when `web/node_modules` exists; without it the hook
+prints a one-line install hint and exits 0, so a checkout that has only ever
+run the Python side never fails an edit over a missing optional toolchain. Two files are generated and must be committed current, never
+hand-edited: `web/src/api/schema.d.ts` (`pnpm --dir web gen:api`) and
+`web/src/routeTree.gen.ts` (any `pnpm --dir web build`/`dev`/`test`). Full
+recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md).

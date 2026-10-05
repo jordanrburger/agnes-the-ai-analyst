@@ -1,0 +1,50 @@
+import { Fragment } from 'react'
+
+export interface SectionTab {
+  label: string
+  href: string
+  active: boolean
+  /** A stage of the section's pipeline; arrows run between these. */
+  chain?: boolean
+}
+
+/** The admin section's tab strip, as `app/web/templates/_admin_tabs.html`
+    renders it. The server resolves the tabs (`resolve_section_tabs`) and the
+    bootstrap carries them; nothing here decides which tab is active. */
+export function SectionTabs({ items }: { items: readonly SectionTab[] }) {
+  if (items.length === 0) return null
+  const flow = items.some((t) => t.chain)
+  return (
+    <div className="admin-tabs">
+      <nav
+        className={flow ? 'tab-strip tab-flow' : 'tab-strip'}
+        role="tablist"
+        aria-label="Section"
+      >
+        {items.map((t, i) => {
+          const prev = items[i - 1]
+          return (
+            <Fragment key={t.href}>
+              {flow && prev && t.chain && (
+                <span className="tab-flow__arrow" aria-hidden="true">
+                  →
+                </span>
+              )}
+              {flow && prev && !t.chain && prev.chain && (
+                <span className="tab-flow__break" aria-hidden="true" />
+              )}
+              <a
+                className={`tab-strip__item${flow ? ' tab-flow__item' : ''}${t.active ? ' is-active' : ''}`}
+                href={t.href}
+                role="tab"
+                aria-selected={t.active ? 'true' : 'false'}
+              >
+                {t.label}
+              </a>
+            </Fragment>
+          )
+        })}
+      </nav>
+    </div>
+  )
+}

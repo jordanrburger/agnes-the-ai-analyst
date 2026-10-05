@@ -3,16 +3,17 @@
 bypass for explicit upgrades, --quiet stderr behavior, version-mismatch
 smoke detection."""
 
+import json
 import os
 import sys
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
 from cli.update_check import UpdateInfo
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -24,6 +25,7 @@ def _isolate_config_dir(tmp_path, monkeypatch):
     upgrade_status.json failure counter added in #478) never touches the
     developer's real ~/.config/agnes and can't leak across tests."""
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "_agnes_cfg"))
+    monkeypatch.setattr("cli.commands.self_upgrade._live_installed_version", lambda: None)
     yield
 
 
@@ -436,6 +438,7 @@ def test_smoke_test_detects_version_mismatch(install_method, patch_target):
     """Smoke test execs binary at install path (NOT shutil.which) and checks
     Version equality (NOT substring). Parametrized over uv + pip."""
     from pathlib import Path
+
     from cli.commands import self_upgrade as su
 
     fake_bin = f"/fake/{install_method}/bin/agnes"
@@ -458,8 +461,9 @@ def test_self_upgrade_bypasses_24h_cache_without_force(tmp_path, monkeypatch):
     """
     import json
     import time
-    from cli.commands import self_upgrade as su
+
     from cli import update_check as uc
+    from cli.commands import self_upgrade as su
 
     # Redirect the on-disk cache to tmp_path via _config_dir's env override.
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
@@ -515,6 +519,7 @@ def test_self_upgrade_bypasses_24h_cache_without_force(tmp_path, monkeypatch):
 def test_smoke_test_passes_with_pep440_local_version():
     """Use Version() comparison, not substring (so "0.40.0" doesn't match "0.40.10")."""
     from pathlib import Path
+
     from cli.commands import self_upgrade as su
 
     with (
@@ -1385,11 +1390,21 @@ def test_spawn_windows_deferred_update_builds_detached_popen(monkeypatch, tmp_pa
     assert argv[0] == r"C:\base\python.exe"
     assert argv[2] == str(os.getpid())
     assert argv[4] == "0.72.2"  # expected version
-    assert argv[-1] == ""  # no rollback wheel (first upgrade)
+    assert argv[6] == ""
+    from cli.profile import install_state_dir
+
+    assert argv[7] == str(install_state_dir())
     assert captured["kw"]["creationflags"] & 0x00000008  # DETACHED_PROCESS
     # Staged under the real PEP 427 wheel filename (NOT a bare "<version>.whl",
     # which `uv tool install` rejects with "Must have a version" — that was the bug).
     assert (tmp_path / "wheels" / "agnes_the_ai_analyst-0.72.2-py3-none-any.whl").exists()
+
+    from cli import upgrade_status as us
+
+    # The pending "what's new" hint is recorded at hand-off, in THIS process
+    # — the detached helper never imports `cli` and so cannot call
+    # `record_outcome`/`stage_pending_hint` itself.
+    assert us.pending_changelog_hint() == ("0.72.1", "0.72.2")
 
 
 @pytest.mark.no_routing_override
@@ -1426,3 +1441,80 @@ def test_staged_wheel_name_falls_back_on_degenerate_url():
         _staged_wheel_name("https://s.example/cli/wheel/0.72.4.whl", "0.72.4")
         == "agnes_the_ai_analyst-0.72.4-py3-none-any.whl"
     )
+
+
+def test_successful_install_records_version_pair_for_changelog_hint(tmp_path):
+    """A successful install records `from_version`/`to_version` on the
+    outcome so `cli/upgrade_status.py::pending_changelog_hint` can surface a
+    "what's new" pointer on the next interactive command."""
+
+    def fake_download(url, dest_dir, *, quiet):
+        p = Path(dest_dir) / "agnes.whl"
+        p.write_bytes(b"realwheel")
+        return p
+
+    with (
+        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
+        patch("cli.commands.self_upgrade.shutil.which", return_value="/usr/local/bin/uv"),
+        patch("cli.commands.self_upgrade.subprocess.run", return_value=MagicMock(returncode=0)),
+        patch("cli.commands.self_upgrade._smoke_test_new_binary", return_value=_smoke_pass()),
+        patch("cli.commands.self_upgrade._read_last_known_good_meta", return_value={}),
+        patch("cli.commands.self_upgrade._download_wheel", side_effect=fake_download),
+        patch("cli.commands.self_upgrade._invalidate_update_cache"),
+        patch("cli.commands.self_upgrade.record_outcome") as mock_record,
+    ):
+        result = runner.invoke(app, ["self-upgrade"])
+        assert result.exit_code == 0
+    mock_record.assert_called_once_with(success=True, from_version="0.30.0", to_version="0.40.0")
+
+
+def test_install_lock_held_elsewhere_fails_cleanly(tmp_path, monkeypatch):
+    from filelock import FileLock
+
+    from cli import upgrade_status as us
+    from cli.commands import self_upgrade as su
+    from cli.profile import install_state_dir
+
+    monkeypatch.setattr(su, "_INSTALL_LOCK_TIMEOUT_S", 0.1)
+    installer = MagicMock(return_value=su._INSTALL_OK)
+    monkeypatch.setattr(su, "_install_with_smoke_and_rollback_locked", installer)
+    holder = FileLock(str(install_state_dir() / "install.lock"))
+    holder.acquire()
+    try:
+        assert su._do_install_with_smoke_and_rollback(_outdated_info(), quiet=True) == su._INSTALL_FAIL
+    finally:
+        holder.release()
+    installer.assert_not_called()
+    assert "install.lock" in json.dumps(us.read_status())
+
+
+def test_already_upgraded_by_another_run(tmp_path, monkeypatch):
+    from cli.commands import self_upgrade as su
+
+    installer = MagicMock(return_value=su._INSTALL_OK)
+    monkeypatch.setattr(su, "_install_with_smoke_and_rollback_locked", installer)
+    monkeypatch.setattr(su, "_live_installed_version", lambda: "0.40.0")
+    assert su._do_install_with_smoke_and_rollback(_outdated_info(), quiet=True) == su._INSTALL_OK
+    installer.assert_not_called()
+
+
+def test_older_live_version_still_installs_under_the_lock(tmp_path, monkeypatch):
+    from cli.commands import self_upgrade as su
+    from cli.profile import install_state_dir
+
+    seen = []
+
+    def installer(info, *, quiet):
+        from filelock import FileLock, Timeout
+
+        try:
+            FileLock(str(install_state_dir() / "install.lock"), timeout=0).acquire()
+            seen.append("free")
+        except Timeout:
+            seen.append("held")
+        return su._INSTALL_OK
+
+    monkeypatch.setattr(su, "_install_with_smoke_and_rollback_locked", installer)
+    monkeypatch.setattr(su, "_live_installed_version", lambda: "0.30.0")
+    assert su._do_install_with_smoke_and_rollback(_outdated_info(), quiet=True) == su._INSTALL_OK
+    assert seen == ["held"]

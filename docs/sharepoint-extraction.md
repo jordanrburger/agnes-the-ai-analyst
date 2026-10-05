@@ -429,7 +429,7 @@ fresh on every sweep tick.
 |---|---|---|---|
 | LLM name detection | `extraction.anonymization.detector: "llm"` | recall on names regex can't pattern-match | ~$5 / 1 000 docs (Haiku) |
 | Scan OCR | `extraction.scan_ocr.enabled` | text from image-only PDFs | ~$0.006 / page (triaged — see below) |
-| Facts extraction | `extraction.facts.enabled` (+ `facts.enabled`) | knowledge-graph facts with verbatim evidence | ~$0.05 / doc (Haiku), measured live — see `config/instance.yaml.example`'s `facts` block |
+| Facts extraction | `extraction.facts.enabled` (+ `graph.enabled`) | knowledge-graph facts with verbatim evidence | ~$0.05 / doc (Haiku), measured live — see `config/instance.yaml.example`'s `facts` block |
 
 **Scan OCR triages a document before paying to transcribe all of it**
 (`extraction.scan_ocr.triage`, on by default once `scan_ocr.enabled` is —
@@ -598,9 +598,11 @@ Should every retry be exhausted, the document lands in the same
 `failed_items` backlog `--retry-failed` above replays.
 
 All three can run against a self-hosted OpenAI-compatible endpoint instead
-of the Anthropic API — globally (`extraction.llm`) or per stage, e.g. the
-NER detector local while facts stay hosted:
-[`self-hosted-llm.md`](self-hosted-llm.md).
+of the Anthropic API — globally (`ai.provider: openai_compat` + `ai.base_url`,
+see the `ai` block in [`config/instance.yaml.example`](../config/instance.yaml.example))
+or per stage (`extraction.facts.provider`, `extraction.scan_ocr.provider`,
+`extraction.anonymization.provider`), e.g. the NER detector local while facts
+stay hosted.
 
 Facts extraction normally runs as the tail of a crawl (`corpus-extraction`),
 so a document only gets a model call once it has been crawled and ingested
@@ -695,7 +697,7 @@ generation's self-continuation — goes through the same fan-out
 extraction` fleet table, and `agnes admin sharepoint runs` all gain an
 additive throughput line once more than one partition is involved — "3/4
 passes running, 1,400 docs/h, ETA ~40m" — computed from documents ingested
-in the trailing 10 minutes (`facts_ingest_runs`) for the connection's own
+in the trailing 10 minutes (`graph_ingest_runs`) for the connection's own
 collections. A connection whose backlog never needs more than one partition
 shows nothing extra.
 
@@ -937,6 +939,28 @@ need Postgres). See `connectors/sharepoint/completeness.py`'s module
 docstring for the exact attribution rules behind each reason count on a
 multi-scope connection.
 
+**Search region.** An app-only Graph Search call must name the tenant's
+own data location (`region`: `NAM`, `EUR`, `APC`, `GBR`, …) — any other
+value is a 400. Nothing on the connection records it: the first count for
+a tenant tries `NAM`, and a 400 that names the valid region
+(`Only valid regions are EUR.`) is retried once with it; the learned
+region is then cached per tenant for the life of the process, and a
+tenant's concurrent first counts wait on one of them learning it rather
+than each spending a rejected request. When a multi-geo tenant's
+rejection lists several regions, every one is searched and the counts
+summed: a site lives in exactly one region and the query is scoped to
+its path, so the other regions answer 0. Known limit: a multi-geo tenant
+whose regions include `NAM` has `NAM` accepted outright, so its other
+regions are never named and a site outside `NAM` still counts 0. The same
+count feeds the site-split planner's folder balancing, so both
+`expected` here and a split plan's per-folder sizes are right for a
+tenant outside North America. Before this, the region was pinned to
+`NAM`, and since a failed count reads as `0` rather than raising, every
+other tenant silently got `expected: 0` and a split plan balanced on
+nothing. A tenant still logging `sharepoint search document-count
+failed: HTTP 400` after that retry has a rejection that names no region,
+which the log line quotes in full.
+
 **Known gap:** `expected`'s `min_modified` narrowing uses the connection's
 own resolved cutoff (or the `--min-modified`/`?min_modified=` override)
 uniformly across every scope's row — it does not yet read a scope's OWN
@@ -986,7 +1010,9 @@ reads `stalled`) offer a **Cancel run** button behind a confirm dialog —
 terminal. Unlike Stop, cancel does not wait on the crawl: it force-finalizes
 the owning job (`status: failed`, `error: cancelled_by_admin`, its lease
 released — this is also what stops the worker's own lease-renewal loop) and
-closes the run row `interrupted` immediately, while still setting the same
+closes the run row `interrupted` immediately — for a sharded run, together
+with every queued or running shard job and child run of that run, so a shard
+stuck in one file cannot keep blocking the next crawl — while still setting the same
 cooperative flag Stop does in case the loop is merely slow and can still
 exit cleanly on its own. Whatever the run had ingested up to its last
 checkpoint is kept and counted resumable, exactly like a normal stop.

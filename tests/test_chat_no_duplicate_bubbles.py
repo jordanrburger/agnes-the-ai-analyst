@@ -34,13 +34,19 @@ class TestOnboardingResubmitDoesNotEchoTwice:
         assert 'if (echo) renderMessage({ role: "user", content: text });' in body
 
     def test_the_parameter_defaults_to_echoing(self):
-        assert "async function submitUserMessage(text, { echo = true } = {}) {" in _js(), (
-            "every ordinary send must still draw the user's bubble; only the "
-            "resubmit opts out"
-        )
+        assert (
+            "async function submitUserMessage(text, { echo = true, submitId: givenId = null, el: givenEl = null, keepComposer = false } = {}) {"
+            in _js()
+        ), "every ordinary send must still draw the user's bubble; only the resubmit opts out"
 
     def test_the_onboarding_resubmit_hook_opts_out(self):
-        assert "resubmit: (text) => submitUserMessage(text, { echo: false })," in _js()
+        # …and hands the card's own bubble back in as the echo, so a failed
+        # send marks that one rather than drawing the text again (Devin Review
+        # on #2701, rounds 12-13).
+        assert (
+            "resubmit: (text, el, artifacts, selection) => submitUserMessage(text, { echo: false, el: el || null, submitId: _submitIdCarrying(artifacts, selection) }),"
+            in _js()
+        )
 
     def test_the_resolver_still_resubmits(self):
         # If the CTA stopped resubmitting, `echo: false` would be dead and the
@@ -64,7 +70,7 @@ class TestOpenSessionDropsTheReplayWatermark:
     def test_history_is_still_reloaded_in_the_same_call(self):
         # The clear is only correct BECAUSE the reload is unconditional here.
         body = _slice(_js(), "async function openSession(", "const proto =")
-        assert "await loadAndRenderHistory(chatId);" in body
+        assert "await loadAndRenderHistory(chatId, { switching: _switchingSession });" in body
 
     def test_full_refresh_keeps_its_own_clear(self):
         # That handler reloads history directly, without going through
@@ -82,7 +88,7 @@ class TestRenderMessageDedupesOnRowId:
         assert "if (m.id &&" in body, "a bubble with no id must still render"
 
     def test_the_id_is_stamped_where_the_lookup_can_find_it(self):
-        assert 'idCarrier.dataset.messageId = String(m.id);' in _js()
+        assert "idCarrier.dataset.messageId = String(m.id);" in _js()
 
     def test_the_server_actually_sends_the_id(self):
         # The dedupe is vacuous if the history payload drops it.
@@ -90,4 +96,4 @@ class TestRenderMessageDedupesOnRowId:
         assert '"id": m.id' in api
 
     def test_the_selector_value_is_escaped(self):
-        assert 'function _attrValue(v) {' in _js()
+        assert "function _attrValue(v) {" in _js()

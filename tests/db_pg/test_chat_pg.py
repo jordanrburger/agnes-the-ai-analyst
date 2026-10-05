@@ -25,19 +25,19 @@ import pytest
 import sqlalchemy as sa
 
 from app.chat.types import Surface
+from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
 def engine(pg_engine):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
     return pg_engine
 
 
@@ -277,6 +277,13 @@ def test_cost_breakdown_groups_by_session_and_model(sessions, messages):
 
     only_a = messages.cost_breakdown(user_email="a@x.com")
     assert {r["session_id"] for r in only_a} == {s1.id}
+
+    # session_id narrows to one session regardless of how many models it
+    # switched between — the self-service GET /api/chat/sessions/{id}/cost
+    # route's filter.
+    only_s1 = messages.cost_breakdown(session_id=s1.id)
+    assert {r["session_id"] for r in only_s1} == {s1.id}
+    assert {r["model"] for r in only_s1} == {"claude-sonnet-5", "claude-opus-5"}
 
 
 def test_llm_timing_round_trip(sessions, messages):
@@ -1304,3 +1311,65 @@ def test_list_recently_active_is_cross_user(_chat_env):
 
     ids = {s.id for s in repo.list_recently_active(limit=200)}
     assert {a.id, b.id} <= ids
+
+
+def test_a_second_builder_session_releases_the_first(engine, monkeypatch):
+    """One live builder conversation per draft, proven on Postgres.
+
+    Two tabs on the same draft each create a session. Both leave the chat
+    rail, and `find_profile_session` hands back only the newest — so without
+    this the older transcript was reachable from nowhere (Devin Review,
+    #2736). Creating releases the earlier ones, which archives them where
+    their owner can still read them.
+    """
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from app.chat.workdir import WorkdirManager
+    from src.duckdb_conn import _open_duckdb
+
+    monkeypatch.setenv("DATABASE_URL", str(engine.url))
+    repo = ChatRepository(_open_duckdb(":memory:"))
+    assert repo._sessions_pg is not None, "a DuckDB fallback would prove nothing here"
+
+    provider = MagicMock()
+    provider.spawn = AsyncMock()
+    workdirs = MagicMock(spec=WorkdirManager)
+    mgr = ChatManager(
+        provider=provider,
+        workdir_mgr=workdirs,
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=5),
+    )
+
+    async def _run():
+        first = await mgr.create_session(
+            user_email="two-tabs@test.com",
+            surface=Surface.WEB,
+            profile="agent-builder",
+            profile_subject_id="agent-1",
+        )
+        second = await mgr.create_session(
+            user_email="two-tabs@test.com",
+            surface=Surface.WEB,
+            profile="agent-builder",
+            profile_subject_id="agent-1",
+        )
+        return first, second
+
+    first, second = asyncio.run(_run())
+
+    assert first.id != second.id
+    # The newest is the one the builder reopens...
+    found = repo.find_profile_session("two-tabs@test.com", "agent-builder", "agent-1")
+    assert found is not None and found.id == second.id
+    # ...and the first is not stranded: released, archived, and listed there.
+    released = repo.get_session(first.id)
+    assert released.archived is True
+    assert released.profile_subject_id is None
+    archived_ids = [s.id for s in repo.list_sessions("two-tabs@test.com", archived_only=True)]
+    assert first.id in archived_ids

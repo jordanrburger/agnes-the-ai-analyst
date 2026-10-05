@@ -80,11 +80,13 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from app.chat.profiles import ChatProfile
+from app.chat.types import Surface
 from src.chat_upload_types import accepted_extensions
 
 logger = logging.getLogger(__name__)
@@ -174,15 +176,43 @@ Write American English in every reply and every document you produce —
 default. This is a platform convention, not a per-persona choice.
 """
 
-#: Fact-graph rails appended after :data:`DATA_ACCESS_RAILS` — ONLY when the
-#: `facts` feature switch is on for this instance.
+#: Open-period date-bound rail (TEAG-221), appended right after
+#: :data:`WRITING_LOCALE_RAILS`, ungated for the same reason that one is:
+#: a named agent's persona REPLACES the workspace CLAUDE.md
+#: (:data:`DATA_ACCESS_RAILS`'s own docstring explains why the replacement
+#: itself is correct and stays), and `config/claude_md_template.txt` — the
+#: CLAUDE.md a persona replaces — carries this same rule in its Metrics
+#: Workflow section. Without a copy here, a named agent (persona web chat,
+#: Slack, `agnes chat`, the one-shot agent API — exactly the surfaces with no
+#: interactive question card to force an explicit period) silently reverted
+#: to guessing an open period's upper bound, which is the bug this rail
+#: fixes for the default (no-persona) agent. Same wording as
+#: ``src.claude_md.PERIOD_BOUND_RULE``, which does the same job for an admin
+#: workspace-prompt override.
+PERIOD_BOUND_RAILS = """
+
+---
+
+## Open periods default to today
+
+An open-ended or "current" period in a question — "this year", "this
+quarter", "this month", "YTD" — has no fixed end date of its own. Unless a
+metric definition, a glossary term, or the user's own words say otherwise,
+bound the upper end of the date range to today's actual date, not the
+calendar period's nominal end. State that choice as an `assumption:` line
+in the answer's provenance block, `origin: judgment`, whenever you resolved
+it yourself rather than being told or asked.
+"""
+
+#: Node-graph rails appended after :data:`DATA_ACCESS_RAILS` — ONLY when the
+#: `graph` feature switch is on for this instance.
 #:
 #: `config/claude_md_template.txt` carries the equivalent
-#: "Facts — entity and relationship questions" section, but that template IS
+#: "Knowledge graph — entity and relationship questions" section, but that template IS
 #: the ``CLAUDE.md`` a persona replaces (see :data:`DATA_ACCESS_RAILS`'s own
 #: docstring for why the replacement itself is correct and stays). Without
 #: this, a persona'd agent silently lost the ONLY text that ever told it to
-#: reach for `fact_search`/`fact_neighbors`/`fact_claims` on a who/what/
+#: reach for `graph_search`/`graph_neighbors`/`graph_claims` on a who/what/
 #: relationship question — it fell back to `agnes catalog` + SQL, found no
 #: table shaped like the answer, and reported no data instead of walking the
 #: fact graph, while an agent with no persona (the default rails, unaltered)
@@ -193,7 +223,7 @@ default. This is a platform convention, not a per-persona choice.
 #: read access: unlike ``DATA_ACCESS_RAILS`` — which just names a CLI, not a
 #: caller-specific slice of it — checking readability here would mean a
 #: repository call on every persona spawn for a fact that only teaches WHEN
-#: to try the tools; the tools (`facts_repo()`) already enforce per-caller
+#: to try the tools; the tools (`graph_repo()`) already enforce per-caller
 #: visibility on every call regardless of what this text says. Same
 #: reasoning `src/claude_md.py::_facts_enabled` documents for the default
 #: template's own gate — this mirrors it rather than diverging.
@@ -208,27 +238,27 @@ relationships between them) into a queryable graph. For a question about
 **who, what, which entity, or how things relate** — "who owns X", "how do
 these two people connect", "which clients per industry" — reach for the
 fact tools FIRST, before writing SQL or searching documents by keyword:
-`fact_search` -> `fact_neighbors` / `fact_edges` -> `fact_claims` (the same
-calls as `agnes facts search|neighbors|edges|claims` on the CLI). For a
+`graph_search` -> `graph_neighbors` / `graph_edges` -> `graph_claims` (the same
+calls as `agnes graph search|neighbors|edges|claims` on the CLI). For a
 question about ALL relationships of one type ("which organizations own
 which companies", "which industries are our clients in"), read the
-relationship names from `fact_type_map` and call `fact_edges` ONCE with
-`include_claims=1` — not `fact_neighbors` once per entity.
+relationship names from `graph_type_map` and call `graph_edges` ONCE with
+`include_claims=1` — not `graph_neighbors` once per entity.
 
 ```
-agnes facts search <type> [query] [--filter key=value]   # find subjects by type, an optional name, and/or attrs
-agnes facts neighbors <subject_id>                        # traverse relationships from ONE subject (depth <= 2)
-agnes facts edges <edge_type> [--extend <type>] [--claims 1]  # EVERY relationship of one type, both ends, cited
-agnes facts claims <subject_id>                           # the evidencing quotes (newest first) for one subject
+agnes graph search <type> [query] [--filter key=value]   # find subjects by type, an optional name, and/or attrs
+agnes graph neighbors <subject_id>                        # traverse relationships from ONE subject (depth <= 2)
+agnes graph edges <edge_type> [--extend <type>] [--claims 1]  # EVERY relationship of one type, both ends, cited
+agnes graph claims <subject_id>                           # the evidencing quotes (newest first) for one subject
 ```
 
 The graph is also the fastest way to find WHERE a client's documents live:
-`fact_search` on a person or organization names the folder its documents sit
+`graph_search` on a person or organization names the folder its documents sit
 in, which is the first step of the document-search section below — resolve
 the folder through the graph, then search inside it.
 
 Cite every fact you use — `--claims`/`include_claims` gives you the quote
-inline, `agnes facts claims` gives the rest; name the quote and its source
+inline, `agnes graph claims` gives the rest; name the quote and its source
 document in your answer. Facts are filtered
 server-side to what YOU can read; a search returning nothing may exist
 outside your access, it is not evidence the fact is absent — fall back to
@@ -248,7 +278,7 @@ outright.
 #: Ungated: Collections search and ``path_prefix`` are platform surfaces, not
 #: a feature switch. It therefore names NO fact tool — this text ships to
 #: instances with ``facts`` off, where every one of them 404s
-#: (``app.auth.access.require_facts_enabled``), and
+#: (``app.auth.access.require_graph_enabled``), and
 #: ``tests/test_agent_profile_spawn.py::
 #: test_build_profile_omits_facts_rails_when_the_switch_is_off`` is the guard
 #: that says so. The graph route to a client's folder lives one section up in
@@ -312,6 +342,95 @@ and at worst gets an unapproved plan into a client-facing document. If you
 do use a file whose status you are unsure of, say what it is and that you
 could not confirm it.
 """
+
+#: General-question rails appended after :data:`DOCUMENT_SEARCH_RAILS`, ungated.
+#:
+#: The mirror image of every rail around it: they all tell a persona'd agent
+#: how to find the folder, read the file and cite the source, and nothing told
+#: it when NOT to. Observed on a live instance (2026-09-22): asked for "a
+#: picture of the consumption models of a proposal-generation AI solution" —
+#: a question naming nothing of the organization — the agent opened with a
+#: glossary search and a knowledge search (the second alone took 7.6 s and
+#: came back with chunks of an unrelated board deck), led the answer with a
+#: paragraph about what the semantic layer does not define, and drew two
+#: mermaid flowcharts. The same question put to a plain assistant with no
+#: tools came back faster, as a designed illustration, with no preface — and
+#: the people comparing the two called the grounded one "less great".
+#:
+#: The rail names the case, bounds the discovery it still allows (one glossary
+#: lookup — cheap, and binding when a governed term exists), fixes where the
+#: "we may have our own definition" sentence goes (last, never first), names
+#: the picture channel — inline ``<svg>``, the one visual the chat renders
+#: that is neither a chart nor a diagram — and keeps the ``sources`` block
+#: honest with a one-line ``assumption:`` saying nothing of the organization's
+#: data was consulted. Ungated for the same reason as the file rails: there is
+#: no instance where a general question is better served by a search that
+#: returns chunks about something else.
+#:
+#: The template carries the same two sections ("General questions" and
+#: "Pictures and illustrations" in ``config/claude_md_template.txt`` and the
+#: bundled ``app/initial_workspace_default/CLAUDE.md``); this is the condensed
+#: copy a persona-backed agent gets, since a persona replaces that file
+#: wholesale. ``tests/test_chat_general_question_rails.py`` pins all three.
+#:
+#: TODO: inline ``<svg>`` renders only in the web chat. ``agnes chat`` prints
+#: it as markup and a Slack thread posts it as text. That already held for
+#: the chart exception in :data:`FILE_DELIVERY_RAILS` and for the template's
+#: Charts section, which serve the same surfaces, so making pictures alone
+#: surface-aware would leave the visual kinds disagreeing. It wants one change
+#: across all of them: tell the agent its surface, or have the text clients
+#: save an inline SVG to a file and print the path.
+GENERAL_QUESTION_RAILS = """
+
+---
+
+## General questions — answer first, then offer to check
+
+Agnes adds this section to every agent; it holds regardless of the persona
+above.
+
+Some questions are about the world in general, not about this organization:
+how something is usually structured, which options or models exist, what a
+concept would look like as a picture. You can tell one by what it names — no
+table, metric, document, client, project, person, figure or system of this
+organization, and no "our" or "we" pointing at one.
+
+Answer such a question directly from what you know. Do not open with a
+discovery pass: no document search, no knowledge search, no catalog call —
+each costs the reader seconds and, on a question that names nothing here,
+returns chunks about something else. One glossary lookup of the central term
+is the exception: a governed definition is cheap to check and binding when
+it exists; when it returns nothing, move on without mentioning it. If the
+organization could well have its own definition or offering here, say so in
+ONE sentence at the END of the answer and offer to look — never as the
+opening line.
+
+When such a question asks for "a picture", "a visual", "an illustration" or
+"an infographic", draw it yourself as an inline `<svg>` in the reply:
+`viewBox="0 0 960 540" width="960" height="540"` on the root element (the
+chat caps it at the column, and without a `width` it shrinks to the text
+around it), labels as `<text>`, shapes and arrows as plain elements, no
+external fonts, images, scripts or `data:` URIs, under roughly 20 KB. A
+mermaid block is for how things connect and a chart is for numbers; neither
+is an illustration.
+
+The `sources` block of such an answer is one line:
+
+    ```sources
+    assumption: answered from general knowledge; nothing of this organization's data was consulted | origin: judgment | why: the question named nothing specific to this organization
+    ```
+
+That line is true only while the answer uses nothing of the organization's.
+When the glossary lookup did return a governed term and the answer relies on
+it, the term is a source, not an assumption: cite it as a `glossary:` line,
+as "Say where every number came from" below describes, and let the
+assumption say that the rest of the answer comes from general knowledge.
+
+The moment a question names something of this organization — a client, a
+document, "our pricing", a figure someone saw — it is not a general question,
+and the sections around this one apply in full.
+"""
+
 
 #: File-delivery rails appended after :data:`DATA_ACCESS_RAILS`, ungated.
 #:
@@ -385,9 +504,22 @@ outputs/q3-revenue.xlsx      <- they get this
 .claude/skills/deck/out.pptx <- they never see it
 ```
 
+Only the deliverable goes in `outputs/`. Helper scripts, build scripts and
+scratch files you write to produce it belong in `/tmp`; anything in `outputs/`
+is handed to the user as a download.
+
 A **chart** is the one exception: it belongs inside your reply as inline SVG,
 not in `outputs/` — a picture the user has to open in another window is not an
 answer.
+
+**Photos, screenshots and other image files** (PNG, JPEG, WebP, GIF) saved
+under `outputs/` are shown automatically in web chat as a gallery of
+thumbnails, so to show one just save it there — you do not need to open it
+yourself to deliver it, and never claim the chat cannot show photos. Other
+surfaces do not draw that gallery, so name the files you saved. Charts stay
+inline SVG. Before you inspect many images yourself, downscale them first (for
+example with Pillow to at most 1024 px on the long side, or one contact sheet)
+and look at only a few at a time — the sandbox has limited memory.
 
 **Never disclaim the handover.** Writing the file to `outputs/` is your whole
 part of it. Do not tell the user that this filesystem is not their machine,
@@ -397,8 +529,8 @@ they should copy your answer into their own editor instead — each of those is
 false, and each sends the reader hunting for a problem that does not exist.
 
 Do not overclaim in the other direction either. How the file then reaches the
-reader is the surface's job, not yours, and it differs: web chat lists it
-beside the conversation, other surfaces collect it and hand it over their own
+reader is the surface's job, not yours, and it differs: web chat attaches it
+to your reply as a download, other surfaces collect it and hand it over their own
 way. You cannot see which, so do not promise a download button, do not say
 where to click, and do not claim it is already in front of them. Name what you
 wrote and where: "The deck is ready as `outputs/q3-review.pptx`" is the whole
@@ -479,7 +611,7 @@ however you reached it (an explicit read, a collection search, the fact graph):
   answer leaned on, written as the glossary spells the term (`agnes glossary`),
   not as its id. `document:` — every document
   or fact-graph subject the answer rests on: the filename as the fact tools
-  give it, or the subject id you passed to `agnes facts claims`. Each is
+  give it, or the subject id you passed to `agnes graph claims`. Each is
   checked against the tools you actually ran; naming a table you did not
   query, a term you did not look up, or a file you did not open, is worse
   than naming none. An answer read entirely out of documents declares
@@ -503,13 +635,40 @@ you cannot name — when no tool call backs a figure, say so in the answer.
 """
 
 
+#: A line that OPENS a ```sources fence — what a prompt teaching the block
+#: shows the model. A passing mention ("never write ```sources here") is not
+#: the contract, so an inline occurrence does not count. Anchored per line,
+#: no nested quantifiers: linear over operator-authored text.
+_SOURCES_FENCE_LINE = re.compile(r"^[ \t]*```sources[ \t]*$", re.MULTILINE)
+
+
+def ensure_provenance_rails(claude_md: str) -> str:
+    """``claude_md`` with :data:`PROVENANCE_RAILS` appended when it does not
+    already ask for the ```sources block.
+
+    The renderer, the verdict and the push-sink strip are platform chrome and
+    run on every answer, but the instruction to write the block lived only
+    in text the platform authors. A workspace whose ``CLAUDE.md`` comes from
+    elsewhere — an operator's git template in override mode, which ships
+    verbatim, or an admin's editor-mode prompt — never learned it, so every
+    answer with a table in it rendered "Sources — none declared" while the
+    prose said "Source: …" one line above. A prompt that already carries the
+    block (the shipped template, a persona built by :func:`build_profile`,
+    an operator who copied the section) is returned unchanged, so no carrier
+    ends up with the contract twice.
+    """
+    if _SOURCES_FENCE_LINE.search(claude_md):
+        return claude_md
+    return claude_md.rstrip("\n") + "\n" + PROVENANCE_RAILS
+
+
 def _facts_rails_enabled() -> bool:
     """Whether this instance has the `facts` feature switched on — the sole
     gate for appending :data:`FACTS_ACCESS_RAILS`. See that constant's
     docstring for why this stays switch-only with no RBAC narrowing."""
-    from app.instance_config import feature_enabled
+    from app.instance_config import feature_enabled_with_legacy
 
-    return feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False)
+    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
 def _semantic_layer_section(user_email: str | None) -> str:
@@ -685,8 +844,42 @@ def _context_skill(agent_row: dict, *, advertise_memory_write: bool = True) -> s
     return "".join(lines)
 
 
+#: Surfaces whose client shows the agent's ``greeting`` on an empty session
+#: (web chat and the builder preview render it client-side, never persisted).
+#: Only there is the model told it greeted (ADR-PV-2 in
+#: ``docs/superpowers/specs/2026-09-25-agent-builder-preview-pane-design.md``):
+#: on a surface that never showed it, the user's first message is not a reply
+#: to anything. A surface that starts showing the greeting joins this set in
+#: the same change.
+GREETING_SURFACES: frozenset[Surface] = frozenset({Surface.WEB})
+
+#: Stored default of ``agents.tone`` (the repositories' ``COALESCE``).
+_DEFAULT_TONE = "concise"
+
+
+def _tone_and_greeting(agent_row: dict, surface: Surface) -> str:
+    """The persona lines that sit between the authored instructions and the
+    rails: the tone on every surface, the greeting only on
+    :data:`GREETING_SURFACES`. ``role`` is deliberately absent — it describes
+    the agent to the people choosing it and is never passed to the model."""
+    tone = (agent_row.get("tone") or "").strip() or _DEFAULT_TONE
+    out = f"\n\nTone: {tone}.\n"
+    greeting = (agent_row.get("greeting") or "").strip()
+    if greeting and surface in GREETING_SURFACES:
+        out += (
+            "\nYou opened this conversation with the following greeting, which "
+            f"the user has already read: «{greeting}». Treat the user's first "
+            "message as a reply to it.\n"
+        )
+    return out
+
+
 def build_profile(
-    agent_row: dict, *, advertise_memory_write: bool = True, user_email: str | None = None
+    agent_row: dict,
+    *,
+    surface: Surface | str,
+    advertise_memory_write: bool = True,
+    user_email: str | None = None,
 ) -> ChatProfile | None:
     """Build a dynamic ``ChatProfile`` from an ``agents`` row.
 
@@ -696,14 +889,21 @@ def build_profile(
     any), so the default agent (always an empty prompt) never changes web
     chat's generic rails.
 
-    The returned ``claude_md`` is the authored persona followed by
+    The returned ``claude_md`` is the authored persona, then the agent's
+    ``Tone:`` line and — on :data:`GREETING_SURFACES` only — the paragraph
+    telling the model which greeting it opened with (see
+    :func:`_tone_and_greeting`), followed by
     :data:`DATA_ACCESS_RAILS` — see that constant for why a persona must
     never be able to silently drop the platform's data-access floor — then
     :data:`WRITING_LOCALE_RAILS` (the spelling convention, ungated — see
-    that constant), then, when the `facts` feature switch is on,
+    that constant), then :data:`PERIOD_BOUND_RAILS` (the open-period
+    date-bound rule, ungated — see that constant), then, when the `facts`
+    feature switch is on,
     :data:`FACTS_ACCESS_RAILS` after it (see that constant for why a
     persona needs its own copy of the fact-tool guidance too), then
-    :data:`DOCUMENT_SEARCH_RAILS`, then :data:`FILE_DELIVERY_RAILS` (the
+    :data:`DOCUMENT_SEARCH_RAILS`, then :data:`GENERAL_QUESTION_RAILS` (when
+    NOT to search, and the picture channel — see that constant), then
+    :data:`FILE_DELIVERY_RAILS` (the
     ``outputs/`` handover convention, ungated — see that constant), then
     :data:`PROVENANCE_RAILS` (the ```sources trailer with the assumption
     origin/why contract, ungated — see that constant), and finally
@@ -718,20 +918,33 @@ def build_profile(
     to the remember endpoint (the embedded kai-agent engine's workspace
     tarball, ``app/api/kai.py``).
 
+    ``surface`` is the session's surface, required: only the caller knows
+    whether the user saw the greeting. A string must be a ``Surface`` value.
+
     ``user_email`` threads into :func:`_semantic_layer_section` for the
     RBAC-filtered model summary — omit it (or pass ``None``) where the
     caller has no session identity handy; the persona still builds, just
     without that section, exactly as before this parameter existed.
     """
-    system_prompt = (agent_row.get("system_prompt") or "").strip()
+    # A git-bound prompt (2026-09-21 git-bound-agent-prompts design) wins over
+    # the stored column. `None` means unbound OR any read failure, and either
+    # way the stored prompt is the fallback — never an empty persona.
+    from src.initial_workspace import resolve_agent_prompt
+
+    surface = Surface(surface)
+    system_prompt = (resolve_agent_prompt(agent_row) or agent_row.get("system_prompt") or "").strip()
+    # Tone and greeting alone make no persona: without instructions the agent
+    # keeps the full workspace prompt, which a tone line cannot replace.
     if not system_prompt:
         return None
     slug = agent_row.get("slug") or agent_row.get("id") or "agent"
-    claude_md = system_prompt + DATA_ACCESS_RAILS
+    claude_md = system_prompt + _tone_and_greeting(agent_row, surface) + DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
+    claude_md += PERIOD_BOUND_RAILS
     if _facts_rails_enabled():
         claude_md += FACTS_ACCESS_RAILS
     claude_md += DOCUMENT_SEARCH_RAILS
+    claude_md += GENERAL_QUESTION_RAILS
     claude_md += FILE_DELIVERY_RAILS
     claude_md += PROVENANCE_RAILS
     claude_md += _semantic_layer_section(user_email)

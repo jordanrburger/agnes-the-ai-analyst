@@ -4,7 +4,7 @@ import json
 import pytest
 from unittest.mock import patch, MagicMock
 
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 from cli.main import app
 
 runner = CliRunner()
@@ -105,9 +105,12 @@ class TestSkills:
 
 class TestAuth:
     def test_whoami_not_logged_in(self):
+        """No stored token maps to the shared `not_signed_in` typed error
+        (task-9 review I-3: one message set, `agnes auth login` as remedy)."""
         result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 1
-        assert "Not logged in" in result.output
+        assert "Not signed in" in result.output
+        assert "agnes auth login" in result.output
 
     def test_logout(self):
         result = runner.invoke(app, ["auth", "logout"])

@@ -1,6 +1,6 @@
 """New-instance deployment doctor — the server-side half of the deploy gate.
 
-Six checks, each of which silently failed on a real new-instance deployment
+Seven checks, each of which silently failed on a real new-instance deployment
 and cost hours of debugging. They are deliberately independent of startup
 logs: the failures they catch end in a single ``logger.warning`` (or in no
 signal at all), so the doctor re-derives every answer from the database, the
@@ -32,6 +32,15 @@ environment and a real page render.
 - ``branding`` — when ``instance.brand`` is customized, the *rendered* login
   page no longer shows a default title (the title reads ``instance.name``, a
   different knob, so setting brand alone leaves the default visible).
+- ``support-mirror`` — the outbound issue-report mirror is either fully
+  configured or deliberately absent, never half-set. An instance with a
+  tracker URL and a secret but no ``AGNES_SUPPORT_CUTOVER_AT`` accepts
+  reports, forwards none of them, and tells the reporters nothing is wrong
+  (#2655) — which is exactly the class this registry exists for. Graded:
+  nothing set at all is ``info``, because mirroring nowhere is what most
+  instances want and a louder verdict there would mark the post-deploy
+  smoke test on every one of them; half-set is ``warning``, never
+  ``error``, which would fail that gate outright.
 
 Check rows reuse the ``agnes diagnose`` vocabulary — ``{name, status,
 audience, detail}`` with ``status ∈ {ok, warning, error, info}`` — so the
@@ -53,7 +62,15 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_SENDER = "noreply@example.com"
 
-CHECK_NAMES = ("login-door", "email-delivery", "chat-grant", "agent-scope", "app-state-backend", "branding")
+CHECK_NAMES = (
+    "login-door",
+    "email-delivery",
+    "chat-grant",
+    "agent-scope",
+    "app-state-backend",
+    "support-mirror",
+    "branding",
+)
 
 # Generic words a login-page title could carry regardless of who operates the
 # instance — stripped before check_branding() decides whether anything
@@ -330,9 +347,9 @@ async def check_branding(app) -> dict:
             "branding",
             "error",
             f"the rendered login page title is {title!r} — still a generic default with no operator "
-            "identity. Set instance.name (and optionally instance.brand) in instance.yaml: an install "
-            "agent verifying this instance before trusting it treats an unattributed login page as "
-            "impersonation risk and may refuse to proceed.",
+            "identity. Set instance.brand or instance.name (either now carries into the title — "
+            "see #2596) in instance.yaml: an install agent verifying this instance before trusting "
+            "it treats an unattributed login page as impersonation risk and may refuse to proceed.",
         )
     return _row("branding", "ok", f"login page title renders as {title!r}")
 
@@ -412,6 +429,59 @@ def _duckdb_predates_pg_default() -> bool:
     return any(u.get("email") != SCHEDULER_USER_EMAIL for u in users_repo().list_all())
 
 
+def check_support_mirror() -> dict:
+    """The outbound issue-report mirror is whole, or deliberately absent.
+
+    The verdict is ``support_config.outbound_status()`` — shared with the
+    support bundle rather than graded again here, so a bundle and a deploy
+    gate reading one instance cannot disagree. Only the wording is this
+    check's own.
+
+    Three states, and the middle one is the whole point. An instance with
+    every ``AGNES_SUPPORT_*`` outbound setting in place mirrors; an instance
+    with none of them set has chosen not to and is reported ``info``, the
+    same vocabulary ``chat-grant`` and ``email-delivery`` use for a feature
+    nobody turned on. Between them sits the state from #2655: part of the
+    configuration present, nothing sent, and every surface silent about it.
+
+    ``warning``, never ``error``, for that middle state.
+    ``scripts/ops/post-deploy-smoke-test.sh`` maps an ``error`` row to a FAIL
+    of the whole post-deploy gate, and a half-configured mirror does not stop
+    an instance serving anybody — it loses reports, which is worth a mark on
+    the deploy and not a red one.
+
+    The inbound half is reported alongside rather than graded: a push secret
+    without an outbound mirror is a legitimate receive-only instance
+    (:func:`support_config.configured`), so it cannot decide this verdict —
+    but an operator reading a half-set outbound gap wants to know whether
+    the other direction is live.
+    """
+    from app import support_config
+
+    gap = support_config.outbound_gap()
+    status = support_config.outbound_status(gap)
+    inbound = "inbound changes ARE accepted" if support_config.configured() else "inbound changes are not accepted"
+    if status == "ok":
+        return _row("support-mirror", "ok", f"the outbound issue-report mirror is fully configured; {inbound}")
+    if status == "info":
+        return _row(
+            "support-mirror",
+            "info",
+            "no outbound issue-report mirror configured "
+            f"(none of {', '.join(support_config.OUTBOUND_ENV_NAMES)}) — reports stay on this "
+            f"instance and nothing is forwarded, which is the default; {inbound}",
+        )
+    missing = "; ".join(f"{name} ({why})" for name, why in gap)
+    return _row(
+        "support-mirror",
+        status,
+        "the outbound issue-report mirror is PART configured, so reports are accepted, none of "
+        "them reaches a tracker, and the reporters are told nothing is wrong. Not set, or set to "
+        f"something unusable: {missing}. Set the rest, or unset the others to mirror nowhere "
+        f"deliberately; {inbound}.",
+    )
+
+
 def _isolated(name: str, fn: Callable[[], dict]) -> dict:
     """Run one check; a crashing resolver reports itself instead of dying."""
     try:
@@ -431,7 +501,7 @@ def aggregate_status(checks: list[dict]) -> str:
 
 
 async def run_new_instance_doctor(app, email_to: str | None = None) -> dict:
-    """All six checks, blocking work off the event loop, one report."""
+    """All seven checks, blocking work off the event loop, one report."""
     from anyio import to_thread
 
     checks: list[dict] = []
@@ -441,6 +511,7 @@ async def run_new_instance_doctor(app, email_to: str | None = None) -> dict:
         ("chat-grant", lambda: check_chat_grant(app)),
         ("agent-scope", check_agent_scope),
         ("app-state-backend", check_app_state_backend),
+        ("support-mirror", check_support_mirror),
     ]
     for name, fn in sync_checks:
         checks.append(await to_thread.run_sync(_isolated, name, fn))

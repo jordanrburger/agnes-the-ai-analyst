@@ -1,12 +1,12 @@
 """Snapshot sidecar metadata + file lock helpers (spec §4.2)."""
 
 from __future__ import annotations
+
 import contextlib
 import json
-from dataclasses import dataclass, asdict
-from datetime import datetime, timezone
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 
 from filelock import FileLock
 
@@ -15,10 +15,10 @@ from filelock import FileLock
 class SnapshotMeta:
     name: str
     table_id: str
-    select: Optional[list[str]]
-    where: Optional[str]
-    limit: Optional[int]
-    order_by: Optional[list[str]]
+    select: list[str] | None
+    where: str | None
+    limit: int | None
+    order_by: list[str] | None
     fetched_at: str  # ISO 8601 UTC
     effective_as_of: str  # ISO 8601 UTC, server-side eval time
     rows: int
@@ -30,7 +30,7 @@ class SnapshotMeta:
     # MUST stay the LAST field with a default so a legacy `meta.json` written
     # before TTL existed (no `expires_at` key) still deserializes via
     # `SnapshotMeta(**data)`.
-    expires_at: Optional[str] = None
+    expires_at: str | None = None
     # Table access policies §3.4/§10.3 (plan Task 18): the
     # `X-Agnes-Policy-Fingerprint` value `/api/v2/scan` returned when this
     # snapshot was fetched -- `sha256(access_policy_sql + '|' +
@@ -41,7 +41,7 @@ class SnapshotMeta:
     # disagree. Also MUST stay LAST with
     # a default, same reason as `expires_at` above -- a `meta.json` written
     # before this feature existed has no such key.
-    policy_fingerprint: Optional[str] = None
+    policy_fingerprint: str | None = None
     # The registry id of the policied table `policy_fingerprint` was
     # computed for -- the `X-Agnes-Policy-Table-Id` header `/api/v2/scan`
     # sends alongside the fingerprint. Needed because `table_id` above is
@@ -50,7 +50,7 @@ class SnapshotMeta:
     # no key to look the CURRENT fingerprint up by in the manifest, read
     # back `None`, and withhold the snapshot forever. Same LAST-with-a-
     # default rule as the two fields above.
-    policy_table_id: Optional[str] = None
+    policy_table_id: str | None = None
 
 
 def _meta_path(snap_dir: Path, name: str) -> Path:
@@ -58,12 +58,25 @@ def _meta_path(snap_dir: Path, name: str) -> Path:
 
 
 def write_meta(snap_dir: Path, meta: SnapshotMeta) -> None:
+    """Publish ``meta`` so no reader ever observes a partial or truncated
+    sidecar (Devin review, PR #2618, round 5 analysis): the parquet next
+    to it already publishes atomically (`src/parquet_publish.py`), but
+    this JSON write used to go straight to its final path -- an
+    interruption mid-write (disk full, a killed process) could leave a
+    malformed `*.meta.json` sitting there until a later manual recovery.
+    `atomic_publish` is format-agnostic (its own docstring: "this context
+    manager has no opinion on format"), so the exact same protocol
+    applies here as to the parquet.
+    """
+    from src.parquet_publish import atomic_publish
+
     snap_dir.mkdir(parents=True, exist_ok=True)
-    with _meta_path(snap_dir, meta.name).open("w", encoding="utf-8") as f:
+    dest = _meta_path(snap_dir, meta.name)
+    with atomic_publish(dest) as tmp, tmp.open("w", encoding="utf-8") as f:
         json.dump(asdict(meta), f, indent=2)
 
 
-def read_meta(snap_dir: Path, name: str) -> Optional[SnapshotMeta]:
+def read_meta(snap_dir: Path, name: str) -> SnapshotMeta | None:
     p = _meta_path(snap_dir, name)
     if not p.exists():
         return None
@@ -115,7 +128,7 @@ def sweep_expired_snapshots(snap_dir: Path) -> list[str]:
     against a TTL-free snapshot dir does no extra locking.
     """
     snaps = list_snapshots(snap_dir)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     expired: list[str] = []
     for s in snaps:
         if not s.expires_at:
@@ -126,7 +139,7 @@ def sweep_expired_snapshots(snap_dir: Path) -> list[str]:
             # Unparsable timestamp — don't guess, don't delete.
             continue
         if exp.tzinfo is None:
-            exp = exp.replace(tzinfo=timezone.utc)
+            exp = exp.replace(tzinfo=UTC)
         if exp <= now:
             expired.append(s.name)
 
@@ -141,7 +154,7 @@ def sweep_expired_snapshots(snap_dir: Path) -> list[str]:
         # initial read and the lock acquisition. Mirrors the TOCTOU guard
         # in `create_cmd` (cli/commands/snapshot.py: "re-check existence
         # here to close the TOCTOU window"). Devin Review BUG_0001 on #599.
-        now_under_lock = datetime.now(timezone.utc)
+        now_under_lock = datetime.now(UTC)
         for name in expired:
             meta = read_meta(snap_dir, name)
             if meta is None or not meta.expires_at:
@@ -151,7 +164,7 @@ def sweep_expired_snapshots(snap_dir: Path) -> list[str]:
             except (ValueError, TypeError):
                 continue
             if exp.tzinfo is None:
-                exp = exp.replace(tzinfo=timezone.utc)
+                exp = exp.replace(tzinfo=UTC)
             if exp > now_under_lock:
                 # Refreshed between unlocked read and the lock — skip.
                 continue

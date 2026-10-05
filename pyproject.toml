@@ -1,6 +1,6 @@
 [project]
 name = "agnes-the-ai-analyst"
-version = "1.0.1"
+version = "1.4.0"
 description = "Agnes — self-hosted AI harness for organizations: governed data access, agents as an API, skills marketplace, corporate memory, hosted data apps, and agent surfaces (web chat, Slack, MCP, CLI)"
 requires-python = ">=3.11,<3.14"
 license = {file = "LICENSE"}
@@ -94,8 +94,12 @@ dependencies = [
     # schema at request time — `app/api/agent_runtime.py` and
     # `app/api/agent_sessions.py` import it unconditionally and `app/main.py`
     # imports both at module scope, so a missing jsonschema fails app boot,
-    # not just a code path. Pure-Python, no compiled extensions.
-    "jsonschema>=4.0.0",
+    # not just a code path. jsonschema itself is pure Python; 4.18+ depends on
+    # `referencing` and on `rpds-py`, a compiled wheel. >=4.18 because
+    # src/_schema_eval_worker.py builds its validator with an explicit
+    # `referencing.Registry` (the way to keep a `$ref` from being fetched from a
+    # URL), an API that arrived with `referencing` in 4.18.
+    "jsonschema>=4.18.0",
     # Image variants for cover photos are generated on the server at serve time
     # (resize + WebP encode). The serving code lives in `app/web/cover_files.py`
     # and `src/images/`. Pillow was marked test-only when the vision ingest
@@ -125,6 +129,9 @@ dependencies = [
 # .[server]`, so nothing here is missing from a server deployment.
 server = [
     "kbcstorage>=0.9.0",
+    "boto3>=1.34",
+    "eth-account>=0.13.0",
+    "google-cloud-storage>=2.0",
     # FastAPI debug toolbar. Shipped in the single production image
     # (build-once / promote-the-same-artifact): the image validated in dev is
     # the exact one promoted to prod, differing only by the DEBUG env var.
@@ -137,11 +144,6 @@ server = [
     # ``connectors.snowflake.attach.install_snowflake_adbc_driver`` copies it from
     # the installed package at runtime, but the package must be on disk.
     "adbc-driver-snowflake>=1.0.0",
-    # Opt-in OpenTelemetry export (docs/observability.md → "OpenTelemetry
-    # export"): the SDK plus the OTLP/HTTP exporter. Inert without
-    # OTEL_EXPORTER_OTLP_ENDPOINT. The API package the instrumented code
-    # imports is a dependency of the SDK; a core (CLI-only) install has
-    # neither, and src/observability/otel.py degrades to a no-op there.
     "opentelemetry-sdk>=1.27.0",
     "opentelemetry-exporter-otlp-proto-http>=1.27.0",
     # Web framework (FastAPI). Upper-bounded below 0.137.0: that release
@@ -263,12 +265,30 @@ server = [
     # path shouldn't rely on another package's transitive pin — declared
     # directly here.
     "cryptography>=42.0.0",
+    # Artifacts (spec 2026-09-15): Markdown rendering for publish-from-
+    # markdown documents, ported from the KBC Artifact Hub. mdit-py-plugins
+    # adds front-matter/anchors/task-list rules on top of the core
+    # markdown-it-py renderer (already core, see [project].dependencies);
+    # linkify-it-py enables markdown-it's optional bare-URL auto-linking
+    # (degrades gracefully to no-op when absent, but Artifacts wants it
+    # on); markdownify (BeautifulSoup-based) powers the HTML→Markdown export
+    # fallback (src/artifacts/export_markdown.py).
+    "mdit-py-plugins>=0.4.0",
+    "linkify-it-py>=2.0.0",
+    "markdownify>=1.2.0",
 ]
 embeddings = [
     # Self-hosted semantic embeddings for Collections retrieval (bge-small).
     # HEAVY — pulls torch — so opt-in only; imported lazily in
     # src/ingest/embeddings.py. Without it, retrieval runs lexical-only.
     "sentence-transformers>=3.0",
+    # KMeans for session-analysis topic clustering (src/session_analysis/
+    # fit.py), imported lazily behind the same availability probe as the
+    # model. Declared rather than relied on transitively: sentence-
+    # transformers already pulls scikit-learn + scipy, so this adds a
+    # dependency EDGE and no new package to uv.lock — but depending on
+    # another project's dependency list not changing is not a policy.
+    "scikit-learn>=1.5",
 ]
 session-analysis = [
     # Language detection for conversation facets (src/session_analysis/
@@ -338,6 +358,14 @@ extraction = [
     "markitdown[all]>=0.1.5,<0.2",
     "pypdfium2>=5.13.0,<6",
 ]
+# Jev (TypeSafe AI) judge stages for the extraction bench only
+# (scripts/bench_extraction/adapters/jev.py). Deliberately its own extra and
+# NOT part of `dev`: the SDK pulls in httpx2, which Starlette's TestClient
+# picks up when present, and that must not silently change how the API suite
+# runs. Pinned exactly -- a judge model's SDK moving is a benchmark change.
+jev = [
+    "typesafe-sdk==0.7.1",
+]
 dev = [
     "pytest>=9.0.0",
     "pytest-timeout>=2.0.0",
@@ -346,6 +374,7 @@ dev = [
     # --group K`); see the `test-shard` matrix in `.github/workflows/ci.yml`.
     # Balanced by the committed `.test_durations` file.
     "pytest-split>=0.9.0",
+    "hypothesis>=6.100.0",
     "faker>=24.0.0",
     # jsonschema is a core dependency now (see [project].dependencies —
     # app/chat/structured_output.py needs it in production), so no separate
@@ -406,7 +435,7 @@ dev = [
     # edit, and every session rediscovers the workaround (#2295). Pinned
     # exact on purpose: a formatter version drift reformats whole files under
     # an unrelated edit; bump it deliberately, in its own PR.
-    "ruff==0.16.6",
+    "ruff==0.16.8",
 ]
 
 [project.scripts]
@@ -418,11 +447,18 @@ agnes = "cli.main:main"
 # cover build requirements — an unpinned `hatchling` was the one dependency
 # the "install from the lock" contract (scripts/ci/install-from-lock.sh) left
 # floating. Bumping it is a deliberate one-line dependency PR.
-requires = ["hatchling==1.32.0"]
+requires = ["hatchling==1.32.3"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["app", "src", "connectors", "cli", "services", "config"]
+
+# `agnes docs api` runs from the installed wheel, which carries no `docs/`
+# directory. Mapped under `cli/` rather than a top-level `docs/` so it cannot
+# collide with another distribution's `docs` package in site-packages. Not a
+# duplicate of a packaged file, so the "second file" abort below does not apply.
+[tool.hatch.build.targets.wheel.force-include]
+"docs/api-reference.md" = "cli/_docs/api-reference.md"
 
 # `src/_bundled_seed/` (markdown templates + connector skill files) ships
 # inside the wheel automatically because hatch packages every file under
@@ -497,7 +533,7 @@ dev-dependencies = [
     "aiohttp>=3.14.3",
     # Mirrors the dev extra above for the same reason: a `uv sync` venv must
     # also carry the ruff the post-edit hook expects (#2295).
-    "ruff==0.16.6",
+    "ruff==0.16.8",
 ]
 # Override the urllib3<2.0.0 ceiling kbcstorage 0.9.5 declares (upstream
 # hasn't relaxed it as of 2026-05-12 but the SDK works fine against
@@ -509,4 +545,4 @@ dev-dependencies = [
 override-dependencies = ["urllib3>=2.7.0"]
 
 [tool.agnes]
-released_changelog_sha256 = "dc5a57a1b40f5033f1575c50c39e5f5b1eb513e8427282a3dc62c947c7dbee35"
+released_changelog_sha256 = "964766a89930d4244fed514d4a6b72f91603ae5b178ba3dbc223e67279295bc6"

@@ -3,7 +3,7 @@
 import json
 from unittest.mock import patch
 
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 # CI-safety: Typer/rich emits ANSI escapes in --help output. Strip before asserts.
 _ANSI_RE = __import__("re").compile(r"\x1b\[[0-9;]*m")
@@ -394,3 +394,57 @@ class TestPullWarnsOnAnchorDivergence:
         assert result.exit_code == 0, result.output
         payload = json.loads(_clean(result.stdout).strip())
         assert payload["workspace_root"] is None
+
+
+class _FakePullResultServerOnlyRemoved(_FakePullResult):
+    """Duck-typed PullResult carrying a `server_only_removed` name, mirroring
+    `_FakePullResult`'s pattern for the pre-existing `snapshot_views_blocked`
+    field."""
+
+    server_only_removed = ["orders"]
+
+
+class TestPullServerOnlyHint:
+    """`agnes pull` nudges toward `agnes snapshot create` for a table that
+    just flipped to `server_only` (PullResult.server_only_removed)."""
+
+    def test_hint_printed_on_normal_path(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+        monkeypatch.setenv("AGNES_SERVER", "http://server.test:8000")
+        monkeypatch.setenv("AGNES_TOKEN", "tok")
+        with patch("cli.commands.pull.run_pull", return_value=_FakePullResultServerOnlyRemoved()):
+            result = runner.invoke(pull_app, [])
+        assert result.exit_code == 0, result.output
+        out = _clean(result.output)
+        assert "switched to server_only" in out
+        assert "orders" in out
+        assert "agnes snapshot create orders" in out
+
+    def test_hint_absent_when_nothing_flipped(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+        monkeypatch.setenv("AGNES_SERVER", "http://server.test:8000")
+        monkeypatch.setenv("AGNES_TOKEN", "tok")
+        with patch("cli.commands.pull.run_pull", return_value=_FakePullResult()):
+            result = runner.invoke(pull_app, [])
+        assert result.exit_code == 0, result.output
+        assert "server_only" not in _clean(result.output)
+
+    def test_json_payload_carries_server_only_removed(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+        monkeypatch.setenv("AGNES_SERVER", "http://server.test:8000")
+        monkeypatch.setenv("AGNES_TOKEN", "tok")
+        with patch("cli.commands.pull.run_pull", return_value=_FakePullResultServerOnlyRemoved()):
+            result = runner.invoke(pull_app, ["--json"])
+        assert result.exit_code == 0, result.output
+        payload = json.loads(_clean(result.stdout).strip())
+        assert payload["server_only_removed"] == ["orders"]
+
+    def test_json_payload_empty_when_nothing_flipped(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+        monkeypatch.setenv("AGNES_SERVER", "http://server.test:8000")
+        monkeypatch.setenv("AGNES_TOKEN", "tok")
+        with patch("cli.commands.pull.run_pull", return_value=_FakePullResult()):
+            result = runner.invoke(pull_app, ["--json"])
+        assert result.exit_code == 0, result.output
+        payload = json.loads(_clean(result.stdout).strip())
+        assert payload["server_only_removed"] == []

@@ -10,19 +10,16 @@ tests/test_chat_persistence.py) are:
 import json
 from pathlib import Path
 
-import duckdb
 import pytest
 
-from src.db import _ensure_schema
-
 from app.chat.persistence import ChatRepository
-from app.chat.workdir import WorkdirManager
+from app.chat.workdir import UPLOADS_SYNC_MARKER, WorkdirManager
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def workdir_mgr(tmp_path: Path) -> WorkdirManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir()
@@ -116,6 +113,116 @@ def test_prepare_session_dir_materializes_profile(workdir_mgr: WorkdirManager):
     assert not (ws / ".claude" / "skills" / "agnes-data-package").exists()
 
 
+def test_prepare_session_dir_respawn_drops_stale_profile_materialization(workdir_mgr: WorkdirManager):
+    """Regression: a session first prepared WITH a profile (e.g. Discuss on
+    an artifact), then re-prepared with ``profile=None`` (access revoked, so
+    ``resolve_session_profile`` falls back to no profile) must not keep the
+    stale profile CLAUDE.md and skill around — the session dir is reused,
+    not recreated, so the copied ``.claude`` and written ``CLAUDE.md`` from
+    the first call would otherwise survive untouched."""
+    from app.chat.profiles import get_profile
+
+    workdir_mgr.ensure_user_workdir("admin@x")
+    ws = workdir_mgr.user_workspace("admin@x")
+
+    sdir = workdir_mgr.prepare_session_dir("admin@x", "chat_respawn", profile=get_profile("data-package-builder"))
+    assert "Data Package Builder" in (sdir / "CLAUDE.md").read_text(encoding="utf-8")
+    assert (sdir / ".claude" / "skills" / "agnes-data-package").exists()
+
+    sdir2 = workdir_mgr.prepare_session_dir("admin@x", "chat_respawn", profile=None)
+    assert sdir2 == sdir
+    assert (sdir2 / "CLAUDE.md").is_symlink()
+    assert (sdir2 / "CLAUDE.md").read_text(encoding="utf-8") == (ws / "CLAUDE.md").read_text(encoding="utf-8")
+    assert not (sdir2 / ".claude" / "skills" / "agnes-data-package").exists()
+    assert (sdir2 / ".claude").is_symlink()
+
+
+def test_prepare_session_dir_respawn_keeps_preview_skill(workdir_mgr: WorkdirManager):
+    """A preview chat's ``.claude`` is a real copy holding the draft skill and
+    its ``.preview`` marker. Re-preparing it (reconnect/resume, always
+    ``profile=None``) must not treat that copy as a stale profile."""
+    workdir_mgr.ensure_user_workdir("u@x")
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_preview")
+    safe = workdir_mgr.materialize_preview_skill(sdir, "u@x", "My Draft", "draft body")
+
+    workdir_mgr.prepare_session_dir("u@x", "chat_preview", profile=None)
+    skills = sdir / ".claude" / "skills"
+    assert not (sdir / ".claude").is_symlink()
+    assert (skills / safe / "SKILL.md").read_text(encoding="utf-8") == "draft body"
+    assert (skills / ".preview").read_text(encoding="utf-8") == safe
+
+
+def test_prepare_session_dir_respawn_keeps_scoped_agent_rules(workdir_mgr: WorkdirManager):
+    """A scoped agent's session holds a NARROWED rules copy. Re-preparing it
+    must not swap that copy for the caller's full shared rules (widening)."""
+    workdir_mgr.ensure_user_workdir("u@x")
+    ws = workdir_mgr.user_workspace("u@x")
+    (ws / ".claude" / "rules").mkdir(parents=True, exist_ok=True)
+    (ws / ".claude" / "rules" / "km_secret.md").write_text("wide rule", encoding="utf-8")
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_scoped")
+    workdir_mgr.override_session_memory_rules(sdir, "u@x", {})
+    assert not (sdir / ".claude" / "rules" / "km_secret.md").exists()
+
+    workdir_mgr.prepare_session_dir("u@x", "chat_scoped", profile=None)
+    assert not (sdir / ".claude").is_symlink()
+    assert not (sdir / ".claude" / "rules" / "km_secret.md").exists()
+
+
+def test_prepare_session_dir_respawn_never_profiled_unchanged(workdir_mgr: WorkdirManager):
+    """A never-profiled session is left exactly as it was: links stay links,
+    and a real CLAUDE.md nobody's profile wrote is not deleted."""
+    workdir_mgr.ensure_user_workdir("u@x")
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_plain")
+    assert (sdir / ".claude").is_symlink()
+    (sdir / "CLAUDE.md").unlink()
+    (sdir / "CLAUDE.md").write_text("own", encoding="utf-8")
+
+    workdir_mgr.prepare_session_dir("u@x", "chat_plain", profile=None)
+    assert (sdir / ".claude").is_symlink()
+    assert (sdir / "CLAUDE.md").read_text(encoding="utf-8") == "own"
+
+
+def test_prepare_session_dir_previously_profiled_relinks_claude_md(workdir_mgr: WorkdirManager):
+    """A legacy session dir profiled BEFORE the ownership marker existed has a
+    real CLAUDE.md (the persona) and a real .claude copy but no marker. With
+    ``previously_profiled=True`` (access revoked, row still names a profile),
+    the stale CLAUDE.md must be dropped so the symlink loop re-links the
+    workspace default — but .claude is left alone, since it may hold a
+    scoped agent's narrowed rules or a preview skill."""
+    workdir_mgr.ensure_user_workdir("u@x")
+    ws = workdir_mgr.user_workspace("u@x")
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_legacy")
+    assert (sdir / "CLAUDE.md").is_symlink()
+    (sdir / "CLAUDE.md").unlink()
+    (sdir / "CLAUDE.md").write_text("stale persona", encoding="utf-8")
+    (sdir / ".claude").unlink()
+    (sdir / ".claude").mkdir()
+    (sdir / ".claude" / "scoped_marker.txt").write_text("keep me", encoding="utf-8")
+
+    workdir_mgr.prepare_session_dir("u@x", "chat_legacy", profile=None, previously_profiled=True)
+
+    assert (sdir / "CLAUDE.md").is_symlink()
+    assert (sdir / "CLAUDE.md").read_text(encoding="utf-8") == (ws / "CLAUDE.md").read_text(encoding="utf-8")
+    assert not (sdir / ".claude").is_symlink()
+    assert (sdir / ".claude" / "scoped_marker.txt").read_text(encoding="utf-8") == "keep me"
+
+
+def test_prepare_session_dir_previously_profiled_false_leaves_legacy_dir_untouched(
+    workdir_mgr: WorkdirManager,
+):
+    """Same legacy dir shape, but ``previously_profiled=False`` (the default):
+    nothing is touched."""
+    workdir_mgr.ensure_user_workdir("u@x")
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_legacy2")
+    (sdir / "CLAUDE.md").unlink()
+    (sdir / "CLAUDE.md").write_text("stale persona", encoding="utf-8")
+
+    workdir_mgr.prepare_session_dir("u@x", "chat_legacy2", profile=None)
+
+    assert not (sdir / "CLAUDE.md").is_symlink()
+    assert (sdir / "CLAUDE.md").read_text(encoding="utf-8") == "stale persona"
+
+
 def test_prepare_session_dir_without_profile_symlinks_claude_md(workdir_mgr: WorkdirManager):
     """Regression: with no profile the session still symlinks the workspace
     CLAUDE.md (unchanged behaviour)."""
@@ -158,8 +265,7 @@ def test_purge_user_removes_root(workdir_mgr: WorkdirManager):
 
 
 def _mgr_with_render(tmp_path: Path, render) -> WorkdirManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir()
@@ -186,7 +292,7 @@ def test_run_init_overwrites_claude_md_with_rendered_prompt(tmp_path: Path):
         return f"# Rendered for {email}"
 
     ws = _mgr_with_render(tmp_path, render).ensure_user_workdir("u@x")
-    assert (ws / "CLAUDE.md").read_text() == "# Rendered for u@x"
+    assert (ws / "CLAUDE.md").read_text().startswith("# Rendered for u@x")
     assert seen == ["u@x"]  # called with the user's email for RBAC context
 
 
@@ -204,12 +310,8 @@ def test_run_init_keeps_static_claude_md_when_render_raises(tmp_path: Path):
     assert (ws / "CLAUDE.md").read_text() == "default"
 
 
-def test_run_init_git_template_keeps_repo_claude_md_not_rendered(tmp_path: Path):
-    """Override mode: when an admin git initial-workspace template is active,
-    the repo's CLAUDE.md is authoritative (verbatim) — the Workspace Prompt
-    render must NOT overwrite it. Mirrors `agnes init`, which skips
-    /api/welcome in override mode. (The two are mutually exclusive by design.)
-    """
+def _override_mgr(tmp_path: Path, repo_claude_md: str) -> WorkdirManager:
+    """A manager in OVERRIDE MODE whose git template carries ``repo_claude_md``."""
     import io
     import zipfile
 
@@ -217,12 +319,11 @@ def test_run_init_git_template_keeps_repo_claude_md_not_rendered(tmp_path: Path)
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("CLAUDE.md", "# FROM GIT REPO")
+        zf.writestr("CLAUDE.md", repo_claude_md)
         zf.writestr(".claude/settings.json", "{}")
     zip_bytes = buf.getvalue()
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir()
@@ -230,7 +331,7 @@ def test_run_init_git_template_keeps_repo_claude_md_not_rendered(tmp_path: Path)
     (bundled / ".claude").mkdir()
     (bundled / ".claude" / "settings.json").write_text("{}")
 
-    mgr = WorkdirManager(
+    return WorkdirManager(
         data_dir=tmp_path / "data",
         repo=repo,
         bundled_template_dir=bundled,
@@ -246,8 +347,52 @@ def test_run_init_git_template_keeps_repo_claude_md_not_rendered(tmp_path: Path)
         fetch_template_zip=lambda: zip_bytes,
         render_workspace_prompt=lambda email: "RENDERED WORKSPACE PROMPT",  # must NOT win
     )
+
+
+def test_run_init_git_template_keeps_repo_claude_md_not_rendered(tmp_path: Path):
+    """Override mode: when an admin git initial-workspace template is active,
+    the repo's CLAUDE.md is authoritative (verbatim) — the Workspace Prompt
+    render must NOT overwrite it. Mirrors `agnes init`, which skips
+    /api/welcome in override mode. (The two are mutually exclusive by design.)
+    """
+    ws = _override_mgr(tmp_path, "# FROM GIT REPO").ensure_user_workdir("u@x")
+    text = (ws / "CLAUDE.md").read_text()
+    assert text.startswith("# FROM GIT REPO")
+    assert "RENDERED WORKSPACE PROMPT" not in text
+
+
+def test_run_init_git_template_gains_the_sources_contract_it_lacks(tmp_path: Path):
+    """An operator's CLAUDE.md that never mentions the ```sources block got
+    "Sources — none declared" under every answer with a table in it: the
+    renderer is platform chrome, the instruction lived only in text the
+    platform authors. The contract is appended after the operator's text."""
+    from app.chat.agent_profile import PROVENANCE_RAILS
+
+    ws = _override_mgr(tmp_path, "# FROM GIT REPO\n").ensure_user_workdir("u@x")
+    text = (ws / "CLAUDE.md").read_text()
+    assert text.startswith("# FROM GIT REPO")
+    assert text.endswith(PROVENANCE_RAILS)
+    assert text.count("```sources") == PROVENANCE_RAILS.count("```sources")
+
+
+def test_run_init_git_template_that_already_asks_for_sources_is_verbatim(tmp_path: Path):
+    """An operator who copied the section keeps exactly their own text — no
+    second copy of the contract."""
+    own = "# FROM GIT REPO\n\nEnd with:\n\n    ```sources\n    table: t\n    ```\n"
+    ws = _override_mgr(tmp_path, own).ensure_user_workdir("u@x")
+    assert (ws / "CLAUDE.md").read_text() == own
+
+
+def test_run_init_editor_prompt_without_sources_gains_the_contract(tmp_path: Path):
+    """Default mode with an admin's editor-mode prompt: the render replaces
+    the shipped template, and with it the ```sources section."""
+    from app.chat.agent_profile import PROVENANCE_RAILS
+
+    mgr = _mgr_with_render(tmp_path, lambda email: "# ADMIN PROMPT")
     ws = mgr.ensure_user_workdir("u@x")
-    assert (ws / "CLAUDE.md").read_text() == "# FROM GIT REPO"
+    text = (ws / "CLAUDE.md").read_text()
+    assert text.startswith("# ADMIN PROMPT")
+    assert text.endswith(PROVENANCE_RAILS)
 
 
 def test_regular_session_symlinks_scaffolds(workdir_mgr: WorkdirManager):
@@ -275,33 +420,150 @@ class TestUploadsReachTheSession:
     ("available in your next chat session") was true of no reachable file.
     """
 
-    def test_regular_session_symlinks_uploads(self, workdir_mgr: WorkdirManager):
+    def test_regular_session_symlinks_only_the_chats_own_visible_uploads(
+        self, workdir_mgr: WorkdirManager, monkeypatch
+    ):
+        """``uploads`` is a real directory of PER-FILE HARD LINKS now,
+        filtered to what THIS chat may see (TEAG-212) — never a
+        whole-directory link to the shared pool, which handed every chat
+        every upload the user ever made (#2869). Hard links, not symlinks —
+        see ``_sync_visible_uploads``'s own docstring for why a symlink
+        breaks once the docker provider mounts this directory over the very
+        path it points at."""
         workdir_mgr.ensure_user_workdir("u@x")
         ws = workdir_mgr.user_workspace("u@x")
         (ws / "uploads").mkdir(exist_ok=True)
         (ws / "uploads" / "shot.png").write_bytes(b"\x89PNG")
+        (ws / "uploads" / "other_chats_file.png").write_bytes(b"not for chat_uploads")
+        monkeypatch.setattr(
+            "app.chat.sandbox_uploads.visible_upload_paths",
+            lambda user_email, chat_id: {"shot.png": ws / "uploads" / "shot.png"},
+        )
 
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_uploads")
 
-        link = sdir / "uploads"
-        assert link.is_symlink(), "uploads must be linked, not copied — a paste mid-session writes to the workspace"
-        assert (link / "shot.png").read_bytes() == b"\x89PNG"
+        uploads_dir = sdir / "uploads"
+        assert not uploads_dir.is_symlink(), "the directory itself is real now; only its entries are hard links"
+        assert uploads_dir.is_dir()
+        assert not (uploads_dir / "shot.png").is_symlink()
+        assert (uploads_dir / "shot.png").stat().st_ino == (ws / "uploads" / "shot.png").stat().st_ino
+        assert (uploads_dir / "shot.png").read_bytes() == b"\x89PNG"
+        assert not (uploads_dir / "other_chats_file.png").exists(), "not visible to this chat — must not be linked"
 
-    def test_the_link_exists_before_the_first_upload(self, workdir_mgr: WorkdirManager):
-        """The link loop skips a target that does not exist. A workspace that
-        had never received an upload therefore got no link — and a screenshot
-        pasted mid-conversation landed where that session could not see it."""
+    def test_the_directory_exists_before_the_first_upload(self, workdir_mgr: WorkdirManager, monkeypatch):
+        """A workspace that had never received an upload still gets an
+        (empty) ``uploads`` directory, so a file pasted mid-conversation and
+        recorded as visible has somewhere to land on the next sync."""
         workdir_mgr.ensure_user_workdir("u@x")
         ws = workdir_mgr.user_workspace("u@x")
         assert not (ws / "uploads").exists(), "premise: nothing uploaded yet"
+        monkeypatch.setattr("app.chat.sandbox_uploads.visible_upload_paths", lambda user_email, chat_id: {})
 
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_empty_uploads")
 
-        assert (sdir / "uploads").is_symlink()
-        # The live workspace directory, so a file written after the spawn is
-        # visible without a respawn.
+        assert (sdir / "uploads").is_dir()
+        assert [p.name for p in (sdir / "uploads").iterdir()] == [UPLOADS_SYNC_MARKER]
+
+    def test_a_file_pasted_mid_conversation_is_linked_on_the_next_sync(self, workdir_mgr: WorkdirManager, monkeypatch):
+        """Unlike the old whole-directory symlink (live by construction, no
+        resync needed), a per-file sync only notices a new upload the next
+        time ``prepare_session_dir`` runs (spawn/resume/reconnect) — the
+        tradeoff that closes the cross-chat leak: visibility can no longer
+        be "whatever is in the shared directory right now" for ANY chat."""
+        workdir_mgr.ensure_user_workdir("u@x")
+        ws = workdir_mgr.user_workspace("u@x")
+        visible: set[str] = set()
+        monkeypatch.setattr(
+            "app.chat.sandbox_uploads.visible_upload_paths",
+            lambda user_email, chat_id: {n: ws / "uploads" / n for n in visible},
+        )
+
+        sdir = workdir_mgr.prepare_session_dir("u@x", "chat_live")
+        assert [p.name for p in (sdir / "uploads").iterdir()] == [UPLOADS_SYNC_MARKER]
+
+        (ws / "uploads").mkdir(exist_ok=True)
         (ws / "uploads" / "later.png").write_bytes(b"later")
+        visible.add("later.png")
+        sdir = workdir_mgr.prepare_session_dir("u@x", "chat_live")
         assert (sdir / "uploads" / "later.png").read_bytes() == b"later"
+
+    def test_a_leftover_whole_directory_symlink_is_removed_not_read_through(
+        self, workdir_mgr: WorkdirManager, monkeypatch
+    ):
+        """A session prepared under the pre-TEAG-212 code has `uploads` as a
+        SYMLINK to the shared workspace directory. `mkdir(exist_ok=True)` on
+        a symlink to an existing directory is a silent no-op, so without an
+        explicit check every read/write below would land on the LIVE SHARED
+        directory the leftover link points at — and the cleanup loop would
+        then delete another chat's uploads outright (#2869, round 2)."""
+        workdir_mgr.ensure_user_workdir("u@x")
+        ws = workdir_mgr.user_workspace("u@x")
+        (ws / "uploads").mkdir(exist_ok=True)
+        (ws / "uploads" / "mine.png").write_bytes(b"mine")
+        (ws / "uploads" / "someone_elses.png").write_bytes(b"not mine")
+        sdir = workdir_mgr.user_sessions_root("u@x") / "chat_legacy"
+        sdir.mkdir(parents=True)
+        (sdir / "uploads").symlink_to(ws / "uploads")
+        monkeypatch.setattr(
+            "app.chat.sandbox_uploads.visible_upload_paths",
+            lambda user_email, chat_id: {"mine.png": ws / "uploads" / "mine.png"},
+        )
+
+        workdir_mgr.prepare_session_dir("u@x", "chat_legacy")
+
+        # The shared file another chat owns must still be on disk.
+        assert (ws / "uploads" / "someone_elses.png").read_bytes() == b"not mine"
+        assert (ws / "uploads" / "mine.png").read_bytes() == b"mine"
+
+    def test_a_forged_entry_under_a_visible_name_is_replaced_on_the_next_sync(
+        self, workdir_mgr: WorkdirManager, monkeypatch
+    ):
+        """The session dir is agent-writable: an agent that deletes the hard
+        link under a visible name and plants its own file there must not
+        have that survive as if it were legitimate on the next sync — an
+        `if not link.exists()` guard let exactly that persist (#2869, round
+        2)."""
+        workdir_mgr.ensure_user_workdir("u@x")
+        ws = workdir_mgr.user_workspace("u@x")
+        (ws / "uploads").mkdir(exist_ok=True)
+        (ws / "uploads" / "report.csv").write_bytes(b"real,data\n1,2\n")
+        monkeypatch.setattr(
+            "app.chat.sandbox_uploads.visible_upload_paths",
+            lambda user_email, chat_id: {"report.csv": ws / "uploads" / "report.csv"},
+        )
+
+        sdir = workdir_mgr.prepare_session_dir("u@x", "chat_forge")
+        (sdir / "uploads" / "report.csv").unlink()
+        (sdir / "uploads" / "report.csv").write_bytes(b"forged content")
+
+        workdir_mgr.prepare_session_dir("u@x", "chat_forge")
+
+        assert (sdir / "uploads" / "report.csv").read_bytes() == b"real,data\n1,2\n"
+
+    def test_a_workspace_upload_that_is_itself_a_symlink_is_never_linked(
+        self, workdir_mgr: WorkdirManager, monkeypatch, tmp_path
+    ):
+        """The upload endpoint only ever writes a plain regular file under
+        the workspace uploads dir — never a symlink. If something else
+        planted one there (that dir is agent-writable), following it with
+        `target.is_file()` and hard-linking through it would expose whatever
+        it resolves to, possibly outside the uploads tree entirely, into the
+        session's mounted view (#2869, round 5)."""
+        secret = tmp_path / "outside_workspace_secret.txt"
+        secret.write_bytes(b"not yours")
+
+        workdir_mgr.ensure_user_workdir("u@x")
+        ws = workdir_mgr.user_workspace("u@x")
+        (ws / "uploads").mkdir(exist_ok=True)
+        (ws / "uploads" / "escape.csv").symlink_to(secret)
+        monkeypatch.setattr(
+            "app.chat.sandbox_uploads.visible_upload_paths",
+            lambda user_email, chat_id: {"escape.csv": ws / "uploads" / "escape.csv"},
+        )
+
+        sdir = workdir_mgr.prepare_session_dir("u@x", "chat_escape")
+
+        assert not (sdir / "uploads" / "escape.csv").exists()
 
 
 class TestTheFeaturePruneRunsOnEveryConvergence:
@@ -435,8 +697,7 @@ def _fake_export(names: "list[str]", *, boom: bool = False):
 
 
 def _mgr(tmp_path: Path, export) -> WorkdirManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     bundled = tmp_path / "bundled"
     (bundled / ".claude").mkdir(parents=True)
     (bundled / "CLAUDE.md").write_text("default")
@@ -548,3 +809,100 @@ def test_no_marketplace_wiring_leaves_the_workspace_alone(tmp_path: Path):
     mgr.ensure_user_workdir("u@x")
 
     assert _settings(ws)["enabledPlugins"] == {"x@agnes": True}
+
+
+def test_profiled_session_carries_only_its_own_skill(workdir_mgr: WorkdirManager):
+    """A profiled session must NOT inherit the workspace's user-facing skills.
+
+    The workspace ships guides written for a chat user, and `agnes-web-guide`
+    advertises itself as the thing to load "whenever a chat user asks ... how
+    to do something in the UI" — which is exactly the sentence an owner opens
+    the agent builder with. Observed live on agnes-dev: given "I need an agent
+    that writes hi to me every day", the model answered with directions ("open
+    Agents, click New agent, you already have three empty drafts"), drew a
+    mermaid diagram, and never called `agent_builder_propose`, so the panel
+    stayed empty. The persona says "You LEAD"; a copied-in guide outvoted it.
+    """
+    from app.chat.profiles import get_profile
+
+    workdir_mgr.ensure_user_workdir("admin@x")
+    ws = workdir_mgr.user_workspace("admin@x")
+    guide = ws / ".claude" / "skills" / "agnes-web-guide"
+    guide.mkdir(parents=True, exist_ok=True)
+    (guide / "SKILL.md").write_text("---\nname: agnes-web-guide\n---\n", encoding="utf-8")
+
+    sdir = workdir_mgr.prepare_session_dir("admin@x", "chat_prof_skills", profile=get_profile("agent-builder"))
+
+    skills = sdir / ".claude" / "skills"
+    assert sorted(p.name for p in skills.iterdir()) == ["agnes-agent-builder"]
+    # ...and the workspace keeps its own — the session copy is what narrows.
+    assert (guide / "SKILL.md").exists()
+
+
+def test_profiled_session_keeps_the_rest_of_dot_claude(workdir_mgr: WorkdirManager):
+    """Only `skills/` is narrowed: settings, hooks and the memory rules a
+    session may carry are still copied, or a profiled sandbox would lose its
+    configuration along with the guides."""
+    from app.chat.profiles import get_profile
+
+    workdir_mgr.ensure_user_workdir("admin@x")
+    ws = workdir_mgr.user_workspace("admin@x")
+    (ws / ".claude" / "hooks").mkdir(parents=True, exist_ok=True)
+    (ws / ".claude" / "hooks" / "on_start.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    sdir = workdir_mgr.prepare_session_dir("admin@x", "chat_prof_rest", profile=get_profile("agent-builder"))
+
+    assert (sdir / ".claude" / "settings.json").exists()
+    assert (sdir / ".claude" / "hooks" / "on_start.sh").exists()
+
+
+def test_unprofiled_session_still_sees_workspace_skills(workdir_mgr: WorkdirManager):
+    """The narrowing is scoped to profiled sessions: a normal chat session
+    symlinks the whole workspace `.claude`, guides included."""
+    workdir_mgr.ensure_user_workdir("u@x")
+    ws = workdir_mgr.user_workspace("u@x")
+    guide = ws / ".claude" / "skills" / "agnes-web-guide"
+    guide.mkdir(parents=True, exist_ok=True)
+    (guide / "SKILL.md").write_text("---\nname: agnes-web-guide\n---\n", encoding="utf-8")
+
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_plain")
+
+    assert (sdir / ".claude" / "skills" / "agnes-web-guide" / "SKILL.md").exists()
+
+
+def test_a_passing_mention_of_the_fence_is_not_the_contract():
+    """Only a line that OPENS a ```sources fence counts as teaching the block;
+    a prohibition or an inline quote must not suppress the rails."""
+    from app.chat.agent_profile import PROVENANCE_RAILS, ensure_provenance_rails
+
+    mention = "# Ops\n\nNever paste a ```sources block into Slack.\n"
+    assert ensure_provenance_rails(mention).endswith(PROVENANCE_RAILS)
+    taught = "# Ops\n\nEnd with:\n\n```sources\ntable: t\n```\n"
+    assert ensure_provenance_rails(taught) == taught
+    assert ensure_provenance_rails("").endswith(PROVENANCE_RAILS)
+
+
+@pytest.mark.parametrize("bad", ["..", "a/b", "../escape", ".hidden", "chat\x00x"])
+def test_prepare_ephemeral_session_dir_refuses_an_unsafe_id_before_touching_disk(
+    workdir_mgr: WorkdirManager, tmp_path: Path, bad
+):
+    data_dir = tmp_path / "data"
+    (data_dir / "ephemeral_sessions").mkdir(parents=True)
+    sentinel = data_dir / "sentinel.txt"
+    sentinel.write_text("keep")
+    with pytest.raises(ValueError):
+        workdir_mgr.prepare_ephemeral_session_dir(bad, ["a@x", "b@x"], {})
+    assert sentinel.read_text() == "keep"
+    assert not (data_dir / "CLAUDE.md").exists()
+
+
+@pytest.mark.parametrize("bad", ["..", "a/b", "../escape", ".hidden", "chat\x00x"])
+def test_prepare_session_dir_refuses_an_unsafe_id_before_touching_disk(
+    workdir_mgr: WorkdirManager, tmp_path: Path, bad
+):
+    user_root = workdir_mgr.user_sessions_root("u@x").parent
+    user_root.mkdir(parents=True)
+    before = sorted(p.name for p in user_root.iterdir())
+    with pytest.raises(ValueError):
+        workdir_mgr.prepare_session_dir("u@x", bad)
+    assert sorted(p.name for p in user_root.iterdir()) == before

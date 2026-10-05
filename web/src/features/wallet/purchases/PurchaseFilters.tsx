@@ -1,0 +1,283 @@
+import { Button, ButtonInline, Checkbox, FormGroup, Label } from '@keboola/design'
+import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { fundingUsersKeys, type FundingUsersApi } from '../api/fundingUsers'
+import type { Merchant } from '../api/merchants'
+import { searchTerm, type PersonRef } from '../api/people'
+import type { PaymentState } from '../api/purchases'
+import { PAYMENT_STATE_TEXT, personLabel } from '../ui'
+import {
+  PAYMENT_STATES,
+  PRESETS,
+  isFiltered,
+  validDate,
+  type PurchaseIdKey,
+  type PurchaseSearch,
+} from './search'
+
+export type FilterNames = Partial<Record<PurchaseIdKey, Record<string, string>>>
+
+export interface PurchaseFiltersProps {
+  search: PurchaseSearch
+  onChange: (search: PurchaseSearch) => void
+  names: FilterNames
+  onName: (key: PurchaseIdKey, id: string, name: string) => void
+  fundingUsers: FundingUsersApi
+  merchants: Merchant[] | undefined
+}
+
+interface PickerProps<T> {
+  id: string
+  label: string
+  listLabel: string
+  hint: string
+  term: string
+  onTerm: (term: string) => void
+  options: T[] | undefined
+  optionKey: (option: T) => string
+  optionLabel: (option: T) => string
+  onPick: (option: T) => void
+}
+
+function Picker<T>({
+  id,
+  label,
+  listLabel,
+  hint,
+  term,
+  onTerm,
+  options,
+  optionKey,
+  optionLabel,
+  onPick,
+}: PickerProps<T>) {
+  const hintId = `${id}-hint`
+  return (
+    <FormGroup>
+      <Label htmlFor={id}>{label}</Label>
+      <FormGroup.TextInput
+        id={id}
+        autoComplete="off"
+        aria-describedby={hintId}
+        value={term}
+        onValueChange={onTerm}
+      />
+      <span id={hintId} className="tw:text-muted-foreground tw:text-sm">
+        {hint}
+      </span>
+      {options !== undefined && (
+        <ul aria-label={listLabel} className="tw:flex tw:flex-col tw:items-start tw:gap-1">
+          {options.length === 0 && <li className="tw:text-muted-foreground">No matches</li>}
+          {options.map((option) => (
+            <li key={optionKey(option)}>
+              <ButtonInline
+                type="button"
+                onClick={() => {
+                  onPick(option)
+                  onTerm('')
+                }}
+              >
+                {optionLabel(option)}
+              </ButtonInline>
+            </li>
+          ))}
+        </ul>
+      )}
+    </FormGroup>
+  )
+}
+
+function merchantLabel(merchant: Merchant): string {
+  const name = merchant.display_name || merchant.origin || merchant.id
+  return merchant.display_name && merchant.origin ? `${name} (${merchant.origin})` : name
+}
+
+function merchantMatches(merchant: Merchant, term: string): boolean {
+  const needle = term.toLowerCase()
+  return [merchant.display_name, merchant.origin].some((v) => v?.toLowerCase().includes(needle))
+}
+
+const FILTER_LABEL: Record<PurchaseIdKey, string> = {
+  user: 'Person',
+  agent: 'Agent',
+  merchant: 'Merchant',
+  mandate: 'Mandate',
+}
+
+interface Chip {
+  key: string
+  label: string
+  remove: PurchaseSearch
+}
+
+function filterChips(search: PurchaseSearch, names: FilterNames): Chip[] {
+  const chips: Chip[] = []
+  for (const key of ['user', 'agent', 'merchant', 'mandate'] as const) {
+    const id = search[key]
+    if (!id) continue
+    chips.push({
+      key,
+      label: `${FILTER_LABEL[key]}: ${names[key]?.[id] ?? id}`,
+      remove: { ...search, [key]: undefined },
+    })
+  }
+  if (search.state && search.state.length > 0)
+    chips.push({
+      key: 'state',
+      label: `Payment state: ${search.state.map((s) => PAYMENT_STATE_TEXT[s]).join(', ')}`,
+      remove: { ...search, state: undefined },
+    })
+  if (search.since)
+    chips.push({
+      key: 'since',
+      label: `From ${search.since}`,
+      remove: { ...search, since: undefined },
+    })
+  if (search.until)
+    chips.push({
+      key: 'until',
+      label: `To ${search.until}`,
+      remove: { ...search, until: undefined },
+    })
+  return chips
+}
+
+export function PurchaseFilters({
+  search,
+  onChange,
+  names,
+  onName,
+  fundingUsers,
+  merchants,
+}: PurchaseFiltersProps) {
+  const [personTerm, setPersonTerm] = useState('')
+  const [merchantTerm, setMerchantTerm] = useState('')
+  const personQuery = searchTerm(personTerm)
+  const people = useQuery({
+    queryKey: fundingUsersKeys.search(personQuery ?? ''),
+    queryFn: () => fundingUsers.search(personQuery ?? ''),
+    enabled: personQuery !== null,
+  })
+  const merchantQuery = searchTerm(merchantTerm)
+  const merchantOptions =
+    merchantQuery === null || !merchants
+      ? undefined
+      : merchants.filter((m) => merchantMatches(m, merchantQuery)).slice(0, 10)
+  const states = new Set(search.state ?? [])
+  const toggleState = (state: PaymentState, on: boolean) => {
+    const next = PAYMENT_STATES.filter((s) => (s === state ? on : states.has(s)))
+    onChange({ ...search, state: next.length > 0 ? next : undefined })
+  }
+  const setDate = (key: 'since' | 'until') => (value: string) => {
+    if (value === '') onChange({ ...search, [key]: undefined })
+    else if (validDate(value)) onChange({ ...search, [key]: value })
+  }
+  const chips = filterChips(search, names)
+
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      <div role="group" aria-label="Presets" className="tw:flex tw:flex-wrap tw:gap-2">
+        {PRESETS.map((preset) => (
+          <Button
+            key={preset.id}
+            type="button"
+            variant="outline"
+            size="small"
+            onClick={() => onChange(preset.apply(search))}
+          >
+            {preset.label}
+          </Button>
+        ))}
+        {isFiltered(search) && (
+          <Button type="button" variant="outline" size="small" onClick={() => onChange({})}>
+            Clear filters
+          </Button>
+        )}
+      </div>
+      <div
+        role="group"
+        aria-label="Filter purchases"
+        className="tw:flex tw:flex-wrap tw:items-start tw:gap-4"
+      >
+        <Picker<PersonRef>
+          id="wallet-purchases-person"
+          label="Person"
+          listLabel="Matching people"
+          hint="Funding Users, by name or email"
+          term={personTerm}
+          onTerm={setPersonTerm}
+          options={personQuery === null ? undefined : people.data}
+          optionKey={(p) => p.id}
+          optionLabel={personLabel}
+          onPick={(p) => {
+            onName('user', p.id, personLabel(p))
+            onChange({ ...search, user: p.id })
+          }}
+        />
+        <Picker<Merchant>
+          id="wallet-purchases-merchant"
+          label="Merchant"
+          listLabel="Matching merchants"
+          hint="By name or address"
+          term={merchantTerm}
+          onTerm={setMerchantTerm}
+          options={merchantOptions}
+          optionKey={(m) => m.id}
+          optionLabel={merchantLabel}
+          onPick={(m) => {
+            onName('merchant', m.id, m.display_name || m.origin || m.id)
+            onChange({ ...search, merchant: m.id })
+          }}
+        />
+        <fieldset className="tw:flex tw:flex-col tw:gap-1">
+          <legend>Payment state</legend>
+          {PAYMENT_STATES.map((state) => (
+            <Checkbox
+              key={state}
+              id={`wallet-purchases-state-${state}`}
+              aria-label={PAYMENT_STATE_TEXT[state]}
+              checked={states.has(state)}
+              onCheckedChange={(checked) => toggleState(state, checked === true)}
+              description={PAYMENT_STATE_TEXT[state]}
+            />
+          ))}
+        </fieldset>
+        <FormGroup>
+          <Label htmlFor="wallet-purchases-since">From (UTC)</Label>
+          <FormGroup.TextInput
+            id="wallet-purchases-since"
+            type="date"
+            value={search.since?.slice(0, 10) ?? ''}
+            onValueChange={setDate('since')}
+          />
+        </FormGroup>
+        <FormGroup>
+          <Label htmlFor="wallet-purchases-until">To (UTC, inclusive)</Label>
+          <FormGroup.TextInput
+            id="wallet-purchases-until"
+            type="date"
+            value={search.until?.slice(0, 10) ?? ''}
+            onValueChange={setDate('until')}
+          />
+        </FormGroup>
+      </div>
+      {chips.length > 0 && (
+        <ul aria-label="Active filters" className="tw:flex tw:flex-wrap tw:gap-2">
+          {chips.map((chip) => (
+            <li key={chip.key}>
+              <Button
+                type="button"
+                variant="outline"
+                size="small"
+                aria-label={`Remove filter ${chip.label}`}
+                onClick={() => onChange(chip.remove)}
+              >
+                {chip.label} <span aria-hidden="true">×</span>
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}

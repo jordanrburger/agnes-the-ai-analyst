@@ -1,0 +1,353 @@
+---
+title: Chats, files and sharing
+summary: Start and manage conversations, attach files, get results out of {{ brand }}, and use it from Slack.
+section: Getting started
+order: 30
+---
+
+## Starting a new chat
+
+Open [New chat](/chat) and type your question. Press **Enter** to send and
+**Shift+Enter** for a new line. While {{ brand }} is working you can follow
+each step it takes; press **Stop** to end a turn early.
+
+A few things on the new-chat page are worth knowing:
+
+- **Starter questions.** Under the message box you will often see suggested
+  questions based on what you have access to. Click one to use it.
+- **Discussing an artifact.** **Ask {{ brand }}** and **Discuss in
+  {{ brand }}** on an artifact open its one conversation here, with the
+  document docked beside it (**Show beside chat** brings it back, or shows
+  another artifact you can read; see [Artifacts](/documentation/artifacts)).
+  Every write in it asks for your approval; it closes when the artifact's
+  chat is turned off or its pinned agent changes, and **New conversation**
+  starts over. It says what it is about ("Discussing: …"), and if the
+  artifact's Editor wrote suggested questions they appear as chips there
+  while the conversation is empty. Clicking one fills the question into the
+  message box for you to edit and send — nothing is sent on its own — and the chips go away once
+  the conversation has its first message. See
+  [Artifacts](/documentation/artifacts#suggested-questions).
+- **Choosing an agent.** If your instance has agents turned on and you can
+  use more than one, the name at the top of a new chat is a picker. Choose
+  the agent *before* you send your first message: the conversation runs as
+  that agent for its whole life. To switch agents, start a new chat. See
+  [Agents](/documentation/agents).
+- **Skills and commands.** Type `/` at the start of the message box to see
+  the skills and commands available to you, then keep typing to filter.
+- **Jumping between conversations.** On the chat page, press **Ctrl+K**
+  (**Cmd+K** on a Mac) to search your conversations and open one.
+
+### Commands {{ brand }} will not run
+
+{{ brand }} runs shell commands in a sandbox with a built-in guard. Some
+commands are refused outright, and {{ brand }} tells you when that happens
+instead of running them: printing the sandbox's environment variables,
+listing system folders outside its own working folder, contacting an
+internet host that is not on the instance's short allowlist, and deleting
+its saved snapshots or scripts. A command that merely contains a web address
+to such a host is refused too. If a refusal stands in the way of something
+you need, say what you want to achieve rather than which command to run;
+there is usually another route.
+
+### When {{ brand }} asks for permission
+
+Some actions pause and ask you first. The request appears in the
+conversation with buttons such as **Allow once**, **Allow for session** and
+**Deny** (or **Approve plan** / **Deny** for a proposed plan). Read what it
+wants to do before approving. Denying is always safe: {{ brand }} stops that
+action and tells you. In a conversation about an artifact, every write asks
+for approval; there is no **Allow for session**.
+
+When {{ brand }} uses its built-in artifact tools to write to an
+[artifact](/documentation/artifacts) — posting a comment, replying to one,
+or publishing a new version — the card reads as one sentence naming the
+document: "{{ brand }} wants to **post a
+comment** on *Q3 review* (version 2)", with the title linked to the document
+and a reply naming the comment it answers. Below it you see the text it is
+about to post: a comment, or a new version — Markdown rendered, an HTML page
+shown as its source — with its title, the quoted passage, and for a version
+a short line on what changes (a version built on an older number, or a
+document pinned to an earlier version, is said too). A version that adds,
+removes or changes the document's live-data queries says so by query name
+(a changed row limit or description counts, and is named) and lists their
+SQL, description and row limit, and the card says whether the version keeps,
+replaces or removes the design system and which content system it follows; when the current version's queries cannot be checked, the card asks
+you to review them before allowing. An HTML version's Markdown source, the
+version's listing summary and keywords, and anything else the write sets
+are shown too, so nothing is hidden in the raw call. A document you cannot
+open is named as such and gets no link. The raw call
+stays behind **Technical details**. If a write would be refused — a quote
+context that is too long, a comment over the size limit — the card says so
+at the top instead of letting it fail after you allow it. If {{ brand }}
+runs the `agnes artifact` command instead of using its built-in tools, you
+see and approve that command as shown, like any other command. Nothing is
+posted until you allow it.
+Once it is, the result carries a link to where the comment or version
+landed: in a conversation opened from the artifact, {{ brand }} answers
+with it; in any other chat you find it in the tool's result in the
+conversation.
+
+If your connection drops while you send, the message is marked **Not sent**
+with a **Resend** button, so nothing you typed is lost. A message
+{{ brand }} refuses before it is sent — an attached artifact you cannot
+read, for example — is marked **Not sent** with a **Restore** button: press
+it to put the message, its attachments and its artifacts back into the box,
+edit it and send again, or **Discard** it. Nothing is moved into the box
+until you say so, so a message you are already typing is never mixed up
+with it; if the attachments would not fit beside the ones you have staged
+(five artifacts or eight files per message), remove some first and press
+Restore again. If {{ brand }} could not be reached before your message left
+at all, its artifacts come back to the box even when you had staged others
+meanwhile — nothing is dropped; the strip then says, for example, "6 of 5 —
+remove one to send", and Send waits until you are back under five. When you send into a
+conversation that is still reconnecting, your text stays in the message box,
+dimmed, until the connection is back; if it does not come back, or you open
+another conversation meanwhile, the text is still there to send again. What you
+are typing is also kept if you reload the page in the same browser tab, until
+the message has actually gone out; opening a link that starts the chat with a
+question puts that question in the box instead.
+
+### If you send messages very quickly
+
+Sending several messages within a few seconds trips a short burst limit.
+{{ brand }} asks you to wait, says how many seconds, and keeps the
+conversation as it was; the message you sent was not lost, send it again after
+the wait.
+
+### If you hit your conversation limit
+
+Each instance limits how many conversations you can have running at the same
+time. Only conversations that are genuinely doing something count against
+it — one that has finished, or is waiting on your answer to a question,
+does not hold a slot even if you leave it open in a tab. If you reach the
+limit, {{ brand }} tells you and lets you either wait for one of your running
+conversations to finish or delete one to free a slot.
+
+## The chats list
+
+[Chats](/chats) holds every conversation you have had, with the agent that
+ran it and when you last touched it. It is where you find old work and tidy
+up.
+
+- **Search** by title, agent name or where the conversation happened.
+- **Show** active conversations (the default), archived ones, or all of
+  them, and narrow to **Pinned only** or **Shared only**.
+- **Sort** the list, for example by most recent.
+- **Row menu** (the "⋮" on each row): **Pin** / **Unpin**, **Rename**,
+  **Archive** / **Restore** and **Delete**.
+- **Several at once.** Tick the checkboxes that appear when you hover over
+  rows, then use the action bar that appears to pin, unpin, archive, restore or
+  delete them together.
+
+**Archive versus delete.** Archive puts a conversation away: it leaves the
+active list, and you can bring it back with **Restore** from the archived
+view. Delete removes it for good: the conversation, its messages, the
+transcript copy an administrator could open, and what was derived from it.
+Only token and cost totals stay, with nothing linking them to you or to the
+conversation. When in doubt, archive.
+
+Labels on a row tell you more about it:
+
+| Label | Meaning |
+|---|---|
+| Archived | Put away; restore it from the archived view. |
+| Shared with you | A shared (co-drive) conversation someone else owns and invited you into. Only its owner can pin, rename, archive or delete it. |
+| Shared | A shared conversation of yours that other people have joined. |
+| Slack DM, Slack thread, API… | Where the conversation happened, when it was not the web chat. |
+
+A conversation keeps its title automatically once it gets going; rename it
+to something you will recognize later.
+
+## Attaching files
+
+Click **+** next to the message box to add a file:
+
+| Option | What to use it for | Limits |
+|---|---|---|
+| Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table; that works for CSV, Parquet and `.xlsx`, not for old `.xls` files (save those as `.xlsx` or CSV first). | 20 MB |
+| Image / Document | Screenshots, PDFs, Word, PowerPoint, text and Markdown files. | 20 MB |
+| Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to your [Library](/library), private to you unless you choose to share it. | 50 MB |
+| Previous upload | Reuse a file you already uploaded in another conversation. | — |
+| Artifact | A published document you can read — a report, a dashboard, a write-up — for {{ brand }} to read with your next message. Only where your instance has Artifacts turned on; see [Artifacts](/documentation/artifacts). | 5 per message |
+
+You can also **paste** a file (a screenshot from your clipboard, for
+example) or **drag** one onto the conversation. It appears as a chip above
+the message box and is sent along with your next message.
+After you send, the conversation shows the file as a chip with your question,
+and the file appears in the **Files** panel straight away, even if the panel is
+already open. **Show original text** under the message reveals what was sent
+to {{ brand }}.
+
+**Attaching an artifact.** Choose **Artifact** and pick from the list of
+artifacts you can open (the same ones as at [Artifacts](/artifacts)); the
+search box also finds by summary or keywords, and takes a pasted artifact
+link. Each pick becomes a chip above the message box — remove one with its
+×. When you send, {{ brand }} reads the attached documents before answering,
+and the conversation shows the chips with your question. A chip you cannot
+actually read (a link someone forwarded without sharing the artifact with
+you, for example) is refused: the message is marked **Not sent** with a
+**Restore** button, so you can put it back into the box, drop that chip and
+send again.
+This works in any web chat, including a conversation opened from an
+artifact.
+
+Good to know:
+
+- An uploaded file is available in the conversation you added it to, and
+  is listed under `uploads/` in that conversation's **Files** panel. To use
+  it in another conversation, pick it from **Previous upload** instead of
+  uploading it again.
+- A large PDF, Word or PowerPoint file attached to a conversation that is
+  already running reaches the assistant as its extracted text rather than the
+  original file. Images, charts and layout in the document are not included,
+  and the assistant says so. Start a new conversation if you need it to see
+  the original.
+- Two conversations can each have their own file with the same name, for
+  example `data.csv`. Each conversation reads its own, and adding a file in
+  one never changes the other's. Adding a file with the same name to the
+  same conversation again replaces that conversation's file. If you pick a
+  **Previous upload** whose name a conversation already uses for a different
+  file, it is not added; upload it again under another name to keep both.
+- Some formats are not accepted — for example HEIC photos from a phone or
+  Outlook `.msg` files. Save them as JPG or PDF first.
+- A document or image you attach is also saved to your [Library](/library)
+  so it outlives the conversation. Legacy Word `.doc` files and `.svg`
+  images stay with the conversation only; when that happens the upload tells
+  you, and saving as `.docx` or exporting a PNG gives you a copy that is
+  searchable too.
+- A file you attach is only for your conversation. It does not change the
+  data your organization shares in the Library.
+
+## What {{ brand }} can hand back
+
+Ask for the form you need and {{ brand }} delivers it in one of these ways:
+
+- **In the answer:** text, tables, charts and diagrams appear directly in
+  the conversation. A diagram can be expanded, its source copied, or
+  downloaded as an SVG image.
+- **As a file:** spreadsheets, CSV exports, Word documents, slide decks and
+  PDFs appear as a file chip under the answer that made them, with
+  **Download** and **Save to Library** (so you keep it after the
+  conversation). When you come back to a conversation, the chips return on
+  the answer that made each file. Helper scripts an agent leaves next to a
+  document do not get a chip. Every file of the conversation, scripts
+  included, is in the **Files** panel, opened with the **Files** button at the top
+  of the conversation, where you can **Preview** a file too.
+- **As pictures:** when {{ brand }} saves PNG, JPEG, WebP or GIF images,
+  they appear as a gallery of thumbnails above the file chips of that answer
+  (twelve at first, then **+N more**). Click a thumbnail to open the full
+  image. A thumbnail that fails to load says so and can be retried by clicking
+  it; an animated GIF shows **Animated** and opens in the preview instead.
+  The thumbnails are reduced copies; **Download** gives you the original.
+- **As slides:** a PowerPoint deck opens by itself in a pane next to the
+  conversation, showing the slides. Click a slide to enlarge it, use the
+  arrow keys to page, and **Present** for full screen; Esc steps back. If
+  you close the pane, that deck stays closed, but the next deck still opens.
+  Reopen a deck any time by clicking its name in the chip. When a
+  conversation has several decks, switch between them in the pane's title.
+  On a phone the pane opens only when you tap the deck.
+- **As a published page:** if your instance has Artifacts turned on, an
+  HTML or Markdown file in the Files panel also has a **Publish** action that
+  turns it into a page with its own link. See
+  [Artifacts](/documentation/artifacts).
+
+Each message also has a copy button, and code blocks can be copied on their
+own. A chart {{ brand }} draws always appears as a picture, even when it
+writes the chart out as SVG code. To get that SVG source, copy the message.
+
+## Artifacts in a conversation
+
+If your instance has [Artifacts](/documentation/artifacts) turned on,
+{{ brand }} can read a published document in a chat, query its live data,
+comment on it or publish a new version of it. The conversation shows this
+in two places:
+
+- **In the Sources row of an answer.** When an answer was built from an
+  artifact, the artifact appears in the **Sources** row under the answer
+  (see [Check where an answer came from](/documentation/asking-good-questions#check-where-an-answer-came-from))
+  next to the tables and definitions it used. The chip shows the
+  artifact's **title** — never a bare id — with the **version** that was
+  read; a live-data query {{ brand }} ran gets its own chip with the
+  query's name and **data as of** the time its rows were last computed
+  (an answer that only queried the data, without reading the document,
+  shows only the query chip). Click a chip to open the artifact. When
+  {{ brand }} mentions an artifact by its id in the answer text, that id is
+  shown as a link with the title too, as long as it is one of the answer's
+  own sources. An artifact the answer names without having read it shows
+  as an **unverified** source (the same warning any unverified source
+  gets — see the page linked above); one you cannot open is not shown at
+  all, not even its id. If your instance has no reader host for
+  artifacts, {{ brand }} cites an artifact as plain text, `title (vN)`,
+  instead of a link.
+- **The "Artifacts in this conversation" strip.** At the head of the
+  conversation, above the messages (below the *Discussing:* line when the
+  chat was opened from an artifact), a strip lists every artifact this
+  conversation has touched — one
+  row per artifact, with its title as a link, the latest version involved,
+  and what happened: **new version vN** (the chat published it),
+  **commented** (click it to open the artifact's comments page, where the
+  comment is), **discussed** (the conversation was started from it) or
+  **read** (its text or its live data).
+  Writes come first. Past two artifacts the strip folds into an **N
+  artifacts** button; click it to see them all. The strip covers the most
+  recent 500 messages of the conversation and updates as each answer
+  completes, and it looks the same after you reload. It empties — and
+  disappears — once those recent messages no longer touch any artifact,
+  except in a conversation opened from an artifact, which always keeps
+  that artifact as **discussed**.
+
+Both only ever show an artifact you are allowed to open. In a shared
+(co-drive) conversation an artifact appears only if everyone in it can read
+it; otherwise nothing about it — not even its title — is shown.
+
+## Sharing a conversation
+
+Other users cannot open your conversations. A shared (co-drive)
+conversation is a new, separate conversation that everyone in it can see;
+it carries over only the original conversation's title, not its messages.
+Admins can read conversation transcripts — see
+[Privacy and your data](/documentation/privacy-and-your-data). To share what
+you found:
+
+- **Copy transcript.** The **Copy transcript** button at the top of a
+  conversation copies the whole thing — your questions, the answers and the
+  steps {{ brand }} took — as text you can paste into an email, a document
+  or a ticket. This is also the most useful thing to send someone who is
+  helping you with a wrong or confusing answer.
+- **Share the result, not the chat.** Save a file to your
+  [Library](/library) and share it from there (see
+  [Finding and adding data](/documentation/finding-data)), or publish it as
+  an artifact if your instance has Artifacts turned on.
+
+## Using {{ brand }} from Slack
+
+If your organization has installed the {{ brand }} app in Slack, you can ask
+questions there too:
+
+1. **Link your account.** Send the {{ brand }} app a direct message. The
+   first time, it replies with a link. Open it while signed in to
+   {{ brand }} and click **Link my Slack**. The link expires after 10
+   minutes; message the app again for a new one.
+2. **Ask in a direct message.** After that, just message the app. Your
+   access in Slack is the same as on the web.
+3. **Slash commands.** Where your admin enabled them, `/agnes <question>`
+   asks a question, `/agnes-new` starts a fresh conversation, and
+   `/agnes-status` shows your active sessions with a link to the web chat.
+4. **In channels.** In channels your admin has enabled, mention the app in
+   a message to get an answer in the thread.
+
+Slack conversations appear in [Chats](/chats), labelled **Slack DM** or
+**Slack thread**. Some things — approving an action, for example — need the
+web chat; {{ brand }} posts a link to continue there when that happens.
+
+## Tips
+
+- **One topic per conversation.** A fresh chat for a new question keeps
+  answers focused and makes [Chats](/chats) easier to search.
+- **Rename and pin** the conversations you will come back to.
+- **Save files you want to keep** to your Library rather than relying on the
+  conversation.
+- **Attach the source when you have it.** A spreadsheet or PDF you already
+  have is faster and more exact than describing it.
+- **Archive rather than delete** when you are tidying up — you can always
+  restore an archived conversation.

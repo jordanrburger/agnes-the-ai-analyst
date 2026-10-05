@@ -7,21 +7,20 @@ import duckdb
 import pytest
 from jinja2 import TemplateError
 
-from src.db import _ensure_schema
-from src.repositories.claude_md_template import ClaudeMdTemplateRepository
 from src.claude_md import (
     build_claude_md_context,
     compute_default_claude_md,
     render_claude_md,
 )
+from src.repositories.claude_md_template import ClaudeMdTemplateRepository
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def conn(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     db_path = tmp_path / "system.duckdb"
-    c = duckdb.connect(str(db_path))
-    _ensure_schema(c)
+    c = migrated_system_db(str(db_path))
     # RBAC reads that go through the repository factory (e.g.
     # get_accessible_tables → data_packages_repo()) resolve their connection
     # via src.repositories.get_system_db, NOT the conn passed in here. Redirect
@@ -159,6 +158,51 @@ def test_a_stale_marker_without_the_rule_still_gets_it(conn):
     assert out.count("Write American English") == 1
 
 
+def test_override_without_the_period_bound_rule_gets_it_appended(conn):
+    """TEAG-221: an admin override replaces the shipped template wholesale,
+    and with it the open-period date-bound rule the template carries. The
+    rule is a platform convention, so the rendered override carries it
+    regardless — same mechanism as the spelling convention (#2499)."""
+    ClaudeMdTemplateRepository(conn).set(
+        "# {{ instance.name }} Workspace\n\nHello {{ user.email }}.",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert "bound the upper end of the date range to today's actual date" in out
+    assert out.index("Hello ") < out.index("bound the upper end of the date range")
+    assert out.count("bound the upper end of the date range to today's actual date") == 1
+
+
+def test_override_carrying_the_period_bound_marker_is_left_alone(conn):
+    """An admin who started from the shipped template keeps its paragraph —
+    and the machine-owned marker inside it — so nothing is appended twice."""
+    from src.claude_md import PERIOD_BOUND_MARKER
+
+    ClaudeMdTemplateRepository(conn).set(
+        "# Workspace\n\nAn open period "
+        + PERIOD_BOUND_MARKER
+        + " should bound the upper end of the date range to today's actual date.\n\nHello {{ user.email }}.",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert out.count("bound the upper end of the date range to today's actual date") == 1
+    assert "## Open periods default to today" not in out
+
+
+def test_a_stale_period_bound_marker_without_the_rule_still_gets_it(conn):
+    """The admin deleted the paragraph and overlooked the HTML comment: the
+    marker alone is a leftover, not a statement of the rule."""
+    from src.claude_md import PERIOD_BOUND_MARKER
+
+    ClaudeMdTemplateRepository(conn).set(
+        "# Workspace\n\n" + PERIOD_BOUND_MARKER + "\n\nHello {{ user.email }}.",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert "## Open periods default to today" in out
+    assert out.count("bound the upper end of the date range to today's actual date") == 1
+
+
 def test_override_that_only_mentions_or_negates_the_rule_still_gets_it(conn):
     """The phrase in prose is not the rule: an override that quotes or negates
     it does not carry the marker, so the platform floor is appended anyway."""
@@ -185,8 +229,8 @@ def test_render_override_tables_list(conn):
         "INSERT INTO table_registry (id, name, description, query_mode, source_type) "
         "VALUES ('t1', 'orders', 'All orders', 'local', 'keboola')"
     )
-    from src.repositories.users import UserRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.users import UserRepository
 
     UserRepository(conn).create(id="u1", email="alice@example.com", name="Alice")
     admin_gid = conn.execute("SELECT id FROM user_groups WHERE name='Admin'").fetchone()[0]
@@ -264,7 +308,7 @@ def test_context_exposes_all_documented_keys(conn):
         "user",
         "now",
         "today",
-        "facts",
+        "graph",
     ):
         assert key in ctx, f"missing context key: {key}"
 
@@ -323,8 +367,8 @@ def _grant_table(conn, *, group_id: str, table_id: str) -> None:
     """Stack-gated RBAC: wrap ``table_id`` in an auto data_package and
     grant the package to ``group_id`` with ``requirement='required'``
     so every user in the group has the package in their stack."""
-    from src.repositories.resource_grants import ResourceGrantsRepository
     from src.repositories.data_packages import DataPackagesRepository
+    from src.repositories.resource_grants import ResourceGrantsRepository
 
     pkgs = DataPackagesRepository(conn)
     pkg_slug = f"_test-pkg-{table_id.lower()}"[:63]
@@ -770,38 +814,38 @@ class TestSemanticLayerSection:
         assert "ttl_seconds" in out
 
 
-class TestFactsSection:
-    """`facts.enabled` — CLAUDE.md section steering entity/relationship/
+class TestGraphSection:
+    """`graph.enabled` — CLAUDE.md section steering entity/relationship/
     aggregation questions to the fact tools BEFORE SQL or document search
     (Run P ablation finding, docs/superpowers/runs/2026-08-28-run-p-planted.md:
     facts-on never fabricated but stalled on an aggregation question by
     reaching for SQL-table tools instead of the readable graph data)."""
 
     def test_absent_by_default(self, conn, monkeypatch):
-        monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+        monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
         ctx = build_claude_md_context(conn, user=_admin_user(conn), server_url="https://example.com")
-        assert ctx["facts"]["enabled"] is False
+        assert ctx["graph"]["enabled"] is False
 
     def test_present_when_flag_on(self, conn, monkeypatch):
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         ctx = build_claude_md_context(conn, user=_admin_user(conn), server_url="https://example.com")
-        assert ctx["facts"]["enabled"] is True
+        assert ctx["graph"]["enabled"] is True
 
     def test_rendered_section_present_when_flag_on(self, conn, monkeypatch):
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         out = render_claude_md(conn, user=_admin_user(conn), server_url="https://example.com")
-        assert "## Facts" in out
-        assert "fact_search" in out
-        assert "fact_neighbors" in out
-        assert "fact_claims" in out
-        assert "agnes facts search" in out
+        assert "## Knowledge graph" in out
+        assert "graph_search" in out
+        assert "graph_neighbors" in out
+        assert "graph_claims" in out
+        assert "agnes graph search" in out
         assert "agnes collections search" in out
 
     def test_rendered_section_absent_by_default(self, conn, monkeypatch):
-        monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+        monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
         out = render_claude_md(conn, user=_admin_user(conn), server_url="https://example.com")
         assert "## Facts" not in out
-        assert "fact_search" not in out
+        assert "graph_search" not in out
 
 
 # ---------------------------------------------------------------------------
@@ -840,7 +884,7 @@ def _failure_table_runs(out: str) -> list[int]:
     are conditionally rendered, so the one a whitespace regression breaks."""
     import re
 
-    m = re.search(r"### Failure-mode dictionary.*?(?=\n### )", out, re.S)
+    m = re.search(r"### Failure-mode dictionary.*?(?=\n### )", out, re.DOTALL)
     assert m, "Failure-mode dictionary section not found"
     return _contiguous_pipe_runs(m.group(0))
 
@@ -989,6 +1033,16 @@ def test_has_cli_false_tells_the_agent_to_use_tools_not_the_cli(conn):
     assert "`agnes auth whoami` reports" not in sandbox_section
     metrics = _collapse_ws(_section(out, "## Metrics Workflow"))
     assert "`agnes catalog --metrics`" not in metrics
+    # ...and the replacement must name the tools that actually read the
+    # METRIC REGISTRY. This branch used to send the agent to
+    # `glossary_search`/`get_semantic_context` alone, which resolve against
+    # Ossie documents and therefore cannot see a metric imported or authored
+    # straight into `metric_definitions` — the agent was told to look a metric
+    # up somewhere it could not be found.
+    assert "`metrics_list`" in metrics
+    assert "`metric_get(" in metrics
+    # The neighbours are still named, now as neighbours rather than as the
+    # answer, so the agent knows which question each one settles.
     assert "glossary_search" in metrics
 
 
@@ -1010,7 +1064,7 @@ def test_has_cli_true_renders_byte_identically_to_the_flagless_render(conn):
     for is_sandbox in (False, True):
         # `now` is pinned: it defaults to the wall clock, so two contexts built
         # microseconds apart legitimately differ on it and on nothing else.
-        pinned = _dt.datetime(2026, 1, 1, tzinfo=_dt.timezone.utc)
+        pinned = _dt.datetime(2026, 1, 1, tzinfo=_dt.UTC)
         ctx = build_claude_md_context(
             conn, user=_user(), server_url="https://example.com", is_sandbox=is_sandbox, has_cli=True, now=pinned
         )
@@ -1018,6 +1072,33 @@ def test_has_cli_true_renders_byte_identically_to_the_flagless_render(conn):
             conn, user=_user(), server_url="https://example.com", is_sandbox=is_sandbox, now=pinned
         )
         assert ctx == no_flag
+
+
+# ---------------------------------------------------------------------------
+# Open-ended periods ("this year", YTD) default to today, not the calendar
+# period's own end (TEAG-221) — a web-chat question card forces the user to
+# pick an explicit period, but a surface with no card (CLI `--once`, an
+# unattended agent-API caller) leaves the model to guess the bound itself.
+# ---------------------------------------------------------------------------
+
+
+def test_open_period_bounds_to_today_not_calendar_end(conn):
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    metrics = _collapse_ws(_section(out, "## Metrics Workflow"))
+    assert "bound the upper end of the date range to today's actual date" in metrics
+    assert "not the calendar period's nominal end" in metrics
+    assert "assumption:" in metrics
+    assert "origin: judgment" in metrics
+
+
+def test_open_period_bound_rule_present_regardless_of_cli_or_semantic_layer(conn):
+    """The rule is not gated on `has_cli` or on the instance having a semantic
+    model — a laptop workspace, a CLI-less sandbox, and an instance with no
+    registered metrics can all be asked "revenue this year" and must all get
+    the same guidance."""
+    for has_cli in (True, False):
+        out = render_claude_md(conn, user=_user(), server_url="https://example.com", has_cli=has_cli)
+        assert "bound the upper end of the date range to today's actual date" in _collapse_ws(out)
 
 
 # ---------------------------------------------------------------------------
@@ -1127,7 +1208,7 @@ class TestDocumentsCollectionsInventory:
         assert f"{PROMPT_COLLECTIONS_LIMIT} of {PROMPT_COLLECTIONS_LIMIT + 2}, `collections_list` names them all" in out
 
     def test_fact_graph_route_is_gated_on_the_switch(self, conn, monkeypatch):
-        monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+        monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
         off = _collapse_ws(
             _section(
                 compute_default_claude_md(conn, user=_user(), server_url="https://example.com"),
@@ -1135,7 +1216,7 @@ class TestDocumentsCollectionsInventory:
             )
         )
         assert "and through the fact graph" not in off
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "true")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
         on = _collapse_ws(
             _section(
                 compute_default_claude_md(conn, user=_user(), server_url="https://example.com"),

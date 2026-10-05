@@ -215,7 +215,21 @@ class TestLlmCalls:
 class TestFeedback:
     def test_lists_and_filters_by_verdict(self, tmp_path, monkeypatch, pg_engine):
         client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+        import sqlalchemy as sa
+
         from src.repositories import chat_message_feedback_repo
+
+        # `chat_message_feedback.session_id` is a real FK since migration
+        # 0130 (ON DELETE CASCADE), so the conversation these ratings are
+        # about has to exist — it did not before, which only worked because
+        # nothing enforced the reference.
+        with pg_engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO chat_sessions (id, user_email, surface, started_at, message_count, archived) "
+                    "VALUES ('c1', 'u@x.com', 'web', now(), 0, FALSE) ON CONFLICT (id) DO NOTHING"
+                )
+            )
 
         chat_message_feedback_repo().upsert(session_id="c1", turn_id="t1", user_id="u1", verdict="up")
         chat_message_feedback_repo().upsert(

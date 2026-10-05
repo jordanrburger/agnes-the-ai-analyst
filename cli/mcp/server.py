@@ -25,6 +25,12 @@ is a conscious edit, not a drift. What lives here is what genuinely needs a
 local process: filesystem-touching (``pull``, ``query_local``,
 ``chat_upload_file``) and the in-chat data-app authoring/preview loop.
 
+**Cold start.** Hosts such as Codex start the first turn before this process
+has finished importing, so ``initialize`` must answer fast: nothing heavy
+(``duckdb``, ``pyarrow``, ``cli.lib.pull``, ``src.*`` helpers) is imported at
+module scope — each tool imports what it needs in its body, and
+``tests/test_mcp_stdio_startup.py`` pins the top-level import set.
+
 All tools have full network access to the Agnes server — unlike the Bash
 tool sandbox, which blocks outbound HTTP. Credentials are read from
 ~/.config/agnes/config.yaml (server URL) and ~/.config/agnes/token.json (PAT).
@@ -32,24 +38,30 @@ tool sandbox, which blocks outbound HTTP. Credentials are read from
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Literal
 
 import httpx
 from mcp.server.fastmcp import FastMCP
 
+from cli import issue_status_filter
 from cli.client import api_get
 from cli.config import get_server_url, get_token
-from cli.query_hints import missing_table, remote_table_hint
+from cli.lib.query_scope import (
+    LocalTableMiss,
+    classify_local_failure,
+    decide_scope,
+    table_miss_note,
+)
+from cli.query_hints import remote_table_hint
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_patch_json, api_post_json, api_put_json
-from src.duckdb_conn import _open_duckdb
 from src.mcp_tooling import (
     compact_search_results,
     ensure_output_size,
     ensure_query_output_size,
     progressive_tool,
 )
-from src.remote_engines import strip_one_trailing_semicolon
 
 mcp = FastMCP(
     "Agnes",
@@ -73,6 +85,62 @@ tool = progressive_tool(mcp, TOOL_DOCS)
 def _mcp_error(context: str, exc: V2ClientError) -> str:
     """Turn a V2ClientError into a user-readable MCP error string."""
     return f"{context} failed (HTTP {exc.status_code}): {exc}"
+
+
+_NO_WORKSPACE = (
+    "No Agnes workspace found (checked AGNES_LOCAL_DIR, the current "
+    "directory, and the anchored workspace_root). Run `agnes init` "
+    "on this machine first."
+)
+
+
+def _require_workspace() -> Path:
+    from cli.lib.workspace_resolve import resolve_data_workspace
+
+    workspace = resolve_data_workspace()
+    if workspace is None:
+        raise FileNotFoundError(_NO_WORKSPACE)
+    return workspace
+
+
+def _post_query(sql: str, *, limit: int) -> dict:
+    try:
+        result = api_post_json("/api/query", {"sql": sql, "limit": limit})
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error("query", exc)) from exc
+    return ensure_query_output_size(result)
+
+
+def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> dict:
+    from src.duckdb_conn import _open_duckdb
+    from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
+
+    db_path = workspace / "user" / "duckdb" / "analytics.duckdb"
+    if not db_path.exists():
+        raise FileNotFoundError(f"Local DuckDB not found at {db_path}. Run pull() first to sync data.")
+
+    with _open_duckdb(str(db_path), read_only=True) as conn:
+        body = terminate_subquery_body(strip_one_trailing_semicolon(sql))
+        wrapped = f"SELECT * FROM ({body}) AS _q LIMIT {limit}"
+        try:
+            result = conn.execute(wrapped)
+            columns = [d[0] for d in result.description]
+            rows = result.fetchall()
+        except Exception as exc:
+            miss = classify_local_failure(exc)
+            if miss is not None:
+                raise miss from exc
+            raise
+
+    return ensure_output_size(
+        {
+            "columns": columns,
+            "rows": [list(r) for r in rows],
+            "row_count": len(rows),
+            "truncated": len(rows) == limit,
+        },
+        tool_name,
+    )
 
 
 # ── tools ──────────────────────────────────────────────────────────────────
@@ -126,7 +194,7 @@ def catalog() -> dict:
     Always call this first so you know what data is available.
     """
     try:
-        return api_get_json("/api/v2/catalog")
+        return api_get_json("/api/v2/catalog", surface="mcp")
     except V2ClientError as exc:
         raise ValueError(_mcp_error("catalog", exc)) from exc
 
@@ -482,23 +550,29 @@ def describe(table_id: str, rows: int = 5) -> dict:
 
 
 @tool(read_only=True)
-def query(sql: str, limit: int = 1000) -> dict:
+def query(sql: str, limit: int = 1000, scope: Literal["auto", "local", "server"] = "server") -> dict:
     """Execute a SQL query against Agnes data.
 
-    For ``query_mode=local`` and ``materialized`` tables the query runs
-    against the server-side DuckDB view.  For ``query_mode=remote``
-    (BigQuery) it passes through to BigQuery.
+    ``scope="server"`` (default) always runs server-side. ``scope="auto"``
+    runs on the local DuckDB when the tables are synced and falls back to
+    server-side execution when there is no local data yet or a table has no
+    local view (``remote`` / ``server_only``) — the result says which one ran
+    in ``scope`` and, on a fallback, why in ``note``. ``scope="local"`` never
+    contacts the server.
 
-    Routes local/materialized vs remote tables automatically server-side;
-    prefer this tool unless you specifically need offline access.
+    Server-side, ``query_mode=local`` and ``materialized`` tables run against
+    the server's DuckDB view and ``query_mode=remote`` (BigQuery) passes
+    through to BigQuery; the server routes them automatically.
 
     Args:
         sql:   SQL statement to execute.  Use DuckDB dialect for local /
                materialized tables; BigQuery dialect for remote tables
                (check ``sql_flavor`` in the catalog entry).
         limit: Maximum rows to return (default 1000).
+        scope: ``auto`` | ``local`` | ``server`` (default ``server``).
 
     Returns ``{"columns": [...], "rows": [[...], ...], "truncated": bool,
+    "scope": "local" | "server", "note": str (only on a fallback),
     "row_scope": {"policied_tables": [...], "note": str} | None,
     "semantic_validation": {...} | None}``.
     ``row_scope`` is present when a table this query touched has an access
@@ -521,15 +595,36 @@ def query(sql: str, limit: int = 1000) -> dict:
     - Prefer filtered queries over ``SELECT *`` — remote tables can be
       very large.
     """
-    try:
-        result = api_post_json("/api/query", {"sql": sql, "limit": limit})
-    except V2ClientError as exc:
-        raise ValueError(_mcp_error("query", exc)) from exc
-    # Advisory-aware cap: `semantic_validation` is shortened, then dropped,
-    # before the rows are — an advisory must never fail a query that would
-    # otherwise have returned. Same helper the HTTP foundation tool uses, so
-    # a borderline result behaves identically on both transports.
-    return ensure_query_output_size(result)
+    if scope not in ("auto", "local", "server"):
+        raise ValueError(f"scope must be one of auto, local, server — got {scope!r}")
+    chosen = "server"
+    note: str | None = None
+    if scope == "local":
+        workspace = _require_workspace()
+        try:
+            result = _run_local_query(sql, limit, workspace, "query")
+        except LocalTableMiss as miss:
+            raise ValueError(f"query failed: {miss.original}\n{remote_table_hint(miss.table, surface='mcp')}") from miss
+        result["scope"] = "local"
+        return result
+    if scope == "auto":
+        from cli.lib.workspace_resolve import resolve_data_workspace
+
+        workspace = resolve_data_workspace()
+        chosen, note = decide_scope(sql, workspace)
+        if chosen == "local":
+            try:
+                result = _run_local_query(sql, limit, workspace, "query")
+            except LocalTableMiss as miss:
+                chosen, note = "server", table_miss_note(miss.table)
+            else:
+                result["scope"] = "local"
+                return result
+    result = _post_query(sql, limit=limit)
+    result["scope"] = chosen
+    if note:
+        result["note"] = note
+    return result
 
 
 @tool(read_only=True)
@@ -555,50 +650,152 @@ def query_local(sql: str, limit: int = 1000) -> dict:
     ``agnes init`` — so this works regardless of where the MCP client
     spawned the process.
     """
-    from cli.lib.workspace_resolve import resolve_data_workspace
+    workspace = _require_workspace()
+    try:
+        return _run_local_query(sql, limit, workspace, "query_local")
+    except LocalTableMiss as miss:
+        raise ValueError(
+            f"query_local failed: {miss.original}\n{remote_table_hint(miss.table, surface='mcp')}"
+        ) from miss
 
-    workspace = resolve_data_workspace()
-    if workspace is None:
-        raise FileNotFoundError(
-            "No Agnes workspace found (checked AGNES_LOCAL_DIR, the current "
-            "directory, and the anchored workspace_root). Run `agnes init` "
-            "on this machine first."
+
+def _snapshot_error(exc) -> ValueError:
+    text = exc.message.removeprefix("Error: ")
+    return ValueError(f"{text} {exc.hint}".strip())
+
+
+@tool(read_only=False)
+def snapshot_create(
+    table_id: str,
+    select: list[str] | None = None,
+    where: str | None = None,
+    limit: int | None = None,
+    as_name: str | None = None,
+    ttl: str | None = None,
+    estimate: bool = False,
+) -> dict:
+    """Fetch a filtered subset of a table into a local snapshot you can query offline.
+
+    Use it for ``query_mode=remote`` and ``server_only`` tables (there is no
+    local copy of those) and whenever you will ask several questions of the
+    same slice. The server applies your access policy before anything is
+    stored, so a snapshot of a policied table holds YOUR slice.
+
+    Always pass ``select`` (specific columns) and a ``where`` (or ``limit``),
+    and run with ``estimate=True`` first when the table is large or
+    partitioned: it returns ``estimated_scan_bytes`` and fetches nothing.
+
+    Args:
+        table_id: Table id from ``catalog``.
+        select: Column names to fetch (default: all — avoid).
+        where: Predicate in the SOURCE's SQL flavor (BigQuery for remote
+            BigQuery tables).
+        limit: Max rows.
+        as_name: Local name, letters/digits/underscore (default: the table id).
+        ttl: ``7d`` / ``24h`` / ``90m`` / ``none``. Defaults to 4h for a
+            policied table, no expiry otherwise.
+        estimate: Dry run only — do not fetch.
+
+    Returns ``{"name", "rows", "bytes_local", "estimated_scan_bytes",
+    "created", "warnings": [...]}``. Query the snapshot with ``query_local``
+    (or ``query``) by its ``name``. Mirrors ``agnes snapshot create``.
+    """
+    from cli.lib.snapshot import SnapshotError, create_snapshot
+
+    workspace = _require_workspace()
+    try:
+        res = create_snapshot(
+            table_id,
+            select=select,
+            where=where,
+            limit=limit,
+            as_name=as_name,
+            ttl=ttl,
+            estimate=estimate,
+            workspace=workspace,
         )
-    db_path = workspace / "user" / "duckdb" / "analytics.duckdb"
-    if not db_path.exists():
-        raise FileNotFoundError(f"Local DuckDB not found at {db_path}. Run pull() first to sync data.")
+    except SnapshotError as exc:
+        raise _snapshot_error(exc) from exc
+    return {
+        "name": res.name,
+        "rows": res.rows,
+        "bytes_local": res.bytes_local,
+        "estimated_scan_bytes": res.estimated_scan_bytes,
+        "created": res.created,
+        "expires_at": res.expires_at,
+        "warnings": res.warnings,
+    }
 
-    with _open_duckdb(str(db_path), read_only=True) as conn:
-        # Apply LIMIT at the DuckDB level to protect against accidental
-        # full-table scans on large cached parquets.
-        # A trailing `;` is legal at the top level and fatal inside this wrap.
-        # Same one-character rule the four server-side embed sites apply; the
-        # shared helper is why this one no longer drifts from them.
-        wrapped = f"SELECT * FROM ({strip_one_trailing_semicolon(sql)}) AS _q LIMIT {limit}"
-        try:
-            result = conn.execute(wrapped)
-            columns = [d[0] for d in result.description]
-            rows = result.fetchall()
-        except Exception as exc:
-            table = missing_table(str(exc))
-            if table:
-                raise ValueError(f"query_local failed: {exc}\n{remote_table_hint(table, surface='mcp')}") from exc
-            raise
 
-    return ensure_output_size(
-        {
-            "columns": columns,
-            "rows": [list(r) for r in rows],
-            "row_count": len(rows),
-            "truncated": len(rows) == limit,
-        },
-        "query_local",
+@tool(read_only=True)
+def snapshot_list() -> dict:
+    """List the local snapshots in this workspace.
+
+    Returns ``{"snapshots": [{"name", "table_id", "rows", "bytes",
+    "created_at", "expires_at", "where"}, ...]}``. Check it before fetching —
+    an existing snapshot may already cover your question. Mirrors
+    ``agnes snapshot list``.
+    """
+    from cli.lib.snapshot import list_snapshots
+
+    return {"snapshots": list_snapshots(_require_workspace())}
+
+
+@tool(read_only=False, destructive=True, idempotent=True)
+def snapshot_drop(name: str) -> dict:
+    """Delete a local snapshot and its view.
+
+    Returns ``{"name", "dropped": bool}`` — ``dropped`` is false when no such
+    snapshot exists. Mirrors ``agnes snapshot drop``.
+    """
+    from cli.lib.snapshot import drop_snapshot
+
+    return {"name": name, "dropped": drop_snapshot(_require_workspace(), name)}
+
+
+@tool(read_only=True)
+def disk_info() -> dict:
+    """Show how much disk the local snapshots use.
+
+    Returns ``{"snapshots_dir", "used_bytes", "snapshot_count", "free_bytes",
+    "quota_gb"}``. Mirrors ``agnes disk-info --json``.
+    """
+    import os
+
+    from cli.lib.snapshot import disk_info as _disk_info
+
+    return _disk_info(
+        _require_workspace(),
+        quota_gb=int(os.environ.get("AGNES_SNAPSHOT_QUOTA_GB", "10")),
     )
+
+
+_SKILL_NAME_RE = re.compile(r"^[a-z0-9-]+$")
+
+
+@tool(read_only=True)
+def skills_show(name: str) -> dict:
+    """Read one of the skill documents bundled with the Agnes CLI.
+
+    ``name`` is the file stem, e.g. ``agnes-data-querying`` (querying rules
+    and the snapshot workflow), ``agnes-table-registration``, ``connectors``,
+    ``corporate-memory``, ``troubleshoot``. Returns ``{"name", "text"}``;
+    raises on an unknown name.
+    """
+    if not isinstance(name, str) or not _SKILL_NAME_RE.fullmatch(name):
+        raise ValueError(f"invalid skill name {name!r}: use lowercase letters, digits and hyphens")
+    root = (Path(__file__).resolve().parent.parent / "skills").resolve()
+    path = (root / f"{name}.md").resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        available = sorted(p.stem for p in root.glob("*.md"))
+        raise ValueError(f"unknown skill {name!r}. Available: {', '.join(available)}")
+    return {"name": name, "text": path.read_text(encoding="utf-8")}
 
 
 @tool(read_only=False)
 def chat_upload_file(
     file_path: str,
+    chat_id: str,
     kind: str = "data",
     register_as_table: bool = False,
     table_name: str = "",
@@ -615,7 +812,10 @@ def chat_upload_file(
 
     The file at ``file_path`` (local filesystem path) is read and posted to
     the Agnes server, landing in your per-user workspace ``uploads/`` folder
-    so Claude can access it in the next chat sandbox session.
+    so Claude can access it in the ``chat_id`` conversation's next sandbox
+    session — and only there (TEAG-212): reuse it elsewhere with the
+    composer's "Previous upload" picker or ``POST /api/chat/uploads/
+    {upload_id}/attach``.
 
     For data files (CSV, parquet, XLSX) set ``register_as_table=True`` to
     register the file as a workspace-local queryable table so
@@ -623,6 +823,8 @@ def chat_upload_file(
 
     Args:
         file_path: Local path to the file to upload.
+        chat_id: The conversation this upload is scoped to (from the /chats
+            page URL, or the id this agent is currently running under).
         kind: One of ``data``, ``image``, ``document``. Default ``data``.
         register_as_table: When True (data files only), register the uploaded
             file as a workspace-local queryable table.
@@ -641,7 +843,7 @@ def chat_upload_file(
         raise ValueError(f"File not found: '{file_path}'. Check the path and try again.")
 
     content_type = mimetypes.guess_type(file_path)[0] or "application/octet-stream"
-    data: dict[str, str] = {"kind": kind}
+    data: dict[str, str] = {"kind": kind, "chat_id": chat_id}
     if register_as_table:
         data["register_as_table"] = "true"
     if table_name:
@@ -730,6 +932,13 @@ def pull(skip_materialize: bool = False) -> dict:
         # stops resolving, and an MCP caller has no other way to learn why
         # (#1129 review).
         "snapshot_views_blocked": list(getattr(result, "snapshot_views_blocked", []) or []),
+        # #2536 (follow-up to #1979) — same reasoning as `snapshot_views_blocked`
+        # above: an MCP caller has no other way to learn that a
+        # policied table was auto-fetched (or declined for exceeding the
+        # cost cap) than through this response (Devin review, PR #2618,
+        # round 2 finding 2).
+        "access_policy_auto_snapshots": list(getattr(result, "access_policy_auto_snapshots", []) or []),
+        "access_policy_auto_snapshot_skipped": list(getattr(result, "access_policy_auto_snapshot_skipped", []) or []),
         "errors": result.errors,
         # `PullResult.duration_s` is the wall-clock duration of the call.
         # Was historically referenced here as `result.elapsed_s` with a
@@ -770,17 +979,16 @@ def _issue_ref(issue_id: str) -> str:
 def report_issue(
     title: str,
     body: str | None = None,
-    kind: str = "bug",
     page_url: str | None = None,
     context: dict | None = None,
 ) -> dict:
-    """Report a problem to this Agnes instance (bug | wrong_answer | request | question | other).
+    """Report a problem to this Agnes instance.
 
     Same tool as the server's `report_issue`; the report goes to the same queue.
     """
     payload = {
         k: v
-        for k, v in {"title": title, "body": body, "kind": kind, "page_url": page_url, "context": context}.items()
+        for k, v in {"title": title, "body": body, "page_url": page_url, "context": context}.items()
         if v is not None
     }
     try:
@@ -790,15 +998,29 @@ def report_issue(
 
 
 @tool(read_only=True)
-def list_my_issues(status: str = "open", limit: int = 50) -> dict:
-    """List your own issue reports (status: open | resolved | all).
+def list_my_issues(status: str = issue_status_filter.DEFAULT, limit: int = 50) -> dict:
+    """List your own issue reports.
+
+    status: active (not resolved, the default) | open | awaiting_customer |
+    resolved | all. ``awaiting_customer`` is set by the support tracker and
+    means the reporter is the one being waited on.
 
     Same tool as the server's `list_my_issues`.
     """
-    try:
-        return api_get_json("/api/issues/mine", status=status, limit=limit, headers=_ISSUE_HEADERS)
-    except V2ClientError as exc:
-        raise ValueError(_mcp_error("list_my_issues", exc)) from exc
+    # Two tokens rather than a nested retry. This server talks to whichever
+    # instance the CLI is pointed at, so it meets the same version skew
+    # `cli/issue_status_filter` describes: an instance too old for `active`
+    # refuses a token the caller never chose, and only that token is retried.
+    for token in (status, issue_status_filter.FALLBACK):
+        try:
+            return api_get_json("/api/issues/mine", status=token, limit=limit, headers=_ISSUE_HEADERS)
+        except V2ClientError as exc:
+            retryable = token == issue_status_filter.DEFAULT and issue_status_filter.refuses_the_token(
+                exc.status_code, exc.body
+            )
+            if not retryable:
+                raise ValueError(_mcp_error("list_my_issues", exc)) from exc
+    raise AssertionError("unreachable: the loop returns or raises")
 
 
 @tool(read_only=True)
@@ -806,7 +1028,8 @@ def get_issue(issue_id: str) -> dict:
     """One issue report and its comments (own report, or any report if admin).
 
     Args:
-        issue_id: The issue id (``iss_…``), or its number (``42``/``#42``).
+        issue_id: The issue id (``iss_…``), its number (``42``/``#42``), or the
+                support tracker's key (``TEAG-123``, case-insensitive).
 
     Same tool as the server's `get_issue`.
     """
@@ -917,8 +1140,14 @@ def data_app_deploy(slug: str, sha: str = "", mode: Literal["", "dev"] = "") -> 
               branch's latest. Ignored for draft deploys.
         mode: ``"dev"`` deploys a draft's branch; empty (default) deploys prod.
 
-    Returns ``{"state": "running", "deployed_sha": "..."}``. Mirrors
-    ``POST /api/data-apps/{slug}/deploy`` and ``agnes app deploy``.
+    The server waits briefly (``data_apps.deploy_wait_seconds``, 30 s by
+    default) for the container's healthcheck. Returns ``{"state": "running",
+    "ready": true, "deployed_sha": "..."}`` once the app serves, or
+    ``{"state": "deploying", "ready": false, ...}`` when it is still starting
+    (a first deploy takes ~90 s) — poll ``GET /api/data-apps/{slug}/readiness``
+    until ``ready``. A container that exits during the deploy raises
+    ``app_failed_to_start``. Mirrors ``POST /api/data-apps/{slug}/deploy`` and
+    ``agnes app deploy``.
     """
     payload: dict = {}
     if sha:
@@ -1134,7 +1363,9 @@ def data_app_share_get(slug: str) -> dict:
 #: than let it derive to one, matching the HTTP foundation tool's explicit
 #: title (test_stdio_and_http_agree_on_shared_tool_behaviour).
 @tool(read_only=False, idempotent=True, title="Update Data App Sharing")
-def data_app_share(slug: str, groups: list[str] | None = None, everyone: bool = False) -> dict:
+def data_app_share(
+    slug: str, groups: list[str] | None = None, everyone: bool = False, confirm_broad_share: bool = False
+) -> dict:
     """Set which groups a hosted data app is shared with — app owner or Admin only.
 
     Sets the DESIRED END STATE: replaces the whole audience list rather than
@@ -1147,24 +1378,40 @@ def data_app_share(slug: str, groups: list[str] | None = None, everyone: bool = 
                   ``data_app_share_get``'s ``available_groups``. Empty/omitted
                   (default) shares with no named group.
         everyone: Share with the whole workspace in addition to ``groups``.
+        confirm_broad_share: Required when sharing broadly (any group, or
+                  ``everyone``) on an app with declared data packages
+                  (``data_app_get``'s ``data_package_ids``) still in
+                  ``owner`` data identity — every viewer would otherwise see
+                  the OWNER's own row-level slice, not their own. Without
+                  it that combination raises a
+                  ``broad_share_needs_confirmation`` error and nothing is
+                  shared. The error's ``rls_package_ids`` lists the declared
+                  packages that carry row-level access policies; name them
+                  when you ask the user. Never set this without asking the
+                  user first.
 
     Returns the same shape as ``data_app_share_get``. Mirrors
     ``PUT /api/sharing/data_app/{slug}`` and ``agnes app share <slug>
-    --group ... [--everyone] [--private]``.
+    --group ... [--everyone] [--private] [--confirm-broad-share]``.
     """
     try:
         available = _get_share_groups()
         group_ids = _resolve_share_group_ids(groups or [], available)
         if everyone and "everyone" not in group_ids:
             group_ids.append("everyone")
-        state = api_put_json(f"/api/sharing/data_app/{slug}", {"group_ids": group_ids})
+        state = api_put_json(
+            f"/api/sharing/data_app/{slug}",
+            {"group_ids": group_ids, "confirm_broad_share": confirm_broad_share},
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_share({slug})", exc)) from exc
     return _share_state_dict(state, available)
 
 
 @tool(read_only=False, idempotent=True)
-def data_app_set_data_identity(slug: str, data_identity: Literal["owner", "viewer"]) -> dict:
+def data_app_set_data_identity(
+    slug: str, data_identity: Literal["owner", "viewer"], confirm_broad_share: bool = False
+) -> dict:
     """Set which identity a hosted data app's own data calls run as — app owner or Admin only.
 
     ``"owner"`` (today's default) runs the app's server-side data calls as its
@@ -1173,8 +1420,13 @@ def data_app_set_data_identity(slug: str, data_identity: Literal["owner", "viewe
     the creator. Redeploys the app when it's already running.
 
     Args:
-        slug:          The app's slug.
-        data_identity: ``"owner"`` or ``"viewer"``.
+        slug:                The app's slug.
+        data_identity:       ``"owner"`` or ``"viewer"``.
+        confirm_broad_share: Required (``True``) if setting ``"owner"`` would
+                              leave an ALREADY broadly-shared app with data
+                              packages declared — raises a
+                              ``broad_share_needs_confirmation`` error
+                              otherwise (issue #2554).
 
     Returns the updated app dict plus
     ``{"redeploy": {"triggered": bool, "ok"?: bool, "detail"?: str}}``. Mirrors
@@ -1183,9 +1435,48 @@ def data_app_set_data_identity(slug: str, data_identity: Literal["owner", "viewe
     instance raises a ``requires_postgres_backend`` error.
     """
     try:
-        return api_patch_json(f"/api/data-apps/{slug}", {"data_identity": data_identity})
+        return api_patch_json(
+            f"/api/data-apps/{slug}",
+            {"data_identity": data_identity, "confirm_broad_share": confirm_broad_share},
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_set_data_identity({slug})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_set_data_package_ids(slug: str, package_ids: list[str], confirm_broad_share: bool = False) -> dict:
+    """Declare which data package(s) a LINKED data app is built on — app owner or Admin only.
+
+    Purely declarative metadata (issue #2554): it does not narrow what the
+    app itself can read and nothing enforces it. **Linked apps only** — a
+    hosted app declares this in its own repo's ``agnes-config/tables.json``
+    instead, applied automatically on every deploy; calling this on a
+    hosted app raises a ``hosted_app_data_package_ids_via_deploy`` error.
+
+    Args:
+        slug:                The LINKED app's slug.
+        package_ids:         The full desired list of ``data_packages.id``
+                              values (replaces whatever was declared before;
+                              ``[]`` clears it).
+        confirm_broad_share: Required (``True``) if declaring a non-empty
+                              ``package_ids`` would leave an ALREADY
+                              broadly-shared, ``owner``-identity app with
+                              packages declared — raises a
+                              ``broad_share_needs_confirmation`` error
+                              otherwise (issue #2554).
+
+    Returns the updated app dict. Mirrors ``PATCH /api/data-apps/{slug}``
+    and ``agnes app set-data-packages``. Postgres-backed instances only (A3
+    PG-first ratchet) — a DuckDB-backed instance raises a
+    ``requires_postgres_backend`` error.
+    """
+    try:
+        return api_patch_json(
+            f"/api/data-apps/{slug}",
+            {"data_package_ids": package_ids, "confirm_broad_share": confirm_broad_share},
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_set_data_package_ids({slug})", exc)) from exc
 
 
 @tool(read_only=True)
@@ -1294,6 +1585,50 @@ def data_app_table_delete(slug: str, table: str) -> dict:
     return {"status": "deleted"}
 
 
+#: App states the proxy already serves, i.e. the ones a preview iframe can be
+#: pointed straight at. A COPY of ``app.api.data_apps.REACHABLE_STATES``: this
+#: module also runs on an analyst's laptop and must not import the server side
+#: (duckdb, the repositories) — the same reason
+#: ``_dynamic_passthrough.passthrough_annotations`` is a copy rather than an
+#: import. ``tests/test_data_apps_preview.py`` pins the two to the same set.
+_PREVIEW_SERVED_STATES = frozenset({"running", "sleeping", "deploying"})
+
+
+def _live_preview_url(slug: str) -> str | dict | None:
+    """``/apps/<slug>/`` when the proxy would already serve this app, the
+    ``data_apps_disabled`` payload when the feature is off, else ``None``
+    (open the placeholder instead).
+
+    Keyed on the app's STATE, not on the serialized ``reachable`` flag: that
+    one also requires ``hosted_serving_possible()``, a gate the preview iframe
+    is exempt from because it carries a per-app ``data-app-preview:<slug>``
+    token. An instance with no ``subdomain_base`` previews fine.
+
+    ``data_apps_disabled`` is reported, not swallowed. It used to fall into
+    the soft-fail below, which was only harmless while the caller always made
+    a SECOND call carrying a ``url`` — that one hits the grant endpoint and
+    surfaces the refusal. The one-call flow this lookup exists to enable
+    removes that second chance, so absorbing the 404 here would leave the pane
+    spinning on "Setting up your app…" with nothing to recover from — caught
+    in review on this PR.
+
+    Everything else fails soft: a slug this caller cannot read, any other HTTP
+    error, or a body with no usable ``state`` returns ``None`` — i.e. the
+    placeholder pane this call opened before the lookup existed. The lookup
+    can make the preview better, never worse.
+    """
+    try:
+        row = api_get_json(f"/api/data-apps/{slug}")
+    except V2ClientError as exc:
+        return _data_apps_disabled_payload() if _is_data_apps_disabled(exc) else None
+    except Exception:
+        return None
+    if not isinstance(row, dict):
+        return None
+    state = str(row.get("state") or "")
+    return f"/apps/{slug}/" if state in _PREVIEW_SERVED_STATES else None
+
+
 @tool(read_only=False)
 def agnes_data_app_preview(slug: str, url: str = "") -> dict:
     """Open or refresh the in-chat split-pane preview of a hosted data app.
@@ -1302,19 +1637,32 @@ def agnes_data_app_preview(slug: str, url: str = "") -> dict:
     value verbatim into a directive the web chat frontend switches on (outside
     the web chat, e.g. a local terminal, the directive is inert).
 
-    Call this TWICE per preview cycle: first with an empty ``url`` (the default)
-    the moment a scaffold/dev deploy is kicked off — this opens a placeholder
-    pane immediately, before the app is reachable. Once the dev deploy is
-    healthy (poll ``data_app_get`` in short steps), call again with the real
-    ``url`` (typically ``/apps/<slug>/``) to swap the pane to the live app — the
-    second call mints a short-TTL scoped preview grant
+    To show an app that ALREADY EXISTS, call this ONCE with just the ``slug``.
+    An app the proxy serves (``running``/``sleeping``/``deploying``) goes
+    straight to the live pane: this resolves ``/apps/<slug>/`` itself and mints
+    a short-TTL scoped preview grant
     (``POST /api/data-apps/{slug}/preview-grant``) so the iframe loads without a
     cross-origin login.
 
+    **Never withhold this call while polling ``data_app_get`` for ``running``.**
+    A ``sleeping`` app is woken ONLY by an inbound request to the proxy, so that
+    poll waits on a state change that only the iframe it is gating can cause,
+    and the pane spins forever. The iframe's own load IS the wake: the proxy
+    answers a sleeping app with the holding page, whose JS polls ``/readiness``
+    and reloads.
+
+    Two calls are for AUTHORING, where the app does not exist yet. There the
+    first call (empty ``url``, the moment a scaffold/dev deploy is kicked off)
+    opens a placeholder pane immediately; once the dev deploy is healthy, call
+    again with the real ``url`` to swap the pane to the live app. An app that is
+    not up yet (``created``/``stopped``/``error``, or a slug this caller cannot
+    read) opens that same placeholder.
+
     Args:
         slug: The (draft or prod) app's slug.
-        url:  Empty (default) for the placeholder call; the app's URL (e.g.
-              ``/apps/<slug>/``) to swap to the live pane.
+        url:  Leave empty (default) and this resolves it — the live URL for an
+              app the proxy already serves, else a placeholder. Pass it
+              explicitly to force one; an explicit ``url`` always wins.
 
     Returns ``{"render": "data_app_preview", "slug", "url"}`` — ``url`` is
     ``null`` on the placeholder call. The live-URL call mints the scoped preview
@@ -1325,6 +1673,15 @@ def agnes_data_app_preview(slug: str, url: str = "") -> dict:
     ``data_apps_disabled`` payload (not an error) if data apps are disabled on
     this instance.
     """
+    if not url:
+        # An app the proxy already serves needs no placeholder handshake, and
+        # waiting for one DEADLOCKS on a sleeping app — see `_live_preview_url`.
+        # Resolved here so the fix holds whatever cadence the caller was told;
+        # failing soft keeps the placeholder.
+        resolved = _live_preview_url(slug)
+        if isinstance(resolved, dict):
+            return resolved  # data_apps_disabled — say so, don't spin
+        url = resolved or ""
     if not url:
         return {"render": "data_app_preview", "slug": slug, "url": None}
     try:
@@ -1468,6 +1825,9 @@ def run() -> None:
     a server outage or pre-Phase-2 image leaves the static tools above
     untouched (the dynamic helper logs to stderr and returns []).
     """
+    from cli import maintenance
+
+    maintenance.disable_wait()
     try:
         # Local import keeps the module's top-level import surface light
         # for callers that only need the static tools (or import this

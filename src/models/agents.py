@@ -222,6 +222,7 @@ class AgentArtifact(Base):
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
     )
+    turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class AgentMemory(Base):
@@ -242,6 +243,9 @@ class AgentMemory(Base):
     #: frozen DuckDB backend has no matching columns and drops both values.
     source_turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
     source_message_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    origin: Mapped[str | None] = mapped_column(String, nullable=True)
+    reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    replaces_id: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, server_default=text("'pending'"), nullable=False)
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
@@ -271,6 +275,11 @@ class AgentSchedule(Base):
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_status: Mapped[str | None] = mapped_column(String, nullable=True)
     last_job_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    #: Structured-output request carried on every dispatched job
+    #: (``migrations/versions/0164_sched_response_format.py``) — PG-only,
+    #: the DuckDB sibling has no column for it (A3 ratchet, see
+    #: ``src/repositories/agent_schedules.py``'s module docstring).
+    response_format: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
     )
@@ -323,6 +332,9 @@ class AgentRun(Base):
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     outcome_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     attention_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: The first tool call an unattended run had refused (0179) — what
+    #: "Allow the tool it needed" pre-selects. Null for every other run.
+    attention_tool: Mapped[str | None] = mapped_column(String, nullable=True)
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     acknowledged_by: Mapped[str | None] = mapped_column(String, nullable=True)
     error_code: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -339,4 +351,11 @@ class AgentRun(Base):
     __table_args__ = (
         Index("ix_agent_runs_agent_started", "agent_id", "started_at"),
         Index("ix_agent_runs_owner_status", "owner_user_id", "status"),
+        # The activity surface's two reads (migration 0148): "how did this
+        # schedule go last time" seeks on the equality pair with the ordering
+        # already in the index, and "which conversations did nobody start" is
+        # an IN over session_id. Without them both were sequential scans over
+        # the one table in this feature with no natural ceiling.
+        Index("ix_agent_runs_trigger", "trigger_kind", "trigger_ref", "started_at"),
+        Index("ix_agent_runs_session", "session_id"),
     )

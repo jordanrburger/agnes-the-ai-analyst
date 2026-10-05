@@ -106,10 +106,9 @@ A late cut is now a *documentation* delay and nothing more — analysts keep
 getting CLI updates either way.
 
 **Every workflow that publishes an image stamps, from one source of
-monotonicity.** `image-rich.yml` and `keboola-deploy.yml` also build and serve
-the CLI wheel, so leaving them unstamped would freeze their instances'
-analysts on an old CLI in exactly the way described above, just on another
-channel. All three workflows derive `N` from the same place — the Actions run id,
+monotonicity.** `image-rich.yml` also builds and serves the CLI wheel, so
+leaving it unstamped would freeze its instances' analysts on an old CLI in
+exactly the way described above, just on another channel. Both workflows derive `N` from the same place — the Actions run id,
 `$(date -u +%Y.%m).${GITHUB_RUN_ID}`.
 
 That uniformity is load-bearing, not tidiness. An analyst has one CLI install
@@ -147,29 +146,34 @@ free here — PyPI would reject one.
 
 ### What is automatic, and the one step that is not
 
-The release runs itself end to end. Nothing below needs a person once the
-bot credential in *The approval is automatic too* is configured:
+Every step but one runs itself once the bot credential in *The approval is
+automatic too* is configured. The one left to a person is putting the cut in
+the merge queue:
 
 | Step | Who |
 |---|---|
 | Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, 05:00 UTC |
-| Approve it and queue it, against the commit verified | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists |
-| Approve the cut PR | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
-| Merge it | the merge queue, as soon as the approval lands |
+| Approve it against the commit verified, and start its parked CI run | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
+| Queue it | **a person** — `gh pr merge <N> --merge` once its checks are green and the approval names the current head |
+| Merge it | the merge queue, once the required checks pass on `main` + the cut |
 | Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry | `tag-release.yml`, fired by the version bump landing on `main` |
 
 `tag-release.yml` used to be dispatch-only, and at this repo's throughput
 nobody ran it: tags, Releases and registry publishes simply did not happen. It
 now also triggers on a push to `main` that touches `pyproject.toml`, and its
 `detect` job proceeds only when that push actually **changed** the version, so
-a dependency bump or a tool-table edit is a no-op. It tags `github.sha`
-explicitly rather than main's HEAD, so a PR merging seconds after the cut
-cannot make it tag the wrong commit. Manual dispatch still works and is the
-repair path.
+a dependency bump or a tool-table edit is a no-op. It tags the commit that
+moved the version, found among every commit the push brought to `main`
+(`scripts/ci/find_version_bump.py`), rather than main's HEAD: the merge queue
+can land the cut together with later pull requests in one push, and the head
+commit alone then shows no version change. Manual dispatch still works and is
+the repair path; pass `-f target=<the cut's merge commit>`, since the default
+target is main's HEAD.
 
 **Two releases at once.** Firing automatically makes overlap possible where a
 hand-dispatched workflow made it unlikely, so two details exist for it. The
-concurrency group is keyed **per release** (`inputs.tag || github.sha`), never
+concurrency group is keyed **per release** (`tag-release-${{ needs.detect.outputs.tag }}`,
+the version being tagged, on the job rather than the workflow), never
 workflow-wide: an Actions group holds one running and one pending run and a
 new run *replaces* the pending one, so a single group would let an unrelated
 `pyproject.toml` push evict a queued release, which would then never be tagged
@@ -220,9 +224,11 @@ things close it together:
   `commit_id`, so it *records* which commit was verified;
 - every poll compares that commit against the current head and **withdraws**
   the approval the moment they differ, rather than re-deriving anything;
-- the cut is **queued in the same run that verified it**, and a merge-queue
-  entry is pinned to its commit — so a branch that moves is dropped from the
-  queue instead of riding a check it never had.
+- the cut is **queued by a person, never by the approver**, and a
+  merge-queue entry is pinned to the commit it was made at — so a branch
+  that moves afterwards is dropped from the queue instead of riding a check
+  it never had. What the person closes is the gap before the next poll:
+  queue only when the approval names the current head commit.
 
 That last point is why `daily-cut.yml` deliberately does **not** arm
 auto-merge. Auto-merge is a standing instruction to merge whenever the gates
@@ -252,8 +258,13 @@ To enable it:
    access to this repository. A human's PAT works but ties the release to one
    person's account; a machine user is the point.
 2. As that user, create a fine-grained PAT scoped to this repository with
-   **Pull requests: read and write**. Nothing else is needed — the token
-   approves, it never pushes.
+   **Pull requests: read and write** and **Actions: read and write**. The
+   token never pushes; it approves the PR with the first permission and
+   starts the parked `pull_request` run with the second (§ A cut PR's CI
+   arrives parked). A token carrying only the first still approves, and the
+   cut then waits on the click instead of the review. Do not add
+   **Contents**: it is what a merge-queue entry needs, and queueing the cut
+   is deliberately left to a person.
 3. Add it as `RELEASE_CUT_APPROVE_TOKEN` under *Settings → Environments →
    `devin-bridge` → Environment secrets*, and set that environment's
    deployment-branch policy to **main only**. The policy is what stops a
@@ -329,9 +340,14 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   head "diverged" rather than "ahead" — been analysed by Devin without a new
   issue posted at it (Devin's own "Devin Review" commit status on the head is the
   witness — only a status the Devin app itself created counts, never one merely
-  named like it). A head Devin never analysed still needs a fresh verdict or a person. An outside collaborator's PR needs a human approval; so does the cut
-  PR (its commits are `github-actions[bot]`'s own, which the bridge cannot
-  self-approve). A blocked PR names that approver.
+  named like it). A finding answered without a push (the description, a question,
+  a won't-fix) counts too once Devin's review of the current head has a resolved
+  thread for every finding it counted, so no empty commit is needed. A head Devin
+  never analysed still needs a fresh verdict or a person. An outside collaborator's PR needs a human approval. The cut PR is
+  approved by `release-cut-approve.yml` instead (its commits are
+  `github-actions[bot]`'s own, which the bridge cannot self-approve), and by
+  a person only while that workflow has no token. A blocked PR names that
+  approver.
 - **The cut PR rides the same queue.** Queue it after the feature PRs you
   want in that version have landed. A fragment merged after the cut PR opened
   is a new file under `changelog.d/` and does not collide with the cut branch;
@@ -346,8 +362,7 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   the "bypass rules" checkbox), which skips the queue and the review rule;
   classic branch protection still requires `test` and `docker-build` green,
   so a bypass merge is "not re-tested against current `main`", never
-  "untested". Legitimate reasons: a hotfix, the cut PR (its bot commits can
-  never get the bridge's approval), or a PR Devin never ANALYSED after its
+  "untested". Legitimate reasons: a hotfix, or a PR Devin never ANALYSED after its
   last push (no "Devin Review" status on the head) and so has no approval.
   A rebased PR whose head Devin did analyse is not such a case — the bridge
   approves it once every thread is resolved. Put the
@@ -362,22 +377,24 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
 
 Merging the cut PR to `main` triggers `release.yml`'s ordinary push-to-main
 build (`:stable`, `:stable-YYYY.MM.N`) — no extra step needed for the image.
-The semver tag + GitHub Release are **not** created automatically on merge;
-the cut PR's body carries the exact command to run afterward:
+The semver tag + GitHub Release are created automatically as well:
+`tag-release.yml` fires on the push to `main` that changed
+`pyproject.toml`'s version (its `detect` job proves the version moved — see
+§ What is automatic, and the one step that is not). If that run ever fails,
+the repair is the manual dispatch the cut PR's body also carries:
 
 ```bash
-gh workflow run tag-release.yml -f tag=vX.Y.Z
+gh workflow run tag-release.yml -f tag=vX.Y.Z \
+  -f target=$(gh pr view <cut PR> --json mergeCommit --jq .mergeCommit.oid)
 ```
 
-(`target` defaults to `main`'s current HEAD, which is correct immediately
-after merging the cut PR, as long as nothing else merged in between.)
+(Name the cut's merge commit. `target` defaults to `main`'s current HEAD,
+which is wrong whenever anything merged after the cut, including a PR the
+merge queue landed in the same push; validation then refuses it.)
 `tag-release.yml` validates the tag against `pyproject.toml` and the
 `CHANGELOG.md` section at the target commit before creating anything
 server-side; re-dispatching is safe (see the workflow's own comments for the
-repair semantics). This is a deliberate choice over tag-on-merge automation:
-a merge-commit-triggered auto-tag would need to re-derive "is this push a
-cut" from the diff to avoid tagging every `main` push — more moving parts
-than a copy-pasteable command in a PR body a human is already reading. The
+repair semantics). The
 rest of the post-merge sequence (rollback-on-smoke-fail, manual rollback,
 weekly pruning) is unchanged — see below.
 
@@ -468,8 +485,10 @@ writes that field, there is no drift to reconcile and no need to cross-check
   added in #2339): fix what Devin flagged, push, wait for the re-review. The
   approval persists across later pushes and falls only to a later Devin
   review that lists issues. An outside
-  collaborator's PR and the cut PR need a person other than the author to
-  approve (`gh pr review <N> --approve`).
+  collaborator's PR needs a person other than the author to approve
+  (`gh pr review <N> --approve`); the cut PR is approved by
+  `release-cut-approve.yml`, and needs that person only while the workflow
+  has no token.
 - **Other people's PRs you're taking over**: dismiss any prior
   CHANGES_REQUESTED reviews (yours or someone else's) before the queue will
   take the PR; after pushing your fixes, wait for Devin's verdict (member PR)
@@ -500,10 +519,13 @@ writes that field, there is no drift to reconcile and no need to cross-check
   is not a required check either, but its clean verdict is what supplies the
   approving review an organization member's PR needs to enter the queue (see
   § Landing PRs through the merge queue).
-- **`enforce_admins: true`** in branch protection means `--admin` flag on
-  `gh pr merge` does NOT bypass. Don't try; just fix the underlying block.
-- **A cut PR's CI needs one click before it can merge.** See § A cut PR
-  arrives with its CI unapproved below.
+- **`--admin` is not a general escape hatch.** Only members of the `internal`
+  team can bypass the ruleset (`gh pr merge --admin` or the "bypass rules"
+  checkbox — see § Landing PRs through the merge queue for when that is
+  legitimate); for everyone else the flag does nothing, so fix the underlying
+  block instead.
+- **A cut PR's CI arrives parked, not missing.** `release-cut-approve.yml`
+  starts it; see § A cut PR's CI arrives parked below.
 - **`lint-workflows.yml` is advisory.** Triggered on changes to
   `.github/workflows/**` or `scripts/ops/**.sh`. Runs `actionlint` on
   workflow YAMLs + `shellcheck --severity=warning` on freestanding ops
@@ -513,34 +535,46 @@ writes that field, there is no drift to reconcile and no need to cross-check
   warning+ severity — info/style findings ride through, real bugs break
   CI.
 
-### A cut PR arrives with its CI unapproved
+### A cut PR's CI arrives parked
 
 `daily-cut.yml` opens the cut PR as `github-actions[bot]`, and GitHub queues
-the `pull_request` workflow run for a bot-opened PR in **`action_required`**
-— created, but not started. Until someone clicks **Approve and run
-workflows** on it, `test` and `docker-build` never report, so `gh pr merge`
-answers:
+the `pull_request` workflow run of a bot-opened PR in **`action_required`**
+— created, but not started. While it sits there `test` and `docker-build`
+never report, so `gh pr merge` answers:
 
     405  Repository rule violations found
          2 of 2 required status checks are expected
 
-That is the whole thing: one click, then merge normally. Nothing is broken
-and no special privilege is involved — the run exists and is waiting.
+Nothing is broken and no special privilege is involved: the run exists and
+is waiting for **Approve and run workflows**.
 
-**If you are not a human, you cannot give that click.** The REST equivalent,
+**`release-cut-approve.yml` gives that click**, in the same poll in which it
+verifies the cut's content and on the same commit — the diff it just
+accepted is a version bump plus `changelog.d/` deletions, so the workflows
+it starts cannot be anything but `main`'s own. On a healthy cut nobody sees
+this state for longer than one poll. Seeing it persist means the approver is
+unconfigured or failing, not that the PR is wrong; read its log.
+
+**Which identity gives the click matters.** The REST form,
 `POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve`, answers
 
     403  Resource not accessible by integration
 
-to an integration token — the `actions: write` permission an app can be
-granted does not cover approving a queued-for-approval run. There is no
-token scope to add and no retry that helps. So a non-human release driver
-should not open a cut through `daily-cut.yml` at all and then get stuck one
-click short of merging; take the § Emergency path when Actions dispatch
-isn't available above instead. Cutting by hand with `scripts/release_cut.py`
-and opening the PR under your own identity produces the *same* diff, and its
-`pull_request` run starts immediately — the queue-for-approval rule keys on
-who opened the PR, not on what the branch contains. 0.97.0 shipped this way.
+to an *integration* token — the `actions: write` permission an app can be
+granted does not cover starting a parked run, and there is no scope to add.
+A **user** PAT with write access answers `200`, which is why the approver
+spends `RELEASE_CUT_APPROVE_TOKEN` on this and never `github.token`. That
+PAT needs **Actions: read and write** as well as pull-request write; without
+it the approver logs `could not start parked run` every poll and the cut
+waits for a person after all. By hand, that person's command is:
+
+    gh api -X POST repos/<owner>/<repo>/actions/runs/<run_id>/approve
+
+Cutting by hand with `scripts/release_cut.py` and opening the PR under your
+own identity side-steps the parking entirely — the rule keys on who opened
+the PR, not on what the branch contains, so that run starts immediately.
+0.97.0 shipped this way, and § Emergency path when Actions dispatch isn't
+available above is the same route.
 
 **Until 2026-09-07 the same 405 had a second, unrelated cause: a branch that
 was behind.** Branch protection's "require branches to be up to date" rule
@@ -549,7 +583,7 @@ and `docker-build` were green — but whose head predated the latest `main` —
 was refused with that identical message, and the fix was to update the branch.
 That rule is off now and the merge queue tests the merged result itself, so a
 PR reading `mergeable_state: behind` is not refused: queue it. If you still
-see the 405 on a behind PR, the cause is the unapproved-run one above (check
+see the 405 on a behind PR, the cause is the parked-run one above (check
 `blocked` and the never-reported checks), never the staleness. Worth stating
 because the message names neither cause, so the one that comes to mind is
 whichever you debugged last — and this one no longer exists.
@@ -725,11 +759,25 @@ the on-VM Postgres side-car.
 
 **Auto-rollback on smoke failure.** On `main` pushes, after `:stable` is
 published, the `smoke-test` job pulls the just-built image and runs
-`scripts/ops/post-deploy-smoke-test.sh` inside a docker-compose stack. If
+`scripts/smoke-test.sh` against a docker-compose stack. If
 that job fails, the `rollback-on-smoke-fail` job calls the reusable
 `rollback.yml` workflow (see below) which re-points `:stable` and `:rapid`
 to the previous known-good build, marks the failed image as `:deprecated-*`,
 and opens a tracking issue labeled `bug`.
+
+The workflow's concurrency group is one per ref, but `cancel-in-progress`
+is off on `main` (#2735). A run on `main` that has started always completes:
+by the time the next merge lands, `build-and-push` has usually already
+published `:stable`/`:rapid`, and cancelling the run at that point killed
+`smoke-test` and left `rollback-on-smoke-fail` skipped, so an image reached
+every rapid-channel instance without the only automatic gate finishing.
+Main pushes now queue instead: GitHub runs one at a time, keeps at most one
+pending run, and a newer push replaces a pending one that has not started
+(that commit publishes nothing of its own and is carried by the newer build).
+The queue is also what keeps the floating tags monotonic: two overlapping main
+builds could otherwise finish out of order and the older one would re-point
+`:stable`/`:rapid` back to itself. Feature branches keep cancelling
+superseded runs, which is the force-push dedup the group was written for.
 
 ### `rollback.yml` — reusable + manual rollback
 
@@ -769,8 +817,7 @@ Notes:
   a mid-step interruption leaves production healthy with at-worst missing
   audit metadata.
 - Concurrency: `cancel-in-progress: false` (overrides the caller workflow's
-  cancellation policy) so a subsequent push to `main` won't kill a
-  rollback mid-flight.
+  cancellation policy) so a rollback is never killed mid-flight.
 
 ### `promote-daily.yml` — the daily delivery channel
 
@@ -780,7 +827,7 @@ follows is the tag its `AGNES_TAG` names — nothing else on the VM records it:
 | Channel | Pin (`image_tag`) | Upgrades |
 |---|---|---|
 | rapid | `rapid` | every `main` merge, within ~5 min |
-| daily | `daily` | once a day, at 05:00 UTC |
+| daily | `daily` | once a day, at 03:00 UTC |
 
 `:stable` is the older name of the rapid channel and still moves with it on
 every `main` merge (both tags are pushed by `release.yml`, and `rollback.yml`
@@ -801,15 +848,15 @@ Artifact Registry mirror, so a mirror-backed instance pins `daily` (or its
 older name `standard`) or a CalVer tag, never `rapid`.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
-plus the Artifact Registry mirror when configured) at the digest `:rapid` holds at
-that moment (midnight in New York under EST, 01:00 under EDT). Nothing
-changes on the VM: `agnes-auto-upgrade.sh` keeps its 5-minute tick
-(self-healing included) and sees a new `:daily` digest once a day. A build
-that `rollback.yml` reverts before 05:00 UTC never reaches daily instances. A
-build still in its smoke test at 05:00 UTC can be promoted before it is
-rolled back; revert `:daily` as shown below.
+plus the Artifact Registry mirror when configured) at the digest `:rapid` holds
+at that moment, 03:00 UTC — 05:00 CEST / 04:00 CET. Nothing changes on the VM:
+`agnes-auto-upgrade.sh` keeps its 5-minute tick (self-healing included) and
+sees a new `:daily` digest once a day. A build that `rollback.yml` reverts
+before 03:00 UTC never reaches daily instances. A build still in its smoke test
+at 03:00 UTC can be promoted before it is rolled back; revert `:daily` as shown
+below.
 
-**Promote now** instead of waiting for 05:00 UTC:
+**Promote now** instead of waiting for 03:00 UTC:
 
 ```bash
 gh workflow run promote-daily.yml \
@@ -841,27 +888,6 @@ instance follows (it equals `image_tag`, because a deployment's `.env` sets
 `sha-<commit>-<suffix>` for a rich image), and `channel` is the BUILD
 channel baked in at build time (`stable`/`dev`) — the same on both delivery
 channels.
-
-### `keboola-deploy.yml` — tag-triggered, explicit deploy only
-
-Runs **only** on git tags matching `keboola-deploy-*`. Publishes:
-- `:keboola-deploy-<git-tag-suffix>` — immutable, tied to the exact commit
-- `:keboola-deploy-latest` — floating alias the consumer pins to
-
-**Operator workflow:**
-```bash
-git checkout <commit-or-branch>
-git tag keboola-deploy-<descriptive-name>
-git push origin keboola-deploy-<descriptive-name>
-# → workflow builds + publishes both tags
-# → VM cron picks up :keboola-deploy-latest within ~5 min
-# → manual cron trigger (skip the wait): sudo /usr/local/bin/agnes-auto-upgrade.sh on the VM
-```
-
-Use this when the consumer (e.g. a customer dev VM) needs
-**deploy-when-I-decide** semantics — no surprise rollouts from upstream branch
-pushes by other contributors. The infra repo pins
-`image_tag = "keboola-deploy-latest"` on the relevant VM.
 
 ### `prune-dev-tags.yml` — weekly CalVer + GHCR housekeeping
 
@@ -905,11 +931,43 @@ is published as `infra-vMAJOR.MINOR.PATCH` git tags (separate from app CalVer
 tags). Bump on any module-API change; downstream infra repos pin to the tag in
 their `source = "github.com/keboola/agnes-the-ai-analyst//infra/modules/customer-instance?ref=infra-v1.X.Y"`.
 
-After merging a module change to `main`:
+After merging a module change to `main`, publish the tag with the script —
+never `git tag` by hand:
+
 ```bash
-git tag infra-vX.Y.Z origin/main
-git push origin infra-vX.Y.Z
+scripts/release-infra-module.sh infra-vX.Y.Z          # --dry-run to rehearse
 ```
+
+Or run the **Release infra module** workflow (`workflow_dispatch`), which wraps
+the same script.
+
+The tag it creates points at a commit whose tree holds *only* `infra/modules`,
+so a consumer that adds `&depth=1` fetches ~600 KB instead of cloning the
+repository (measured: 11 s against 148 s). Every module keeps its original path
+inside that tree — `customer-instance` and `cloud-pg` ship together, because
+`cloud-pg`'s README has consumers pin both to the same tag — so a pin without
+`&depth=1` resolves exactly as before. Existing consumers need no change, and
+adopting the flag is per-repo and optional:
+
+```hcl
+source = "github.com/keboola/agnes-the-ai-analyst//infra/modules/customer-instance?ref=infra-vX.Y.Z&depth=1"
+```
+
+The published commit carries its source commit as parent, so `git log infra-vX.Y.Z`
+still shows where the module came from.
+
+Because that tree holds only the module, it carries no `.github/workflows`, and
+GitHub reads a tag push's workflows from the tagged commit — so pushing the tag
+starts no workflow run at all. Propagation is therefore asked for by name:
+`propagate-infra-tag.yml` takes a `workflow_dispatch` with the tag, the workflow
+dispatches it after the push, and the script does the same when `gh` is
+available (otherwise it prints the command).
+
+The workflow needs the **`INFRA_TAG_PUSH_TOKEN`** repository secret (fine-grained
+PAT with `Contents:write` **and** `Actions:write` on this repo). `GITHUB_TOKEN`
+would work for neither half: GitHub starts no workflow run from an event a
+`GITHUB_TOKEN` created, which covers both the tag push and the dispatch. Without
+the secret the workflow refuses and the local script remains the way to publish.
 
 ### Replacing a VM after a startup-script change
 

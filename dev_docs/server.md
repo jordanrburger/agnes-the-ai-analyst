@@ -66,19 +66,21 @@ Application logs are written to stdout/stderr and captured by Docker.
 
 ```bash
 # Quick check
-curl https://your-instance.example.com/health
+curl https://your-instance.example.com/api/health
 
 # With response body
-curl -s https://your-instance.example.com/health | python3 -m json.tool
+curl -s https://your-instance.example.com/api/health | python3 -m json.tool
 ```
 
 Expected response:
 ```json
-{"status": "ok"}
+{"status": "ok", "db_schema": "ok", ...}
 ```
 
-The `/health` endpoint also checks DuckDB connectivity and returns `503` if
-the database is unavailable.
+The `/api/health` endpoint also runs the system-DB schema check and reports
+`"status": "unhealthy"` (still HTTP 200) when it fails; `/healthz` and `/readyz`
+are the unauthenticated load-balancer probes, and `/api/health/detailed`
+(Bearer token) has per-service detail.
 
 ## Data Sync
 
@@ -88,8 +90,9 @@ the database is unavailable.
 # Via API
 curl -X POST http://localhost:8000/api/sync/trigger
 
-# Sync a single table
-curl -X POST "http://localhost:8000/api/sync/trigger?table=table_name"
+# Sync a single table (table ids go in the JSON body)
+curl -X POST http://localhost:8000/api/sync/trigger \
+  -H "Content-Type: application/json" -d '{"tables": ["table_name"]}'
 ```
 
 ### Check sync status
@@ -291,27 +294,26 @@ Receives webhooks from Atlassian Jira for real-time issue sync.
 
 ### Configuration
 
-Add to `.env`:
+Set the two secrets in the server vault (they are never returned by any
+endpoint):
 ```bash
-JIRA_WEBHOOK_SECRET=<generate with: python -c "import secrets; print(secrets.token_hex(32))">
-JIRA_API_TOKEN=<API token from https://id.atlassian.com/manage-profile/security/api-tokens>
+agnes admin jira-secret set webhook_secret   # generate with: python -c "import secrets; print(secrets.token_hex(32))"
+agnes admin jira-secret set api_token        # from https://id.atlassian.com/manage-profile/security/api-tokens
 ```
 
-Add to `config/instance.yaml`:
-```yaml
-jira:
-  domain: "your-org.atlassian.net"
-  email: "integration-user@your-domain.com"
-  webhook_secret: "${JIRA_WEBHOOK_SECRET}"
-  api_token: "${JIRA_API_TOKEN}"
-```
+Set the non-secret settings in the `jira` section of `/admin/server-config`
+(`jira.domain`, `jira.email`, and optionally `jira.cloud_id`,
+`jira.refresh_fields`, `jira.org_detail_fields`). All of them are read on every
+call, so no restart is needed. The legacy `JIRA_*` environment variables are
+still read while a value is missing from `instance.yaml` / the vault;
+`agnes admin jira-secret status` shows which source each value comes from.
 
 ### Jira webhook setup
 
 1. Go to Jira Admin > System > WebHooks
 2. Create new webhook:
    - **URL**: `https://your-instance.example.com/webhooks/jira`
-   - **Secret**: same value as `JIRA_WEBHOOK_SECRET`
+   - **Secret**: same value as the stored `webhook_secret`
    - **Events**: Issue created/updated/deleted, Comment created/updated, Attachment created
 
 ### Monitoring

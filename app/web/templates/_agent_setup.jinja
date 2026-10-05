@@ -270,7 +270,7 @@ My single-use setup code is <span id="agentPromptCode" data-revealed="false">&bu
             credentials: 'include',
         });
         if (resp.status === 401) {
-            window.location.href = '/login?next=' + encodeURIComponent(window.location.pathname);
+            window.location.href = '/login?next=' + encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
             throw new Error('redirecting to login');
         }
         if (!resp.ok) {
@@ -310,7 +310,11 @@ My single-use setup code is <span id="agentPromptCode" data-revealed="false">&bu
         var sel = card.querAll ? null : card.querySelector('.agent-tile.is-selected');
         return (sel && sel.getAttribute('data-label')) || 'Claude Code';
     }
+    function llmsPath() {
+        return card.getAttribute('data-selected-agent') === 'codex' ? '/llms.txt?agent=codex' : '/llms.txt';
+    }
     function syncPromptPreview() {
+        if (promptUrlEl) { promptUrlEl.textContent = origin + llmsPath(); }
         if (folderSpan) { folderSpan.textContent = currentFolder(); }
         if (agentSpan) { agentSpan.textContent = selectedAgentLabel(); }
     }
@@ -333,7 +337,7 @@ My single-use setup code is <span id="agentPromptCode" data-revealed="false">&bu
         // the one boundary (ask before adopting a non-empty folder). Wording
         // reviewed with an external model (GPT-6-Astra), 2026-09-03.
         var origin = window.location.origin;
-        return 'Set up ' + brand + ' from ' + origin + ' in ' + currentFolder() + ' using ' + origin + '/llms.txt: ' +
+        return 'Set up ' + brand + ' from ' + origin + ' in ' + currentFolder() + ' using ' + origin + llmsPath() + ': ' +
             'install the CLI if needed, prepare the workspace and download my authorized data; ' +
             'ask before adopting a non-empty folder, then show the exact command to open the workspace in a fresh ' +
             selectedAgentLabel() + ' session.\n' +

@@ -1,0 +1,3 @@
+### Fixed
+- **A large PDF, Word or PowerPoint file attached to a conversation that is already running now reaches the agent as extracted text.** Before, anything over 640 KB was never delivered to a running sandbox and the agent could only suggest starting a new conversation (a 3 MB CIM was enough to hit it). Agnes now passes the document's text as `uploads/<name>.txt` and tells the agent that images and charts are not included. Files whose text cannot be read, and other file types, behave as before.
+- Reading a document's text for that delivery is capped at two minutes; past it the file is reported as undelivered, as before.

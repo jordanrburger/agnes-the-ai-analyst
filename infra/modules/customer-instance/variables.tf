@@ -150,6 +150,10 @@ variable "prod_instance" {
     #      the session cookie then rides to every unrelated host under it)
     # Use `apps.<this VM's domain>`, never `apps.<registrable domain>`.
     data_apps_subdomain_base = optional(string, "")
+    # Artifacts reader host for THIS VM (needs the module-wide
+    # `artifacts_enabled`). Empty on prod falls back to the module-wide
+    # `artifacts_host`; see that variable. Must differ from `domain`.
+    artifacts_host = optional(string, "")
     # Opt-in embedded kai-agent turn engine on this VM (app >= the /api/kai
     # host wiring, app/api/kai.py). Per-VM (like dispatcher_enabled) so a
     # dev-first rollout doesn't touch prod. Brings up the engine + its own
@@ -195,7 +199,8 @@ variable "prod_instance" {
     # module-level kai_agent_image. Lets one VM run a newer engine build than
     # the rest — e.g. a build that has the sandbox-backend selector — without
     # moving every VM in the deployment at once.
-    kai_agent_image = optional(string, "")
+    kai_agent_image          = optional(string, "")
+    kai_agent_e2b_key_secret = optional(string, "")
     # Engine container resource ceilings, written to /opt/agnes/.env like
     # app_mem_limit above — per-VM TF fields and not .env hand-edits, because
     # the startup script rewrites .env from scratch on every boot and a
@@ -217,40 +222,24 @@ variable "prod_instance" {
     # without the URL simply never registers the tool server. Inert unless
     # kai_agent_enabled is also true on this VM.
     kai_agent_broker_mcp_enabled = optional(bool, false)
-    # Opt-in: let the engine's sandbox export its OWN spans (turn → step →
-    # tool) through this instance's OTLP broker route. Derives
-    # HOST_BROKER_OTLP_URL=<origin>/api/broker/otlp into the engine env, the
-    # same way kai_agent_broker_mcp_enabled derives the MCP URL. A deliberate
-    # flag rather than a side effect of otlp_endpoint, because the URL is a
-    # two-sided switch on the engine: its presence makes the sandbox
-    # initialize OTel AND makes `otlp` an active relay scope every turn needs
-    # a ticket for — set against an app older than the route that mints it
-    # (app >= 0.100, `POST /api/broker/otlp/v1/{signal}`) every turn fails
-    # before the prompt is sent. So: app first, then this flag. Requires
-    # kai_agent_enabled and otlp_endpoint on the same VM (validated below);
-    # startup-script-owned, lands on VM recreate.
+
     kai_agent_broker_otlp_enabled = optional(bool, false)
-    # Opt-in OpenTelemetry (OTLP/HTTP) export of this VM's LLM completions
-    # (docs/observability.md → "OpenTelemetry export"; app >= 0.98).
-    # `otlp_endpoint` is the collector's BASE URL — the SDK appends
-    # /v1/traces — and is not a secret. `otlp_headers_secret` names a Secret
-    # Manager secret whose value is the ENTIRE `OTEL_EXPORTER_OTLP_HEADERS`
-    # string (e.g. `Authorization=Bearer%20<token>`, W3C-baggage encoded);
-    # the module grants secretAccessor and the startup script fetches it at
-    # boot into /opt/agnes/.env with the runtime_secret_env escape set, so
-    # the credential never sits in Terraform state, VM metadata or a command
-    # line. `otlp_capture_content` also exports prompt and completion text
-    # (customer data — off by default; turn it on only where the collector
-    # may hold it). Per-VM so a dev pilot never reaches prod. All three are
-    # startup-script-owned: they land on VM recreate, not on apply.
-    otlp_endpoint        = optional(string, "")
-    otlp_headers_secret  = optional(string, "")
-    otlp_capture_content = optional(bool, false)
     # The instance label every log line (`env`) and every exported span
     # (`deployment.environment`) carries — written as AGNES_DEPLOYMENT_ENV.
     # Empty = this VM's name, which is what an operator filters on anyway
     # (until now the line was absent and the logs said `unknown`).
     deployment_env = optional(string, "")
+    # Per-VM additions to the module-wide `runtime_secret_env`, merged over
+    # it for THIS VM only. Same shape and rules; startup-script-owned, so it
+    # lands on VM recreate rather than on apply.
+    #
+    # It scopes which VM gets the .env LINE, not which VM may read the
+    # secret: every VM in this module call shares one SA (see the OAuth note
+    # in main.tf), so the grant is fleet-wide either way and a per-VM SA
+    # refactor is tracked separately. Every destination env var must be
+    # distinct across this map, the module-wide one and the multiline one —
+    # they share one .env namespace and a collision is refused at plan time.
+    runtime_secret_env = optional(map(string), {})
     # Opt-in extraction lane on this VM: a Redis coordination backend + the
     # `extraction-worker` compose service (AGNES_ROLE=worker), which makes the
     # deployment role-split. Per-VM (like dispatcher_enabled) and OFF by
@@ -468,16 +457,6 @@ variable "prod_instance" {
   }
 
   validation {
-    condition     = var.prod_instance.otlp_headers_secret == "" || var.prod_instance.otlp_endpoint != ""
-    error_message = "prod_instance.otlp_headers_secret is set but otlp_endpoint is empty — the headers are the collector's credential and mean nothing without a collector to send to."
-  }
-
-  validation {
-    condition     = var.prod_instance.otlp_endpoint == "" || can(regex("^https?://", var.prod_instance.otlp_endpoint))
-    error_message = "prod_instance.otlp_endpoint must be an http(s) URL — the collector's BASE URL, without the /v1/traces suffix the SDK appends itself."
-  }
-
-  validation {
     condition     = var.prod_instance.extraction_worker_replicas >= 1 && var.prod_instance.extraction_worker_replicas <= 32
     error_message = "prod_instance.extraction_worker_replicas must be between 1 and 32."
   }
@@ -493,8 +472,8 @@ variable "prod_instance" {
   }
 
   validation {
-    condition     = !var.prod_instance.kai_agent_broker_otlp_enabled || (var.prod_instance.kai_agent_enabled && var.prod_instance.otlp_endpoint != "")
-    error_message = "prod_instance.kai_agent_broker_otlp_enabled requires kai_agent_enabled = true and a non-empty otlp_endpoint on the same VM — the engine would arm an otlp relay scope against a broker route with no collector to forward to."
+    condition     = !var.prod_instance.kai_agent_broker_otlp_enabled || var.prod_instance.kai_agent_enabled
+    error_message = "prod_instance.kai_agent_broker_otlp_enabled requires kai_agent_enabled = true on the same VM — it configures the engine, which this VM does not run."
   }
 
 }
@@ -517,10 +496,15 @@ variable "dev_instances" {
     # silently drops attributes absent from the type during conversion, so a
     # caller's `data_disk_gb = 60` never reached the merge with dev_defaults
     # and every dev VM was stuck at the default. Same defaults as
-    # dev_defaults in main.tf. Growing `data_disk_gb` is an in-place GCE
-    # resize (no VM change); the filesystem still needs an online
-    # `resize2fs` on the VM afterwards — the startup script only formats a
-    # fresh disk. Shrinking is refused by GCE.
+    # dev_defaults in main.tf. Growing `data_disk_gb` is an in-place resize
+    # and leaves the VM running. The startup script grows the filesystem onto
+    # the bigger device, but only at boot, and this resource ignores
+    # `metadata_startup_script` changes — so a VM provisioned before that
+    # script version needs a replacement (`-replace`) to pick it up. On a
+    # running VM, `resize2fs /dev/disk/by-id/google-data` claims the space
+    # immediately and without an outage. A smaller value is not an in-place
+    # shrink: the provider plans a replacement of `google_compute_disk.data`,
+    # which destroys the instance's state.
     disk_size_gb = optional(number, 30)
     data_disk_gb = optional(number, 20)
     image_tag    = optional(string, "dev")
@@ -565,6 +549,9 @@ variable "dev_instances" {
     # Per-VM app origin base — see prod_instance for the DNS/TLS prerequisites
     # and the session-cookie widening this value drives.
     data_apps_subdomain_base = optional(string, "")
+    # Per-VM Artifacts reader host — see prod_instance. A dev VM does NOT
+    # inherit the module-wide `artifacts_host`; empty = Artifacts off here.
+    artifacts_host = optional(string, "")
     # Per-VM embedded kai-agent turn engine — see prod_instance for the
     # rationale. Same "must be on the type" rule as the fields above.
     kai_agent_enabled = optional(bool, false)
@@ -575,6 +562,7 @@ variable "dev_instances" {
     kai_sandbox_gateway_enabled = optional(bool)
     kai_sandbox_warm_pool       = optional(number, 0)
     kai_agent_image             = optional(string, "")
+    kai_agent_e2b_key_secret    = optional(string, "")
     # Engine resource ceilings — see prod_instance; same defaults, same
     # "must be on the type" rule.
     kai_agent_mem_limit    = optional(string, "2g")
@@ -583,16 +571,13 @@ variable "dev_instances" {
     # Engine → instance MCP tool surface — see prod_instance for the
     # rationale; same default, inert without kai_agent_enabled.
     kai_agent_broker_mcp_enabled = optional(bool, false)
-    # Engine sandbox → this instance's OTLP broker route — see prod_instance
-    # for the ordering contract; same default, inert without kai_agent_enabled
-    # and otlp_endpoint.
+
     kai_agent_broker_otlp_enabled = optional(bool, false)
-    # Per-VM opt-in OTLP export + deployment label — see prod_instance for
-    # the contract; same defaults, same "must be on the type" rule.
-    otlp_endpoint        = optional(string, "")
-    otlp_headers_secret  = optional(string, "")
-    otlp_capture_content = optional(bool, false)
-    deployment_env       = optional(string, "")
+    deployment_env                = optional(string, "")
+    # Per-VM additions to the module-wide `runtime_secret_env` — see
+    # prod_instance for the full contract (and for why this scopes the .env
+    # line, not read access); same default, same "must be on the type" rule.
+    runtime_secret_env = optional(map(string), {})
     # Opt-in extraction lane (Redis coordination + extraction-worker) — see
     # prod_instance for the full contract; same defaults ("auto" mem limit),
     # OFF by default so a module bump alone never moves existing VMs.
@@ -693,16 +678,6 @@ variable "dev_instances" {
   }
 
   validation {
-    condition     = alltrue([for d in var.dev_instances : try(d.otlp_headers_secret, "") == "" || try(d.otlp_endpoint, "") != ""])
-    error_message = "dev_instances[*].otlp_headers_secret is set but otlp_endpoint is empty — the headers are the collector's credential and mean nothing without a collector to send to."
-  }
-
-  validation {
-    condition     = alltrue([for d in var.dev_instances : try(d.otlp_endpoint, "") == "" || can(regex("^https?://", d.otlp_endpoint))])
-    error_message = "dev_instances[*].otlp_endpoint must be an http(s) URL — the collector's BASE URL, without the /v1/traces suffix the SDK appends itself."
-  }
-
-  validation {
     condition = alltrue([
       for i in var.dev_instances : i.extraction_worker_replicas >= 1 && i.extraction_worker_replicas <= 32
     ])
@@ -719,8 +694,8 @@ variable "dev_instances" {
   }
 
   validation {
-    condition     = alltrue([for d in var.dev_instances : !try(d.kai_agent_broker_otlp_enabled, false) || (try(d.kai_agent_enabled, false) && try(d.otlp_endpoint, "") != "")])
-    error_message = "dev_instances[*].kai_agent_broker_otlp_enabled requires kai_agent_enabled = true and a non-empty otlp_endpoint on the same VM — the engine would arm an otlp relay scope against a broker route with no collector to forward to."
+    condition     = alltrue([for d in var.dev_instances : !try(d.kai_agent_broker_otlp_enabled, false) || try(d.kai_agent_enabled, false)])
+    error_message = "dev_instances[*].kai_agent_broker_otlp_enabled requires kai_agent_enabled = true on the same VM — it configures the engine, which this VM does not run."
   }
 
 }
@@ -807,6 +782,107 @@ variable "keboola_stack_url" {
   description = "Keboola Stack URL (used when data_source = keboola)."
   type        = string
   default     = ""
+
+  # This value is written into `/opt/agnes/.env`, which the startup script
+  # later runs through `set -a; . .env` before `docker compose up` — and
+  # `pin_keboola_endpoints` additionally interpolates it into
+  # `config_endpoint_locks`. Either path would execute `$(...)` or a backtick
+  # as root during VM startup, so the same alphabet guard the two #2515
+  # inputs carry applies here: validating only those two left this one as the
+  # way around them (Devin Review on PR #2647).
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._:/-]*$", var.keboola_stack_url))
+    error_message = "keboola_stack_url may contain only letters, digits and . _ : / - — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
+  }
+}
+
+variable "pin_keboola_endpoints" {
+  description = <<-EOT
+    Pin the Keboola credential endpoints — `data_source.keboola.stack_url`,
+    `auth.keboola.stack_url`, `auth.keboola.oauth_host` — to
+    `keboola_stack_url` via AGNES_CONFIG_ENDPOINT_LOCKS (#2515). Those fields
+    are where the Storage token and the OAuth client secret are SENT, and
+    they are editable in /admin/server-config — so an admin could otherwise
+    redirect a credential they never see in clear. Pinned means: this value is
+    what the runtime uses, the admin panel renders the field read-only, and a
+    save touching it is refused (409).
+
+    OFF by default, and deliberately so. It asserts that ONE stack URL serves
+    this whole instance: both the data source and the auth provider, AND every
+    `source_connections` row of that type. Neither is a guarantee — an
+    instance whose `auth.keboola.*` points elsewhere would have its sign-in
+    re-pointed, and on a deployment that genuinely spans stacks (the registry
+    provisions one connection per Keboola project and they need not share a
+    stack) a connection on another stack stops resolving, loudly, rather than
+    being redirected. Turn it on per instance once you have confirmed the
+    single-stack assumption holds — the app-side default is "nothing pinned",
+    so until then behaviour is unchanged. A no-op unless `keboola_stack_url`
+    is set.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "config_endpoint_locks" {
+  description = <<-EOT
+    Extra AGNES_CONFIG_ENDPOINT_LOCKS entries, comma-separated
+    `<dotted.key.path>=<value>` (#2515), merged with whatever
+    `pin_keboola_endpoints` contributes. This is the escape hatch for
+    everything that convenience flag does not cover: `data_source.databricks.
+    host`, or a deployment whose auth stack differs from its data stack.
+
+    Only these six paths are lockable — `auth.keboola.stack_url`,
+    `auth.keboola.oauth_host`, `data_source.keboola.stack_url`,
+    `data_source.databricks.host`, `support.intake_url`,
+    `observability.otlp.endpoint`. Anything else is dropped by the app with a
+    warning naming the path. A pinned `observability.otlp.endpoint` may be a
+    private network address, and plain http to one.
+
+    A lock that cannot be applied FAILS OPEN: an entry that is malformed,
+    names a path outside that list, or gives one path two different values
+    is dropped with only a warning in the app log, and that field stays
+    admin-editable in /admin/server-config, so the credential sent to it is
+    not pinned. Check the log after changing this value.
+  EOT
+  type        = string
+  default     = ""
+
+  # The rendered startup script writes this into `/opt/agnes/.env`, which the
+  # same script later runs through `set -a; . .env` before `docker compose up`
+  # — so a value carrying `$(...)`, a backtick or a quote would execute as
+  # root during VM startup (Devin Review on PR #2636). The legal alphabet of a
+  # `<dotted.key.path>=<https url>` list has no shell metacharacter in it, so
+  # the value is held to that alphabet here, at the one place a human types
+  # it, rather than escaped somewhere downstream.
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._:/=,@%~+\\[\\]-]*$", var.config_endpoint_locks))
+    error_message = "config_endpoint_locks may contain only letters, digits and . _ : / = , @ % ~ + - [ ] (the brackets of an IPv6 address) — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
+  }
+}
+
+variable "llm_base_url_host_allowlist" {
+  description = <<-EOT
+    Hosts an `ai.provider: openai_compat` endpoint may be pointed at
+    (comma-separated `host[:port]`) — AGNES_LLM_BASE_URL_HOST_ALLOWLIST
+    (#2515). The resolved `ai.api_key` is sent there as a bearer token and
+    `ai.base_url` is admin-editable, so the destination is pinned by the
+    deployment rather than by whoever can reach the config editor.
+
+    DEFAULT-CLOSED on the app side: empty allows nothing. An instance on the
+    shipped `ai.provider: anthropic` never reads `base_url`, so leaving this
+    empty is correct for it; set it only when running a LiteLLM/vLLM/
+    OpenRouter endpoint.
+  EOT
+  type        = string
+  default     = ""
+
+  # Same reason as `config_endpoint_locks` above: this reaches a sourced
+  # `.env`, and a comma-separated `host[:port]` list (bracketed for IPv6) has
+  # no shell metacharacter in its alphabet.
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._:,\\[\\]-]*$", var.llm_base_url_host_allowlist))
+    error_message = "llm_base_url_host_allowlist may contain only letters, digits and . _ : , [ ] - — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
+  }
 }
 
 variable "image_repo" {
@@ -845,6 +921,10 @@ variable "caddy_image" {
     reference is refused: agnes-auto-upgrade pulls a moved tag but does not
     recreate the container for it, so a tag would not be a pin.
 
+    The image must run as root: the module pre-creates the host /data/caddy
+    that backs the container's /data as 0700 root:root, so a Caddy running as
+    any other uid cannot write its certificate store.
+
     Registry access: same rule as image_repo — a *-docker.pkg.dev host is
     authenticated with `gcloud auth configure-docker`; any other private
     registry needs pre-authenticated pull access on the VM.
@@ -860,6 +940,23 @@ variable "caddy_image" {
   validation {
     condition     = var.caddy_image == "" || can(regex("@sha256:[a-f0-9]{64}$", var.caddy_image))
     error_message = "caddy_image must be pinned by digest, ending in @sha256:<64 lowercase hex> with or without a :tag before it. A tag-only reference is refused because a moved tag would be pulled but not deployed: the auto-upgrade tick does not recreate the container for it."
+  }
+}
+
+variable "boot_image" {
+  description = <<-EOT
+    The Compute Engine image the VM's boot disk is created from, as
+    "<project>/<image>" or "<project>/<family>". The default keeps the
+    Ubuntu 24.04 LTS family, which the provider resolves when the VM is
+    created and does not follow afterwards. An exact image pins the operating
+    system; changing it replaces the VM.
+  EOT
+  type        = string
+  default     = "ubuntu-os-cloud/ubuntu-2404-lts-amd64"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]/[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.boot_image))
+    error_message = "boot_image must be \"<project>/<image or family>\", for example \"ubuntu-os-cloud/ubuntu-2404-noble-amd64-v20260918\"."
   }
 }
 
@@ -963,6 +1060,98 @@ variable "runtime_secret_env_multiline" {
   description = "Like `runtime_secret_env`, for MULTILINE secret values — e.g. the SharePoint combined cert+key PEM under SHAREPOINT_CERT_PRIVATE_KEY. The startup script base64-encodes the fetched value so it rides /opt/agnes/.env as a single line; the app decodes it on read (connectors/sharepoint/settings resolves either form). Store the secret in Secret Manager as the RAW value (the module does the encoding). Do not map the same secret name here and in `runtime_secret_env` — the module suppresses the duplicate IAM binding, but the two .env lines would fight."
   type        = map(string)
   default     = {}
+}
+
+variable "artifacts_enabled" {
+  description = <<-EOT
+    Provision the Artifacts feature's infrastructure for this customer:
+    a dedicated GCS bucket (versioned, uniform access, 30-day soft delete,
+    noncurrent versions purged after 30 days), an HMAC key on the VM
+    service account for S3-compatible access, and the two Secret Manager
+    secrets holding that key pair — auto-injected into every VM's
+    /opt/agnes/.env as AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY /
+    _SECRET_KEY through the existing `runtime_secret_env` mechanism.
+
+    Prerequisite: the Terraform deploy service account needs
+    `storage.hmacKeys.create` to create the HMAC key — grant
+    `roles/storage.hmacKeyAdmin` on the project (`roles/storage.admin` does
+    not include it; scripts/bootstrap-gcp.sh grants it). Without it the
+    apply fails with `Error 403: ... storage.hmacKeys.create access`.
+
+    On every VM that resolves a reader host (prod: `artifacts_host` below
+    or its own `prod_instance.artifacts_host`; a dev VM: only its own
+    `artifacts_host`) the startup script also turns the feature on:
+    AGNES_ARTIFACTS_ENABLED, AGNES_ARTIFACTS_HOST (read by the app AND by
+    the shipped Caddyfile's reader-host site block, which then gets its own
+    Let's Encrypt certificate) and the object-store settings, with a
+    per-VM prefix `agnes/artifacts/<vm name>` so instances sharing this
+    bucket never share object keys. No instance.yaml edit is needed. What
+    stays manual: a DNS record for each reader host pointing at that VM's
+    IP (this module manages no DNS; see docs/artifacts.md). The startup
+    script is ignore_changes on existing VMs — see the `-replace` note on
+    google_compute_instance.vm.
+
+    Off by default so existing customer-instance roots see no diff.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "artifacts_keep_bucket" {
+  description = <<-EOT
+    Keep the Artifacts bucket when `artifacts_enabled` is turned off. The
+    bucket holds every stored artifact, and without this flag disabling the
+    feature removes it from the plan (a non-empty bucket then fails the
+    destroy, an empty one is deleted). Set it to true in the same change
+    that sets `artifacts_enabled = false`; re-enabling later reuses the same
+    bucket instead of creating one with a new random suffix. Leave it false
+    on an instance that never enabled Artifacts, so no bucket is created.
+    The HMAC key, secrets (with the s3 backend) and IAM grant are still
+    removed on disable.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "artifacts_store_backend" {
+  description = <<-EOT
+    How the app reaches the Artifacts bucket. "s3" (default) uses the
+    GCS S3-interoperability endpoint with an HMAC key on the VM's service
+    account; the module mints the key, keeps it in two Secret Manager
+    secrets and writes it into the VM's .env. "gcs" uses Google's own
+    client with Application Default Credentials, so the VM's service
+    account is the identity and no HMAC key or secret exists; downloads
+    stream through Agnes because GCS cannot presign without a key.
+    Written into instance.yaml as `artifacts.object_store.backend` on
+    every boot of a VM that serves Artifacts, so the module owns it. The
+    image must ship the `gcs` backend. Switching an existing instance
+    changes nothing in the bucket, replaces each VM that serves Artifacts
+    so its new startup script runs, and switching to "gcs" deletes the
+    HMAC key and both secrets in the same apply.
+  EOT
+  type        = string
+  default     = "s3"
+  validation {
+    condition     = contains(["s3", "gcs"], var.artifacts_store_backend)
+    error_message = "artifacts_store_backend must be \"s3\" or \"gcs\"."
+  }
+}
+
+variable "artifacts_host" {
+  description = <<-EOT
+    Artifacts reader hostname for the PROD VM (e.g.
+    hub.agnes.example.com), written into its .env as AGNES_ARTIFACTS_HOST.
+    Module-wide by position only: it applies to prod, never to a dev VM
+    (two VMs claiming one hostname cannot both be reached) — a dev VM sets
+    its own `dev_instances[].artifacts_host`. A non-empty
+    `prod_instance.artifacts_host` wins over this. When
+    `artifacts_enabled = true`, at least one VM must resolve a host.
+  EOT
+  type        = string
+  default     = ""
+  # The "required when artifacts_enabled" rule lives as a lifecycle
+  # precondition on google_storage_bucket.artifacts (main.tf): a variable
+  # validation block may only reference the variable itself.
 }
 
 variable "firewall_ssh_source_ranges" {
@@ -1244,7 +1433,7 @@ variable "kai_agent_env" {
     dispatcher_policies. NON-SENSITIVE values only: the map lands in Terraform
     state and on the VM in plaintext.
 
-    The module derives HOST_MODULE/HOST_JWT_*/HOST_BROKER_LLM_URL/
+    The module derives HOST_MODULE/HOST_JWT_*/HOST_BROKER_LLM_URL/HOST_BROKER_GIT_URL/
     HOST_BROKER_TICKET_URL/HOST_WORKSPACE_URL/POSTGRES_URL/E2B_API_KEY; the
     engine additionally requires from this map at minimum:
       HOST_AGENT_IDENTITY  — the agent's persona line (host copy)

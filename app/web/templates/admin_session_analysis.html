@@ -108,6 +108,8 @@
 .sa-chip.bad{ background:var(--ds-accent-danger-bg); color:var(--ds-accent-danger-ink); border-color:var(--ds-accent-danger-line); }
 .sa-chip.warn{ background:var(--ds-accent-warn-bg); color:var(--ds-accent-warn-ink); border-color:var(--ds-accent-warn-line); }
 
+.sa-linklike{ background:none; border:0; padding:0; color:var(--ds-primary);
+  font:inherit; cursor:pointer; text-decoration:underline; }
 .sa-detail{ border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface);
   position:sticky; top:12px; max-height:calc(100vh - 40px); overflow:auto; }
 .sa-detail h3{ font-size:13px; font-weight:600; margin:0; padding:12px 16px; border-bottom:1px solid var(--ds-border);
@@ -137,6 +139,17 @@
 .sa-sortable{ cursor:pointer; user-select:none; }
 .sa-sortable:hover{ color:var(--ds-text-primary); }
 .sa-pager{ display:flex; gap:8px; align-items:center; justify-content:flex-end; margin-top:12px; font-size:12px; }
+
+/* Topics section (increment: session-analysis clustering). Same .sa-*
+   family as the rest of the page — the topic mix is a refinement of the
+   category mix above it, not a second visual language. */
+.sa-fact-note{ display:block; font-size:11px; color:var(--ds-text-muted); margin-top:2px; }
+.tp-badge{ display:inline-block; font-size:10px; text-transform:uppercase; letter-spacing:.3px;
+  padding:2px 6px; border-radius:999px; border:1px solid var(--ds-border); color:var(--ds-text-secondary);
+  margin-left:6px; }
+.tp-table tbody tr[data-topic-id]{ cursor:pointer; }
+.tp-drill-table{ margin:6px 0; }
+.tp-drill-table th, .tp-drill-table td{ padding:6px 10px; }
 </style>
 {% endblock %}
 
@@ -172,8 +185,8 @@
 
   <div id="sa-disabled" hidden>
     {% call ds.info_panel_accent(title="Session analysis is off", accent="info") %}
-      Set <code>session_analysis.enabled</code> in <code>instance.yaml</code> and restart to start
-      extracting facets. Any rows already stored are still shown below.
+      Set <code>session_analysis.enabled</code> in <code>instance.yaml</code> (or in Configure) to
+      start extracting facets; the schedule starts within about a minute. Any rows already stored are still shown below.
     {% endcall %}
   </div>
 
@@ -491,6 +504,7 @@
     el.querySelectorAll('.sa-cat-row').forEach((row) => {
       const go = () => {
         $('f-category').value = row.dataset.category;
+        unpinThread();
         convState.offset = 0;
         showView('conversations');
         loadConversations();
@@ -532,12 +546,40 @@
 
   // -- conversations ------------------------------------------------------
 
-  const convState = { offset: 0, limit: 20, rows: [], total: 0 };
+  const convState = {
+    // A facet's identity is (source, thread_id), never the id alone — the two
+    // corpora mint ids independently and may collide. The pin carries both.
+    pinnedThread: null, pinnedSource: null, offset: 0, limit: 20, rows: [], total: 0 };
 
   // The toolbar's window governs EVERY view. Omitting it here put a list of
   // all history beside overview and audit numbers scoped to the window, so
   // the same page disagreed with itself about what it was showing.
+  // Every control that asks a broader question releases the pin — a toolbar
+  // that silently kept answering about one conversation would look broken.
+  function unpinThread() {
+    if (!convState.pinnedThread) return;
+    convState.pinnedThread = null;
+    convState.pinnedSource = null;
+    convState.offset = 0;
+    history.replaceState(null, '', location.pathname);
+  }
+
   function convFilters() {
+    // A deep link pins ONE conversation, and pins it ALONE: the ordinary
+    // windowed first page may not contain it at all (older than the window,
+    // or three pages down), which leaves the reader comparing an open detail
+    // to a list that excludes it. The window goes too — the link carries no
+    // window, and a conversation older than the toolbar's would come back
+    // empty for the same reason.
+    if (convState.pinnedThread) {
+      const pinned = new URLSearchParams({ thread_id: convState.pinnedThread, limit: '1', offset: '0' });
+      // WITH its corpus: a chat id and an analyst id may be the same string,
+      // and the endpoint orders by conversation start, so an id-only request
+      // can hand back the OTHER corpus's conversation — the list would then
+      // show a different row from the detail the link just opened.
+      if (convState.pinnedSource) pinned.set('source', convState.pinnedSource);
+      return pinned;
+    }
     const p = new URLSearchParams({
       days: state.days,
       limit: String(convState.limit),
@@ -596,8 +638,14 @@
 
   function renderConversations() {
     const el = $('sa-convs');
-    $('sa-conv-count').textContent = convState.total
-      ? `${convState.total.toLocaleString()} conversation(s) match` : '';
+    $('sa-conv-count').innerHTML = convState.pinnedThread
+      ? 'One conversation, opened from a link — '
+        + '<button type="button" class="sa-linklike" id="sa-unpin">show the whole window</button>'
+      : (convState.total ? `${convState.total.toLocaleString()} conversation(s) match` : '');
+    const unpin = $('sa-unpin');
+    if (unpin) {
+      unpin.addEventListener('click', () => { unpinThread(); loadConversations(); });
+    }
     if (!convState.rows.length) {
       el.innerHTML = `<div class="sa-panel"><div class="sa-empty">No conversations match these filters</div></div>`;
       $('sa-detail').hidden = true;
@@ -646,6 +694,41 @@
   // Every stored facet, grouped. The page previously showed none of these —
   // the aggregate said WHAT the categories were, never why any one
   // conversation landed where it did.
+  // `?thread=<id>&source=<corpus>` opens one conversation directly — what the
+  // sessions browser links to when an operator clicks a verdict there and
+  // wants the rest of the facets behind it. The page keeps no other URL
+  // state, so this reads the parameter once at load and does nothing after.
+  async function openDeepLinkedThread() {
+    const p = new URLSearchParams(location.search);
+    const thread = p.get('thread');
+    if (!thread) return;
+    const q = new URLSearchParams({ thread_id: thread, limit: '1' });
+    const src = p.get('source');
+    if (src === 'chat' || src === 'analyst') q.set('source', src);
+    try {
+      const resp = await fetch('/api/admin/session-analysis/facets?' + q.toString(), { credentials: 'same-origin' });
+      if (!resp.ok) return;
+      const d = await resp.json();
+      const row = (d.rows || [])[0];
+      if (!row) return;
+      // The detail aside lives INSIDE the conversations panel, which is
+      // hidden on load — rendering into it while Overview is showing puts
+      // the answer somewhere nobody can see. Switch first, fill the list,
+      // and only then open the row, so nothing arrives later and closes it.
+      showView('conversations', { autoLoad: false });
+      convState.pinnedThread = thread;
+      // `row.source` is what the fetch actually resolved to, which beats the
+      // URL's own `source`: a link without one still pins the right corpus.
+      convState.pinnedSource = row.source || (src === 'chat' || src === 'analyst' ? src : null);
+      await loadConversations();
+      renderDetail(row);
+      $('sa-detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (e) {
+      // A dead link is not worth breaking the page for; the aggregate above
+      // is still the answer to every other question on it.
+    }
+  }
+
   function renderDetail(r) {
     const d = $('sa-detail');
     d.hidden = false;
@@ -686,7 +769,12 @@
         ['started', fmtTs(r.conversation_start)], ['ended', fmtTs(r.conversation_end)],
         ['extracted', fmtTs(r.extracted_at)],
       ])) +
-      sec('Identity', `<div class="sa-mono">${esc(r.source)} / ${esc(r.thread_id)}</div>`);
+      sec('Identity',
+        `<div class="sa-mono">${esc(r.source)} / ${esc(r.thread_id)}</div>` +
+        // The transcript itself. `q` matches session_id, which is what a
+        // thread id IS on both corpora — so a fork or resume that shares the
+        // id lands on every file it produced rather than a guessed one.
+        `<div><a href="/admin/sessions?q=${encodeURIComponent(r.thread_id)}">Open the session transcript ↗</a></div>`);
   }
 
   // -- audit --------------------------------------------------------------
@@ -814,11 +902,16 @@
 
   // -- views --------------------------------------------------------------
 
-  function showView(name) {
+  function showView(name, opts) {
     for (const v of ['overview', 'conversations', 'audit']) {
       $('view-' + v).hidden = (v !== name);
       $('tab-' + v).setAttribute('aria-selected', String(v === name));
     }
+    // `autoLoad: false` is for the deep link, which loads the list itself and
+    // then opens one conversation: `loadConversations` hides the detail aside
+    // when its response lands, so an un-awaited load here would close the very
+    // thing the link was for.
+    if (opts && opts.autoLoad === false) return;
     if (name === 'conversations' && !convState.rows.length) loadConversations();
     if (name === 'audit') loadAudit();
   }
@@ -837,19 +930,18 @@
     if (!resp.ok) return;
     const st = await resp.json();
     $('m-state').textContent    = st.enabled ? 'On' : 'Off';
-    $('m-interval').textContent = st.interval_minutes ? st.interval_minutes + ' min' : '—';
+    $('m-interval').textContent = st.interval_label || (st.interval_minutes ? st.interval_minutes + ' min' : '—');
     $('m-corpora').textContent  = (st.corpora || []).join(' + ') || '—';
     $('m-model').textContent    = st.model || '—';
     $('m-cap').textContent      = st.max_conversations_per_run
       ? st.max_conversations_per_run + ' max' : '—';
     $('m-last').textContent     = fmtAgo(st.last_analyst_run);
     $('m-run').disabled = !st.enabled;
-    // The scheduler reads its job list once at start-up, so a config save
-    // does not create a scheduled run until it restarts. Say so here rather
-    // than leaving an operator to conclude the feature is broken.
+    // The scheduler re-derives its job rows every minute, so a config save
+    // starts (or re-times) the schedule within about a minute.
     $('m-note').textContent = st.enabled
-      ? 'Schedule changes apply after a scheduler restart; "Run now" works immediately.'
-      : 'Turn it on in Configure, then use "Run now" — the schedule starts after a restart.';
+      ? 'Schedule changes apply within about a minute; "Run now" works immediately.'
+      : 'Turn it on in Configure; the schedule starts within about a minute, or use "Run now" at once.';
   }
 
   async function runNow() {
@@ -883,6 +975,7 @@
   // window change shows the previous window's conversations beside the new
   // window's totals.
   function reloadAll() {
+    unpinThread();
     convState.offset = 0;
     convState.rows = [];
     auditState.offset = 0;
@@ -901,17 +994,23 @@
   bind('sa-days-native', 'days');
   bind('sa-source-native', 'source');
 
+  // One shot at load: a verdict linked from the sessions browser opens with
+  // its facets already on screen.
+  openDeepLinkedThread();
+
   document.querySelectorAll('.sa-view-tab').forEach((t) =>
     t.addEventListener('click', () => showView(t.dataset.view)));
 
   ['f-category', 'f-succeeded', 'f-sentiment', 'f-failure', 'f-flagged'].forEach((id) =>
-    $(id).addEventListener('change', () => { convState.offset = 0; loadConversations(); }));
+    $(id).addEventListener('change', () => { unpinThread(); convState.offset = 0; loadConversations(); }));
 
   $('sa-prev').addEventListener('click', () => {
+    unpinThread();
     convState.offset = Math.max(0, convState.offset - convState.limit);
     loadConversations();
   });
   $('sa-next').addEventListener('click', () => {
+    unpinThread();
     convState.offset += convState.limit;
     loadConversations();
   });
@@ -929,6 +1028,325 @@
   load();
   loadTools();
   loadStatus();
+})();
+</script>
+
+<div class="sa-section-head"><h2>Topics</h2><span class="hint">clusters over conversation embeddings</span></div>
+
+<section id="topics" class="sa" aria-label="Conversation topics">
+
+  <div class="sa-manage" aria-label="Topic run management">
+    <div class="sa-manage-facts">
+      <div class="sa-fact"><span class="sa-fact-label">Fitted</span><span class="sa-fact-value" id="tp-fitted">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Topics (k)</span><span class="sa-fact-value" id="tp-k">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Conversations</span><span class="sa-fact-value" id="tp-n">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Drift since fit</span><span class="sa-fact-value" id="tp-drift">—</span></div>
+      <div class="sa-fact">
+        <span class="sa-fact-label">Pending embeddings</span>
+        <span class="sa-fact-value" id="tp-pending">—</span>
+        <span class="sa-fact-note">conversations analyzed but not yet embedded</span>
+      </div>
+    </div>
+    <div class="sa-manage-actions">
+      {{ ds.button(label="Refit topics", variant="primary", attrs='id="tp-refit"') }}
+    </div>
+    <span class="sa-run-note" id="tp-note"></span>
+  </div>
+
+  <div id="tp-unavailable" hidden>
+    {% call ds.info_panel_accent(title="Topics are not available", accent="info") %}
+      <span id="tp-reason"></span>
+    {% endcall %}
+  </div>
+
+  <div class="sa-panel" id="tp-panel">
+    <h3>Topics</h3>
+    <table class="sa-table tp-table" id="tp-table"></table>
+  </div>
+
+</section>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+
+  const fmtN = (n) => (n === null || n === undefined) ? '—' : Number(n).toLocaleString();
+  const pctOf = (n, d) => d ? Math.round((n / d) * 100) : 0;
+
+  function fmtWhen(iso) {
+    if (!iso) return 'never';
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString();
+  }
+
+  function clear(el) {
+    while (el.firstChild) el.removeChild(el.firstChild);
+  }
+
+  // FIX 9 (Devin review, PR #2746): the design's joint single-fit decision
+  // (both corpora compete for the same centroids) explicitly rests on being
+  // able to see corpus dominance per topic — sorted by share, descending, so
+  // the dominant source in a lopsided topic reads first.
+  function fmtSources(bySource, topicSize) {
+    const entries = Object.entries(bySource || {}).sort((a, b) => b[1] - a[1]);
+    if (!entries.length) return '—';
+    return entries.map(([source, count]) => source + ' ' + pctOf(count, topicSize) + '%').join(' · ');
+  }
+
+  // Every value below can originate from an LLM-derived, untrusted field
+  // (provisional_name, task_label, task_summary) — built with createElement
+  // and the text-content property only, per security.md section 3.
+  function td(text, klass) {
+    const el = document.createElement('td');
+    el.textContent = (text === null || text === undefined) ? '—' : String(text);
+    if (klass) el.className = klass;
+    return el;
+  }
+
+  function resetBanner() {
+    ['tp-fitted', 'tp-k', 'tp-n', 'tp-drift', 'tp-pending'].forEach((id) => { $(id).textContent = '—'; });
+  }
+
+  // Whether a FIT can run right now — a strictly weaker condition than
+  // whether this panel can render, and answered by the server
+  // (`refit_available`) rather than inferred from `available` here. A fit
+  // clusters vectors that are ALREADY stored, so it outlives a degraded
+  // embedder that has stopped incremental assignment dead — which is exactly
+  // when a stale run most needs refitting. Inferring it from `available`
+  // disabled the one control that still worked (Devin review PR #2746).
+  let refitAvailable = false;
+
+  function setRefitState(reason) {
+    refitAvailable = !reason;
+    $('tp-refit').disabled = !refitAvailable;
+    // Set as a property, never as markup — these are our own fixed gate
+    // strings, not LLM-derived, but the rule does not bend for that. (The
+    // guard in test_session_topics_page.py greps this block for the banned
+    // API by NAME, comments included, so do not spell it out here.)
+    $('tp-refit').title = reason || '';
+  }
+
+  function renderUnavailable(reason, refitReason) {
+    $('tp-unavailable').hidden = false;
+    $('tp-panel').hidden = true;
+    // `refitReason === null` means the server said a fit IS still possible.
+    // Anything else — including `undefined` from a caller that could not
+    // reach the API at all and therefore knows nothing — disables the button.
+    setRefitState(refitReason === null ? null : (refitReason || reason || 'Topics are unavailable.'));
+    // Shown verbatim — all five availability reasons are already written to
+    // be read by an operator, so no re-wording happens here.
+    $('tp-reason').textContent = reason || 'Topics are unavailable.';
+    resetBanner();
+  }
+
+  function renderBanner(run, drift, pendingEmbeddings) {
+    $('tp-fitted').textContent = run ? fmtWhen(run.completed_at) : 'never';
+    $('tp-k').textContent = (run && run.k != null) ? fmtN(run.k) : '—';
+    $('tp-n').textContent = (run && run.n_conversations != null) ? fmtN(run.n_conversations) : '—';
+    const total = drift ? drift.total : 0;
+    const incremental = drift ? drift.incremental : 0;
+    // Drift ("are the topics still true") and pending embeddings ("are the
+    // topics still about everything") answer different questions, so they
+    // are never folded into one figure — see the design note in
+    // admin_session_analysis.py::get_topics.
+    $('tp-drift').textContent = total
+      ? fmtN(incremental) + ' / ' + fmtN(total) + ' (' + pctOf(incremental, total) + '%)'
+      : '—';
+    $('tp-pending').textContent = fmtN(pendingEmbeddings);
+  }
+
+  async function loadDrillThrough(topicId, hostTd) {
+    clear(hostTd);
+    hostTd.textContent = 'Loading…';
+    try {
+      const resp = await fetch('/api/admin/session-analysis/topics/' + encodeURIComponent(topicId) + '?limit=20');
+      const body = await resp.json().catch(() => ({}));
+      clear(hostTd);
+      if (!resp.ok || body.reason) {
+        hostTd.textContent = body.reason || 'Could not load this topic.';
+        return;
+      }
+      const rows = body.conversations || [];
+      if (!rows.length) {
+        hostTd.textContent = 'No conversations in this topic yet.';
+        return;
+      }
+      const table = document.createElement('table');
+      table.className = 'tp-drill-table';
+      const thead = document.createElement('thead');
+      const hr = document.createElement('tr');
+      ['Conversation', 'Category', 'Succeeded', 'Distance', ''].forEach((label) => {
+        const th = document.createElement('th');
+        th.textContent = label;
+        hr.appendChild(th);
+      });
+      thead.appendChild(hr);
+      table.appendChild(thead);
+      const tbody = document.createElement('tbody');
+      // Ordered by distance ascending (the repository's own order), so row 0
+      // IS the medoid — the conversation nearest the centroid. Flagged
+      // rather than re-sorted, so "most representative first" stays visible.
+      rows.forEach((row, idx) => {
+        const tr = document.createElement('tr');
+        tr.appendChild(td(row.task_label || row.task_summary || (row.source + ' · ' + row.thread_id)));
+        tr.appendChild(td(row.task_category || 'unclassified'));
+        tr.appendChild(td(row.task_succeeded === true ? 'yes' : (row.task_succeeded === false ? 'no' : '—')));
+        tr.appendChild(td(row.distance != null ? Number(row.distance).toFixed(3) : '—', 'num'));
+        const flagTd = document.createElement('td');
+        if (idx === 0) {
+          const tag = document.createElement('span');
+          tag.className = 'tp-badge';
+          tag.textContent = 'Medoid';
+          flagTd.appendChild(tag);
+        }
+        tr.appendChild(flagTd);
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      hostTd.appendChild(table);
+    } catch (err) {
+      clear(hostTd);
+      hostTd.textContent = 'Could not load this topic.';
+    }
+  }
+
+  function buildTopicRow(topic, totalConversations) {
+    const tr = document.createElement('tr');
+    tr.dataset.topicId = String(topic.topic_id);
+
+    const nameTd = document.createElement('td');
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = topic.provisional_name || ('Topic ' + topic.topic_id);
+    nameTd.appendChild(nameSpan);
+    if (topic.is_misc) {
+      const badge = document.createElement('span');
+      badge.className = 'tp-badge';
+      badge.textContent = 'Misc';
+      nameTd.appendChild(badge);
+    }
+    tr.appendChild(nameTd);
+
+    tr.appendChild(td(fmtN(topic.size), 'num'));
+    tr.appendChild(td(pctOf(topic.size, totalConversations) + '%', 'num'));
+    tr.appendChild(td(topic.mean_distance != null ? Number(topic.mean_distance).toFixed(3) : '—', 'num'));
+    tr.appendChild(td(fmtSources(topic.by_source, topic.size)));
+
+    const medoidTd = document.createElement('td');
+    if (topic.medoid_source && topic.medoid_thread_id) {
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'btn btn-ghost';
+      link.textContent = topic.medoid_source + ' · ' + topic.medoid_thread_id;
+      link.title = 'View the medoid conversation in the drill-through below';
+      link.addEventListener('click', (ev) => { ev.stopPropagation(); tr.click(); });
+      medoidTd.appendChild(link);
+    } else {
+      medoidTd.textContent = '—';
+    }
+    tr.appendChild(medoidTd);
+
+    tr.addEventListener('click', () => {
+      const next = tr.nextElementSibling;
+      if (next && next.classList.contains('tp-drill')) {
+        next.remove();
+        return;
+      }
+      // Collapse any other open row — one drill-through open at a time.
+      document.querySelectorAll('#tp-table tr.tp-drill').forEach((el) => el.remove());
+      const drill = document.createElement('tr');
+      drill.className = 'tp-drill';
+      const hostTd = document.createElement('td');
+      hostTd.colSpan = 6;
+      drill.appendChild(hostTd);
+      tr.after(drill);
+      loadDrillThrough(topic.topic_id, hostTd);
+    });
+    return tr;
+  }
+
+  function renderTopics(topics, run) {
+    const table = $('tp-table');
+    clear(table);
+    if (!topics || !topics.length) {
+      const tr = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.className = 'sa-empty';
+      cell.colSpan = 6;
+      cell.textContent = run
+        ? 'No topics in the active run.'
+        : 'No completed run yet — use "Refit topics" to start one.';
+      tr.appendChild(cell);
+      table.appendChild(tr);
+      return;
+    }
+    const totalConversations = topics.reduce((sum, t) => sum + (t.size || 0), 0);
+
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    ['Topic', 'Size', 'Share', 'Mean distance', 'Sources', 'Medoid conversation'].forEach((label, i) => {
+      const th = document.createElement('th');
+      th.textContent = label;
+      if (i > 0) th.className = 'num';
+      headRow.appendChild(th);
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    topics.forEach((topic) => tbody.appendChild(buildTopicRow(topic, totalConversations)));
+    table.appendChild(tbody);
+  }
+
+  async function loadTopics() {
+    try {
+      const resp = await fetch('/api/admin/session-analysis/topics');
+      if (!resp.ok) { renderUnavailable('Could not load topics.'); return; }
+      const d = await resp.json();
+      if (!d.available) {
+        renderUnavailable(d.reason, d.refit_available ? null : (d.refit_reason || d.reason));
+        return;
+      }
+      $('tp-unavailable').hidden = true;
+      $('tp-panel').hidden = false;
+      setRefitState(d.refit_available === false ? (d.refit_reason || 'Refitting is unavailable.') : null);
+      renderBanner(d.run, d.drift, d.pending_embeddings);
+      renderTopics(d.topics, d.run);
+    } catch (err) {
+      renderUnavailable('Could not load topics.');
+    }
+  }
+
+  async function refitNow() {
+    const btn = $('tp-refit');
+    btn.disabled = true;
+    $('tp-note').textContent = 'Requesting a refit…';
+    try {
+      const resp = await fetch('/api/admin/session-analysis/topics/refit', { method: 'POST' });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        $('tp-note').textContent = 'Could not start: ' + (body.detail || resp.status);
+        return;
+      }
+      $('tp-note').textContent = (body.status === 'enqueued')
+        ? 'Refit queued — reload in a bit to see the new run.'
+        : (body.reason || 'Refit skipped.');
+    } catch (err) {
+      // A rejected fetch (the api process restarting under the click, a
+      // dropped connection) reaches neither branch above, and without this
+      // the note stays on 'Requesting a refit…' forever — the one reading an
+      // operator must not be given is "still working on it" (Devin review
+      // PR #2746).
+      $('tp-note').textContent = 'Could not reach the server — the refit was not requested.';
+    } finally {
+      // Back to whatever the server last said, not unconditionally enabled:
+      // re-enabling a button the gate has refused just invites a second
+      // round-trip that can only skip again.
+      btn.disabled = !refitAvailable;
+    }
+  }
+
+  $('tp-refit').addEventListener('click', refitNow);
+  loadTopics();
 })();
 </script>
 {% endblock %}

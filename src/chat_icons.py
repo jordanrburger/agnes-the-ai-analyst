@@ -99,12 +99,24 @@ CHAT_INLINE_ICON_NAMES: tuple[str, ...] = (
 )
 
 #: UI-chrome icons: in the sprite, not offered to the model.
+#:
+#: The formatting six (``bold``/``italic``/``code``/``list-ordered``/
+#: ``square-code``/``text-quote``) are the issue reply box's toolbar
+#: (``app/web/static/js/issue_editor.js``). They are chrome rather than
+#: vocabulary on purpose: a model writing ``icon:bold`` in a chat answer is
+#: naming a button nobody can press.
 CHROME_ICON_NAMES: tuple[str, ...] = (
+    "bold",
     "chevron-down",
     "chevron-left",
     "chevron-right",
     "chevron-up",
+    "code",
+    "italic",
+    "list-ordered",
     "loader-circle",
+    "square-code",
+    "text-quote",
 )
 
 #: Every symbol the sprite must carry.

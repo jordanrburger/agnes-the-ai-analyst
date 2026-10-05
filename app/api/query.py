@@ -29,6 +29,7 @@ from app.auth.session_principal import PRINCIPAL_TYPES
 from app.instance_config import get_value
 from connectors.bigquery.access import (
     BqAccessError,
+    BqQueryTimeout,
     bq_query_parameters_from_policy_params,
     get_bq_access,
     run_bq_query_to_arrow,
@@ -54,8 +55,10 @@ from src.access_policy import (
 from src.access_policy_udf import POLICY_UDF_NAMES
 from src.audit_helpers import client_kind_from_user
 from src.db import _open_duckdb, get_analytics_db_readonly
+from src.query_deadline import arm_query_deadline
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 from src.rbac import get_accessible_tables, require_table_access
+from src.registry_view_name import view_name_for_registry_row
 from src.remote_engines import (
     SQL_RESERVED_NAMES,
     TABLE_REF_PREFIX_RE,
@@ -63,7 +66,6 @@ from src.remote_engines import (
     name_reference_re,
     qualified_path_re,
     rewrite_bare_names,
-    strip_one_trailing_semicolon,
 )
 from src.remote_query import _strip_leading_sql_comments
 from src.repositories import (
@@ -71,6 +73,7 @@ from src.repositories import (
     table_registry_repo,
 )
 from src.sql_ident import quote_ident
+from src.sql_masking import strip_trailing_statement_separator, terminate_subquery_body
 
 logger = logging.getLogger(__name__)
 
@@ -790,7 +793,9 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed) -> None:
     }
     allowed_ids = set(allowed)
     registry_rows = table_registry_repo().list_all()
-    allowed_view_names = {r["name"] for r in registry_rows if r.get("name") and r.get("id") in allowed_ids}
+    allowed_view_names = {
+        view_name_for_registry_row(r) for r in registry_rows if r.get("name") and r.get("id") in allowed_ids
+    }
     for table in all_views - allowed_view_names:
         if references(table.lower()):
             raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
@@ -877,6 +882,8 @@ def _run_internal_query(
     conn: duckdb.DuckDBPyConnection,
     t0: float,
     internal_refs: list[str],
+    *,
+    timeout_s: float | None = None,
 ) -> "QueryResponse":
     """Execute a SELECT against system.duckdb under per-request RBAC views.
 
@@ -911,9 +918,15 @@ def _run_internal_query(
             is_admin=is_admin,
             sql=request.sql,
             limit=request.limit,
+            timeout_s=timeout_s,
         )
     except InternalAccessError as exc:
         raise HTTPException(status_code=400, detail=f"Internal query rejected: {exc}")
+    except duckdb.InterruptException as exc:
+        # The ``timeout_s`` deadline fired. Same answer the analytics path
+        # gives for an interrupted statement, so a caller (the artifacts
+        # refresh) cannot tell which engine ran out of time.
+        raise HTTPException(status_code=400, detail=f"Query error: {exc}")
     except duckdb.Error as exc:
         raise HTTPException(status_code=400, detail=f"DuckDB error: {exc}")
 
@@ -999,7 +1012,13 @@ class _UnterminatedSqlLiteralError(ValueError):
     """
 
 
-def _scan_and_mask_sql(sql: str, *, mask_comments: bool, strict: bool, mask_literals: bool = True) -> str:
+def _scan_and_mask_sql(
+    sql: str,
+    *,
+    mask_comments: bool,
+    strict: bool,
+    mask_literals: bool = True,
+) -> str:
     """One left-to-right, linear-time pass recognizing every span DuckDB
     itself treats as opaque, blanking the ones each caller (``_mask_sql_noise``,
     ``_mask_sql_for_guard``) needs blanked while preserving length and offsets.
@@ -1036,7 +1055,10 @@ def _scan_and_mask_sql(sql: str, *, mask_comments: bool, strict: bool, mask_lite
       ``/* a /* b */`` alone is a parser error), so the depth counter below
       is required for correctness, not just extra caution — a non-nesting
       scanner would close on the first inner ``*/`` and un-comment real SQL
-      that DuckDB itself still treats as commented out.
+      that DuckDB itself still treats as commented out. DuckDB does NOT
+      treat ``#`` as a comment opener, so this scanner never does either —
+      the BigQuery ``#`` comment style is handled by the engine-accurate
+      lexer in ``src/sql_masking.py`` instead.
 
     ``strict`` — see ``_UnterminatedSqlLiteralError``.
     """
@@ -1529,18 +1551,36 @@ _BLOCKED_TOKEN_CLASSES: tuple[tuple[str, tuple[str, ...]], ...] = (
 _BLOCKED_SQL_TOKENS: tuple[str, ...] = tuple(token for _, tokens in _BLOCKED_TOKEN_CLASSES for token in tokens)
 
 
-def _blocked_token_message(masked_body: str) -> str | None:
+def _blocked_token_message(masked_body: str, *, scan_statement_separator: bool = True) -> str | None:
     """The reason-class message for the first blocked token found in
     ``masked_body``, or ``None`` if none match.
 
     Naming the CLASS — never the full blocklist, and never more of it than
     the one class the caller's own statement already triggered — is what
     turns "Only single SELECT queries are allowed" (false for every class
-    but the last) into an actionable refusal."""
+    but the last) into an actionable refusal.
+
+    ``scan_statement_separator=False`` drops the multi-statement (``;``)
+    class from the sweep, for a caller that checks ``;`` itself over a
+    comments-MASKED copy — see ``_STATEMENT_SEPARATOR_TOKEN``. Every other
+    class stays scanned with comments visible either way."""
     for message, tokens in _BLOCKED_TOKEN_CLASSES:
+        if not scan_statement_separator and tokens is _BLOCKED_MULTI_STATEMENT_TOKENS:
+            continue
         if any(token in masked_body for token in tokens):
             return message
     return None
+
+
+# The one token on the list above that must NOT be scanned inside comments.
+# Everything else stays scanned there on purpose (see `_assert_select_only`) —
+# the blocklist is the only boundary for DML/DDL keywords, so `-- drop this
+# table` has to keep failing. A `;` is different in kind: it is not a keyword a
+# comment could smuggle past a parser, it is a statement TERMINATOR, and inside
+# a comment DuckDB never terminates anything. Refusing it turned a routine
+# generated/dbt-style header (`-- generated by tool; do not edit`) into
+# "Only single SELECT queries are allowed".
+_STATEMENT_SEPARATOR_TOKEN = ";"
 
 
 # Security audit F8: DuckDB resolves a quoted string in table position as a
@@ -1568,7 +1608,40 @@ _FILE_TABLE_EXTS = frozenset({"parquet", "parq", "csv", "tsv", "json", "ndjson",
 # ``TRIM(' ' FROM 'abc')`` — sqlglot models those correctly, so the primary
 # path never sees the false positive; an unparseable query is almost certainly
 # invalid anyway, so a conservative reject there is acceptable.
-_FROM_STRING_LITERAL_RE = re.compile(r"\b(?:from|join)\s*\(*\s*'")
+#
+# ReDoS note (security playbook section 5): the pattern used to be
+# ``\b(?:from|join)\s*\(*\s*'`` in full. ``QueryRequest.sql`` has no length
+# cap, so this runs on unbounded caller-supplied text. The keyword-plus-
+# boundary part has no unbounded quantifier and is kept as a regex below
+# (``_FROM_JOIN_RE``); the rest was quadratic, because the two ``\s*`` groups
+# with a ``\(*`` between them that matches nothing whenever there are no
+# parens admit O(k) ways to split a k-length whitespace run between them, and
+# the engine tries all of them before giving up on one keyword occurrence.
+# ``_has_from_string_literal`` below finds the same leftmost-existence answer
+# without backtracking: for each keyword occurrence, one forward pass skips
+# whitespace, then ``(``, then whitespace again, then checks for a quote —
+# work that is never repeated, because the scan for one occurrence always
+# stops at the next non-whitespace, non-``(`` character, which is exactly
+# where a later occurrence (if any) begins.
+_FROM_JOIN_RE = re.compile(r"\b(?:from|join)")
+
+
+def _has_from_string_literal(sql: str) -> bool:
+    """Equivalent to ``bool(_FROM_STRING_LITERAL_RE.search(sql.lower()))`` (the
+    pattern this replaced), but linear."""
+    lowered = sql.lower()
+    n = len(lowered)
+    for m in _FROM_JOIN_RE.finditer(lowered):
+        i = m.end()
+        while i < n and lowered[i].isspace():
+            i += 1
+        while i < n and lowered[i] == "(":
+            i += 1
+        while i < n and lowered[i].isspace():
+            i += 1
+        if i < n and lowered[i] == "'":
+            return True
+    return False
 
 
 def _name_looks_like_file(name: str) -> bool:
@@ -1600,7 +1673,7 @@ def _has_file_table_source(sql: str) -> bool:
 
         statements = sqlglot.parse(sql, read="duckdb")
     except Exception:
-        return bool(_FROM_STRING_LITERAL_RE.search(sql.lower()))
+        return _has_from_string_literal(sql)
     for statement in statements:
         if statement is None:
             continue
@@ -1706,6 +1779,24 @@ def _has_sql_string_table_function(sql: str) -> bool:
     return False
 
 
+def _strip_trailing_semicolon_outside_comments(sql: str) -> str:
+    """Blank exactly one trailing `;` from *sql* — the normalized form every
+    caller downstream of ``_assert_select_only`` must agree on, so a
+    statement the guard accepted embeds identically wherever it is later
+    re-used (e.g. the BQ dry-run rewrite / jobs-API wrap in
+    ``execute_query`` below).
+
+    Stripped against a comments-masked copy, never the raw text: the LAST
+    `;` in ``"select 1; -- generated;"`` lives INSIDE the trailing comment,
+    and blindly removing that one would leave the real terminator in place —
+    refusing a routine trailing-comment statement as multi-statement. Case
+    is irrelevant to comment/literal detection, so this is safe to call on
+    either the lower-cased guard input or the original-case ``request.sql``
+    and get the same offset back.
+    """
+    return strip_trailing_statement_separator(sql, _mask_sql_for_guard(sql, mask_comments=True))
+
+
 def _assert_select_only(sql_lower: str) -> None:
     """Raise HTTPException(400) unless ``sql_lower`` is a single SELECT/WITH
     query free of the blocked keywords/functions. ``sql_lower`` MUST already
@@ -1714,16 +1805,29 @@ def _assert_select_only(sql_lower: str) -> None:
     # (LLM-generated queries, most CLI/DB clients) rather than a second
     # statement. A ";" that remains after stripping it is a genuine
     # multi-statement attempt and still blocked below.
-    body = strip_one_trailing_semicolon(sql_lower)
+    body = _strip_trailing_semicolon_outside_comments(sql_lower)
     # The blocklist below scans for plain substrings, so it must run over a
     # copy with string/dollar-quoted literals blanked first — otherwise a
     # literal that merely CONTAINS an ordinary word like "load " or "delete "
     # (`SELECT 'load failed' AS x`), or a URL, 400s as if it were the keyword
     # (#1513). Comments stay SCANNED on purpose — see `_mask_sql_for_guard`'s
     # docstring — this blocklist is the only boundary for DML/DDL keywords,
-    # so `-- drop this table` must still be caught.
+    # so `-- drop this table` must still be caught. The single exception is the
+    # `;` token, checked separately above over a comments-masked copy.
     masked_body = _mask_sql_for_guard(body, mask_comments=False)
-    _blocked_message = _blocked_token_message(masked_body)
+    # `;` is checked FIRST and over a comments-MASKED copy — see
+    # `_STATEMENT_SEPARATOR_TOKEN`. The extra masking pass runs only when a `;`
+    # is present at all, so SQL without one keeps the exact scan it had. A
+    # second statement still cannot hide behind a comment: masking a comment
+    # blanks the comment, it does not blank what follows it, so
+    # `select 1 -- c\n; select 2` still shows its `;`. An unterminated comment
+    # or literal raises out of `_mask_sql_for_guard` as a 400 — fail closed,
+    # never "assume the rest is commented out".
+    if _STATEMENT_SEPARATOR_TOKEN in body and _STATEMENT_SEPARATOR_TOKEN in _mask_sql_for_guard(
+        body, mask_comments=True
+    ):
+        raise HTTPException(status_code=400, detail=_MULTI_STATEMENT_MESSAGE)
+    _blocked_message = _blocked_token_message(masked_body, scan_statement_separator=False)
     if _blocked_message is not None:
         raise HTTPException(status_code=400, detail=_blocked_message)
     # File-path table source anywhere in the FROM graph (direct / comma-list /
@@ -1747,10 +1851,7 @@ def _assert_select_only(sql_lower: str) -> None:
         if _reserved in masked_body:
             raise HTTPException(
                 status_code=400,
-                detail=(
-                    f"{_reserved}() is reserved for access-policy bodies and cannot be "
-                    "called from a query"
-                ),
+                detail=(f"{_reserved}() is reserved for access-policy bodies and cannot be called from a query"),
             )
     # SQL-as-a-string table functions (query/query_table/…): their target never
     # appears as a matchable token, so the RBAC name denylist cannot see it.
@@ -1802,25 +1903,89 @@ def _assert_no_empty_policy_mapping(policied_table_ids) -> None:
         assert_no_empty_policy_mapping(table_id=table_id, row=repo.get(table_id))
 
 
-@router.post("", response_model=QueryResponse)
-def execute_query(
-    request: QueryRequest,
-    http_request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Execute SQL against the server analytics DuckDB.
+@dataclasses.dataclass(slots=True)
+class QueryResult:
+    """One executed catalog statement, engine-agnostic.
 
-    Plain ``def`` (not ``async def``) so FastAPI auto-offloads the call
-    to the anyio thread pool. The body invokes ``analytics.execute(sql)``
-    synchronously, which blocks for the full BQ jobs.query wait when a
-    referenced view resolves through the BQ extension. Under ``async def``
-    that block holds the single uvicorn event loop, freezing every other
-    request (UI, /api/health, auth) until the query returns. Plain ``def``
-    runs each invocation on its own thread, so heavy queries no longer
-    starve unrelated endpoints. See PR #188's CHANGELOG entry for the
-    Tier 1 event-loop unblocking rollout.
+    What :func:`run_catalog_query` returns and the route turns back into a
+    :class:`QueryResponse`. It carries the two disclosure fields
+    (``row_scope``, ``semantic_validation``) too, so the route stays a pure
+    projection and nothing about the answer is decided twice.
     """
+
+    columns: list
+    rows: list
+    truncated: bool
+    bytes_scanned: int | None
+    duration_ms: int
+    row_scope: dict | None = None
+    semantic_validation: dict | None = None
+
+    @classmethod
+    def of(cls, response: "QueryResponse", t0: float) -> "QueryResult":
+        return cls(
+            columns=list(response.columns),
+            rows=list(response.rows),
+            truncated=bool(response.truncated),
+            bytes_scanned=response.bytes_scanned,
+            duration_ms=int((time.monotonic() - t0) * 1000),
+            row_scope=response.row_scope,
+            semantic_validation=response.semantic_validation,
+        )
+
+
+def _arm_query_deadline(analytics, timeout_s: float | None):
+    """Interrupt ``analytics`` after ``timeout_s`` seconds, or return ``None``.
+
+    Thin alias of :func:`src.query_deadline.arm_query_deadline`, which the
+    internal-tables executor shares — so the deadline binds BOTH engines a
+    statement can run on, not only the analytics connection.
+    """
+    return arm_query_deadline(analytics, timeout_s)
+
+
+def _remaining_deadline(timeout_s: float | None, started: float) -> float | None:
+    """What is left of ``timeout_s`` for a transport the DuckDB watchdog
+    cannot interrupt (a BigQuery job, a Databricks statement), or ``None``
+    when the caller set no deadline -- which leaves those transports on
+    their own defaults, exactly as ``POST /api/query`` always ran them."""
+    if not timeout_s or timeout_s <= 0:
+        return None
+    return max(1.0, float(timeout_s) - (time.monotonic() - started))
+
+
+def run_catalog_query(
+    sql: str,
+    *,
+    user: dict,
+    max_rows: int = 1000,
+    timeout_s: float | None = None,
+    http_request: Request | None = None,
+    conn: duckdb.DuckDBPyConnection | None = None,
+) -> QueryResult:
+    """Run ONE catalog statement under ``user``'s authority.
+
+    This is the whole of what ``POST /api/query`` does, minus the HTTP shell:
+    the SELECT-only guard, the internal-tables short-circuit, catalog RBAC,
+    access-policy substitution, the BigQuery and Databricks guardrails and
+    caps, execution, the semantic advisory and the audit write. The route
+    below is a projection of the result; ``src.artifacts.query_runner.
+    CatalogRunner`` is the second caller, which is the point — artifact live
+    data must not be able to reach data an analyst typing the same SQL could
+    not, and the only way to guarantee that is for both to run this code.
+
+    ``http_request`` is optional because the chat-session BigQuery budget it
+    carries only exists for a real request; a non-HTTP caller (the artifacts
+    refresh) passes ``None`` and is capped by the per-user daily quota alone.
+
+    ``conn`` is the system-state connection the route gets from ``_get_db``:
+    ``None`` on a Postgres instance (state lives in PG and every consumer
+    goes through the repository factory) and a system-DuckDB handle
+    otherwise. A non-HTTP caller on Postgres — where artifacts live, PG-only
+    under the A3 ratchet — passes nothing and gets the same ``None`` the
+    dependency would have yielded.
+    """
+    request = QueryRequest(sql=sql, limit=max_rows)
     _t0 = time.monotonic()
     sql_lower = request.sql.strip().lower()
 
@@ -1846,7 +2011,7 @@ def execute_query(
     # Accepted/rejected outcomes do not change: the guard above has already
     # ruled on the statement, and `sql_lower` is recomputed from the
     # normalized text so every check below reads the same string that runs.
-    request.sql = strip_one_trailing_semicolon(request.sql)
+    request.sql = _strip_trailing_semicolon_outside_comments(request.sql)
     sql_lower = request.sql.strip().lower()
 
     # ----- Internal-source short-circuit ----------------------------------
@@ -1905,12 +2070,23 @@ def execute_query(
                     detail=f"Internal tables can't be joined with registered "
                     f"table {rid!r} in a single SELECT (v1 limitation).",
                 )
-        return _run_internal_query(request, user, conn, _t0, internal_refs)
+        return QueryResult.of(_run_internal_query(request, user, conn, _t0, internal_refs, timeout_s=timeout_s), _t0)
 
     # Get allowed tables for this user
     allowed = get_accessible_tables(user, conn)
 
     analytics = get_analytics_db_readonly()
+    # Wall-clock deadline (``timeout_s``): a watchdog that interrupts the
+    # analytics connection. The route passes no timeout, so this is inert
+    # for ``POST /api/query`` and only the artifacts runner arms it.
+    # Transports that never run on that connection -- the policied BigQuery
+    # jobs-API arm and a Databricks statement -- are handed the remaining
+    # budget as their own deadline (``_remaining_deadline``). The
+    # ``bigquery_query()`` extension push-down has only a connection-wide
+    # ``bq_query_timeout_ms`` (``data_source.bigquery.query_timeout_ms``), so
+    # for it the interrupt is best-effort and that setting is the bound
+    # (docs/artifacts.md, Limits).
+    _deadline = _arm_query_deadline(analytics, timeout_s)
     # Track whether this query touched BQ-remote tables (set below in _bq_guardrail_inputs).
     # Used for audit action selection (query.remote vs query.local) and bytes_scanned.
     _dry_run_set: list = []
@@ -2078,7 +2254,9 @@ def execute_query(
                 # BigQuery they are result bytes, not scanned bytes, so they
                 # are deliberately NOT billed against the BQ daily byte quota
                 # (which prices a different thing on a different engine).
-                columns, rows, truncated, _dbx_bytes = _execute_databricks_plan(_dbx_plan, request.limit, user_id)
+                columns, rows, truncated, _dbx_bytes = _execute_databricks_plan(
+                    _dbx_plan, request.limit, user_id, timeout_s=_remaining_deadline(timeout_s, _t0)
+                )
                 _executed_engine = "databricks"
             else:
                 # Performance fix: rewrite user SQL referencing BQ-remote tables
@@ -2135,6 +2313,7 @@ def execute_query(
                             labels=job_labels_for(user, "query"),
                             outer_limit=request.limit + 1,
                             expected_ids=policied_table_ids,
+                            timeout_s=_remaining_deadline(timeout_s, _t0),
                         )
                     except PolicyNameCollision as exc:
                         raise HTTPException(
@@ -2161,7 +2340,7 @@ def execute_query(
                         # buffer the full table into the worker process — the cap
                         # is pushed into the BQ job itself. Aliased subquery so the
                         # outer LIMIT applies to the final rewritten result.
-                        execution_sql = f"SELECT * FROM ({execution_sql}) AS _bqq_outer LIMIT {request.limit + 1}"
+                        execution_sql = f"SELECT * FROM ({terminate_subquery_body(execution_sql)}) AS _bqq_outer LIMIT {request.limit + 1}"
                         # BigQuery composes and runs the inner statement here
                         # (DuckDB only relays it), so this is BQ dialect —
                         # unless the fallback below undoes it.
@@ -2350,7 +2529,7 @@ def execute_query(
             )
         except Exception:
             logger.exception("audit_log write failed for %s; continuing", _action)
-        return response
+        return QueryResult.of(response, _t0)
     except HTTPException as exc:
         _first_table = _first_table_from_sql(request.sql)
         _resource = (f"table:{_first_table}" if _first_table else "adhoc")[:256]
@@ -2418,7 +2597,49 @@ def execute_query(
             raise HTTPException(status_code=400, detail=helpful)
         raise HTTPException(status_code=400, detail=f"Query error: {msg}")
     finally:
+        if _deadline is not None:
+            _deadline.cancel()
         analytics.close()
+
+
+@router.post("", response_model=QueryResponse)
+def execute_query(
+    request: QueryRequest,
+    http_request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Execute SQL against the server analytics DuckDB.
+
+    Plain ``def`` (not ``async def``) so FastAPI auto-offloads the call
+    to the anyio thread pool. The body invokes ``analytics.execute(sql)``
+    synchronously, which blocks for the full BQ jobs.query wait when a
+    referenced view resolves through the BQ extension. Under ``async def``
+    that block holds the single uvicorn event loop, freezing every other
+    request (UI, /api/health, auth) until the query returns. Plain ``def``
+    runs each invocation on its own thread, so heavy queries no longer
+    starve unrelated endpoints. See PR #188's CHANGELOG entry for the
+    Tier 1 event-loop unblocking rollout.
+
+    The body lives in :func:`run_catalog_query`, which the artifacts
+    live-data runner calls too.
+    """
+    result = run_catalog_query(
+        request.sql,
+        user=user,
+        max_rows=request.limit,
+        http_request=http_request,
+        conn=conn,
+    )
+    return QueryResponse(
+        columns=result.columns,
+        rows=result.rows,
+        row_count=len(result.rows),
+        truncated=result.truncated,
+        bytes_scanned=result.bytes_scanned,
+        row_scope=result.row_scope,
+        semantic_validation=result.semantic_validation,
+    )
 
 
 def _materialized_hint_for_query_error(
@@ -2713,8 +2934,10 @@ def _bq_guardrail_inputs(
     try:
         bq = get_bq_access()
         data_project = (bq.projects.data or "").strip()
+        billing_project = (bq.projects.billing or "").strip() or data_project
     except Exception:
         data_project = ""
+        billing_project = ""
 
     if data_project:
         for m in _BACKTICK_FULL_PATH.finditer(sql):
@@ -2790,7 +3013,143 @@ def _bq_guardrail_inputs(
                     seen_paths.add(key)
                     dry_run.append((bucket, source_table, 0))
 
+    if dry_run and not is_admin:
+        blocked, reached = _bq_physical_reference_block(
+            sql,
+            repo,
+            accessible_set,
+            data_project=data_project,
+            billing_project=billing_project,
+        )
+        if blocked is not None:
+            return [], [], blocked
+        for row in reached:
+            bucket = row.get("bucket")
+            source_table = row.get("source_table")
+            if bucket and source_table and (bucket.lower(), source_table.lower()) not in seen_paths:
+                seen_paths.add((bucket.lower(), source_table.lower()))
+                dry_run.append((bucket, source_table, 0))
+
     return dry_run, name_lookups, None
+
+
+_BQ_REGISTERED_SENTINEL = re.compile(r"__agnes_registered_(\d+)")
+_BQ_PATH_SENTINEL = "`__agnes_registered_path`"
+
+
+def _bq_physical_reference_block(
+    sql: str,
+    repo,
+    accessible_set: set | None,
+    *,
+    data_project: str,
+    billing_project: str,
+) -> tuple[dict | None, list[dict]]:
+    import sqlglot
+    from sqlglot import exp
+
+    remote_rows = [
+        r
+        for r in repo.list_by_source("bigquery")
+        if (r.get("query_mode") or "") == "remote" and r.get("bucket") and r.get("source_table") and r.get("name")
+    ]
+    by_name: dict[str, dict] = {}
+    for r in remote_rows:
+        by_name[str(r["name"]).lower()] = r
+    named_rows = list(by_name.values())
+    sentinels = {str(r["name"]).lower(): f"`__agnes_registered_{i}`" for i, r in enumerate(named_rows)}
+    vetted = rewrite_bare_names(sql, sentinels, dialect="bigquery") if sentinels else sql
+    vetted = BQ_PATH.sub(_BQ_PATH_SENTINEL, vetted)
+
+    try:
+        statements = [s for s in sqlglot.parse(vetted, read="bigquery") if s is not None]
+    except Exception:
+        statements = []
+    if len(statements) != 1:
+        return (
+            {
+                "reason": "bq_statement_unverifiable",
+                "hint": (
+                    "Agnes could not read which BigQuery tables this statement names, so it does not send it to "
+                    "BigQuery. Rewrite it as a single standard-SQL SELECT over registered tables from "
+                    "`agnes catalog`."
+                ),
+            },
+            [],
+        )
+
+    _, pushed_down, _, _ = _bq_remote_execution_plan(sql, None)
+    granted = accessible_set or set()
+    reached: list[dict] = []
+    all_bq_rows = list(repo.list_by_source("bigquery"))
+    for table in statements[0].find_all(exp.Table):
+        spelled = table.sql(dialect="bigquery")
+        if isinstance(table.this, exp.Func):
+            return (
+                {
+                    "reason": "bq_path_not_registered",
+                    "path": spelled,
+                    "hint": "Table functions are not available through Agnes; query a registered table instead.",
+                },
+                [],
+            )
+        parts = [str(p.name) for p in table.parts]
+        if len(parts) == 1:
+            sentinel = _BQ_REGISTERED_SENTINEL.fullmatch(parts[0])
+            if sentinel is None:
+                continue
+            row = named_rows[int(sentinel.group(1))]
+            if str(row.get("id")) not in granted:
+                return {"reason": "bq_path_access_denied", "path": row["name"], "registered_as": row["name"]}, []
+            continue
+        if not pushed_down and len(parts) in (2, 3) and parts[-2].lower() in _PLAIN_SCHEMAS:
+            continue
+        if len(parts) > 3 or any("*" in p or ":" in p or not p for p in parts):
+            return _bq_not_registered(spelled), []
+        project, dataset, name = parts if len(parts) == 3 else [billing_project, *parts]
+        matches = [r for r in all_bq_rows if _bq_row_reached(r, project, dataset, name, data_project)]
+        if not matches:
+            return _bq_not_registered(spelled), []
+        if not any(str(r.get("id")) in granted for r in matches):
+            return {"reason": "bq_path_access_denied", "path": spelled, "registered_as": matches[0]["name"]}, []
+        policied = next((r for r in matches if r.get("access_policy_sql")), None) or (
+            _policied_row_over_physical_source(repo, source_type="bigquery", bucket=dataset, source_table=name)
+        )
+        if policied is not None:
+            return (
+                {
+                    "reason": "bq_path_policied",
+                    "path": spelled,
+                    "registered_as": policied["name"],
+                    "hint": (
+                        "This BigQuery table carries an access policy, which is enforced under its registered "
+                        f"name. Query {policied['name']!r} instead of the direct path."
+                    ),
+                },
+                [],
+            )
+        reached.extend(matches)
+    return None, reached
+
+
+def _bq_not_registered(spelled: str) -> dict:
+    return {
+        "reason": "bq_path_not_registered",
+        "path": spelled,
+        "hint": (
+            "Direct BigQuery paths must point to a registered table you have access to. "
+            "Use the registered name from `agnes catalog`."
+        ),
+    }
+
+
+def _bq_row_reached(row: dict, project: str, dataset: str, table: str, data_project: str) -> bool:
+    row_dataset, row_table, row_project = _bq_row_target(row)
+    return (
+        (row_project or data_project).lower() == project.lower()
+        and (row_dataset or "").lower() == dataset.lower()
+        and (row_table or "").lower() == table.lower()
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2902,6 +3261,33 @@ def _policied_row_over_physical_source(
     return None
 
 
+def _sf_row_for_path(rows, schema: str, table: str) -> dict | None:
+    """The Snowflake registry row a direct ``sf."schema"."table"`` path names.
+
+    Shared by the execution gate (:func:`_sf_guardrail_inputs`) and the
+    dependency resolver (:func:`resolve_table_dependencies`), so the two can
+    never disagree about which registered table a path reads.
+    """
+    for r in rows:
+        if (r.get("bucket") or "").lower() == schema.lower() and (r.get("source_table") or "").lower() == table.lower():
+            return r
+    return None
+
+
+def _kbc_row_matches_path(row: dict, bucket_l: str, table_l: str) -> bool:
+    """Whether a Keboola registry row is the table ``kbc."bucket"."table"``
+    names (both lowercased). See :func:`_kbc_guardrail_inputs` for why
+    ``source_table`` is normalized; the dependency resolver matches through
+    this same predicate."""
+    from connectors.keboola.storage_api import normalize_source_table
+
+    row_bucket = (row.get("bucket") or "").lower()
+    if row_bucket != bucket_l:
+        return False
+    bare = normalize_source_table(row_bucket, (row.get("source_table") or "").lower())
+    return bare == table_l
+
+
 def _sf_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> dict | None:
     """Registry + RBAC gate for direct ``sf."schema"."table"`` paths.
 
@@ -2924,13 +3310,7 @@ def _sf_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> d
     for m in SF_PATH.finditer(_mask_comments_for_path_scan(sql)):
         schema_raw = m.group(1).strip('"')
         table_raw = m.group(2).strip('"')
-        row = None
-        for r in repo.list_by_source("snowflake"):
-            if (r.get("bucket") or "").lower() == schema_raw.lower() and (
-                r.get("source_table") or ""
-            ).lower() == table_raw.lower():
-                row = r
-                break
+        row = _sf_row_for_path(repo.list_by_source("snowflake"), schema_raw, table_raw)
         if row is None:
             return {
                 "reason": "sf_path_not_registered",
@@ -2983,7 +3363,6 @@ def _kbc_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> 
     name (#1189), and a gate that missed those rows would refuse legitimately
     registered tables as unregistered.
     """
-    from connectors.keboola.storage_api import normalize_source_table
     from src.repositories import table_registry_repo
 
     # Scan comment-masked SQL: DuckDB treats `/* … */` as insignificant
@@ -3003,12 +3382,7 @@ def _kbc_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> 
     accessible_set = set(allowed) if allowed is not None else None
     rows = repo.list_by_source("keboola")
 
-    def _matches(row: dict, bucket_l: str, table_l: str) -> bool:
-        row_bucket = (row.get("bucket") or "").lower()
-        if row_bucket != bucket_l:
-            return False
-        bare = normalize_source_table(row_bucket, (row.get("source_table") or "").lower())
-        return bare == table_l
+    _matches = _kbc_row_matches_path
 
     for m in KBC_PATH.finditer(scan_sql):
         bucket_raw = m.group(1).strip('"')
@@ -3050,7 +3424,7 @@ def _kbc_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> 
     return None
 
 
-def _databricks_attach_views_available(sql_lower: str) -> bool:
+def _databricks_attach_views_available(sql_lower: str, rows: list[dict] | None = None) -> bool:
     """True when DuckDB can resolve this statement's Databricks tables itself.
 
     That is only the case on an instance where the operator opted into the
@@ -3060,15 +3434,19 @@ def _databricks_attach_views_available(sql_lower: str) -> bool:
     the honest test — the config flag says what was *intended*, the view says
     what actually got built (the extension may have failed to install, the
     ATTACH may have been refused by the host allowlist).
+
+    ``rows`` is the registry the caller already holds (the dependency
+    resolver's injected catalog); ``None`` reads the live registry.
     """
     try:
         from src.repositories import table_registry_repo
 
-        rows = [
-            r
-            for r in table_registry_repo().list_by_source("databricks")
-            if (r.get("query_mode") or "") == "remote" and r.get("name")
-        ]
+        source = (
+            table_registry_repo().list_by_source("databricks")
+            if rows is None
+            else [r for r in rows if (r.get("source_type") or "") == "databricks"]
+        )
+        rows = [r for r in source if (r.get("query_mode") or "") == "remote" and r.get("name")]
         masked = mask_backticks(sql_lower)
         referenced = [str(r["name"]) for r in rows if _name_reference_re(str(r["name"]).lower()).search(masked)]
         if not referenced:
@@ -3188,6 +3566,195 @@ def _databricks_remote_plan(sql: str, sql_lower: str, sys_conn, user, allowed):
         "default_catalog": default_catalog,
         "parameters": [],
     }
+
+
+class UnresolvedTableDependency(Exception):
+    """A statement names a table the registry cannot account for.
+
+    Raised by :func:`resolve_table_dependencies`; every caller must treat it
+    as "not allowed" — a dependency nobody can name is one nobody can
+    re-check.
+    """
+
+    def __init__(self, reference: str) -> None:
+        self.reference = reference
+        super().__init__(f"could not resolve table reference {reference!r}")
+
+
+#: Remote-extension pseudo-catalogs; each has a path pass of its own below.
+_PATH_PREFIXES = frozenset({"bq", "sf", "kbc", "dbx"})
+
+#: Schemas an unqualified-catalog reference may carry without naming a data
+#: source: the default schema of the master views, and catalog metadata.
+_PLAIN_SCHEMAS = frozenset({"", "main", "information_schema", "pg_catalog"})
+
+#: A three-part dotted identifier, for when DuckDB will not parse a statement
+#: (a backtick BQ path, say). Run over a copy with literals, comments and
+#: backtick segments masked.
+_THREE_PART_PATH = re.compile(
+    r'(?<![\w."])("[^"]+"|[a-z_][\w$]*)\s*\.\s*("[^"]+"|[a-z_][\w$]*)\s*\.\s*("[^"]+"|[a-z_][\w$]*)',
+    re.IGNORECASE,
+)
+
+
+def _sql_qualified_references(sql: str) -> list[tuple[str, str, str]] | None:
+    """``(catalog, schema, table)`` of every table DuckDB's parser sees, all
+    lowercased, or ``None`` when the parse oracle declines (same conditions as
+    :func:`_sql_referenced_names`)."""
+    if len(sql) > _MAX_ORACLE_SQL_CHARS or not _oracle_answers_as_expected():
+        return None
+    try:
+        cursor = _parse_connection().cursor()
+        try:
+            row = cursor.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()
+        finally:
+            cursor.close()
+        document = json.loads(row[0]) if row and row[0] else None
+    except Exception:
+        return None
+    if not isinstance(document, dict) or document.get("error"):
+        return None
+    refs: list[tuple[str, str, str]] = []
+    stack = [document]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            if node.get("type") == "BASE_TABLE":
+                refs.append(
+                    (
+                        str(node.get("catalog_name") or "").lower(),
+                        str(node.get("schema_name") or "").lower(),
+                        str(node.get("table_name") or "").lower(),
+                    )
+                )
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return refs
+
+
+def resolve_table_dependencies(sql: str, *, catalog=None) -> list[str]:
+    """Registry ids of every table ``sql`` reads, resolved the way execution
+    resolves them — or :class:`UnresolvedTableDependency`.
+
+    The execution path (:func:`run_catalog_query`) never produces a list of
+    the tables it read; it gates each spelling a table can take on its own
+    pass. This walks the same spellings with the same matchers, minus the
+    grant decision, so a caller that must re-check access LATER (the
+    artifacts viewer cache, which serves rows the query produced earlier)
+    re-checks the tables execution actually resolved:
+
+    - a bare registry id or display name (``_sql_reference_test``, the
+      master-view RBAC matcher);
+    - an internal table (``find_internal_refs``);
+    - ``bq."dataset"."table"`` and a full backtick path (``find_by_bq_path``,
+      the BigQuery gate's lookup);
+    - ``sf.*`` / ``kbc.*`` (the Snowflake / Keboola gates' matchers);
+    - a Databricks statement (the Databricks gate's own reference resolution,
+      which also covers warehouse-native qualified names).
+
+    Anything else qualified — a local extract catalog, an unregistered or
+    unmatched path, an unknown schema — raises: a reference this function
+    cannot map to a registry row is one whose access nobody can re-check, so
+    it must not be treated as "no dependencies". A statement DuckDB will not
+    parse falls back to a text scan that is conservative in the same
+    direction.
+
+    ``catalog`` is the table registry (defaults to ``table_registry_repo()``);
+    injected so a caller that already holds one resolves against it.
+    """
+    from src.remote_engines import referenced_remote_rows_among, references_non_engine_tables_among
+
+    repo = catalog if catalog is not None else table_registry_repo()
+    text = _strip_trailing_semicolon_outside_comments(sql.strip())
+    text_lower = text.lower()
+    rows = list(repo.list_all())
+    ids: list[str] = []
+
+    def add(row_id) -> None:
+        if row_id and str(row_id) not in ids:
+            ids.append(str(row_id))
+
+    for rid in find_internal_refs(text):
+        add(rid)
+
+    references = _sql_reference_test(text_lower)
+    for r in rows:
+        rid = str(r.get("id") or "")
+        name = str(r.get("name") or "")
+        if rid and (references(rid.lower()) or (name and references(name.lower()))):
+            add(rid)
+
+    path_scan = _mask_comments_for_path_scan(text)
+    for m in BQ_PATH.finditer(path_scan):
+        bucket, table = m.group(1).strip('"'), m.group(2).strip('"')
+        row = repo.find_by_bq_path(bucket, table)
+        if row is None:
+            raise UnresolvedTableDependency(f"bq.{bucket}.{table}")
+        add(row.get("id"))
+    for m in _BACKTICK_FULL_PATH.finditer(text):
+        ds, table = m.group(2), m.group(3)
+        row = repo.find_by_bq_path(ds, table)
+        if row is None:
+            raise UnresolvedTableDependency(f"{m.group(1)}.{ds}.{table}")
+        add(row.get("id"))
+    sf_rows = [r for r in rows if (r.get("source_type") or "") == "snowflake"]
+    for m in SF_PATH.finditer(path_scan):
+        schema, table = m.group(1).strip('"'), m.group(2).strip('"')
+        row = _sf_row_for_path(sf_rows, schema, table)
+        if row is None:
+            raise UnresolvedTableDependency(f"sf.{schema}.{table}")
+        add(row.get("id"))
+    kbc_rows = [r for r in rows if (r.get("source_type") or "") == "keboola"]
+    for m in KBC_PATH.finditer(path_scan):
+        bucket, table = m.group(1).strip('"'), m.group(2).strip('"')
+        row = next((r for r in kbc_rows if _kbc_row_matches_path(r, bucket.lower(), table.lower())), None)
+        if row is None:
+            raise UnresolvedTableDependency(f"kbc.{bucket}.{table}")
+        add(row.get("id"))
+
+    # Mirror `_databricks_remote_plan`'s route choice exactly. A Databricks
+    # statement that also names a table the warehouse cannot see runs on
+    # local DuckDB when the Unity Catalog ATTACH built a master view for every
+    # Databricks row it names; then it resolves like any local statement (the
+    # registry-name pass above already holds both sides' ids, and the
+    # qualified-reference check below still fails closed on anything else).
+    # Without those views execution refuses it, and the Databricks-only
+    # resolution below raises for the foreign table -- the same answer.
+    databricks_on_warehouse = "databricks" in referenced_remote_rows_among(text, text_lower, rows)
+    if databricks_on_warehouse and references_non_engine_tables_among(text_lower, "databricks", rows):
+        databricks_on_warehouse = not _databricks_attach_views_available(text_lower, rows)
+    if databricks_on_warehouse:
+        # The statement ships to the warehouse whole, and the Databricks gate
+        # refuses every reference it cannot map -- warehouse-native qualified
+        # names included -- so its resolution is complete on its own.
+        from connectors.databricks.remote import referenced_row_ids
+        from connectors.databricks.semantic_layer import resolve_databricks_settings
+
+        settings = resolve_databricks_settings() or {}
+        dbx_rows = [
+            r for r in rows if (r.get("source_type") or "") == "databricks" and (r.get("query_mode") or "") == "remote"
+        ]
+        dbx_ids = referenced_row_ids(text, dbx_rows, str(settings.get("catalog") or ""))
+        if dbx_ids is None:
+            raise UnresolvedTableDependency("databricks statement")
+        for rid in dbx_ids:
+            add(rid)
+        return ids
+
+    qualified = _sql_qualified_references(text_lower)
+    if qualified is not None:
+        for cat, schema, table in qualified:
+            if cat in _PATH_PREFIXES:
+                continue  # resolved by its path pass above
+            if cat or schema not in _PLAIN_SCHEMAS:
+                raise UnresolvedTableDependency(".".join(p for p in (cat, schema, table) if p))
+    else:
+        masked = mask_backticks(_mask_sql_for_guard(text_lower, mask_comments=True))
+        for m in _THREE_PART_PATH.finditer(masked):
+            if m.group(1).strip('"') not in _PATH_PREFIXES:
+                raise UnresolvedTableDependency(m.group(0))
+    return ids
 
 
 class _PolicyResolutionFailed(Exception):
@@ -3580,7 +4147,7 @@ def _apply_databricks_policies(plan: dict, sql: str, principal, *, expected_ids=
     return policied_table_ids
 
 
-def _execute_databricks_plan(plan: dict, limit: int, user_id: str):
+def _execute_databricks_plan(plan: dict, limit: int, user_id: str, *, timeout_s: float | None = None):
     """Run a planned Databricks statement; return ``(columns, rows, truncated, bytes)``.
 
     Holds the caller's concurrent-scan slot for the duration. That slot is the
@@ -3601,9 +4168,17 @@ def _execute_databricks_plan(plan: dict, limit: int, user_id: str):
     filled ``plan["parameters"]`` with the identity values it binds. Those
     travel as Statement Execution API request parameters, never as spliced SQL
     text — the same guarantee the DuckDB and BigQuery arms give (§6.2).
+
+    ``timeout_s`` is a caller's deadline (the artifacts refresh): it can only
+    shorten the configured ``remote_query_timeout_seconds``, never extend it,
+    and the client cancels the statement on the warehouse when it expires.
+    ``None`` leaves the configured value alone.
     """
     from connectors.databricks.remote import DatabricksRemoteError, execute_select
 
+    statement_timeout_s = _databricks_statement_timeout_s()
+    if timeout_s:
+        statement_timeout_s = min(statement_timeout_s, float(timeout_s))
     quota = _build_quota_tracker()
     try:
         with quota.acquire(user=user_id):
@@ -3612,7 +4187,7 @@ def _execute_databricks_plan(plan: dict, limit: int, user_id: str):
                 settings=plan["settings"],
                 limit=limit,
                 cap_bytes=_databricks_remote_cap_bytes(),
-                timeout_s=_databricks_statement_timeout_s(),
+                timeout_s=statement_timeout_s,
                 parameters=plan.get("parameters") or None,
             )
             _assert_databricks_policy_columns_unique(plan, result[0])
@@ -3698,22 +4273,14 @@ def _rewrite_bq_table_refs_to_native(
     the consequence — over-estimation for dry-run, fall-through-to-ATTACH
     via BQ parse error for execution.
 
-    TODO(durable fix): the residual cases — CTE shadowing and a non-keyword
-    name that collides with a *column* name (`SELECT revenue FROM revenue`
-    rewrites all three occurrences) — come from the same root cause: this is
-    a regex over unparsed SQL, so it cannot tell an identifier's SYNTACTIC
-    ROLE apart (a lexer, which the literal/comment fix above added, can only
-    tell DATA from CODE — it says nothing about which parsed node a bare name
-    occupies). `_sql_referenced_names` already asks DuckDB's own parser
-    (`json_serialize_sql`) which names are `BASE_TABLE` references and is the
-    right oracle here too, but it hands back a *set of names*, not source
-    positions, so position-accurate rewriting needs more than a call swap:
-    either a placeholder substitution round-tripped through
-    `json_deserialize_sql` (which reformats the statement and drops
-    comments) or a real tokenizer. It also declines on backtick-quoted BQ
-    paths — first-class input on this path — so the regex must survive as
-    the fallback either way. Left as a design task rather than smuggled into
-    the keyword fix below.
+    Syntactic role: a match is substituted only where sqlglot, parsing the
+    statement in the engine dialect, puts an unqualified table name or the
+    table half of a ``name.column`` reference — so ``SELECT id, CASE WHEN``
+    with a registered table named ``case``, or ``SELECT revenue FROM
+    revenue``, keeps its keyword / column. sqlglot hands back source offsets,
+    which is what DuckDB's ``json_serialize_sql`` (a set of names only) could
+    not. When the statement does not parse in that dialect the regex's
+    position rules remain the fallback (see ``rewrite_bare_names``).
 
     TODO: Pass 2 (`bq."ds"."tbl"`) — and the Databricks `dbx.` path pass in
     `connectors/databricks/remote.py::rewrite_to_native` — still run on
@@ -4107,6 +4674,7 @@ def _execute_policied_remote_bq(
     labels: dict,
     outer_limit: int | None = None,
     expected_ids=None,
+    timeout_s: float | None = None,
 ):
     """Execute a query that touches a policied `query_mode='remote'` table
     directly against the BigQuery jobs API (§7.1) -- never through the
@@ -4125,6 +4693,13 @@ def _execute_policied_remote_bq(
     for a caller that wants the full, uncapped result (the
     snapshot-materialize path, `run_remote_select_to_arrow`).
 
+    `timeout_s` (a caller's deadline; `None` for everyone but the artifacts
+    refresh) is handed to the BigQuery job itself -- see
+    `run_bq_query_to_arrow`. Its expiry is the one failure that is NOT
+    flattened into a `PolicyError`: `BqQueryTimeout` names only the deadline,
+    so it cannot quote the policy body, and the caller answers it like any
+    interrupted query.
+
     Returns the full `pyarrow.Table` (labeled cost-attribution job, #752
     -- same shape `run_bq_query_to_arrow` always returns); callers needing
     a row/column/truncated triple convert via `_arrow_table_to_rows`.
@@ -4140,7 +4715,7 @@ def _execute_policied_remote_bq(
     # Databricks arm.
     _assert_policy_substitution_complete(expected_ids, policied_table_ids)
     if outer_limit is not None:
-        bq_sql = f"SELECT * FROM ({bq_sql}) AS _bqq_policy_outer LIMIT {outer_limit}"
+        bq_sql = f"SELECT * FROM ({terminate_subquery_body(bq_sql)}) AS _bqq_policy_outer LIMIT {outer_limit}"
 
     query_parameters = bq_query_parameters_from_policy_params(policy_params)
     try:
@@ -4149,7 +4724,10 @@ def _execute_policied_remote_bq(
             bq_sql,
             query_parameters=query_parameters,
             labels=labels,
+            timeout_s=timeout_s,
         )
+    except BqQueryTimeout:
+        raise
     except Exception as exc:
         raise PolicyError(next(iter(policied_table_ids), "unknown")) from exc
     return table
@@ -4592,6 +5170,16 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
     """
     sql_lower = (sql or "").strip().lower()
     _assert_select_only(sql_lower)
+
+    # Normalize the tolerated trailing terminator away HERE too, exactly as
+    # `execute_query` does — same guard, same downstream embeds (the BQ
+    # dry-run rewrite, the jobs-API wrap, `wrap_with_limit` on the Databricks
+    # arm), so a statement the guard accepted must reach them in the same
+    # shape from either entry point. Without this, `--from-query` was the one
+    # accepted-but-unnormalized path: `SELECT 1; -- generated;` passed the
+    # guard here and then failed at the engine inside a subquery wrap.
+    sql = _strip_trailing_semicolon_outside_comments(sql or "")
+    sql_lower = sql.strip().lower()
 
     # Internal-source SQL (agnes_sessions/usage/audit) isn't a BQ snapshot
     # source — refuse rather than silently mis-route.

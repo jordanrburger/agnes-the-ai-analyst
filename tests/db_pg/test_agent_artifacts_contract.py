@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -20,16 +22,15 @@ def _make_duckdb_repo(tmp_path):
 
 
 def _make_pg_repo(pg_engine, monkeypatch):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -160,3 +161,131 @@ def test_create_allows_null_agent_id(repo):
     )
     row = repo.get("ar1")
     assert row["agent_id"] is None
+
+
+def test_page_for_session_walks_the_keyset_on_both_backends(repo):
+    """Devin review round 4: the listing route pages in the QUERY now, not by
+    slicing a materialized list, so both backends must agree on the keyset —
+    same order, same page boundaries, same `has_more`, and rows sharing a
+    `created_at` (one harvest writes several at once) must not be skipped or
+    repeated across pages."""
+    for i in range(5):
+        repo.create(
+            id=f"ar{i}",
+            session_id="c1",
+            agent_id="a1",
+            owner_user_id="u1",
+            filename=f"f{i}.csv",
+            object_key=f"artifacts/c1/f{i}.csv",
+            size_bytes=i,
+            content_type="text/csv",
+            md5=f"m{i}",
+        )
+    repo.create(
+        id="other",
+        session_id="c2",
+        agent_id="a1",
+        owner_user_id="u1",
+        filename="other.csv",
+        object_key="artifacts/c2/other.csv",
+        size_bytes=9,
+        content_type="text/csv",
+        md5="o",
+    )
+
+    expected = [r["id"] for r in repo.list_for_session("c1")]
+    assert len(expected) == 5
+
+    seen: list[str] = []
+    after = None
+    pages = 0
+    while True:
+        page, has_more = repo.page_for_session("c1", limit=2, after=after)
+        assert len(page) <= 2, "the limit is not being applied by the query"
+        seen.extend(r["id"] for r in page)
+        pages += 1
+        assert pages <= 10, "the keyset never terminated"
+        if not has_more:
+            break
+        after = (page[-1]["created_at"], page[-1]["id"])
+
+    assert seen == expected, "paging disagreed with the full listing's order"
+    assert len(set(seen)) == 5
+
+    # A key from a row that no longer exists still resumes correctly — the
+    # keyset orders by the key itself, it does not look the row up.
+    first_page, _ = repo.page_for_session("c1", limit=1)
+    ghost_key = (first_page[0]["created_at"], first_page[0]["id"])
+    resumed, _ = repo.page_for_session("c1", limit=10, after=ghost_key)
+    assert [r["id"] for r in resumed] == expected[1:]
+
+
+def _is_duckdb(repo) -> bool:
+    from src.repositories.agent_artifacts import AgentArtifactsRepository
+
+    return isinstance(repo, AgentArtifactsRepository)
+
+
+def test_create_with_turn_id_round_trips_on_pg_and_is_dropped_on_duckdb(repo):
+    repo.create(
+        id="ar1",
+        session_id="c1",
+        agent_id="a1",
+        owner_user_id="u1",
+        filename="report.csv",
+        object_key="artifacts/c1/report.csv",
+        size_bytes=1,
+        content_type="text/csv",
+        md5="abc",
+        turn_id="t1",
+    )
+    row = repo.get("ar1")
+    if _is_duckdb(repo):
+        assert row.get("turn_id") is None
+    else:
+        assert row["turn_id"] == "t1"
+    rows = repo.list_for_session("c1")
+    assert rows[0].get("turn_id") == (None if _is_duckdb(repo) else "t1")
+
+
+def test_create_without_turn_id_defaults_to_none_on_both_backends(repo):
+    repo.create(
+        id="ar1",
+        session_id="c1",
+        agent_id="a1",
+        owner_user_id="u1",
+        filename="report.csv",
+        object_key="artifacts/c1/report.csv",
+        size_bytes=1,
+        content_type="text/csv",
+        md5="abc",
+    )
+    assert repo.get("ar1").get("turn_id") is None
+
+
+def test_page_for_session_is_isolated_by_session(repo):
+    repo.create(
+        id="ar1",
+        session_id="c1",
+        agent_id="a1",
+        owner_user_id="u1",
+        filename="a.csv",
+        object_key="artifacts/c1/a.csv",
+        size_bytes=1,
+        content_type="text/csv",
+        md5="a",
+    )
+    repo.create(
+        id="ar2",
+        session_id="c2",
+        agent_id="a1",
+        owner_user_id="u1",
+        filename="b.csv",
+        object_key="artifacts/c2/b.csv",
+        size_bytes=2,
+        content_type="text/csv",
+        md5="b",
+    )
+    page, has_more = repo.page_for_session("c1", limit=10)
+    assert [r["id"] for r in page] == ["ar1"]
+    assert has_more is False

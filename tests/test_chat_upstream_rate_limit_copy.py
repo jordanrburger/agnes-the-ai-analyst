@@ -141,6 +141,23 @@ def test_an_ordinary_engine_failure_still_falls_through():
     assert copy == "Agnes could not finish that answer. The engine reported: engine turn failed: boom"
 
 
+def test_delivery_failed_reads_as_retryable_not_as_agnes_being_broken():
+    """TEAG-126: ``ws_stream``'s reader_loop answers this frame — instead of
+    letting an exception between receipt and persist unwind the handler and
+    close the socket silently — specifically to say a submit never landed.
+    The copy has to say the same thing chat.js's own client-detected
+    recoveries (a reconnect, a spent reconnect budget) say, so one shared
+    ``SAY.undeliveredSubmit`` sentence is used everywhere this can happen,
+    and the tone is a warn — retryable, not a crash — never the unrecognised-
+    kind fallback's "could not finish that answer"."""
+    (copy,) = _run_copy([["delivery_failed", "boom"]])
+    assert copy == _say()["undeliveredSubmit"]
+    assert "resend" in copy.lower(), copy
+    assert "could not finish" not in copy.lower(), copy
+    (tone,) = _run_tone([["delivery_failed", "boom"]])
+    assert tone == "warn"
+
+
 def test_a_number_that_merely_contains_429_is_not_a_rate_limit():
     """Digit-boundary anchoring, not a bare substring: a token count or an id
     that happens to contain 429 must not be read as a rate limit."""
@@ -322,6 +339,18 @@ def test_the_agent_picker_shares_the_cap_sentence():
     assert "SAY.conversationCap" in body, body[:400]
 
 
+def test_the_artifact_deep_link_shares_the_cap_sentence_with_its_own_wording():
+    """``_artifactStartMessage`` — the ``?artifact=`` deep link's failure
+    toast — shares the cap constant like ``_agentStartMessage`` does, but
+    must NOT reuse its agent-oriented fallback sentence: the two entry
+    points fail for different reasons."""
+    chat_js = (CHAT_ERRORS_JS.parent / "chat.js").read_text(encoding="utf-8")
+    body = chat_js[chat_js.index("function _artifactStartMessage") :][:900]
+    assert "SAY.conversationCap" in body, body[:400]
+    assert "Could not start a chat with that agent." not in body
+    assert "artifact" in body.lower()
+
+
 def test_no_shared_sentence_names_what_the_reader_was_doing():
     """These render in the transcript, in an upload dialog and in a toast on a
     rename. "nothing is wrong with your file" was true in exactly one of the
@@ -422,8 +451,8 @@ def test_the_cap_says_which_maximum_when_the_server_sent_it():
     (copy,) = _run_cap([[3, 3]])
     assert "3 conversations" in copy, copy
     assert "allows 3" in copy, copy
+    assert "wait" in copy.lower(), copy
     assert "delete" in copy.lower(), copy
-    assert "sidebar" in copy.lower(), copy
 
 
 def test_a_cap_of_one_is_not_written_as_one_conversations():
@@ -459,3 +488,19 @@ def test_refusal_copy_and_request_error_copy_are_one_mapping():
     via_response = _run_request([[s, d, "Fallback."] for s, d in cases])
     via_parsed = _run_refusal([[{**d, "status": s}, "Fallback."] for s, d in cases])
     assert via_response == via_parsed
+
+
+def test_a_persisted_delivery_failure_has_its_own_sentence():
+    """Devin Review on #2701: the row was saved, the hand-off failed — the
+    copy must not say "it is back in the box" (nothing was put back) and
+    must still be a warn, not a crash."""
+    persisted, plain = _run_js(
+        "process.stdout.write(JSON.stringify(["
+        "M.chatErrorCopy('boom', 'delivery_failed', { persisted: true }),"
+        "M.chatErrorCopy('boom', 'delivery_failed'),"
+        "]));"
+    )
+    assert persisted == _say()["undeliveredSubmitPersisted"]
+    assert persisted != plain
+    assert "saved" in persisted.lower(), persisted
+    assert "back in the box" not in persisted.lower(), persisted

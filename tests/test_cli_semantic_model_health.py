@@ -1,8 +1,8 @@
-"""CLI tests for `agnes semantic-model health`.
+"""CLI tests for `agnes admin semantic health`.
 
 Scoped to the ``orphaned_table_bindings`` section (Block 5 of #1707): the
 CLI hardcodes one rendering block per health-report key
-(``cli/commands/semantic_model.py::health``), so a new key added to the
+(``cli/commands/admin_semantic.py::health``), so a new key added to the
 server's JSON is silently swallowed unless the CLI also learns to print it —
 this file pins that it does not.
 """
@@ -12,9 +12,9 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -43,6 +43,7 @@ def _health_body(**overrides) -> dict:
         "metrics_missing_description": [],
         "duplicate_metric_names": [],
         "metrics_missing_relationships": [],
+        "metrics_fail_to_execute": [],
         "coverage_summary": {"missing_count": 0, "partial_count": 0},
         "mutes": [],
     }
@@ -52,7 +53,7 @@ def _health_body(**overrides) -> dict:
 
 def test_a_clean_report_says_nothing_is_wrong():
     with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, _health_body())):
-        result = runner.invoke(app, ["semantic-model", "health"])
+        result = runner.invoke(app, ["admin", "semantic", "health"])
     assert result.exit_code == 0
     assert "No sync failures, disconnected models, or invalid documents." in result.output
 
@@ -64,7 +65,7 @@ def test_an_orphaned_metric_binding_is_reported_with_the_missing_table_name():
         ]
     )
     with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, body)):
-        result = runner.invoke(app, ["semantic-model", "health"])
+        result = runner.invoke(app, ["admin", "semantic", "health"])
     assert result.exit_code == 0
     assert "revenue" in result.output
     assert "orders_gone" in result.output
@@ -73,22 +74,32 @@ def test_an_orphaned_metric_binding_is_reported_with_the_missing_table_name():
 
 
 def test_orphaned_columns_are_reported_with_the_table_id_and_count():
-    body = _health_body(
-        orphaned_table_bindings=[{"binding": "column", "table_id": "orders_gone", "column_count": 12}]
-    )
+    body = _health_body(orphaned_table_bindings=[{"binding": "column", "table_id": "orders_gone", "column_count": 12}])
     with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, body)):
-        result = runner.invoke(app, ["semantic-model", "health"])
+        result = runner.invoke(app, ["admin", "semantic", "health"])
     assert result.exit_code == 0
     assert "orders_gone" in result.output
     assert "12" in result.output
 
 
-def test_json_flag_passes_the_key_through_verbatim():
+def test_a_metric_that_fails_to_execute_is_reported_with_its_error():
     body = _health_body(
-        orphaned_table_bindings=[{"binding": "column", "table_id": "orders_gone", "column_count": 3}]
+        metrics_fail_to_execute=[
+            {"metric_id": "met1", "name": "revenue", "error": 'Binder Error: Referenced table "FCT_REVENUE" not found'}
+        ]
     )
     with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, body)):
-        result = runner.invoke(app, ["semantic-model", "health", "--json"])
+        result = runner.invoke(app, ["admin", "semantic", "health"])
+    assert result.exit_code == 0
+    assert "revenue" in result.output
+    assert "FCT_REVENUE" in result.output
+    assert "No sync failures, disconnected models, or invalid documents." not in result.output
+
+
+def test_json_flag_passes_the_key_through_verbatim():
+    body = _health_body(orphaned_table_bindings=[{"binding": "column", "table_id": "orders_gone", "column_count": 3}])
+    with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, body)):
+        result = runner.invoke(app, ["admin", "semantic", "health", "--json"])
     assert result.exit_code == 0
     assert "orphaned_table_bindings" in result.output
     assert "orders_gone" in result.output
@@ -113,7 +124,7 @@ class TestSourcesThatSyncedButImportedNothing:
 
     def _run(self, sources: list[dict]):
         with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, _health_body(sources=sources))):
-            return runner.invoke(app, ["semantic-model", "health"])
+            return runner.invoke(app, ["admin", "semantic", "health"])
 
     def test_a_synced_source_owning_nothing_is_reported(self):
         result = self._run([self._source("warehouse", status="ok", owned=0)])
@@ -177,7 +188,7 @@ class TestSourcesTheSweepIsSkipping:
 
     def _run(self, sources: list[dict]):
         with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, _health_body(sources=sources))):
-            return runner.invoke(app, ["semantic-model", "health"])
+            return runner.invoke(app, ["admin", "semantic", "health"])
 
     def test_a_skipped_source_is_reported_with_its_reason(self):
         result = self._run([self._skipped("warehouse", "Databricks is not configured on this instance")])
@@ -228,7 +239,7 @@ class TestTheScanScopeOnTheEmptySourceFinding:
 
     def _run(self, sources: list[dict]):
         with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, _health_body(sources=sources))):
-            return runner.invoke(app, ["semantic-model", "health"])
+            return runner.invoke(app, ["admin", "semantic", "health"])
 
     def test_the_finding_names_what_was_scanned(self):
         result = self._run([self._source("warehouse", scope="ESHOP_DEMO.RAW as ESHOP_DEMO_ROLE")])

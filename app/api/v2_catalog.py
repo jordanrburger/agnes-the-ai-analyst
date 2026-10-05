@@ -16,20 +16,20 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import duckdb
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from app.api.v2_cache import TTLCache
 from app.auth.dependencies import _get_db, get_current_user
 from src.audit_helpers import client_kind_from_user, identity_for_audit
 from src.rbac import get_accessible_tables
-
 from src.repositories import (
     audit_repo,
     bq_metadata_cache_repo,
+    sync_state_repo,
     table_registry_repo,
 )
 
@@ -91,7 +91,15 @@ def _examples_for(source_type: str, known_columns: list[str] | None) -> list[str
     return [predicate for predicate, required in _BQ_WHERE_TEMPLATES if all(c in cols for c in required)]
 
 
-def _fetch_hint(table_id: str, source_type: str, server_only: bool = False, query_mode: str = "") -> str:
+def _fetch_hint(
+    table_id: str,
+    source_type: str,
+    server_only: bool = False,
+    query_mode: str = "",
+    surface: str = "cli",
+) -> str:
+    if surface == "mcp":
+        return _fetch_hint_tools(table_id, source_type, server_only, query_mode)
     if server_only:
         # Materialized/local on the server but NOT synced to the analyst laptop
         # (`agnes pull` skips server_only rows), so it has no local view — the
@@ -116,6 +124,18 @@ def _fetch_hint(table_id: str, source_type: str, server_only: bool = False, quer
         # server-side.
         return "server-side only — query via `agnes query` (auto-routes to the server)"
     return "already local — query directly via `agnes query`"
+
+
+def _fetch_hint_tools(table_id: str, source_type: str, server_only: bool, query_mode: str) -> str:
+    if server_only:
+        return "server-only — not synced locally; run it with the `query` tool (scope auto or server)"
+    if source_type == "bigquery":
+        return f"snapshot_create(table_id='{table_id}', select=[<cols>], where='<BQ predicate>', limit=<N>)"
+    if query_mode == "remote":
+        return "remote — no local copy; run it with the `query` tool (scope server)"
+    if source_type == "internal":
+        return "server-side only — run it with the `query` tool (auto-routes to the server)"
+    return "already local — query directly with the `query` tool"
 
 
 # Coarse size buckets for `rough_size_hint`. Boundaries chosen so an analyst
@@ -358,12 +378,44 @@ def invalidate_all(*, _publish: bool = True) -> None:
         _publish_cache_invalidate(scope="all", table=None)
 
 
-def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
+def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "cli") -> dict:
     rows = _table_rows_cache.get(_TABLE_ROWS_KEY)
     if rows is None:
         repo = table_registry_repo()
         rows = repo.list_all()
         _table_rows_cache.set(_TABLE_ROWS_KEY, rows)
+
+    # TEAG-45 Part 1c — `refresh_mode` (generic) + Keboola freshness stamps
+    # (`downloaded_at` / `upstream_changed_at`), the same fields
+    # `GET /api/admin/registry` and `GET /api/catalog/tables` carry, so
+    # `agnes catalog` and the MCP catalog tool never disagree with the
+    # admin dashboard on what "fresh" means for a table (command-UX
+    # sync-map). Read fresh per request, like the admin endpoint — cheap
+    # (one JSON file + one DuckDB `_meta` read) and freshness data is
+    # exactly what must not sit behind this module's 300s registry-row
+    # cache.
+    from app.api.admin import _keboola_change_detection_status, keboola_freshness_fields
+    from src.scheduler import refresh_mode_for_row
+    from src.sync_state_key import sync_state_row_for_registry_row
+
+    kb_sidecar: dict[str, dict[str, Any]] = {}
+    kb_downloaded_at: dict[str, Any] = {}
+    try:
+        kb_sidecar, kb_downloaded_at = _keboola_change_detection_status()
+    except Exception:
+        logger.exception("Failed to read Keboola freshness signals for v2 catalog")
+    # A materialized Keboola row's `downloaded_at` is its `sync_state.last_sync`
+    # (no `_meta` row exists for it) — one batched read, the same one
+    # `GET /api/catalog/tables` and the admin registry make, never a per-row
+    # lookup. Unreadable sync state only blanks that field.
+    state_by_key: dict[str, dict[str, Any]] = {}
+    try:
+        for srow in sync_state_repo().get_all_states():
+            tid = srow.get("table_id")
+            if tid:
+                state_by_key[tid] = srow
+    except Exception:
+        logger.exception("Failed to read sync_state for v2 catalog")
 
     # One DB read for all remote-row metadata. Indexed by table_id so the
     # per-row loop below stays O(N).
@@ -407,6 +459,9 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
         # precedent as the row-count badge (an unfiltered COUNT is
         # accepted; column-shaped CONTENT is not).
         policy_restricted = bool(r.get("access_policy_sql")) and allowed is not None
+        fresh = keboola_freshness_fields(
+            r, sync_state_row_for_registry_row(r, state_by_key), kb_sidecar, kb_downloaded_at
+        )
         visible.append(
             {
                 "id": r["id"],
@@ -429,6 +484,7 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
                     r.get("source_type") or "",
                     bool(r.get("server_only")),
                     r.get("query_mode") or "",
+                    surface,
                 ),
                 "rough_size_hint": hint.get("rough_size_hint"),
                 "rows": hint.get("rows"),
@@ -437,17 +493,21 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
                 "clustered_by": [] if policy_restricted else (hint.get("clustered_by") or []),
                 "entity_type": hint.get("entity_type"),
                 "metadata_freshness": hint.get("metadata_freshness"),
+                "refresh_mode": refresh_mode_for_row(r),
+                "downloaded_at": fresh["downloaded_at"],
+                "upstream_changed_at": fresh["upstream_changed_at"],
             }
         )
 
     return {
         "tables": visible,
-        "server_time": datetime.now(timezone.utc).isoformat(),
+        "server_time": datetime.now(UTC).isoformat(),
     }
 
 
 @router.get("/catalog")
 def catalog(
+    request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -461,7 +521,8 @@ def catalog(
     # the row. Never an authorization input.
     audit_user_id, _audit_email = identity_for_audit(user)
     try:
-        result = build_catalog(conn, user)
+        surface = "mcp" if request.query_params.get("surface") == "mcp" else "cli"
+        result = build_catalog(conn, user, surface)
         try:
             audit_repo().log(
                 user_id=audit_user_id,

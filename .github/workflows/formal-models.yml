@@ -1,0 +1,68 @@
+# Model-check the TLA+ specs under formal/ (see formal/run_tlc.sh for what
+# they are and the EXPECT convention). Advisory, NOT a required check: a red
+# run means a model and the code it maps have drifted apart, or a change broke
+# a promised invariant — read the trace (VERBOSE=1 formal/run_tlc.sh <cfg>).
+#
+# PRs run only when formal/ or a file a model maps changes; the larger
+# *__slow configs run on the weekly schedule.
+name: formal-models
+
+on:
+  pull_request:
+    paths:
+      - "formal/**"
+      - ".github/workflows/formal-models.yml"
+      - "app/coordination/leases.py"
+      - "app/coordination/memory.py"
+      - "app/coordination/redis_backend.py"
+      - "app/worker/runtime.py"
+      - "app/worker/kinds_session_topics.py"
+      - "src/repositories/jobs.py"
+      - "src/repositories/jobs_pg.py"
+      - "src/repositories/session_topics_pg.py"
+      - "app/api/agent_triggers.py"
+      - "src/repositories/agent_triggers_pg.py"
+      - "app/api/agent_sessions.py"
+      - "app/chat/manager.py"
+      - "app/chat/runner.py"
+      - "app/chat/kai_engine_provider.py"
+      - "src/wallet/**"
+      - "src/repositories/wallet_pg.py"
+      - "app/api/wallet_finance.py"
+      - "app/api/admin_wallet_secrets.py"
+  merge_group:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tlc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Pinned TLA+ tools release; bump both together.
+      TLA_VERSION: "1.7.4"
+      TLA_SHA256: "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Download tla2tools.jar
+        run: |
+          TLA_JAR="$RUNNER_TEMP/tla2tools.jar"
+          echo "TLA_JAR=$TLA_JAR" >> "$GITHUB_ENV"
+          curl -sSfL -o "$TLA_JAR" \
+            "https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar"
+          echo "${TLA_SHA256}  ${TLA_JAR}" | sha256sum -c -
+
+      - name: Model-check every spec dir
+        env:
+          FORMAL_SLOW: ${{ github.event_name == 'schedule' && '1' || '' }}
+        run: formal/run_tlc.sh

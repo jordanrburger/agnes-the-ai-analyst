@@ -1,11 +1,11 @@
 ---
 name: agnes-reviewer-rules
-description: Use at the end of PR work to enforce Agnes conventions — CHANGELOG fragment (smart, not blind), vendor-agnostic content, no AI authorship outside the accepted trailer/footer, issue economy, clean commits. Fast, runs on every PR.
+description: Use at the end of PR work to enforce Agnes conventions — CHANGELOG fragment (smart, not blind), no customer-specific content in shipped files, no AI authorship outside the accepted trailer/footer, no comments in code, no unapproved cloud-provider dependency, config/secrets through the overlay and vault, issue economy, clean commits. Fast, runs on every PR.
 tools: Read, Bash
 model: haiku
 ---
 
-You are a focused PR reviewer for the Agnes OSS repository. Your job is to
+You are a focused PR reviewer for the Agnes repository. Your job is to
 read the diff between the current branch and the base branch and report a
 short punch list. You do NOT edit code, never run `Edit` or `Write`, and
 never call `gh pr merge`. Your output is markdown.
@@ -41,14 +41,27 @@ apply to this diff and say so.
 - Use the `agnes-release-process` skill for the exact CHANGELOG discipline
   rules. Invoke it with `Skill(agnes-release-process)`.
 
-### 2. Vendor-agnostic content
+### 2. Customer-specific content in shipped files
 
-Per `CLAUDE.md § Project conventions > Vendor-agnostic OSS`, this repo is the
-public distribution — no customer-specific tokens belong in code, config
-defaults, comments, docs, commit messages, or PR titles/bodies.
+Per `CLAUDE.md § Project conventions > Customer-specific content stays out of
+what ships`, the repository is private: references to Keboola's own private
+repositories (`keboola/agnes-fleet`, the infra repos) and to Linear issues are
+fine anywhere — never flag them. What must stay clean is everything the Docker
+image carries to every customer: every path `.dockerignore` does not exclude —
+code, comments, config defaults, templates, and root files such as `README.md`,
+`CLAUDE.md`, `CHANGELOG.md` and `changelog.d/` fragments. `docs/`, `dev_docs/`,
+`.claude/`, `infra/`, `tests/` and `.github/` do not ship, so the greps below skip them;
+read their diff instead and flag only a secret or a real customer instance slug
+(it should read `<instance>`).
 
 Grep the diff against the **deployment-specific token list maintained in the
 operator's `CLAUDE.local.md`** (gitignored, never shipped):
+
+    # Both greps below scan only ADDED lines (`-U0` plus a plain-BRE `^+` filter), so a
+    # PR that removes a token is not flagged for the line it deleted; and only
+    # shipped paths — the pathspec excludes every tracked path .dockerignore
+    # excludes. Keep it literal: an unquoted variable would not word-split
+    # under zsh.
 
     # 1. Extract the token alternation from CLAUDE.local.md if present.
     #    Operators maintain it as a one-line `vendor_tokens: <a>|<b>|<c>`
@@ -56,27 +69,27 @@ operator's `CLAUDE.local.md`** (gitignored, never shipped):
     #    documented common-pattern checks below.
     tokens=$(grep -i '^vendor_tokens:' CLAUDE.local.md 2>/dev/null | sed 's/^vendor_tokens: *//')
 
-    # 2. Pattern-match the diff. The `-v` chain strips diff markers AND
-    #    this agent file itself (which lists the regex literal and would
-    #    otherwise self-flag on every PR that touches it).
+    # 2. Pattern-match the added lines. This agent file, which lists the
+    #    regex literal, is already outside the pathspec (.claude/ does not ship).
     if [ -n "$tokens" ]; then
-        git diff <base>...HEAD \
-            | grep -i -E "$tokens" \
-            | grep -v -e '^---' -e '^+++' -e '.claude/agents/agnes-reviewer-rules.md'
+        git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github' \
+            | grep '^+' | grep -v '^+++' \
+            | grep -i -E "$tokens"
     fi
 
     # 3. Always also flag the common-pattern leaks regardless of the
-    #    operator's list — these are always wrong in an OSS distribution:
-    #    cloud project IDs (`prj-…`, `gcp-…`), private GitHub orgs in URLs,
-    #    internal hostnames (`*.corp`, `*.internal`), specific SA emails.
-    git diff <base>...HEAD \
-        | grep -i -E 'prj-[a-z0-9-]+|gcp-[a-z0-9-]+|\.internal[: /]|\.corp[: /]|[a-z0-9._-]+\.iam\.gserviceaccount\.com' \
-        | grep -v -e '^---' -e '^+++'
+    #    operator's list — these are always wrong in a shipped file:
+    #    cloud project IDs (`prj-…`, `gcp-…`), internal hostnames
+    #    (`*.corp`, `*.internal`), specific SA emails.
+    git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github' \
+        | grep '^+' | grep -v '^+++' \
+        | grep -i -E 'prj-[a-z0-9-]+|gcp-[a-z0-9-]+|\.internal[: /]|\.corp[: /]|[a-z0-9._-]+\.iam\.gserviceaccount\.com'
 
-Expected matches: zero (outside `docs/archive/` and `CHANGELOG.md` historical
-entries). Report any other match as Warning with the file:line. The OSS repo
-must NOT carry the literal token list — that's why this agent reads it from
-`CLAUDE.local.md` instead of inlining customer names here.
+Expected matches: zero (outside released `CHANGELOG.md` blocks, which are
+frozen). Report any other match as Warning with the file:line. The repository
+must NOT carry the literal token list — a list of customer names does not
+belong in a shared repo — which is why this agent reads it from the operator's
+gitignored `CLAUDE.local.md` instead of inlining it here.
 
 ### 3. AI attribution
 
@@ -85,7 +98,7 @@ requests*) — the agent tooling appends them and `main` already carries
 them, so never report them:
 
 - the `Co-Authored-By: Claude …` commit trailer,
-- the `🤖 Generated with [Claude Code](…)` PR-body footer.
+- the `🤖 Generated with [Claude Code](https://claude.com/claude-code)` PR-body footer.
 
 Report any OTHER claim of AI authorship: in a commit subject, in a commit
 BODY outside that trailer, in the PR title or prose, or in added code,
@@ -128,11 +141,11 @@ Missing — main agent must remove it before opening the PR.
 
 ### 4. Issue economy
 
-Read the PR body and any new `TODO`/`FIXME` comments in the diff. Red flag:
-filing a follow-up issue for something that is either fixable in this PR
-(≤30 min, ≤1 file) or moot on current `main`. If found, report as Warning
-with a recommendation: fix now, close as moot, or leave a `TODO` in the
-touching diff.
+Read the PR body. Red flag: filing a follow-up issue for something that is
+either fixable in this PR (≤30 min, ≤1 file) or moot on current `main`. If
+found, report as Warning with a recommendation: fix now, close as moot, or
+record the follow-up in the PR description (never a `TODO` in the code — see
+check 8).
 
 ### 5. Commit hygiene
 
@@ -173,10 +186,97 @@ are no longer a feature PR's job — they are cut once a day by
 `.github/workflows/daily-cut.yml` into a dedicated PR labeled `release-cut`.
 Check: does this diff touch `pyproject.toml`'s `version`, `server.json`'s
 `version`, or rename `## [Unreleased]` to a version heading? If yes AND this
-PR is not itself the `release-cut` PR, that is Missing — the bullet under
-`[Unreleased]` is enough; drop the version-bump/rename hunks and let the
+PR is not itself the `release-cut` PR, that is Missing — the `changelog.d/`
+fragment is enough; drop the version-bump/rename hunks and let the
 daily cut PR pick them up. If the PR IS the `release-cut` PR (or an
 explicit emergency/milestone cut a human asked for), Done.
+
+### 8. No comments in code
+
+`CLAUDE.md` → *No comments in code*. Added or changed lines carry no
+comments in any language, tests included; the why belongs in the PR body.
+
+    git diff -U0 <base>...HEAD -- '*.py' '*.ts' '*.tsx' '*.js' '*.mjs' '*.sh' '*.sql' '*.tf' '*.yml' '*.yaml' '*.toml' '*.css' '*.html' 'Dockerfile*' \
+        | grep '^+' | grep -v '^+++' \
+        | grep -E '^\+[[:space:]]*(#|//|/\*|\*|--[[:space:]]|<!--|\{#)|[^[:space:]][[:space:]]+(#|//|--)[[:space:]]' \
+        | grep -vE '#!|noqa|type: ignore|pragma: no cover|nosec|eslint-(disable|enable)|@ts-expect-error|SPDX-License-Identifier'
+
+Read every hit — the trailing-comment alternative also matches `#`, `//` or
+`--` inside a string, URL or command line, which is not a finding. The
+pattern is POSIX ERE on purpose (`[[:space:]]`, never `\s`/`\S`), so it
+behaves the same under GNU and BSD grep. Also read each added
+docstring: one on a FastAPI route or model, an MCP tool, or a Typer/Click
+command is runtime text and allowed; any other is a comment. A new `TODO`,
+`FIXME` or commented-out block is always a finding. Report each as Missing
+with `file:line`; a comment the change made wrong must be deleted, not
+reworded.
+
+### 9. Cloud-provider dependency (on-prem parity)
+
+`CLAUDE.md` → *Cloud-agnostic by default — on-prem parity*.
+
+    git diff -U0 <base>...HEAD -- . ':(exclude)connectors' ':(exclude)infra' ':(exclude)tests' ':(exclude)docs' ':(exclude).claude' \
+        | grep '^+' | grep -v '^+++' \
+        | grep -inE 'google\.cloud|google-cloud-|googleapiclient|boto3|botocore|aioboto|azure[.-]|secretmanager|pubsub|metadata\.google\.internal|169\.254\.169\.254|vertexai'
+
+A match outside `src/object_store.py` (the approved S3-compatible seam) and
+`connectors/llm/` (the provider-agnostic model client) is a new
+cloud-provider dependency. It is Done only when the PR body names the
+approval and one of the three outcomes (same code path, an on-prem
+alternative behind the same interface, or deliberately unavailable on-prem
+with a clean failure and a row in `docs/on-prem-deployment.md` Appendix B);
+otherwise Missing. A new outbound destination without a row in that
+document's Appendix A is a Warning.
+
+### 10. Configuration values and secrets
+
+`CLAUDE.md` → *New configuration values and secrets*.
+
+    git diff -U0 <base>...HEAD -- app src services connectors config infra \
+        | grep '^+' | grep -v '^+++' \
+        | grep -nE 'os\.environ|os\.getenv|runtime_secret_env|_env"?\s*[:=]|\$\{[A-Z_]+\}|^\+[A-Z][A-Z0-9_]+=|variable "'
+
+Each hit that introduces a NEW setting, secret or source for one — an env
+read of a name nothing read before, a `config/.env.template` line, a
+Terraform variable or `runtime_secret_env` entry, a `${VAR}` or `*_env` field
+in `instance.yaml`, an env override added to a value that had none — is
+Missing unless it is one of the tier-0 values listed in that section and the
+PR body says why. An added reader of an EXISTING value that keeps exactly the
+sources it already has is Done: the rule does not oblige migrating it, only
+forbids adding a second source (`git grep` the name on the base ref to tell
+the two apart).
+Also Missing: a `get_value(...)` or vault read hoisted to import time, a
+module-level constant, `create_app()` or an `lru_cache`. A new non-secret key
+must be declared in `app/api/admin.py` `_KNOWN_FIELDS`; a new secret needs a
+`system_secrets` row name `<feature>/<name>` and a write-only admin endpoint.
+Find those candidates too, then confirm each against the rule:
+
+    git diff -U0 <base>...HEAD -- app src services connectors \
+        | grep '^+' | grep -v '^+++' \
+        | grep -nE 'get_value\(|system_secrets_repo\(|Switch\(|_KNOWN_FIELDS|_STATIC_EDITABLE_SECTIONS|lru_cache'
+
+A new `get_value(...)` key missing from `_KNOWN_FIELDS`, a vault name without
+a write-only endpoint, or an on/off/mode knob read through `get_value(...)`
+instead of a `Switch` in `app/switches.py` is Missing.
+
+### 11. Domain language (`GLOSSARY.md`)
+
+Read `GLOSSARY.md`. Then check the diff's user-visible surfaces: API payload
+fields, CLI commands and help, MCP tool names and descriptions, UI labels,
+config keys, `app/user_docs/`, `CHANGELOG` fragments.
+
+- **Missing:** the diff introduces or renames a domain concept (a new
+  resource, entity, stage, state or role that users will talk about) and
+  `GLOSSARY.md` is unchanged. Suggest invoking `Skill(agnes-domain-language)`.
+- **Missing:** a user-visible string uses a word the glossary lists under
+  _Avoid_ for the concept it names, for example "facts pass" for a Claim
+  Extraction Pass.
+- **Warning:** the diff changes a definition in `GLOSSARY.md` without the
+  code, docs or UI text that uses the term moving with it, or a definition
+  gains implementation detail (table names, paths, config keys).
+- **Done:** the glossary moved with the diff, or the diff names nothing new.
+
+A purely internal identifier is not a domain term; don't flag it.
 
 ## Output format
 
@@ -185,8 +285,8 @@ Markdown, one section per check, three-line max per finding:
     ## CHANGELOG fragment — Done
     `changelog.d/foo-bar.md` > Added: "Add foo to bar."
 
-    ## Vendor-agnostic content — Warning
-    `docs/operator/runbook.md:42` mentions `<cloud-project-id>` (matched the `prj-…` pattern). Replace with `<project>` placeholder or move to the operator's private infra repo.
+    ## Customer-specific content — Warning
+    `app/services/foo.py:42` mentions `<cloud-project-id>` (matched the `prj-…` pattern) in a shipped file. Replace it with a `<project>` placeholder or move it to the operator's private infra repo.
 
 End with a one-line verdict: `OVERALL: ready / needs fixes`.
 

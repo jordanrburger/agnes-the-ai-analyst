@@ -31,6 +31,18 @@ RAILS_END = "<!-- END agnes-global -->"
 # `cli/lib/hooks.py` — the user-level hook is the same detached update.
 GLOBAL_UPDATE_HOOK_CMD = 'bash -c "( nohup agnes update --quiet </dev/null >/dev/null 2>&1 & ) ; true"'
 
+# The user-level copy of the workspace's synchronous SessionStart context
+# hook (`cli.lib.hooks.SESSION_START_CONTEXT_HOOK_CMD`): tells the model about
+# a failing background update in sessions opened outside the workspace too.
+# NOT the identical literal, on purpose: `--user-scope` makes it step aside in
+# a directory whose project settings already run the workspace copy, so a
+# session in the workspace gets the context once rather than twice.
+GLOBAL_CONTEXT_HOOK_CMD = 'bash -c "agnes statusline --session-start --user-scope 2>/dev/null ; true"'
+
+# Installed together, one entry each (like the workspace installer), so one
+# failing never suppresses the other.
+GLOBAL_SESSION_START_CMDS = (GLOBAL_UPDATE_HOOK_CMD, GLOBAL_CONTEXT_HOOK_CMD)
+
 
 def user_claude_md_path() -> Path:
     """The user-level CLAUDE.md Claude Code actually reads.
@@ -43,29 +55,29 @@ def user_claude_md_path() -> Path:
     return user_settings_path().parent / "CLAUDE.md"
 
 
-def _split_on_block(text: str) -> tuple[str, str, str] | None:
+def _split_on_block(text: str, begin: str = RAILS_BEGIN, end_marker: str = RAILS_END) -> tuple[str, str, str] | None:
     """(before, inside, after) for exactly one well-formed marker pair;
     None when markers are absent; raises ValueError when malformed
     (duplicated or unmatched markers)."""
-    begins = text.count(RAILS_BEGIN)
-    ends = text.count(RAILS_END)
+    begins = text.count(begin)
+    ends = text.count(end_marker)
     if begins == 0 and ends == 0:
         return None
     if begins != 1 or ends != 1:
         raise ValueError("duplicated markers")
-    start = text.index(RAILS_BEGIN)
-    end = text.index(RAILS_END)
+    start = text.index(begin)
+    end = text.index(end_marker)
     if end < start:
         raise ValueError("END before BEGIN")
     return (
         text[:start],
-        text[start + len(RAILS_BEGIN) : end],
-        text[end + len(RAILS_END) :],
+        text[start + len(begin) : end],
+        text[end + len(end_marker) :],
     )
 
 
-def _render_block(content: str) -> str:
-    return f"{RAILS_BEGIN}\n{content.rstrip()}\n{RAILS_END}"
+def _render_block(content: str, begin: str = RAILS_BEGIN, end_marker: str = RAILS_END) -> str:
+    return f"{begin}\n{content.rstrip()}\n{end_marker}"
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -85,14 +97,14 @@ def _atomic_write(path: Path, text: str) -> None:
         raise
 
 
-def upsert_rails_block(claude_md: Path, content: str) -> str:
+def upsert_rails_block(claude_md: Path, content: str, begin: str = RAILS_BEGIN, end_marker: str = RAILS_END) -> str:
     existing = claude_md.read_text(encoding="utf-8") if claude_md.exists() else None
-    block = _render_block(content)
+    block = _render_block(content, begin, end_marker)
     if existing is None:
         _atomic_write(claude_md, block + "\n")
         return "created"
     try:
-        parts = _split_on_block(existing)
+        parts = _split_on_block(existing, begin, end_marker)
     except ValueError:
         print(
             f"warn: {claude_md} has duplicated/unmatched agnes-global markers; "
@@ -111,12 +123,12 @@ def upsert_rails_block(claude_md: Path, content: str) -> str:
     return "updated"
 
 
-def remove_rails_block(claude_md: Path) -> str:
+def remove_rails_block(claude_md: Path, begin: str = RAILS_BEGIN, end_marker: str = RAILS_END) -> str:
     if not claude_md.exists():
         return "absent"
     existing = claude_md.read_text(encoding="utf-8")
     try:
-        parts = _split_on_block(existing)
+        parts = _split_on_block(existing, begin, end_marker)
     except ValueError:
         print(
             f"warn: {claude_md} has duplicated/unmatched agnes-global markers; left untouched.",
@@ -157,14 +169,35 @@ def _write_user_settings(cfg: dict) -> None:
     _atomic_write(user_settings_path(), json.dumps(cfg, indent=2) + "\n")
 
 
-def _is_ours(entry: dict) -> bool:
-    from cli.lib.hooks import _OUR_COMMAND_MARKERS
+def global_update_hook_cmd(profile: str) -> str:
+    if profile == "default":
+        return GLOBAL_UPDATE_HOOK_CMD
+    return f'bash -c "( nohup agnes --profile {profile} update --quiet </dev/null >/dev/null 2>&1 & ) ; true"'
+
+
+def global_context_hook_cmd(profile: str) -> str:
+    if profile == "default":
+        return GLOBAL_CONTEXT_HOOK_CMD
+    return f'bash -c "agnes --profile {profile} statusline --session-start --user-scope 2>/dev/null ; true"'
+
+
+def _resolve_profile(profile: str | None) -> str:
+    from cli.profile import active_profile, validate_name
+
+    return active_profile() if profile is None else validate_name(profile)
+
+
+def _is_ours(entry: dict, profile: str | None = None) -> bool:
+    from cli.lib.hooks import command_is_ours, command_profile
 
     cmds = [h.get("command", "") for h in entry.get("hooks", []) if isinstance(h, dict)]
-    return bool(cmds) and all(any(m in c for m in _OUR_COMMAND_MARKERS) for c in cmds)
+    if not cmds or not all(command_is_ours(c) for c in cmds):
+        return False
+    return profile is None or all(command_profile(c) == profile for c in cmds)
 
 
-def install_user_session_hook() -> str:
+def install_user_session_hook(profile: str | None = None) -> str:
+    profile = _resolve_profile(profile)
     cfg = _load_user_settings()
     if cfg is None:
         print(f"warn: {user_settings_path()} is not valid JSON; left untouched.", file=sys.stderr)
@@ -180,18 +213,22 @@ def install_user_session_hook() -> str:
             file=sys.stderr,
         )
         return "skipped_malformed"
-    ours = [e for e in entries if isinstance(e, dict) and _is_ours(e)]
-    canonical = {"hooks": [{"type": "command", "command": GLOBAL_UPDATE_HOOK_CMD}]}
-    if ours == [canonical]:
+    ours = [e for e in entries if isinstance(e, dict) and _is_ours(e, profile)]
+    canonical = [
+        {"hooks": [{"type": "command", "command": cmd}]}
+        for cmd in (global_update_hook_cmd(profile), global_context_hook_cmd(profile))
+    ]
+    if ours == canonical:
         return "unchanged"
     for e in ours:
         entries.remove(e)
-    entries.append(canonical)
+    entries.extend(canonical)
     _write_user_settings(cfg)
     return "installed"
 
 
-def remove_user_session_hook() -> str:
+def remove_user_session_hook(profile: str | None = None) -> str:
+    profile = _resolve_profile(profile)
     cfg = _load_user_settings()
     if cfg is None:
         print(f"warn: {user_settings_path()} is not valid JSON; left untouched.", file=sys.stderr)
@@ -199,7 +236,7 @@ def remove_user_session_hook() -> str:
     entries = cfg.get("hooks", {}).get("SessionStart") if isinstance(cfg.get("hooks"), dict) else None
     if not isinstance(entries, list):
         return "absent"
-    ours = [e for e in entries if isinstance(e, dict) and _is_ours(e)]
+    ours = [e for e in entries if isinstance(e, dict) and _is_ours(e, profile)]
     if not ours:
         return "absent"
     for e in ours:
@@ -208,14 +245,24 @@ def remove_user_session_hook() -> str:
     return "removed"
 
 
-def user_session_hook_state() -> str:
+def user_session_hook_state(command: str = GLOBAL_UPDATE_HOOK_CMD, profile: str | None = None) -> str:
+    """`ok` when one of our user-level SessionStart entries runs exactly
+    ``command``. Per command, so `status` can tell a layer installed by an
+    older CLI (update hook only) from a complete one."""
     cfg = _load_user_settings()
     if cfg is None:
         return "malformed"
     entries = cfg.get("hooks", {}).get("SessionStart") if isinstance(cfg.get("hooks"), dict) else None
     if not isinstance(entries, list):
         return "missing"
-    return "ok" if any(isinstance(e, dict) and _is_ours(e) for e in entries) else "missing"
+    for e in entries:
+        if (
+            isinstance(e, dict)
+            and _is_ours(e, profile)
+            and any(isinstance(h, dict) and h.get("command") == command for h in e.get("hooks", []))
+        ):
+            return "ok"
+    return "missing"
 
 
 def load_global_rails() -> str:
@@ -225,11 +272,16 @@ def load_global_rails() -> str:
     return template.read_text(encoding="utf-8")
 
 
-def rails_block_state(claude_md: Path, content: str) -> str:
+def load_global_rails_codex() -> str:
+    template = Path(__file__).parent.parent / "templates" / "global_rails_codex.md"
+    return template.read_text(encoding="utf-8")
+
+
+def rails_block_state(claude_md: Path, content: str, begin: str = RAILS_BEGIN, end_marker: str = RAILS_END) -> str:
     if not claude_md.exists():
         return "missing"
     try:
-        parts = _split_on_block(claude_md.read_text(encoding="utf-8"))
+        parts = _split_on_block(claude_md.read_text(encoding="utf-8"), begin, end_marker)
     except ValueError:
         return "malformed"
     if parts is None:

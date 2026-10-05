@@ -11,13 +11,14 @@ keyword; the command name is registered as `global` in cli/main.py.
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional
 
 import typer
 
@@ -25,6 +26,10 @@ from cli.client import api_get
 from cli.config import get_token, load_config, save_config
 from cli.error_render import render_error
 from cli.lib.user_scope import (
+    GLOBAL_CONTEXT_HOOK_CMD,
+    GLOBAL_UPDATE_HOOK_CMD,
+    global_context_hook_cmd,
+    global_update_hook_cmd,
     install_user_session_hook,
     load_global_rails,
     rails_block_state,
@@ -37,7 +42,7 @@ from cli.lib.user_scope import (
 
 global_app = typer.Typer(help="Manage the user-scope (all-repositories) Agnes layer")
 
-MCP_SERVER_NAME = "agnes"
+MCP_HTTP_PATH = "/api/mcp/http"
 
 # Ceiling for the `claude mcp get` probe. Generous, because the subcommand
 # connects to the server rather than only reading config and the agnes stdio
@@ -46,6 +51,32 @@ MCP_SERVER_NAME = "agnes"
 # the user-level SessionStart hook in every repository, inside `agnes update`,
 # and an unbounded wait would hold that lock for the life of the process.
 _MCP_PROBE_TIMEOUT_S = 30.0
+_MCP_CMD_TIMEOUT_S = 30
+
+
+def _profile() -> str:
+    from cli.profile import active_profile
+
+    return active_profile()
+
+
+def mcp_server_name() -> str:
+    profile = _profile()
+    return "agnes" if profile == "default" else f"agnes-{profile}"
+
+
+def http_mcp_server_name() -> str:
+    profile = _profile()
+    return "agnes_server" if profile == "default" else f"agnes_server-{profile}"
+
+
+def _profile_args() -> list[str]:
+    profile = _profile()
+    return [] if profile == "default" else ["--profile", profile]
+
+
+def _mcp_add_argv(base: list[str]) -> list[str]:
+    return [*base, "mcp", "add", "--scope", "user", mcp_server_name(), "--", _agnes_binary(), *_profile_args(), "mcp"]
 
 
 def _verify_credentials() -> bool:
@@ -56,7 +87,7 @@ def _verify_credentials() -> bool:
         return False
 
 
-def _claude_cmd() -> Optional[list[str]]:
+def _claude_cmd() -> list[str] | None:
     from cli.commands.refresh_marketplace import _claude_base_cmd
 
     return _claude_base_cmd()
@@ -83,7 +114,36 @@ def _agnes_binary() -> str:
     return str(Path(sys.argv[0]).resolve())
 
 
-def _mcp_entry_info() -> tuple[str, Optional[str]]:
+def _mcp_get(name: str) -> tuple[str, dict[str, str]]:
+    base = _claude_cmd()
+    if base is None:
+        return "unknown", {}
+    try:
+        result = subprocess.run(
+            [*base, "mcp", "get", name],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=_MCP_PROBE_TIMEOUT_S,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return "unknown", {}
+    if result.returncode != 0:
+        combined = f"{result.stdout or ''}\n{result.stderr or ''}"
+        if f'No MCP server named "{name}"' in combined:
+            return "absent", {}
+        return "unknown", {}
+    fields: dict[str, str] = {}
+    for line in (result.stdout or "").splitlines():
+        key, sep, value = line.strip().partition(":")
+        if sep and key and " " not in key:
+            fields.setdefault(key, value.strip())
+    return "found", fields
+
+
+def _mcp_entry_info() -> tuple[str, str | None]:
     """(`'ours' | 'foreign' | 'unclassified' | 'absent' | 'unknown'`, path).
 
     `claude mcp get agnes` prints "Scope: <scope>", "Command: <path>" and
@@ -116,45 +176,12 @@ def _mcp_entry_info() -> tuple[str, Optional[str]]:
     else non-zero is a failed probe rather than an answer. The plugin path
     already draws this line with `installed is None`; this is its sibling.
     """
-    base = _claude_cmd()
-    if base is None:
-        return "unknown", None
-    try:
-        result = subprocess.run(
-            [*base, "mcp", "get", MCP_SERVER_NAME],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-            # `mcp get` connects to the server rather than just reading config
-            # (its output carries a `Status:` line), and the agnes stdio server
-            # has a noticeable cold start. Once the user-level hook is
-            # installed this runs on every session start in every repository,
-            # inside `agnes update` while it holds the convergence lock — an
-            # unbounded wait there would hold that lock for the life of the
-            # process and stall every later convergence. Bounded like the git
-            # network calls elsewhere in this package.
-            timeout=_MCP_PROBE_TIMEOUT_S,
-        )
-    except (subprocess.TimeoutExpired, OSError):
-        return "unknown", None
-    if result.returncode != 0:
-        combined = f"{result.stdout or ''}\n{result.stderr or ''}"
-        if f'No MCP server named "{MCP_SERVER_NAME}"' in combined:
-            return "absent", None
-        return "unknown", None
-    command: Optional[str] = None
-    args: Optional[str] = None
-    scope: Optional[str] = None
-    for line in (result.stdout or "").splitlines():
-        stripped = line.strip()
-        if stripped.startswith("Command:"):
-            command = stripped[len("Command:") :].strip() or None
-        elif stripped.startswith("Args:"):
-            args = stripped[len("Args:") :].strip()
-        elif stripped.startswith("Scope:"):
-            scope = stripped[len("Scope:") :].strip()
+    status, fields = _mcp_get(mcp_server_name())
+    if status != "found":
+        return status, None
+    command = fields.get("Command") or None
+    args = fields.get("Args")
+    scope = fields.get("Scope")
     # `Scope: User config (available in all your projects)` — matched on the
     # leading words so the parenthetical gloss is free to change.
     #
@@ -173,12 +200,12 @@ def _mcp_entry_info() -> tuple[str, Optional[str]]:
     is_ours = (
         command is not None
         and Path(command).name.lower() in ("agnes", "agnes.exe", "agnes.cmd")
-        and _args_are_mcp(args)
+        and _args_are_mcp(args, _profile())
     )
     return ("ours" if is_ours else "foreign"), command
 
 
-def _args_are_mcp(args: Optional[str]) -> bool:
+def _args_are_mcp(args: str | None, profile: str | None = None) -> bool:
     """Whether the rendered args are the `mcp` subcommand and nothing else.
 
     Tolerant of how they are printed, because the alternative fails in the
@@ -201,11 +228,207 @@ def _args_are_mcp(args: Optional[str]) -> bool:
     tokens = [t for t in (tok for tok in tokens) if t]
     if len(tokens) == 1 and " " in tokens[0]:
         tokens = tokens[0].split()
-    return tokens in ([], ["mcp"])
+    profile = _profile() if profile is None else profile
+    if profile == "default":
+        return tokens in ([], ["mcp"])
+    return tokens in (["--profile", profile, "mcp"], [f"--profile={profile}", "mcp"])
 
 
 def _mcp_entry_state() -> str:
     return _mcp_entry_info()[0]
+
+
+def _http_mcp_url() -> str | None:
+    from cli.config import resolve_server_url
+
+    origin = resolve_server_url()
+    return f"{origin}{MCP_HTTP_PATH}" if origin else None
+
+
+def _http_mcp_payload(url: str) -> str:
+    helper = " ".join([shlex.quote(_agnes_binary()), *_profile_args(), "mcp", "headers"])
+    return json.dumps({"type": "http", "url": url, "headersHelper": helper})
+
+
+def _http_mcp_info() -> tuple[str, str | None]:
+    status, fields = _mcp_get(http_mcp_server_name())
+    if status != "found":
+        return status, None
+    url = fields.get("URL") or None
+    scope = fields.get("Scope")
+    if scope is None:
+        return "unclassified", url
+    if not scope.lower().startswith("user config"):
+        return "absent", None
+    return ("ours" if _recorded_http_mcp_is_ours() else "foreign"), url
+
+
+def _http_mcp_run(base: list[str], *args: str) -> subprocess.CompletedProcess:
+    argv = [*base, "mcp", *args]
+    try:
+        return subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=_MCP_CMD_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(
+            args=argv, returncode=124, stdout="", stderr=f"`claude mcp {args[0]}` timed out after {_MCP_CMD_TIMEOUT_S}s"
+        )
+
+
+def _recorded_http_mcp_is_ours() -> bool:
+    try:
+        from cli.lib.session_paths import claude_json_path
+
+        data = json.loads(claude_json_path().read_text(encoding="utf-8"))
+        helper = data["mcpServers"][http_mcp_server_name()]["headersHelper"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if not isinstance(helper, str) or not helper.endswith(" mcp headers"):
+        return False
+    profile = _profile()
+    if profile == "default":
+        return "--profile" not in helper
+    return helper.endswith(f" --profile {profile} mcp headers")
+
+
+def _converge_http_mcp_disabled(report: list[dict]) -> None:
+    base = _claude_cmd()
+    if base is not None and _recorded_http_mcp_is_ours():
+        rm = _http_mcp_run(base, "remove", http_mcp_server_name(), "-s", "user")
+        if rm.returncode != 0:
+            report.append({"stage": "mcp_server", "status": "error", "detail": f"remove exited {rm.returncode}"})
+            return
+    report.append(
+        {"stage": "mcp_server", "status": "disabled", "detail": "features.claude_http_mcp is off on this instance"}
+    )
+
+
+def _converge_http_mcp(*, force: bool, report: list[dict]) -> None:
+    from cli.lib.server_features import CLAUDE_HTTP_MCP, cached_server_features
+
+    if CLAUDE_HTTP_MCP not in cached_server_features():
+        _converge_http_mcp_disabled(report)
+        return
+    url = _http_mcp_url()
+    if url is None:
+        report.append(
+            {"stage": "mcp_server", "status": "missing", "detail": "no Agnes server configured; run `agnes auth login`"}
+        )
+        return
+    state, current = _http_mcp_info()
+    if state == "ours" and current == url:
+        report.append({"stage": "mcp_server", "status": "ok", "detail": "user-scope http entry present"})
+        return
+    if state in ("foreign", "unclassified") and not force:
+        report.append(
+            {
+                "stage": "mcp_server",
+                "status": "skipped",
+                "detail": f"an MCP server named '{http_mcp_server_name()}' exists and is not ours; re-run with --force to replace",
+            }
+        )
+        return
+    if state == "unknown" and not force:
+        report.append(
+            {
+                "stage": "mcp_server",
+                "status": "unknown",
+                "detail": f"`claude mcp get {http_mcp_server_name()}` did not answer — entry left untouched",
+            }
+        )
+        return
+    base = _claude_cmd()
+    if base is None:
+        report.append({"stage": "mcp_server", "status": "error", "detail": "`claude` CLI not on PATH"})
+        return
+    if state != "absent":
+        removed = _http_mcp_run(base, "remove", http_mcp_server_name(), "-s", "user")
+        if removed.returncode != 0:
+            report.append(
+                {
+                    "stage": "mcp_server",
+                    "status": "error",
+                    "detail": (removed.stderr or "").strip()[:200] or f"remove exited {removed.returncode}",
+                }
+            )
+            return
+    result = _http_mcp_run(base, "add-json", "--scope", "user", http_mcp_server_name(), _http_mcp_payload(url))
+    report.append(
+        {
+            "stage": "mcp_server",
+            "status": ("added" if state == "absent" else "updated") if result.returncode == 0 else "error",
+            "detail": (result.stderr or result.stdout or "").strip()[:200] or "registered",
+        }
+    )
+
+
+def _remove_http_mcp(report: list[dict], left_behind: list[str]) -> None:
+    state, _url = _http_mcp_info()
+    base = _claude_cmd()
+    if state == "ours" and base:
+        rm = _http_mcp_run(base, "remove", http_mcp_server_name(), "-s", "user")
+        if rm.returncode != 0:
+            left_behind.append("mcp_server: entry could not be removed")
+        report.append(
+            {
+                "stage": "mcp_server",
+                "status": "removed" if rm.returncode == 0 else "error",
+                "detail": "user-scope entry removed" if rm.returncode == 0 else f"remove exited {rm.returncode}",
+            }
+        )
+    elif state == "foreign":
+        report.append(
+            {
+                "stage": "mcp_server",
+                "status": "skipped",
+                "detail": f"entry named '{http_mcp_server_name()}' is not ours — left in place",
+            }
+        )
+    elif state == "absent":
+        report.append({"stage": "mcp_server", "status": "ok", "detail": "no entry"})
+    else:
+        left_behind.append("mcp_server: entry state could not be determined")
+        report.append(
+            {
+                "stage": "mcp_server",
+                "status": "unknown",
+                "detail": f"`claude mcp get {http_mcp_server_name()}` gave no usable answer — nothing removed",
+            }
+        )
+
+
+def _status_http_mcp() -> dict:
+    from cli.lib.server_features import CLAUDE_HTTP_MCP, cached_server_features
+
+    if CLAUDE_HTTP_MCP not in cached_server_features():
+        return {
+            "artifact": "mcp_server",
+            "state": "disabled",
+            "detail": "features.claude_http_mcp is off on this instance",
+        }
+    url = _http_mcp_url()
+    if url is None:
+        return {
+            "artifact": "mcp_server",
+            "state": "missing",
+            "detail": "no Agnes server configured; run `agnes auth login`",
+        }
+    state, current = _http_mcp_info()
+    if state == "ours":
+        verdict = "ok" if current == url else "drifted"
+    else:
+        verdict = {"foreign": "drifted", "unclassified": "drifted", "absent": "missing"}.get(state, "unknown")
+    return {
+        "artifact": "mcp_server",
+        "state": verdict,
+        "detail": f"`claude mcp get {http_mcp_server_name()}` -> {state}",
+    }
 
 
 @contextmanager
@@ -306,30 +529,232 @@ def _mark_clone_checked(clone_dir: Path) -> None:
         pass
 
 
-def run_convergence(*, want_hook: bool, force: bool, report: list[dict]) -> None:
+def run_convergence(
+    *,
+    want_hook: bool,
+    force: bool,
+    report: list[dict],
+    clients: list[str] | None = None,
+    cli_access: bool | None = None,
+    mcp_required: bool | None = None,
+) -> None:
     """Shared engine for `enable` and `agnes update`'s `global` step.
 
-    Every step is check-then-act; failures are recorded, never raised.
-    Workspace-independent and safe from any cwd — the user-target reconcile
-    performs no cwd writes (spec §7.1) and everything else targets the
-    user's home-scope files only (spec §8).
+    Loops the enabled clients (`cli.clients.enabled_clients()` unless `clients`
+    is given) and appends one report row per artifact. Claude Code's rows keep
+    their historical `stage` names; any other client's rows are prefixed
+    `"<client>/<artifact>"`. Every step is check-then-act; failures are
+    recorded, never raised.
     """
+    from cli import clients as client_registry
 
+    cfg = load_config()
+    if cli_access is None:
+        cli_access = bool(cfg.get("codex_cli_access", False))
+    if mcp_required is None:
+        mcp_required = bool(cfg.get("codex_mcp_required", False))
+    targets = list(clients) if clients is not None else client_registry.enabled_clients()
+    targets.sort(key=lambda cid: cid != "claude-code")
+    if targets and "claude-code" not in targets:
+        _converge_shared_clone(report)
+    for cid in targets:
+        if cid == "claude-code":
+            _converge_claude_code(want_hook=want_hook, force=force, report=report)
+            continue
+        if _profile() != "default":
+            report.append(
+                {
+                    "stage": f"{cid}/global",
+                    "status": "skipped",
+                    "detail": f"the {cid} global layer is shared by all profiles and follows only the default profile",
+                }
+            )
+            continue
+        try:
+            rep = client_registry.get(cid).converge_global(
+                want_hook=want_hook, cli_access=cli_access, mcp_required=mcp_required, force=force
+            )
+        except Exception as exc:  # noqa: BLE001 — convergence must not abort
+            report.append({"stage": f"{cid}/adapter", "status": "error", "detail": str(exc)})
+            continue
+        report.extend(_row_to_dict(cid, r) for r in rep.rows)
+
+
+def _converge_shared_clone(report: list[dict]) -> None:
+    from cli.commands.refresh_marketplace import clone_dir, ensure_clone
+
+    missing = not (clone_dir() / ".git").is_dir()
+    if not missing and not _clone_is_stale(clone_dir()):
+        return
+    try:
+        error = ensure_clone()
+    except Exception as exc:  # noqa: BLE001
+        error = f"{type(exc).__name__}: {exc}"
+    if error:
+        report.append({"stage": "marketplace", "status": "error", "detail": error})
+        return
+    _mark_clone_checked(clone_dir())
+    report.append(
+        {"stage": "marketplace", "status": "bootstrapped" if missing else "refreshed", "detail": str(clone_dir())}
+    )
+
+
+def _row_to_dict(client_id: str, row) -> dict:
+    from cli.clients.claude_code import LEGACY_STAGE
+
+    if client_id == "claude-code":
+        stage = LEGACY_STAGE.get(row.capability, row.capability)
+    else:
+        stage = f"{client_id}/{row.capability}"
+    return {"stage": stage, "status": row.state, "detail": row.detail}
+
+
+def _user_scope_plugin_owner() -> str | None:
+    from cli.profile import PROFILE_NAME_RE
+
+    base = _claude_cmd()
+    if base is None:
+        return None
+    try:
+        result = subprocess.run(
+            [*base, "plugin", "list", "--json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        payload = json.loads(result.stdout or "") if result.returncode == 0 else None
+    except (OSError, ValueError):
+        return None
+    if not isinstance(payload, list):
+        return None
+    owners: list[str] = []
+    for entry in payload:
+        if not isinstance(entry, dict):
+            continue
+        scope = entry.get("scope")
+        if scope is not None and scope != "user":
+            continue
+        if scope is None and entry.get("projectPath") not in (None, ""):
+            continue
+        marketplace = str(entry.get("id", "")).rpartition("@")[2]
+        if marketplace == "agnes":
+            owners.append("default")
+        elif marketplace.startswith("agnes-") and PROFILE_NAME_RE.fullmatch(marketplace[len("agnes-") :]):
+            owners.append(marketplace[len("agnes-") :])
+    active = _profile()
+    foreign = [o for o in owners if o != active]
+    if foreign:
+        return foreign[0]
+    return active if owners else None
+
+
+def _enabled_global_profiles(*, include: str | None = None, exclude: str | None = None) -> list[str]:
+    from cli.profile import list_profiles, profile_config
+
+    enabled = [p for p in list_profiles() if p != exclude and profile_config(p).get("global_scope")]
+    if include is not None and include != exclude and include not in enabled:
+        enabled.append(include)
+    return sorted(enabled, key=lambda p: (p != "default", p))
+
+
+def rails_content(*, include: str | None = None, exclude: str | None = None) -> str:
+    from urllib.parse import urlsplit
+
+    from cli.profile import profile_server
+
+    base = load_global_rails()
+    enabled = _enabled_global_profiles(include=include, exclude=exclude)
+    if not any(p != "default" for p in enabled):
+        return base
+    rows = []
+    for name in enabled:
+        host = urlsplit(profile_server(name) or "").netloc or "-"
+        if name == "default":
+            rows.append(f"| default | {host} | `agnes` | `agnes …` |")
+        else:
+            rows.append(f"| {name} | {host} | `agnes-{name}` | `agnes --profile {name} …` |")
+    return (
+        base.rstrip("\n")
+        + "\n\n## Instances on this machine\n"
+        + "| profile | host | MCP server | CLI |\n|---|---|---|---|\n"
+        + "\n".join(rows)
+        + "\nInside a workspace bound to a profile, a plain `agnes` CLI command and the `agnes` MCP server reach "
+        + "that workspace's instance; the hosted `agnes_server` MCP server always reaches the default profile's "
+        + "instance. Say which instance an answer came from; the `[scope]` line names the profile.\n"
+    )
+
+
+_user_plugins_lock_state = threading.local()
+
+
+@contextmanager
+def user_plugins_lock():
+    from cli.lib.push_lock import acquire_path_or_skip
+    from cli.profile import install_state_dir
+
+    depth = getattr(_user_plugins_lock_state, "depth", 0)
+    if depth:
+        _user_plugins_lock_state.depth = depth + 1
+        try:
+            yield True
+        finally:
+            _user_plugins_lock_state.depth = depth
+        return
+    with acquire_path_or_skip(install_state_dir() / "global-plugins.lock") as lock:
+        if lock is None:
+            yield False
+            return
+        _user_plugins_lock_state.depth = 1
+        try:
+            yield True
+        finally:
+            _user_plugins_lock_state.depth = 0
+
+
+def _converge_plugins_stage(report: list[dict]) -> None:
+    with user_plugins_lock() as held:
+        if not held:
+            report.append(
+                {
+                    "stage": "plugins",
+                    "status": "skipped",
+                    "detail": "another profile is converging user-scope plugins; the next run picks this up",
+                }
+            )
+            return
+        owner = _user_scope_plugin_owner()
+        if owner is not None and owner != _profile():
+            report.append(
+                {
+                    "stage": "plugins",
+                    "status": "skipped",
+                    "detail": f"user-scope plugins already come from profile '{owner}' — only one profile can own "
+                    f"them; agnes --profile {owner} global disable first",
+                }
+            )
+            return
+        _converge_user_plugins(report)
+
+
+def _converge_user_plugins(report: list[dict]) -> None:
     from cli.commands.refresh_marketplace import (
         _EXIT_MARKETPLACE_DRIFT,
-        CLONE_DIR,
+        clone_dir,
         refresh_marketplace,
+        _verify_profile_marketplace,
         run_user_scope_reconcile,
     )
 
     # 1 — marketplace clone + plugins (user scope; no cwd writes, spec §7.1)
-    if not (CLONE_DIR / ".git").is_dir():
+    if not (clone_dir() / ".git").is_dir():
         # Spec §6.1 step 1: reuse the existing bootstrap path (clone +
         # `claude plugin marketplace add` + first reconcile), then fall
         # through — the reconcile below is an idempotent no-op after it.
         try:
             refresh_marketplace(check=False, bootstrap=True, target="user")
-            report.append({"stage": "marketplace", "status": "bootstrapped", "detail": str(CLONE_DIR)})
+            report.append({"stage": "marketplace", "status": "bootstrapped", "detail": str(clone_dir())})
         except typer.Exit as exc:
             report.append(
                 {
@@ -338,7 +763,7 @@ def run_convergence(*, want_hook: bool, force: bool, report: list[dict]) -> None
                     "detail": f"bootstrap exit={getattr(exc, 'exit_code', 1)}",
                 }
             )
-    elif _clone_is_stale(CLONE_DIR):
+    elif _clone_is_stale(clone_dir()):
         # The workspace marketplace step is the only other place that fetches
         # the clone, so when it has not run recently, stack changes stay
         # frozen at whatever the clone last held. Do the cheap drift-check +
@@ -356,10 +781,18 @@ def run_convergence(*, want_hook: bool, force: bool, report: list[dict]) -> None
         # refresh failed, deliberately: the remote probe happened, and
         # retrying it every 30 seconds would not make the failure any less
         # permanent.
-        _mark_clone_checked(CLONE_DIR)
+        _mark_clone_checked(clone_dir())
 
-    if not (CLONE_DIR / ".git").is_dir():
-        report.append({"stage": "plugins", "status": "skipped", "detail": f"no marketplace clone at {CLONE_DIR}"})
+    if not (clone_dir() / ".git").is_dir():
+        report.append({"stage": "plugins", "status": "skipped", "detail": f"no marketplace clone at {clone_dir()}"})
+    elif (unverified := _verify_profile_marketplace()) is not None:
+        report.append(
+            {
+                "stage": "plugins",
+                "status": "skipped",
+                "detail": f"Claude Code did not register this profile's marketplace ({unverified})",
+            }
+        )
     else:
         try:
             events = run_user_scope_reconcile(quiet=True)
@@ -376,6 +809,10 @@ def run_convergence(*, want_hook: bool, force: bool, report: list[dict]) -> None
         except Exception as exc:  # noqa: BLE001 — convergence must not abort
             report.append({"stage": "plugins", "status": "error", "detail": str(exc)})
 
+
+def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -> None:
+    _converge_plugins_stage(report)
+
     # 2 — MCP entry (via the claude CLI only — spec §6.4)
     state, registered_cmd = _mcp_entry_info()
     if state == "ours" and registered_cmd and not Path(registered_cmd).exists():
@@ -387,13 +824,13 @@ def run_convergence(*, want_hook: bool, force: bool, report: list[dict]) -> None
             report.append({"stage": "mcp", "status": "error", "detail": "`claude` CLI not on PATH"})
         else:
             subprocess.run(
-                [*base, "mcp", "remove", MCP_SERVER_NAME, "-s", "user"],
+                [*base, "mcp", "remove", mcp_server_name(), "-s", "user"],
                 capture_output=True,
                 text=True,
                 check=False,
             )
             result = subprocess.run(
-                [*base, "mcp", "add", "--scope", "user", MCP_SERVER_NAME, "--", _agnes_binary(), "mcp"],
+                _mcp_add_argv(base),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -415,10 +852,10 @@ def run_convergence(*, want_hook: bool, force: bool, report: list[dict]) -> None
                 "stage": "mcp",
                 "status": "skipped",
                 "detail": (
-                    f"an MCP server named '{MCP_SERVER_NAME}' exists and is not ours; re-run with --force to replace"
+                    f"an MCP server named '{mcp_server_name()}' exists and is not ours; re-run with --force to replace"
                     if state == "foreign"
                     else (
-                        f"an MCP server named '{MCP_SERVER_NAME}' is registered but this `claude` does not "
+                        f"an MCP server named '{mcp_server_name()}' is registered but this `claude` does not "
                         "report its scope, so ownership cannot be established; re-run with --force to replace"
                     )
                 ),
@@ -464,13 +901,13 @@ def run_convergence(*, want_hook: bool, force: bool, report: list[dict]) -> None
             # `claude` that refuses to add an existing name would otherwise
             # turn a stale entry into an error on every convergence.
             subprocess.run(
-                [*base, "mcp", "remove", MCP_SERVER_NAME, "-s", "user"],
+                [*base, "mcp", "remove", mcp_server_name(), "-s", "user"],
                 capture_output=True,
                 text=True,
                 check=False,
             )
             result = subprocess.run(
-                [*base, "mcp", "add", "--scope", "user", MCP_SERVER_NAME, "--", _agnes_binary(), "mcp"],
+                _mcp_add_argv(base),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -485,8 +922,10 @@ def run_convergence(*, want_hook: bool, force: bool, report: list[dict]) -> None
                 }
             )
 
+    _converge_http_mcp(force=force, report=report)
+
     # 3 — rails block
-    outcome = upsert_rails_block(user_claude_md_path(), load_global_rails())
+    outcome = upsert_rails_block(user_claude_md_path(), rails_content(include=_profile()))
     report.append({"stage": "rails", "status": outcome, "detail": str(user_claude_md_path())})
 
     # 4 — user-level SessionStart hook (default ON, spec §13.2)
@@ -494,8 +933,8 @@ def run_convergence(*, want_hook: bool, force: bool, report: list[dict]) -> None
         report.append(
             {
                 "stage": "hook",
-                "status": install_user_session_hook(),
-                "detail": "SessionStart -> detached `agnes update --quiet`",
+                "status": install_user_session_hook(_profile()),
+                "detail": "SessionStart -> detached `agnes update --quiet` + update-problem context",
             }
         )
     else:
@@ -505,7 +944,7 @@ def run_convergence(*, want_hook: bool, force: bool, report: list[dict]) -> None
         # `status` reported it `ok` — the flag, the report and reality all
         # disagreeing, with `agnes global disable` (which tears down the whole
         # layer) as the only way out (Devin on #1184).
-        outcome = remove_user_session_hook()
+        outcome = remove_user_session_hook(_profile())
         report.append(
             {
                 "stage": "hook",
@@ -516,7 +955,18 @@ def run_convergence(*, want_hook: bool, force: bool, report: list[dict]) -> None
         )
 
 
-def _print_report(report: list[dict], *, as_json: bool, trailer: Optional[str] = None) -> None:
+def _validated_clients(values: list[str] | None) -> list[str]:
+    from src.clients import client_ids
+
+    given = list(dict.fromkeys(values or []))
+    unknown = [v for v in given if v not in client_ids()]
+    if unknown:
+        typer.echo(f"error: unknown client(s): {', '.join(unknown)} (known: {', '.join(client_ids())})", err=True)
+        raise typer.Exit(2)
+    return given
+
+
+def _print_report(report: list[dict], *, as_json: bool, trailer: str | None = None) -> None:
     if as_json:
         typer.echo(json.dumps({"report": report}))
         return
@@ -528,20 +978,48 @@ def _print_report(report: list[dict], *, as_json: bool, trailer: Optional[str] =
 
 @global_app.command("enable")
 def enable(
+    client: list[str] | None = typer.Option(
+        None, "--client", help="Also enable this client (repeatable); added to the enabled list."
+    ),
     no_hook: bool = typer.Option(False, "--no-hook", help="Do not install the user-level SessionStart update hook."),
     force: bool = typer.Option(False, "--force", help="Replace a foreign MCP server entry named 'agnes'."),
+    cli_access: bool | None = typer.Option(
+        None,
+        "--cli-access/--no-cli-access",
+        help="Codex: let the agnes CLI reach the server from Codex's command sandbox (remembered).",
+    ),
+    mcp_required: bool | None = typer.Option(
+        None,
+        "--mcp-required/--no-mcp-required",
+        help="Codex: mark the agnes MCP server required so a session fails when it cannot start (remembered).",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit a single JSON report."),
 ):
     """Enable Agnes in every repository: user-scope plugins, MCP entry,
     rails block, SessionStart hook, config flag. Idempotent."""
-    if _claude_cmd() is None:
+    from cli import clients as client_registry
+
+    added = _validated_clients(client)
+    if _profile() != "default" and any(c != "claude-code" for c in added):
+        typer.echo(
+            f"error: the Codex global layer is shared by all profiles and follows only the default profile; "
+            f"run it as agnes global enable --client codex (without --profile). Profile '{_profile()}' can enable "
+            "the Claude Code global layer.",
+            err=True,
+        )
+        raise typer.Exit(2)
+    base = client_registry.enabled_clients()
+    if added and "claude-code" not in added and not load_config().get("clients") and _claude_cmd() is None:
+        base = []
+    targets = list(dict.fromkeys([*base, *added]))
+    if "claude-code" in targets and _claude_cmd() is None:
         typer.echo(
             render_error(
                 0,
                 {
                     "detail": {
                         "kind": "partial_state",
-                        "hint": "`claude` CLI not found on PATH — install Claude Code first.",
+                        "hint": "`claude` CLI not found on PATH — install Claude Code first, or pass `--client codex`.",
                     }
                 },
             ),
@@ -572,6 +1050,14 @@ def enable(
     import contextlib
     import io
 
+    options = {
+        key: value
+        for key, value in (("codex_cli_access", cli_access), ("codex_mcp_required", mcp_required))
+        if value is not None
+    }
+    if options:
+        save_config(options)
+
     report: list[dict] = []
     # --json emits exactly ONE JSON object on stdout, but the bootstrap
     # path inside run_convergence (git clone + first plugin installs)
@@ -579,8 +1065,13 @@ def enable(
     # `_step_global` (same bug class as the #1105 review incident).
     sink = contextlib.redirect_stdout(io.StringIO()) if as_json else contextlib.nullcontext()
     with _convergence_lock_or_exit(as_json=as_json), sink:
-        run_convergence(want_hook=not no_hook, force=force, report=report)
+        from cli.lib.server_features import refresh_server_features
+
+        refresh_server_features()
+        run_convergence(want_hook=not no_hook, force=force, report=report, clients=targets)
     save_config({"global_scope": True, "global_hook": not no_hook})
+    if added:
+        client_registry.set_enabled_clients(targets)
     report.append({"stage": "flag", "status": "ok", "detail": "global_scope=true"})
 
     # `run_convergence` records failures rather than raising (its docstring is
@@ -612,15 +1103,114 @@ def enable(
         raise typer.Exit(1)
 
 
+def _remove_claude_code(report: list[dict]) -> list[str]:
+    from cli.commands.refresh_marketplace import _list_installed_agnes_plugins, marketplace_name
+
+    left_behind: list[str] = []
+    base = _claude_cmd()
+    installed = _list_installed_agnes_plugins("user") if base else None
+    if installed:
+        removed: list[str] = []
+        failed: list[str] = []
+        for name in sorted(installed):
+            result = subprocess.run(
+                [*base, "plugin", "uninstall", f"{name}@{marketplace_name()}", "--scope", "user"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            (removed if result.returncode == 0 else failed).append(name)
+        if failed:
+            left_behind.append(f"plugins: {', '.join(failed)}")
+        report.append(
+            {
+                "stage": "plugins",
+                "status": "error" if failed else "removed",
+                "detail": (f"removed {', '.join(removed) or 'none'}; FAILED {', '.join(failed)}")
+                if failed
+                else (", ".join(removed) or "none"),
+            }
+        )
+    elif installed is None:
+        left_behind.append("plugins: could not be listed")
+        report.append({"stage": "plugins", "status": "unknown", "detail": "`claude` CLI unavailable — nothing changed"})
+    else:
+        report.append({"stage": "plugins", "status": "ok", "detail": "no user-scope stack plugins installed"})
+
+    state = _mcp_entry_state()
+    if state == "ours" and base:
+        rm = subprocess.run(
+            [*base, "mcp", "remove", mcp_server_name(), "-s", "user"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if rm.returncode != 0:
+            left_behind.append("mcp: entry could not be removed")
+        report.append(
+            {
+                "stage": "mcp",
+                "status": "removed" if rm.returncode == 0 else "error",
+                "detail": "user-scope entry removed" if rm.returncode == 0 else f"remove exited {rm.returncode}",
+            }
+        )
+    elif state == "ours" and not base:
+        left_behind.append("mcp: `claude` CLI unavailable")
+        report.append({"stage": "mcp", "status": "unknown", "detail": "`claude` CLI unavailable"})
+    elif state == "foreign":
+        report.append(
+            {"stage": "mcp", "status": "skipped", "detail": "entry named 'agnes' is not ours — left in place"}
+        )
+    elif state == "unknown":
+        left_behind.append("mcp: entry state could not be determined")
+        report.append(
+            {"stage": "mcp", "status": "unknown", "detail": "`claude mcp get` did not answer — nothing removed"}
+        )
+    elif state == "unclassified":
+        left_behind.append("mcp: entry ownership could not be established")
+        report.append(
+            {
+                "stage": "mcp",
+                "status": "unknown",
+                "detail": "`claude mcp get` did not report a scope — nothing removed",
+            }
+        )
+    else:
+        report.append({"stage": "mcp", "status": "ok", "detail": "no entry"})
+
+    _remove_http_mcp(report, left_behind)
+
+    if _enabled_global_profiles(exclude=_profile()):
+        rails = upsert_rails_block(user_claude_md_path(), rails_content(exclude=_profile()))
+    else:
+        rails = remove_rails_block(user_claude_md_path())
+    if rails == "skipped_malformed":
+        left_behind.append("rails: block left in ~/.claude/CLAUDE.md")
+    report.append({"stage": "rails", "status": rails, "detail": str(user_claude_md_path())})
+
+    hook = remove_user_session_hook(_profile())
+    if hook == "skipped_malformed":
+        left_behind.append("hook: user-level SessionStart left in settings.json")
+    report.append({"stage": "hook", "status": hook, "detail": "user-level SessionStart"})
+    return left_behind
+
+
 @global_app.command("disable")
 def disable(
+    client: list[str] | None = typer.Option(
+        None, "--client", help="Only disable this client (repeatable); default: every enabled client."
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit a single JSON report."),
 ):
     """Revert exactly what `enable` wrote. Marketplace registration and the
     clone stay (the workspace flow uses them too, spec §6.2)."""
-    report: list[dict] = []
+    from cli import clients as client_registry
 
-    from cli.commands.refresh_marketplace import _list_installed_agnes_plugins
+    report: list[dict] = []
+    enabled = client_registry.enabled_clients()
+    targets = _validated_clients(client) or enabled
 
     # Every artifact this layer installed keeps loading in EVERY repository
     # until it is actually removed, so the off flag may only be written once
@@ -629,110 +1219,18 @@ def disable(
     left_behind: list[str] = []
 
     with _convergence_lock_or_exit(as_json=as_json):
-        base = _claude_cmd()
-        installed = _list_installed_agnes_plugins("user") if base else None
-        if installed:
-            removed: list[str] = []
-            failed: list[str] = []
-            for name in sorted(installed):
-                result = subprocess.run(
-                    [*base, "plugin", "uninstall", f"{name}@agnes", "--scope", "user"],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    check=False,
-                )
-                (removed if result.returncode == 0 else failed).append(name)
-            if failed:
-                left_behind.append(f"plugins: {', '.join(failed)}")
-            report.append(
-                {
-                    "stage": "plugins",
-                    "status": "error" if failed else "removed",
-                    "detail": (f"removed {', '.join(removed) or 'none'}; FAILED {', '.join(failed)}")
-                    if failed
-                    else (", ".join(removed) or "none"),
-                }
-            )
-        elif installed is None:
-            left_behind.append("plugins: could not be listed")
-            report.append(
-                {"stage": "plugins", "status": "unknown", "detail": "`claude` CLI unavailable — nothing changed"}
-            )
-        else:
-            report.append({"stage": "plugins", "status": "ok", "detail": "no user-scope stack plugins installed"})
-
-        state = _mcp_entry_state()
-        if state == "ours" and base:
-            rm = subprocess.run(
-                [*base, "mcp", "remove", MCP_SERVER_NAME, "-s", "user"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if rm.returncode != 0:
-                left_behind.append("mcp: entry could not be removed")
-            report.append(
-                {
-                    "stage": "mcp",
-                    "status": "removed" if rm.returncode == 0 else "error",
-                    "detail": "user-scope entry removed" if rm.returncode == 0 else f"remove exited {rm.returncode}",
-                }
-            )
-        elif state == "ours" and not base:
-            # `_mcp_entry_state` needs `claude` too, so this is unreachable today;
-            # keep the arm so a future probe change cannot make it fall through to
-            # the "no entry" branch and silently under-report.
-            left_behind.append("mcp: `claude` CLI unavailable")
-            report.append({"stage": "mcp", "status": "unknown", "detail": "`claude` CLI unavailable"})
-        elif state == "foreign":
-            # Not ours to remove, so not something disable owes the user — the
-            # layer we installed is gone either way.
-            report.append(
-                {"stage": "mcp", "status": "skipped", "detail": "entry named 'agnes' is not ours — left in place"}
-            )
-        elif state == "unknown":
-            # The probe did not answer, so we cannot say there is nothing to
-            # remove. Reporting "no entry" here would be a guess, and a wrong
-            # guess is the expensive direction: it adds nothing to
-            # `left_behind`, the off-flag gets written, and a registered
-            # user-scope entry keeps loading in every repository the user
-            # opens while the config says the layer is off — with `agnes
-            # update` no longer converging it, nothing would ever clean it up.
-            # Same distinction the plugin path draws with `installed is None`.
-            left_behind.append("mcp: entry state could not be determined")
-            report.append(
-                {"stage": "mcp", "status": "unknown", "detail": "`claude mcp get` did not answer — nothing removed"}
-            )
-        elif state == "unclassified":
-            # Something IS registered under this name — the probe exited 0 —
-            # but this `claude` prints no `Scope:` line, so we can say neither
-            # that it is ours to remove nor that there is nothing to remove.
-            # Reporting "no entry" here writes the off-flag and leaves the
-            # entry loading in every repository the user opens, with the layer
-            # marked off so `agnes update` never converges it again. Same
-            # distinction the `unknown` arm draws, and the same reason.
-            left_behind.append("mcp: entry ownership could not be established")
-            report.append(
-                {
-                    "stage": "mcp",
-                    "status": "unknown",
-                    "detail": "`claude mcp get` did not report a scope — nothing removed",
-                }
-            )
-        else:
-            report.append({"stage": "mcp", "status": "ok", "detail": "no entry"})
-
-        rails = remove_rails_block(user_claude_md_path())
-        if rails == "skipped_malformed":
-            left_behind.append("rails: block left in ~/.claude/CLAUDE.md")
-        report.append({"stage": "rails", "status": rails, "detail": str(user_claude_md_path())})
-
-        hook = remove_user_session_hook()
-        if hook == "skipped_malformed":
-            left_behind.append("hook: user-level SessionStart left in settings.json")
-        report.append({"stage": "hook", "status": hook, "detail": "user-level SessionStart"})
+        for cid in targets:
+            if cid == "claude-code":
+                left_behind.extend(_remove_claude_code(report))
+                continue
+            try:
+                rep = client_registry.get(cid).remove_global()
+            except Exception as exc:  # noqa: BLE001
+                report.append({"stage": f"{cid}/adapter", "status": "error", "detail": str(exc)})
+                left_behind.append(f"{cid}: {exc}")
+                continue
+            report.extend(_row_to_dict(cid, r) for r in rep.rows)
+            left_behind.extend(f"{cid}: {e}" for e in rep.errors)
 
         # The flag is the LAST thing written, and only when nothing was left
         # behind. Flipping it regardless was the real hazard: the skills and the
@@ -752,29 +1250,41 @@ def disable(
             _print_report(report, as_json=as_json)
             raise typer.Exit(1)
 
-        save_config({"global_scope": False, "global_hook": False})
-        report.append({"stage": "flag", "status": "ok", "detail": "global_scope=false"})
+        remaining = [c for c in enabled if c not in targets]
+        if remaining:
+            client_registry.set_enabled_clients(remaining)
+            report.append({"stage": "flag", "status": "ok", "detail": f"still enabled: {', '.join(remaining)}"})
+        else:
+            save_config({"global_scope": False, "global_hook": False})
+            client_registry.reset_enabled_clients()
+            report.append({"stage": "flag", "status": "ok", "detail": "global_scope=false"})
         _print_report(report, as_json=as_json)
 
 
-@global_app.command("status")
-def status(
-    as_json: bool = typer.Option(False, "--json", help="Emit a single JSON document."),
-):
-    """One row per artifact: ok | missing | drifted | … with the repair hint
-    (`agnes global enable` re-runs convergence)."""
+def _status_claude_code(cfg: dict) -> list[dict]:
     from cli.commands.refresh_marketplace import (
-        CLONE_DIR,
         _list_installed_agnes_plugins,
         _read_marketplace_plugin_versions,
+        clone_dir,
     )
 
-    cfg = load_config()
     artifacts: list[dict] = []
 
-    manifest = _read_marketplace_plugin_versions() if (CLONE_DIR / ".git").is_dir() else None
+    owner = _user_scope_plugin_owner()
+    artifacts.append(
+        {
+            "artifact": "plugins-owner",
+            "state": "ok",
+            "detail": f"user-scope plugins come from profile '{owner}'" if owner else "no user-scope Agnes plugins",
+        }
+    )
+    manifest = _read_marketplace_plugin_versions() if (clone_dir() / ".git").is_dir() else None
     installed = _list_installed_agnes_plugins("user") if _claude_cmd() else None
-    if manifest is None or installed is None:
+    if owner is not None and owner != _profile():
+        artifacts.append(
+            {"artifact": "plugins", "state": "disabled", "detail": f"user-scope plugins come from profile '{owner}'"}
+        )
+    elif manifest is None or installed is None:
         artifacts.append(
             {"artifact": "plugins", "state": "unknown", "detail": "marketplace clone or `claude` CLI unavailable"}
         )
@@ -810,20 +1320,62 @@ def status(
                 "state": {"ours": "ok", "foreign": "drifted", "unclassified": "drifted", "absent": "missing"}.get(
                     mcp_state, "unknown"
                 ),
-                "detail": f"`claude mcp get {MCP_SERVER_NAME}` -> {mcp_state}",
+                "detail": f"`claude mcp get {mcp_server_name()}` -> {mcp_state}",
             }
         )
+    artifacts.append(_status_http_mcp())
     artifacts.append(
         {
             "artifact": "rails",
-            "state": rails_block_state(user_claude_md_path(), load_global_rails()),
+            "state": rails_block_state(user_claude_md_path(), rails_content()),
             "detail": str(user_claude_md_path()),
         }
     )
-    hook_state = user_session_hook_state()
-    if not cfg.get("global_hook", False) and hook_state == "missing":
-        hook_state = "disabled"
-    artifacts.append({"artifact": "hook", "state": hook_state, "detail": "user-level SessionStart"})
+    for artifact, command, detail in (
+        ("hook", global_update_hook_cmd(_profile()), "user-level SessionStart"),
+        ("context", global_context_hook_cmd(_profile()), "user-level SessionStart update-problem context"),
+    ):
+        hook_state = user_session_hook_state(command, _profile())
+        if not cfg.get("global_hook", False) and hook_state == "missing":
+            hook_state = "disabled"
+        artifacts.append({"artifact": artifact, "state": hook_state, "detail": detail})
+    return artifacts
+
+
+@global_app.command("status")
+def status(
+    client: list[str] | None = typer.Option(
+        None, "--client", help="Only report this client (repeatable); default: every enabled client."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit a single JSON document."),
+):
+    """One row per artifact: ok | missing | drifted | … with the repair hint
+    (`agnes global enable` re-runs convergence)."""
+    from cli import clients as client_registry
+
+    cfg = load_config()
+    artifacts: list[dict] = []
+    for cid in _validated_clients(client) or client_registry.enabled_clients():
+        if cid == "claude-code":
+            artifacts.extend(_status_claude_code(cfg))
+            continue
+        if _profile() != "default":
+            artifacts.append(
+                {
+                    "artifact": f"{cid}/global",
+                    "state": "disabled",
+                    "detail": f"the {cid} global layer follows only the default profile",
+                }
+            )
+            continue
+        try:
+            rows = client_registry.get(cid).status_global()
+        except Exception as exc:  # noqa: BLE001
+            artifacts.append({"artifact": f"{cid}/adapter", "state": "unknown", "detail": str(exc)})
+            continue
+        artifacts.extend(
+            {"artifact": f"{cid}/{r.capability}", "state": r.state, "detail": r.detail or r.hint} for r in rows
+        )
     artifacts.append(
         {
             "artifact": "flag",
@@ -835,7 +1387,8 @@ def status(
     if as_json:
         typer.echo(json.dumps({"artifacts": artifacts}))
     else:
+        width = max(8, *(len(r["artifact"]) for r in artifacts))
         for row in artifacts:
-            typer.echo(f"  {row['artifact']:<8} {row['state']:<10} {row['detail']}")
+            typer.echo(f"  {row['artifact']:<{width}} {row['state']:<10} {row['detail']}")
         if any(r["state"] not in ("ok", "disabled") for r in artifacts):
             typer.echo("Repair: agnes global enable")

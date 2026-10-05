@@ -19,6 +19,7 @@
 {# The builder workspace's rules — package_drawer grows into it when
    opened from "+ New". Without the sheet the two panes stack. #}
 <link rel="stylesheet" href="{{ static_url('css/builder.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/markdown.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 {# `.cc-btn` / `.cc-btn--primary` — the shared button the Library's "+ Add"
    wears, taken rather than reimplemented, the way admin_data_packages,
@@ -1687,6 +1688,24 @@
            toolbar and the rows it acts on. #}
         <div class="apg-strip apg-strip--warn" id="adminTablesConnectorNotice" hidden></div>
 
+        {# TEAG-45 Part 1c — nudges an admin off the legacy "every sweep
+           whether or not it changed" default onto `on_change` for any
+           Keboola `local` row with no `sync_schedule` set. Filled and
+           shown/hidden client-side by `_renderRefreshModeNudge()` once the
+           registry loads; dismissable for the session only (a per-viewer
+           convenience, not a persisted admin decision). #}
+        <div class="apg-strip apg-strip--warn" id="adminTablesRefreshModeNudge" hidden>
+          <span class="apg-strip__mark" aria-hidden="true">{{ ico.icon('sparkle', 15) }}</span>
+          <span id="adminTablesRefreshModeNudgeText"></span>
+          <span class="apg-strip__end">
+            <button type="button" class="btn btn-secondary btn-sm" id="adminTablesRefreshModeNudgeApply">
+              Switch to "When the data changes"
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="adminTablesRefreshModeNudgeDismiss"
+                    aria-label="Dismiss">Dismiss</button>
+          </span>
+        </div>
+
         {# ─── The auto-draft sweep, said out loud ───────────────────────────
            Agnes drafts a semantic model for tables with no coverage every 55
            minutes and files each one in the moderation queue. That queue is
@@ -2157,7 +2176,7 @@
                         {% if 'keboola' not in (connected_sources or []) %}
                         <div class="alert-v2 alert-warning-v2" style="font-size:13px;">
                             <svg style="flex-shrink:0; margin-top:1px; color:var(--warning);" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                            <span>Keboola is not connected — <strong>Discover</strong> won't work. <a href="/admin/data-sources" style="color:inherit; text-decoration:underline;">Connect a Keboola project</a>, or fill in Bucket / Source Table by hand.</span>
+                            <span>Keboola is not connected — <strong>Discover</strong> won't work. <a href="/admin/data-sources?add=1" style="color:inherit; text-decoration:underline;">Connect a Keboola project</a>, or fill in Bucket / Source Table by hand.</span>
                         </div>
                         {% endif %}
                         <div class="form-group">
@@ -2266,11 +2285,40 @@
 
                         {# Live (remote) never syncs, so the schedule is hidden for it
                            (mirror of the Register wizard, whose `modeShape` drops the
-                           whole schedule row for `remote`). #}
+                           whole schedule row for `remote`).
+
+                           TEAG-45 Part 1c — refresh mode replaces the old
+                           free-text-only "Sync Schedule" field with a choice
+                           of THREE named refresh behaviours
+                           (`src.scheduler.classify_schedule`), stored right
+                           back into `sync_schedule` (no schema change): the
+                           schedule text input only shows for "On a
+                           schedule". #}
                         <div class="form-group editkb-synced-only">
-                            <label class="form-label" for="editKbSyncSchedule">Sync Schedule
-                                <span class="optional">(optional)</span></label>
-                            <input type="text" class="form-input" id="editKbSyncSchedule" placeholder="every 6h">
+                            <label class="form-label" for="editKbRefreshMode">Refresh</label>
+                            <select class="form-select ds-dropdown-native" id="editKbRefreshMode"
+                                    onchange="onEditKbRefreshModeChange()">
+                                <option value="on_change">When the data changes in Keboola</option>
+                                <option value="scheduled">On a schedule</option>
+                                <option value="manual">Manually only</option>
+                            </select>
+                            {{ ds.dropdown(
+                              id='editKbRefreshMode-dd', target='editKbRefreshMode',
+                              aria_label='Refresh', selected='on_change',
+                              options=[
+                                {'value': 'on_change', 'label': 'When the data changes in Keboola'},
+                                {'value': 'scheduled', 'label': 'On a schedule'},
+                                {'value': 'manual', 'label': 'Manually only'},
+                              ],
+                            ) }}
+                            <div class="form-hint" id="editKbRefreshModeHint"></div>
+                            <div class="editkb-refresh-schedule-input" id="editKbRefreshScheduleField" style="display:none; margin-top:8px;">
+                                <input type="text" class="form-input" id="editKbSyncSchedule" placeholder="every 6h">
+                                <div class="form-hint">
+                                    e.g. <code>every 6h</code>, <code>daily 03:00</code>,
+                                    <code>cron 0 */4 * * *</code>.
+                                </div>
+                            </div>
                         </div>
                         <div class="form-group">
                             <label class="form-label" for="editKbDescription">Description
@@ -2401,7 +2449,7 @@
                     </div>
                     <div class="modal-footer">
                         <div class="kbc-test-wrap" style="margin-right:auto; display:flex; align-items:center; gap:10px;">
-                            <button type="button" class="btn btn-secondary" onclick="onTestKeboola(this)">Test connection</button>
+                            <button type="button" class="btn btn-secondary" onclick="onTestKeboola(this, 'editKb')">Test connection</button>
                             <span class="kbc-test-result" hidden style="font-size:13px;"></span>
                         </div>
                         <button class="btn btn-secondary" onclick="closeEditKeboolaModal()">Cancel</button>
@@ -4145,6 +4193,8 @@
    auto-open on `?new_package=1` runs at DOMContentLoaded. #}
 {# package_drawer builds the shared builder workspace when opened
    from "+ New", so the shell has to be defined before it runs. #}
+<script src="{{ static_url('vendor/marked.min.js') }}"></script>
+<script src="{{ static_url('js/components/markdown_safe.js') }}"></script>
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 <script src="{{ static_url('js/components/package_drawer.js') }}"></script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
@@ -4152,6 +4202,11 @@
     /* ═══════════════════════════════════════════════════════════════
        Admin Tables - JavaScript
        ═══════════════════════════════════════════════════════════════ */
+
+    // The cadence sweep's own interval (TEAG-45 Part 1c) — for the "When the
+    // data changes in Keboola" refresh-mode hint text only. The scheduler
+    // reads `SCHEDULER_DATA_REFRESH_INTERVAL` itself; this is display-only.
+    window.AGNES_SYNC_CYCLE_MINUTES = {{ sync_cycle_minutes | default(15) | tojson }};
 
     // ds_dropdown.js only pushes a selection FROM the custom button+menu ONTO
     // the paired native <select> — for a static option list (never rebuilt),
@@ -4532,31 +4587,48 @@
     //    on /admin/server-config. Self-contained: writes into the sibling
     //    `.kbc-test-result` span next to the clicked button. (D4 dropped
     //    the register-modal copy of this button along with the modal.)
-    async function onTestKeboola(btn) {
+    async function onTestKeboola(btn, prefix) {
         var resultEl = btn.parentElement.querySelector('.kbc-test-result');
         resultEl.hidden = false;
         resultEl.textContent = 'Testing…';
         resultEl.style.color = '';
         btn.disabled = true;
+        // Same routing as Discover: a project picked in the modal is probed
+        // through its own connection (vault token first); only the
+        // "Instance-level (legacy)" choice falls back to the instance probe.
+        try { if (_editKbPickerReady) await _editKbPickerReady; } catch (_) { /* picker stays hidden → legacy path */ }
+        var connId = _kbSelectedConnectionId(prefix || 'editKb');
+        var url = connId
+            ? '/api/admin/source-connections/' + encodeURIComponent(connId) + '/test'
+            : '/api/admin/keboola/test-connection';
         try {
-            var r = await fetch('/api/admin/keboola/test-connection', {
+            var r = await fetch(url, {
                 method: 'POST',
                 credentials: 'include',
             });
-            if (r.ok) {
-                var body = await r.json();
-                resultEl.textContent = '✓ ok (' + body.elapsed_ms + ' ms; ' + body.bucket_count
+            var body;
+            try { body = await r.json(); } catch (_) { body = null; }
+            var ok = false;
+            var text = '';
+            if (connId) {
+                // {ok, project_name} | {ok:false, error|detail} — failure is HTTP 200.
+                ok = r.ok && body && body.ok === true;
+                text = ok
+                    ? 'ok' + (body.project_name ? ' — ' + body.project_name : '')
+                    : ((body && (body.error || body.detail)) || ('HTTP ' + r.status));
+                if (typeof text !== 'string') text = 'HTTP ' + r.status;
+            } else if (r.ok && body) {
+                ok = true;
+                text = 'ok (' + body.elapsed_ms + ' ms; ' + body.bucket_count
                     + ' bucket' + (body.bucket_count !== 1 ? 's' : '') + ')';
-                resultEl.style.color = '#2a8c4a';
             } else {
-                var ebody;
-                try { ebody = await r.json(); } catch (_) { ebody = await r.text(); }
-                var detail = ebody && typeof ebody === 'object' ? ebody.detail : ebody;
+                var detail = body && typeof body === 'object' ? body.detail : body;
                 var kind = detail && typeof detail === 'object' ? (detail.kind || 'error') : 'error';
-                var hint = detail && typeof detail === 'object' ? (detail.hint || detail.message || '') : String(detail);
-                resultEl.textContent = '✗ ' + kind + (hint ? ' — ' + hint : '');
-                resultEl.style.color = 'var(--ds-accent-danger-ink)';
+                var hint = detail && typeof detail === 'object' ? (detail.hint || detail.message || '') : String(detail || '');
+                text = kind + (hint ? ' — ' + hint : '');
             }
+            resultEl.textContent = (ok ? '✓ ' : '✗ ') + text;
+            resultEl.style.color = ok ? '#2a8c4a' : 'var(--ds-accent-danger-ink)';
         } catch (e) {
             resultEl.textContent = '✗ network error — ' + e.message;
             resultEl.style.color = 'var(--ds-accent-danger-ink)';
@@ -4599,6 +4671,10 @@
     // call sites (`_populateKbProjectPicker('kb')` /
     // `_populateKbProjectPicker('editKb', preselectId)`) keep working
     // unchanged; other source types (e.g. 'snowflake') pass it explicitly.
+    // The Edit modal opens before this fetch resolves; Test connection awaits
+    // it so an early click reads the real selection, not the empty picker.
+    var _editKbPickerReady = null;
+
     async function _populateKbProjectPicker(prefix, preselectId, sourceType) {
         sourceType = sourceType || 'keboola';
         var group = document.getElementById(prefix + 'ProjectPickerGroup');
@@ -5128,6 +5204,52 @@
         if (mode === 'direct') onEditKbStrategyChange();
     }
 
+    // TEAG-45 Part 1c — mirrors `src.scheduler.classify_schedule` in JS so
+    // the modal can select the right refresh-mode option for a row's raw
+    // `sync_schedule` string without a round trip. Kept intentionally in
+    // lockstep with the Python original; `tests/test_admin_data_sources_
+    // page.py` pins both against the same fixtures.
+    function _kbClassifySchedule(schedule) {
+        var s = (schedule || '').trim().toLowerCase();
+        if (!s) return 'always';
+        if (s === 'on_change') return 'on_change';
+        if (s === 'manual') return 'manual';
+        return 'scheduled';
+    }
+
+    var EDIT_KB_REFRESH_HINTS = {
+        on_change: 'Agnes checks Keboola Storage on every sync cycle (every '
+            + (window.AGNES_SYNC_CYCLE_MINUTES || 15) + ' min on this instance) '
+            + 'and downloads only when the table changed.',
+        scheduled: 'Downloaded whenever the schedule below says it is due, whether or not it changed.',
+        manual: 'Never on the sweep — Sync now, the API, or a Keboola flow trigger.',
+    };
+
+    function onEditKbRefreshModeChange() {
+        var mode = document.getElementById('editKbRefreshMode').value;
+        var hint = document.getElementById('editKbRefreshModeHint');
+        if (hint) hint.textContent = EDIT_KB_REFRESH_HINTS[mode] || '';
+        var scheduleField = document.getElementById('editKbRefreshScheduleField');
+        if (scheduleField) scheduleField.style.display = (mode === 'scheduled') ? '' : 'none';
+    }
+
+    /** The `sync_schedule` value the current refresh-mode selection resolves
+     *  to — the ONE spot that turns the three-option UI back into the raw
+     *  string `table_registry.sync_schedule` stores (no schema change). */
+    function _getEditKbSyncScheduleValue() {
+        var mode = document.getElementById('editKbRefreshMode').value;
+        if (mode === 'on_change') return 'on_change';
+        if (mode === 'manual') return 'manual';
+        var expr = (document.getElementById('editKbSyncSchedule').value || '').trim();
+        if (mode === 'scheduled' && !expr) {
+            // An explicitly chosen "On a schedule" with no schedule would save
+            // the legacy empty string — i.e. "every sweep" — behind the admin's
+            // back. `saveKeboolaTabEdit` turns this into the error toast.
+            throw new Error('Enter a schedule (e.g. every 6h, daily 03:00) or choose another refresh mode.');
+        }
+        return expr || null;
+    }
+
     function _getEditKbStrategy() {
         var el = document.getElementById('editKbStrategy');
         return el ? el.value : 'full_refresh';
@@ -5165,7 +5287,7 @@
         // field (an admin can re-pin a row via `agnes admin update-table
         // --connection-id` or a direct PUT), but this Edit modal doesn't
         // wire the picker's selection into `_buildKeboolaEditPayload` yet.
-        _populateKbProjectPicker('editKb', table.connection_id || null);
+        _editKbPickerReady = _populateKbProjectPicker('editKb', table.connection_id || null);
         var bucket = table.bucket || '';
         var sourceTable = table.source_table || '';
         var sourceQuery = table.source_query || '';
@@ -5178,7 +5300,17 @@
         _editKbApplyFilterSpecShape(_editKbFilterSpecShape(mode === 'custom' ? sourceQuery : ''));
         document.getElementById('editKbBucket').value = bucket;
         document.getElementById('editKbSourceTable').value = sourceTable;
-        document.getElementById('editKbSyncSchedule').value = table.sync_schedule || '';
+        // TEAG-45 Part 1c — map the row's raw `sync_schedule` back onto the
+        // refresh-mode selector. A legacy empty schedule ("every sweep")
+        // has no dedicated option — it lands on "On a schedule" with an
+        // empty expression, exactly its pre-existing behaviour.
+        var kbRefreshMode = _kbClassifySchedule(table.sync_schedule);
+        document.getElementById('editKbRefreshMode').value =
+            (kbRefreshMode === 'always') ? 'scheduled' : kbRefreshMode;
+        _syncDropdownFromSelect(document.getElementById('editKbRefreshMode'));
+        document.getElementById('editKbSyncSchedule').value =
+            (kbRefreshMode === 'scheduled' || kbRefreshMode === 'always') ? (table.sync_schedule || '') : '';
+        onEditKbRefreshModeChange();
         document.getElementById('editKbDescription').value = table.description || '';
         document.getElementById('editKbFolder').value = table.folder || '';
         document.getElementById('editKbPrimaryKey').value = (table.primary_key || []).join(', ');
@@ -5287,7 +5419,7 @@
                 primary_key: primaryKey,
                 sync_strategy: strategy,
                 server_only: serverOnly,
-                sync_schedule: (document.getElementById('editKbSyncSchedule').value || '').trim() || null,
+                sync_schedule: _getEditKbSyncScheduleValue(),
                 description: (document.getElementById('editKbDescription').value || '').trim() || null,
                 folder: (document.getElementById('editKbFolder').value || '').trim() || null,
                 // PUT requires explicit nulls to clear v26 fields when switching
@@ -5319,7 +5451,7 @@
             query_mode: 'materialized',
             primary_key: primaryKey,
             server_only: serverOnly,
-            sync_schedule: (document.getElementById('editKbSyncSchedule').value || '').trim() || null,
+            sync_schedule: _getEditKbSyncScheduleValue(),
             description: (document.getElementById('editKbDescription').value || '').trim() || null,
             folder: (document.getElementById('editKbFolder').value || '').trim() || null,
         };
@@ -6282,8 +6414,17 @@
     // sharing state would let one clobber the other's in-progress edit.
     let _apTable = null;
 
+    // Bumped on every open/close so a `_apLoadColumns` fetch or scheduled
+    // profiling retry that resolves after the modal moved on (closed, or
+    // reopened for a different table) can tell it is stale and discard
+    // itself instead of overwriting the now-current modal's state.
+    let _apColGeneration = 0;
+    let _apProfilingRetryTimer = null;
+
     function openAccessPolicyModal(table) {
         _apTable = table;
+        _apColGeneration += 1;
+        if (_apProfilingRetryTimer) { clearTimeout(_apProfilingRetryTimer); _apProfilingRetryTimer = null; }
         document.getElementById('apTableName').textContent = table.name || table.id;
         document.getElementById('apSql').value = table.access_policy_sql || '';
         document.getElementById('apNote').value = table.access_policy_note || '';
@@ -6321,13 +6462,15 @@
         _apRenderInterlockWarning();
         _apLoadHistory(table.id);
         apSwitchTab('builder');
-        _apLoadColumns(table.id);
+        _apLoadColumns(table.id, undefined, _apColGeneration);
         document.getElementById('accessPolicyModal').classList.add('active');
     }
 
     function closeAccessPolicyModal() {
         document.getElementById('accessPolicyModal').classList.remove('active');
         _apTable = null;
+        _apColGeneration += 1;
+        if (_apProfilingRetryTimer) { clearTimeout(_apProfilingRetryTimer); _apProfilingRetryTimer = null; }
         if (_apCompileTimer) { clearTimeout(_apCompileTimer); _apCompileTimer = null; }
     }
 
@@ -6590,20 +6733,55 @@
     let _apSqlFromBuilder = true;
     let _apStoredSqlAtOpen = '';
 
+    // Bounded retry delays (ms) for the "profiling in progress" poll below —
+    // at most 2 extra fetches, never an unbounded loop.
+    var _AP_PROFILING_RETRY_DELAYS_MS = [3000, 6000];
+
     // Real schema + samples for the builder (Task 2's endpoint) — fetched
     // once per modal open, independent of which tab is showing.
-    async function _apLoadColumns(tableId) {
+    //
+    // `retriesLeft` drives the on-demand profiling poll: when the endpoint
+    // answers `profiling: true` (no saved profile yet, but a background
+    // profile was just fired — see `policy_builder_columns`), this re-calls
+    // itself after a short delay, at most twice (3s then 6s), after which it
+    // falls back to a manual "Try again" link rather than polling forever.
+    // Saving the policy never waits on this — samples are purely an
+    // authoring aid, so `apSavePolicy` works identically with an empty
+    // `_apColumns[].samples` the whole time.
+    //
+    // `retriesLeft === undefined` marks a FRESH load (initial modal open, or
+    // the manual "Try again" link) — the only case allowed to reset
+    // `_apMaskState`. A scheduled retry (`retriesLeft` a number) is a
+    // background sample refresh over a builder the admin may already be
+    // editing: it merges new column metadata in without touching mask
+    // selections, and never shows the "Loading columns…" placeholder (Devin
+    // review: a poll used to erase in-progress mask picks every 3-9s).
+    //
+    // `generation` pins this call to the modal state it was started for —
+    // captured from `_apColGeneration` at open time and passed through every
+    // retry. `openAccessPolicyModal`/`closeAccessPolicyModal` bump the
+    // counter, so a response or scheduled retry that lands after the modal
+    // closed or reopened for another table (generation or table id no longer
+    // current) discards itself instead of clobbering the new modal (Devin
+    // review: an old table's retry could overwrite a newly opened one).
+    async function _apLoadColumns(tableId, retriesLeft, generation) {
+        var isFreshLoad = retriesLeft === undefined;
+        if (isFreshLoad) retriesLeft = _AP_PROFILING_RETRY_DELAYS_MS.length;
         var list = document.getElementById('apColList');
-        _apColumns = [];
-        _apMaskState = {};
-        list.innerHTML = '<div class="form-hint" style="margin:0; padding:10px;">Loading columns…</div>';
+        if (isFreshLoad) {
+            _apColumns = [];
+            _apMaskState = {};
+            list.innerHTML = '<div class="form-hint" style="margin:0; padding:10px;">Loading columns…</div>';
+        }
         try {
             var r = await fetch('/api/admin/registry/' + encodeURIComponent(tableId) + '/policy/columns');
+            if (generation !== _apColGeneration || !_apTable || _apTable.id !== tableId) return;
             if (!r.ok) {
                 list.innerHTML = '<div class="form-hint form-hint--danger" style="margin:0;">Could not load columns for this table.</div>';
                 return;
             }
             var body = await r.json();
+            if (generation !== _apColGeneration || !_apTable || _apTable.id !== tableId) return;
             _apColumns = body.columns || [];
             // `schema_available: false` means the DESCRIBE failed rather than
             // the table having no columns — the ordinary outcome for a remote
@@ -6613,7 +6791,29 @@
             // compile is attempted.
             _apSchemaAvailable = body.schema_available !== false;
             _apRenderColList();
+            if (body.profiling) {
+                var retryIndex = _AP_PROFILING_RETRY_DELAYS_MS.length - retriesLeft;
+                if (retriesLeft > 0) {
+                    var delayMs = _AP_PROFILING_RETRY_DELAYS_MS[retryIndex];
+                    list.insertAdjacentHTML(
+                        'beforeend',
+                        '<div class="form-hint" style="margin:8px 0 0; padding:0 10px;">Profiling sample values…</div>'
+                    );
+                    _apProfilingRetryTimer = setTimeout(function() {
+                        _apLoadColumns(tableId, retriesLeft - 1, generation);
+                    }, delayMs);
+                } else {
+                    list.insertAdjacentHTML(
+                        'beforeend',
+                        '<div class="form-hint" style="margin:8px 0 0; padding:0 10px;">'
+                        + 'Still profiling sample values. '
+                        + '<a href="#" onclick="_apLoadColumns(' + escapeHtmlAttr(JSON.stringify(tableId)) + ', undefined, _apColGeneration); return false;">Try again</a>.'
+                        + '</div>'
+                    );
+                }
+            }
         } catch (err) {
+            if (generation !== _apColGeneration || !_apTable || _apTable.id !== tableId) return;
             list.innerHTML = '<div class="form-hint form-hint--danger" style="margin:0;">Network error: '
                 + escapeHtml(err.message) + '</div>';
         }
@@ -7317,17 +7517,28 @@
             if (!proceed) return;
         }
 
+        // #access-policy-columns-server-only: fold the "Set server_only=true"
+        // step (`apMakeServerOnly`) into this same write instead of requiring
+        // it as a separate PUT first — §3.1 evaluates the interlock against
+        // the MERGED record, so a single PUT carrying `server_only: true`
+        // alongside the policy fields passes in one step. Never applies to a
+        // `query_mode='remote'` table (already eligible without it) or a
+        // table already `server_only` (nothing to change).
+        var needsServerOnly = !!sql && !_apIsEligible(_apTable) && _apTable.query_mode !== 'remote';
+
         var btn = document.getElementById('apSaveBtn');
         btn.disabled = true;
         btn.textContent = 'Saving...';
         try {
+            var putBody = {
+                access_policy_sql: sql || null,
+                access_policy_note: sql ? note : null,
+            };
+            if (needsServerOnly) putBody.server_only = true;
             var r = await fetch('/api/admin/registry/' + encodeURIComponent(_apTable.id), {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    access_policy_sql: sql || null,
-                    access_policy_note: sql ? note : null,
-                }),
+                body: JSON.stringify(putBody),
             });
             if (!r.ok) {
                 var d = await r.json().catch(function() { return {}; });
@@ -7344,6 +7555,10 @@
             }
             _apTable.access_policy_sql = sql || null;
             _apTable.access_policy_note = sql ? note : null;
+            // Same state update `apMakeServerOnly()` makes on its own PUT —
+            // keeps the banner/column-list re-render consistent even though
+            // the modal is about to close.
+            if (needsServerOnly) _apTable.server_only = true;
             showToast(sql ? 'Access policy saved' : 'Access policy cleared', 'success');
             closeAccessPolicyModal();
             if (typeof loadAdminTablesLayout === 'function') loadAdminTablesLayout();
@@ -8307,6 +8522,8 @@
                 ? registryBody
                 : (registryBody.tables || []);
 
+            _renderRefreshModeNudge(allTables);
+
             // Business tables first, Agnes internal bookkeeping last: internal
             // rows are read-only, never packaged and never synced, so they are
             // noise at the top of a list whose question is distribution.
@@ -8582,7 +8799,83 @@
           + '<span><strong>Keboola is not connected</strong> — ' + n + ' registered table'
           + (n === 1 ? '' : 's') + ' point at it and cannot sync until a project is '
           + 'connected.</span>'
-          + '<span class="apg-strip__end"><a href="/admin/data-sources">Connect a project →</a></span>';
+          + '<span class="apg-strip__end"><a href="/admin/data-sources?add=1">Connect a project →</a></span>';
+    }
+
+    // TEAG-45 Part 1c — the legacy "every sweep whether or not it changed"
+    // default is only worth flagging for Keboola `local` rows with an EMPTY
+    // `sync_schedule` (`refresh_mode === 'always'`, per `src.scheduler.
+    // classify_schedule` — `/api/admin/registry` stamps it server-side).
+    // Dismissable per-session only: `sessionStorage`, not `localStorage` —
+    // this is a "not now" for the current visit, not a standing preference
+    // that would hide the nudge from the operator who actually acts on it
+    // next week.
+    var REFRESH_MODE_NUDGE_DISMISS_KEY = 'agnes.adminTables.refreshModeNudgeDismissed';
+
+    function _renderRefreshModeNudge(tables) {
+        var host = document.getElementById('adminTablesRefreshModeNudge');
+        if (!host) return;
+        if (sessionStorage.getItem(REFRESH_MODE_NUDGE_DISMISS_KEY) === '1') {
+            host.hidden = true;
+            return;
+        }
+        // Keyed on the STORED schedule, not the display classification: a
+        // materialized row with none is labelled by its hourly fallback
+        // (`refresh_mode === 'scheduled'`) yet still exports without asking
+        // Storage, and the wizard's Whole table option creates exactly such
+        // rows — they are as much in need of the switch as local ones.
+        var stale = (tables || []).filter(function(t) {
+            return t.source_type === 'keboola'
+                && (t.query_mode === 'local' || t.query_mode === 'materialized')
+                && !((t.sync_schedule || '').trim());
+        });
+        if (!stale.length) { host.hidden = true; return; }
+        var textEl = document.getElementById('adminTablesRefreshModeNudgeText');
+        if (textEl) {
+            textEl.innerHTML = '<strong>' + stale.length + '</strong> Keboola table'
+              + (stale.length === 1 ? ' is' : 's are')
+              + ' downloaded on every sync cycle whether or not '
+              + (stale.length === 1 ? 'it' : 'they') + ' changed — switch '
+              + (stale.length === 1 ? 'it' : 'them') + ' to <em>When the data changes</em>.';
+        }
+        host.hidden = false;
+        var applyBtn = document.getElementById('adminTablesRefreshModeNudgeApply');
+        if (applyBtn) {
+            applyBtn.onclick = async function() {
+                applyBtn.disabled = true;
+                var failed = 0;
+                for (var i = 0; i < stale.length; i++) {
+                    try {
+                        var r = await fetch('/api/admin/registry/' + encodeURIComponent(stale[i].id), {
+                            method: 'PUT',
+                            credentials: 'same-origin',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ sync_schedule: 'on_change' }),
+                        });
+                        if (!r.ok) failed++;
+                    } catch (e) { failed++; }
+                }
+                if (failed) {
+                    // Keep the reminder: the tables that did not update are
+                    // still on every-sweep, and the admin retries from here
+                    // instead of having to start a new session to see it.
+                    showToast(failed + ' of ' + stale.length + ' table(s) could not be updated.', 'error');
+                    applyBtn.disabled = false;
+                    loadAdminTablesLayout();
+                    return;
+                }
+                sessionStorage.setItem(REFRESH_MODE_NUDGE_DISMISS_KEY, '1');
+                host.hidden = true;
+                loadAdminTablesLayout();
+            };
+        }
+        var dismissBtn = document.getElementById('adminTablesRefreshModeNudgeDismiss');
+        if (dismissBtn) {
+            dismissBtn.onclick = function() {
+                sessionStorage.setItem(REFRESH_MODE_NUDGE_DISMISS_KEY, '1');
+                host.hidden = true;
+            };
+        }
     }
 
     // The row menu — ONE node for the table (see .tbl-more__menu). Built per

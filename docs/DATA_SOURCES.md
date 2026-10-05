@@ -151,6 +151,16 @@ Each table has a `query_mode` that determines how data is accessed:
 - **`local`**: Data is downloaded to parquet files on the Agnes server. Suitable for tables that fit in local storage.
 - **`remote`**: Data stays in the external source; DuckDB extension ATTACHes at query time. Suitable for large tables where only query results are transferred.
 
+Any mode can additionally be marked `server_only` — kept queryable but never
+synced by `agnes pull`. A `server_only` table that also carries an [access
+policy](table-access-policies.md) is not a dead end for `agnes pull`, though:
+the first time an analyst has no local copy, `pull` auto-fetches their own
+filtered slice the same way `agnes snapshot create` would, gated by the
+`access_policies.max_bytes_per_auto_snapshot` cost cap (default 10 GiB,
+mirroring `data_source.bigquery.max_bytes_per_materialize`'s own default; `0`
+disables it). See [`table-access-policies.md`](table-access-policies.md) →
+*`agnes pull` auto-snapshot* for the full behavior.
+
 ## Keboola Connector
 
 Syncs tables from Keboola Storage API using the DuckDB Keboola extension.
@@ -179,6 +189,26 @@ agnes admin register-table --source-type keboola --bucket "in.c-crm" --table "co
 1. The extractor (`connectors/keboola/extractor.py`) uses the DuckDB Keboola extension to download data
 2. Produces `extract.duckdb` with `_meta` table + parquet files in `/data/extracts/keboola/data/`
 3. The SyncOrchestrator ATTACHes `extract.duckdb` into `analytics.duckdb` and creates views
+
+### Per-table refresh mode (`sync_schedule`)
+
+A Keboola `local` table's `sync_schedule` string decides both when the
+cadence sweep considers it due AND how the download happens:
+
+- Empty, `daily HH:MM`, `every Nm`/`Nh`, or `cron ...` — the default:
+  downloaded unconditionally whenever due, exactly like any other connector.
+- `on_change` — checked on every sync cycle, but downloaded only when
+  Keboola Storage reports the table actually changed since its last
+  extraction (`lastImportDate` / `lastChangeDate` vs. the extract's own
+  `_meta.extracted_at`). This makes a fast cadence cheap: a sweep costs one
+  Storage bucket listing instead of a download when nothing moved.
+- `manual` — never picked up by the cadence sweep at all; only an explicit
+  `POST /api/sync/trigger` (or `agnes admin sync --tables ...`) with the
+  table named extracts it.
+
+See [`connectors/keboola/README.md`](../connectors/keboola/README.md#per-table-refresh-mode)
+for the full mechanics of the `on_change` check, its fail-open cases, and the
+`extracts/keboola/change_detection.json` freshness sidecar.
 
 ### Materialized rows: parquet export, with an automatic CSV fallback
 
@@ -224,8 +254,9 @@ Queries BigQuery tables on-demand using the DuckDB BigQuery extension (remote at
 
 In `config/instance.yaml`:
 ```yaml
-bigquery:
-  project_id: "your-gcp-project"
+data_source:
+  bigquery:
+    project: "your-gcp-project"
 ```
 
 ## BigQuery Adapter
@@ -241,9 +272,10 @@ filtered subsets locally.
 - A GCP service account with `bigquery.metadata.get` on the dataset and
   `bigquery.data.viewer` (or finer) on the table; `bigquery.jobs.create` on the
   billing project for views and `agnes snapshot create` queries.
-- Credentials resolution: GCE metadata server first, then Application Default
-  Credentials (`gcloud auth application-default login` or
-  `GOOGLE_APPLICATION_CREDENTIALS`). See `connectors/bigquery/auth.py`.
+- Credentials resolution: `GOOGLE_APPLICATION_CREDENTIALS` first, then the vault
+  `BIGQUERY_SERVICE_ACCOUNT_JSON` secret, then the GCE metadata server, then
+  Application Default Credentials (`gcloud auth application-default login`).
+  See `connectors/bigquery/auth.py`.
 
 ### Configuration
 
@@ -319,7 +351,7 @@ Real-time webhook-based connector that updates parquet files incrementally.
 
 ### How it works
 
-1. Jira webhooks hit `/api/jira/webhook` endpoint
+1. Jira webhooks hit the `POST /webhooks/jira` endpoint (`app/api/jira_webhooks.py`)
 2. The connector (`connectors/jira/`) processes webhook events and updates parquet files
 3. Produces `extract.duckdb` with `_meta` table + incremental parquet data
 
@@ -368,12 +400,12 @@ rows come in two shapes:
 
 ```bash
 # Custom SQL — this is where semantic-layer queries live:
-agnes admin register-table --name revenue_by_day --source-type databricks \
+agnes admin register-table revenue_by_day --source-type databricks \
     --query-mode materialized \
-    --source-query 'SELECT order_date, MEASURE(`Total Revenue`) FROM `main`.`sales`.`kpis` GROUP BY order_date'
+    --query 'SELECT order_date, MEASURE(`Total Revenue`) FROM `main`.`sales`.`kpis` GROUP BY order_date'
 
 # Full-table dump — server generates SELECT * FROM `catalog`.`schema`.`table`:
-agnes admin register-table --name orders --source-type databricks \
+agnes admin register-table orders --source-type databricks \
     --query-mode materialized --bucket sales --source-table orders
 ```
 
@@ -391,11 +423,11 @@ rejected with a structured error — never written as data.
 ### Remote rows (`query_mode='remote'`)
 
 ```bash
-agnes admin register-table --name orders --source-type databricks \
+agnes admin register-table orders --source-type databricks \
     --query-mode remote --bucket sales --source-table orders_raw
 ```
 
-No `--source-query`: the statement that runs is the analyst's.
+No `--query`: the statement that runs is the analyst's.
 `bucket`+`source_table` are what a bare reference to the row gets rewritten
 into.
 

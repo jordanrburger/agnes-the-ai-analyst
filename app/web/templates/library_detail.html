@@ -17,9 +17,9 @@
    when the container it targets exists (i.e. only when `?q=` is set). #}
 <script src="{{ static_url('js/library_content_search.js') }}" defer></script>
 {# The Facts section arrives after paint (see the placeholder further down and
-   `library_facts_section.html`) — deriving it inline cost 4.9s of a 6.2s
+   `library_graph_section.html`) — deriving it inline cost 4.9s of a 6.2s
    render on a large collection. #}
-<script src="{{ static_url('js/library_facts_section.js') }}" defer></script>
+<script src="{{ static_url('js/library_graph_section.js') }}" defer></script>
 {# The sharing badge in the rail IS the sharing control, so the page ships the
    dialog behind it. Only for a caller who may re-share this collection —
    otherwise the badge stays a read-out and there is nothing to load. #}
@@ -124,6 +124,18 @@
   .file__del svg { width: 15px; height: 15px; }
   .file__del[disabled] { opacity: .5; cursor: default; }
 
+  .file__dl {
+    flex: none; display: grid; place-items: center; width: 30px; height: 30px;
+    border: 1px solid transparent; border-radius: var(--radius-md);
+    color: var(--ds-text-muted); text-decoration: none;
+    transition: color .14s ease, background .14s ease, border-color .14s ease;
+  }
+  .file__dl:hover, .file__dl:focus-visible {
+    color: var(--ds-primary); background: color-mix(in srgb, var(--ds-primary) 10%, transparent);
+    border-color: color-mix(in srgb, var(--ds-primary) 30%, transparent);
+  }
+  .file__dl svg { width: 15px; height: 15px; }
+
   /* Files search + status filter — one form, GET, no JS required. */
   .files-search { margin: 0 0 var(--space-3); }
   .files-search__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
@@ -159,7 +171,7 @@
   }
   .cs-hit__snippet { margin: 4px 0 0; font-size: 0.8rem; line-height: 1.5; color: var(--ds-text-secondary); }
 </style>
-{% include "macros/_facts_styles.html" %}
+{% include "macros/_graph_styles.html" %}
 <style>
 </style>
 {% endblock %}
@@ -429,9 +441,18 @@
           {% endif %}
           {% if reason and f.processing_status in ("rejected", "needs_review") %}
             <div class="file__reason">{{ reason }}</div>
+          {% elif fdetail.get("note") and f.processing_status in ("indexed", "pending") %}
+            <div class="file__reason">{{ fdetail.get("note") }}</div>
           {% endif %}
         </div>
         <span class="status-pill {{ pill }}">{{ f.processing_status }}</span>
+        {% if f.storage_path %}
+          <a class="file__dl" data-download-file="{{ f.id }}"
+             href="/api/collections/{{ collection.id | urlencode }}/files/{{ f.id | urlencode }}/raw?download=true"
+             title="Download {{ f.filename }}" aria-label="Download {{ f.filename }}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg>
+          </a>
+        {% endif %}
         {% if is_admin and f.processing_status in ("rejected", "needs_review", "indexed") %}
           {{ ds.button("Re-ingest", variant="ghost", size="sm", attrs='type="button" data-reingest="' ~ f.id ~ '"') }}
         {% endif %}
@@ -483,13 +504,13 @@
    collection has zero facts — the route (`library_detail` in app/web/router.py)
    never sets `facts_summary` in that case, so there is no empty shell to gate
    here. Caller-scoped by construction: the route passes the actual visitor
-   (never the collection owner) into `facts_repo().collection_facts_summary`,
+   (never the collection owner) into `graph_repo().collection_graph_summary`,
    so a grant-holder without the owner's full access sees only their own
    readable rows. Ungated by `detail.redesign` — like Files/Add files above,
    this is main-column state, not a redesign-wave restyle. #}
 {# Facts section — spec §13.2 "Collection detail": state, not settings.
    Fetched after paint from `GET /library/{slug}/facts` (rendered by
-   `library_facts_section.html`) rather than inline, because deriving it cost
+   `library_graph_section.html`) rather than inline, because deriving it cost
    4.9s of a 6.2s render on a large collection and blocked every other
    request on the way (single event loop). The reader gets the page at once
    and the graph a moment later.

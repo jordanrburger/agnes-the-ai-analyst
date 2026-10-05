@@ -95,7 +95,7 @@ class TestSharingReadOut:
         to nobody. It has to be readable from across a grid of forty."""
         pkg_id = _mk_pkg("share-none", "Share None Pkg")
         c = seeded_app["client"]
-        body = c.get("/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
+        body = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
         row = _row_of(body, pkg_id)
         assert "Not shared" in row
 
@@ -114,7 +114,7 @@ class TestSharingReadOut:
         )
         try:
             c = seeded_app["client"]
-            body = c.get("/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
+            body = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
             row = _row_of(body, pkg_id)
             # A single grant is NAMED (a count of one says less than the name);
             # the tier is worded Automatic, with the API's own word in the
@@ -143,7 +143,7 @@ class TestSharingReadOut:
         to the delivery read-out that says what a grant actually costs. The
         index must therefore ship no grants endpoint and no editor."""
         c = seeded_app["client"]
-        body = c.get("/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
+        body = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
         assert "/api/admin/grants" not in body
         assert "adp-share-modal" not in body
         assert "Share…" not in body
@@ -164,7 +164,7 @@ class TestTheRowIsTheSharedAdminTable:
         """
         pkg_id = _mk_pkg("card-shape", "Card Shape Pkg")
         c = seeded_app["client"]
-        body = c.get("/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
+        body = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
         # `data-table` first, then the page's own class and the pinned-actions
         # opt-in — the shared component, not a private copy of one.
         assert 'class="data-table adp-table' in body, "packages are not on the shared admin table"
@@ -185,7 +185,7 @@ class TestTheRowIsTheSharedAdminTable:
         """
         pkg_id = _mk_pkg("card-meta", "Card Meta Pkg")
         c = seeded_app["client"]
-        body = c.get("/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
+        body = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
         assert "<th>Tables</th>" in body or ">Tables</th>" in body
         row = _row_of(body, pkg_id)
         # An empty package delivers nothing however it is shared, so the count
@@ -217,7 +217,7 @@ class TestTheToolbarIsTheSharedOne:
         can only disappoint, and the empty state is the right thing there."""
         _mk_pkg("toolbar", "Toolbar Pkg")
         body = seeded_app["client"].get(
-            "/admin/data-packages", headers=_auth(seeded_app["admin_token"])
+            "/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])
         ).text
         assert 'id="adp-pkg-search"' in body and 'id="adp-dom-search"' in body
         assert 'id="adp-pkg-filter-menu"' in body and 'id="adp-dom-filter-menu"' in body
@@ -235,7 +235,7 @@ class TestTheToolbarIsTheSharedOne:
         rather than trusted to stay in step with the menu."""
         pkg_id = _mk_pkg("facet-attrs", "Facet Attrs Pkg")
         body = seeded_app["client"].get(
-            "/admin/data-packages", headers=_auth(seeded_app["admin_token"])
+            "/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])
         ).text
         row = _row_of(body, pkg_id)
         for attr in ("data-search", "data-shared", "data-contents", "data-tier", "data-cat"):
@@ -264,7 +264,7 @@ class TestTheToolbarIsTheSharedOne:
         """
         _mk_pkg("tier-col", "Tier Col Pkg")
         body = seeded_app["client"].get(
-            "/admin/data-packages", headers=_auth(seeded_app["admin_token"])
+            "/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])
         ).text
         # Anchored on the PACKAGES table. The first `<thead>` on this page is
         # whichever table renders first, and with no packages seeded that is
@@ -307,7 +307,7 @@ class TestTheToolbarIsTheSharedOne:
         )
         try:
             body = seeded_app["client"].get(
-                "/admin/data-packages", headers=_auth(seeded_app["admin_token"])
+                "/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])
             ).text
             row = _row_of(body, pkg_id)
             m = re.search(r'data-tier="([^"]*)"', row)
@@ -330,7 +330,7 @@ class TestUnpackagedTray:
 
     @staticmethod
     def _tray_count(client, token) -> int:
-        body = client.get("/admin/data-packages", headers=_auth(token)).text
+        body = client.get("/_legacy/admin/data-packages", headers=_auth(token)).text
         m = re.search(r"<strong>(\d+) tables? in no package</strong>", body)
         return int(m.group(1)) if m else 0
 
@@ -352,7 +352,7 @@ class TestUnpackagedTray:
             query_mode="local",
         )
         try:
-            body = c.get("/admin/data-packages", headers=_auth(token)).text
+            body = c.get("/_legacy/admin/data-packages", headers=_auth(token)).text
             assert "in no package" in body
             # The strip is the shared object, and it carries the way out.
             assert 'class="apg-strip apg-strip--warn"' in body

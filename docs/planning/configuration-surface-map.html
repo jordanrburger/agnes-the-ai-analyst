@@ -1,0 +1,1069 @@
+<title>Agnes Config Strata</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;600;700&display=swap">
+
+<style>
+:root{
+  --ground:#f2f3f4;
+  --surface:#ffffff;
+  --surface-2:#e9ebec;
+  --ink:#151b1f;
+  --ink-2:#3f4a50;
+  --ink-3:#6b787f;
+  --line:#d3d8da;
+  --line-2:#bcc4c7;
+  --primary:#0d5a60;
+  --primary-soft:#dceceb;
+  --amber:#9c6208;
+  --amber-soft:#f6ebd7;
+  --danger:#992c2c;
+  --danger-soft:#f6dede;
+  --ok:#3a6435;
+  --ok-soft:#e0ebdd;
+  --shadow:0 1px 2px rgba(20,30,34,.06), 0 6px 18px rgba(20,30,34,.05);
+  --r:10px;
+  --mono:"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sans:"IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --display:"Archivo", "IBM Plex Sans", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --ground:#0e1214;
+    --surface:#161c1f;
+    --surface-2:#1e2529;
+    --ink:#e7ecee;
+    --ink-2:#b2bfc4;
+    --ink-3:#7e8d94;
+    --line:#2a3337;
+    --line-2:#3a4549;
+    --primary:#4fb2b8;
+    --primary-soft:#12302f;
+    --amber:#d9a04c;
+    --amber-soft:#332714;
+    --danger:#e08b8b;
+    --danger-soft:#331b1b;
+    --ok:#8fb98a;
+    --ok-soft:#1b2a19;
+    --shadow:0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.28);
+  }
+}
+:root[data-theme="dark"]{
+  --ground:#0e1214;
+  --surface:#161c1f;
+  --surface-2:#1e2529;
+  --ink:#e7ecee;
+  --ink-2:#b2bfc4;
+  --ink-3:#7e8d94;
+  --line:#2a3337;
+  --line-2:#3a4549;
+  --primary:#4fb2b8;
+  --primary-soft:#12302f;
+  --amber:#d9a04c;
+  --amber-soft:#332714;
+  --danger:#e08b8b;
+  --danger-soft:#331b1b;
+  --ok:#8fb98a;
+  --ok-soft:#1b2a19;
+  --shadow:0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.28);
+}
+
+*{box-sizing:border-box}
+body{
+  margin:0;
+  background:var(--ground);
+  color:var(--ink);
+  font-family:var(--sans);
+  font-size:15px;
+  line-height:1.6;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:1020px;margin:0 auto;padding-inline:16px;padding-block:0 72px}
+
+/* ---------- nav ---------- */
+nav.toc{
+  position:sticky;
+  top:env(safe-area-inset-top, 0px);
+  z-index:20;
+  background:var(--ground);
+  border-bottom:1px solid var(--line);
+  padding-inline:16px;
+}
+nav.toc ol{
+  list-style:none;margin:0;padding:0;
+  display:flex;gap:4px;overflow-x:auto;
+  font-family:var(--mono);font-size:11.5px;letter-spacing:.02em;
+  scrollbar-width:thin;
+}
+nav.toc a{
+  display:block;padding:10px 9px;white-space:nowrap;
+  color:var(--ink-3);text-decoration:none;border-bottom:2px solid transparent;
+}
+nav.toc a:hover{color:var(--primary);border-bottom-color:var(--line-2)}
+nav.toc a:focus-visible{outline:2px solid var(--primary);outline-offset:-2px;border-radius:4px}
+
+/* ---------- hero ---------- */
+header.hero{padding-block:44px 30px;border-bottom:1px solid var(--line)}
+.eyebrow{
+  font-family:var(--mono);font-size:11.5px;letter-spacing:.11em;text-transform:uppercase;
+  color:var(--primary);margin:0 0 14px
+}
+h1{
+  font-family:var(--display);font-weight:700;font-size:clamp(34px,6.2vw,54px);
+  line-height:1.03;letter-spacing:-.022em;margin:0 0 16px;text-wrap:balance;
+}
+.lede{font-size:17px;line-height:1.55;color:var(--ink-2);max-width:63ch;margin:0}
+.lede strong{color:var(--ink);font-weight:600}
+
+/* ---------- stats ---------- */
+.stats{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));
+  gap:1px;background:var(--line);border:1px solid var(--line);
+  border-radius:var(--r);overflow:hidden;margin-block:30px 0;
+}
+.stat{background:var(--surface);padding:15px 16px}
+.stat b{
+  display:block;font-family:var(--display);font-weight:700;font-size:27px;
+  line-height:1.1;letter-spacing:-.02em;font-variant-numeric:tabular-nums;
+}
+.stat span{display:block;font-size:12.5px;color:var(--ink-3);margin-top:3px;line-height:1.35}
+
+/* ---------- sections ---------- */
+section{padding-block:46px 0;scroll-margin-top:60px}
+h2{
+  font-family:var(--display);font-weight:600;font-size:clamp(23px,3.4vw,30px);
+  letter-spacing:-.015em;margin:0 0 6px;text-wrap:balance;
+}
+h2 .num{
+  font-family:var(--mono);font-size:12px;font-weight:500;color:var(--primary);
+  letter-spacing:.06em;display:block;margin-bottom:7px;
+}
+.sub{color:var(--ink-2);margin:0 0 24px;max-width:66ch}
+h3{
+  font-family:var(--display);font-weight:600;font-size:16px;letter-spacing:-.005em;
+  margin:32px 0 10px;
+}
+p{margin:0 0 14px}
+code{
+  font-family:var(--mono);font-size:.875em;
+  background:var(--surface-2);padding:1.5px 4.5px;border-radius:4px;
+  border:1px solid var(--line);
+}
+
+/* ---------- diagram frame ---------- */
+.figure{
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+  box-shadow:var(--shadow);padding:20px 18px 14px;margin:8px 0 18px;
+}
+.scroller{overflow-x:auto}
+.figure svg{display:block;min-width:560px;width:100%;height:auto}
+figcaption{
+  font-size:12.5px;color:var(--ink-3);margin-top:12px;padding-top:11px;
+  border-top:1px solid var(--line);line-height:1.5;
+}
+svg text{font-family:var(--sans)}
+svg .mono{font-family:var(--mono)}
+svg .cap{font-size:11px;fill:var(--ink-3)}
+svg .val{font-size:11px;fill:var(--ink-2)}
+svg .sub{font-size:11.5px;fill:var(--ink-2)}
+svg .meta{font-size:12px;fill:var(--ink-2)}
+
+/* ---------- tables ---------- */
+.tablebox{
+  border:1px solid var(--line);border-radius:var(--r);overflow:hidden;
+  background:var(--surface);box-shadow:var(--shadow);margin-block:0 18px;
+}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th{
+  text-align:left;font-family:var(--mono);font-size:11px;font-weight:600;
+  letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);
+  padding:10px 14px;background:var(--surface-2);border-bottom:1px solid var(--line);
+  white-space:nowrap;
+}
+td{padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top;line-height:1.5}
+tr:last-child td{border-bottom:0}
+td.n{font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--ink-2)}
+td.k{font-family:var(--mono);font-size:12.5px}
+td.k b{font-weight:600}
+
+/* ---------- cards ---------- */
+.tiers{display:grid;grid-template-columns:repeat(auto-fit,minmax(232px,1fr));gap:12px;margin-block:0 18px}
+.tier{
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+  padding:15px 16px;box-shadow:var(--shadow);
+}
+.tier .h{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:7px}
+.tier .h b{font-family:var(--display);font-weight:600;font-size:15px}
+.tier .h em{
+  font-family:var(--mono);font-style:normal;font-size:11px;color:var(--ink-3);
+  font-variant-numeric:tabular-nums;white-space:nowrap;
+}
+.tier p{font-size:13px;color:var(--ink-2);margin:0 0 9px;line-height:1.5}
+.tier .where{font-family:var(--mono);font-size:11px;color:var(--ink-3);word-break:break-all;line-height:1.45}
+
+/* ---------- chips ---------- */
+.chip{
+  display:inline-block;font-family:var(--mono);font-size:10.5px;font-weight:600;
+  letter-spacing:.05em;text-transform:uppercase;padding:2.5px 7px;border-radius:999px;
+  border:1px solid;white-space:nowrap;
+}
+.chip.hi{background:var(--danger-soft);color:var(--danger);border-color:color-mix(in srgb,var(--danger) 30%,transparent)}
+.chip.md{background:var(--amber-soft);color:var(--amber);border-color:color-mix(in srgb,var(--amber) 30%,transparent)}
+.chip.lo{background:var(--surface-2);color:var(--ink-3);border-color:var(--line-2)}
+.chip.ok{background:var(--ok-soft);color:var(--ok);border-color:color-mix(in srgb,var(--ok) 30%,transparent)}
+
+/* ---------- findings ---------- */
+.finding{
+  background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--line-2);
+  border-radius:var(--r);padding:15px 17px;margin-bottom:10px;box-shadow:var(--shadow);
+}
+.finding.hi{border-left-color:var(--danger)}
+.finding.md{border-left-color:var(--amber)}
+.finding .top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:7px}
+.finding .top b{font-family:var(--display);font-weight:600;font-size:15px;letter-spacing:-.005em}
+.finding p{font-size:13.5px;color:var(--ink-2);margin:0 0 8px;line-height:1.55}
+.finding p:last-child{margin-bottom:0}
+.finding .src{font-family:var(--mono);font-size:11.5px;color:var(--ink-3);word-break:break-word}
+
+.note{
+  background:var(--primary-soft);border:1px solid color-mix(in srgb,var(--primary) 24%,transparent);
+  border-radius:var(--r);padding:14px 16px;margin-block:0 18px;font-size:13.5px;line-height:1.55;
+}
+.note b{font-weight:600}
+
+ul.plain{margin:0 0 16px;padding-left:19px}
+ul.plain li{margin-bottom:7px;line-height:1.55}
+
+footer{
+  margin-top:56px;padding-top:20px;border-top:1px solid var(--line);
+  font-size:12.5px;color:var(--ink-3);line-height:1.6;
+}
+
+@media (max-width:560px){
+  .figure{padding:14px 12px 12px}
+  body{font-size:14.5px}
+}
+</style>
+
+<nav class="toc">
+  <ol>
+    <li><a href="#tiers">01 Layers</a></li>
+    <li><a href="#precedence">02 Precedence</a></li>
+    <li><a href="#birth">03 Env origins</a></li>
+    <li><a href="#env">04 Env taxonomy</a></li>
+    <li><a href="#yaml">05 instance.yaml</a></li>
+    <li><a href="#infra">06 Terraform</a></li>
+    <li><a href="#runtime">07 Runtime stores</a></li>
+    <li><a href="#secrets">08 Secrets</a></li>
+    <li><a href="#findings">09 Findings</a></li>
+  </ol>
+</nav>
+
+<div class="wrap">
+
+<header class="hero">
+  <p class="eyebrow">Agnes · configuration surface analysis</p>
+  <h1>Configuration strata</h1>
+  <p class="lede">Agnes is not configured in one place but in <strong>seven independent layers</strong> that settled one after another and now overlap. An env variable beats YAML, YAML beats the default — except for three documented inversions. This page maps what can be set where, who writes it, and where two layers fight over the same value.</p>
+
+  <div class="stats">
+    <div class="stat"><b>~440</b><span>env names actually read</span></div>
+    <div class="stat"><b>88</b><span>documented in <code>.env.template</code></span></div>
+    <div class="stat"><b>49</b><span><code>instance.yaml</code> sections</span></div>
+    <div class="stat"><b>24</b><span>of them editable from the UI</span></div>
+    <div class="stat"><b>66</b><span>Terraform variables</span></div>
+    <div class="stat"><b>~35</b><span>DB tables carrying configuration</span></div>
+  </div>
+</header>
+
+<!-- ============ 01 ============ -->
+<section id="tiers">
+  <h2><span class="num">01</span>Seven layers</h2>
+  <p class="sub">Each layer has its own lifecycle: one changes on <code>terraform apply</code>, another on a container restart, another with a click in the UI, another on the analyst's laptop. That last one is the one people forget when debugging.</p>
+
+  <div class="tiers">
+    <div class="tier">
+      <div class="h"><b>Env variables</b><em>~440</em></div>
+      <p>The highest authority. They are born in nine different places (see 03), and that is also their main problem — one name can have three producers.</p>
+      <div class="where">/opt/agnes/.env · compose · Dockerfile ENV</div>
+    </div>
+    <div class="tier">
+      <div class="h"><b>instance.yaml — static base</b><em>49 sections</em></div>
+      <p>Read-only mount from the image/deployment. It also contains sections the UI editor does not offer at all.</p>
+      <div class="where">config/instance.yaml</div>
+    </div>
+    <div class="tier">
+      <div class="h"><b>instance.yaml — admin overlay</b><em>24 sections</em></div>
+      <p>What <code>/admin/server-config</code> writes. It is not a DB table but a file on the state disk, deep-merged over the base leaf by leaf.</p>
+      <div class="where">${STATE_DIR}/instance.yaml</div>
+    </div>
+    <div class="tier">
+      <div class="h"><b>Terraform</b><em>66 variables</em></div>
+      <p>Does not exist at runtime — it is a generator for layers 1 and 3. It writes <code>.env</code> on every boot, but <code>instance.yaml</code> only on the first.</p>
+      <div class="where">infra/modules/customer-instance · cloud-pg</div>
+    </div>
+    <div class="tier">
+      <div class="h"><b>Runtime / DB</b><em>~35 tables</em></div>
+      <p>Configuration as data: table registry, RBAC, agents, connectors, semantic layer, marketplace. It changes without a restart and without a deploy.</p>
+      <div class="where">Postgres (A3) · DuckDB pairs</div>
+    </div>
+    <div class="tier">
+      <div class="h"><b>Fleet repo</b><em>5 secrets</em></div>
+      <p>A separate private repository that provisions the instances. It holds fleet-wide credentials in GitHub Actions and a per-instance values file, part of which is plain application configuration.</p>
+      <div class="where">agnes-fleet: instances/*.tfvars · GH secrets</div>
+    </div>
+    <div class="tier">
+      <div class="h"><b>Analyst / workspace</b><em>11 files</em></div>
+      <p>The client side. <code>agnes init</code> and <code>agnes update</code> write hooks, statusLine, commands and per-tenant connector parameters here.</p>
+      <div class="where">~/.config/agnes · &lt;ws&gt;/.claude/</div>
+    </div>
+  </div>
+
+  <div class="note">
+    <b>An eighth, independent tier:</b> the Initial Workspace Template. The analyst workspace payload and the init prompt belong to none of these seven — they resolve as <em>operator IWT clone &gt; bundled snapshot in the wheel</em>. In override mode it takes ownership of <code>CLAUDE.md</code>, skills and the non-Agnes keys in <code>settings.json</code>.
+  </div>
+</section>
+
+<!-- ============ 02 ============ -->
+<section id="precedence">
+  <h2><span class="num">02</span>How a value is decided</h2>
+  <p class="sub">The rule is “first non-empty wins”, but the real chain has five tiers, and one of them (the deployment pin) is applied <em>after</em> the merge, so it overrides even the overlay.</p>
+
+  <figure class="figure">
+    <div class="scroller">
+      <svg viewBox="0 0 700 340" role="img" aria-label="Configuration precedence: env variable, deployment pin, admin overlay, static base, built-in default">
+        <defs>
+          <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0 0 L8 4 L0 8 z" fill="var(--ink-3)"/>
+          </marker>
+        </defs>
+
+        <!-- rows -->
+        <g>
+          <rect x="16" y="14" width="330" height="48" rx="7" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="1.5"/>
+          <text x="32" y="36" font-size="14.5" font-weight="600" fill="var(--ink)">1 · Env variable</text>
+          <text x="32" y="53" class="mono sub">os.environ — .env, compose, Dockerfile</text>
+          <text x="362" y="34" class="meta">changed by: operator / Terraform apply</text>
+          <text x="362" y="51" font-size="12" font-weight="600" fill="var(--primary)">always wins</text>
+        </g>
+
+        <g>
+          <rect x="16" y="76" width="330" height="48" rx="7" fill="var(--amber-soft)" stroke="var(--amber)" stroke-width="1.5"/>
+          <text x="32" y="98" font-size="14.5" font-weight="600" fill="var(--ink)">2 · Deployment pin</text>
+          <text x="32" y="115" class="mono sub">AGNES_CONFIG_ENDPOINT_LOCKS</text>
+          <text x="362" y="96" class="meta">changed by: a Terraform variable</text>
+          <text x="362" y="113" class="meta">UI write → 409 field_locked</text>
+        </g>
+
+        <g>
+          <rect x="16" y="138" width="330" height="48" rx="7" fill="var(--surface-2)" stroke="var(--line-2)" stroke-width="1.5"/>
+          <text x="32" y="160" font-size="14.5" font-weight="600" fill="var(--ink)">3 · Admin overlay</text>
+          <text x="32" y="177" class="mono sub">${STATE_DIR}/instance.yaml</text>
+          <text x="362" y="158" class="meta">changed by: /admin/server-config</text>
+          <text x="362" y="175" class="meta">per leaf, not per section</text>
+        </g>
+
+        <g>
+          <rect x="16" y="200" width="330" height="48" rx="7" fill="var(--surface-2)" stroke="var(--line-2)" stroke-width="1.5"/>
+          <text x="32" y="222" font-size="14.5" font-weight="600" fill="var(--ink)">4 · Static base</text>
+          <text x="32" y="239" class="mono sub">config/instance.yaml</text>
+          <text x="362" y="220" class="meta">changed by: deploy / image rebuild</text>
+          <text x="362" y="237" class="meta">${VAR} expands freely here</text>
+        </g>
+
+        <g>
+          <rect x="16" y="262" width="330" height="48" rx="7" fill="var(--surface)" stroke="var(--line)" stroke-width="1.5" stroke-dasharray="4 3"/>
+          <text x="32" y="284" font-size="14.5" font-weight="600" fill="var(--ink-2)">5 · Built-in default</text>
+          <text x="32" y="301" font-size="11.5" class="mono" fill="var(--ink-3)">app/instance_config.py</text>
+          <text x="362" y="282" font-size="12" fill="var(--ink-3)">changed by: a commit only</text>
+        </g>
+
+        <!-- descending arrow -->
+        <line x1="8" y1="20" x2="8" y2="300" stroke="var(--ink-3)" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <text x="330" y="330" class="mono cap">first non-empty value wins</text>
+      </svg>
+    </div>
+    <figcaption>Layers 3 and 4 are combined by a deep merge (dict into dict recursively; anything else is replaced whole). Layer 2 is applied to the result of the merge, which is why it overrides even what the admin saved. Layer 1 is read only in the resolver itself, i.e. after everything else.</figcaption>
+  </figure>
+
+  <h3>Three exceptions to the rule</h3>
+  <div class="tablebox"><div class="scroller">
+  <table>
+    <thead><tr><th>Key</th><th>Actual order</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="k"><b>data_source.type</b></td>
+        <td>YAML &gt; <code>DATA_SOURCE</code> env &gt; default</td>
+        <td>Inverted on purpose: it keeps a stale <code>.env</code> from before the switch to the first-boot seed from overriding a later edit in the UI.</td>
+      </tr>
+      <tr>
+        <td class="k"><b>database.backend</b></td>
+        <td>outside the chain</td>
+        <td>Read straight from the overlay, memoized for the life of the process and without an mtime guard. It is owned by the state machine, not by precedence.</td>
+      </tr>
+      <tr>
+        <td class="k"><b>chat.*</b></td>
+        <td>overlay only</td>
+        <td>Boots from <code>${STATE_DIR}/instance.yaml</code> on its own — the static base is not read for this section, with one exception: <code>chat.concurrency_per_user</code>, which <code>concurrency_cap</code> resolves from the merged config on every session create. See finding F3.</td>
+      </tr>
+    </tbody>
+  </table>
+  </div></div>
+
+  <div class="note">
+    <b>Documented footgun:</b> because env wins, a knob pinned in <code>.env</code> can never again be changed through <code>/admin/server-config</code> — the UI writes a layer that env shadows. Either pin it through env or manage it through YAML, never both. That is exactly why the Terraform module deliberately does <em>not</em> write a <code>.env</code> line for the presentation knobs (<code>theme</code>, <code>home_route</code>, <code>studio_enabled</code>, <code>data_source.type</code>), and instead seeds <code>instance.yaml</code> only on the very first boot.
+  </div>
+</section>
+
+<!-- ============ 03 ============ -->
+<section id="birth">
+  <h2><span class="num">03</span>Where env variables come from</h2>
+  <p class="sub">This is the core of the question “where does each category come from”. There are nine producers, and <code>.env.template</code> — the one that looks canonical — covers only 88 of the ~291 names read in production code.</p>
+
+  <figure class="figure">
+    <div class="scroller">
+      <svg viewBox="0 0 700 430" role="img" aria-label="Nine sources of env variables and their path into the running process">
+        <defs>
+          <marker id="a2" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0 0 L8 4 L0 8 z" fill="var(--line-2)"/>
+          </marker>
+        </defs>
+
+        <text x="14" y="16" class="mono cap">PRODUCER</text>
+        <text x="288" y="16" class="mono cap">CARRIER</text>
+        <text x="540" y="16" class="mono cap">CONSUMER</text>
+
+        <!-- producers -->
+        <g font-size="12.5">
+          <rect x="14" y="26" width="226" height="30" rx="6" fill="var(--amber-soft)" stroke="var(--amber)"/>
+          <text x="26" y="45" fill="var(--ink)">Terraform startup script <tspan class="mono val">~72</tspan></text>
+
+          <rect x="14" y="62" width="226" height="30" rx="6" fill="var(--amber-soft)" stroke="var(--amber)"/>
+          <text x="26" y="81" fill="var(--ink)">GCP Secret Manager <tspan class="mono val">~12</tspan></text>
+
+          <rect x="14" y="98" width="226" height="30" rx="6" fill="var(--amber-soft)" stroke="var(--amber)"/>
+          <text x="26" y="117" fill="var(--ink)">host-derived (RAM/CPU) <tspan class="mono val">~12</tspan></text>
+
+          <rect x="14" y="134" width="226" height="30" rx="6" fill="var(--surface-2)" stroke="var(--line-2)"/>
+          <text x="26" y="153" fill="var(--ink)">.env.template → operator <tspan class="mono val">88</tspan></text>
+
+          <rect x="14" y="170" width="226" height="30" rx="6" fill="var(--surface-2)" stroke="var(--line-2)"/>
+          <text x="26" y="189" fill="var(--ink)">docker-compose.yml <tspan class="mono val">41</tspan></text>
+
+          <rect x="14" y="206" width="226" height="30" rx="6" fill="var(--surface-2)" stroke="var(--line-2)"/>
+          <text x="26" y="225" fill="var(--ink)">Dockerfile ENV <tspan class="mono val">8</tspan></text>
+
+          <rect x="14" y="242" width="226" height="30" rx="6" fill="var(--primary-soft)" stroke="var(--primary)"/>
+          <text x="26" y="261" fill="var(--ink)">vault / .env_overlay <tspan class="mono val">runtime</tspan></text>
+
+          <rect x="14" y="278" width="226" height="30" rx="6" fill="var(--primary-soft)" stroke="var(--primary)"/>
+          <text x="26" y="297" fill="var(--ink)">server → sandbox inject <tspan class="mono val">~20</tspan></text>
+
+          <rect x="14" y="314" width="226" height="30" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-dasharray="3 3"/>
+          <text x="26" y="333" fill="var(--ink-2)">GitHub Actions <tspan class="mono" font-size="11" fill="var(--ink-3)">~30 CI</tspan></text>
+
+          <rect x="14" y="350" width="226" height="30" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-dasharray="3 3"/>
+          <text x="26" y="369" fill="var(--ink-2)">tests / conftest <tspan class="mono" font-size="11" fill="var(--ink-3)">77</tspan></text>
+        </g>
+
+        <!-- carriers -->
+        <g font-size="12">
+          <rect x="288" y="62" width="176" height="66" rx="6" fill="var(--surface)" stroke="var(--line-2)" stroke-width="1.5"/>
+          <text x="300" y="85" font-weight="600" fill="var(--ink)">/opt/agnes/.env</text>
+          <text x="300" y="103" class="mono cap">0600, rewritten</text>
+          <text x="300" y="118" class="mono cap">on every boot</text>
+
+          <rect x="288" y="176" width="176" height="52" rx="6" fill="var(--surface)" stroke="var(--line-2)" stroke-width="1.5"/>
+          <text x="300" y="199" font-weight="600" fill="var(--ink)">compose env_file</text>
+          <text x="300" y="217" class="mono cap">+ inline environment:</text>
+
+          <rect x="288" y="254" width="176" height="52" rx="6" fill="var(--surface)" stroke="var(--line-2)" stroke-width="1.5"/>
+          <text x="300" y="277" font-weight="600" fill="var(--ink)">os.environ[k]=v</text>
+          <text x="300" y="295" class="mono cap">written at runtime</text>
+        </g>
+
+        <!-- consumer -->
+        <rect x="512" y="140" width="174" height="128" rx="7" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="1.5"/>
+        <text x="526" y="168" font-size="13.5" font-weight="600" fill="var(--ink)">running process</text>
+        <text x="526" y="190" class="mono sub">app · scheduler</text>
+        <text x="526" y="206" class="mono sub">worker · gateway</text>
+        <text x="526" y="222" class="mono sub">telegram-bot</text>
+        <text x="526" y="244" font-size="11" fill="var(--ink-2)">~291 names read</text>
+        <text x="526" y="259" font-size="11" fill="var(--ink-2)">in production code</text>
+
+        <!-- arrows producers -> carriers -->
+        <g stroke="var(--line-2)" stroke-width="1.2" fill="none" marker-end="url(#a2)">
+          <path d="M240 41 C 268 41, 262 88, 286 90"/>
+          <path d="M240 77 L286 92"/>
+          <path d="M240 113 C 266 113, 266 100, 286 98"/>
+          <path d="M240 149 C 268 149, 264 112, 286 106"/>
+          <path d="M240 185 L286 199"/>
+          <path d="M240 221 C 266 221, 264 208, 286 204"/>
+          <path d="M240 257 C 268 257, 266 272, 286 276"/>
+          <path d="M240 293 C 268 293, 268 286, 286 283"/>
+        </g>
+        <!-- carriers -> consumer -->
+        <g stroke="var(--primary)" stroke-width="1.4" fill="none" marker-end="url(#a2)">
+          <path d="M464 95 C 492 95, 492 160, 510 170"/>
+          <path d="M464 202 L510 202"/>
+          <path d="M464 280 C 492 280, 492 240, 510 232"/>
+        </g>
+
+        <text x="288" y="336" class="mono cap">dashed = never reaches production</text>
+        <text x="288" y="376" class="mono cap">${VAR} in YAML makes the surface unbounded</text>
+      </svg>
+    </div>
+    <figcaption>Two producers are not visible in any configuration file: the vault sweep at boot overwrites <code>os.environ</code> directly from a DB row (this is how <code>ANTHROPIC_API_KEY</code> and the marketplace PATs are rotated), and the chat manager builds the sandbox env from values in <code>instance.yaml</code>. For some variables the authoritative value therefore lives in the database, not in a file.</figcaption>
+  </figure>
+
+  <h3>What is born where — concretely</h3>
+  <div class="tablebox"><div class="scroller">
+  <table>
+    <thead><tr><th>Producer</th><th>Typical variables</th><th>Character</th></tr></thead>
+    <tbody>
+      <tr><td class="k"><b>startup script</b></td><td class="k">JWT_SECRET_KEY, SESSION_SECRET, POSTGRES_PASSWORD, COMPOSE_FILE, AGNES_APP_CPUS</td><td>The real production birthplace. One heredoc, ~72 names, rewritten on every boot.</td></tr>
+      <tr><td class="k"><b>self-minting</b></td><td class="k">SCHEDULER_API_TOKEN, AGNES_VAULT_KEY, DISPATCHER_PG_PASSWORD, APPS_RUNNER_TOKEN</td><td>Generated on the first boot and read back from <code>.env</code> / a keyfile on later boots. Not in Terraform, not in Secret Manager.</td></tr>
+      <tr><td class="k"><b>host-derived</b></td><td class="k">AGNES_PG_SHARED_BUFFERS, AGNES_PG_WORK_MEM, *_MEM_LIMIT</td><td>Computed from <code>/proc/meminfo</code>. It cannot be set anywhere else — and it is not documented anywhere else either.</td></tr>
+      <tr><td class="k"><b>compose</b></td><td class="k">DATA_DIR=/data, AGNES_ROLE, AGNES_WORKER_LANES, API_URL, 15× KAI_SANDBOX_*</td><td>The container shape. <code>apps-runner</code> and <code>kai-gateway</code> deliberately have no <code>env_file</code>, so their variables have to be listed there one by one.</td></tr>
+      <tr><td class="k"><b>Dockerfile</b></td><td class="k">AGNES_VERSION, RELEASE_CHANNEL, AGNES_BUILD_TAG, AGNES_BUILD_ID</td><td>The only category baked into the image. <code>AGNES_TAG</code> is baked in too, but <code>env_file</code> overrides it — which is why only <code>AGNES_BUILD_TAG</code> carries the build identity.</td></tr>
+      <tr><td class="k"><b>vault / overlay</b></td><td class="k">ANTHROPIC_API_KEY, marketplace PATs, IWT PAT</td><td>Written by the admin UI, read into <code>os.environ</code> at boot and on a coordination event.</td></tr>
+    </tbody>
+  </table>
+  </div></div>
+</section>
+
+<!-- ============ 04 ============ -->
+<section id="env">
+  <h2><span class="num">04</span>Env variable taxonomy</h2>
+  <p class="sub">368 literal names in Python: 291 in production code and 77 only in tests. About 70 more are read indirectly, through a constant or through a <code>*_env</code> field that holds the variable's <em>name</em> — which is why the surface cannot be counted statically.</p>
+
+  <div class="tablebox"><div class="scroller">
+  <table>
+    <thead><tr><th>Category</th><th>Count</th><th>Prefix</th><th>Examples</th></tr></thead>
+    <tbody>
+      <tr><td><b>Secrets / credentials</b></td><td class="n">~40</td><td class="k">no prefix</td><td class="k">ANTHROPIC_API_KEY, KEBOOLA_STORAGE_TOKEN, JWT_SECRET_KEY, AGNES_VAULT_KEY, SNOWFLAKE_PRIVATE_KEY</td></tr>
+      <tr><td><b>Paths / layout</b></td><td class="n">~29</td><td class="k">mixed</td><td class="k">DATA_DIR, CONFIG_DIR, STATE_DIR, AGNES_TEMP_DIR, JIRA_PARQUET_DIR</td></tr>
+      <tr><td><b>Feature toggles</b></td><td class="n">40 + ~9</td><td class="k">AGNES_*</td><td class="k">AGNES_STUDIO_ENABLED, AGNES_CHAT_ENABLED, AGNES_NEWS_ENABLED, AGNES_GRAPH_VISIBILITY_MODE</td></tr>
+      <tr><td><b>Tuning (time)</b></td><td class="n">~37</td><td class="k">AGNES_*, KAI_*</td><td class="k">AGNES_QUERY_TIMEOUT, AGNES_TURN_IDLE_SECONDS, SCHEDULER_TICK_SECONDS</td></tr>
+      <tr><td><b>Tuning (size, parallelism)</b></td><td class="n">~25</td><td class="k">AGNES_*</td><td class="k">AGNES_MAX_QUERY_ROWS, AGNES_PG_POOL_SIZE, UVICORN_WORKERS, AGNES_EXTRACTION_CONCURRENCY</td></tr>
+      <tr><td><b>Branding / white-label</b></td><td class="n">12</td><td class="k">AGNES_INSTANCE_*</td><td class="k">_BRAND, _THEME, _LOGO_SVG, _FAVICON, _COPYRIGHT</td></tr>
+      <tr><td><b>Process shape</b></td><td class="n">~10</td><td class="k">AGNES_*</td><td class="k">AGNES_ROLE, AGNES_WORKER_LANES, AGNES_COORDINATION_BACKEND, AGNES_ANALYTICS_BACKEND</td></tr>
+      <tr><td><b>Build stamp</b></td><td class="n">6</td><td class="k">AGNES_*</td><td class="k">AGNES_VERSION, AGNES_BUILD_ID, RELEASE_CHANNEL</td></tr>
+      <tr><td><b>Sandbox injection</b></td><td class="n">~20</td><td class="k">AGNES_*</td><td class="k">AGNES_SERVER, AGNES_TOKEN, AGNES_SESSION_ID, AGNES_DAILY_BUDGET_USD</td></tr>
+      <tr><td><b>Tests only</b></td><td class="n">77</td><td class="k">AGNES_TEST_*, AGNES_E2E*</td><td class="k">AGNES_E2E_DOCKER, AGNES_EVAL_*, KBC_TEST_*, AGNES_KEEP_BASETEMP</td></tr>
+      <tr><td><b>CI only</b></td><td class="n">~30</td><td class="k">GHCR_*, AR_*</td><td class="k">never read by Python; they live in <code>.github/workflows</code></td></tr>
+    </tbody>
+  </table>
+  </div></div>
+
+  <h3>Naming convention</h3>
+  <p><strong>197 of 368 names (54%) carry the <code>AGNES_</code> prefix.</strong> The rule is not enforced, but one line holds: a name has <em>no prefix</em> when it is someone else's contract (<code>ANTHROPIC_API_KEY</code>, <code>DATABASE_URL</code>, <code>SNOWFLAKE_PASSWORD</code>, <code>UVICORN_WORKERS</code>, <code>PATH</code>), and <code>AGNES_</code> when Agnes invented it.</p>
+  <p>The drift is where Agnes invented a name and still left it unprefixed: <code>DATA_DIR</code>, <code>CONFIG_DIR</code>, <code>STATE_DIR</code>, <code>SERVER_URL</code>, <code>DOMAIN</code>, <code>LOCAL_DEV_MODE</code>, <code>SEED_ADMIN_EMAIL</code>, the whole <code>SCHEDULER_*</code> family. A visible, half-finished migration: <code>DATA_DIR</code> ↔ <code>AGNES_DATA_DIR</code>, <code>DATABASE_URL</code> ↔ <code>AGNES_DB_URL</code> — both halves of each pair are still read. The second unresolved split is <code>KAI_*</code> vs <code>AGNES_CHAT_*</code> for the same subsystem.</p>
+
+  <div class="note">
+    <b>The only surface without drift is the switch registry.</b> <code>app/switches.py</code> holds 40 entries as a frozen dataclass — each one declares <code>config_keys</code> ↔ <code>env_var</code> ↔ default ↔ restart effect in one place, the admin panel and the documentation are derived from it, and a test guards it. That is the pattern the rest of the surface does not follow: the ~290 environment variables read outside it are hand-written reads, about 35 of them as <code>os.environ.get(...) or get_value(...)</code> pairs that shadow a YAML key.
+  </div>
+</section>
+
+<!-- ============ 05 ============ -->
+<section id="yaml">
+  <h2><span class="num">05</span>instance.yaml</h2>
+  <p class="sub">2,465 lines, about 90% of them commented-out documentation. 49 top-level sections are documented, 21 are live in the example, 24 are editable through the admin UI.</p>
+
+  <h3>Sections by role</h3>
+  <div class="tablebox"><div class="scroller">
+  <table>
+    <thead><tr><th>Group</th><th>Sections</th><th>Editable from UI</th></tr></thead>
+    <tbody>
+      <tr><td><b>Identity and appearance</b></td><td class="k">instance, theme, library, store, digests</td><td class="n">3 of 5</td></tr>
+      <tr><td><b>Process topology</b></td><td class="k">deployment, database, coordination, redis, analytics, ducklake</td><td class="n">0 of 6</td></tr>
+      <tr><td><b>Auth and access</b></td><td class="k">auth, access, security, access_policies</td><td class="n">2 of 4</td></tr>
+      <tr><td><b>Data</b></td><td class="k">data_source, remote_query, materialize, profiler, distribution, connectors</td><td class="n">4 of 6</td></tr>
+      <tr><td><b>AI and chat</b></td><td class="k">ai, chat, sessions, session_analysis, agent_profiles</td><td class="n">3 of 5</td></tr>
+      <tr><td><b>Knowledge</b></td><td class="k">corporate_memory, collections, facts, knowledge, extraction, sharepoint, acl_sync</td><td class="n">6 of 7</td></tr>
+      <tr><td><b>Operations</b></td><td class="k">observability, audit, retention, backups, notifications, issues, support</td><td class="n">0 of 7</td></tr>
+      <tr><td><b>Other</b></td><td class="k">features, guardrails, mcp, api, studio, data_apps, email, telegram, server, marketplace, initial_workspace</td><td class="n">6 of 11</td></tr>
+    </tbody>
+  </table>
+  </div></div>
+
+  <p>The largest sections are <code>extraction</code> (~67 keys) and <code>corporate_memory</code> (~54). Four sections are editable through the admin API but not documented in the example file at all: <code>marketplace</code>, <code>access_policies</code>, <code>agent_profiles</code>, <code>kai</code>.</p>
+
+  <h3>What is validated and what passes silently</h3>
+  <p><strong>A hard failure at startup</strong> happens for an unreadable overlay (the process refuses to start), for an inconsistent multi-process topology (Postgres + explicit secrets + Redis coordination + a real DSN for DuckLake), for a typo in <code>analytics.backend</code>, and for a <code>switch_value()</code> call on a runtime-view switch.</p>
+  <p><strong>Only a warning</strong> is logged for a missing or unsupported <code>config_version</code>, for a missing <code>instance.name</code> / <code>auth.allowed_domain</code>, for an unexpanded <code>${VAR}</code> (replaced with an empty string) and — the one that matters — for <em>any</em> failure of the static configuration. See F2.</p>
+  <p>Validation on the write path, by contrast, is rich: unknown section → 400, an <code>auth</code>/<code>server</code> section without <code>confirm_danger</code> → 400, an unexpandable <code>${VAR}</code> → rejected, a pinned endpoint → 409, an SSRF check on URL fields, ranges on <code>materialize.lock_ttl_seconds</code>, a check that the admin does not lock themselves out of login. A hand-edited file bypasses every one of these gates.</p>
+</section>
+
+<!-- ============ 06 ============ -->
+<section id="infra">
+  <h2><span class="num">06</span>Terraform → runtime</h2>
+  <p class="sub">51 variables in the <code>customer-instance</code> module (4 required) and 15 in <code>cloud-pg</code> (4 required). Terraform does not configure the application directly — it generates layers 1 and 3.</p>
+
+  <div class="tablebox"><div class="scroller">
+  <table>
+    <thead><tr><th>Group</th><th>Count</th><th>Examples</th></tr></thead>
+    <tbody>
+      <tr><td><b>Project identity</b></td><td class="n">4</td><td class="k">gcp_project_id*, customer_name*, region, zone</td></tr>
+      <tr><td><b>VM topology and sizing</b></td><td class="n">2 obj. / ~60 attr.</td><td class="k">prod_instance*, dev_instances — machine_type, *_mem_limit, *_cpus, replicas</td></tr>
+      <tr><td><b>Network, DNS, TLS</b></td><td class="n">6</td><td class="k">firewall_ssh_source_ranges, acme_email, tls_mode, domain, domain_alias</td></tr>
+      <tr><td><b>Image and channel</b></td><td class="n">8</td><td class="k">image_repo, caddy_image, kai_agent_image, image_tag, upgrade_mode</td></tr>
+      <tr><td><b>Secrets</b></td><td class="n">8</td><td class="k">runtime_secrets, runtime_secret_env, oauth_secret_name_template, seed_admin_password</td></tr>
+      <tr><td><b>Feature toggles</b></td><td class="n">7 + per-VM</td><td class="k">studio_enabled, enable_watchdog, enable_datadog, chat_provider</td></tr>
+      <tr><td><b>Monitoring</b></td><td class="n">8</td><td class="k">enable_monitoring, alert_webhook_url, datadog_site, otlp_endpoint</td></tr>
+      <tr><td><b>Policy / config</b></td><td class="n">4</td><td class="k">config_endpoint_locks, llm_base_url_host_allowlist, data_source, dispatcher_policies</td></tr>
+    </tbody>
+  </table>
+  </div></div>
+
+  <h3>A five-hop chain</h3>
+  <ul class="plain">
+    <li><b>1 · tfvars</b> — the caller sets the <code>prod_instance</code> object.</li>
+    <li><b>2 · merge in the module</b> — <code>concat(prod, dev)</code>, and <code>dev_defaults</code> fills the gaps. Attributes not declared on the object type are <em>silently dropped</em> by Terraform — hence the repeated “MUST be declared on the object type” comments.</li>
+    <li><b>3 · render</b> — a single <code>templatefile()</code> for the startup script.</li>
+    <li><b>4 · write</b> — one heredoc writes <code>/opt/agnes/.env</code>, 0600, owned by <code>agnes-applier</code>.</li>
+    <li><b>5 · consume</b> — <code>set -a; . .env; set +a</code>, then <code>docker compose up -d</code>; compose reads <code>${AGNES_APP_CPUS:-2.0}</code> and friends.</li>
+  </ul>
+
+  <p><strong>A second, separate path</strong> leads to <code>instance.yaml</code>: the presentation knobs are packed into a base64 map, passed as a single variable, and the startup script dumps them into <code>/data/state/instance.yaml</code> <em>only if the file does not exist</em>. There is also an idempotent backfill for <code>data_source.type</code> on VMs that have been running since before the seed was introduced — it writes the key only when it is not present yet, so it never overwrites a later admin edit.</p>
+
+  <h3>Compose overlays</h3>
+  <p>13 files. The base <code>docker-compose.yml</code> is the only one with real content (41 inline names, <code>env_file</code> on 5 services); the rest are thin switches: <code>.prod</code> (GHCR image instead of a build), <code>.postgres</code> (the default app-state backend + migrations), <code>.host-mount</code> / <code>.flat-mount</code> (disk topology), <code>.tls</code> (closes the plaintext port), <code>.gcp-logging</code> (fluentd driver), <code>.mtier</code> (role-split harness), <code>.local-dev</code> (bypasses auth), <code>.ci</code> / <code>.test</code>. <code>COMPOSE_FILE</code> is itself a derived <code>.env</code> value — one resolver builds it from <code>database.backend</code> plus the enabled features, and auto-upgrade reconciles it against <code>.env</code> every 5 minutes.</p>
+
+  <p><strong>GitHub Actions</strong> consumes surprisingly little: 7 secrets and 3 repo variables across 19 workflows. A missing <code>GCP_SA_KEY</code> just silently skips the mirror to Artifact Registry; a missing <code>TEMPLATE_REPO_TOKEN</code> fail-soft skips propagating the infra tag.</p>
+</section>
+
+<!-- ============ 07 ============ -->
+<section id="runtime">
+  <h2><span class="num">07</span>Runtime and DB stores</h2>
+  <p class="sub">What can be changed without a redeploy. Under the A3 ratchet Postgres is the canonical backend; the older DuckDB↔PG pairs are maintained, but new surfaces are PG-only and return a typed 501 on a DuckDB instance.</p>
+
+  <div class="tablebox"><div class="scroller">
+  <table>
+    <thead><tr><th>Store</th><th>What it configures</th><th>Who writes it</th><th>Backend</th></tr></thead>
+    <tbody>
+      <tr><td class="k"><b>${STATE_DIR}/instance.yaml</b></td><td>24 editable sections + <code>database.*</code></td><td>admin UI, <code>agnes admin config</code>, first-boot seed</td><td>file</td></tr>
+      <tr><td class="k"><b>.env_overlay / system_secrets</b></td><td>runtime secrets: marketplace PATs, IWT PAT, LLM key</td><td>admin UI via <code>persist_overlay_token</code></td><td>file / vault</td></tr>
+      <tr><td class="k"><b>table_registry</b></td><td>per table: query_mode, sync_schedule, server_only, access_policy_sql, partitioning</td><td>register-table API, <code>/admin/tables</code>, connector discovery</td><td>pair</td></tr>
+      <tr><td class="k"><b>source_connections</b></td><td>live connection coordinates — <em>replaces</em> <code>data_source.*</code> in YAML</td><td>Add-data wizard, admin API, CLI</td><td>pair</td></tr>
+      <tr><td class="k"><b>user_groups / resource_grants</b></td><td>RBAC as data, <code>requirement ∈ {available, required}</code></td><td><code>/admin/access</code>, Google/Microsoft sync</td><td>pair</td></tr>
+      <tr><td class="k"><b>agents</b></td><td>profiles: pinned model, <code>token_budget_monthly</code>, scope modes, memory mode</td><td><code>/admin/agents</code>, agent builder</td><td>pair</td></tr>
+      <tr><td class="k"><b>marketplace_registry</b></td><td>registered marketplaces: url, <code>branch</code> xor <code>ref</code> pin, token_env</td><td><code>/admin/marketplaces</code></td><td>pair</td></tr>
+      <tr><td class="k"><b>instance_templates</b></td><td>overridable prompts (<code>welcome</code>/<code>claude_md</code>/<code>home</code>) + <code>source_mode</code></td><td>admin prompts API</td><td>pair</td></tr>
+      <tr><td class="k"><b>semantic_sources</b></td><td>kind, adapter, config JSON, enabled</td><td>admin UI, CLI</td><td>pair</td></tr>
+      <tr><td class="k"><b>data_apps</b></td><td>runtime_tag, env, secrets_enc, cpu/mem limit, idle_timeout, sleep_mode</td><td><code>/admin/linked-apps</code></td><td>pair</td></tr>
+      <tr><td class="k"><b>sso_config</b></td><td>SSO singleton: tenant, client id, encrypted secret, domain allowlist</td><td><code>/admin/sso</code></td><td><b>PG-only</b></td></tr>
+      <tr><td class="k"><b>user_stack_subscriptions</b></td><td>per-user stack membership, opt-outs, store installs</td><td>the user themselves</td><td>pair</td></tr>
+    </tbody>
+  </table>
+  </div></div>
+
+  <h3>Live vs. restart</h3>
+  <p>The effect of a save is not a guess — it is derived from the <code>_SECTION_BASELINE_EFFECT</code> table with per-switch escalation (an affected switch can move the section's verdict <em>up</em>, never down), and an unclassified section falls back to <code>restart</code> thanks to an import-time assert.</p>
+  <ul class="plain">
+    <li><b>Live:</b> instance, theme, ai, materialize, marketplace, connectors, studio, guardrails, library, features, mcp, access_policies, facts, sharepoint, acl_sync, extraction — plus every DB store, since those are read fresh on each call.</li>
+    <li><b>Requires a restart:</b> <code>chat</code> (the config is built once in <code>create_app()</code>; <code>chat.concurrency_per_user</code> is the exception, resolved live), <code>auth</code> (OAuth clients), <code>server</code>, <code>corporate_memory.confidence</code>, <code>session_analysis</code> (the scheduler builds its jobs once, before the loop), <code>telegram</code> (a separate process that reads at import time).</li>
+  </ul>
+  <p>Between processes a change propagates without a restart thanks to the overlay fingerprint — the scheduler or the extraction worker sees a sibling's save within seconds.</p>
+
+  <h3>Client side</h3>
+  <p>The machine-global <code>~/.config/agnes/</code> holds <code>config.yaml</code> (server URL, workspace root), <code>token.json</code> and the legacy <code>sync_state.json</code>. In the workspace, <code>agnes init</code> / <code>agnes update</code> then manage <code>.claude/settings.json</code> (Agnes-owned hooks, statusLine, managed commands — in default mode they also seed model/permissions, but only when the file is missing), <code>CLAUDE.md</code> from the server, a <code>CLAUDE.local.md</code> stub, a per-tenant <code>.claude/agnes/.env</code> with connector parameters (0600) and two different <code>sync_state.json</code> files.</p>
+</section>
+
+<!-- ============ 08 ============ -->
+<section id="secrets">
+  <h2><span class="num">08</span>Secrets</h2>
+  <p class="sub">Secrets pass through all seven layers and have rules of their own. Two independent encryption keys, six classes of at-rest storage, and one deliberate one-way valve: the LLM key never reaches the chat sandbox.</p>
+
+  <figure class="figure">
+    <div class="scroller">
+      <svg viewBox="0 0 700 444" role="img" aria-label="Secret custody chain: origin, at-rest storage, consumers, and the broker as a one-way valve in front of the sandbox">
+        <defs>
+          <marker id="a3" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0 0 L8 4 L0 8 z" fill="var(--line-2)"/>
+          </marker>
+        </defs>
+
+        <text x="14" y="15" class="cap">ORIGIN</text>
+        <text x="250" y="15" class="cap">AT REST</text>
+        <text x="502" y="15" class="cap">IN USE</text>
+
+        <!-- origins -->
+        <g font-size="12">
+          <rect x="14" y="24" width="196" height="32" rx="6" fill="var(--amber-soft)" stroke="var(--amber)"/>
+          <text x="26" y="44" fill="var(--ink)">GCP Secret Manager</text>
+
+          <rect x="14" y="62" width="196" height="32" rx="6" fill="var(--surface-2)" stroke="var(--line-2)"/>
+          <text x="26" y="82" fill="var(--ink)">operator → .env</text>
+
+          <rect x="14" y="100" width="196" height="32" rx="6" fill="var(--surface-2)" stroke="var(--line-2)"/>
+          <text x="26" y="120" fill="var(--ink)">self-minted on the VM</text>
+
+          <rect x="14" y="138" width="196" height="32" rx="6" fill="var(--primary-soft)" stroke="var(--primary)"/>
+          <text x="26" y="158" fill="var(--ink)">admin UI → vault</text>
+        </g>
+        <text x="26" y="183" class="cap">Terraform mints 3; the rest</text>
+        <text x="26" y="197" class="cap">are only referenced by name</text>
+
+        <!-- at rest -->
+        <text x="250" y="36" class="val">plaintext, 0600</text>
+        <g font-size="11.5">
+          <rect x="250" y="42" width="206" height="28" rx="5" fill="var(--danger-soft)" stroke="var(--danger)"/>
+          <text x="260" y="60" class="mono" fill="var(--ink)">/opt/agnes/.env</text>
+
+          <rect x="250" y="74" width="206" height="28" rx="5" fill="var(--danger-soft)" stroke="var(--danger)"/>
+          <text x="260" y="92" class="mono" fill="var(--ink)">state/instance.yaml</text>
+
+          <rect x="250" y="106" width="206" height="28" rx="5" fill="var(--danger-soft)" stroke="var(--danger)"/>
+          <text x="260" y="124" class="mono" fill="var(--ink)">state/agnes-vault.key</text>
+        </g>
+
+        <text x="250" y="156" class="val">Fernet-encrypted</text>
+        <g font-size="11.5">
+          <rect x="250" y="162" width="206" height="28" rx="5" fill="var(--ok-soft)" stroke="var(--ok)"/>
+          <text x="260" y="180" class="mono" fill="var(--ink)">system_secrets …</text>
+
+          <rect x="250" y="194" width="206" height="28" rx="5" fill="var(--ok-soft)" stroke="var(--ok)"/>
+          <text x="260" y="212" class="mono" fill="var(--ink)">oauth_clients</text>
+
+          <rect x="250" y="226" width="206" height="28" rx="5" fill="var(--surface-2)" stroke="var(--line-2)"/>
+          <text x="260" y="244" class="mono" fill="var(--ink-2)">PAT: SHA-256 digest</text>
+        </g>
+        <text x="250" y="270" class="cap">two DIFFERENT keys: AGNES_VAULT_KEY</text>
+        <text x="250" y="284" class="cap">and AGNES_OAUTH_ENC_KEY</text>
+
+        <!-- consumers -->
+        <g font-size="12">
+          <rect x="502" y="42" width="184" height="46" rx="6" fill="var(--surface)" stroke="var(--line-2)" stroke-width="1.5"/>
+          <text x="514" y="61" fill="var(--ink)">containers</text>
+          <text x="514" y="78" class="cap">env_file: .env — sees it all</text>
+
+          <rect x="502" y="100" width="184" height="46" rx="6" fill="var(--surface)" stroke="var(--line-2)" stroke-width="1.5"/>
+          <text x="514" y="119" fill="var(--ink)">analyst / laptop</text>
+          <text x="514" y="136" class="cap">PAT 90 days, token.json 0600</text>
+
+          <rect x="502" y="158" width="184" height="46" rx="6" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="1.5"/>
+          <text x="514" y="177" fill="var(--ink)">chat sandbox</text>
+          <text x="514" y="194" class="cap">no key — see below</text>
+        </g>
+
+        <!-- arrows -->
+        <g stroke="var(--line-2)" stroke-width="1.2" fill="none" marker-end="url(#a3)">
+          <path d="M210 40 C 232 40, 230 54, 248 56"/>
+          <path d="M210 78 L248 86"/>
+          <path d="M210 116 C 232 116, 230 120, 248 120"/>
+          <path d="M210 154 C 232 154, 230 172, 248 176"/>
+          <path d="M456 60 C 480 60, 482 62, 500 64"/>
+          <path d="M456 176 C 480 176, 482 130, 500 124"/>
+        </g>
+
+        <line x1="14" y1="306" x2="686" y2="306" stroke="var(--line)" stroke-width="1"/>
+        <text x="14" y="326" class="cap">ONE-WAY VALVE — the LLM key never leaves the server</text>
+
+        <g font-size="11.5">
+          <rect x="14" y="336" width="152" height="50" rx="6" fill="var(--primary-soft)" stroke="var(--primary)"/>
+          <text x="24" y="355" font-size="12" font-weight="600" fill="var(--ink)">sandbox</text>
+          <text x="24" y="372" class="mono cap">sk-dummy-broker</text>
+
+          <rect x="186" y="336" width="152" height="50" rx="6" fill="var(--surface)" stroke="var(--line-2)"/>
+          <text x="196" y="355" font-size="12" font-weight="600" fill="var(--ink)">loopback relay</text>
+          <text x="196" y="372" class="cap">stdin ticket, in memory</text>
+
+          <rect x="358" y="336" width="164" height="50" rx="6" fill="var(--amber-soft)" stroke="var(--amber)" stroke-width="1.5"/>
+          <text x="368" y="355" font-size="12" font-weight="600" fill="var(--ink)">broker</text>
+          <text x="368" y="372" class="cap">injects the real key</text>
+
+          <rect x="542" y="336" width="144" height="50" rx="6" fill="var(--surface-2)" stroke="var(--line-2)"/>
+          <text x="552" y="355" font-size="12" font-weight="600" fill="var(--ink)">Anthropic / Vertex</text>
+          <text x="552" y="372" class="cap">host is pinned</text>
+        </g>
+        <g stroke="var(--line-2)" stroke-width="1.2" fill="none" marker-end="url(#a3)">
+          <path d="M166 361 L184 361"/>
+          <path d="M338 361 L356 361"/>
+          <path d="M522 361 L540 361"/>
+        </g>
+        <text x="14" y="408" class="cap">the ticket is stored only as a SHA-256 digest; the relay keeps it in memory, never in env or on disk</text>
+        <text x="14" y="424" class="cap">the broker replays the request in-process through the same ASGI app, so RBAC applies live</text>
+      </svg>
+    </div>
+    <figcaption>Top left is the only place where a secret originates outside the instance; bottom right is the only place the real key ever reaches. There is no path between the sandbox and the broker that the key could travel — the sandbox holds the hard-coded string <code>sk-dummy-broker</code>, and the relay strips both the <code>authorization</code> and <code>x-api-key</code> headers on the way in.</figcaption>
+  </figure>
+
+  <h3>Two keys, not one</h3>
+  <p><strong><code>AGNES_VAULT_KEY</code></strong> is a Fernet key (AES-128-CBC + HMAC-SHA256), and it is read from the environment on every call, so a restart with a new value changes the cipher immediately. Its state is three-valued, not boolean: <em>missing</em> → the process generates an ephemeral key, logs a warning and refuses writes with 409 unless it runs in <code>LOCAL_DEV_MODE</code>; <em>invalid</em> → a hard exception; <em>rotated</em> → reads degrade value by value to <code>None</code> with a warning and never raise.</p>
+  <p><strong><code>AGNES_OAUTH_ENC_KEY</code></strong> is a second, separate key used only for <code>oauth_clients.client_secret</code>, derived via sha256, with an <code>enc:v1:</code> prefix and fail-closed behaviour when decryption fails. Rows written before encryption carry no prefix, stay plaintext and are read verbatim until the client re-registers. It is a separate, irreplaceable piece of state with its own loss mode — and it appears neither in <code>SECURITY.md</code>, nor in the <code>.env</code> recipe in <code>DEPLOYMENT.md</code>, nor in the support bundle. Only its own docstring documents it.</p>
+
+  <h3>Delivery: Secret Manager → <code>.env</code></h3>
+  <ul class="plain">
+    <li><b>Terraform mints three secrets itself</b> (JWT, session, Postgres password) via <code>random_password</code> into Secret Manager, all with <code>special = false</code> so they never need shell quoting. The rest are only referenced by name and must exist beforehand.</li>
+    <li><b>IAM is per secret</b>, never project-wide, granted to one instance's dedicated SA — with an explicit rationale in the code that another secret in the same project must stay unreadable.</li>
+    <li><b>Critical fetches fail loudly</b> (Keboola token, JWT, session, PG password, dispatcher key, kai-agent JWT) — boot stops before <code>.env</code> is even written. <b>Optional ones fail silently</b> to an empty string: Google OAuth (so password and email login keep working) and the Datadog key, where the trade-off is spelled out in the code — an unmonitored VM is a degradation, a VM that does not come up is an outage.</li>
+    <li><b>Two layers of hardening</b> between Secret Manager and <code>.env</code>: multi-line values are rejected outright (they would break every following line, and since the script then runs <code>set -a; . .env</code>, their lines would execute as commands) — a PEM or JSON value goes through the separate <code>runtime_secret_env_multiline</code> input, base64-encoded and decoded app-side; single-line values are escaped for four metacharacters, <code>\ " $</code> and backtick — exactly the set that bash and the dotenv parser unescape identically.</li>
+    <li><b>Three secrets deliberately never reach <code>.env</code>:</b> the Datadog key, the Vertex SA JSON and the E2B key. The reason is written in the module — every container reads <code>.env</code>. The Datadog key is also substituted by bash expansion rather than through <code>sed</code>, so it never lands on argv.</li>
+    <li><b><code>runtime_secret_env</code> can now also be set per VM</b> (a field on <code>prod_instance</code> / <code>dev_instances</code>). It scopes which VM holds the value, not which may read the secret: every VM in a module call shares one service account, so the <code>secretAccessor</code> grant stays module-wide.</li>
+  </ul>
+
+  <h3>Self-minted secrets on the VM</h3>
+  <p>Two different patterns, depending on whether a secret can be regenerated. <b>Re-mintable</b> ones (<code>SCHEDULER_API_TOKEN</code>, <code>APPS_RUNNER_TOKEN</code>, <code>KAI_SANDBOX_GATEWAY_KEY</code>) are read back from <code>.env</code>, and on a VM recreate they are simply minted again — both sides of the pair read the same file, so they converge again. <b>Irreplaceable</b> ones (<code>AGNES_VAULT_KEY</code>, <code>DISPATCHER_PG_PASSWORD</code>, <code>KAI_AGENT_PG_PASSWORD</code>) have a persistent keyfile on the data disk with the precedence <em>keyfile &gt; value already in <code>.env</code> &gt; mint a new one</em>. The key and the encrypted data therefore deliberately sit on the same disk — the accepted trade-off is named in the code: the threat is a leaked database dump or backup, not a stolen disk.</p>
+
+  <h3>What stops leaks to the outside</h3>
+  <p>The mechanism is an <strong>allowlist by key name</strong>, with a <strong>safety net by value shape</strong> as a second layer. Both exist side by side on purpose.</p>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Surface</th><th>What it does</th><th>Why it works this way</th></tr></thead>
+      <tbody>
+        <tr><td class="k"><b>GET server-config</b></td><td>masks to <code>***</code> / <code>&lt;empty&gt;</code>; neither length nor prefix is preserved</td><td>The exceptions for booleans and numbers are derived from the registries, not hand-written — masking <code>false</code> flipped a disabled toggle to enabled in the UI, and <code>***</code> in a numeric field came back as <code>null</code>.</td></tr>
+        <tr><td class="k"><b>POST server-config</b></td><td>strips sentinels before the merge</td><td>A client that simply sends back the GET payload must not overwrite the real secret with a placeholder.</td></tr>
+        <tr><td class="k"><b>audit diff</b></td><td>computed over raw values, masked only when written</td><td>If masking came first, a password rotation A → B would collapse into “no change” — so exactly the most interesting event would be missing from the audit.</td></tr>
+        <tr><td class="k"><b>overlay export</b></td><td><em>omits</em> rather than masks; the <code>connectors</code> section is a positive allowlist (everything not on it is dropped)</td><td>A blocklist by key name cannot catch a name it has never seen. The shape-based safety net catches PEM, a signed JWT, userinfo in a URL and long opaque strings. <code>omitted_keys</code> says what was dropped.</td></tr>
+        <tr><td class="k"><b>support bundle</b></td><td>presence only: <code>{name: bool}</code></td><td>Never values, never lengths, never prefixes. The list of 20 names, however, is maintained by hand.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note">
+    <b>Not to be confused:</b> <code>docs/leak-matrix.md</code> and <code>config/leak-matrix.example.yaml</code> are <em>not</em> about secret redaction. They are an RBAC probe — each persona presents its own credential against the real read surfaces, and the result is reported as <code>LEAK</code> / <code>DISAGREEMENT</code> / <code>WRONGLY-DENIED</code>. The argument behind it is worth quoting: reading the permission graph describes <em>intent</em>, whereas the read surfaces <em>enforce</em> it. It is related to secrets only marginally — and in the opposite direction: the config file itself holds no tokens; you write <code>env:NAME</code> into it so the value ends up neither in the file nor on argv.</div>
+
+
+  <h3>Fleet: where secrets reach the instance from in the first place</h3>
+  <p>Provisioning does not live in this repository but in a separate private repository, <code>keboola/agnes-fleet</code>. It holds <strong>five credentials in GitHub Actions, and not one of them is per-instance</strong> — all of them are shared across the fleet. Per-instance secrets come into being only inside the instance's project, generated by Terraform.</p>
+  <div class="tablebox"><div class="scroller">
+  <table>
+    <thead><tr><th>GitHub secret</th><th>What it authorizes</th><th>Reaches the instance?</th></tr></thead>
+    <tbody>
+      <tr><td class="k"><b>SMTP_PASSWORD</b></td><td>the key to the mail relay every instance sends through</td><td>yes — via Secret Manager into <code>.env</code></td></tr>
+      <tr><td class="k"><b>DATADOG_API_KEY</b></td><td>the agent's submission key <em>and at the same time</em> the provider's authentication</td><td>yes — into the agent's file, not into <code>.env</code></td></tr>
+      <tr><td class="k"><b>DATADOG_APP_KEY</b></td><td>Datadog provider authentication only</td><td>no</td></tr>
+      <tr><td class="k"><b>AGNES_FLEET_MODULE_READER_TOKEN</b></td><td>reading the private module during <code>terraform init</code></td><td>no — never leaves the runner</td></tr>
+      <tr><td class="k"><b>FLEET_WORKLOAD_IDENTITY_PROVIDER</b></td><td>a variable, not a secret: the WIF provider name for the OIDC token exchange</td><td>no — no SA keys</td></tr>
+    </tbody>
+  </table>
+  </div></div>
+
+  <div class="note">
+    <b>Four of the eight entries the fleet writes into the instance's Secret Manager are not credentials.</b> <code>smtp-host</code> is the relay's public hostname, <code>smtp-user</code> is the literal <code>apikey</code>, <code>smtp-from</code> is the sender address — and <code>kai-e2b-key</code> holds, as its value, literally the string <em>placeholder-not-in-use</em>; it exists only because environment validation requires some value. The fleet repo says so in its own words: <em>the relay, the user and the sender are not secrets; they ride that channel because it is the channel</em>. The cost is recorded in its decision document as well — a reader of the instance project cannot tell from the shape of the secrets which of the four is the real one.
+  </div>
+
+  <p>The genuine credentials are the remaining four: <code>bootstrap-token</code> and <code>kai-jwt-secret</code> (both generated per instance — the part of the design that is done right), <code>datadog-api-key</code> and <code>smtp-password</code> (fleet-wide, shared). On top of these, the module itself adds <code>jwt-secret</code>, <code>session-secret</code> and <code>postgres-password</code>.</p>
+
+  <h3>Tokens</h3>
+  <p>PATs and setup tokens are stored as a <strong>SHA-256 digest</strong>, not encrypted. A PAT itself <em>is</em> a JWT, so the row holds the digest of that JWT plus an eight-character prefix of the <code>jti</code> for identification in the UI — deliberately not a prefix of the JWT, which is always <code>eyJhbGci…</code> and useless. Verification runs in the order signature → row exists → revocation → parent lifetime → expiry → <em>and only then</em> the digest comparison; that last check is defence in depth against a forged but unrevoked JWT made with a stolen signing key.</p>
+  <p>Agent PATs live in the same table and additionally carry a fail-closed prefix allowlist — they can reach only <code>/api/v1/agents/</code>, <code>/api/v1/sessions/</code> and <code>/api/v1/jobs/</code>. Their authority is the intersection of the owner's grants and the agent's scope, computed live on every request.</p>
+</section>
+
+<!-- ============ 09 ============ -->
+<section id="findings">
+  <h2><span class="num">09</span>Findings</h2>
+  <p class="sub">Thirty-three numbered findings from this map, one of them (S5) withdrawn after review — F for configuration, S for secrets, L for the fleet. Ordered by impact; none of this was in scope, so treat it as an inventory, not a task list.</p>
+
+  <div class="finding hi">
+    <div class="top"><span class="chip hi">high</span><b>F1 · DATA_DIR has three different silent defaults</b></div>
+    <p>About 44 call sites carry a default, and only one reads <code>os.environ["DATA_DIR"]</code> without one. The defaults: <code>"./data"</code> (22×), <code>"/data"</code> (21×), <code>"data"</code> (1×). In the container <code>DATA_DIR=/data</code> is always set, so the conflict is invisible — until a process runs outside compose, where two modules <em>in the same process</em> diverge on <code>./data</code> vs <code>/data</code> and silently split the state directory.</p>
+    <p class="src">src/db.py · src/db_state_machine.py · app/utils.py · src/profiler.py (evaluated at import time)</p>
+  </div>
+
+  <div class="finding hi">
+    <div class="top"><span class="chip hi">high</span><b>F2 · Built-in defaults are the normal mode, and nothing shows it</b></div>
+    <p>On a Terraform-provisioned VM there is no static base at all: <code>config/instance.yaml</code> is gitignored, so it is not in the image, and nothing mounts it. The overlay is the only <code>instance.yaml</code>, <strong>built-in defaults fill every other section</strong>, and each process logs “serving BUILT-IN DEFAULTS” at ERROR at boot as normal operation — which teaches operators to ignore exactly the line that would flag a real misconfiguration. A genuinely failed static load looks the same, and <code>get_static_config_error()</code>, meant to surface it in the admin UI, has no caller. On <code>/admin/server-config</code> such an instance looks healthy.</p>
+    <p class="src">app/instance_config.py (get_static_config_error) · config/loader.py</p>
+  </div>
+
+  <div class="finding hi">
+    <div class="top"><span class="chip hi">high</span><b>F3 · chat.* reads a different file than the rest of the configuration</b></div>
+    <p><code>load_chat_config()</code> receives <code>${STATE_DIR}/instance.yaml</code> — <em>the overlay alone</em>, never the deep-merged base. A <code>chat.enabled</code> set only in <code>config/instance.yaml</code> is invisible to the runtime, while <code>switch_value()</code> reports it as on. Only 4 switches are protected through <code>runtime_view</code> (they raise instead of answering); <code>chat_broker_admin_reads</code> does not have it, and the non-switch leaves (timeouts, <code>daily_anthropic_spend_usd</code>, <code>max_session_tokens</code>, docker egress) are silently blind to the static base. The exception is <code>chat.concurrency_per_user</code>: <code>concurrency_cap</code> resolves it from the merged config on every session create.</p>
+    <p class="src">app/main.py · app/chat/config.py · app/switches.py</p>
+  </div>
+
+  <div class="finding hi">
+    <div class="top"><span class="chip hi">high</span><b>F4 · 82% of the env variables read in code are not in the template</b></div>
+    <p>240 of 291. Even counting <code>docs/CONFIGURATION.md</code> (~110 names), coverage stays below half. The undocumented ones include security-bearing switches: <code>AGNES_INSECURE_SKIP_TLS_VERIFY</code>, <code>AGNES_DEBUG_AUTH</code>, <code>AGNES_BOOTSTRAP_TOKEN</code>, <code>AGNES_ADMIN_TOKEN</code>, <code>AGNES_CSRF_ORIGIN_ENFORCE</code>, <code>LOCAL_DEV_MODE</code> (disables auth <em>and</em> the vault), <code>AGNES_ALLOW_RESERVED_CLOUD_URL</code>, the whole <code>AGNES_INSTANCE_*</code> branding family, and <code>SCHEDULER_API_TOKEN</code>, which Terraform mints itself.</p>
+  </div>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>F5 · A permissive boolean idiom</b></div>
+    <p>The pattern <code>os.environ.get(X, "1").lower() not in {"0","false","no"}</code> recurs, and it means that <em>every typo lands on the permissive side</em>. It affects, among others, <code>AGNES_CSRF_ORIGIN_ENFORCE</code>, <code>AGNES_DB_SELF_HEAL</code> and <code>AGNES_APPROVALS</code>. <code>app/switches.py</code> has the correct coercion and even describes this trap in a comment — the inline readers just don't use it.</p>
+    <p class="src">src/db.py · app/main.py · app/chat/runner.py</p>
+  </div>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>F6 · A duplicate endpoint lock silently unlocks the field</b></div>
+    <p>Two identical entries in <code>AGNES_CONFIG_ENDPOINT_LOCKS</code> are fine; two <em>different</em> ones drop the pin entirely. A duplicated Terraform variable therefore causes not an error but a silent unlock. The values are compared as raw text, so <code>https://connection.keboola.com</code> and the same URL with a trailing slash also count as different. On top of that, the lock overrides the leaf only at read time, and the stored YAML value stays underneath — after a restore from backup the UI shows a value that the pin overrides.</p>
+    <p class="src">src/orchestrator_security.py · app/instance_config.py · infra/modules/customer-instance/main.tf</p>
+  </div>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>F7 · Split secret storage</b></div>
+    <p>The same key can be in <code>.env_overlay</code> and in the <code>system_secrets</code> table. At boot the file is loaded first, the vault sweep runs after it and <em>wins</em>. Where a <em>write</em> lands, however, depends on the state of <code>AGNES_VAULT_KEY</code> at that moment — after a key rotation, stale values in the other store become live or shadowed, and nothing reports it.</p>
+    <p class="src">app/secrets.py · app/main.py</p>
+  </div>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>F8 · The GWS OAuth client has four writable places</b></div>
+    <p>The actual order is <code>env &gt; vault &gt; instance.gws.*</code>, and on top of that <code>GET /api/connectors/params</code> lets the overlay key <code>connectors."connector-gws".*</code> beat all three. Yet the resolver's docstring claims a plain “env &gt; yaml”. <code>project_id</code> also skips the vault tier entirely.</p>
+    <p class="src">app/instance_config.py · app/api/connectors.py</p>
+  </div>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>F9 · The email section is half-live and shadowed by env</b></div>
+    <p>The relay itself is env-only: <code>SMTP_HOST</code>, <code>SMTP_PORT</code>, <code>SMTP_USER</code> and <code>SMTP_PASSWORD</code> are read straight from <code>os.environ</code>. <code>email.from_address</code> is read (<code>app/auth/_common.py</code>), but only as a fallback — <code>SMTP_FROM</code> wins whenever it is set, so an admin's edit in <code>/admin/server-config</code> is silently shadowed on any instance that sets <code>SMTP_FROM</code> (the fleet does, through Secret Manager). The restart-effect table in <code>app/api/admin.py</code> still says nothing reads this section at all, which is no longer true.</p>
+    <p class="src">app/auth/_common.py · app/api/admin.py (_SECTION_BASELINE_EFFECT)</p>
+  </div>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>F10 · data_source.* in YAML vs. the source_connections row</b></div>
+    <p>Once the row exists it wins, and further YAML edits for the seeded type are ignored with a mere deprecation warning. <code>/admin/server-config</code>, however, still renders the YAML block and accepts writes to it — the operator sees a successful save that does nothing.</p>
+  </div>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>F11 · A Terraform plan can show values the VM will never pick up</b></div>
+    <p>For <code>AGNES_TAG</code>, <code>SERVER_URL</code>, <code>AGNES_INTERNAL_URL</code>, <code>AGNES_TEMP_DIR</code> and the watchdog webhook, the rule is “a manual edit in an existing <code>.env</code> wins over the Terraform value”. That is intentional, but no drift signal leads back to the operator.</p>
+  </div>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>F12 · editable=True on one switch opens the whole section</b></div>
+    <p>The POST validates only the <em>section name</em> and then deep-merges. A single editable switch therefore lets the admin write every key in that section — including keys nobody intended to be editable. It is documented right in <code>app/switches.py</code>, but it is attack surface, not a footnote.</p>
+  </div>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>F13 · seed_admin_password sits in Terraform state in plaintext</b></div>
+    <p>The variable says so about itself, and it is meant only for dev instances. It is worth guarding that <code>enable_seed_password</code> never reaches a production caller.</p>
+  </div>
+
+  <div class="finding lo">
+    <div class="top"><span class="chip lo">low</span><b>F14 · Prompts: editor vs. git clone</b></div>
+    <p><code>source_mode</code> picks the winner per key, but divergence detection via <code>base_sha</code> is <em>written and never read</em>. An override in editor mode therefore silently masks later changes in git, and a key in git mode silently discards the content from the DB.</p>
+  </div>
+
+  <div class="finding lo">
+    <div class="top"><span class="chip lo">low</span><b>F15 · Three sync-state files on the client, two schemas</b></div>
+    <p><code>~/.config/agnes/sync_state.json</code> (legacy, machine-global), <code>&lt;ws&gt;/.claude/agnes/sync_state.json</code> (workspace-scoped) and <code>&lt;ws&gt;/.claude/sync_state.json</code> — the last one has a different schema and a different owner.</p>
+  </div>
+
+  <div class="finding lo">
+    <div class="top"><span class="chip lo">low</span><b>F16 · Four places that express “when does this run”</b></div>
+    <p><code>extraction.schedule</code> (instance-wide), per-connection <code>resolve_crawl_schedule</code>, <code>table_registry.sync_schedule</code> and <code>agent_schedules</code>. Each has its own domain, but when debugging “why isn't this running” that is four places to check.</p>
+  </div>
+
+  <div class="finding hi">
+    <div class="top"><span class="chip hi">high</span><b>F17 · An unparseable overlay at first load fails open</b></div>
+    <p>An <em>unreadable</em> overlay makes the process refuse to start. An <em>unparseable</em> one only degrades: with no last-good config yet, the process continues on the static base — built-in defaults on a Terraform VM — and stores that as its last-good config. The defaults leave <code>auth.allowed_domain</code> empty. The Google provider then skips its domain check, so <strong>any Google account can sign in and self-provision</strong>; the Microsoft provider admits the tenant's B2B guests the same way.</p>
+    <p class="src">app/instance_config.py (load_instance_config) · app/auth/providers/google.py · app/auth/providers/microsoft.py — tracked in TEAG-134</p>
+  </div>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>F18 · Only 9 leaves are locked; every other env-pinned value is silently shadowed</b></div>
+    <p>Four lock mechanisms — the endpoint pin, the <code>extraction</code> and <code>support</code> env-lock tables, and the artifacts-summaries check — mark 9 distinct leaves read-only and refuse a save with 409. The 39 editable switches declare their env var in the registry, but none of that applies to them: with <code>AGNES_NEWS_ENABLED=0</code> a save of <code>features.news_enabled: true</code> answers 200 and changes nothing. The four mechanisms also disagree on whether a blank variable counts as set.</p>
+    <p class="src">app/api/admin.py (_known_fields_resolved) · app/api/artifacts_admin.py</p>
+  </div>
+
+  <div class="finding lo">
+    <div class="top"><span class="chip lo">low</span><b>F19 · Overlay writes are serialized per process only</b></div>
+    <p><code>_overlay_write_lock</code> is a <code>threading.Lock</code>; the backend state machine writes the same file under <code>MigrationLock</code>; all writers share the temp path <code>instance.yaml.tmp</code>. With several API workers, or a migration during a settings save, one write can drop the other.</p>
+    <p class="src">app/api/admin.py · src/db_state_machine.py</p>
+  </div>
+
+  <div class="finding lo">
+    <div class="top"><span class="chip lo">low</span><b>F20 · Code comments misdescribe where the endpoint pin is enforced</b></div>
+    <p>Two comments place it in the connection resolver or the row decoder; it is enforced in the credential clients' constructors and on write in <code>connection_specs.py</code>. Two more lock comments are stale as well.</p>
+    <p class="src">src/connection_resolver.py · src/orchestrator_security.py · app/api/admin.py · app/api/artifacts_admin.py</p>
+  </div>
+
+  <h3>Secrets</h3>
+
+  <div class="finding hi">
+    <div class="top"><span class="chip hi">high</span><b>S1 · Vault key rotation is documented but does not exist</b></div>
+    <p>The module docstring cites <code>agnes admin vault rotate-key</code> as the side channel for rotation. That command is not in the repo — verified directly: there is no vault group in <code>cli/commands/</code>, and the only occurrence of that string is the docstring itself. There is no <code>MultiFernet</code> and no re-encrypt migration either.</p>
+    <p>Rotation today therefore means that every row in the vault stops decrypting — and because reads degrade value by value to <code>None</code> with a warning instead of raising, <strong>it shows up as silently missing secrets, not as an error</strong>. The documentation admits this elsewhere (“losing the key permanently orphans every vault-encrypted secret”), but the reference to a non-existent command reads the other way.</p>
+    <p class="src">app/secrets_vault.py (the docstring reference; the per-value read degradation) · docs/ONBOARDING.md</p>
+  </div>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>S2 · The startup script contradicts itself on what may go on argv</b></div>
+    <p>The Datadog block rejects <code>sed -e "s/…/$KEY/"</code>, explicitly because the key would end up on argv, from there in <code>/proc</code> and, on error, in the script's log — and substitutes the value by bash expansion instead. Further down the same script, the Postgres password goes through exactly that forbidden pattern via <code>sed -i</code>.</p>
+    <p>On a single-tenant VM with a root-only <code>/proc</code> the window is small, but the two blocks assert opposite things and the fix is mechanical — <code>sed -f</code> from a 0600 script, or substitution in bash.</p>
+    <p class="src">infra/modules/customer-instance/startup-script.sh.tpl — the Datadog block's rule vs the Postgres sed -i</p>
+  </div>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>S3 · Two <code>*_env</code> readers do not check the allowlist at use</b></div>
+    <p>The write-time validator claims that “every reader re-checks at use”. Two don't — <code>distribution.object_store.{access_key_env,secret_key_env}</code> and <code>observability.conversation_export.headers_secret_env</code> go through a bare <code>os.environ.get()</code>.</p>
+    <p>This cannot be exploited today, because neither <code>distribution</code> nor <code>observability</code> is among the editable sections — but that protection is <strong>accidental, not encoded</strong>. Adding either section to the editor opens a path to credential exfiltration without anything in the code catching it.</p>
+    <p class="src">app/api/admin.py (the asserted invariant) · app/instance_config.py (distribution.object_store) · app/worker/kinds_conversation_export.py</p>
+  </div>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>S4 · A second encryption key the documentation is silent about</b></div>
+    <p><code>oauth_clients.client_secret</code> does not run on <code>AGNES_VAULT_KEY</code> but on a separate <code>AGNES_OAUTH_ENC_KEY</code>, with a fallback file in the state directory. It is a second irreplaceable piece of state with its own loss mode (after a rotation every OAuth client has to re-register), and it is missing from <code>SECURITY.md</code>, from the <code>.env</code> recipe and from the support-bundle list. Only that function's docstring documents it.</p>
+    <p class="src">app/secrets.py</p>
+  </div>
+
+  <div class="finding lo">
+    <div class="top"><span class="chip lo">withdrawn</span><b>S5 · Withdrawn after review — OAuth tokens are hashed</b></div>
+    <p>OAuth auth codes and access tokens are stored as SHA-256 digests in both repositories, and lookups hash the presented value too — like every other token class. The earlier claim was read off the column type, not the code.</p>
+    <p class="src">src/repositories/oauth_clients.py · src/repositories/oauth_clients_pg.py (_hash)</p>
+  </div>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>S6 · A missing vault key does not block startup</b></div>
+    <p>The startup guard requires <code>JWT_SECRET_KEY</code> and <code>SESSION_SECRET</code> for a multi-process deployment, but not <code>AGNES_VAULT_KEY</code>. The module itself notes that a “next-iteration tweak” should be refusing to start in the production image without that variable — it never landed. The instance therefore boots happily and fails only with a 409 on the first secret write.</p>
+    <p class="src">app/startup_guards.py · app/secrets_vault.py</p>
+  </div>
+
+  <div class="finding lo">
+    <div class="top"><span class="chip lo">low</span><b>S7 · <code>system_secrets</code> mixes namespaced and bare names</b></div>
+    <p><code>env_overlay/*</code> and <code>anonymization/hmac_key</code> are prefixed; the Slack and datasource names sit in the same keyspace without one. The comment at the prefix admits the collision risk, but the bare names were never migrated and nothing validates against a collision.</p>
+    <p class="src">app/secrets.py</p>
+  </div>
+
+  <div class="finding lo">
+    <div class="top"><span class="chip lo">low</span><b>S8 · The support bundle's secret list is maintained by hand</b></div>
+    <p>Twenty names copied from the template and the deployment docs, with no mechanism keeping them in sync. A new secret variable is invisible to support until someone remembers it — unlike the boolean and number exceptions in the same file, which are derived from the registry precisely so that nobody has to remember.</p>
+    <p class="src">app/services/support_bundle.py</p>
+  </div>
+
+  <div class="finding lo">
+    <div class="top"><span class="chip lo">low</span><b>S9 · A shared SA and a broad OAuth scope on the VM</b></div>
+    <p>The VM runs with the <code>cloud-platform</code> scope, so anything on the machine that can reach the metadata server can mint a token for that service account — the restriction lives purely in IAM. Per-VM OAuth secrets are also granted to the <em>shared</em> SA, so every VM in one module call can read every other VM's OAuth client. Both are acknowledged in the code, not overlooked.</p>
+    <p class="src">infra/modules/customer-instance/main.tf</p>
+  </div>
+
+  <h3>Fleet</h3>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>L1 · Half of the secrets the fleet writes are not secrets</b></div>
+    <p><code>smtp-host</code>, <code>smtp-user</code> and <code>smtp-from</code> are a hostname, the literal <code>apikey</code> and a sender address. <code>kai-e2b-key</code> is the string <em>placeholder-not-in-use</em>, existing only to satisfy environment validation. Four of the eight per-instance entries are therefore not credentials — and because they sit in the same channel as the real ones, they cannot be told apart by shape. The fleet repo admits this in a comment and in a decision document, so it is not an oversight but a deferred trade-off: it was cheaper than changing the upstream module and cutting a new pin.</p>
+  </div>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>L2 · Branding has two writers, and one of them silently stops working</b></div>
+    <p><code>brand</code>, <code>brand_short</code> and <code>theme</code> are in the per-instance tfvars file, but they are seeded <em>only on the first boot</em>. From day two the admin UI owns them, and editing the tfvars does nothing. Yet the file still looks like the source of truth and passes PR review. This is exactly the thing you want to remove — the instance name configured in two places, one of which no longer applies.</p>
+  </div>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>L3 · Fleet secrets end up in Terraform state, and a PR plan can see them</b></div>
+    <p><code>SMTP_PASSWORD</code> and <code>DATADOG_API_KEY</code> reach the instance as <code>TF_VAR_*</code>, so they are stored in the state in the control bucket and in every saved plan. The plan job also runs on pull-request code and has both fleet secrets in the step environment. The repo treats this as a consciously accepted risk, documented in two decision documents, not as an omission — but in the target state that path disappears, so the risk goes away on its own.</p>
+  </div>
+
+  <div class="finding lo">
+    <div class="top"><span class="chip lo">low</span><b>L4 · No fleet secret is per-instance</b></div>
+    <p>All five are shared across the fleet. Rotating the relay key is therefore not a merge but a re-apply of every instance plus a restart. Only the secrets Terraform generates inside the instance's project are per-instance — and that is the part of the design that is done right.</p>
+  </div>
+
+  <h3>What works well</h3>
+  <ul class="plain">
+    <li><span class="chip ok">pattern</span> &nbsp;<b>The switch registry.</b> The only surface with zero drift — one place holds the env name, the YAML path, the default, the editability and the restart effect, and a test makes sure the documentation does not fall behind the code.</li>
+    <li><span class="chip ok">pattern</span> &nbsp;<b>First-boot seed (D1).</b> Terraform states the value for day 1, and from day 2 the admin UI owns it. It solves exactly what makes an env pin unbearable — and a later <code>apply</code> or recreate cannot silently overwrite what the admin changed.</li>
+    <li><span class="chip ok">pattern</span> &nbsp;<b>Overlay fingerprint.</b> Staleness is detected via <code>(mtime_ns, size)</code>, so sibling processes see a save within seconds, without a restart and without shared state.</li>
+    <li><span class="chip ok">pattern</span> &nbsp;<b>The broker as a one-way valve.</b> The sandbox gets neither the LLM key nor <code>AGNES_TOKEN</code> — it gets a loopback address and a hard-coded dummy string. The ticket is stored only as a digest, handed over via stdin and lives in memory. The broker replays the request in-process through the same app, so it adds no authority of its own, and the details of a credential failure go to the audit log while the sandbox gets a generic 502.</li>
+    <li><span class="chip ok">pattern</span> &nbsp;<b>Env references bound per field, not globally.</b> A secret allowed for one slot cannot be moved to another, because the destination it is sent to is chosen by the same admin. The six allowlists are deliberately disjoint, and each override subtracts the members of the other boundaries back out — so an operator typo cannot resurrect a path to the outside.</li>
+    <li><span class="chip ok">pattern</span> &nbsp;<b>Audit diff over raw values.</b> Masking happens only on write, because masking up front collapses a password rotation into “no change”.</li>
+    <li><span class="chip ok">pattern</span> &nbsp;<b>A derived list of editable sections.</b> <code>_EDITABLE_SECTIONS</code> is computed as a union, not written by hand — because an omission has already slipped into a release twice.</li>
+  </ul>
+</section>
+
+<div class="note"><b>Target state.</b> The proposed simplification is written up in <a href="../superpowers/specs/2026-09-21-single-source-config-design.md">docs/superpowers/specs/2026-09-21-single-source-config-design.md</a>, with a drawing in <a href="../superpowers/specs/2026-09-21-single-source-config.html">2026-09-21-single-source-config.html</a>.</div>
+
+<footer>
+  The analysis is measured against <code>main</code> at commit <code>e58050e15</code> on 2026-09-21. Env variable counts come from a regex over <code>os.environ.get</code> / <code>os.getenv</code> / <code>os.environ["…"]</code> literal reads and are a lower bound — <code>*_env</code> fields hold a variable <em>name</em> as data, so the surface cannot be counted statically. The figures of 24 editable sections, 40 switches and 49 top-level sections were verified directly against the code; the other counts come from the survey and are rounded.
+</footer>
+
+</div>

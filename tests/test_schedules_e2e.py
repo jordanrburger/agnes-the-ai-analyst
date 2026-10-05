@@ -79,7 +79,16 @@ def due_agent_schedule(e2e_env):
     conn.close()
 
     agent_id = str(uuid.uuid4())
-    agents_repo().create(id=agent_id, owner_user_id="sched-owner1", name="Briefing Bot", slug="e5-briefing-bot")
+    # `status="ready"` explicitly: the repository defaults it to 'draft' while
+    # the create API defaults it to 'ready', and a draft agent's schedules are
+    # deliberately not dispatched (`_dispatch_if_due`).
+    agents_repo().create(
+        id=agent_id,
+        owner_user_id="sched-owner1",
+        name="Briefing Bot",
+        slug="e5-briefing-bot",
+        status="ready",
+    )
 
     schedule_id = str(uuid.uuid4())
     repo = agent_schedules_repo()

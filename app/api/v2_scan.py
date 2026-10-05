@@ -1,25 +1,35 @@
 """POST /api/v2/scan and POST /api/v2/scan/estimate (spec §3.4 + §3.5)."""
 
 from __future__ import annotations
+
 import json
 import logging
 import re
 import time
-from typing import Optional
 
+import duckdb
 import pyarrow as pa
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-import duckdb
 
 from app.api.access_policy_http import assert_no_empty_policy_mapping
-from app.auth.dependencies import get_current_user, _get_db
-from src.db import _open_duckdb
+from app.api.v2_arrow import CONTENT_TYPE, arrow_to_ipc_bytes_capped
+from app.api.v2_quota import (
+    KIND_DAILY_BYTES,
+    KIND_DAILY_ESTIMATES,
+    QuotaExceededError,
+    QuotaTracker,
+)
+from app.api.v2_schema import NotFound, build_schema  # reused for column resolution
+from app.api.where_validator import (
+    WhereValidationError,
+    safe_where_predicate,
+)
+from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import get_value
-from src.audit_helpers import identity_for_audit, client_kind_from_user
-from src.rbac import can_access_table
-from src.access_policy_udf import register_policy_udfs
+from connectors.bigquery.access import BqAccess, BqAccessError, get_bq_access
+from connectors.bigquery.labels import job_labels_for
 from src.access_policy import (
     PolicyError,
     PolicyIdentityUnresolvable,
@@ -29,25 +39,14 @@ from src.access_policy import (
     policy_fingerprint,
     row_scope_payload,
 )
-from app.api.where_validator import (
-    safe_where_predicate,
-    WhereValidationError,
-)
-
+from src.access_policy_udf import register_policy_udfs
+from src.audit_helpers import client_kind_from_user, identity_for_audit
+from src.db import _open_duckdb
+from src.rbac import can_access_table
 from src.repositories import (
     audit_repo,
     table_registry_repo,
 )
-from app.api.v2_schema import NotFound, build_schema  # reused for column resolution
-from app.api.v2_arrow import CONTENT_TYPE, arrow_to_ipc_bytes_capped
-from app.api.v2_quota import (
-    KIND_DAILY_BYTES,
-    KIND_DAILY_ESTIMATES,
-    QuotaTracker,
-    QuotaExceededError,
-)
-from connectors.bigquery.access import BqAccess, BqAccessError, get_bq_access
-from connectors.bigquery.labels import job_labels_for
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -56,10 +55,10 @@ router = APIRouter(prefix="/api/v2", tags=["v2"])
 
 class ScanRequest(BaseModel):
     table_id: str
-    select: Optional[list[str]] = None
-    where: Optional[str] = None
-    limit: Optional[int] = Field(default=None, ge=1)
-    order_by: Optional[list[str]] = None
+    select: list[str] | None = None
+    where: str | None = None
+    limit: int | None = Field(default=None, ge=1)
+    order_by: list[str] | None = None
 
 
 def _resolve_schema(conn, user, table_id: str, bq: BqAccess) -> dict:
@@ -239,7 +238,7 @@ def _execution_dialect(row: dict, use_bq: bool) -> str:
     return "duckdb"
 
 
-def _validated_where_fragment(req: "ScanRequest", schema: dict, row: dict, use_bq: bool) -> str | None:
+def _validated_where_fragment(req: ScanRequest, schema: dict, row: dict, use_bq: bool) -> str | None:
     """Validate ``req.where`` and return the comment-stripped fragment in the
     EXECUTION dialect.
 
@@ -280,6 +279,7 @@ def _bq_dry_run_bytes(bq: BqAccess, sql: str, *, user: dict | None = None, agent
     (`bad_request_status="client_error"`).
     """
     from google.cloud import bigquery
+
     from connectors.bigquery.access import translate_bq_error
 
     client = bq.client()  # raises BqAccessError(bq_lib_missing/auth_failed) — propagates
@@ -710,7 +710,7 @@ def scan_estimate_endpoint(
 # Do NOT re-export `_quota_singleton` — `from X import var` copies the
 # binding at import time, so a re-exported singleton would never see the
 # initialized value (#160 review caveat).
-from app.api.v2_quota import _build_quota_tracker  # noqa: E402  # re-export
+from app.api.v2_quota import _build_quota_tracker  # re-export
 
 
 def _max_result_bytes() -> int:
@@ -739,7 +739,7 @@ def _databricks_estimate_timeout_s() -> float:
     return _databricks_statement_timeout_s()
 
 
-def _databricks_scan_timeout_s() -> Optional[float]:
+def _databricks_scan_timeout_s() -> float | None:
     """Statement timeout for the scan path, or ``None`` for no deadline.
 
     Deliberately NOT `data_source.databricks.remote_query_timeout_seconds`
@@ -767,15 +767,15 @@ def _databricks_scan_timeout_s() -> Optional[float]:
     return t if t > 0 else None
 
 
-def _run_bq_scan(bq: BqAccess, sql: str, *, user: dict | None = None) -> tuple[pa.Table, dict]:
+def _run_bq_scan(bq: BqAccess, sql: str, *, user: dict | None = None) -> tuple[pa.Table | pa.RecordBatchReader, dict]:
     """Run the billable BQ scan query via the google-cloud-bigquery client
     (not the DuckDB `bigquery_query()` extension) so the job carries cost-
     attribution labels (`job_labels_for(user, "scan")`) and its job metadata
     (job_id / bytes_processed / bytes_billed) can be surfaced in the scan
     audit log. Mirrors the labeled-job shape of `src.remote_query.register_bq`
-    (#751) — a scan result is fully materialized to Arrow anyway, so
-    `client.query(...).to_arrow()` is shape-equivalent to the extension call
-    it replaces.
+    (#751). The result comes back as a batch-by-batch reader, so
+    `api.scan.max_result_bytes` stops the download rather than trimming a
+    result already held whole in the app process.
 
     The fully-materialized remote-select path (`agnes query --remote
     --auto-snapshot` / `run_remote_select_to_arrow`) is labeled the same way,
@@ -784,14 +784,14 @@ def _run_bq_scan(bq: BqAccess, sql: str, *, user: dict | None = None) -> tuple[p
     the DuckDB `bigquery_query()` extension (small, bounded byte volume);
     labeling it is deferred — see docs/planning/752-bq-billable-labels.md.
 
-    Returns (arrow_table, job_info) where job_info has keys
+    Returns (arrow_table_or_reader, job_info) where job_info has keys
     bq_job_id/bytes_scanned/bytes_billed for the caller's audit log.
 
     SQL here is user-derived → BadRequest → 400 (`bad_request_status="client_error"`).
     """
-    from connectors.bigquery.access import run_bq_query_to_arrow
+    from connectors.bigquery.access import run_bq_query_to_arrow_stream
 
-    return run_bq_query_to_arrow(bq, sql, labels=job_labels_for(user, "scan"))
+    return run_bq_query_to_arrow_stream(bq, sql, labels=job_labels_for(user, "scan"))
 
 
 def run_scan(
@@ -841,7 +841,16 @@ def run_scan(
         )
         if job_info is not None and policy_info.get("policied_table_ids"):
             job_info["policied_table_ids"] = policy_info["policied_table_ids"]
-        return arrow_to_ipc_bytes_capped(table, _max_result_bytes())
+        ipc, truncated, rows_written = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
+        if job_info is not None:
+            job_info["rows_written"] = rows_written
+        # Devin review, PR #2618, round 6 — same `job_info` side-channel
+        # `policied_table_ids` above already uses to reach `scan_endpoint`'s
+        # header assembly, so `run_scan`'s own return type (`bytes`) stays
+        # unchanged for every other caller.
+        if job_info is not None and truncated:
+            job_info["truncated"] = True
+        return ipc
 
     req = ScanRequest(**raw_request)
     repo = table_registry_repo()
@@ -1056,7 +1065,11 @@ def run_scan(
         # Enforce max_result_bytes guard (spec §3.4 step 8). Streams with the
         # cap applied, so a RecordBatchReader (duckdb>=1.5 `.arrow()`) is
         # never fully materialized on an over-cap result.
-        ipc = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
+        ipc, truncated, rows_written = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
+        if job_info is not None:
+            job_info["rows_written"] = rows_written
+            if truncated:
+                job_info["truncated"] = True
 
         # Record bytes for daily quota
         quota.record_bytes(user=user_id, n=len(ipc))
@@ -1078,16 +1091,13 @@ def scan_endpoint(
     job_info: dict = {}
     try:
         ipc = run_scan(conn, user, raw, bq=bq, quota=quota, job_info=job_info)
-        # Decode row count from IPC without re-running the scan.
+        # Row count as counted while serializing -- never by decoding `ipc`
+        # again, which cost a second full copy of the result (up to
+        # `api.scan.max_result_bytes`) per snapshot.
         # bytes_scanned / bytes_billed / bq_job_id come from job_info,
         # populated by _run_bq_scan for BigQuery-source scans (#752); stay
         # None for local-table scans and the from_query streaming path.
-        try:
-            from app.api.v2_arrow import parse_ipc_bytes
-
-            rows_written = parse_ipc_bytes(ipc).num_rows
-        except Exception:
-            rows_written = None
+        rows_written = job_info.get("rows_written")
         try:
             audit_repo().log(
                 user_id=identity_for_audit(user)[0],
@@ -1114,6 +1124,16 @@ def scan_endpoint(
         # safe, which raw HTTP header encoding requires (Starlette encodes
         # header values as latin-1).
         response_headers: dict[str, str] = {}
+        # Devin review, PR #2618, round 6 — the ONLY signal a client has
+        # that this Arrow stream is a complete result rather than a
+        # silently-cut prefix: `arrow_to_ipc_bytes_capped` hitting
+        # `api.scan.max_result_bytes` used to be invisible outside this
+        # process. Set unconditionally when truncation happened (never
+        # only for policied reads) since any caller of `/api/v2/scan` --
+        # not just `agnes pull`'s auto-snapshot -- deserves to know its
+        # result was cut short.
+        if job_info.get("truncated"):
+            response_headers["X-Agnes-Scan-Truncated"] = "1"
         policied_ids = job_info.get("policied_table_ids")
         row_scope = row_scope_payload(policied_ids)
         if row_scope is not None:

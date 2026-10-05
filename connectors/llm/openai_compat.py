@@ -6,12 +6,13 @@ for structured output: json_schema -> json_object -> prompt-based JSON.
 
 import json
 import logging
-import re
 import time
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+
+from connectors.llm.deadline import call_with_deadline
 
 from .exceptions import (
     LLMAuthError,
@@ -20,6 +21,7 @@ from .exceptions import (
     LLMRefusalError,
     LLMTimeoutError,
     LLMUnsupportedError,
+    LLMUpstreamError,
 )
 
 logger = logging.getLogger(__name__)
@@ -44,8 +46,31 @@ MAX_RETRIES = 3
 INITIAL_BACKOFF_SECONDS = 2
 BACKOFF_MULTIPLIER = 2
 
-# Regex to strip markdown code fences and extract JSON
-_JSON_FENCE_PATTERN = re.compile(r"```(?:json)?\s*\n?(.*?)\n?\s*```", re.DOTALL)
+#: A markdown code fence, opening or closing (```json ... ``` or plain ``` ... ```).
+_FENCE = "```"
+
+
+def _fenced_body(text: str) -> str | None:
+    """The stripped contents of the first fenced code block in ``text``, or ``None``.
+
+    An optional lowercase ``json`` language tag right after the opening fence is not part
+    of the contents, and an opening fence that is never closed is not a block.
+
+    Found with two ``str.find`` calls, not a ``(.*?)`` regex: that pattern is cubic on
+    exactly the input this has to survive (an unclosed fence followed by 3,200 spaces took
+    seven seconds), the text is the model's and whoever writes the prompt steers it, and
+    ``re`` holds the GIL for the whole match, so a thread does not save the caller.
+    """
+    opening = text.find(_FENCE)
+    if opening == -1:
+        return None
+    body_start = opening + len(_FENCE)
+    closing = text.find(_FENCE, body_start)
+    if closing == -1:
+        return None
+    if text.startswith("json", body_start):
+        body_start += len("json")
+    return text[body_start:closing].strip()
 
 
 def _sanitize_url(url: str) -> str:
@@ -64,6 +89,17 @@ def _extract_json_from_text(text: str) -> dict:
     Tries direct parsing first, then strips markdown code fences,
     then falls back to finding content between first { and last }.
 
+    ``text`` is the model's own output, and whoever writes the prompt
+    steers it — so each attempt below catches not only a syntax error
+    (``json.JSONDecodeError``, itself a ``ValueError``) but also the two
+    other bare exceptions CPython's C JSON scanner can raise on
+    pathological-but-plausible input: ``RecursionError`` on deep nesting
+    (a ``RuntimeError``, not a ``ValueError``, so it needs its own name
+    here) and a bare ``ValueError`` when a numeric literal exceeds
+    ``sys.get_int_max_str_digits()`` (3.11+, default 4300 digits).
+    Neither is a parsing outcome this function's caller should see as
+    anything other than "could not extract JSON".
+
     Raises:
         LLMFormatError: If no valid JSON can be extracted.
     """
@@ -71,15 +107,15 @@ def _extract_json_from_text(text: str) -> dict:
     stripped = text.strip()
     try:
         return json.loads(stripped)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError, ValueError):
         pass
 
     # Try stripping markdown code fences
-    fence_match = _JSON_FENCE_PATTERN.search(stripped)
-    if fence_match:
+    fenced = _fenced_body(stripped)
+    if fenced is not None:
         try:
-            return json.loads(fence_match.group(1).strip())
-        except json.JSONDecodeError:
+            return json.loads(fenced)
+        except (json.JSONDecodeError, RecursionError, ValueError):
             pass
 
     # Fallback: find JSON between first { and last }
@@ -88,7 +124,7 @@ def _extract_json_from_text(text: str) -> dict:
     if first_brace != -1 and last_brace > first_brace:
         try:
             return json.loads(stripped[first_brace : last_brace + 1])
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError, ValueError):
             pass
 
     raise LLMFormatError("Could not extract valid JSON from model response")
@@ -148,6 +184,8 @@ class OpenAICompatExtractor:
         json_schema: dict,
         schema_name: str,
         system: str | None = None,
+        *,
+        timeout_s: float | None = None,
     ) -> dict:
         """Extract structured JSON using an OpenAI-compatible API.
 
@@ -159,6 +197,11 @@ class OpenAICompatExtractor:
             max_tokens: Maximum tokens in the response.
             json_schema: JSON Schema that the response must conform to.
             schema_name: Human-readable name for the schema.
+            timeout_s: Optional whole-call wall-clock budget in seconds,
+                spent across every strategy fallback AND retry/backoff below
+                — never just the first attempt. ``None`` (the default)
+                leaves the timeout and retry mechanics unchanged (a 5xx is
+                typed ``LLMUpstreamError`` on both paths).
 
         Returns:
             Parsed JSON dictionary conforming to the provided schema.
@@ -166,12 +209,16 @@ class OpenAICompatExtractor:
         Raises:
             LLMAuthError: Invalid API key.
             LLMRateLimitError: Rate limited after all retries.
-            LLMTimeoutError: Timeout/connection error after all retries.
+            LLMTimeoutError: Timeout/connection error after all retries, or
+                ``timeout_s`` elapsed before a(nother) attempt could start.
             LLMFormatError: Response is not valid JSON.
             LLMRefusalError: Model refused to respond.
             LLMUnsupportedError: Required feature not supported and no fallback allowed.
         """
         strategies = self._get_strategies()
+        # Computed once, shared by every strategy fallback below — a
+        # whole-CALL budget, not one per strategy attempt.
+        deadline = time.monotonic() + timeout_s if timeout_s is not None else None
 
         for strategy in strategies:
             try:
@@ -189,6 +236,7 @@ class OpenAICompatExtractor:
                     schema_name,
                     strategy,
                     system,
+                    deadline=deadline,
                 )
             except LLMUnsupportedError:
                 logger.info(
@@ -220,11 +268,28 @@ class OpenAICompatExtractor:
         schema_name: str,
         strategy: str,
         system: str | None = None,
+        *,
+        deadline: float | None = None,
     ) -> dict:
-        """Execute extraction with a specific structured output strategy."""
+        """Execute extraction with a specific structured output strategy.
+
+        ``deadline`` (a ``time.monotonic()`` instant, not a duration) is the
+        whole-call budget computed once by ``extract_json`` and shared across
+        every strategy fallback — ``None`` when the caller passed no
+        ``timeout_s``, in which case every attempt below takes today's
+        no-timeout path unchanged.
+        """
         last_exception: Exception | None = None
 
         for attempt in range(1, MAX_RETRIES + 1):
+            remaining: float | None = None
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise LLMTimeoutError(
+                        f"timeout_s budget exhausted before attempt {attempt}/{MAX_RETRIES} "
+                        f"at {self._safe_url} (strategy={strategy})"
+                    )
             try:
                 return self._attempt_extraction(
                     prompt,
@@ -234,6 +299,7 @@ class OpenAICompatExtractor:
                     strategy,
                     attempt,
                     system,
+                    deadline_at=deadline,
                 )
             except LLMAuthError:
                 raise
@@ -245,6 +311,10 @@ class OpenAICompatExtractor:
                 last_exception = e
                 if attempt < MAX_RETRIES:
                     delay = INITIAL_BACKOFF_SECONDS * (BACKOFF_MULTIPLIER ** (attempt - 1))
+                    if deadline is not None:
+                        remaining_for_sleep = deadline - time.monotonic()
+                        if delay >= remaining_for_sleep:
+                            raise last_exception
                     logger.warning(
                         "Transient error on attempt %d/%d for %s model %s, retrying in %ds: %s",
                         attempt,
@@ -267,8 +337,16 @@ class OpenAICompatExtractor:
         strategy: str,
         attempt: int,
         system: str | None = None,
+        *,
+        deadline_at: float | None = None,
     ) -> dict:
-        """Single extraction attempt with a specific strategy."""
+        """Single extraction attempt with a specific strategy.
+
+        ``deadline_at``, when given, is the whole call's absolute deadline (a ``time.monotonic()`` instant); the remaining budget for this one
+        attempt — applied via ``with_options(timeout=..., max_retries=0)``
+        so the SDK cuts an in-flight request at our own deadline instead of
+        its default. ``None`` never touches ``with_options`` at all.
+        """
         logger.info(
             "OpenAI-compat attempt %d/%d, url=%s, model=%s, strategy=%s",
             attempt,
@@ -317,10 +395,35 @@ class OpenAICompatExtractor:
         try:
             with trace_generation(provider="openai_compat", model=self._model) as _trace:
                 _trace.set_input(prompt)
-                response = self._client.chat.completions.create(**kwargs)
+                client = self._client
+                if deadline_at is not None:
+                    # Measured NOW, after request preparation, so the wait
+                    # never gets a budget that preparation already spent. See
+                    # connectors/llm/deadline.py: the transport timeout is per
+                    # phase, the wrapper is the caller's real deadline.
+                    remaining = deadline_at - time.monotonic()
+                    if remaining <= 0:
+                        raise LLMTimeoutError(
+                            f"timeout_s budget exhausted before the request could start for model {self._model}"
+                        )
+                    client = client.with_options(timeout=remaining, max_retries=0)
+                    response = call_with_deadline(
+                        lambda: client.chat.completions.create(**kwargs),
+                        remaining,
+                        what="openai chat.completions.create",
+                    )
+                else:
+                    response = client.chat.completions.create(**kwargs)
                 _trace.set_output_from_openai(response)
         except openai.AuthenticationError as e:
             raise LLMAuthError(f"OpenAI-compat authentication failed at {self._safe_url} (check API key)") from e
+        except openai.InternalServerError as e:
+            # 5xx. With no caller timeout_s this would previously have been
+            # absorbed by the SDK's own internal retry cushion; forcing
+            # max_retries=0 above (only on the timeout_s path) removes that
+            # cushion, so a bare 5xx must be typed rather than escape as a
+            # raw SDK exception no caller catches.
+            raise LLMUpstreamError(f"OpenAI-compat upstream error at {self._safe_url} ({type(e).__name__})") from e
         except openai.RateLimitError as e:
             raise LLMRateLimitError(f"OpenAI-compat rate limited at {self._safe_url}") from e
         except (openai.APITimeoutError, openai.APIConnectionError) as e:
@@ -351,7 +454,12 @@ class OpenAICompatExtractor:
 
         try:
             return json.loads(content)
-        except json.JSONDecodeError as e:
+        # Same three-way catch as `_extract_json_from_text` above, and for
+        # the same reason: `content` is the model's own text, steerable by
+        # whoever writes the prompt, and CPython's C JSON scanner raises a
+        # bare RecursionError or ValueError on pathological-but-plausible
+        # input that `except json.JSONDecodeError` alone does not catch.
+        except (json.JSONDecodeError, RecursionError, ValueError) as e:
             raise LLMFormatError(
                 f"Failed to parse response as JSON for schema {schema_name} at {self._safe_url} ({type(e).__name__})"
             ) from e

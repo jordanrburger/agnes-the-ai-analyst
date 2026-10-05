@@ -59,16 +59,57 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test-shard:
-    # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
-    # test 4.5x slower, 78% done after 59 min) or a genuine hang would otherwise
-    # hold the required `test` check for GitHub's 6 h default. Fail fast, re-run.
-    timeout-minutes: 45
+  decide:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        group: [1, 2, 3, 4, 5, 6, 7, 8]
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+      tests: ${{ steps.scope.outputs.tests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Decide between the full suite and the markdown lane
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          MQ_HEAD: ${{ github.event.merge_group.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A merge-queue push to `main` is the commit its `merge_group` run
+          # already passed on; a bypass merge or a failed lookup falls through
+          # to the full suite.
+          if [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ] &&
+             [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=merge_group&status=success" --jq '.total_count > 0')" = true ]; then
+            echo "the merge queue's run already passed on $GITHUB_SHA"
+            printf 'scope=tested\ntests=\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "$EVENT" in
+            pull_request) base="$PR_BASE"; head="$PR_HEAD" ;;
+            merge_group) base="$MQ_BASE"; head="$MQ_HEAD" ;;
+            *)
+              echo "event '$EVENT' always runs the full suite"
+              printf 'scope=full\ntests=\n' >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+          python3 scripts/ci/ci_scope.py "$base" "$head" > "$RUNNER_TEMP/ci_scope.txt"
+          cat "$RUNNER_TEMP/ci_scope.txt"
+          grep -v '^#' "$RUNNER_TEMP/ci_scope.txt" >> "$GITHUB_OUTPUT"
+
+  docs-tests:
+    needs: decide
+    if: needs.decide.outputs.scope == 'docs'
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -77,16 +118,58 @@ jobs:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           enable-cache: true
+          prune-cache: true
 
       - name: Install dependencies
         run: scripts/ci/install-from-lock.sh dev server extraction
 
-      - name: Run tests (shard ${{ matrix.group }}/8)
-        # pytest-split shards the suite across 8 parallel jobs, balanced by
-        # the committed `.test_durations` file; `-n logical` (one worker per
+      - name: Sync-map check
+        run: python3 scripts/verify_syncmap.py
+
+      - name: Run the tests that read the changed markdown
+        env:
+          TESTS: ${{ needs.decide.outputs.tests }}
+          TESTING: "1"
+        run: |
+          read -ra tests <<< "$TESTS"
+          pytest "${tests[@]}" -v --tb=short -n logical
+
+  test-shard:
+    # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
+    # test 4.5x slower, 78% done after 59 min) or a genuine hang would otherwise
+    # hold the required `test` check for GitHub's 6 h default. Fail fast, re-run.
+    needs: decide
+    if: needs.decide.outputs.scope == 'full'
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          enable-cache: true
+          prune-cache: true
+
+      - name: Install dependencies
+        run: scripts/ci/install-from-lock.sh dev server extraction
+
+      - name: Run tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
+        # `scripts/ci/shard_files.py` packs whole test files onto the matrix's
+        # jobs, balanced by the committed `.test_durations` file, and pytest
+        # gets only this shard's paths — so each xdist worker collects its shard's
+        # share of the suite instead of all of it; `-n logical` (one worker per
         # logical CPU — xdist's `auto` counts PHYSICAL cores when psutil is
         # installed, which gave every shard a SINGLE worker on these runners
         # until 2026-09-07, `created: 1/1 worker` in every log) parallelises
@@ -107,36 +190,48 @@ jobs:
         # they shard like any other test.
         run: |
           echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
-          pytest tests/ connectors/ --ignore=tests/db_pg -v --tb=short -n logical --splits 8 --group ${{ matrix.group }}
+          shard_list="$RUNNER_TEMP/shard-files.txt"
+          python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} --ignore tests/db_pg tests connectors > "$shard_list"
+          echo "shard ${{ matrix.group }}: $(wc -l < "$shard_list") test files"
+          # Directories + --shard-files (root conftest.py), not the file paths
+          # themselves: pytest re-collects the package once per file argument.
+          pytest tests/ connectors/ --ignore=tests/db_pg --shard-files "$shard_list" -v --tb=short -n logical
         env:
           TESTING: "1"
 
   test-pg:
-    # Runs tests/db_pg/ split across 8 parallel jobs. Keeping these separate
+    # Runs tests/db_pg/ split across the matrix's parallel jobs (`--splits`
+    # follows the matrix length). Keeping these separate
     # from the main split shards avoids the pgserver session-fixture startup
     # overhead (~60 s per worker) from landing in shard 1 and skewing the main
     # shards. pytest-split balances the groups by `.test_durations`; tests
     # without timing data receive the mean duration.
     #
     # The width follows one rule: this job must not be the critical path of a
-    # CI run. It has been widened twice on that evidence (2 -> 4: two test-pg
-    # jobs at 26-34 min against main shards at 11-17; 4 -> 8 in #2295: four
-    # jobs at 22-27 min against main shards at 16-20, i.e. 5-7 min of every
-    # run spent waiting on this job alone). Widening is nearly free — a job's
-    # step timings show all but ~0.1 min is the pytest run itself
-    # (checkout/setup-python/uv are cached) — and the committed durations hold
-    # 57 min of db_pg test time against 102 min for the rest, so 8 ways puts
-    # both jobs at roughly 7-13 min of tests with the main shards as the
-    # (shorter) long pole. If test-pg is the slowest job again, widen it again.
+    # CI run. It has been widened three times on that evidence (2 -> 4: two
+    # test-pg jobs at 26-34 min against main shards at 11-17; 4 -> 8 in #2295:
+    # four jobs at 22-27 min against main shards at 16-20, i.e. 5-7 min of
+    # every run spent waiting on this job alone; 8 -> 16: the slowest of eight
+    # jobs at a median 28.8 min against main shards at 21.2 over 60 runs on
+    # 2026-09-24). Each extra job still costs ~40 s of
+    # collection plus the pgserver start, and more jobs compete for the same
+    # runners (see `concurrency` above).
+    #
+    # Width is a stopgap, not the fix: much of a db_pg test's time is its
+    # setup — an `alembic upgrade head` per `[pg]` variant, which a variant
+    # that skips itself in the body still pays. Cutting that setup is what
+    # shortens this job for good.
     # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
     # test 4.5x slower, 78% done after 59 min) or a genuine hang would otherwise
     # hold the required `test` check for GitHub's 6 h default. Fail fast, re-run.
+    needs: decide
+    if: needs.decide.outputs.scope == 'full'
     timeout-minutes: 45
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6, 7, 8]
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -145,22 +240,23 @@ jobs:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           enable-cache: true
+          prune-cache: true
 
       - name: Install dependencies
         run: scripts/ci/install-from-lock.sh dev server extraction
 
-      - name: Run Postgres contract tests (shard ${{ matrix.group }}/8)
+      - name: Run Postgres contract tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
         run: |
           echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
-          pytest tests/db_pg/ -v --tb=short -n logical --splits 8 --group ${{ matrix.group }}
+          pytest tests/db_pg/ -v --tb=short -n logical --splits ${{ strategy.job-total }} --group ${{ matrix.group }}
         env:
           TESTING: "1"
 
   # Single required status check. Branch protection requires `test`, but the
-  # matrices above publish `test-shard (1..8)` and `test-pg (1..8)` — this job
+  # matrices above publish `test-shard (1..12)` and `test-pg (1..16)` — this job
   # aggregates them into one `test` result so no branch-protection change is needed.
   lock-check:
     # `uv.lock` is what the image and every job above install from
@@ -172,18 +268,87 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
 
       - name: uv.lock matches pyproject.toml
         run: uv lock --check
 
+  web:
+    name: Web (lint, format, typecheck, unit tests, build)
+    needs: decide
+    if: needs.decide.outputs.scope == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+      - name: Enable pnpm
+        run: corepack enable && corepack prepare pnpm@11.9.0 --activate
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Regenerate API types and run the full check
+        run: pnpm gen:api && pnpm check
+      - name: Generated files are committed and current
+        run: |
+          if ! git diff --exit-code -- src/api/schema.d.ts src/routeTree.gen.ts; then
+            echo "::error::A generated file is stale. src/api/schema.d.ts comes from tests/snapshots/openapi.json, so an API change refreshing that snapshot must regenerate it too — 'make update-openapi-snapshot' does both. src/routeTree.gen.ts comes from web/src/routes/. Run 'pnpm --dir web gen:api' and commit the result."
+            exit 1
+          fi
+
+  agent-rules:
+    needs: decide
+    if: github.event_name == 'pull_request' && needs.decide.outputs.scope == 'full'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Agent rules on added lines (advisory)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/verify_syncmap.py --base "$BASE" --agent-rules --annotations
+
   test:
-    needs: [test-shard, test-pg, lock-check]
+    needs: [decide, docs-tests, test-shard, test-pg, lock-check, web]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Verify all test shards passed
         run: |
+          if [ "${{ needs.decide.result }}" != "success" ]; then
+            echo "::error::decide result was '${{ needs.decide.result }}' — could not classify the diff"
+            exit 1
+          fi
+          if [ "${{ needs.lock-check.result }}" != "success" ]; then
+            echo "::error::lock-check result was '${{ needs.lock-check.result }}' — uv.lock is behind pyproject.toml; run 'uv lock' and commit it"
+            exit 1
+          fi
+          if [ "${{ needs.decide.outputs.scope }}" = "docs" ]; then
+            if [ "${{ needs.docs-tests.result }}" != "success" ]; then
+              echo "::error::docs-tests result was '${{ needs.docs-tests.result }}' — the markdown lane failed"
+              exit 1
+            fi
+            echo "Markdown-only diff: the markdown lane and the uv.lock check passed."
+            exit 0
+          fi
+          if [ "${{ needs.decide.outputs.scope }}" = "tested" ]; then
+            echo "The merge queue's run already passed on this commit; the uv.lock check passed."
+            exit 0
+          fi
           if [ "${{ needs.test-shard.result }}" != "success" ]; then
             echo "::error::test-shard result was '${{ needs.test-shard.result }}' — one or more shards failed"
             exit 1
@@ -192,11 +357,11 @@ jobs:
             echo "::error::test-pg result was '${{ needs.test-pg.result }}' — Postgres contract tests failed"
             exit 1
           fi
-          if [ "${{ needs.lock-check.result }}" != "success" ]; then
-            echo "::error::lock-check result was '${{ needs.lock-check.result }}' — uv.lock is behind pyproject.toml; run 'uv lock' and commit it"
+          if [ "${{ needs.web.result }}" != "success" ]; then
+            echo "::error::web result was '${{ needs.web.result }}' — the web check failed; run 'pnpm --dir web check' locally"
             exit 1
           fi
-          echo "All 8 test shards, all 8 Postgres contract shards and the uv.lock check passed."
+          echo "All main test shards, all Postgres contract shards, the uv.lock check and the web check passed."
 
   lint:
     # Advisory only (continue-on-error) — ruff + mypy surface issues but
@@ -208,6 +373,8 @@ jobs:
     # over a curated typed core (scripts/typecheck-core.sh), driven from the
     # test suite by tests/test_exhaustiveness_gate.py so it rides the
     # already-required `test` check. Tighten that list, not this step.
+    needs: decide
+    if: needs.decide.outputs.scope == 'full'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -239,6 +406,8 @@ jobs:
     # 0.53.3's `kbcstorage>=0.9.0 → urllib3<2.0.0` cap silently caps the
     # wheel METADATA, every existing test passes (workspace overrides the
     # cap), and the break only surfaces on the next analyst's first install.
+    needs: decide
+    if: needs.decide.outputs.scope == 'full'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -248,9 +417,10 @@ jobs:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           enable-cache: true
+          prune-cache: true
 
       - name: Build wheel
         run: uv build --wheel --out-dir dist
@@ -313,12 +483,48 @@ jobs:
             '
 
   docker-build:
+    needs: decide
+    if: needs.decide.outputs.scope == 'full'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build Docker image
         run: docker build -t data-analyst:test .
+
+      # Boot the image the way a deployed VM runs it and render the pages.
+      # Building alone proved nothing about runtime: an image whose every HTML
+      # page answered 500 built green, merged, and was caught only by the
+      # instance that upgraded to it. docker-compose.ci.yml mounts an EMPTY
+      # directory over /app/config, as the VM's /opt/agnes/config is, so a
+      # file the app reads from the repo's config/ fails here, not there.
+      - name: Boot the image as deployed and run the smoke test
+        # Same compose chain as release.yml's smoke-test, Postgres overlay
+        # included, so app-state runs on the backend deployments use. Only the
+        # public postgres image is pulled.
+        env:
+          EXPECT_APP_STATE_BACKEND: postgres
+        run: |
+          # A local-only image name, so compose boots THIS build and never a
+          # registry image — on a fork, ghcr.io/<repo> would not be the name
+          # docker-compose.prod.yml asks for.
+          docker tag data-analyst:test agnes-ci-local:ci-pr
+          touch .env
+          mkdir -p .ci-host-config
+          export AGNES_IMAGE_REPO=agnes-ci-local
+          export AGNES_TAG=ci-pr
+          POSTGRES_PASSWORD="$(openssl rand -hex 16)"
+          export POSTGRES_PASSWORD
+          compose="docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml"
+          # `up -d app` brings up postgres -> migrate -> data-migrate first.
+          $compose up -d --no-build app
+          timeout 180 bash -c 'until curl -sf http://localhost:8000/api/health | python3 -c "import sys,json; d=json.load(sys.stdin); sys.exit(0 if d[\"status\"]!=\"unhealthy\" else 1)"; do sleep 3; done'
+          bash scripts/smoke-test.sh http://localhost:8000
+
+      - name: Collect logs on failure
+        if: failure()
+        run: |
+          AGNES_IMAGE_REPO=agnes-ci-local AGNES_TAG=ci-pr POSTGRES_PASSWORD=x docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml logs 2>&1 | tail -400
 
   rich-extras:
     # The extras-present half of tests/test_ingest_optional_extras.py. Every
@@ -342,9 +548,10 @@ jobs:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           enable-cache: true
+          prune-cache: true
 
       - name: Free disk space
         # torch does not fit alongside the runner's preinstalled toolchains;
@@ -386,9 +593,10 @@ jobs:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           enable-cache: true
+          prune-cache: true
 
       - name: Install dependencies
         run: scripts/ci/install-from-lock.sh dev server

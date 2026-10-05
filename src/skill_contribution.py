@@ -33,7 +33,7 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 
 from app.utils import get_marketplaces_dir
 from src.marketplace import _lock, _refresh_plugin_cache, is_valid_slug
@@ -81,7 +81,7 @@ def _slugify(value: str) -> str:
     return s[:64]
 
 
-def _ensure_registry_row(registered_by: Optional[str]) -> None:
+def _ensure_registry_row(registered_by: str | None) -> None:
     """Idempotently upsert the contributed-marketplace registry row."""
     from src.repositories import marketplace_registry_repo
 
@@ -109,7 +109,7 @@ def _upsert_manifest_entry(repo_root: Path, plugin_name: str, description: str) 
     manifest_path = repo_root / ".claude-plugin" / "marketplace.json"
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
 
-    data: Dict[str, Any] = {}
+    data: dict[str, Any] = {}
     if manifest_path.is_file():
         try:
             loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -137,33 +137,46 @@ def _upsert_manifest_entry(repo_root: Path, plugin_name: str, description: str) 
     manifest_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
-def _grant_to_group(group_name: str, plugin_name: str) -> bool:
-    """Grant the plugin to a group so it appears in the served marketplace.
+def _resolve_group_id(group_name: str) -> str | None:
+    """Resolve an admin-chosen group NAME to its id.
 
-    Returns False (and logs) when the group does not exist — the skill is
-    still on disk and cached, just not visible to anyone until granted.
+    Every other grant-issuing call site (``POST /api/admin/grants`` and
+    everything that wraps ``ensure_grant``) already receives a ``group_id``
+    and never re-resolves a name at write time. Contributing a skill is the
+    one place an admin picks a group by its human-readable name (the web
+    form's ``<select>`` and the CLI both send ``grant_group`` as a name, and
+    that boundary is worth keeping — a name is what a person types/reads),
+    so the name->id translation has to happen somewhere. Call this
+    immediately before the grant write, not earlier — a group is not locked
+    against deletion while a caller waits on ``_lock``, so resolving early
+    can hand the write step a stale id for a group that no longer exists.
     """
-    from src.repositories import resource_grants_repo, user_groups_repo
+    from src.repositories import user_groups_repo
 
     group = user_groups_repo().get_by_name(group_name)
-    if not group:
-        logger.warning("contribute: group %r not found; skill left ungranted", group_name)
-        return False
+    return group["id"] if group else None
+
+
+def _grant_plugin_to_group_id(group_id: str, plugin_name: str, assigned_by: str | None = None) -> None:
+    """Write the grant. Purely id-based, mirroring ``ensure_grant`` itself
+    and every other surface that calls it — no name lookup happens here."""
+    from src.repositories import resource_grants_repo
+
     resource_grants_repo().ensure_grant(
-        group_id=group["id"],
+        group_id=group_id,
         resource_type="marketplace_plugin",
         resource_id=f"{CONTRIBUTED_MARKETPLACE_SLUG}/{plugin_name}",
+        assigned_by=assigned_by,
         source=GRANT_SOURCE,
     )
-    return True
 
 
 def contribute_skill(
     skill_md: str,
     *,
-    registered_by: Optional[str] = None,
+    registered_by: str | None = None,
     grant_group: str = DEFAULT_GRANT_GROUP,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Publish a single pasted ``SKILL.md`` into the contributed marketplace.
 
     Wraps the skill in a minimal one-skill plugin, refreshes the plugin cache,
@@ -221,8 +234,22 @@ def contribute_skill(
         # 4. Refresh the plugin cache (writes marketplace_plugins, backend-aware).
         plugin_count = _refresh_plugin_cache(CONTRIBUTED_MARKETPLACE_SLUG)
 
-        # 5. Grant so it shows up in the served feed + browse page.
-        granted = _grant_to_group(grant_group, plugin_name)
+        # 5. Grant so it shows up in the served feed + browse page. Resolve
+        #    the group NAME to an id here, immediately before the write —
+        #    not up front, before the lock. A contribution can wait a while
+        #    for `_lock` (another contribution or a sync holding it), and a
+        #    group is not locked against deletion while it waits: resolving
+        #    early left a stale id that could point at a group deleted in
+        #    the meantime, so the write would fail *after* the skill was
+        #    already published. Resolving this late still leaves a much
+        #    smaller window (steps 1-4 above) than none at all, but that's
+        #    the same window the pre-refactor code had.
+        group_id = _resolve_group_id(grant_group)
+        if group_id is None:
+            logger.warning("contribute: group %r not found; skill left ungranted", grant_group)
+        else:
+            _grant_plugin_to_group_id(group_id, plugin_name, assigned_by=registered_by)
+        granted = group_id is not None
 
     detail_url = f"/marketplace/curated/{CONTRIBUTED_MARKETPLACE_SLUG}/{plugin_name}"
     skill_url = f"{detail_url}/skill/{plugin_name}"
