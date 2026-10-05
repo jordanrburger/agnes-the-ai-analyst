@@ -140,7 +140,9 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
     report.agent_runs += _attempt(report, "agent_runs", lambda: agent_runs_repo().purge_user(user_id))
     report.llm_usage += _attempt(report, "llm_usage", lambda: llm_usage_repo().scrub_user_identity(user_id))
     report.llm_calls += _attempt(report, "llm_calls", lambda: llm_calls_repo().scrub_user_identity(user_id))
-    report.client_sessions += _attempt(report, "client_sessions", lambda: client_sessions_repo().purge_owner(user_id))
+    report.client_sessions += _attempt(
+        report, "client_sessions", lambda: client_sessions_repo().purge_owner(user_id, user_email)
+    )
     return report
 
 

@@ -374,12 +374,20 @@ def test_purging_a_user_leaves_nothing_of_theirs_and_everything_of_others(store,
             received_at=NOW,
         )
 
+    from src.session_telemetry.ownership import ClientIdentity
+
+    with client_sessions_repo().engine.begin() as conn:
+        alice_identity, _ = client_sessions_repo().upsert_identity_in(
+            conn, ClientIdentity("email", "alice@example.com"), NOW
+        )
+
     report = session_purge.purge_user(OWNER, "alice@example.com", ["c1"])
 
     assert report.failed == []
     assert report.client_sessions == 1
     assert client_sessions_repo().find("claude_code", "cc-tel-1") is None
     assert client_sessions_repo().find("claude_code", "cc-tel-9") is not None
+    assert client_sessions_repo().get_identity(alice_identity) is None
     assert not (store / OWNER).exists()
     assert not legacy.exists()
     assert others.exists()

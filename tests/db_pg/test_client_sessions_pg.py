@@ -632,6 +632,40 @@ def test_purge_owner_removes_sessions_events_and_batches(repo, pg_engine_with_sc
     assert repo.purge_owner("u-gone") == 0
 
 
+def test_purge_owner_deletes_the_account_s_e_mail_identity_and_releases_the_others(repo, pg_engine_with_schema):
+    from src.repositories.client_sessions_pg import Owner
+    from src.session_telemetry.ownership import ClientIdentity
+
+    with pg_engine_with_schema.begin() as conn:
+        mail, _ = repo.upsert_identity_in(conn, ClientIdentity("email", "gone@example.com"), T0)
+        install, _ = repo.upsert_identity_in(conn, ClientIdentity("install", "i-gone"), T0)
+        kept, _ = repo.upsert_identity_in(conn, ClientIdentity("email", "stays@example.com"), T0)
+    repo.assign_identity(install, "u-gone", "u-admin")
+    repo.assign_identity(kept, "u-stays", "u-gone")
+    repo.append(_turn("e1"), source="telemetry", owner=Owner("u-gone", "admin", mail), received_at=T0)
+    repo.append(_turn("e2"), source="telemetry", owner=Owner("u-stays", "token", mail), received_at=T0)
+
+    assert repo.purge_owner("u-gone", "Gone@Example.com") == 1
+
+    assert repo.get_identity(mail) is None
+    assert repo.find("claude_code", "e1") is None
+    survivor = repo.find("claude_code", "e2")
+    assert survivor["identity_id"] is None and survivor["owner_user_id"] == "u-stays"
+    released = repo.get_identity(install)
+    assert released["user_id"] is None and released["assigned_by"] is None
+    other = repo.get_identity(kept)
+    assert other["user_id"] == "u-stays" and other["assigned_by"] is None
+
+
+def test_purge_owner_without_an_e_mail_keeps_every_identity_row(repo, pg_engine_with_schema):
+    from src.session_telemetry.ownership import ClientIdentity
+
+    with pg_engine_with_schema.begin() as conn:
+        mail, _ = repo.upsert_identity_in(conn, ClientIdentity("email", "gone@example.com"), T0)
+    assert repo.purge_owner("u-gone") == 0
+    assert repo.get_identity(mail) is not None
+
+
 def test_prune_drops_a_fully_expired_month_and_keeps_a_live_one(repo, pg_engine_with_schema):
     old = datetime(2026, 6, 10, tzinfo=UTC)
     repo.append(_turn("old"), source="telemetry", received_at=old)

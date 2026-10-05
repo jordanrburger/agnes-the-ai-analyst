@@ -118,6 +118,17 @@ def _delete_session_events(conn: Connection, sessions: Sequence[Any]) -> None:
         )
 
 
+def _email_identities(conn: Connection, email: str) -> list[str]:
+    return list(
+        conn.execute(
+            sa.text(
+                "select id from client_identities where kind = 'email' and value = lower(:e) order by id for update"
+            ),
+            {"e": email.strip()},
+        ).scalars()
+    )
+
+
 def _resolve_owner(client: str, client_session_id: str, current: Owner, new: Owner | None) -> Owner:
     if new is None or (new.user_id is None and new.source is None):
         return current
@@ -551,13 +562,8 @@ class ClientSessionsPgRepository:
             )
             return True
 
-    def purge_owner(self, user_id: str) -> int:
+    def purge_owner(self, user_id: str, email: str | None = None) -> int:
         with self._engine.begin() as conn:
-            sessions = conn.execute(
-                sa.text("delete from client_sessions where owner_user_id = :u returning id, part"), {"u": user_id}
-            ).all()
-            _delete_session_events(conn, sessions)
-            conn.execute(sa.text("delete from telemetry_batches where owner_user_id = :u"), {"u": user_id})
             conn.execute(
                 sa.text(
                     "update client_identities set user_id = null, assigned_by = null, assigned_at = null "
@@ -568,6 +574,19 @@ class ClientSessionsPgRepository:
             conn.execute(
                 sa.text("update client_identities set assigned_by = null where assigned_by = :u"), {"u": user_id}
             )
+            personal = _email_identities(conn, email) if email else []
+            if personal:
+                conn.execute(
+                    sa.text("update client_sessions set identity_id = null where identity_id = any(:ids)"),
+                    {"ids": personal},
+                )
+            sessions = conn.execute(
+                sa.text("delete from client_sessions where owner_user_id = :u returning id, part"), {"u": user_id}
+            ).all()
+            _delete_session_events(conn, sessions)
+            if personal:
+                conn.execute(sa.text("delete from client_identities where id = any(:ids)"), {"ids": personal})
+            conn.execute(sa.text("delete from telemetry_batches where owner_user_id = :u"), {"u": user_id})
         return len(sessions)
 
     def prune_sessions(self, retention_days: int, *, now: datetime | None = None) -> int:
