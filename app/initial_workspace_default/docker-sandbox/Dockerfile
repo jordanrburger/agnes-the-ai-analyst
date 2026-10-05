@@ -144,7 +144,7 @@ RUN pip install --no-cache-dir \
     "PyJWT>=2.13.0" \
     "typer>=0.12.0" \
     "rich>=13.0.0" \
-    "filelock>=3.13,<4" \
+    "filelock>=3.13,<5" \
     "pyarrow>=12.0.0" \
     "pandas>=2.0.0" \
     "numpy>=1.24.0" \
