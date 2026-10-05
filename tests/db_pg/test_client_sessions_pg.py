@@ -221,7 +221,6 @@ def test_replace_source_drops_the_old_rows_of_that_source(repo):
     assert [e["event_key"] for e in repo.events(row["id"])] == ["p:f"] and row["events"] == 1
 
 
-
 def test_telemetry_may_not_replace_file_events(repo, pg_engine_with_schema):
     repo.append([make_event("claude_code", "s1", "m:x", "response", T0, content="full")], source="file", received_at=T0)
     with pytest.raises(ValueError):
@@ -250,6 +249,7 @@ def test_an_owner_change_without_new_events_advances_the_revision(repo):
     assert result.inserted == 0 and result.changed and result.revision == 2
     [again] = repo.append(_turn(), source="telemetry", owner=Owner("u2", "token"), received_at=T0)
     assert not again.changed and again.revision == 2
+
 
 def _owner_after(repo, *owners, sid="s1"):
     for i, owner in enumerate(owners):
@@ -584,3 +584,193 @@ def test_a_captured_session_through_the_store_keeps_the_files_summary(repo, name
         "cache_creation_tokens",
     )
     assert {k: stored[k] for k in fields} == {k: expected[k] for k in fields}
+
+
+def test_an_identity_is_stored_once_and_reports_its_assignment(repo, pg_engine_with_schema):
+    from src.session_telemetry.ownership import ClientIdentity
+
+    with pg_engine_with_schema.begin() as conn:
+        first = repo.upsert_identity_in(conn, ClientIdentity("email", "a@example.com"), T0)
+        second = repo.upsert_identity_in(conn, ClientIdentity("email", "a@example.com"), T0 + timedelta(hours=1))
+    assert first[0] == second[0] and first[1] is None
+
+
+def _partition_exists(engine, name):
+    with engine.connect() as conn:
+        return conn.execute(sa.text("select to_regclass(:n)"), {"n": name}).scalar() is not None
+
+
+def _events_in(engine, sid):
+    with engine.connect() as conn:
+        return conn.execute(
+            sa.text(
+                "select count(*) from client_session_events e join client_sessions s on s.part = e.part "
+                "where s.client = 'claude_code' and s.client_session_id = :s and e.session_id = s.id"
+            ),
+            {"s": sid},
+        ).scalar()
+
+
+def test_purge_owner_removes_sessions_events_and_batches(repo, pg_engine_with_schema):
+    from src.repositories.client_sessions_pg import Owner
+
+    repo.append(_turn("p1"), source="telemetry", owner=Owner("u-gone", "token"), received_at=T0)
+    repo.append(_turn("p2"), source="telemetry", owner=Owner("u-stays", "token"), received_at=T0)
+    gone_id = repo.find("claude_code", "p1")["id"]
+    repo.ensure_day(T0)
+    with pg_engine_with_schema.begin() as conn:
+        repo.insert_batch_in(conn, received_at=T0, signal="logs", token_id=None, owner_user_id="u-gone", body=b"x")
+        repo.insert_batch_in(conn, received_at=T0, signal="logs", token_id=None, owner_user_id="u-stays", body=b"y")
+    assert repo.purge_owner("u-gone") == 1
+    assert repo.find("claude_code", "p1") is None and repo.find("claude_code", "p2") is not None
+    assert repo.events(gone_id) == [] and _events_in(pg_engine_with_schema, "p2") == 5
+    with pg_engine_with_schema.connect() as conn:
+        assert (
+            conn.exec_driver_sql("select count(*) from telemetry_batches where owner_user_id = 'u-gone'").scalar() == 0
+        )
+        assert conn.exec_driver_sql("select count(*) from telemetry_batches").scalar() == 1
+    assert repo.purge_owner("u-gone") == 0
+
+
+def test_purge_owner_deletes_the_account_s_e_mail_identity_and_releases_the_others(repo, pg_engine_with_schema):
+    from src.repositories.client_sessions_pg import Owner
+    from src.session_telemetry.ownership import ClientIdentity
+
+    with pg_engine_with_schema.begin() as conn:
+        mail, _ = repo.upsert_identity_in(conn, ClientIdentity("email", "gone@example.com"), T0)
+        install, _ = repo.upsert_identity_in(conn, ClientIdentity("install", "i-gone"), T0)
+        kept, _ = repo.upsert_identity_in(conn, ClientIdentity("email", "stays@example.com"), T0)
+    repo.assign_identity(install, "u-gone", "u-admin")
+    repo.assign_identity(kept, "u-stays", "u-gone")
+    repo.append(_turn("e1"), source="telemetry", owner=Owner("u-gone", "admin", mail), received_at=T0)
+    repo.append(_turn("e2"), source="telemetry", owner=Owner("u-stays", "token", mail), received_at=T0)
+
+    assert repo.purge_owner("u-gone", "Gone@Example.com") == 1
+
+    assert repo.get_identity(mail) is None
+    assert repo.find("claude_code", "e1") is None
+    survivor = repo.find("claude_code", "e2")
+    assert survivor["identity_id"] is None and survivor["owner_user_id"] == "u-stays"
+    released = repo.get_identity(install)
+    assert released["user_id"] is None and released["assigned_by"] is None
+    other = repo.get_identity(kept)
+    assert other["user_id"] == "u-stays" and other["assigned_by"] is None
+
+
+def test_purge_owner_without_an_e_mail_keeps_every_identity_row(repo, pg_engine_with_schema):
+    from src.session_telemetry.ownership import ClientIdentity
+
+    with pg_engine_with_schema.begin() as conn:
+        mail, _ = repo.upsert_identity_in(conn, ClientIdentity("email", "gone@example.com"), T0)
+    assert repo.purge_owner("u-gone") == 0
+    assert repo.get_identity(mail) is not None
+
+
+def test_prune_drops_a_fully_expired_month_and_keeps_a_live_one(repo, pg_engine_with_schema):
+    old = datetime(2026, 6, 10, tzinfo=UTC)
+    repo.append(_turn("old"), source="telemetry", received_at=old)
+    repo.append(_turn("new"), source="telemetry", received_at=T0)
+    removed = repo.prune_sessions(30, now=T0)
+    assert removed == 1 and repo.find("claude_code", "old") is None and repo.find("claude_code", "new") is not None
+    assert not _partition_exists(pg_engine_with_schema, "client_session_events_2026_06")
+    assert _partition_exists(pg_engine_with_schema, "client_session_events_2026_10")
+    assert _events_in(pg_engine_with_schema, "new") == 5
+
+
+def test_prune_deletes_an_expired_session_of_the_current_month_but_keeps_its_partition(repo, pg_engine_with_schema):
+    repo.append(_turn("early"), source="telemetry", received_at=datetime(2026, 10, 1, tzinfo=UTC))
+    early_id = repo.find("claude_code", "early")["id"]
+    assert repo.prune_sessions(1, now=T0) == 1
+    assert repo.find("claude_code", "early") is None and repo.events(early_id) == []
+    assert _partition_exists(pg_engine_with_schema, "client_session_events_2026_10")
+
+
+def test_prune_keeps_a_live_session_of_the_current_month(repo, pg_engine_with_schema):
+    repo.append(_turn("dead"), source="telemetry", received_at=datetime(2026, 10, 1, tzinfo=UTC))
+    repo.append(_turn("live"), source="telemetry", received_at=T0)
+    assert repo.prune_sessions(1, now=T0) == 1
+    assert repo.find("claude_code", "dead") is None and repo.find("claude_code", "live") is not None
+    assert _events_in(pg_engine_with_schema, "live") == 5
+
+
+def test_prune_keeps_a_month_whose_sessions_are_not_yet_expired(repo, pg_engine_with_schema):
+    repo.append(_turn("recent"), source="telemetry", received_at=datetime(2026, 9, 20, tzinfo=UTC))
+    assert repo.prune_sessions(30, now=T0) == 0
+    assert repo.find("claude_code", "recent") is not None
+    assert _partition_exists(pg_engine_with_schema, "client_session_events_2026_09")
+
+
+def test_a_recently_held_back_month_deletes_its_expired_sessions_and_keeps_the_live_one(repo, pg_engine_with_schema):
+    old = datetime(2026, 6, 10, tzinfo=UTC)
+    repo.append(_turn("dead"), source="telemetry", received_at=old)
+    dead_id = repo.find("claude_code", "dead")["id"]
+    repo.append(_turn("alive")[:1], source="telemetry", received_at=old)
+    repo.append(_turn("alive")[1:], source="telemetry", received_at=datetime(2026, 7, 20, tzinfo=UTC))
+    assert repo.prune_sessions(30, now=datetime(2026, 7, 25, tzinfo=UTC)) == 1
+    assert repo.find("claude_code", "dead") is None and repo.events(dead_id) == []
+    assert repo.find("claude_code", "alive") is not None and _events_in(pg_engine_with_schema, "alive") == 5
+    assert _partition_exists(pg_engine_with_schema, "client_session_events_2026_06")
+
+
+def test_a_month_held_back_by_a_live_session_deletes_only_its_expired_sessions(repo, pg_engine_with_schema):
+    old = datetime(2026, 6, 10, tzinfo=UTC)
+    repo.append(_turn("dead"), source="telemetry", received_at=old)
+    dead_id = repo.find("claude_code", "dead")["id"]
+    repo.append(_turn("alive")[:1], source="telemetry", received_at=old)
+    repo.append(_turn("alive")[1:], source="telemetry", received_at=T0)
+    removed = repo.prune_sessions(30, now=T0)
+    assert removed == 1 and repo.find("claude_code", "alive") is not None
+    assert repo.find("claude_code", "dead") is None and repo.events(dead_id) == []
+    assert _events_in(pg_engine_with_schema, "alive") == 5
+    assert _partition_exists(pg_engine_with_schema, "client_session_events_2026_06")
+
+
+def test_prune_with_retention_off_touches_nothing(repo):
+    repo.append(_turn("old"), source="telemetry", received_at=datetime(2026, 6, 10, tzinfo=UTC))
+    assert repo.prune_sessions(0, now=T0) == 0
+    assert repo.find("claude_code", "old") is not None
+
+
+def test_old_raw_batch_partitions_are_dropped(repo, pg_engine_with_schema):
+    repo.drop_batches_before(T0.date() + timedelta(days=1))
+    for day in (T0 - timedelta(days=10), T0 - timedelta(days=7), T0):
+        repo.ensure_day(day)
+    assert repo.drop_batches_before((T0 - timedelta(days=7)).date()) == 1
+    assert not _partition_exists(pg_engine_with_schema, "telemetry_batches_2026_09_23")
+    assert _partition_exists(pg_engine_with_schema, "telemetry_batches_2026_09_26")
+    assert _partition_exists(pg_engine_with_schema, "telemetry_batches_2026_10_03")
+    assert repo.drop_batches_before((T0 - timedelta(days=7)).date()) == 0
+
+
+def test_purge_owner_releases_identities_assigned_to_the_account(repo, pg_engine_with_schema):
+    from src.session_telemetry.ownership import ClientIdentity
+
+    with pg_engine_with_schema.begin() as conn:
+        identity_id, _ = repo.upsert_identity_in(conn, ClientIdentity("email", "gone@example.com"), T0)
+    repo.assign_identity(identity_id, "u-gone", "admin")
+    repo.purge_owner("u-gone")
+    assert repo.get_identity(identity_id)["user_id"] is None
+
+
+def test_purge_owner_forgets_the_account_as_the_assigner_of_other_identities(repo, pg_engine_with_schema):
+    from src.session_telemetry.ownership import ClientIdentity
+
+    with pg_engine_with_schema.begin() as conn:
+        identity_id, _ = repo.upsert_identity_in(conn, ClientIdentity("email", "kept@example.com"), T0)
+    repo.assign_identity(identity_id, "u-stays", "u-gone")
+    repo.purge_owner("u-gone")
+    identity = repo.get_identity(identity_id)
+    assert identity["user_id"] == "u-stays" and identity["assigned_by"] is None
+
+
+def test_a_busy_partition_is_skipped_and_dropped_on_the_next_run(repo, pg_engine_with_schema):
+    old = T0 - timedelta(days=10)
+    repo.drop_batches_before(T0.date() + timedelta(days=1))
+    repo.ensure_day(old)
+    with pg_engine_with_schema.connect() as holder:
+        holder.exec_driver_sql("begin")
+        holder.exec_driver_sql("select count(*) from telemetry_batches_2026_09_23")
+        assert repo.drop_batches_before(T0.date()) == 0
+        holder.exec_driver_sql("rollback")
+    assert _partition_exists(pg_engine_with_schema, "telemetry_batches_2026_09_23")
+    assert repo.drop_batches_before(T0.date()) == 1

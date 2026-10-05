@@ -6803,18 +6803,24 @@ export interface paths {
          * Run Retention Prune
          * @description Trigger the opt-in retention sweep for ``sync_history``,
          *     ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,
-         *     ``web_journeys``, and ``session_transcripts`` (the transcript files of
-         *     the session store, each removed together with the rows derived from it).
+         *     ``web_journeys``, ``session_transcripts`` (the transcript files of
+         *     the session store, each removed together with the rows derived from it),
+         *     ``client_sessions`` (sessions received over OTLP or uploaded, with their
+         *     events) and ``telemetry_batches`` (raw OTLP request bodies).
          *
          *     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
          *     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
          *     ``run-audit-prune``); admins can also run it on demand.
          *
          *     Every trail's window comes from ``retention.<trail>_days`` in
-         *     ``instance.yaml``. It defaults to 0 (keep forever) — nothing is pruned
-         *     until an admin explicitly sets a window — except ``web_journeys``, which
-         *     defaults to 90 days: its rows hold only timings, never content or a
-         *     user id, so a bounded default is the safer one. ``audit_log`` has its own
+         *     ``instance.yaml``, except two: ``client_sessions`` follows
+         *     ``retention.session_transcripts_days``, and ``telemetry_batches`` is fixed
+         *     at 7 days and always runs. A configured window defaults to 0 (keep
+         *     forever) — nothing is pruned until an admin explicitly sets one — except
+         *     ``web_journeys``, which defaults to 90 days: its rows hold only timings,
+         *     never content or a user id, so a bounded default is the safer one.
+         *     ``client_sessions`` and ``telemetry_batches`` are Postgres-only and report
+         *     nothing pruned on a DuckDB-backed instance. ``audit_log`` has its own
          *     standalone job (``run-audit-prune`` above, unchanged); ``usage_events``
          *     keeps its own standalone job (``POST /api/admin/telemetry/prune``) — see
          *     ``src/audit_retention.py``'s module docstring for why those two aren't
@@ -11628,6 +11634,70 @@ export interface paths {
          *     Postgres-backed instances only (typed 501 otherwise).
          */
         get: operations["feedback_api_admin_telemetry_feedback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/telemetry/identities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Identities
+         * @description Client identities seen through shared tokens, with the account each is assigned to.
+         */
+        get: operations["list_identities_api_admin_telemetry_identities_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/telemetry/identities/{identity_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Assign Identity
+         * @description Assign a client identity to an account; its unassigned and admin-assigned sessions move to that account.
+         */
+        put: operations["assign_identity_api_admin_telemetry_identities__identity_id__put"];
+        post?: never;
+        /**
+         * Unassign Identity
+         * @description Remove a client identity's assignment; its admin-assigned sessions become unassigned.
+         */
+        delete: operations["unassign_identity_api_admin_telemetry_identities__identity_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/telemetry/ingest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ingest Status
+         * @description Session telemetry ingest: last batch, session and batch counts, unassigned and claimed sessions, identities.
+         */
+        get: operations["ingest_status_api_admin_telemetry_ingest_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -20256,6 +20326,26 @@ export interface paths {
          */
         put: operations["toggle_curated_api_my_stack_curated__marketplace_id___plugin_name__put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/otlp/v1/{signal}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive
+         * @description Receive one OTLP/HTTP protobuf export request (logs, traces or metrics) from Claude Code or Codex.
+         */
+        post: operations["receive_api_otlp_v1__signal__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -30799,6 +30889,42 @@ export interface components {
              */
             status: string;
         };
+        /** AssignIdentityRequest */
+        AssignIdentityRequest: {
+            /** User */
+            user: string;
+        };
+        /** AssignedIdentityResponse */
+        AssignedIdentityResponse: {
+            /** Assigned At */
+            assigned_at: string | null;
+            /** Assigned By */
+            assigned_by: string | null;
+            /**
+             * First Seen At
+             * Format: date-time
+             */
+            first_seen_at: string;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /** Reowned Sessions */
+            reowned_sessions: number;
+            /** Sessions */
+            sessions: number;
+            /** User Email */
+            user_email: string | null;
+            /** User Id */
+            user_id: string | null;
+            /** Value */
+            value: string;
+        };
         /** AttachUploadRequest */
         AttachUploadRequest: {
             /** Chat Id */
@@ -31728,6 +31854,40 @@ export interface components {
         ClaudeMdResponse: {
             /** Content */
             content: string;
+        };
+        /** ClientIdentityList */
+        ClientIdentityList: {
+            /** Identities */
+            identities: components["schemas"]["ClientIdentityRow"][];
+        };
+        /** ClientIdentityRow */
+        ClientIdentityRow: {
+            /** Assigned At */
+            assigned_at: string | null;
+            /** Assigned By */
+            assigned_by: string | null;
+            /**
+             * First Seen At
+             * Format: date-time
+             */
+            first_seen_at: string;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /** Sessions */
+            sessions: number;
+            /** User Email */
+            user_email: string | null;
+            /** User Id */
+            user_id: string | null;
+            /** Value */
+            value: string;
         };
         /**
          * CloneConnectionBody
@@ -35268,6 +35428,13 @@ export interface components {
             /** Sql */
             sql: string;
         };
+        /** IdentityCounts */
+        IdentityCounts: {
+            /** Total */
+            total: number;
+            /** Unassigned */
+            unassigned: number;
+        };
         /** ImportBody */
         ImportBody: {
             /** Project Ids */
@@ -35313,6 +35480,21 @@ export interface components {
              * @description Slugs whose head was an unchanged shipped bundle and got the current one as a new version.
              */
             upgraded?: string[];
+        };
+        /** IngestStatusResponse */
+        IngestStatusResponse: {
+            /** Batches Last 24H */
+            batches_last_24h: number;
+            /** Claimed Sessions */
+            claimed_sessions: number;
+            /** Duplicate Summaries */
+            duplicate_summaries: number;
+            identities: components["schemas"]["IdentityCounts"];
+            /** Last Received At */
+            last_received_at: string | null;
+            sessions: components["schemas"]["SessionCounts"];
+            /** Unassigned Sessions */
+            unassigned_sessions: number;
         };
         /** InitialWorkspaceSummary */
         InitialWorkspaceSummary: {
@@ -40175,6 +40357,13 @@ export interface components {
             archived: boolean;
             /** Id */
             id: string;
+        };
+        /** SessionCounts */
+        SessionCounts: {
+            /** Last 24H */
+            last_24h: number;
+            /** Total */
+            total: number;
         };
         /** SessionFileEntry */
         SessionFileEntry: {
@@ -63922,6 +64111,195 @@ export interface operations {
             };
         };
     };
+    list_identities_api_admin_telemetry_identities_get: {
+        parameters: {
+            query?: {
+                unassigned?: boolean;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientIdentityList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assign_identity_api_admin_telemetry_identities__identity_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                identity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignIdentityRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignedIdentityResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unassign_identity_api_admin_telemetry_identities__identity_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                identity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ingest_status_api_admin_telemetry_ingest_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestStatusResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     usage_kpis_api_admin_telemetry_kpis_get: {
         parameters: {
             query?: {
@@ -80745,6 +81123,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OkResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receive_api_otlp_v1__signal__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                signal: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OTLP export response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-protobuf": unknown;
                 };
             };
             /** @description Not authenticated */
