@@ -6791,6 +6791,18 @@ class TestSessionAnalysisSmoke:
         assert body["reason"] is not None
 
 
+class TestOtlpIngestSmoke:
+    COVERED_ROUTES = {"POST /api/otlp/v1/{signal}"}
+
+    def test_ingest_answers_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        r = c.post("/api/otlp/v1/metrics", content=b"\x0a\x00", headers={**h, "Content-Type": "application/x-protobuf"})
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
+        else:
+            assert r.status_code == 200
+
+
 class TestUiPreviewsSmoke:
     COVERED_ROUTES = {
         "GET /api/ui-previews/{key}",

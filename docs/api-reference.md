@@ -6704,6 +6704,10 @@ fanned out into group members' installs and cannot be uninstalled
   the body is even validated. The `/chat` page only sends this when both
   are true, stamped as `data-web-journey-metrics` on `<body>`.
 
+### `/api/otlp/v1` — Session telemetry ingest
+
+- /api/otlp/v1/{signal} — `POST`: OTLP/HTTP protobuf export from Claude Code and Codex (`logs`, `traces`; `metrics` accepted and discarded). Any valid token; a `telemetry`-scoped token works only here. 8 MB after decompression, 8 concurrent requests per process, `503` + `Retry-After` when busy. Postgres only (`501` on DuckDB).
+
 ### `/api/upload` — Session and artifact upload
 
 - /api/upload/artifacts
