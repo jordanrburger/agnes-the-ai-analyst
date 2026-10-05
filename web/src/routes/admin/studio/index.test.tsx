@@ -118,7 +118,16 @@ describe('StudioIndexPage', () => {
     await screen.findByText('Data packages')
     expect(screen.queryByRole('radio', { name: 'Table view' })).toBeNull()
     expect(screen.queryByRole('table')).toBeNull()
-    expect(screen.getByRole('link', { name: 'Data packages' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /Data packages/ })).toHaveAttribute(
+      'href',
+      '/admin/studio/data-packages',
+    )
+  })
+
+  it('links the subtitle too, so a middle-click anywhere in the text opens a new tab', async () => {
+    mount()
+    await screen.findByText('Build a data package')
+    expect(screen.getByText('Build a data package').closest('a')).toHaveAttribute(
       'href',
       '/admin/studio/data-packages',
     )
