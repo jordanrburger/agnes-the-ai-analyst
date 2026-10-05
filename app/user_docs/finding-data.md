@@ -57,7 +57,7 @@ This choice only matters if you work with {{ brand }} from the command line or C
 
 ## Table detail pages
 
-To open a table, open its data package in the Library and click the table name. A table page shows:
+To open a table, open its data package in the Library, expand the table's row and choose **Open table page**. A table page shows:
 
 - **Columns**: names, types, and whether a column can be empty. A **masked** label means an access policy hides that column's values from you.
 - **Preview data**: a small sample of real rows.

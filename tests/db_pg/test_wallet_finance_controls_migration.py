@@ -174,13 +174,13 @@ def test_muted_kinds_migration_adds_empty_default_and_downgrades(pg_engine):
     from alembic import command
 
     cfg = _config(str(pg_engine.url))
-    command.upgrade(cfg, "0199_memory_signals")
+    command.upgrade(cfg, "0200_client_sessions_identity_ix")
     with pg_engine.begin() as conn:
         conn.execute(sa.text("INSERT INTO wallet_notice_settings (user_id, email_mode) VALUES ('u1', 'all')"))
-    command.upgrade(cfg, "0200_wallet_notice_muted_kinds")
+    command.upgrade(cfg, "0201_wallet_notice_muted_kinds")
     column = _columns(pg_engine, "wallet_notice_settings")["muted_kinds"]
     assert column["nullable"] is False
     with pg_engine.begin() as conn:
         assert conn.execute(sa.text("SELECT muted_kinds FROM wallet_notice_settings")).scalar() == []
-    command.downgrade(cfg, "0199_memory_signals")
+    command.downgrade(cfg, "0200_client_sessions_identity_ix")
     assert "muted_kinds" not in _columns(pg_engine, "wallet_notice_settings")

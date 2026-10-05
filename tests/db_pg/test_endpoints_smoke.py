@@ -5833,6 +5833,8 @@ KNOWN_UNTESTED = {
     "GET /api/admin/design-systems/examples",
     "GET /artifacts",
     "GET /artifacts/design-systems",
+    "GET /artifacts/content-systems",
+    "GET /artifacts/content-systems/{ref}",
     "GET /artifacts/handoff",
     "GET /artifacts/{artifact_id}",
     # The "Ask Agnes" companion page — access matrix, refusal states and
@@ -6831,6 +6833,44 @@ class TestSessionAnalysisSmoke:
         body = r.json()
         assert body["status"] == "skipped"
         assert body["reason"] is not None
+
+
+class TestOtlpIngestSmoke:
+    COVERED_ROUTES = {"POST /api/otlp/v1/{signal}"}
+
+    def test_ingest_answers_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        r = c.post("/api/otlp/v1/metrics", content=b"\x0a\x00", headers={**h, "Content-Type": "application/x-protobuf"})
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
+        else:
+            assert r.status_code == 200
+
+
+class TestTelemetryIngestAdminSmoke:
+    COVERED_ROUTES = {
+        "GET /api/admin/telemetry/ingest",
+        "GET /api/admin/telemetry/identities",
+        "PUT /api/admin/telemetry/identities/{identity_id}",
+        "DELETE /api/admin/telemetry/identities/{identity_id}",
+    }
+
+    def test_routes_answer_per_backend(self, seeded_app_both):
+        s = seeded_app_both
+        c, h = s["client"], _admin_headers(s)
+        reads = (
+            c.get("/api/admin/telemetry/ingest", headers=h),
+            c.get("/api/admin/telemetry/identities", headers=h),
+        )
+        put = c.put("/api/admin/telemetry/identities/nope", json={"user": "admin@test.com"}, headers=h)
+        delete = c.delete("/api/admin/telemetry/identities/nope", headers=h)
+        if s["backend"] == "duckdb":
+            for r in (*reads, put, delete):
+                assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+            return
+        for r in reads:
+            assert r.status_code == 200, r.text
+        assert put.status_code == 404 and delete.status_code == 404
 
 
 class TestUiPreviewsSmoke:

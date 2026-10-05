@@ -1731,15 +1731,6 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     transition: color var(--rdet-motion);
 }
 
-/* The name is a link to the table's own page, and it tints when the pointer is
-   on THE LINK — not when it is anywhere in the row. Row-wide, the tint made a
-   link look armed while the click would actually have opened the accordion. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__name:hover {
-    color: var(--kind);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-}
-
 /* The description gets the full row width on its own line, and two lines of
    it — it is the only part of a row that says what the table is FOR. */
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__desc {

@@ -8732,7 +8732,7 @@ function _persistableSelection(selection) {
 function _persistableAttachments(items) {
   return (Array.isArray(items) ? items : [])
     .filter((a) => a && a.status === "ready" && a.path)
-    .map((a) => ({ uploadName: a.uploadName, path: a.path, kind: a.kind }));
+    .map((a) => ({ uploadName: a.uploadName, path: a.path, kind: a.kind, uploadId: a.uploadId || null, uploadChatId: a.uploadChatId || null }));
 }
 
 function _rehydratePendingSubmits(chatId) {
@@ -12458,7 +12458,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
       // and is still worth keeping (review on #2701).
       const readyFiles = (pendingAttachments || [])
         .filter((a) => a.status === "ready" && a.path)
-        .map((a) => ({ uploadName: a.uploadName, path: a.path, kind: a.kind }));
+        .map((a) => ({ uploadName: a.uploadName, path: a.path, kind: a.kind, uploadId: a.uploadId || null, uploadChatId: a.uploadChatId || null }));
       _stashDraftForSignIn(currentChatId, { typed: text, attachments: readyFiles, artifacts: pendingArtifacts });
     }
     // For every OTHER failure, no status pill. It is the thread's error
@@ -12942,7 +12942,7 @@ function _restoreRefusedSubmit(id) {
     ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n\n" + text : text;
     autosizeComposer();
   }
-  for (const f of files) ChatAttachments.addUploaded({ uploadName: f.uploadName, path: f.path, kind: f.kind, uploadChatId: p.chatId });
+  for (const f of files) ChatAttachments.addUploaded({ uploadName: f.uploadName, path: f.path, kind: f.kind, uploadChatId: p.chatId, uploadId: f.uploadId || null });
   if (picker && arts.length) picker.restore(arts);
   if (p.selection) _restoreDockSelection(p.selection);
   return true;
@@ -14088,7 +14088,7 @@ const ChatAttachments = (() => {
    *  Returns false (with the same toast ``add()`` shows) when the strip is
    *  already full — the file is on the server either way, only the chip is
    *  refused. */
-  function addUploaded({ uploadName, path, kind, deliveryWarning = null, uploadChatId = null }) {
+  function addUploaded({ uploadName, path, kind, deliveryWarning = null, uploadChatId = null, uploadId = null }) {
     if (_items.length >= MAX_ITEMS) {
       showToast(`Up to ${MAX_ITEMS} attachments per message.`, "warn");
       return false;
@@ -14099,6 +14099,7 @@ const ChatAttachments = (() => {
       file: null,
       uploadName,
       uploadChatId,
+      uploadId,
       kind,
       status: "ready",
       path,
@@ -14547,6 +14548,8 @@ if (_recoveredDraftAttachments.length) {
       uploadName: String(a.uploadName || a.path || "file"),
       path: String(a.path),
       kind: a.kind || "document",
+      uploadId: a.uploadId || null,
+      uploadChatId: a.uploadChatId || null,
       status: "ready",
       promise: null,
       previewUrl: null,
@@ -14938,6 +14941,7 @@ if (_recoveredDraftAttachments.length) {
             kind: "data",
             deliveryWarning: data.delivery_warning || null,
             uploadChatId: chatId,
+            uploadId: data.upload_id || null,
           });
         } else {
           let msg = "Upload failed.";
@@ -15266,6 +15270,7 @@ if (_recoveredDraftAttachments.length) {
             kind,
             deliveryWarning: data.delivery_warning || null,
             uploadChatId: chatId,
+            uploadId: data.upload_id || null,
           });
         } else {
           let msg = "Upload failed.";
@@ -15444,6 +15449,7 @@ if (_recoveredDraftAttachments.length) {
       ChatAttachments.restore([
         {
           id: `att-existing-${data.id}`,
+          uploadId: data.id,
           uploadName: data.filename,
           uploadChatId: chatId,
           path: `uploads/${data.filename}`,

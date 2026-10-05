@@ -401,6 +401,22 @@ _Avoid_: Analyst, finance operator
 The pending money a control does not stop — signed Wallet Purchases that can still settle after a freeze, block or revocation.
 _Avoid_: Risk, outstanding amount
 
+## Session Telemetry
+
+Coding-agent sessions Agnes receives over OpenTelemetry.
+
+**Client Identity**:
+Who a coding-agent client says it is — an account id, an e-mail, or an install id — recorded when a session arrives with a shared token. An admin assigns it to an account.
+_Avoid_: user, device
+
+**Claimed Owner**:
+The account a session is attributed to on a client's word (an e-mail sent with a shared token), not on a person's own token. Replaced when the person's own token or upload arrives.
+_Avoid_: verified owner, assumed owner
+
+**Telemetry Token**:
+A token that only the session telemetry endpoint accepts. The only token that may never expire.
+_Avoid_: OTEL key, ingest key
+
 ## Access
 
 Who may reach what in Agnes, and where the groups that decide it come from.
