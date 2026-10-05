@@ -150,8 +150,7 @@
       "spa": false,
       "title": "Database backend",
       "chrome": "admin",
-      "admin": true,
-      "stylesheets": ["css/admin_database.css"]
+      "admin": true
     },
     {
       "path": "/me/memory-mining",
