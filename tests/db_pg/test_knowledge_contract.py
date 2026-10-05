@@ -819,3 +819,29 @@ def test_contradiction_candidates_unknown_domain_slug_is_empty(k_repo, ops_domai
     _create_with_status(k_repo, "cand", "approved")
 
     assert k_repo.find_contradiction_candidates(new_item_id="seed", domain="no-such-domain") == []
+
+
+def test_find_open_contradiction_matches_the_unordered_pair(k_repo):
+    _create_item(k_repo, "item-a")
+    _create_item(k_repo, "item-b")
+    _create_item(k_repo, "item-c")
+    cid = k_repo.create_contradiction("item-a", "item-b", "they disagree", severity="hard")
+
+    forward = k_repo.find_open_contradiction("item-a", "item-b")
+    backward = k_repo.find_open_contradiction("item-b", "item-a")
+    assert forward is not None and backward is not None
+    assert forward["id"] == backward["id"] == cid
+    assert k_repo.find_open_contradiction("item-a", "item-c") is None
+
+
+def test_find_open_contradiction_ignores_resolved_records(k_repo):
+    _create_item(k_repo, "item-a")
+    _create_item(k_repo, "item-b")
+    cid = k_repo.create_contradiction("item-a", "item-b", "they disagree")
+    k_repo.resolve_contradiction(cid, "admin", "both_valid")
+
+    assert k_repo.find_open_contradiction("item-a", "item-b") is None
+
+    newer = k_repo.create_contradiction("item-a", "item-b", "again")
+    found = k_repo.find_open_contradiction("item-b", "item-a")
+    assert found is not None and found["id"] == newer

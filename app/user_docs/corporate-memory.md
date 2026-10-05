@@ -55,7 +55,7 @@ There are several ways knowledge enters corporate memory. Which ones are active 
 - **From your personal notes**, if you use the CLI. See below.
 - **Memory mining**, if you opt in. See the next section.
 
-By default, an automatically detected item doesn't reach other people's agents until an admin approves it. Your admin can choose a different policy for your instance. Admins also merge duplicates and resolve contradictions between items.
+By default, an automatically detected item doesn't reach other people's agents until an admin approves it. Your admin can choose a different policy for your instance. Admins also merge duplicates and resolve contradictions between items. If you add an item that is almost word for word an existing one but negates it or changes a number, it is kept as its own item and flagged for an admin to review as a contradiction, instead of being merged into the original.
 
 ## Memory mining and your consent
 

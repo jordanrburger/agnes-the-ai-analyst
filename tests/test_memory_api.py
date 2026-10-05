@@ -735,6 +735,166 @@ class TestPersonalItemPrivacy:
         assert vote.status_code == 200
 
 
+_APPROVAL_FACT = "In finance, regional managers may approve invoices up to 5000 EUR without a second signature."
+
+
+def _post_memory(client, token, content, category="finance"):
+    return client.post(
+        "/api/memory",
+        json={"title": "Approval limit", "content": content, "category": category},
+        headers=_auth(token),
+    )
+
+
+def _contradictions(client, admin_token, resolved=None):
+    params = {} if resolved is None else {"resolved": resolved}
+    resp = client.get("/api/memory/admin/contradictions", params=params, headers=_auth(admin_token))
+    assert resp.status_code == 200
+    return resp.json()["contradictions"]
+
+
+class TestMemoryCreateContradictingFacts:
+    def test_negated_statement_is_stored_and_flagged(self, seeded_app):
+        c = seeded_app["client"]
+        admin = seeded_app["admin_token"]
+        first = _post_memory(c, admin, _APPROVAL_FACT)
+        assert first.status_code == 201
+        first_id = first.json()["id"]
+
+        second = _post_memory(c, admin, _APPROVAL_FACT.replace("may approve", "may NOT approve"))
+        assert second.status_code == 201
+        body = second.json()
+        assert body["id"] != first_id
+        assert body["duplicate"] is False
+
+        found = _contradictions(c, admin)
+        assert len(found) == 1
+        assert {found[0]["item_a_id"], found[0]["item_b_id"]} == {first_id, body["id"]}
+        assert found[0]["severity"] == "hard"
+        assert "negation" in found[0]["explanation"]
+        assert not found[0]["resolved"]
+
+    def test_tenfold_number_from_another_user_is_stored_and_flagged(self, seeded_app):
+        c = seeded_app["client"]
+        admin = seeded_app["admin_token"]
+        first = _post_memory(c, admin, _APPROVAL_FACT)
+        first_id = first.json()["id"]
+
+        second = _post_memory(c, seeded_app["analyst_token"], _APPROVAL_FACT.replace("5000", "50000"))
+        assert second.status_code == 201
+        assert second.json()["id"] != first_id
+        assert second.json()["duplicate"] is False
+
+        found = _contradictions(c, admin)
+        assert len(found) == 1
+        assert "numeric change" in found[0]["explanation"]
+
+    def test_changed_retention_days_is_stored_and_flagged(self, seeded_app):
+        c = seeded_app["client"]
+        admin = seeded_app["admin_token"]
+        first = _post_memory(c, admin, "Log retention is 42 days for all production services.", "ops")
+        second = _post_memory(c, admin, "Log retention is 7 days for all production services.", "ops")
+        assert second.status_code == 201
+        assert second.json()["id"] != first.json()["id"]
+        assert len(_contradictions(c, admin)) == 1
+
+    def test_new_item_follows_the_normal_status_rules(self, seeded_app):
+        c = seeded_app["client"]
+        admin = seeded_app["admin_token"]
+        _post_memory(c, admin, _APPROVAL_FACT)
+        second = _post_memory(c, admin, _APPROVAL_FACT.replace("5000", "7"))
+        assert second.json()["status"] == "approved"
+
+    def test_true_paraphrase_still_dedups_and_records_nothing(self, seeded_app):
+        c = seeded_app["client"]
+        admin = seeded_app["admin_token"]
+        first = _post_memory(c, admin, _APPROVAL_FACT)
+        second = _post_memory(c, admin, _APPROVAL_FACT.replace("regional managers", "the regional managers"))
+        assert second.json()["id"] == first.json()["id"]
+        assert second.json()["duplicate"] is True
+        assert _contradictions(c, admin) == []
+
+    def test_resubmitting_the_correction_dedups_against_the_stored_correction(self, seeded_app):
+        c = seeded_app["client"]
+        admin = seeded_app["admin_token"]
+        _post_memory(c, admin, _APPROVAL_FACT)
+        negated = _APPROVAL_FACT.replace("may approve", "may NOT approve")
+        stored = _post_memory(c, admin, negated)
+        again = _post_memory(c, admin, negated)
+        assert again.json()["id"] == stored.json()["id"]
+        assert again.json()["duplicate"] is True
+        assert len(_contradictions(c, admin)) == 1
+
+
+class TestAdminCreateContradiction:
+    _FACTS = (
+        "Quarterly forecasts are owned by the planning team and published on the intranet.",
+        "Customer escalations are triaged by the support rota before engineering sees them.",
+    )
+
+    def _items(self, client, admin):
+        return [_post_memory(client, admin, fact).json()["id"] for fact in self._FACTS]
+
+    def _create(self, client, admin, a, b, **extra):
+        body = {"item_a_id": a, "item_b_id": b, "explanation": "they disagree", **extra}
+        return client.post("/api/memory/admin/contradictions", json=body, headers=_auth(admin))
+
+    def test_valid_pair_is_created(self, seeded_app):
+        c, admin = seeded_app["client"], seeded_app["admin_token"]
+        a, b = self._items(c, admin)
+        resp = self._create(c, admin, a, b, severity="soft")
+        assert resp.status_code == 201
+        assert resp.json()["id"].startswith("kc_")
+
+    def test_severity_is_optional(self, seeded_app):
+        c, admin = seeded_app["client"], seeded_app["admin_token"]
+        a, b = self._items(c, admin)
+        assert self._create(c, admin, a, b).status_code == 201
+
+    def test_self_pair_is_rejected(self, seeded_app):
+        c, admin = seeded_app["client"], seeded_app["admin_token"]
+        a, _ = self._items(c, admin)
+        assert self._create(c, admin, a, a).status_code == 422
+        assert _contradictions(c, admin) == []
+
+    def test_unknown_severity_is_rejected(self, seeded_app):
+        c, admin = seeded_app["client"], seeded_app["admin_token"]
+        a, b = self._items(c, admin)
+        assert self._create(c, admin, a, b, severity="nonsense-sev").status_code == 422
+        assert _contradictions(c, admin) == []
+
+    def test_second_open_record_for_the_pair_is_a_conflict(self, seeded_app):
+        c, admin = seeded_app["client"], seeded_app["admin_token"]
+        a, b = self._items(c, admin)
+        first = self._create(c, admin, a, b, severity="hard")
+        assert first.status_code == 201
+        repeat = self._create(c, admin, a, b, severity="hard")
+        assert repeat.status_code == 409
+        assert first.json()["id"] in repeat.json()["detail"]
+        swapped = self._create(c, admin, b, a, severity="hard")
+        assert swapped.status_code == 409
+        assert len(_contradictions(c, admin)) == 1
+
+    def test_resolved_pair_allows_a_new_record(self, seeded_app):
+        c, admin = seeded_app["client"], seeded_app["admin_token"]
+        a, b = self._items(c, admin)
+        first = self._create(c, admin, a, b)
+        resolve = c.post(
+            f"/api/memory/admin/contradictions/{first.json()['id']}/resolve",
+            json={"resolution": "both_valid"},
+            headers=_auth(admin),
+        )
+        assert resolve.status_code == 200
+        again = self._create(c, admin, a, b)
+        assert again.status_code == 201
+        assert again.json()["id"] != first.json()["id"]
+
+    def test_unknown_item_still_404s(self, seeded_app):
+        c, admin = seeded_app["client"], seeded_app["admin_token"]
+        a, _ = self._items(c, admin)
+        assert self._create(c, admin, a, "no-such-item").status_code == 404
+
+
 class TestAdminContradictionsExcludePersonal:
     """Verify exclude_personal param on GET /api/memory/admin/contradictions."""
 

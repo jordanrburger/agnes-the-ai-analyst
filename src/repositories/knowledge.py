@@ -887,6 +887,19 @@ class KnowledgeRepository:
             [resolved_by, now, resolution, contradiction_id],
         )
 
+    def find_open_contradiction(self, item_a_id: str, item_b_id: str) -> dict[str, Any] | None:
+        result = self.conn.execute(
+            """SELECT * FROM knowledge_contradictions
+            WHERE COALESCE(resolved, FALSE) = FALSE
+              AND ((item_a_id = ? AND item_b_id = ?) OR (item_a_id = ? AND item_b_id = ?))
+            ORDER BY detected_at DESC LIMIT 1""",
+            [item_a_id, item_b_id, item_b_id, item_a_id],
+        ).fetchone()
+        row = self._row_to_dict(result)
+        if row is not None:
+            self._decode_suggested_resolution(row)
+        return row
+
     def get_contradiction(self, contradiction_id: str) -> Optional[Dict[str, Any]]:
         result = self.conn.execute(
             "SELECT * FROM knowledge_contradictions WHERE id = ?",

@@ -797,6 +797,25 @@ class KnowledgePgRepository:
                 {"rb": resolved_by, "now": now, "res": resolution, "id": contradiction_id},
             )
 
+    def find_open_contradiction(self, item_a_id: str, item_b_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        """SELECT * FROM knowledge_contradictions
+                        WHERE COALESCE(resolved, FALSE) = FALSE
+                          AND ((item_a_id = :a AND item_b_id = :b) OR (item_a_id = :b AND item_b_id = :a))
+                        ORDER BY detected_at DESC LIMIT 1"""
+                    ),
+                    {"a": item_a_id, "b": item_b_id},
+                )
+                .mappings()
+                .first()
+            )
+        if row is None:
+            return None
+        return self._decode_suggested_resolution(self._normalize_row(dict(row)))
+
     def get_contradiction(self, contradiction_id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
             row = (

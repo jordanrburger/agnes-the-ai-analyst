@@ -30,6 +30,7 @@ import re
 import string
 import sys
 import tempfile
+from collections import Counter
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -132,6 +133,58 @@ def _find_duplicate_in_category(
         if _is_duplicate_content(normalized_candidate, normalized_existing):
             return item_id
     return None
+
+
+_NEGATION_WORDS = frozenset({"not", "no", "never", "cannot", "without", "none", "nobody", "nothing", "neither", "nor"})
+_WORD_PATTERN = re.compile(r"[a-z']+")
+_NUMBER_PATTERN = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def _negations(normalized: str) -> Counter:
+    return Counter(
+        word
+        for word in _WORD_PATTERN.findall(normalized.replace("\u2019", "'"))
+        if word in _NEGATION_WORDS or word.endswith("n't")
+    )
+
+
+def _numbers(normalized: str) -> Counter:
+    return Counter(token.replace(",", "") for token in _NUMBER_PATTERN.findall(normalized))
+
+
+def _contradiction_reasons(candidate: str, existing: str) -> list[str]:
+    normalized_candidate = _normalize_dedup_text(candidate)
+    normalized_existing = _normalize_dedup_text(existing)
+    if not normalized_candidate or not normalized_existing:
+        return []
+    reasons: list[str] = []
+    if _negations(normalized_candidate) != _negations(normalized_existing):
+        reasons.append("negation")
+    if _numbers(normalized_candidate) != _numbers(normalized_existing):
+        reasons.append("numeric_change")
+    return reasons
+
+
+def _find_duplicate_or_contradictions(
+    content: str,
+    category: str | None,
+    catalog_items: dict[str, dict],
+) -> tuple[str | None, list[tuple[str, list[str]]]]:
+    normalized_candidate = _normalize_dedup_text(content)
+    if not normalized_candidate:
+        return None, []
+    contradictions: list[tuple[str, list[str]]] = []
+    for item_id, item in catalog_items.items():
+        if item.get("category") != category:
+            continue
+        existing_content = item.get("content")
+        if not _is_duplicate_content(normalized_candidate, _normalize_dedup_text(existing_content)):
+            continue
+        reasons = _contradiction_reasons(content, existing_content)
+        if not reasons:
+            return item_id, []
+        contradictions.append((item_id, reasons))
+    return None, contradictions
 
 
 # Fields preserved across re-collections when item already exists
