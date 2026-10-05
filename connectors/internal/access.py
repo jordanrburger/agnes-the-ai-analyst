@@ -617,94 +617,17 @@ _TABLE_REF_RE = re.compile(
 )
 
 
-def _strip_dollar_quotes(sql: str) -> str:
+def _strip_sql_noise(sql: str) -> str:
     out: list[str] = []
     copied = 0
     for span in duckdb_sql_spans(sql):
-        if span.kind == "literal" and span.closed and sql.startswith("$", span.start):
-            out.append(sql[copied : span.start])
-            out.append("''")
-            copied = span.end
+        if span.kind == "identifier" or not span.closed:
+            continue
+        out.append(sql[copied : span.start])
+        out.append("''" if span.kind == "literal" else " ")
+        copied = span.end
     out.append(sql[copied:])
     return "".join(out)
-
-
-# DuckDB Postgres-style escape strings: E'...' / e'...' where a backslash
-# escapes the next char (so `E'\''` is the literal `'`). The plain single-quote
-# regex mis-lexes these (it treats the escaped `'` as a real close), so strip
-# them explicitly too. Together with the dollar-quote form these are the known
-# lexer-desync vectors against a regex string-stripper; the PRIMARY defense for
-# non-admin queries is allowlist-by-construction (see
-# _materialized_internal_duckdb_from_duckdb) — this keeps the routing scan and
-# the denylist honest as defense-in-depth.
-#
-# ReDoS note (security audit F5): the body alternation MUST keep its branches
-# mutually exclusive so the regex engine has exactly one way to tokenise every
-# character. The earlier form `(?:\\.|''|[^'])*` let a lone backslash match
-# BOTH `\\.` and `[^']`, so a long run of backslashes produced exponential
-# backtracking and pinned a CPU (single-worker DoS). The `[^'\\]` first branch
-# below can never match a backslash, so `\\.` is the only path for one — linear
-# time. Keep the branches disjoint if you ever edit this.
-_SQL_ESCAPE_STRING_RE = re.compile(r"(?<![A-Za-z0-9_])[eE]'(?:[^'\\]|\\.|'')*'")
-
-# Single-quoted SQL string literals (with `''` escape handling). Stripped
-# before reference detection so a non-admin can't trigger the internal
-# privileged code path by smuggling the alias inside a literal.
-_SQL_STRING_LITERAL_RE = re.compile(r"'(?:''|[^'])*'")
-
-# SQL comments — block `/* … */` and `--` line forms. Stripped so a
-# comment-wrapped table name (`/**/users/**/`) can't slip past the
-# identifier scan downstream.
-#
-# ReDoS note (security audit F5): the block-comment pattern used to be a
-# single regex, ``/\*[\s\S]*?\*/``, applied with ``.sub(" ", s)``. An
-# unterminated ``/*`` repeated many times is quadratic: `.sub()` retries the
-# lazy body from every opener, rescanning to the next `*/` (or end of string)
-# each time. ``_strip_block_comments`` below finds the same leftmost-match
-# result without backtracking: on the FIRST opener with no closer, stop
-# entirely -- a later opener's closer-search window is a SUBSET of an
-# earlier failed one's (it starts later, same end), so if nothing closes the
-# first opener, nothing can close any later one either. Two `/*` can never
-# overlap (the second character of one would have to be the first of the
-# next, but it is fixed as `*`), so `str.find` naturally returns each opener
-# once, left to right.
-_SQL_LINE_COMMENT_RE = re.compile(r"--[^\n]*")
-
-
-def _strip_block_comments(sql: str) -> str:
-    """Equivalent to the old ``_SQL_BLOCK_COMMENT_RE.sub(" ", sql)``, but linear."""
-    opener_pos = sql.find("/*")
-    if opener_pos == -1:
-        return sql
-    out: list[str] = []
-    copied = 0  # sql[:copied] is already accounted for in `out`.
-    while opener_pos != -1:
-        # The closer must start at least 2 characters after the opener, so
-        # "/*/" is not a complete comment (there is no room for both).
-        closer_end = sql.find("*/", opener_pos + 2)
-        if closer_end == -1:
-            break
-        closer_end += 2
-        out.append(sql[copied:opener_pos])
-        out.append(" ")
-        copied = closer_end
-        opener_pos = sql.find("/*", closer_end)
-    out.append(sql[copied:])
-    return "".join(out)
-
-
-def _strip_sql_noise(sql: str) -> str:
-    """Strip string literals + block + line comments so the identifier
-    scanners that follow see only structural SQL. Order matters: dollar-quoted
-    and E'' escape strings first (their bodies can contain `'` and would desync
-    the single-quote scanner), then single-quoted literals, then comments.
-    String content is replaced with empty `''` to keep token spacing intact."""
-    s = _strip_dollar_quotes(sql)
-    s = _SQL_ESCAPE_STRING_RE.sub("''", s)
-    s = _SQL_STRING_LITERAL_RE.sub("''", s)
-    s = _strip_block_comments(s)
-    s = _SQL_LINE_COMMENT_RE.sub(" ", s)
-    return s
 
 
 _INTERNAL_ALIAS_NAMES: frozenset[str] = frozenset(t.registry_id.lower() for t in INTERNAL_TABLES)

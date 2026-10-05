@@ -1,7 +1,3 @@
-"""Where DuckDB's own parser splits a SQL statement into code, string
-literals, quoted identifiers and comments. Access checks that read SQL as text
-use these spans, so they see the statement DuckDB executes."""
-
 from __future__ import annotations
 
 import re
@@ -200,14 +196,14 @@ def _skip_number(sql: str, number: re.Match[str]) -> int:
     return end
 
 
-def duckdb_sql_spans(sql: str) -> list[DuckdbSqlSpan]:
+def duckdb_sql_spans(sql: str, *, backtick_identifiers: bool = False) -> list[DuckdbSqlSpan]:
     lexed = _duckdb_parser_view(sql)
     spans: list[DuckdbSqlSpan] = []
     i, n = 0, len(lexed)
     while i < n:
         ch = lexed[i]
         span = None
-        if ch in ('"', "`"):
+        if ch == '"' or (ch == "`" and backtick_identifiers):
             span = _quoted_span(lexed, i, n)
         elif ch in ("E", "e") and lexed.startswith("'", i + 1):
             span = _string_span(lexed, i, n, backslash_escapes=True)

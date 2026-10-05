@@ -1003,6 +1003,18 @@ class _UnterminatedSqlLiteralError(ValueError):
     """
 
 
+def _hidden_offsets(spans, size: int, *, mask_literals: bool, mask_comments: bool) -> bytearray:
+    hidden = bytearray(size)
+    for span in spans:
+        if (span.kind == "literal" and mask_literals) or (span.kind == "comment" and mask_comments):
+            hidden[span.start : span.end] = b"\x01" * (span.end - span.start)
+    return hidden
+
+
+class _AmbiguousSqlQuotingError(ValueError):
+    pass
+
+
 def _scan_and_mask_sql(
     sql: str,
     *,
@@ -1010,57 +1022,25 @@ def _scan_and_mask_sql(
     strict: bool,
     mask_literals: bool = True,
 ) -> str:
-    """One left-to-right, linear-time pass recognizing every span DuckDB
-    itself treats as opaque, blanking the ones each caller (``_mask_sql_noise``,
-    ``_mask_sql_for_guard``) needs blanked while preserving length and offsets.
-
-    Handles, in priority order at each position (order matters — see below):
-
-    * ``"`` / `` ` `` quoted identifiers — stepped over WITHOUT blanking.
-      Never masked, in any mode: an identifier is always a real name (a
-      catalog/schema/table qualifier, or an alias), never data. This is the
-      one property both call sites below share and the reason this function
-      exists in the first place — see ``_mask_sql_for_guard``'s docstring
-      for why that distinction is the crux of the #1394 fix.
-    * ``'`` single-quoted string literals, with ``''`` escape handling —
-      blanked (delimiters included).
-    * ``$$…$$`` / ``$tag$…$tag$`` dollar-quoted string literals (DuckDB
-      supports these; unlike a single-quoted literal, their body can
-      contain an unescaped ``'``) — blanked. Checked BEFORE the plain
-      single-quote branch reaches any of its body: a ``'`` inside a
-      dollar-quoted span must never be read as opening a *different* string,
-      which would desync the rest of the scan (the same class of bug
-      documented on ``connectors/internal/access.py``'s escape-string
-      regex).
-      ``mask_literals=False`` keeps every literal span VISIBLE while still
-      stepping over it correctly (so a ``--`` or ``/*`` inside a literal is
-      never mistaken for a comment). The qualified-path guards
-      (``_bq_guardrail_inputs`` / ``_sf_guardrail_inputs`` /
-      ``_kbc_guardrail_inputs``) need exactly that: they must see through a
-      comment, but a path-shaped string literal is deliberately still refused
-      there — strict-deny on a security boundary, pinned by
-      ``tests/test_api_query_rbac_bq_path.py::test_string_literal_matching_bq_path_rejected_403``.
-    * ``--`` line comments and nested ``/* */`` block comments — blanked
-      only when ``mask_comments`` is true. DuckDB nests block comments
-      (verified empirically: ``/* a /* b */ c */`` parses as ONE comment,
-      ``/* a /* b */`` alone is a parser error), so the depth counter below
-      is required for correctness, not just extra caution — a non-nesting
-      scanner would close on the first inner ``*/`` and un-comment real SQL
-      that DuckDB itself still treats as commented out. DuckDB does NOT
-      treat ``#`` as a comment opener, so this scanner never does either —
-      the BigQuery ``#`` comment style is handled by the engine-accurate
-      lexer in ``src/sql_masking.py`` instead.
-
-    ``strict`` — see ``_UnterminatedSqlLiteralError``.
-    """
-    out = list(sql)
-    for span in duckdb_sql_spans(sql):
-        if not span.closed and strict:
-            raise _UnterminatedSqlLiteralError(span.unterminated_message)
-        if (span.kind == "literal" and mask_literals) or (span.kind == "comment" and mask_comments):
-            for k in range(span.start, span.end):
-                out[k] = " "
-    return "".join(out)
+    duckdb_spans = duckdb_sql_spans(sql)
+    if strict:
+        for span in duckdb_spans:
+            if not span.closed:
+                raise _UnterminatedSqlLiteralError(span.unterminated_message)
+    hidden = _hidden_offsets(duckdb_spans, len(sql), mask_literals=mask_literals, mask_comments=mask_comments)
+    if strict and "`" in sql:
+        backtick_hidden = _hidden_offsets(
+            duckdb_sql_spans(sql, backtick_identifiers=True),
+            len(sql),
+            mask_literals=mask_literals,
+            mask_comments=mask_comments,
+        )
+        if backtick_hidden != hidden:
+            raise _AmbiguousSqlQuotingError(
+                "backticks enclose a quote or comment marker, which DuckDB and backtick-quoting engines "
+                "read differently"
+            )
+    return "".join(" " if flag else ch for ch, flag in zip(sql, hidden))
 
 
 def _mask_sql_noise(sql: str) -> str:
@@ -1070,9 +1050,9 @@ def _mask_sql_noise(sql: str) -> str:
     that live inside quoted values or comments — `SELECT 'extract(' AS tag,
     x FROM orders` used to read that literal `(` as a function-argument list
     and drop the genuine `FROM orders` (Devin Review on #1121). Double-quoted
-    and backticked spans are identifiers, not literals, so they are skipped
-    over intact: their contents stay matchable as part of a table path, and a
-    quote inside them can't open a phantom literal.
+    spans are identifiers, not literals, so they are skipped over intact:
+    their contents stay matchable as part of a table path, and a quote inside
+    them can't open a phantom literal.
 
     Thin, non-strict wrapper over ``_scan_and_mask_sql`` — this caller is
     best-effort audit tagging, not a security guard, so an unterminated span
@@ -1113,7 +1093,7 @@ def _mask_sql_for_guard(sql: str, *, mask_comments: bool) -> str:
       ``mask_comments=False``.
 
     Quoted identifiers (``"..."``, `` `...` ``) are NEVER masked, in either
-    mode — see ``_scan_and_mask_sql``'s docstring. For the catalog gate this
+    mode. For the catalog gate this
     is the whole point: ``"keboola"."x"`` is a genuine catalog-qualified
     reference (pinned by ``test_quoted_catalog_qualified_ref_is_403``), not
     data, and masking it would trade a false-positive bug for a real bypass.
@@ -1132,11 +1112,8 @@ def _mask_sql_for_guard(sql: str, *, mask_comments: bool) -> str:
     """
     try:
         return _scan_and_mask_sql(sql, mask_comments=mask_comments, strict=True)
-    except _UnterminatedSqlLiteralError:
-        raise HTTPException(
-            status_code=400,
-            detail="Malformed SQL: an unterminated string literal, quoted identifier, or comment",
-        ) from None
+    except (_UnterminatedSqlLiteralError, _AmbiguousSqlQuotingError) as exc:
+        raise HTTPException(status_code=400, detail=f"Malformed SQL: {exc}") from None
 
 
 def _mask_comments_for_path_scan(sql: str) -> str:
@@ -1160,11 +1137,8 @@ def _mask_comments_for_path_scan(sql: str) -> str:
     """
     try:
         return _scan_and_mask_sql(sql, mask_comments=True, strict=True, mask_literals=False)
-    except _UnterminatedSqlLiteralError:
-        raise HTTPException(
-            status_code=400,
-            detail="Malformed SQL: an unterminated string literal, quoted identifier, or comment",
-        ) from None
+    except (_UnterminatedSqlLiteralError, _AmbiguousSqlQuotingError) as exc:
+        raise HTTPException(status_code=400, detail=f"Malformed SQL: {exc}") from None
 
 
 def _enclosing_calls(masked: str, positions: list) -> dict:

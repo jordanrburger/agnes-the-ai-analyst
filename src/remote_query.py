@@ -217,11 +217,11 @@ def _mask_comments_duckdb(body: str, *, mask_literals: bool) -> str:
     comment: whatever follows the opener must never be silently treated as
     commented out.
     """
-    from app.api.query import _scan_and_mask_sql, _UnterminatedSqlLiteralError
+    from app.api.query import _AmbiguousSqlQuotingError, _scan_and_mask_sql, _UnterminatedSqlLiteralError
 
     try:
         return _scan_and_mask_sql(body, mask_comments=True, strict=True, mask_literals=mask_literals)
-    except _UnterminatedSqlLiteralError as exc:
+    except (_UnterminatedSqlLiteralError, _AmbiguousSqlQuotingError) as exc:
         raise RemoteQueryError(
             f"Malformed SQL: {exc}",
             error_type="query_error",
