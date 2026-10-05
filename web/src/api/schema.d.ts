@@ -22453,6 +22453,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/upload/sessions/{filename}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Retract Session
+         * @description Delete one of the caller's own uploaded session transcripts.
+         *
+         *     Removes the stored file and everything derived from it (facets, usage
+         *     turns, processor state, annotations, usage events). Idempotent: a
+         *     transcript that is not there answers 200 with zero counts. Only the
+         *     caller's own directory is ever touched.
+         */
+        delete: operations["retract_session_api_upload_sessions__filename__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/user/cowork-bundle": {
         parameters: {
             query?: never;
@@ -40202,6 +40227,19 @@ export interface components {
             id: string;
             /** Title */
             title: string;
+        };
+        /** SessionRetractResponse */
+        SessionRetractResponse: {
+            /** Failed */
+            failed: string[];
+            /** Filename */
+            filename: string;
+            /** Removed */
+            removed: {
+                [key: string]: number;
+            };
+            /** Status */
+            status: string;
         };
         /** SetCredentialBody */
         SetCredentialBody: {
@@ -85016,6 +85054,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retract_session_api_upload_sessions__filename__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionRetractResponse"];
                 };
             };
             /** @description Not authenticated */

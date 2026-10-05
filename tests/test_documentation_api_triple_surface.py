@@ -3249,6 +3249,11 @@ _EXEMPT: dict[str, str] = {
         "/api/upload/sessions and /api/upload/local-md endpoints; no standalone "
         "CLI subcommand or MCP analogue"
     ),
+    "/api/upload/sessions/{filename}": (
+        "removes the caller's own uploaded session transcript — called by "
+        "`agnes mark-private` and `agnes push` (client-side delivery mechanism, like "
+        "/api/upload/sessions); no standalone CLI subcommand or MCP analogue"
+    ),
     # Wave 2, Task 3. System-to-system only: apps-runner holds the Docker
     # socket but no database access, so this is its ONLY path to an audit_log
     # row. Authenticated by the shared X-Runner-Token, never a user session —

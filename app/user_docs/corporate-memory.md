@@ -84,4 +84,4 @@ If you work with the {{ brand }} CLI (see [The {{ brand }} CLI and Claude Code](
 - `agnes pull` writes the memory you have access to into your workspace. Claude Code loads it automatically at the start of every session. Run `agnes pull` again to refresh it.
 - Your workspace's `.claude/CLAUDE.local.md` holds your personal notes. It is uploaded to the server when you run `agnes push`, and your instance may use it as a source of candidate knowledge. Don't keep anything there that you wouldn't want an admin to review.
 - `agnes search "<words>"` searches documents, knowledge, metrics, glossary terms and tables in one go.
-- Type `/agnes-private` in a Claude Code session to keep that session's transcript from being uploaded. Do it early, because uploads that have already finished aren't undone.
+- Type `/agnes-private` in a Claude Code session to keep that session's transcript from being uploaded. It also removes any copy of that session that was already uploaded.

@@ -815,6 +815,7 @@ POSTURE: dict[str, str] = {
     "DELETE /auth/tokens/{token_id}": "token.revoke",
     "POST /auth/tokens": "token.create",
     # -- app.api.upload --------------------------------------------------------
+    "DELETE /api/upload/sessions/{filename}": "session.retract",
     "POST /api/upload/artifacts": "artifact.upload",
     "POST /api/upload/audit-events": "audit_events.upload",
     "POST /api/upload/local-md": "local_md.upload",
