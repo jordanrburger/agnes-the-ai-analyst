@@ -247,6 +247,7 @@ def pull(
                     "server_only_policied": list(getattr(result, "server_only_policied", []) or []),
                     "passthrough_removed": list(getattr(result, "passthrough_removed", []) or []),
                     "passthrough_unattributed": list(getattr(result, "passthrough_unattributed", []) or []),
+                    "passthrough_quarantine": getattr(result, "passthrough_quarantine", None),
                     # WF-4 (wave 2H) — provenance counters. `getattr` with a
                     # 0 default keeps this endpoint tolerant of duck-typed
                     # `PullResult` stand-ins in tests that predate these
@@ -298,7 +299,9 @@ def pull(
     if passthrough_removed:
         typer.echo(
             passthrough_copies_removed_notice(
-                passthrough_removed, list(getattr(result, "passthrough_unattributed", []) or [])
+                passthrough_removed,
+                list(getattr(result, "passthrough_unattributed", []) or []),
+                getattr(result, "passthrough_quarantine", None),
             ),
             err=True,
         )

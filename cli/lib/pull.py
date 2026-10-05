@@ -39,6 +39,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 import httpx
@@ -163,6 +164,7 @@ class PullResult:
     server_only_policied: list[str] = field(default_factory=list)
     passthrough_removed: list[str] = field(default_factory=list)
     passthrough_unattributed: list[str] = field(default_factory=list)
+    passthrough_quarantine: str | None = None
     # #2536 (follow-up to #1979) — table ids `agnes pull` auto-fetched into
     # `user/snapshots/<table_id>.parquet` this run because they carry an
     # access policy, have no existing local copy, and their estimated scan
@@ -990,6 +992,8 @@ def run_pull(
         # download at all — record the error and bail out empty-handed.
         try:
             resp = api_get("/api/sync/manifest")
+            if resp.status_code == 503:
+                raise ManifestUnavailable(resp)
             resp.raise_for_status()
             manifest = resp.json()
         except Exception as exc:
@@ -1558,9 +1562,11 @@ def run_pull(
                     # keep the per-route breakdown summing to tables_updated.
                     result.tables_via_app += 1
 
-        result.passthrough_removed, result.passthrough_unattributed = _remove_passthrough_local_copies(
-            manifest, server_tables, parquet_dir, snap_dir, local_tables, local_state
-        )
+        (
+            result.passthrough_removed,
+            result.passthrough_unattributed,
+            result.passthrough_quarantine,
+        ) = _remove_passthrough_local_copies(manifest, server_tables, parquet_dir, snap_dir, local_tables, local_state)
 
         # 4a-policy (#2536, follow-up to #1979) — auto-snapshot for
         # access-policied `server_only` tables. Candidates were queued in
@@ -1626,7 +1632,9 @@ def run_pull(
         # its parquet must leave the laptop, otherwise a copy downloaded
         # before the admin flipped the flag keeps a local view alive and the
         # table stays locally queryable despite server-only distribution.
-        server_only_names = {tid for tid, info in server_tables.items() if info.get("server_only")}
+        server_only_names = {
+            tid for tid, info in server_tables.items() if info.get("server_only") and not info.get("stored_withheld")
+        }
         # `server_only` alone doesn't mean a policy is attached (a registry
         # table can be globally server_only with no policy at all) -- kept
         # separate so the pull hint below doesn't call an unpolicied
@@ -2298,6 +2306,43 @@ def _local_snapshot_identity(snap_dir: Path, table_id: str) -> str | None:
     return meta.table_id
 
 
+PASSTHROUGH_QUARANTINE_DIR = ".passthrough-quarantine"
+
+
+class ManifestUnavailable(Exception):
+    def __init__(self, resp: Any) -> None:
+        retry_after = (getattr(resp, "headers", None) or {}).get("Retry-After") or "a few"
+        try:
+            detail = (resp.json() or {}).get("detail") or {}
+        except (ValueError, AttributeError):
+            detail = {}
+        reason = detail.get("error") if isinstance(detail, dict) else None
+        super().__init__(
+            f"the server could not decide what this workspace may hold (HTTP 503{', ' + reason if reason else ''}); "
+            f"nothing was changed locally. Retry `agnes pull` in {retry_after} seconds."
+        )
+
+
+def _quarantine_snapshots(snap_dir: Path, names: list[str]) -> tuple[list[str], str | None]:
+    if not names:
+        return [], None
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    target = snap_dir / PASSTHROUGH_QUARANTINE_DIR / stamp
+    moved: list[str] = []
+    with snapshot_lock(snap_dir):
+        for name in names:
+            files = [p for p in (snap_dir / f"{name}.parquet", snap_dir / f"{name}.meta.json") if p.exists()]
+            if not files:
+                continue
+            target.mkdir(parents=True, exist_ok=True)
+            for path in files:
+                shutil.move(str(path), str(target / path.name))
+            moved.append(name)
+    if not moved:
+        return [], None
+    return moved, str(target.relative_to(snap_dir.parent.parent))
+
+
 def _remove_passthrough_local_copies(
     manifest: dict,
     server_tables: dict,
@@ -2305,13 +2350,14 @@ def _remove_passthrough_local_copies(
     snap_dir: Path,
     local_tables: dict,
     local_state: dict,
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], str | None]:
     passthrough = manifest.get("source_passthrough")
     keys = set((passthrough or {}).get("bigquery") or []) if isinstance(passthrough, dict) else set()
-    first_passthrough_pull = bool(keys) and not local_state.get("bigquery_passthrough_seen")
-    local_state["bigquery_passthrough_seen"] = bool(keys)
+    seen_before = bool(local_state.get("bigquery_passthrough_seen"))
+    first_passthrough_pull = bool(keys) and not seen_before
+    local_state["bigquery_passthrough_seen"] = seen_before or bool(keys)
     if not keys:
-        return [], []
+        return [], [], None
     keys.update(tid for tid, info in server_tables.items() if info.get("source_passthrough"))
     removed: set[str] = set()
     if parquet_dir.exists():
@@ -2326,23 +2372,23 @@ def _remove_passthrough_local_copies(
             local_tables.pop(stem, None)
             removed.add(stem)
     known = set(server_tables) | _manifest_table_keys(manifest)
-    doomed: dict[str, bool] = {}
+    doomed: list[str] = []
+    untraceable: list[str] = []
     for meta in list_snapshots(snap_dir):
         if meta.table_id in keys or meta.policy_table_id in keys:
-            doomed[meta.name] = False
+            doomed.append(meta.name)
         elif first_passthrough_pull and meta.table_id not in known:
-            doomed[meta.name] = True
-    unattributed: set[str] = set()
+            untraceable.append(meta.name)
     if doomed:
         from cli.snapshot_meta import delete_snapshot
 
         with snapshot_lock(snap_dir):
-            for name, untraceable in doomed.items():
+            for name in doomed:
                 if delete_snapshot(snap_dir, name):
                     removed.add(name)
-                    if untraceable:
-                        unattributed.add(name)
-    return sorted(removed), sorted(unattributed)
+    moved, quarantine = _quarantine_snapshots(snap_dir, sorted(untraceable))
+    removed.update(moved)
+    return sorted(removed), sorted(moved), quarantine
 
 
 def _manifest_table_keys(manifest: dict) -> set[str]:

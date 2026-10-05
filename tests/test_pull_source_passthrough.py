@@ -32,11 +32,31 @@ def _manifest(*, passthrough: bool) -> dict:
     return manifest
 
 
+def _withheld_manifest() -> dict:
+    manifest = _manifest(passthrough=False)
+    manifest["tables"]["mat"]["server_only"] = True
+    manifest["tables"]["mat"]["stored_withheld"] = True
+    manifest["withheld_stored"] = ["bq.fin.mat", "mat"]
+    return manifest
+
+
+def _passthrough_ue_manifest() -> dict:
+    manifest = _manifest(passthrough=False)
+    manifest["tables"]["ue"]["source_passthrough"] = True
+    manifest["source_passthrough"] = {"bigquery": ["bq.fin.ue", "ue"]}
+    return manifest
+
+
 def _serve(monkeypatch, state: dict) -> None:
     def _api_get(path, *args, **kwargs):
         resp = MagicMock()
         resp.status_code = 200
         if path == "/api/sync/manifest":
+            if state.get("unavailable"):
+                resp.status_code = 503
+                resp.headers = {"Retry-After": "5"}
+                resp.json.return_value = {"detail": {"error": "manifest_unavailable"}}
+                return resp
             resp.json.return_value = state["manifest"]
         else:
             resp.json.return_value = {"mandatory": [], "approved": []}
@@ -116,6 +136,9 @@ def test_pull_removes_local_bigquery_copies_once_passthrough_is_on(tmp_path, mon
     assert read_meta(snap_dir, "kb_slice") is not None
     assert result.passthrough_removed == ["adhoc", "cz_recent", "mat", "ue"]
     assert result.passthrough_unattributed == ["adhoc"]
+    quarantine = tmp_path / result.passthrough_quarantine
+    assert quarantine.parent == snap_dir / ".passthrough-quarantine"
+    assert sorted(p.name for p in quarantine.iterdir()) == ["adhoc.meta.json", "adhoc.parquet"]
     assert result.server_only_removed == []
     assert "mat" not in get_sync_state(workspace=tmp_path).get("tables", {})
     assert result.errors == []
@@ -159,3 +182,65 @@ def test_dry_run_removes_nothing(tmp_path, monkeypatch):
     assert (tmp_path / "server" / "parquet" / "mat.parquet").exists()
     assert read_meta(tmp_path / "user" / "snapshots", "cz_recent") is not None
     assert result.passthrough_removed == []
+
+
+def test_a_withheld_stored_result_is_neither_downloaded_nor_deleted(tmp_path, monkeypatch):
+    _seed_local_copies(tmp_path)
+    _serve(monkeypatch, {"manifest": _withheld_manifest()})
+
+    result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+    snap_dir = tmp_path / "user" / "snapshots"
+    assert (tmp_path / "server" / "parquet" / "mat.parquet").exists()
+    assert all(read_meta(snap_dir, name) is not None for name in ("cz_recent", "ue", "adhoc", "kb_slice"))
+    assert result.passthrough_removed == []
+    assert result.server_only_removed == []
+    assert get_sync_state(workspace=tmp_path).get("bigquery_passthrough_seen") is False
+    assert result.errors == []
+
+
+def test_the_review_sequence_purges_unattributed_snapshots_once(tmp_path, monkeypatch):
+    _seed_local_copies(tmp_path)
+    snap_dir = tmp_path / "user" / "snapshots"
+    _snapshot(snap_dir, "kb_q", "kb_q")
+    state = {"manifest": _withheld_manifest()}
+    _serve(monkeypatch, state)
+
+    first = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+    assert first.passthrough_removed == []
+    assert read_meta(snap_dir, "kb_q") is not None
+
+    state["manifest"] = _passthrough_ue_manifest()
+    second = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+    assert second.passthrough_unattributed == ["adhoc", "kb_q"]
+    assert get_sync_state(workspace=tmp_path)["bigquery_passthrough_seen"] is True
+
+    state["manifest"] = _manifest(passthrough=False)
+    run_pull(server_url="http://x", token="t", workspace=tmp_path)
+    assert get_sync_state(workspace=tmp_path)["bigquery_passthrough_seen"] is True
+
+    _snapshot(snap_dir, "sf_slice", "sf_slice")
+    _snapshot(snap_dir, "dbx_slice", "dbx_slice")
+    state["manifest"] = _passthrough_ue_manifest()
+    fourth = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+    assert read_meta(snap_dir, "sf_slice") is not None
+    assert read_meta(snap_dir, "dbx_slice") is not None
+    assert fourth.passthrough_unattributed == []
+    assert (tmp_path / "server" / "parquet" / "mat.parquet").exists()
+
+
+def test_an_unavailable_manifest_changes_nothing_and_fails(tmp_path, monkeypatch):
+    _seed_local_copies(tmp_path)
+    before = get_sync_state(workspace=tmp_path)
+    _serve(monkeypatch, {"unavailable": True})
+
+    result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+    snap_dir = tmp_path / "user" / "snapshots"
+    assert [e["stage"] for e in result.errors] == ["manifest"]
+    assert "Retry `agnes pull` in 5 seconds" in result.errors[0]["error"]
+    assert "manifest_unavailable" in result.errors[0]["error"]
+    assert (tmp_path / "server" / "parquet" / "mat.parquet").exists()
+    assert all(read_meta(snap_dir, name) is not None for name in ("cz_recent", "ue", "adhoc", "kb_slice"))
+    assert get_sync_state(workspace=tmp_path) == before

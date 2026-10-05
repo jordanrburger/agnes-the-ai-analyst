@@ -211,16 +211,58 @@ def test_an_unrecorded_parquet_is_served_while_nothing_reads_as_each_person(stor
     assert r.status_code == 204, r.text
 
 
-@pytest.mark.parametrize("record", list(WITHHELD.values()), ids=list(WITHHELD))
-def test_manifest_withholds_and_retracts_a_stale_service_parquet(stored, record):
-    stored.records["bq.ops.mat_svc"] = record
+def test_manifest_retracts_a_service_parquet_built_from_a_passthrough_table(stored):
+    stored.records["bq.ops.mat_svc"] = WITHHELD["passthrough-base"]
 
     body = stored.client.get("/api/sync/manifest", headers=_auth(stored.token)).json()
 
     entry = body["tables"]["mat_svc"]
     assert entry["server_only"] is True
     assert entry["source_passthrough"] is True
+    assert "stored_withheld" not in entry
     assert "mat_svc" in body["source_passthrough"]["bigquery"]
+    assert "mat_svc" not in body.get("withheld_stored", [])
+
+
+def test_manifest_withholds_an_unrecorded_service_parquet_without_retracting_it(stored):
+    stored.records["bq.ops.mat_svc"] = WITHHELD["unrecorded"]
+
+    body = stored.client.get("/api/sync/manifest", headers=_auth(stored.token)).json()
+
+    entry = body["tables"]["mat_svc"]
+    assert entry["server_only"] is True
+    assert entry["stored_withheld"] is True
+    assert "source_passthrough" not in entry
+    assert "mat_svc" in body["withheld_stored"]
+    assert "mat_svc" not in body["source_passthrough"]["bigquery"]
+
+
+@pytest.mark.parametrize(
+    "section", ["_build_data_packages_section", "_build_direct_tables_section"], ids=["packages", "direct-tables"]
+)
+def test_manifest_answers_503_when_a_table_section_cannot_be_built(stored, monkeypatch, section):
+    def _boom(*args, **kwargs):
+        raise RuntimeError("section down")
+
+    monkeypatch.setattr(f"app.api.sync.{section}", _boom)
+
+    r = stored.client.get("/api/sync/manifest", headers=_auth(stored.token))
+
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"]["error"] == "manifest_unavailable"
+    assert r.headers["Retry-After"] == "5"
+
+
+def test_manifest_answers_503_when_the_modes_cannot_be_read(stored, monkeypatch):
+    def _boom(*args, **kwargs):
+        raise RuntimeError("connections down")
+
+    monkeypatch.setattr("src.repositories.source_connections_repo", _boom)
+
+    r = stored.client.get("/api/sync/manifest", headers=_auth(stored.token))
+
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"]["reason"] == "enforcement_unresolvable"
 
 
 def test_manifest_keeps_a_service_parquet_built_from_service_tables(stored):

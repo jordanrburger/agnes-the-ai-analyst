@@ -941,6 +941,7 @@ def pull(skip_materialize: bool = False) -> dict:
         "access_policy_auto_snapshot_skipped": list(getattr(result, "access_policy_auto_snapshot_skipped", []) or []),
         "passthrough_removed": list(getattr(result, "passthrough_removed", []) or []),
         "passthrough_unattributed": list(getattr(result, "passthrough_unattributed", []) or []),
+        "passthrough_quarantine": getattr(result, "passthrough_quarantine", None),
         "errors": result.errors,
         # `PullResult.duration_s` is the wall-clock duration of the call.
         # Was historically referenced here as `result.elapsed_s` with a

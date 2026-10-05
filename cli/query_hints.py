@@ -226,7 +226,9 @@ def policied_auto_snapshot_skip_hint(table_id: str, *, estimated_scan_bytes: int
     )
 
 
-def passthrough_copies_removed_notice(names: list[str], unattributed: list[str] | tuple[str, ...] = ()) -> str:
+def passthrough_copies_removed_notice(
+    names: list[str], unattributed: list[str] | tuple[str, ...] = (), quarantine: str | None = None
+) -> str:
     untraceable = sorted(set(unattributed))
     known = sorted(set(names) - set(untraceable))
     parts: list[str] = []
@@ -238,11 +240,12 @@ def passthrough_copies_removed_notice(names: list[str], unattributed: list[str] 
     if untraceable:
         one = len(untraceable) == 1
         noun = "snapshot" if one else "snapshots"
-        lead = f"Also removed {len(untraceable)} {noun}" if known else f"Removed {len(untraceable)} {noun}"
+        lead = f"Also moved {len(untraceable)} {noun}" if known else f"Moved {len(untraceable)} {noun}"
         tail = "" if known else " (BigQuery now reads as you)"
+        where = quarantine or "user/snapshots/.passthrough-quarantine/"
         parts.append(
-            f"{lead} whose source could not be told apart from BigQuery{tail}: {', '.join(untraceable)}. "
-            f"Re-create {'it' if one else 'them'} with `agnes snapshot create` if "
+            f"{lead} whose source could not be told apart from BigQuery{tail} to {where}: "
+            f"{', '.join(untraceable)}. Move {'it' if one else 'them'} back into user/snapshots/ if "
             f"{'it' if one else 'they'} came from another source."
         )
     return " ".join(parts)

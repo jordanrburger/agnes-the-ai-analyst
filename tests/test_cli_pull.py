@@ -460,6 +460,7 @@ class _FakePullResultPassthroughRemoved(_FakePullResult):
 class _FakePullResultUnattributedRemoved(_FakePullResult):
     passthrough_removed = ("adhoc", "cz_recent", "dbx_slice", "mat")
     passthrough_unattributed = ("adhoc", "dbx_slice")
+    passthrough_quarantine = "user/snapshots/.passthrough-quarantine/20261005T120000Z"
 
 
 class TestPullPassthroughNotice:
@@ -490,17 +491,20 @@ class TestPullPassthroughNotice:
             (
                 "Removed 2 local copies of BigQuery data (BigQuery now reads as you): cz_recent, mat. "
                 "Read them live with `agnes query`. "
-                "Also removed 2 snapshots whose source could not be told apart from BigQuery: adhoc, dbx_slice. "
-                "Re-create them with `agnes snapshot create` if they came from another source."
+                "Also moved 2 snapshots whose source could not be told apart from BigQuery to "
+                "user/snapshots/.passthrough-quarantine/20261005T120000Z: adhoc, dbx_slice. "
+                "Move them back into user/snapshots/ if they came from another source."
             )
         ]
 
     def test_notice_when_only_untraceable_snapshots_were_removed(self):
         from cli.query_hints import passthrough_copies_removed_notice
 
-        assert passthrough_copies_removed_notice(["adhoc"], ["adhoc"]) == (
-            "Removed 1 snapshot whose source could not be told apart from BigQuery (BigQuery now reads as you): "
-            "adhoc. Re-create it with `agnes snapshot create` if it came from another source."
+        assert passthrough_copies_removed_notice(
+            ["adhoc"], ["adhoc"], "user/snapshots/.passthrough-quarantine/20261005T120000Z"
+        ) == (
+            "Moved 1 snapshot whose source could not be told apart from BigQuery (BigQuery now reads as you) to "
+            "user/snapshots/.passthrough-quarantine/20261005T120000Z: adhoc. Move it back into user/snapshots/ if it came from another source."
         )
 
     def test_json_payload_carries_passthrough_unattributed(self, tmp_path, monkeypatch):
@@ -509,6 +513,7 @@ class TestPullPassthroughNotice:
             result = runner.invoke(pull_app, ["--json"])
         payload = json.loads(_clean(result.stdout).strip())
         assert payload["passthrough_unattributed"] == ["adhoc", "dbx_slice"]
+        assert payload["passthrough_quarantine"] == "user/snapshots/.passthrough-quarantine/20261005T120000Z"
 
     def test_no_notice_when_nothing_was_removed(self, tmp_path, monkeypatch):
         self._env(tmp_path, monkeypatch)

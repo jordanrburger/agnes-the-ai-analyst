@@ -2600,6 +2600,8 @@ def _table_manifest_entry(state: dict, reg: dict, *, principal=None, mode_resolv
         entry["parts"] = state.get("parts")
     if passthrough:
         entry["source_passthrough"] = True
+    elif withheld:
+        entry["stored_withheld"] = True
     return entry
 
 
@@ -2608,13 +2610,13 @@ def _bigquery_passthrough_marks(reg: dict, mode_resolver=None) -> tuple[bool, bo
         return False, False
     from src.source_access import modes
     from src.source_access.refusals import is_materialized_bigquery
-    from src.source_access.stored_results import materialized_withheld
+    from src.source_access.stored_results import MATERIALIZED_FROM_PASSTHROUGH, materialized_verdict
 
     resolver = mode_resolver or modes.ModeResolver()
-    if not resolver.is_passthrough(reg):
-        withheld = materialized_withheld(reg, resolver=resolver)
-        return withheld, withheld
-    return True, is_materialized_bigquery(reg)
+    if resolver.is_passthrough(reg):
+        return True, is_materialized_bigquery(reg)
+    verdict = materialized_verdict(reg, resolver=resolver)
+    return verdict == MATERIALIZED_FROM_PASSTHROUGH, verdict is not None
 
 
 def _build_data_packages_section(
@@ -3070,7 +3072,7 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         raise
     except Exception:
         logger.exception("manifest data_packages section build failed")
-        data_packages, packaged_ids, non_download_table_names = [], set(), set()
+        raise _manifest_unavailable() from None
 
     # WF-2 (signed-URL distribution) — resolved ONCE per manifest build, not
     # per-table. See `_resolve_signed_url_context`'s docstring for the
@@ -3131,6 +3133,8 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
             entry["parts"] = state.get("parts")
         if passthrough:
             entry["source_passthrough"] = True
+        elif withheld:
+            entry["stored_withheld"] = True
         _apply_signed_url(
             entry,
             table_id,
@@ -3179,7 +3183,7 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         )
     except Exception:
         logger.exception("manifest direct_tables section build failed")
-        direct_tables = []
+        raise _manifest_unavailable() from None
     try:
         knowledge_artifacts = _build_knowledge_artifacts_section(user)
     except Exception:
@@ -3204,28 +3208,47 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         # no scan attempted); a pre-this-feature CLI simply ignores the key.
         "access_policy_auto_snapshot_max_bytes": _resolve_access_policy_auto_snapshot_max_bytes(),
     }
-    passthrough_tables = _passthrough_table_keys(all_tables, _allowed, mode_resolver)
-    if passthrough_tables is not None:
+    passthrough_tables, withheld_stored = _bigquery_stored_marks(all_tables, _allowed, mode_resolver)
+    if passthrough_tables:
         manifest["source_passthrough"] = {"bigquery": passthrough_tables}
+    if withheld_stored:
+        manifest["withheld_stored"] = withheld_stored
     return manifest
 
 
-def _passthrough_table_keys(all_tables: list[dict], allowed: set | None, mode_resolver=None) -> list[str] | None:
+MANIFEST_RETRY_AFTER_SECONDS = 5
+
+
+def _manifest_unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail={
+            "error": "manifest_unavailable",
+            "message": "The server could not build the full manifest right now. Nothing was changed; retry shortly.",
+        },
+        headers={"Retry-After": str(MANIFEST_RETRY_AFTER_SECONDS)},
+    )
+
+
+def _bigquery_stored_marks(
+    all_tables: list[dict], allowed: set | None, mode_resolver=None
+) -> tuple[list[str], list[str]]:
     from src.source_access import modes
 
     resolver = mode_resolver or modes.ModeResolver()
-    keys: set[str] = set()
-    from src.source_access.stored_results import materialized_withheld
-
+    passthrough: set[str] = set()
+    withheld: set[str] = set()
     for row in all_tables:
         if (row.get("source_type") or "") != "bigquery":
             continue
-        if not (resolver.is_passthrough(row) or materialized_withheld(row, resolver=resolver)):
+        is_passthrough, is_withheld = _bigquery_passthrough_marks(row, resolver)
+        if not (is_passthrough or is_withheld):
             continue
         if allowed is not None and row.get("id") not in allowed:
             continue
-        keys.update(str(k) for k in (row.get("id"), row.get("name")) if k)
-    return sorted(keys) or None
+        keys = {str(k) for k in (row.get("id"), row.get("name")) if k}
+        (passthrough if is_passthrough else withheld).update(keys)
+    return sorted(passthrough), sorted(withheld)
 
 
 def _resolve_access_policy_auto_snapshot_max_bytes() -> int:

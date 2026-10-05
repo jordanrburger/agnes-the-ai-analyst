@@ -1,12 +1,20 @@
 ### Added
 - **`agnes pull` removes local copies of passthrough BigQuery data.** The
-  manifest marks passthrough tables (`source_passthrough`); pull
-  deletes their local parquets and snapshots, plus, on the first pull after
-  the first passthrough table, snapshots it cannot attribute to a table
-  (`--from-query`). It prints one line naming them, with the unattributed
-  snapshots listed separately; `agnes pull --json`, the `agnes update` run
-  report and the stdio MCP `pull` result carry `passthrough_removed` and
-  `passthrough_unattributed`.
+  manifest marks passthrough tables, and `materialized` ones built from them
+  (`source_passthrough`); pull deletes their local parquets and snapshots.
+  Once per workspace, on the first pull that sees a passthrough table, it
+  moves snapshots it cannot attribute to a table (`--from-query`) to
+  `user/snapshots/.passthrough-quarantine/<timestamp>/` instead of deleting
+  them. It prints one line naming them; `agnes pull --json`, the `agnes
+  update` run report and the stdio MCP `pull` result carry
+  `passthrough_removed`, `passthrough_unattributed` and
+  `passthrough_quarantine`. A `materialized` table withheld only for lack of
+  a lineage record is marked `stored_withheld` (`withheld_stored` at the top
+  level): pull stops downloading it and keeps the local copy.
+- **`GET /api/sync/manifest` answers `503 manifest_unavailable`** (with
+  `Retry-After`) when its `data_packages` or `direct_tables` section cannot be
+  built, instead of a manifest with those sections empty; `agnes pull` then
+  changes nothing locally and exits non-zero with a retry message.
 
 ### Changed
 - **Results stored under the service identity are withheld only when the

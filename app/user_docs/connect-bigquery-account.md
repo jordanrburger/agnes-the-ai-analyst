@@ -52,7 +52,9 @@ renews your access while the query runs.
 - **Results are not saved on your computer.** Snapshots and downloads of
   BigQuery tables that read as you are not available. Each question runs in BigQuery. Copies
   of BigQuery data already on your computer are removed the next time
-  `agnes pull` runs, and it tells you which ones.
+  `agnes pull` runs, and it tells you which ones. A snapshot it cannot trace
+  to a table is moved to `user/snapshots/.passthrough-quarantine/` instead,
+  once; move it back if it came from another source.
 - **One source per question.** A single query cannot combine BigQuery tables
   that read as you with other data, or with BigQuery tables that use the
   shared account. Ask about each part on its own.

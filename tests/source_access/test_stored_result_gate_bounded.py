@@ -29,7 +29,7 @@ ROWS = (
 
 
 def test_five_hundred_requests_leave_no_stored_result_gate_alive(monkeypatch):
-    from app.api.sync import _passthrough_table_keys
+    from app.api.sync import _bigquery_stored_marks
 
     live: weakref.WeakSet = weakref.WeakSet()
     original_init = stored_results.StoredResultGate.__init__
@@ -51,7 +51,7 @@ def test_five_hundred_requests_leave_no_stored_result_gate_alive(monkeypatch):
         )
         resolver = ModeResolver(snapshot)
         assert stored_results.materialized_withheld(ROWS[1], resolver=resolver) is False
-        assert _passthrough_table_keys(list(ROWS), None, resolver) == [
+        assert _bigquery_stored_marks(list(ROWS), None, resolver)[0] == [
             "bq.fin.ue",
             "ue",
         ]

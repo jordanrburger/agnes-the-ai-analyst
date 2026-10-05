@@ -1384,6 +1384,7 @@ def test_step_pull_reports_removed_bigquery_copies(tmp_path, monkeypatch):
         parquets_total = 1
         passthrough_removed = ("adhoc", "cz_recent", "mat")
         passthrough_unattributed = ("adhoc",)
+        passthrough_quarantine = "user/snapshots/.passthrough-quarantine/20261005T120000Z"
 
     monkeypatch.setattr(pull, "run_pull", lambda *a, **k: _FakePullWithPassthroughRemoval())
 
@@ -1392,7 +1393,10 @@ def test_step_pull_reports_removed_bigquery_copies(tmp_path, monkeypatch):
 
     assert report[0]["status"] == "ok"
     assert "Removed 2 local copies of BigQuery data (BigQuery now reads as you): cz_recent, mat." in report[0]["detail"]
-    assert "Also removed 1 snapshot whose source could not be told apart from BigQuery: adhoc." in report[0]["detail"]
+    assert (
+        "Also moved 1 snapshot whose source could not be told apart from BigQuery to user/snapshots/.passthrough-quarantine/20261005T120000Z: adhoc."
+        in report[0]["detail"]
+    )
 
 
 # --- pending "what's new" hint (#478 companion) --------------------------------

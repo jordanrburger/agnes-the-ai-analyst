@@ -172,19 +172,29 @@ class MaterializedLineage:
             )
 
 
-def materialized_withheld(row: Mapping[str, Any] | None, *, resolver: Any = None) -> bool:
+MATERIALIZED_FROM_PASSTHROUGH = "passthrough"
+MATERIALIZED_LINEAGE_UNKNOWN = "withheld"
+
+
+def materialized_verdict(row: Mapping[str, Any] | None, *, resolver: Any = None) -> str | None:
+    from src.source_access.modes import ModeResolver
     from src.source_access.refusals import is_materialized_bigquery
 
     if not is_materialized_bigquery(dict(row) if row else None):
-        return False
-    from src.source_access.modes import ModeResolver
-
+        return None
     gate = (resolver or ModeResolver()).snapshot.stored_gate()
     if not gate.active:
-        return False
+        return None
     if gate.resolver.is_protected(row):
-        return True
-    return gate.withholds(materialized_record(str((row or {}).get("id") or "")))
+        return MATERIALIZED_FROM_PASSTHROUGH
+    refs = parse_record(materialized_record(str((row or {}).get("id") or "")))
+    if refs is None or gate._targets is None:
+        return MATERIALIZED_LINEAGE_UNKNOWN
+    return MATERIALIZED_FROM_PASSTHROUGH if gate._targets.passthrough_labels(refs) else None
+
+
+def materialized_withheld(row: Mapping[str, Any] | None, *, resolver: Any = None) -> bool:
+    return materialized_verdict(row, resolver=resolver) is not None
 
 
 def materialized_hint(table_id: str | None) -> str:

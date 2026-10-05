@@ -654,7 +654,7 @@ listing does.
 
 | Stored result | When withheld |
 |---|---|
-| Materialized parquet | download, `check-access`, scan, estimate, sample, stored profile, `/api/query` and the MCP per-table lookup (`POST /api/mcp/query-table/{id}`) refuse `passthrough_path_unsupported`; the analytics readers (legacy and DuckLake) carry the table in the same protected set as a passthrough table, so any other read through them, hybrid queries included, is refused too, and the admin effective-access view does not count its rows. The manifest marks it `server_only` and `source_passthrough`, so `agnes pull` deletes the local copy. Before it publishes a new parquet the materialize pass records the tables the new result reads together with those the current record names, and after the publish it narrows the record to the new ones; if the first write fails the parquet is not published. A run that is refused or fails keeps the previous parquet and record, so a table built only from service tables stays served while it runs and after a failure, and a crash between the two writes withholds more, never less |
+| Materialized parquet | download, `check-access`, scan, estimate, sample, stored profile, `/api/query` and the MCP per-table lookup (`POST /api/mcp/query-table/{id}`) refuse `passthrough_path_unsupported`; the analytics readers (legacy and DuckLake) carry the table in the same protected set as a passthrough table, so any other read through them, hybrid queries included, is refused too, and the admin effective-access view does not count its rows. The manifest marks it `server_only`; built from a passthrough table it is also marked `source_passthrough` and `agnes pull` deletes the local copy, while one Agnes has no record for is marked `stored_withheld` and `agnes pull` only stops downloading it. Before it publishes a new parquet the materialize pass records the tables the new result reads together with those the current record names, and after the publish it narrows the record to the new ones; if the first write fails the parquet is not published. A run that is refused or fails keeps the previous parquet and record, so a table built only from service tables stays served while it runs and after a failure, and a crash between the two writes withholds more, never less |
 | Shared artifact snapshot | refused `passthrough_path_unsupported` on the reader host, public and password links, REST and MCP; the data listing withholds its counts. The next refresh rebuilds it, or is refused if the statement still reads passthrough data |
 | Viewer cache entry (service mode) | not served; the viewer's next refresh recomputes it |
 
@@ -691,27 +691,46 @@ SQL string built at run time cannot be checked.
 
 ### Local copies on analysts' machines
 
-The manifest marks every passthrough table the caller may read
-(`source_passthrough: true` on its entry, and a top-level
-`source_passthrough: {"bigquery": [ids and names]}`, absent when there are
-none), and withholds the parquet of a `materialized` one. On its next run `agnes pull` (also run by
-`agnes update` at session start) deletes:
+The manifest marks every table the caller may read whose local copy would
+hold passthrough data: a passthrough table, and a `materialized` one built
+from a passthrough table (`source_passthrough: true` on its entry, and a
+top-level `source_passthrough: {"bigquery": [ids and names]}`, absent when
+there are none). A `materialized` table that is withheld only because Agnes
+has no record of which tables it was built from is marked separately
+(`stored_withheld: true` on its entry, top-level `withheld_stored: [ids and
+names]`): `agnes pull` does not download it and does not delete the copy it
+already has. On its next run `agnes pull` (also run by `agnes update` at
+session start) deletes:
 
-- local parquets of those tables;
+- local parquets of the tables marked `source_passthrough`;
 - snapshots of those tables;
-- on the first pull that sees a passthrough table, every snapshot it cannot
-  attribute to a table in the manifest, such as one made with
-  `agnes snapshot create --from-query`, because it may hold BigQuery rows.
-  Later pulls leave unattributed snapshots alone: BigQuery snapshots are
-  refused from then on, so a new one comes from another source.
 
-It prints one line naming what it removed, listing the snapshots it could not
-attribute separately, since those may have come from another source. The same
-names appear in `agnes pull --json` (`passthrough_removed`, with the
-unattributed ones also in `passthrough_unattributed`), the `agnes update` run
-report and the stdio MCP `pull` result. Copies made outside the workspace (an export, a
-CSV, a file an agent wrote) are not found; neither is anything on a machine
-that never runs the CLI again.
+and, once per workspace, on the first pull that sees a passthrough table,
+moves every snapshot it cannot attribute to a table in the manifest (such as
+one made with `agnes snapshot create --from-query`, which may hold BigQuery
+rows) into `user/snapshots/.passthrough-quarantine/<UTC timestamp>/`. Nothing
+there is deleted; move a snapshot back into `user/snapshots/` if it came
+from another source. The workspace remembers that it has seen a passthrough
+table (`bigquery_passthrough_seen` in its sync state), and a later pull with
+no passthrough table does not reset it, so the move happens at most once.
+BigQuery snapshots are refused from then on, so a new unattributed one comes
+from another source.
+
+`agnes pull` changes nothing locally unless the server decided: when the
+server cannot read the modes, or cannot build the manifest's
+`data_packages` or `direct_tables` section, `GET /api/sync/manifest` answers
+`503` (`enforcement_unresolvable` or `manifest_unavailable`, with
+`Retry-After`), and `agnes pull` exits non-zero, deletes and moves nothing,
+and says to retry.
+
+It prints one line naming what it removed and, separately, the snapshots it
+moved and where. The same names appear in `agnes pull --json`
+(`passthrough_removed`, with the moved ones also in
+`passthrough_unattributed`, and `passthrough_quarantine` naming the
+directory), the `agnes update` run report and the stdio MCP `pull` result.
+Copies made outside the workspace (an export, a CSV, a file an agent wrote)
+are not found; neither is anything on a machine that never runs the CLI
+again.
 
 ## Who counts as a person
 
