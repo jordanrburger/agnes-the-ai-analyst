@@ -1,7 +1,7 @@
 # "Your data" in the chat workspace — design
 
 Date: 2026-09-30 (revised 2026-10-02 after review)
-Status: proposed, not built
+Status: approved; implementation in #3340 (draft, not merged)
 
 ## Problem
 

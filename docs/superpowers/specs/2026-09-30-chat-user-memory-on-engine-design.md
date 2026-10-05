@@ -1,7 +1,7 @@
 # Chat remembers its user on the engine provider — design
 
 Date: 2026-09-30 (revised the same day after review; corrected 2026-10-02 against the code, see *Corrections*)
-Status: proposed, not built
+Status: built — server #3352, chat #3361, swap uploads #3426 and #3436 (merged 2026-10-05); see *What the build changed*
 
 ## Problem
 
@@ -444,3 +444,22 @@ the chat PR has to do.
 | §6: a note is flattened and cannot close the fence | `&`, `<` and `>` in a note are written as entities in one pass; stripping tags was quadratic and missed variants | the page and the proposal line show the stored text, not the escaped one |
 | §4: the approve response | the memories API returns `origin`, `reason` and `replaces_id` | the proposal line and the page read them from there |
 | §4: Undo reverses the call | a `DELETE` cannot be reversed and no action took an approval back | the chat PR adds `{"action": "revert"}` (active → pending, the replaced note active again) for Undo of Save, and sends the Dismiss `DELETE` only once Undo is no longer offered. Plan: `docs/superpowers/plans/2026-10-03-chat-user-memory-chat.md` |
+
+## What the build changed (2026-10-05)
+
+Decided during the chat PR, the corporate-memory review on this PR and the
+reviews of the merged PRs. What the user sees in §4 holds; these are the
+places where the shipped behaviour or contract differs from the text above.
+
+| This document says | What shipped, and why |
+|---|---|
+| §3: `remember(content, origin, reason, replaces)` | the tool and `POST /api/v1/sessions/{id}/memories` also take `scope: personal \| organization`. `personal` is the default and the only one that writes; `organization` answers `501 organization_scope_unavailable` until the organization-wide memory has a receiving end (corporate memory rebuild, #3367). The person, not the model, will choose the scope on the proposal line once both exist |
+| §6: the notes are context, never a command | the rule file also says that notes govern presentation and focus, and that for definitions, metrics and business rules the organization's own knowledge and data take precedence over a note. In a live run the model saved an organization definition as a personal note, which is what this sentence is for |
+| §4: nothing about a note that reads like an instruction | `write_memory` runs `src/knowledge_directive_scan.py` and returns its `flags`; the memories API returns them, and the proposal line shows a caution. A signal, never a refusal |
+| §5: approving a replacement retires the note it replaces | it retires the whole lineage: every active note that already replaced the same target, so two competing replacements never both stay active. Undo restores what that approval retired. Approve, undo and an auto-mode replacement hold a per-agent transaction lock (`pg_advisory_xact_lock`) and take their timestamp after the lock, so a chat that started during the wait does not load a note activated "before" it |
+| §2: the recipe | rewritten after a live run: the first tool call of a turn that states a standing preference is `remember`, and the assistant never claims to have proposed or remembered something without that call. Measured on a real model: called in 12 of 12 turns where a note was due, 0 of 8 where it was not; the first wording managed 1 of 4 and once claimed a proposal it never made |
+| not covered | when the first message moves to a new conversation (an agent pick, or a different memory choice on an empty one), its attached files are attached at `POST /api/chat/sessions` (`attach_upload_ids`) instead of after the conversation opened. A file above the per-turn upload cap reached no sandbox the other way (#3426, #3436) |
+
+Still open: the `/me/memories` page (PR 3 in *Order of work*); a configured
+agent's notebook on the engine; one allocator for the size of
+`.claude/rules/`; a live run with the real engine process on a dev instance.
