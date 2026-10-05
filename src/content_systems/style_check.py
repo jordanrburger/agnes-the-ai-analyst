@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import bisect
 import hashlib
 import re
 from dataclasses import dataclass
@@ -72,9 +73,10 @@ ABBREVIATIONS: dict[str, frozenset[str]] = {
     ),
 }
 _ALL_ABBREVIATIONS = frozenset().union(*ABBREVIATIONS.values())
-_TERMINATOR_RE = re.compile(r"[.!?]+[\"”’')\]]*(\s+)")
-_OPENERS = "\"“‘'(["
-_CLOSERS = "\"”’')]"
+_TERMINATORS = ".!?"
+_OPENERS = "\"“„‘‚'(["
+_CLOSERS = "\"”“’‘')]"
+_CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.DOTALL)
 _URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
 _BE_RE = r"(?:am|is|are|was|were|be|been|being)"
 _IRREGULAR_PARTICIPLES = (
@@ -95,11 +97,13 @@ class _Block:
     kind: str
     line: int
     text: str
+    newlines: list[int]
 
 
 def _inline_text(token: Any) -> str:
     parts: list[str] = []
     in_autolink = False
+    spans = _CODE_SPAN_RE.finditer(token.content or "")
     for child in token.children or []:
         kind = child.type
         if kind == "link_open":
@@ -108,6 +112,9 @@ def _inline_text(token: Any) -> str:
             in_autolink = False
         elif in_autolink:
             continue
+        elif kind == "code_inline":
+            span = next(spans, None)
+            parts.append("\n" * span.group(0).count("\n") if span else "")
         elif kind == "text":
             parts.append(child.content)
         elif kind in ("softbreak", "hardbreak"):
@@ -134,13 +141,16 @@ def _blocks(markdown: str) -> list[_Block]:
             text = _inline_text(token)
             if text.strip():
                 line = tokens[i - 1].map[0] + 1 if tokens[i - 1].map else 1
-                blocks.append(_Block("list_item" if list_items else "paragraph", line, text))
+                newlines = [m.start() for m in re.finditer("\n", text)]
+                blocks.append(_Block("list_item" if list_items else "paragraph", line, text, newlines))
     return blocks
 
 
-def _is_abbreviation(chunk: str, abbreviations: frozenset[str]) -> bool:
-    token = chunk.rsplit(None, 1)[-1].lower() if chunk.strip() else ""
-    token = token.lstrip(_OPENERS)
+def _is_abbreviation(text: str, end: int, start: int, abbreviations: frozenset[str]) -> bool:
+    begin = end
+    while begin > start and not text[begin - 1].isspace():
+        begin -= 1
+    token = text[begin:end].lower().lstrip(_OPENERS)
     if token in abbreviations:
         return True
     return len(token) == 2 and token[0].isalpha() and token[1] == "."
@@ -148,17 +158,36 @@ def _is_abbreviation(chunk: str, abbreviations: frozenset[str]) -> bool:
 
 def _segment(text: str, abbreviations: frozenset[str]) -> list[tuple[int, str]]:
     sentences: list[tuple[int, str]] = []
+    size = len(text)
     start = 0
-    for match in _TERMINATOR_RE.finditer(text):
-        end = match.end()
-        rest = text[end:].lstrip(_OPENERS)
-        if not rest or not (rest[0].isupper() or rest[0].isdigit()):
+    i = 0
+    while i < size:
+        if text[i] not in _TERMINATORS:
+            i += 1
             continue
-        terminator = match.group(0).strip().rstrip(_CLOSERS)
-        if terminator == "." and _is_abbreviation(text[start : match.start() + 1], abbreviations):
+        run_start = i
+        run_end = i
+        while run_end < size and text[run_end] in _TERMINATORS:
+            run_end += 1
+        close_end = run_end
+        while close_end < size and text[close_end] in _CLOSERS:
+            close_end += 1
+        if close_end >= size or not text[close_end].isspace():
+            i = close_end
             continue
-        sentences.append((start, text[start:end].strip()))
-        start = end
+        boundary = close_end
+        while boundary < size and text[boundary].isspace():
+            boundary += 1
+        probe = boundary
+        while probe < size and text[probe] in _OPENERS:
+            probe += 1
+        i = boundary
+        if probe >= size or not (text[probe].isupper() or text[probe].isdigit()):
+            continue
+        if text[run_start:run_end] == "." and _is_abbreviation(text, run_end, start, abbreviations):
+            continue
+        sentences.append((start, text[start:boundary].strip()))
+        start = boundary
     tail = text[start:].strip()
     if tail:
         sentences.append((start, tail))
@@ -170,17 +199,60 @@ def _word_count(text: str) -> int:
 
 
 def _line_at(block: _Block, offset: int) -> int:
-    leading = len(block.text[offset:]) - len(block.text[offset:].lstrip())
-    return block.line + block.text.count("\n", 0, offset + leading)
+    text = block.text
+    while offset < len(text) and text[offset].isspace():
+        offset += 1
+    return block.line + bisect.bisect_left(block.newlines, offset)
 
 
 def _finding(code: str, severity: str, message: str, **extra: Any) -> dict[str, Any]:
     return {"code": code, "severity": severity, "message": message, **{k: v for k, v in extra.items() if v is not None}}
 
 
+class _Findings:
+    def __init__(self) -> None:
+        self.items: list[dict[str, Any]] = []
+        self.truncated = False
+        self.cutoff: tuple | None = None
+
+    @staticmethod
+    def _key(finding: dict[str, Any]) -> tuple:
+        return (finding.get("line") or 0, finding["code"], finding.get("phrase") or "", finding["message"])
+
+    def wants(self, line: int) -> bool:
+        if self.cutoff is None or line <= self.cutoff[0]:
+            return True
+        self.truncated = True
+        return False
+
+    def add(self, finding: dict[str, Any]) -> None:
+        if self.cutoff is not None and self._key(finding) > self.cutoff:
+            self.truncated = True
+            return
+        self.items.append(finding)
+        if len(self.items) > 2 * MAX_FINDINGS:
+            self.trim()
+
+    def trim(self) -> None:
+        self.items.sort(key=self._key)
+        if len(self.items) > MAX_FINDINGS:
+            self.truncated = True
+            self.cutoff = self._key(self.items[MAX_FINDINGS - 1])
+            del self.items[MAX_FINDINGS:]
+
+    def result(self) -> list[dict[str, Any]]:
+        self.trim()
+        return self.items
+
+
 def _avoid_patterns(payload: dict) -> list[tuple[re.Pattern[str], dict]]:
     patterns = []
+    seen: set[tuple[str, str | None]] = set()
     for entry in payload.get("avoid") or []:
+        identity = (" ".join(entry["text"].split()).casefold(), entry.get("use"))
+        if identity in seen:
+            continue
+        seen.add(identity)
         escaped = r"\s+".join(re.escape(part) for part in entry["text"].split())
         patterns.append((re.compile(rf"(?<!\w){escaped}(?!\w)", re.IGNORECASE), entry))
     return patterns
@@ -204,14 +276,14 @@ def check_style(
     max_sentences = (payload.get("paragraph") or {}).get("max_sentences")
     advisory = list(payload.get("advisory") or [])
     skipped: list[str] = []
-    findings: list[dict[str, Any]] = []
+    findings = _Findings()
     if effective not in ABBREVIATIONS:
         skipped.append("abbreviations")
     advisory_active = effective == ADVISORY_LANGUAGE
     if advisory and not advisory_active:
         for name in advisory:
             skipped.append(name)
-            findings.append(
+            findings.add(
                 _finding(
                     "not_checked",
                     "info",
@@ -225,8 +297,8 @@ def check_style(
         for offset, text in sentences:
             line = _line_at(block, offset)
             words = _word_count(text)
-            if limit and words > limit:
-                findings.append(
+            if limit and words > limit and findings.wants(line):
+                findings.add(
                     _finding(
                         "sentence_too_long",
                         "warning",
@@ -239,11 +311,11 @@ def check_style(
                 )
             if advisory_active:
                 for name in advisory:
-                    if _ADVISORY_PATTERNS[name].search(text):
-                        findings.append(_finding(name, "warning", _ADVISORY_MESSAGES[name], line=line, kind=block.kind))
+                    if findings.wants(line) and _ADVISORY_PATTERNS[name].search(text):
+                        findings.add(_finding(name, "warning", _ADVISORY_MESSAGES[name], line=line, kind=block.kind))
         counted = sum(1 for _, text in sentences if _word_count(text))
         if block.kind == "paragraph" and max_sentences and counted > max_sentences:
-            findings.append(
+            findings.add(
                 _finding(
                     "paragraph_too_long",
                     "warning",
@@ -256,30 +328,32 @@ def check_style(
             )
         for pattern, entry in avoid:
             for hit in pattern.finditer(block.text):
+                hit_line = _line_at(block, hit.start())
+                if not findings.wants(hit_line):
+                    break
                 use = entry.get("use")
-                findings.append(
+                findings.add(
                     _finding(
                         "avoid_word",
                         "warning",
                         f"“{hit.group(0)}” is on the avoid list" + (f"; use “{use}”." if use else "."),
-                        line=_line_at(block, hit.start()),
+                        line=hit_line,
                         kind=block.kind,
                         phrase=entry["text"],
                         suggestion=use,
                     )
                 )
-    findings.sort(key=lambda f: (f.get("line") or 0, f["code"]))
-    truncated = len(findings) > MAX_FINDINGS
+    collected = findings.result()
     return {
         "content_system": ref,
         "digest": digest,
         "checker_version": CHECKER_VERSION,
         "draft_sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
         "source": "markdown",
-        "note": SOURCE_NOTE + ("" if findings else " Configured checks passed."),
+        "note": SOURCE_NOTE + ("" if collected else " Configured checks passed."),
         "status": "partial" if skipped else "checked",
-        "findings": findings[:MAX_FINDINGS],
-        "truncated": truncated,
+        "findings": collected,
+        "truncated": findings.truncated,
         "checklist": list(payload["checklist"]),
         "segmenter_version": SEGMENTER_VERSION,
         "effective_language": effective,

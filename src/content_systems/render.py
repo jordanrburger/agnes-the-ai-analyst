@@ -94,7 +94,7 @@ def _render_style_brief(payload: dict, header: Header) -> str:
     limits = []
     sentence = payload.get("sentence") or {}
     if sentence.get("max_words_in_lists"):
-        limits.append(f"A list item has at most {sentence['max_words_in_lists']} words.")
+        limits.append(f"A sentence in a list item has at most {sentence['max_words_in_lists']} words.")
     if sentence.get("max_words_in_paragraphs"):
         limits.append(f"A sentence in a paragraph has at most {sentence['max_words_in_paragraphs']} words.")
     if (payload.get("paragraph") or {}).get("max_sentences"):

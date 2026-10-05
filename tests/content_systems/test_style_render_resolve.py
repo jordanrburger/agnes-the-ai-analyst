@@ -15,7 +15,7 @@ HEADER = Header(ref="agnes/plain@1", publisher="Agnes (built in)", provenance="p
 def test_a_style_brief_carries_limits_rules_avoid_examples_checklist_and_precedence():
     brief = render_brief(validate_payload(_style()), HEADER)
     assert "writing style" in brief
-    assert "A list item has at most 20 words." in brief
+    assert "A sentence in a list item has at most 20 words." in brief
     assert "A paragraph has at most 6 sentences." in brief
     assert "Give one action per instruction." in brief
     assert "“in order to” — use “to”" in brief

@@ -31,7 +31,7 @@ Reference text for specialists, where exact terms matter more than approachabili
 
 ## Limits
 
-- A list item has at most 20 words.
+- A sentence in a list item has at most 20 words.
 - A sentence in a paragraph has at most 25 words.
 - A paragraph has at most 5 sentences.
 
