@@ -7560,17 +7560,14 @@ def _registered_bigquery_row(request: "RegisterTableRequest") -> dict[str, Any]:
 
 
 def _enforcement_shared_with(rows: list[dict[str, Any]]) -> dict[str, list[str]]:
-    from src.repositories import table_registry_repo
-    from src.source_access.modes import is_bigquery_row, passthrough_siblings
+    from src.source_access.modes import current_snapshot, is_bigquery_row, passthrough_siblings
 
     if not any(is_bigquery_row(r) for r in rows):
         return {}
     try:
-        siblings = passthrough_siblings()
-        names = {
-            str(r.get("id")): str(r.get("name") or r.get("id"))
-            for r in table_registry_repo().list_by_source("bigquery")
-        }
+        snapshot = current_snapshot()
+        siblings = passthrough_siblings(snapshot)
+        names = {str(r.get("id")): str(r.get("name") or r.get("id")) for r in snapshot.rows}
     except Exception:
         logger.exception("could not resolve which BigQuery tables share a source; leaving it unnamed")
         return {}
@@ -7578,15 +7575,20 @@ def _enforcement_shared_with(rows: list[dict[str, Any]]) -> dict[str, list[str]]
 
 
 def _enforcement_mode_fields(row: dict[str, Any] | None) -> dict[str, Any]:
-    from src.source_access.modes import effective_enforcement_mode, is_bigquery_row
+    from src.source_access.modes import effective_modes_for, forget_request_snapshot, is_bigquery_row
 
     if not is_bigquery_row(row):
         return {}
+    forget_request_snapshot()
+    table_id = str((row or {}).get("id"))
+    effective, errors = effective_modes_for([row or {}])
+    inherited, _ = effective_modes_for([row or {}], as_if_inherit=True)
     return {
         "enforcement_mode": (row or {}).get("enforcement_mode"),
-        "inherited_enforcement_mode": effective_enforcement_mode({**(row or {}), "enforcement_mode": None}),
-        "effective_enforcement_mode": effective_enforcement_mode(row or {}),
-        "enforcement_shared_with": _enforcement_shared_with([row or {}]).get(str((row or {}).get("id")), []),
+        "inherited_enforcement_mode": inherited.get(table_id),
+        "effective_enforcement_mode": effective.get(table_id),
+        "enforcement_error": errors.get(table_id),
+        "enforcement_shared_with": _enforcement_shared_with([row or {}]).get(table_id, []),
     }
 
 
@@ -8839,13 +8841,15 @@ def _read_registry():
 
     from src.source_access.modes import effective_modes_for
 
-    effective_modes = effective_modes_for(tables)
-    inherited_modes = effective_modes_for([{**t, "enforcement_mode": None} for t in tables])
+    effective_modes, enforcement_errors = effective_modes_for(tables)
+    inherited_modes, _ = effective_modes_for(tables, as_if_inherit=True)
     shared_with = _enforcement_shared_with(tables)
     for t in tables:
         t.setdefault("enforcement_mode", None)
         t["inherited_enforcement_mode"] = inherited_modes.get(str(t.get("id")))
         t["effective_enforcement_mode"] = effective_modes.get(str(t.get("id")))
+        if str(t.get("id")) in enforcement_errors:
+            t["enforcement_error"] = enforcement_errors[str(t.get("id"))]
         if (t.get("source_type") or "") == "bigquery":
             t["enforcement_shared_with"] = shared_with.get(str(t.get("id")), [])
 
@@ -10111,8 +10115,12 @@ def _canonical_physical_identifiers(row: dict[str, Any]) -> tuple:
 
     if engine == "bq":
         from src.source_access.modes import default_data_project
+        from src.source_access.refusals import EnforcementUnresolvable
 
-        default_namespace = default_data_project() or ""
+        try:
+            default_namespace = default_data_project() or ""
+        except EnforcementUnresolvable:
+            default_namespace = ""
         bq_fqn = (row.get("bq_fqn") or "").strip()
         if bq_fqn:
             parts = bq_fqn.split(".")

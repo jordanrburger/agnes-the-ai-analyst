@@ -25,7 +25,7 @@ HIDDEN_REF = (PROJECT, "fin", "hidden_v")
 @pytest.fixture
 def renamed_view(with_passthrough_view, monkeypatch):
     _register("bq.fin.hr_view", name="hr_view", bucket="fin", source_table="hidden_v")
-    monkeypatch.setattr("src.source_access.modes.default_data_project", lambda: PROJECT)
+    monkeypatch.setattr("src.source_access.modes._default_project", lambda *_a: PROJECT)
     views = {(PROJECT, "fin", "ue_view"), (PROJECT, "ops", "svc_view"), HIDDEN_REF}
     monkeypatch.setattr(
         "connectors.bigquery.access.bq_object_type",
@@ -97,6 +97,8 @@ def test_a_configured_project_number_matches_any_project():
     class _All:
         def is_passthrough(self, r):
             return True
+
+        is_protected = is_passthrough
 
     targets = RegistryTargets.from_rows([row], resolver=_All(), default_project="991519178344")
     assert targets.classify_named([("test-data-prj", "fin", "hidden_v")]).passthrough == ("hr_view",)
@@ -185,9 +187,7 @@ def test_the_catalog_names_refusal_says_what_to_use(renamed_view, analyst_with_s
         "SELECT * FROM svc CROSS JOIN `test-data-prj`.fin.hidden_v",
     ],
 )
-def test_an_analyst_refusal_says_what_to_use_and_never_names_an_ungranted_table(
-    renamed_view, analyst_with_svc, sql
-):
+def test_an_analyst_refusal_says_what_to_use_and_never_names_an_ungranted_table(renamed_view, analyst_with_svc, sql):
     r = _post(renamed_view, analyst_with_svc, sql)
 
     assert r.status_code == 403, r.text

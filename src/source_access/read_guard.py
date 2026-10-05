@@ -21,6 +21,7 @@ _PART = r'"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]|[A-Za-z0-9_$]+'
 _CHAIN = re.compile(rf"(?:{_PART})(?:\s*\.\s*(?:{_PART}))*")
 _SPLIT_PART = re.compile(_PART)
 _SQL_TAKING_FUNCTIONS = frozenset({"query", "query_table"})
+_BIGQUERY_CATALOGS = frozenset({"bigquery", "bq"})
 
 _PARSE_LOCK = threading.Lock()
 _PARSE_CONN: Any = None
@@ -79,6 +80,12 @@ class PassthroughProtection:
     names: frozenset[str] = field(default_factory=frozenset)
     paths: frozenset[tuple[str, str]] = field(default_factory=frozenset)
     withheld: frozenset[str] = field(default_factory=frozenset)
+    unresolved: bool = False
+
+    @classmethod
+    def unresolvable(cls, rows: Iterable[Mapping[str, Any]] = ()) -> PassthroughProtection:
+        known = cls.for_rows(rows)
+        return cls(names=known.names, paths=known.paths, unresolved=True)
 
     @classmethod
     def for_rows(
@@ -95,9 +102,13 @@ class PassthroughProtection:
         return cls(names=frozenset(names | stored), paths=frozenset(paths), withheld=frozenset(stored))
 
     def __bool__(self) -> bool:
-        return bool(self.names or self.paths)
+        return self.unresolved or bool(self.names or self.paths)
 
     def refusal(self, text: str | None = None) -> SourceAccessRefusal:
+        if self.unresolved:
+            from src.source_access.refusals import EnforcementUnresolvable
+
+            return EnforcementUnresolvable("registry_unreadable")
         if text is not None and self.withheld and PassthroughProtection(names=self.withheld).touches(text):
             from src.source_access.stored_results import STORED_RESULT_FINAL_HINT
 
@@ -105,6 +116,8 @@ class PassthroughProtection:
         return SourceAccessRefusal("passthrough_path_unsupported", hint=PASSTHROUGH_READ_HINT)
 
     def _chain_hit(self, parts: list[str], *, by_name: bool) -> bool:
+        if self.unresolved and parts and parts[0] in _BIGQUERY_CATALOGS and len(parts) > 1:
+            return True
         if by_name and any(p in self.names for p in parts):
             return True
         return any((parts[i], parts[i + 1]) in self.paths for i in range(len(parts) - 1))
@@ -113,14 +126,14 @@ class PassthroughProtection:
         return any(self._chain_hit(parts, by_name=by_name) for parts in _chains(text))
 
     def touches_bigquery_sql(self, sql: str) -> bool:
-        return bool(self) and self._text_hit(sql, by_name=False)
+        return self.unresolved or (bool(self) and self._text_hit(sql, by_name=False))
 
     def touches(self, sql: str) -> bool:
         if not self:
             return False
         document = _serialize(sql)
         if document is None:
-            return self._text_hit(sql, by_name=True)
+            return self.unresolved or self._text_hit(sql, by_name=True)
         return self._tree_hit(document)
 
     def _tree_hit(self, document: Any) -> bool:
@@ -144,6 +157,8 @@ class PassthroughProtection:
 
     def _table_function_hit(self, function: Mapping[str, Any]) -> bool:
         name = str(function.get("function_name") or "").lower()
+        if self.unresolved and name.startswith("bigquery_"):
+            return True
         sql_taking = name.startswith("bigquery_") or name in _SQL_TAKING_FUNCTIONS
         by_name = not name.startswith("bigquery_")
         for child in function.get("children") or []:

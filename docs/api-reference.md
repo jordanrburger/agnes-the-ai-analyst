@@ -108,7 +108,11 @@ are the unit of curation and user-facing discovery.
 > BigQuery rows carry `enforcement_mode` (the table's own override, or `null` for inherit),
 > `inherited_enforcement_mode` (what inherit resolves to: the pinned connection's mode, else the
 > default BigQuery connection's, else `service`) and `effective_enforcement_mode` (the mode reads
-> use). Non-BigQuery rows carry `null` for all three. BigQuery rows also carry
+> use). Non-BigQuery rows carry `null` for all three. When a BigQuery row's mode cannot be worked
+> out, `effective_enforcement_mode` is `null` and `enforcement_error` names why
+> (`registry_unreadable`, `connections_unreadable`, `invalid_stored_mode`, `connection_not_bigquery`,
+> `project_unresolvable`); a BigQuery source connection with an unreadable mode lists
+> `enforcement_mode: null` and the same `enforcement_error`. BigQuery rows also carry
 > `enforcement_shared_with`: the names of the rows that read the same physical table as passthrough,
 > which make this row read as passthrough whatever its own setting.
 
@@ -6461,6 +6465,12 @@ table they cannot read (`403 bq_path_access_denied` for a BigQuery path);
 `query` (`Blocked SQL pattern`, `details.blocked_keyword` names the
 function): each takes a SQL string or table name built at run time, which
 cannot be checked.
+
+A read of a BigQuery table whose enforcement mode Agnes cannot work out (the
+registry, the connections or the project settings unreadable, a stored mode
+that is not `service` or `passthrough`, a pin to a non-BigQuery connection)
+answers `503 enforcement_unresolvable` with `Retry-After: 5` and runs nothing;
+so do a mode-changing admin write and `GET /api/sync/manifest`.
 
 A statement that reads passthrough and service BigQuery tables together is
 refused `400 mixed_enforcement_unsupported` (`passthrough_tables`,

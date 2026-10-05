@@ -198,15 +198,18 @@ def test_backstop_logs_once_per_process(tmp_path, mode, no_metadata_token, caplo
     assert len(lines) == 1, [r.getMessage() for r in lines]
 
 
-def test_backstop_fails_closed_when_the_mode_is_unreadable(tmp_path, mode, monkeypatch, no_metadata_token):
+def test_backstop_withholds_the_service_attach_when_the_mode_is_unresolvable(
+    tmp_path, mode, monkeypatch, no_metadata_token
+):
     from src.source_access import modes
+    from src.source_access.refusals import EnforcementUnresolvable
 
     mode["passthrough"] = False
 
-    def _boom():
-        raise RuntimeError("mode unreadable")
+    def _boom(**_kw):
+        raise EnforcementUnresolvable("registry_unreadable")
 
-    monkeypatch.setattr(modes, "load_connection_view", _boom)
+    monkeypatch.setattr(modes, "load_snapshot", _boom)
     recorder = _recorded_reattach(tmp_path)
 
     assert recorder.intercepted == []

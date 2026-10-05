@@ -747,7 +747,7 @@ def _refuse_materialized_bigquery_reference(sql_lower: str, user) -> None:
     from src.source_access.stored_results import materialized_withheld
 
     resolver = modes.ModeResolver()
-    rows = [r for r in rows if resolver.is_passthrough(r) or materialized_withheld(r, resolver=resolver)]
+    rows = [r for r in rows if resolver.is_protected(r) or materialized_withheld(r, resolver=resolver)]
     if not rows:
         return
     references = _sql_reference_test(sql_lower)
@@ -794,7 +794,7 @@ def _ungranted_passthrough_view_names(registry_rows, allowed_ids: set) -> set[st
     return {
         view_name_for_registry_row(r)
         for r in registry_rows
-        if r.get("name") and r.get("id") not in allowed_ids and is_bigquery_row(r) and resolver.is_passthrough(r)
+        if r.get("name") and r.get("id") not in allowed_ids and is_bigquery_row(r) and resolver.is_protected(r)
     }
 
 

@@ -408,7 +408,7 @@ class RegistryTargets:
         for row in rows:
             if not is_bigquery_row(row):
                 continue
-            is_passthrough = resolver.is_passthrough(row)
+            is_passthrough = resolver.is_protected(row)
             if (row.get("query_mode") or "") == "materialized" and not is_passthrough:
                 continue
             label = str(row.get("name") or row.get("id") or "")
@@ -424,15 +424,11 @@ class RegistryTargets:
         return cls(targets)
 
     @classmethod
-    def load(cls) -> RegistryTargets:
-        from src.repositories import table_registry_repo
-        from src.source_access.modes import ModeResolver, default_data_project
+    def load(cls, snapshot: Any = None) -> RegistryTargets:
+        from src.source_access.modes import ModeResolver, current_snapshot
 
-        return cls.from_rows(
-            table_registry_repo().list_by_source("bigquery"),
-            resolver=ModeResolver(),
-            default_project=default_data_project(),
-        )
+        snapshot = snapshot or current_snapshot()
+        return cls.from_rows(snapshot.rows, resolver=ModeResolver(snapshot), default_project=snapshot.default_project)
 
     def passthrough_labels(self, refs: Iterable[NamedReference]) -> tuple[str, ...]:
         return self.classify_named(refs).passthrough
@@ -543,10 +539,10 @@ def object_type_lookup(bq: Any, version: str) -> Callable[[Reference], str | Non
     return _lookup
 
 
-def gate_active() -> bool:
-    from src.source_access.modes import any_bigquery_passthrough
+def gate_active(snapshot: Any = None) -> bool:
+    from src.source_access.modes import current_snapshot
 
-    return any_bigquery_passthrough()
+    return bool((snapshot or current_snapshot()).protected_rows())
 
 
 def _refuse(user: Any, verdict: ReferenceVerdict) -> None:
@@ -631,10 +627,13 @@ def assert_service_statement(
     query_parameters: list | None = None,
     refuse_information_schema: bool = False,
 ) -> ReferenceVerdict | None:
-    if not gate_active():
+    from src.source_access.modes import current_snapshot
+
+    snapshot = current_snapshot()
+    if not gate_active(snapshot):
         _record_service_statement(bq, sql, labels=labels, query_parameters=query_parameters)
         return None
-    targets = RegistryTargets.load()
+    targets = RegistryTargets.load(snapshot)
 
     def _dry_run() -> DryRun:
         memo = _DRY_RUNS.get()

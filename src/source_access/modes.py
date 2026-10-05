@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import logging
+import threading
+import time
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
+
+from src.source_access.refusals import EnforcementUnresolvable
 
 logger = logging.getLogger(__name__)
 
@@ -60,12 +65,12 @@ def _stored_mode(value: object, *, what: str) -> str | None:
     if normalized is not None:
         return normalized
     logger.error(
-        "bigquery enforcement_mode %r on %s is not one of %s; treating as 'passthrough' (fail closed)",
+        "bigquery enforcement_mode %r on %s is not one of %s; its tables are refused until an admin fixes it",
         value,
         what,
         VALID_MODES,
     )
-    return "passthrough"
+    raise EnforcementUnresolvable("invalid_stored_mode")
 
 
 def is_bigquery_row(row: Mapping[str, Any] | None) -> bool:
@@ -80,8 +85,8 @@ def connection_enforcement_mode(conn_row: Mapping[str, Any] | None) -> str:
         return "service"
     what = f"connection {conn_row.get('id')!r}"
     if not isinstance(config, Mapping):
-        logger.error("bigquery connection %s has an unreadable config; treating as 'passthrough' (fail closed)", what)
-        return "passthrough"
+        logger.error("bigquery %s has an unreadable config; its tables are refused until an admin fixes it", what)
+        raise EnforcementUnresolvable("invalid_stored_mode")
     return _stored_mode(config.get("enforcement_mode"), what=what) or "service"
 
 
@@ -98,14 +103,6 @@ class ConnectionView:
     default: Mapping[str, Any] | None
 
 
-def load_connection_view() -> ConnectionView:
-    from src.repositories import source_connections_repo
-
-    repo = source_connections_repo()
-    rows = repo.list(source_type="bigquery")
-    return ConnectionView(by_id={str(r["id"]): r for r in rows}, default=repo.get_default("bigquery"))
-
-
 def mode_in_view(row: Mapping[str, Any], view: ConnectionView) -> str:
     if not is_bigquery_row(row):
         return "service"
@@ -118,80 +115,17 @@ def mode_in_view(row: Mapping[str, Any], view: ConnectionView) -> str:
     conn = view.by_id.get(str(connection_id))
     if conn is None:
         logger.error(
-            "bigquery table %r is pinned to connection %r, which is not a BigQuery connection; treating as "
-            "'passthrough' (fail closed)",
+            "bigquery table %r is pinned to connection %r, which is not a BigQuery connection; it is refused "
+            "until an admin fixes it",
             row.get("id"),
             connection_id,
         )
-        return "passthrough"
+        raise EnforcementUnresolvable("connection_not_bigquery")
     return connection_enforcement_mode(conn)
 
 
-def effective_enforcement_mode(row: Mapping[str, Any]) -> str:
-    if not is_bigquery_row(row):
-        return "service"
-    override = table_enforcement_override(row)
-    if override is not None:
-        return override if override == "passthrough" else ModeResolver().mode(row)
-    from src.repositories import source_connections_repo
-
-    connection_id = row.get("connection_id")
-    try:
-        repo = source_connections_repo()
-        conn = repo.get(connection_id) if connection_id else repo.get_default("bigquery")
-    except Exception:
-        logger.exception(
-            "bigquery enforcement mode of table %r: connection unreadable; treating as 'passthrough' (fail closed)",
-            row.get("id"),
-        )
-        return "passthrough"
-    if connection_id and (conn is None or str(conn.get("source_type") or "").strip().lower() != "bigquery"):
-        logger.error(
-            "bigquery table %r is pinned to connection %r, which is not a BigQuery connection; treating as "
-            "'passthrough' (fail closed)",
-            row.get("id"),
-            connection_id,
-        )
-        return "passthrough"
-    own = connection_enforcement_mode(conn)
-    if own == "passthrough" or physical_target(row, "") is None:
-        return own
-    return ModeResolver().mode(row)
-
-
-def effective_modes_for(rows: Iterable[Mapping[str, Any]]) -> dict[str, str | None]:
-    rows = list(rows)
-    resolver = ModeResolver()
-    return {str(r.get("id")): (resolver.mode(r) if is_bigquery_row(r) else None) for r in rows}
-
-
-def any_bigquery_passthrough() -> bool:
-    from src.repositories import table_registry_repo
-
-    try:
-        view = load_connection_view()
-        rows = table_registry_repo().list_by_source("bigquery")
-    except Exception:
-        logger.exception(
-            "bigquery enforcement modes: registry or connections unreadable; treating as 'passthrough' (fail closed)"
-        )
-        return True
-    if any(connection_enforcement_mode(c) == "passthrough" for c in view.by_id.values()):
-        return True
-    return any(mode_in_view(r, view) == "passthrough" for r in rows)
-
-
-def default_data_project() -> str | None:
-    try:
-        from connectors.bigquery.access import bigquery_data_project
-
-        return bigquery_data_project() or None
-    except Exception:
-        logger.exception("bigquery data project unresolvable; matching physical targets on dataset and table alone")
-        return None
-
-
 PhysicalTarget = tuple[str | None, str, str]
+SharedTargets = dict[tuple[str, str], dict[str | None, frozenset[str]]]
 
 
 def physical_target(row: Mapping[str, Any], default_project: str | None) -> PhysicalTarget | None:
@@ -208,7 +142,7 @@ def physical_target(row: Mapping[str, Any], default_project: str | None) -> Phys
 
 def passthrough_physical_targets(
     rows: Iterable[Mapping[str, Any]], own_mode: Any, default_project: str | None
-) -> dict[tuple[str, str], dict[str | None, frozenset[str]]]:
+) -> SharedTargets:
     targets: dict[tuple[str, str], dict[str | None, set[str]]] = {}
     for row in rows:
         if own_mode(row) != "passthrough":
@@ -244,75 +178,374 @@ def shares_passthrough_target(
     return bool(shared_passthrough_ids(row, shared, default_project))
 
 
-def passthrough_siblings() -> dict[str, list[str]]:
-    from src.repositories import table_registry_repo
+@dataclass(frozen=True)
+class _Resolution:
+    modes: Mapping[str, str]
+    unresolved: Mapping[str, str]
+    passthrough_targets: SharedTargets
+    unresolved_targets: SharedTargets
 
-    view = load_connection_view()
-    rows = [r for r in table_registry_repo().list_by_source("bigquery") if is_bigquery_row(r)]
-    default_project = default_data_project()
-    shared = passthrough_physical_targets(rows, lambda r: mode_in_view(r, view), default_project)
-    return {str(r.get("id")): sorted(shared_passthrough_ids(r, shared, default_project)) for r in rows}
+
+def _resolve(rows: Iterable[Mapping[str, Any]], view: ConnectionView, default_project: str | None) -> _Resolution:
+    rows = [r for r in rows if is_bigquery_row(r)]
+    own: dict[str, str] = {}
+    unresolved: dict[str, str] = {}
+    for row in rows:
+        try:
+            own[str(row.get("id"))] = mode_in_view(row, view)
+        except EnforcementUnresolvable as exc:
+            unresolved[str(row.get("id"))] = exc.cause
+    passthrough_targets = passthrough_physical_targets(rows, lambda r: own.get(str(r.get("id"))), default_project)
+    unresolved_targets = passthrough_physical_targets(
+        rows, lambda r: "passthrough" if str(r.get("id")) in unresolved else None, default_project
+    )
+    modes: dict[str, str] = {}
+    spread: dict[str, str] = {}
+    for row in rows:
+        rid = str(row.get("id"))
+        if rid in unresolved:
+            continue
+        if own[rid] == "passthrough" or shares_passthrough_target(row, passthrough_targets, default_project):
+            modes[rid] = "passthrough"
+            continue
+        blocked = sorted(shared_passthrough_ids(row, unresolved_targets, default_project))
+        if blocked:
+            spread[rid] = unresolved[blocked[0]]
+            continue
+        modes[rid] = own[rid]
+    return _Resolution(
+        modes=modes,
+        unresolved={**unresolved, **spread},
+        passthrough_targets=passthrough_targets,
+        unresolved_targets=unresolved_targets,
+    )
+
+
+def registry_modes(
+    rows: Iterable[Mapping[str, Any]], view: ConnectionView, default_project: str | None
+) -> dict[str, str | None]:
+    rows = [r for r in rows if is_bigquery_row(r)]
+    resolution = _resolve(rows, view, default_project)
+    return {str(r.get("id")): resolution.modes.get(str(r.get("id"))) for r in rows}
+
+
+@dataclass(frozen=True)
+class SnapshotKey:
+    epoch: tuple[str, int]
+    instance: tuple[str, str, str]
+
+
+class EnforcementSnapshot:
+    def __init__(
+        self,
+        rows: Iterable[Mapping[str, Any]],
+        view: ConnectionView,
+        *,
+        default_project: str | None,
+        key: SnapshotKey | None = None,
+    ) -> None:
+        self.rows: tuple[Mapping[str, Any], ...] = tuple(r for r in rows if is_bigquery_row(r))
+        self.view = view
+        self.default_project = default_project
+        self.key = key
+        self._by_id = {str(r.get("id")): r for r in self.rows}
+        self._resolution: _Resolution | None = None
+        self._lock = threading.Lock()
+        self._stored_gate: Any = None
+
+    @property
+    def empty(self) -> bool:
+        return not self.rows and not self.view.by_id
+
+    def resolution(self) -> _Resolution:
+        if self._resolution is None:
+            self._resolution = _resolve(self.rows, self.view, self.default_project)
+        return self._resolution
+
+    def stored_row(self, table_id: object) -> Mapping[str, Any] | None:
+        return self._by_id.get(str(table_id))
+
+    def mode(self, row: Mapping[str, Any]) -> str:
+        if not is_bigquery_row(row):
+            return "service"
+        rid = str(row.get("id"))
+        if rid not in self._by_id:
+            return self.mode_as_if(row)
+        resolution = self.resolution()
+        if rid in resolution.unresolved:
+            raise EnforcementUnresolvable(resolution.unresolved[rid])
+        return resolution.modes[rid]
+
+    def mode_as_if(self, row: Mapping[str, Any]) -> str:
+        if not is_bigquery_row(row):
+            return "service"
+        own = mode_in_view(row, self.view)
+        if own == "passthrough" or physical_target(row, None) is None:
+            return own
+        resolution = self.resolution()
+        if shares_passthrough_target(row, resolution.passthrough_targets, self.default_project):
+            return "passthrough"
+        blocked = sorted(shared_passthrough_ids(row, resolution.unresolved_targets, self.default_project))
+        if blocked:
+            raise EnforcementUnresolvable(resolution.unresolved.get(blocked[0], "invalid_stored_mode"))
+        return own
+
+    def is_protected(self, row: Mapping[str, Any] | None) -> bool:
+        if not is_bigquery_row(row):
+            return False
+        try:
+            return self.mode(row or {}) == "passthrough"
+        except EnforcementUnresolvable:
+            return True
+
+    def protected_rows(self) -> list[Mapping[str, Any]]:
+        resolution = self.resolution()
+        return [
+            r
+            for r in self.rows
+            if resolution.modes.get(str(r.get("id"))) == "passthrough" or str(r.get("id")) in resolution.unresolved
+        ]
+
+    def any_passthrough(self) -> bool:
+        resolution = self.resolution()
+        if any(m == "passthrough" for m in resolution.modes.values()):
+            return True
+        unresolved_connection: str | None = None
+        for conn in self.view.by_id.values():
+            try:
+                if connection_enforcement_mode(conn) == "passthrough":
+                    return True
+            except EnforcementUnresolvable as exc:
+                unresolved_connection = exc.cause
+        if resolution.unresolved:
+            raise EnforcementUnresolvable(next(iter(sorted(resolution.unresolved.values()))))
+        if unresolved_connection is not None:
+            raise EnforcementUnresolvable(unresolved_connection)
+        return False
+
+    def stored_gate(self) -> Any:
+        with self._lock:
+            if self._stored_gate is None:
+                from src.source_access.stored_results import StoredResultGate
+
+                self._stored_gate = StoredResultGate(
+                    self.rows, resolver=ModeResolver(self), default_project=self.default_project
+                )
+            return self._stored_gate
+
+
+_REQUEST_MEMO_SECONDS = 5.0
+
+
+class _RequestMemo:
+    __slots__ = ("at", "snapshot")
+
+    def __init__(self) -> None:
+        self.snapshot: EnforcementSnapshot | None = None
+        self.at = 0.0
+
+
+_REQUEST_SNAPSHOT: contextvars.ContextVar[_RequestMemo | None] = contextvars.ContextVar(
+    "bigquery_enforcement_snapshot", default=None
+)
+_CACHE_LOCK = threading.Lock()
+_CACHED: list[EnforcementSnapshot | None] = [None]
+_LAST_LOADED: list[EnforcementSnapshot | None] = [None]
+
+
+@contextlib.contextmanager
+def enforcement_snapshot_scope() -> Iterator[None]:
+    token = _REQUEST_SNAPSHOT.set(_RequestMemo())
+    try:
+        yield
+    finally:
+        _REQUEST_SNAPSHOT.reset(token)
+
+
+def forget_request_snapshot() -> None:
+    memo = _REQUEST_SNAPSHOT.get()
+    if memo is not None:
+        memo.snapshot = None
+
+
+def reset_enforcement_cache() -> None:
+    with _CACHE_LOCK:
+        _CACHED[0] = None
+        _LAST_LOADED[0] = None
+
+
+def last_loaded_snapshot() -> EnforcementSnapshot | None:
+    return _LAST_LOADED[0]
+
+
+def _use_pg() -> bool:
+    from src.repositories import use_pg
+
+    return bool(use_pg())
+
+
+def _instance_inputs() -> tuple[str, str, str]:
+    import os
+
+    try:
+        from app.instance_config import get_value
+
+        project = str(get_value("data_source", "bigquery", "project", default="") or "").strip()
+        billing = str(get_value("data_source", "bigquery", "billing_project", default="") or "").strip()
+    except Exception:
+        logger.exception("bigquery enforcement: instance config unreadable")
+        raise EnforcementUnresolvable("project_unresolvable") from None
+    return (os.environ.get("BIGQUERY_PROJECT", "").strip(), project, billing)
+
+
+def _default_project(default_row: Mapping[str, Any] | None, instance: tuple[str, str, str]) -> str | None:
+    _env_project, project, billing = instance
+    try:
+        from connectors.bigquery.access import bq_projects_for_default_connection
+
+        projects = bq_projects_for_default_connection(
+            dict(default_row) if default_row is not None else None,
+            {"project": project, "billing_project": billing},
+        )
+    except Exception:
+        logger.exception("bigquery data project unresolvable")
+        raise EnforcementUnresolvable("project_unresolvable") from None
+    return (str(projects.data or "") or None) if projects is not None else None
+
+
+def load_snapshot(*, between: Any = None) -> EnforcementSnapshot:
+    instance = _instance_inputs()
+    epoch: tuple[str, int] | None = None
+    if _use_pg():
+        from src.repositories import source_enforcement_snapshot_repo
+
+        try:
+            inputs = source_enforcement_snapshot_repo().load(between=between)
+        except Exception:
+            logger.exception("bigquery enforcement: registry and connections unreadable")
+            raise EnforcementUnresolvable("registry_unreadable") from None
+        rows, connections, default, epoch = inputs.rows, inputs.connections, inputs.default, inputs.epoch
+    else:
+        from src.repositories import source_connections_repo, table_registry_repo
+
+        try:
+            rows = table_registry_repo().list_by_source("bigquery")
+        except Exception:
+            logger.exception("bigquery enforcement: registry unreadable")
+            raise EnforcementUnresolvable("registry_unreadable") from None
+        try:
+            repo = source_connections_repo()
+            connections = repo.list(source_type="bigquery")
+            default = repo.get_default("bigquery")
+        except Exception:
+            logger.exception("bigquery enforcement: connections unreadable")
+            raise EnforcementUnresolvable("connections_unreadable") from None
+    view = ConnectionView(by_id={str(c["id"]): c for c in connections}, default=default)
+    snapshot = EnforcementSnapshot(
+        rows,
+        view,
+        default_project=_default_project(default, instance),
+        key=SnapshotKey(epoch=epoch, instance=instance) if epoch is not None else None,
+    )
+    with _CACHE_LOCK:
+        _LAST_LOADED[0] = snapshot
+        if snapshot.key is not None:
+            _CACHED[0] = snapshot
+    return snapshot
+
+
+def _validated_snapshot() -> EnforcementSnapshot:
+    if not _use_pg():
+        return load_snapshot()
+    from src.repositories import source_enforcement_snapshot_repo
+
+    instance = _instance_inputs()
+    try:
+        epoch = source_enforcement_snapshot_repo().epoch()
+    except Exception:
+        logger.exception("bigquery enforcement: epoch unreadable")
+        raise EnforcementUnresolvable("registry_unreadable") from None
+    cached = _CACHED[0]
+    if epoch is not None and cached is not None and cached.key == SnapshotKey(epoch=epoch, instance=instance):
+        return cached
+    return load_snapshot()
+
+
+def current_snapshot() -> EnforcementSnapshot:
+    memo = _REQUEST_SNAPSHOT.get()
+    if memo is not None and memo.snapshot is not None and time.monotonic() - memo.at < _REQUEST_MEMO_SECONDS:
+        return memo.snapshot
+    snapshot = _validated_snapshot()
+    if memo is not None:
+        memo.snapshot, memo.at = snapshot, time.monotonic()
+    return snapshot
+
+
+def effective_enforcement_mode(row: Mapping[str, Any]) -> str:
+    if not is_bigquery_row(row):
+        return "service"
+    return current_snapshot().mode(row)
+
+
+def effective_modes_for(
+    rows: Iterable[Mapping[str, Any]], *, as_if_inherit: bool = False
+) -> tuple[dict[str, str | None], dict[str, str]]:
+    rows = list(rows)
+    modes: dict[str, str | None] = {}
+    errors: dict[str, str] = {}
+    bigquery = [r for r in rows if is_bigquery_row(r)]
+    for row in rows:
+        modes[str(row.get("id"))] = None
+    if not bigquery:
+        return modes, errors
+    try:
+        snapshot = current_snapshot()
+    except EnforcementUnresolvable as exc:
+        return modes, {str(r.get("id")): exc.cause for r in bigquery}
+    for row in bigquery:
+        rid = str(row.get("id"))
+        try:
+            modes[rid] = snapshot.mode_as_if({**row, "enforcement_mode": None}) if as_if_inherit else snapshot.mode(row)
+        except EnforcementUnresolvable as exc:
+            errors[rid] = exc.cause
+    return modes, errors
+
+
+def default_data_project() -> str | None:
+    return current_snapshot().default_project
+
+
+def any_bigquery_passthrough() -> bool:
+    return current_snapshot().any_passthrough()
+
+
+def passthrough_siblings(snapshot: EnforcementSnapshot | None = None) -> dict[str, list[str]]:
+    snapshot = snapshot or current_snapshot()
+    resolution = snapshot.resolution()
+    shared = {**resolution.passthrough_targets}
+    return {
+        str(r.get("id")): sorted(shared_passthrough_ids(r, shared, snapshot.default_project)) for r in snapshot.rows
+    }
 
 
 class ModeResolver:
-    def __init__(self) -> None:
-        self._view: ConnectionView | None = None
-        self._loaded = False
-        self._shared: dict[tuple[str, str], dict[str | None, frozenset[str]]] | None = None
-        self._shared_loaded = False
-        self._default_project: str | None = None
+    def __init__(self, snapshot: EnforcementSnapshot | None = None) -> None:
+        if snapshot is not None and not isinstance(snapshot, EnforcementSnapshot):
+            raise TypeError("ModeResolver resolves modes from one EnforcementSnapshot")
+        self.snapshot = snapshot if snapshot is not None else current_snapshot()
 
-    def _connections(self) -> ConnectionView | None:
-        if not self._loaded:
-            self._loaded = True
-            try:
-                self._view = load_connection_view()
-            except Exception:
-                logger.exception(
-                    "bigquery enforcement modes: connections unreadable; treating as 'passthrough' (fail closed)"
-                )
-                self._view = None
-        return self._view
-
-    def own_mode(self, row: Mapping[str, Any]) -> str:
-        if not is_bigquery_row(row):
-            return "service"
-        override = table_enforcement_override(row)
-        if override is not None:
-            return override
-        view = self._connections()
-        if view is None:
-            return "passthrough"
-        return mode_in_view(row, view)
-
-    def _passthrough_targets(self) -> dict[tuple[str, str], dict[str | None, frozenset[str]]] | None:
-        if not self._shared_loaded:
-            self._shared_loaded = True
-            from src.repositories import table_registry_repo
-
-            try:
-                rows = table_registry_repo().list_by_source("bigquery")
-            except Exception:
-                logger.exception(
-                    "bigquery enforcement modes: registry unreadable; treating as 'passthrough' (fail closed)"
-                )
-                self._shared = None
-                return None
-            self._default_project = default_data_project()
-            self._shared = passthrough_physical_targets(rows, self.own_mode, self._default_project)
-        return self._shared
+    @property
+    def default_project(self) -> str | None:
+        return self.snapshot.default_project
 
     def mode(self, row: Mapping[str, Any]) -> str:
-        own = self.own_mode(row)
-        if own == "passthrough" or physical_target(row, None) is None:
-            return own
-        shared = self._passthrough_targets()
-        if shared is None:
-            return "passthrough"
-        return "passthrough" if shares_passthrough_target(row, shared, self._default_project) else own
+        return self.snapshot.mode(row)
 
     def is_passthrough(self, row: Mapping[str, Any] | None) -> bool:
         return bool(row) and self.mode(row or {}) == "passthrough"
+
+    def is_protected(self, row: Mapping[str, Any] | None) -> bool:
+        return self.snapshot.is_protected(row)
 
     def classify(self, rows: Iterable[Mapping[str, Any]]) -> str | None:
         found = {self.mode(r) for r in rows if is_bigquery_row(r)}
@@ -328,49 +561,50 @@ class BigQueryReadPosture:
     service_attach: bool
     any_passthrough: bool
     protection: Any
+    resolved: bool = True
 
 
-def bigquery_read_posture() -> BigQueryReadPosture:
-    from src.repositories import table_registry_repo
+def bigquery_read_posture(snapshot: EnforcementSnapshot | None = None) -> BigQueryReadPosture:
     from src.source_access.read_guard import PassthroughProtection
 
-    try:
-        view = load_connection_view()
-        rows = table_registry_repo().list_by_source("bigquery")
-    except Exception:
-        logger.exception(
-            "bigquery enforcement modes: registry or connections unreadable; withholding the service attach "
-            "(fail closed)"
-        )
-        return BigQueryReadPosture(service_attach=False, any_passthrough=True, protection=PassthroughProtection())
-    passthrough_rows = []
-    service_remote = False
-    default_project = default_data_project()
-    modes = registry_modes(rows, view, default_project)
-    for row in rows:
-        if modes.get(str(row.get("id"))) == "passthrough":
-            passthrough_rows.append(row)
-        elif (row.get("query_mode") or "") == "remote":
-            service_remote = True
+    snapshot = snapshot or current_snapshot()
+    if snapshot.empty:
+        return BigQueryReadPosture(service_attach=True, any_passthrough=False, protection=PassthroughProtection())
+    resolution = snapshot.resolution()
+    protected = snapshot.protected_rows()
+    service_remote = any(
+        resolution.modes.get(str(r.get("id"))) == "service" and (r.get("query_mode") or "") == "remote"
+        for r in snapshot.rows
+    )
     return BigQueryReadPosture(
-        service_attach=service_remote or not passthrough_rows,
-        any_passthrough=bool(passthrough_rows),
-        protection=PassthroughProtection.for_rows(
-            passthrough_rows, withheld=_withheld_stored_rows(rows, passthrough_rows, default_project)
-        ),
+        service_attach=service_remote or not protected,
+        any_passthrough=bool(protected),
+        protection=PassthroughProtection.for_rows(protected, withheld=_withheld_stored_rows(snapshot, protected)),
     )
 
 
-def _withheld_stored_rows(
-    rows: list[Mapping[str, Any]], passthrough_rows: list[Mapping[str, Any]], default_project: str | None
-) -> list[Mapping[str, Any]]:
-    if not passthrough_rows:
+def unresolvable_read_posture() -> BigQueryReadPosture:
+    from src.source_access.read_guard import PassthroughProtection
+
+    fallback = last_loaded_snapshot()
+    return BigQueryReadPosture(
+        service_attach=False,
+        any_passthrough=True,
+        protection=PassthroughProtection.unresolvable(fallback.rows if fallback is not None else ()),
+        resolved=False,
+    )
+
+
+def _withheld_stored_rows(snapshot: EnforcementSnapshot, protected: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    if not protected:
         return []
     from src.source_access.stored_results import StoredResultGate
 
-    passthrough_ids = {str(r.get("id")) for r in passthrough_rows}
-    gate = StoredResultGate(rows, resolver=_FixedModes(passthrough_ids), default_project=default_project)
-    return [r for r in rows if str(r.get("id")) not in passthrough_ids and gate.materialized_input_withheld(r)]
+    protected_ids = {str(r.get("id")) for r in protected}
+    gate = StoredResultGate(
+        snapshot.rows, resolver=_FixedModes(protected_ids), default_project=snapshot.default_project
+    )
+    return [r for r in snapshot.rows if str(r.get("id")) not in protected_ids and gate.materialized_input_withheld(r)]
 
 
 class _FixedModes:
@@ -380,20 +614,7 @@ class _FixedModes:
     def is_passthrough(self, row: Mapping[str, Any] | None) -> bool:
         return str((row or {}).get("id")) in self._passthrough
 
-
-def registry_modes(
-    rows: Iterable[Mapping[str, Any]], view: ConnectionView, default_project: str | None
-) -> dict[str, str]:
-    rows = [r for r in rows if is_bigquery_row(r)]
-    shared = passthrough_physical_targets(rows, lambda r: mode_in_view(r, view), default_project)
-    return {
-        str(row.get("id")): (
-            "passthrough"
-            if mode_in_view(row, view) == "passthrough" or shares_passthrough_target(row, shared, default_project)
-            else mode_in_view(row, view)
-        )
-        for row in rows
-    }
+    is_protected = is_passthrough
 
 
 def ducklake_file_catalog_active() -> bool:
@@ -541,31 +762,47 @@ def _gate_modes(
 ) -> list[Mapping[str, Any]]:
     before_view, before_project = before
     after_view, after_project = after
-    old_modes = registry_modes(rows, before_view, before_project)
-    new_modes = registry_modes(rows, after_view, after_project.project)
+    old_modes = _gate_registry_modes(rows, before_view, before_project)
+    new_modes = _gate_registry_modes(rows, after_view, after_project.project)
     modes = [(r, old_modes[str(r.get("id"))], new_modes[str(r.get("id"))]) for r in rows]
     flipped = [r for r, old, new in modes if old != "passthrough" and new == "passthrough"]
     if after_project.resolved:
         widened = [r for r, old, new in modes if old == "passthrough" and new != "passthrough"]
     else:
-        widened = [r for r, old, _ in modes if old == "passthrough" and mode_in_view(r, after_view) != "passthrough"]
+        widened = [
+            r
+            for r, old, _ in modes
+            if old == "passthrough" and _gate_mode(mode_in_view, r, after_view) != "passthrough"
+        ]
     _refuse_passthrough(flipped, setting_passthrough=setting_passthrough)
     _refuse_widening(widened, confirm_widen=confirm_widen)
     return widened
 
 
-def _bigquery_rows() -> list[Mapping[str, Any]]:
-    from src.repositories import table_registry_repo
+def _gate_mode(resolve: Any, *args: Any) -> str:
+    try:
+        return str(resolve(*args))
+    except EnforcementUnresolvable:
+        return "passthrough"
 
-    return [r for r in table_registry_repo().list_by_source("bigquery") if is_bigquery_row(r)]
+
+def _gate_registry_modes(
+    rows: Iterable[Mapping[str, Any]], view: ConnectionView, default_project: str | None
+) -> dict[str, str]:
+    return {rid: mode or "passthrough" for rid, mode in registry_modes(rows, view, default_project).items()}
 
 
 def _gate_view_change(
-    before: ConnectionView, after: ConnectionView, *, setting_passthrough: bool, confirm_widen: bool
+    snapshot: EnforcementSnapshot,
+    after: ConnectionView,
+    *,
+    setting_passthrough: bool,
+    confirm_widen: bool,
 ) -> list[Mapping[str, Any]]:
-    default_project = default_data_project()
+    before = snapshot.view
+    default_project = snapshot.default_project
     return _gate_modes(
-        _bigquery_rows(),
+        list(snapshot.rows),
         (before, default_project),
         (after, _data_project_after(before, after, default_project)),
         setting_passthrough=setting_passthrough,
@@ -592,11 +829,12 @@ def gate_instance_project_change(
     before_project, after_project, moves = _instance_projects(before_bigquery, after_bigquery)
     if not moves:
         return 0
-    view = load_connection_view()
+    snapshot = load_snapshot()
+    view = snapshot.view
     if view.default is not None:
         return 0
     widened = _gate_modes(
-        _bigquery_rows(),
+        list(snapshot.rows),
         (view, before_project.project),
         (view, after_project),
         setting_passthrough=False,
@@ -637,30 +875,34 @@ def passthrough_backend_available() -> bool:
 def gate_connection_write(
     conn_row_after: Mapping[str, Any], *, make_default: bool | None, confirm_widen: bool = False
 ) -> ConnectionModeChange:
-    before = load_connection_view()
+    snapshot = load_snapshot()
+    before = snapshot.view
     after = _view_with(before, conn_row_after, make_default=make_default)
     previous = before.by_id.get(str(conn_row_after["id"]))
-    mode_before = connection_enforcement_mode(previous) if previous is not None else None
+    mode_before = _gate_mode(connection_enforcement_mode, previous) if previous is not None else None
     mode_after = connection_enforcement_mode(conn_row_after)
     setting_passthrough = mode_after == "passthrough" and mode_before != "passthrough"
     if setting_passthrough and not passthrough_backend_available():
         from src.repositories import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("BigQuery passthrough enforcement")
-    widened = _gate_view_change(before, after, setting_passthrough=setting_passthrough, confirm_widen=confirm_widen)
+    widened = _gate_view_change(snapshot, after, setting_passthrough=setting_passthrough, confirm_widen=confirm_widen)
     return ConnectionModeChange(mode_before=mode_before, mode_after=mode_after, tables_widened=len(widened))
 
 
 def gate_connection_delete(conn_row: Mapping[str, Any], *, confirm_widen: bool) -> ConnectionModeChange:
-    before = load_connection_view()
+    snapshot = load_snapshot()
+    before = snapshot.view
     conn_id = str(conn_row["id"])
     after = ConnectionView(
         by_id={k: v for k, v in before.by_id.items() if k != conn_id},
         default=None if before.default is not None and str(before.default["id"]) == conn_id else before.default,
     )
-    widened = _gate_view_change(before, after, setting_passthrough=False, confirm_widen=confirm_widen)
+    widened = _gate_view_change(snapshot, after, setting_passthrough=False, confirm_widen=confirm_widen)
     return ConnectionModeChange(
-        mode_before=connection_enforcement_mode(conn_row), mode_after=None, tables_widened=len(widened)
+        mode_before=_gate_mode(connection_enforcement_mode, conn_row),
+        mode_after=None,
+        tables_widened=len(widened),
     )
 
 
@@ -686,16 +928,15 @@ def gate_table_change(
 ) -> TableModeChange:
     if not (is_bigquery_row(before_row) or is_bigquery_row(after_row)):
         return TableModeChange()
-    from src.repositories import table_registry_repo
-
     table_id = str((after_row or before_row or {}).get("id"))
-    view = load_connection_view()
-    rows = [r for r in table_registry_repo().list_by_source("bigquery") if is_bigquery_row(r)]
+    snapshot = load_snapshot()
+    view = snapshot.view
+    rows = list(snapshot.rows)
     before_rows = _registry_with(rows, table_id, before_row)
     after_rows = _registry_with(rows, table_id, after_row)
-    default_project = default_data_project()
-    before = registry_modes(before_rows, view, default_project)
-    after = registry_modes(after_rows, view, default_project)
+    default_project = snapshot.default_project
+    before = _gate_registry_modes(before_rows, view, default_project)
+    after = _gate_registry_modes(after_rows, view, default_project)
     flipped = [
         r
         for r in after_rows

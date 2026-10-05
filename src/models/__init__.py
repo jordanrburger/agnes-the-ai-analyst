@@ -73,7 +73,7 @@ from src.models.graph_collection_stats import (
 from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasSource, IngestRun
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_group_sync_state import GoogleGroupSyncState
-from src.models.source_access import SourceOAuthFlow, SourceUserCredential
+from src.models.source_access import BigQueryEnforcementEpoch, SourceOAuthFlow, SourceUserCredential
 from src.models.group_sync_state import GroupSyncState
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
@@ -273,6 +273,7 @@ __all__ = [
     "FileCorpus",
     "GlossaryTerm",
     "GoogleGroupSyncState",
+    "BigQueryEnforcementEpoch",
     "SourceOAuthFlow",
     "SourceUserCredential",
     "GroupSyncState",

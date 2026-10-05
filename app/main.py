@@ -2698,8 +2698,10 @@ def create_app() -> FastAPI:
         debug=False,
     )
 
+    from app.middleware.enforcement_snapshot import EnforcementSnapshotMiddleware
     from app.middleware.head_as_get import HeadAsGetMiddleware
 
+    app.add_middleware(EnforcementSnapshotMiddleware)
     app.add_middleware(HeadAsGetMiddleware)
 
     @app.middleware("http")
@@ -3993,7 +3995,8 @@ def create_app() -> FastAPI:
             action="source_access.refused",
             params=params,
         )
-        return JSONResponse(status_code=exc.status_code, content={"detail": exc.to_detail()})
+        headers = {"Retry-After": "5"} if exc.status_code == 503 else None
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.to_detail()}, headers=headers)
 
     from src.wallet.access_classify import PurchasedSourceRequiresExecutor, SourceClassificationUnavailable
 

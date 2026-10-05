@@ -299,3 +299,38 @@ def test_pg_catalog_reader_keeps_bigquery_for_a_pre_upgrade_extract_once_a_billi
     assert ds._read_conn.execute("SELECT path FROM duckdb_databases() WHERE database_name = 'bq'").fetchall() == [
         ("data-proj",)
     ]
+
+
+def test_an_unresolvable_mode_neither_reopens_the_reader_nor_serves_bigquery(ducklake_reader_pg_env, monkeypatch):
+    import src.ducklake_session as ds
+    from src.ducklake_session import get_ducklake_read
+    from src.orchestrator import SyncOrchestrator
+    from src.source_access import modes
+    from src.source_access.refusals import SourceAccessRefusal
+    from tests.helpers.bigquery_mode import set_bigquery_connection_mode
+    from tests.source_access.test_per_row_enforcement import _register_pinned, _write_two_table_extract
+
+    _write_two_table_extract(ducklake_reader_pg_env["data_dir"])
+    set_bigquery_connection_mode("service")
+    _register_pinned("bq.fin.svc", name="svc", connection_id="bq-mode")
+    SyncOrchestrator().rebuild()
+
+    in_flight = get_ducklake_read()
+    opened = ds._read_conn
+    assert in_flight.execute("SELECT v FROM svc").fetchall() == [("svc-row",)]
+
+    def _unresolvable(*_a, **_k):
+        raise RuntimeError("app-state down")
+
+    monkeypatch.setattr(modes, "bigquery_read_posture", _unresolvable)
+    during = get_ducklake_read()
+    try:
+        assert ds._read_conn is opened
+        assert in_flight.execute("SELECT 41 + 1").fetchall() == [(42,)]
+        assert during.execute("SELECT 41 + 1").fetchall() == [(42,)]
+        with pytest.raises(SourceAccessRefusal) as exc:
+            during.execute("SELECT v FROM svc")
+        assert exc.value.reason == "enforcement_unresolvable"
+    finally:
+        during.close()
+        in_flight.close()

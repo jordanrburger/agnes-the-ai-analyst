@@ -2,7 +2,18 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, LargeBinary, String, Text, text
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    LargeBinary,
+    SmallInteger,
+    String,
+    Text,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -39,3 +50,12 @@ class SourceOAuthFlow(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
+
+
+class BigQueryEnforcementEpoch(Base):
+    __tablename__ = "bigquery_enforcement_epoch"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_bigquery_enforcement_epoch_single_row"),)
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    token: Mapped[str] = mapped_column(String, nullable=False, server_default=text("gen_random_uuid()::text"))
+    epoch: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))

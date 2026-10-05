@@ -102,8 +102,12 @@ def _gate_mcp_connector_ui() -> bool:
 
 def _gate_bigquery_passthrough() -> bool:
     from src.source_access import modes
+    from src.source_access.refusals import EnforcementUnresolvable
 
-    return bool(modes.any_bigquery_passthrough())
+    try:
+        return bool(modes.any_bigquery_passthrough())
+    except EnforcementUnresolvable:
+        return False
 
 
 def _gate_wallet() -> bool:

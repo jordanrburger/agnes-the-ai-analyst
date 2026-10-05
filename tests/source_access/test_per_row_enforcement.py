@@ -107,7 +107,8 @@ def test_table_override_decides_the_path(pt, connection_mode, override, expected
     from app.api.query import _bigquery_enforcement_of
 
     set_bigquery_connection_mode(connection_mode)
-    kind = _bigquery_enforcement_of([{**UE_ROW, "enforcement_mode": override}], {"id": "admin1"})
+    row = {**UE_ROW, "id": "bq.fin.ue_alt", "source_table": "ue_alt", "enforcement_mode": override}
+    kind = _bigquery_enforcement_of([row], {"id": "admin1"})
 
     assert (kind if kind == "passthrough" else None) == expected
 

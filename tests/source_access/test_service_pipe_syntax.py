@@ -110,7 +110,7 @@ def test_materialize_refuses_pipe_syntax(renamed_view, tmp_path, sql):
 
 
 def test_pipe_syntax_is_not_refused_without_passthrough(monkeypatch):
-    monkeypatch.setattr(bq_references, "gate_active", lambda: False)
+    monkeypatch.setattr(bq_references, "gate_active", lambda *_a: False)
 
     assert bq_references.assert_service_statement(None, _refs._service_bq(), "FROM a.b |> SELECT *") is None
 

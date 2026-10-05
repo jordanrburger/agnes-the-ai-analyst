@@ -391,8 +391,13 @@ def _with_secret_status(row: dict[str, Any] | None) -> dict[str, Any] | None:
 def _with_enforcement_mode(row: dict[str, Any]) -> dict[str, Any]:
     if row.get("source_type") == "bigquery":
         from src.source_access.modes import connection_enforcement_mode
+        from src.source_access.refusals import EnforcementUnresolvable
 
-        row["enforcement_mode"] = connection_enforcement_mode(row)
+        try:
+            row["enforcement_mode"] = connection_enforcement_mode(row)
+        except EnforcementUnresolvable as exc:
+            row["enforcement_mode"] = None
+            row["enforcement_error"] = exc.cause
     return row
 
 

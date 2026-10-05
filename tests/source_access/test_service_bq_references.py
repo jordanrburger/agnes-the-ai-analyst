@@ -30,6 +30,8 @@ class _Resolver:
     def is_passthrough(self, row):
         return row.get("id") in self.passthrough_ids
 
+    is_protected = is_passthrough
+
 
 def _row(table_id, name, bucket, source_table, **extra):
     return {
@@ -709,17 +711,19 @@ def test_a_rebuild_that_cannot_read_the_registry_logs_an_error(monkeypatch, capl
     assert any(r.levelno >= logging.ERROR and "withholding every BigQuery" in r.getMessage() for r in caplog.records)
 
 
-def test_mode_resolver_fails_closed_when_the_registry_is_unreadable(monkeypatch):
+def test_mode_resolver_is_unresolvable_when_the_registry_is_unreadable(monkeypatch):
     from src.source_access import modes
+    from src.source_access.refusals import EnforcementUnresolvable
 
     class _Boom:
         def list_by_source(self, source):
             raise RuntimeError("registry down")
 
-    monkeypatch.setattr(modes, "load_connection_view", lambda: modes.ConnectionView(by_id={}, default=None))
     monkeypatch.setattr("src.repositories.table_registry_repo", lambda: _Boom())
 
-    assert modes.ModeResolver().mode(SVC) == "passthrough"
+    with pytest.raises(EnforcementUnresolvable) as exc:
+        modes.ModeResolver().mode(SVC)
+    assert exc.value.cause == "registry_unreadable"
 
 
 def test_hybrid_lexical_check_fails_closed_when_a_passthrough_table_has_no_path(monkeypatch):
@@ -742,7 +746,7 @@ def test_an_unresolvable_data_project_still_finds_two_rows_over_one_physical_tab
     from src.repositories import table_registry_repo
     from src.source_access import modes
 
-    monkeypatch.setattr(modes, "default_data_project", lambda: None)
+    monkeypatch.setattr(modes, "_default_project", lambda *_a: None)
     _register(
         "bq.ops.pinned",
         name="pinned",

@@ -422,3 +422,21 @@ def test_concurrent_registrations_of_one_table_cannot_overwrite_each_other(bq, m
     assert len(winners) == 1 and len(losers) == 1, {m: r.text for m, r in results.items()}
     assert "already registered" in results[losers[0]].json()["detail"]
     assert table_registry_repo().get("bq_new")["enforcement_mode"] == winners[0]
+
+
+def test_a_mode_write_while_the_modes_are_unresolvable_answers_503_and_writes_nothing(bq):
+    import sqlalchemy as sa
+
+    from src.repositories import table_registry_repo
+
+    if not bq["pg"]:
+        pytest.skip("the enforcement snapshot is Postgres-only")
+    _seed("bq_t")
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("ALTER TABLE bigquery_enforcement_epoch RENAME TO bigquery_enforcement_epoch_gone"))
+    r = _put(bq, "bq_t", {"enforcement_mode": "passthrough"})
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"]["reason"] == "enforcement_unresolvable"
+    assert table_registry_repo().get("bq_t")["enforcement_mode"] is None

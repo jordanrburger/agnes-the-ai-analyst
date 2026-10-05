@@ -37908,6 +37908,17 @@
             ],
             "title": "Effective Sync Schedule"
           },
+          "enforcement_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforcement Error"
+          },
           "enforcement_mode": {
             "anyOf": [
               {

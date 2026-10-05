@@ -89,20 +89,23 @@ def test_hybrid_allows_a_service_subquery_while_another_table_is_passthrough(oth
     assert registered == ["SELECT 1 FROM `p.fin.other`"]
 
 
-def test_hybrid_refuses_when_the_mode_is_unreadable(other_paths, monkeypatch):
+def test_hybrid_refuses_when_the_mode_is_unresolvable(other_paths, monkeypatch):
     from src.source_access import modes
+    from src.source_access.refusals import EnforcementUnresolvable
 
-    def _boom():
-        raise RuntimeError("down")
+    def _boom(**_kw):
+        raise EnforcementUnresolvable("registry_unreadable")
 
-    monkeypatch.setattr(modes, "load_connection_view", _boom)
+    monkeypatch.setattr(modes, "load_snapshot", _boom)
     r = other_paths.client.post(
         "/api/query/hybrid",
         json={"sql": "SELECT * FROM o", "register_bq": {"o": "SELECT 1 FROM `p.fin.other`"}},
         headers=_auth(other_paths.token),
     )
 
-    _assert_unsupported(r, "/api/query")
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"]["reason"] == "enforcement_unresolvable"
+    assert r.headers.get("retry-after") == "5"
 
 
 def test_hybrid_without_bigquery_registration_still_runs(other_paths):

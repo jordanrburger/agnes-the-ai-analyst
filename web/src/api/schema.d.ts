@@ -41383,6 +41383,8 @@ export interface components {
             effective_enforcement_mode?: ("service" | "passthrough") | null;
             /** Effective Sync Schedule */
             effective_sync_schedule?: string | null;
+            /** Enforcement Error */
+            enforcement_error?: string | null;
             /** Enforcement Mode */
             enforcement_mode?: ("service" | "passthrough") | null;
             /** Enforcement Shared With */

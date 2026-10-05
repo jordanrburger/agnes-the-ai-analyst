@@ -56,18 +56,56 @@ from that value. Registry rows report `enforcement_mode` (the override, or
 `null`), `inherited_enforcement_mode` (what `inherit` resolves to) and
 `effective_enforcement_mode`.
 
-The resolution fails closed, toward `passthrough`:
+Two registered tables over the same physical BigQuery table with different
+modes both read as `passthrough`.
 
-- a stored value that is neither `service` nor `passthrough` (only possible
-  by hand: writes reject it with `422`);
-- a table pinned to a connection that no longer exists or is not a BigQuery
-  connection;
-- a registry or connection list that cannot be read;
-- two registered tables over the same physical BigQuery table with different
-  modes: both read as `passthrough`.
+### One snapshot per request
 
-The mode is read on every request; a change takes effect on the next one,
-without a restart. There is no environment variable and no feature switch,
+A request decides every BigQuery table's mode from one snapshot: the BigQuery
+registry rows, the BigQuery connections and the default connection, read
+together in one read-only `REPEATABLE READ` Postgres transaction, with the
+data project worked out from that same default connection. A decision never
+combines a state from before an admin change with one from after it, and a
+table's own row always comes from the snapshot, never from a copy the caller
+read earlier. A trigger on `table_registry` and `source_connections` bumps a
+counter (`bigquery_enforcement_epoch`) on every write to a BigQuery row or
+connection, whoever makes it. Each process keeps its last snapshot and reuses
+it while that counter, `BIGQUERY_PROJECT` and the `data_source.bigquery`
+project settings are unchanged, so deciding costs one small read per request
+and a change takes effect on the next request, without a restart. On the
+DuckDB app-state backend, where no table can read as passthrough, the same
+inputs are read without the transaction.
+
+### When a mode cannot be worked out
+
+Agnes does not guess a mode, in either direction. The mode is
+**unresolvable** when the registry, the connections or the
+`data_source.bigquery` settings cannot be read, when a stored value is
+neither `service` nor `passthrough` (only possible by hand: writes reject it
+with `422`), when a table is pinned to a connection that no longer exists or
+is not a BigQuery connection, and for every table sharing its physical table
+with such a row. Then:
+
+- a read of an affected table answers `503 enforcement_unresolvable` with
+  `Retry-After` and runs nothing;
+- a write that changes a mode answers the same and writes nothing, except a
+  write that repairs the broken row or connection itself: moving a table away
+  from an unknown mode counts as a possible widening and asks for
+  `confirm_widen`;
+- `GET /api/sync/manifest` answers the same `503`, so `agnes pull` changes
+  nothing locally; the materialize pass skips the BigQuery tables it cannot
+  decide;
+- the analytics readers refuse statements that read BigQuery on that request,
+  and the long-lived DuckLake reader keeps its connection, so queries already
+  running are not cut off;
+- `/api/admin/registry` and the source-connections list show the mode as
+  `null` with `enforcement_error` naming the cause (`registry_unreadable`,
+  `connections_unreadable`, `invalid_stored_mode`, `connection_not_bigquery`,
+  `project_unresolvable`).
+
+A stored value that is not a mode, or a pin to a connection that is not a
+BigQuery connection, is configuration and stays unresolvable until an admin
+sets the mode or the pin again. There is no environment variable and no feature switch,
 and the earlier instance-wide setting `data_source.bigquery.enforcement_mode`
 is retired: Agnes ignores it, `/admin/server-config` hides a leftover value,
 saving it answers `422 retired_key` (send `null` to remove it), and a value
@@ -421,6 +459,7 @@ audit row.
 
 | Reason | When | Next step |
 |---|---|---|
+| `enforcement_unresolvable` (503, `Retry-After`) | Agnes cannot work out the table's mode right now (see [When a mode cannot be worked out](#when-a-mode-cannot-be-worked-out)); nothing ran | retry; if it persists, an admin checks the BigQuery connections and the table's mode |
 | `passthrough_reads_unavailable` (409) | a live read of a passthrough table; reading as the person is not enabled on this instance | ask an admin to switch the table or its connection back to `service` |
 | `mixed_enforcement_unsupported` (400) | passthrough and service BigQuery tables in one statement; `passthrough_tables` and `service_tables` name them | split the query, or ask an admin to give the tables one mode |
 | `local_copy_forbidden` | a snapshot, scan or estimate of passthrough data (409 when registering a `materialized` table that would read as passthrough) | use `agnes query` |
@@ -431,6 +470,8 @@ Admin writes that change a mode answer `409` with the same shape:
 `passthrough_blocked_by_ducklake_file_catalog`,
 `enforcement_mode_would_widen` (`tables`; resend with `confirm_widen`), and
 `enforcement_change_in_progress` (another such write is being saved; retry).
+A mode-changing write while the current modes cannot be worked out answers
+`503 enforcement_unresolvable` and writes nothing.
 See [Changing a mode](#changing-a-mode).
 
 A refusal of a direct table path (`bq_path_*`, `sf_path_*`, `kbc_path_*`,

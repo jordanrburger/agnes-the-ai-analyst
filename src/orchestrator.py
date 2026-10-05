@@ -191,18 +191,14 @@ def _atomic_swap_db(tmp_path: str, target_path: str) -> None:
 
 
 def _passthrough_view_names() -> set[tuple[str, str]] | None:
-    from src.repositories import table_registry_repo
-    from src.source_access.modes import ModeResolver
+    from src.source_access.modes import load_snapshot
 
     try:
-        rows = table_registry_repo().list_by_source("bigquery")
+        snapshot = load_snapshot()
     except Exception:
-        logger.exception("passthrough views: table_registry unreadable; withholding every BigQuery remote view")
+        logger.exception("passthrough views: enforcement modes unresolvable; withholding every BigQuery remote view")
         return None
-    resolver = ModeResolver()
-    return {
-        (str(r.get("source_type")), str(r.get("name"))) for r in rows if r.get("name") and resolver.is_passthrough(r)
-    }
+    return {(str(r.get("source_type")), str(r.get("name"))) for r in snapshot.protected_rows() if r.get("name")}
 
 
 def _view_withheld_for_passthrough(

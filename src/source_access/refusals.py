@@ -19,6 +19,7 @@ REASONS: frozenset[str] = frozenset(
         "source_unavailable",
         "mixed_enforcement_unsupported",
         "passthrough_reads_unavailable",
+        "enforcement_unresolvable",
     }
 )
 
@@ -27,6 +28,7 @@ _DEFAULT_STATUS: dict[str, int] = {
     "mixed_enforcement_unsupported": 400,
     "source_unavailable": 502,
     "passthrough_reads_unavailable": 409,
+    "enforcement_unresolvable": 503,
 }
 
 _DEFAULT_HINT: dict[str, str] = {
@@ -42,6 +44,10 @@ _DEFAULT_HINT: dict[str, str] = {
     "passthrough_reads_unavailable": (
         "This BigQuery table reads as each person, and delegated reads are not enabled on this instance. "
         "Ask an admin to switch the table or its connection back to service mode."
+    ),
+    "enforcement_unresolvable": (
+        "Agnes could not work out whose identity reads this BigQuery data right now, so nothing was read. "
+        "Retry in a moment; if it keeps failing, an admin checks the BigQuery connections and table settings."
     ),
     "mixed_enforcement_unsupported": (
         "This statement reads BigQuery tables that run under different identities: some as each person "
@@ -107,6 +113,25 @@ class SourceAccessRefusal(Exception):
         if self.reason in _CONNECT_REASONS and "connect_url" not in detail:
             detail["connect_url"] = connect_url(self.connection)
         return detail
+
+
+UNRESOLVABLE_CAUSES: frozenset[str] = frozenset(
+    {
+        "registry_unreadable",
+        "connections_unreadable",
+        "invalid_stored_mode",
+        "connection_not_bigquery",
+        "project_unresolvable",
+    }
+)
+
+
+class EnforcementUnresolvable(SourceAccessRefusal):
+    def __init__(self, cause: str, *, user_id: str | None = None) -> None:
+        if cause not in UNRESOLVABLE_CAUSES:
+            raise ValueError(f"unknown enforcement resolution failure: {cause!r}")
+        super().__init__("enforcement_unresolvable", user_id=user_id)
+        self.cause = cause
 
 
 def refuse_unsupported_bigquery_path(user: object, *, hint: str, row: dict | None, resolver: object = None) -> None:
