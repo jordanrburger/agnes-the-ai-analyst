@@ -71,6 +71,7 @@ from app.artifacts.headers import (
 )
 from app.artifacts.host_middleware import INTERNAL_PREFIX
 from app.artifacts.reader_auth import (
+    AccessRequestable,
     HANDOFF_NONCE_COOKIE,
     HANDOFF_NONCE_TTL_SECONDS,
     HANDOFF_RETURN_COOKIE,
@@ -195,6 +196,8 @@ def _wants_html(request: Request) -> bool:
 #: did not ask for JSON with Markdown instructions; a JSON route keeps its
 #: JSON error for any client that did not ask for HTML, so ``fetch`` callers
 #: (the reader menu, the review page) and API clients see no change.
+_ACCESS_REQUEST_ENDPOINTS = frozenset({"head_document", "review"})
+
 _DOCUMENT_ENDPOINTS = frozenset(
     {
         "head_document",
@@ -268,6 +271,19 @@ class _ReaderRoute(APIRoute):
                 if request.scope.get("agnes_artifacts_host") and not always_served and not artifacts_enabled():
                     raise NotFound("artifacts are disabled")
                 return await original(request)
+            except AccessRequestable as challenge:
+                if (
+                    request.method == "GET"
+                    and getattr(self.endpoint, "__name__", "") in _ACCESS_REQUEST_ENDPOINTS
+                    and _challenge_format(request, document=True) == "html"
+                ):
+                    response = RedirectResponse(
+                        f"{main_origin()}/artifacts-access?share={quote(challenge.share_id, safe='')}",
+                        status_code=302,
+                    )
+                    apply_chrome_headers(response)
+                    return response
+                return _artifact_error_response(request, NotFound("no such artifact"), document=document)
             except HandoffRequired as challenge:
                 if embed and _challenge_format(request, document=True) == "html":
                     return _embed_gate_response(request, challenge.share_id, "sign_in")

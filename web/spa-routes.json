@@ -147,6 +147,15 @@
       "legacy": false
     },
     {
+      "path": "/artifacts-access",
+      "spa": true,
+      "title": "Request access",
+      "chrome": "app",
+      "admin": false,
+      "legacy": false,
+      "private": true
+    },
+    {
       "path": "/documentation",
       "spa": false,
       "title": "Documentation",

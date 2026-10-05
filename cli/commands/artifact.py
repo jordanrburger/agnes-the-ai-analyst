@@ -1883,6 +1883,7 @@ def webhook_test(
 
 
 # Readers' watches — their own module (cli/commands/artifact_watch.py).
+from cli.commands.artifact_access import access_requests_app as _access_requests_app
 from cli.commands.artifact_decision import decision_app as _decision_app
 from cli.commands.artifact_watch import channel_app as _watch_channel_app
 from cli.commands.artifact_watch import watch_app as _watch_app
@@ -1891,6 +1892,7 @@ from cli.commands.artifact_watch import webhook_test_url as _webhook_test_url
 artifact_app.add_typer(_watch_channel_app, name="channel")
 artifact_app.add_typer(_watch_app, name="watch")
 artifact_app.add_typer(_decision_app, name="decision")
+artifact_app.add_typer(_access_requests_app, name="access-requests")
 webhook_app.command("test-url")(_webhook_test_url)
 
 

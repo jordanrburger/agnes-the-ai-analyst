@@ -788,6 +788,8 @@ class TestToolRegistration:
             "content_system_check",
             "content_system_import_examples",
             "admin_artifacts_gc",
+            "artifact_access_requests",
+            "artifact_access_request_decide",
             "admin_artifacts_audience",
             "artifact_code_review",
             "admin_artifacts_code_review",

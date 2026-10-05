@@ -287,6 +287,11 @@
       "skip": "Behind a feature switch the gate server cannot turn on. validate_artifacts() (app/startup_guards.py) refuses startup unless `artifacts.host` and `artifacts.object_store.bucket` are configured AND the app-state backend is Postgres (artifacts is a PG-only feature under the A3 ratchet), so AGNES_ARTIFACTS_ENABLED=1 in web/gates/serve.sh would fail the DuckDB-backed gate server's own startup rather than render this page. With the switch off the route 302s to `/`, the redirect dispatcher, which lands on /how-it-works. Unblocked by a gate server on Postgres with a reader host and an object-store bucket configured."
     },
     {
+      "path": "/artifacts-access",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
       "path": "/artifacts-preview",
       "maxDiffRatio": 0.001,
       "masks": [],

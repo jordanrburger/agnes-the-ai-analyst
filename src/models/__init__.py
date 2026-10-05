@@ -26,6 +26,7 @@ from src.models.agents import (
     IdempotencyKey,
     LlmUsage,
 )
+from src.models.artifact_access_requests import ArtifactAccessRequest
 from src.models.artifacts import (
     Artifact,
     ArtifactBlobDeletion,
@@ -213,6 +214,7 @@ __all__ = [
     "AgentWebhook",
     "Artifact",
     "ArtifactBlobDeletion",
+    "ArtifactAccessRequest",
     "ArtifactCommentMention",
     "ArtifactCommentReply",
     "ArtifactCommentThread",
