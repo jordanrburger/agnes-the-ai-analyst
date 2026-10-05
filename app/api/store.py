@@ -5542,6 +5542,24 @@ def _require_valid_imported_content_systems(entity_id: str, src_dir: Path, type_
             )
 
 
+def _require_single_imported_content_kind(entity_id: str, src_dir: Path, existing_dir: Path | None) -> None:
+    trees = [src_dir / "plugin", *sorted((src_dir / "versions").glob("v*/plugin"))]
+    kinds = {content_system_check.payload_kind(tree) for tree in trees}
+    if existing_dir is not None and existing_dir.exists():
+        previous = content_system_check.payload_kind(existing_dir / "plugin")
+        if previous is not None:
+            kinds.add(previous)
+    if len(kinds) > 1 and kinds != {None}:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "content_system_kind_changed",
+                "entity_id": entity_id,
+                "message": "A content system keeps one kind across all its versions; this bundle mixes kinds.",
+            },
+        )
+
+
 def _import_one_entry(
     conn: duckdb.DuckDBPyConnection,
     entry: dict,
@@ -5622,9 +5640,8 @@ def _import_one_entry(
             detail=f"manifest entry {entity_id!r} has no entities/<id>/ directory in the bundle",
         )
     _require_valid_imported_content_systems(entity_id, src_dir, str(entry.get("type") or ""))
-    if existing and target_dir.exists():
-        _require_stable_content_kind(target_dir / "plugin", src_dir / "plugin")
     target_dir = _entity_dir(entity_id)
+    _require_single_imported_content_kind(entity_id, src_dir, target_dir if existing else None)
     if existing and target_dir.exists():
         shutil.rmtree(target_dir)
     target_dir.mkdir(parents=True, exist_ok=True)

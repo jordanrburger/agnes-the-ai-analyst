@@ -2290,15 +2290,18 @@ afterwards: rename it, push a new version onto it, fork it, or delete it.
 
 ## Content systems
 
-A content system is one of two kinds, told apart by an optional `kind` key in
-its payload (absent means `structure`, so every payload published before the
-key existed resolves and digests unchanged). A **document type**
-(`kind: structure`) says how an artifact is composed; a **writing style**
-(`kind: style`) says how its sentences are written; a design system says how
-it looks. An artifact carries at most one of each, in the separate fields
-`content_system`, `writing_style` and `design_system`; a reference sent in the
-wrong field is `422` with a hint naming the right one, and a published content
-system can never change kind. A document type is a payload
+A content system is one of two kinds. The payload tells them apart: a style
+payload carries `"kind": "style"`, a document-type payload **omits** `kind`
+(an explicit `"kind": "structure"` is rejected, so every payload published
+before the key existed resolves and digests unchanged). Responses report the
+classification as `content_kind` (`structure` or `style`), which is not a
+payload key. A **document type** (`content_kind: structure`) says how an
+artifact is composed; a **writing style** (`content_kind: style`) says how its
+sentences are written; a design system says how it looks. An artifact carries
+at most one of each, in the separate fields `content_system`, `writing_style`
+and `design_system`; a reference sent in the wrong field is `422` with a hint
+naming the right one, and a published content system can never change kind.
+A document type is a payload
 (`content-system.json`, schema 1, at most 8 KB) with a purpose, when to use
 it, an ordered list of sections (each with an id, a title, the question it
 answers, a presence rule and an optional word budget), a writing method, a
