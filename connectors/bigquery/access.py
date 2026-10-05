@@ -1069,6 +1069,18 @@ def _resolve_bq_projects() -> BqProjects | None:
     return bq_projects_for_default_connection(resolve_source_connection("bigquery"))
 
 
+def bigquery_project_inputs() -> tuple[str, str, str]:
+    import os
+
+    from app.instance_config import get_value
+
+    return (
+        os.environ.get("BIGQUERY_PROJECT", "").strip(),
+        str(get_value("data_source", "bigquery", "project", default="") or "").strip(),
+        str(get_value("data_source", "bigquery", "billing_project", default="") or "").strip(),
+    )
+
+
 def bigquery_projects() -> BqProjects | None:
     return _resolve_bq_projects()
 

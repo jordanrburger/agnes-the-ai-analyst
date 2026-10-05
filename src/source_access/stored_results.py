@@ -52,10 +52,10 @@ class StoredResultGate:
         default_project: str | None = None,
         unreadable: bool = False,
     ) -> None:
-        from src.source_access.modes import ModeResolver, is_bigquery_row
+        from src.source_access.modes import ModeResolver, _FixedModes, is_bigquery_row
 
-        self.resolver = resolver or ModeResolver()
         bigquery = [r for r in rows if is_bigquery_row(r)]
+        self.resolver = resolver or (ModeResolver() if bigquery else _FixedModes(set()))
         self._unreadable = unreadable
         self.active = unreadable or any(self.resolver.is_protected(r) for r in bigquery)
         self._targets = (

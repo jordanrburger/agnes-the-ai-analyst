@@ -385,17 +385,13 @@ def _use_pg() -> bool:
 
 
 def _instance_inputs() -> tuple[str, str, str]:
-    import os
-
     try:
-        from app.instance_config import get_value
+        from connectors.bigquery.access import bigquery_project_inputs
 
-        project = str(get_value("data_source", "bigquery", "project", default="") or "").strip()
-        billing = str(get_value("data_source", "bigquery", "billing_project", default="") or "").strip()
+        return bigquery_project_inputs()
     except Exception:
         logger.exception("bigquery enforcement: instance config unreadable")
         raise EnforcementUnresolvable("project_unresolvable") from None
-    return (os.environ.get("BIGQUERY_PROJECT", "").strip(), project, billing)
 
 
 def _default_project(default_row: Mapping[str, Any] | None, instance: tuple[str, str, str]) -> str | None:
