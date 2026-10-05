@@ -15865,9 +15865,9 @@ export interface paths {
         put?: never;
         /**
          * Check Draft
-         * @description Lint a Markdown draft against a content system's structure.
+         * @description Lint a Markdown draft against a content system: a document type's structure or a writing style's limits.
          *
-         *     Deterministic, no model. The result describes the Markdown source, never
+         *     The ref's kind picks the check; pass ``language`` for style checks. Deterministic, no model. The result describes the Markdown source, never
          *     the published artifact, and nothing about the draft is stored.
          */
         post: operations["check_draft_api_content_systems_check_post"];
@@ -31787,18 +31787,26 @@ export interface components {
             code: string;
             /** Count */
             count?: number | null;
+            /** Kind */
+            kind?: string | null;
+            /** Limit */
+            limit?: number | null;
             /** Line */
             line?: number | null;
             /** Max Words */
             max_words?: number | null;
             /** Message */
             message: string;
+            /** Observed */
+            observed?: number | null;
             /** Phrase */
             phrase?: string | null;
             /** Section */
             section?: string | null;
             /** Severity */
             severity: string;
+            /** Suggestion */
+            suggestion?: string | null;
             /** Words */
             words?: number | null;
         };
@@ -31814,6 +31822,11 @@ export interface components {
              * @description Whether an earlier version of the document exists, when known.
              */
             has_earlier_version?: boolean | null;
+            /**
+             * Language
+             * @description ISO 639-1 language of the draft (e.g. 'en'); used by writing-style checks. Not detected automatically.
+             */
+            language?: string | null;
             /**
              * Markdown
              * @description The Markdown source of the draft.
@@ -31837,12 +31850,18 @@ export interface components {
             digest: string;
             /** Draft Sha256 */
             draft_sha256: string;
+            /** Effective Language */
+            effective_language?: string | null;
             /** Findings */
             findings: components["schemas"]["CheckFinding"][];
             /** Note */
             note: string;
             /** Notice */
             notice: string;
+            /** Segmenter Version */
+            segmenter_version?: number | null;
+            /** Skipped Checks */
+            skipped_checks?: string[] | null;
             /** Source */
             source: string;
             /** Status */
