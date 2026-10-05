@@ -2315,10 +2315,10 @@ field.
 
 - **Built in.** Starters ship in the image. Document types: `design-proposal`,
   `data-report`, `findings-report`, `strategy-brief`, `living-register`,
-  `runbook`, `company-strategy`, `product-feature`, `e2e-test-plan` and
-  `explainer`; writing styles: `plain-language`, `plain-language-cs`,
-  `simple-technical-english`, `simple-technical-english-strict` and
-  `concise-executive`. Referenced as `agnes/<slug>@<n>` (the first five
+  `runbook`, `company-strategy`, `product-feature` and `e2e-test-plan`;
+  writing styles: `plain-language`, `plain-language-cs`,
+  `simple-technical-english`, `simple-technical-english-strict`,
+  `concise-executive` and `explainer`. Referenced as `agnes/<slug>@<n>` (the first five
   document types are at v2, the rest at v1; every starter carries a worked example under
   `src/content_systems/starters/examples/<slug>.md`, read through
   `starters.example_markdown`). Their sources are

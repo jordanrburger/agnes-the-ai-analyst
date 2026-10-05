@@ -2730,7 +2730,9 @@ def test_chat_questions_invalid_write_leaves_the_row_alone(svc, chat_switch_on):
 def _starter_refs():
     from src.content_systems import starters
 
-    latest = starters.latest_versions()
+    from src.content_systems.schema import content_kind
+
+    latest = [s for s in starters.latest_versions() if content_kind(s.payload) == "structure"]
     return latest[0], latest[1]
 
 
