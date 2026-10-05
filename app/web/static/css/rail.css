@@ -3566,6 +3566,23 @@ html[data-ui-layout="rail"] .rail-overflow {
     }
 }
 
+@media (min-width: 601px) and (max-width: 1024px) {
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-admin > .rail-i,
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top > .rail-i {
+        width: auto;
+        gap: 8px;
+        padding: 0 12px 0 10px;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-admin .rail-i-label,
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top .rail-i-label {
+        position: static;
+        width: auto;
+        height: auto;
+        overflow: visible;
+        clip-path: none;
+    }
+}
+
 /* ── Phones: the foot's panels become bottom sheets ─────────────────────
    Below ~600px the bar wraps onto two lines and its rows land wherever the
    wrap puts them, so a panel hung off a row's edge — left or right — runs

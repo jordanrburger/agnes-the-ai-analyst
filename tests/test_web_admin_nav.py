@@ -1047,6 +1047,8 @@ class TestRailCollapseCss:
         assert "clip-path: inset(50%);" in label, "the bar's icons keep their accessible names"
         shortcut = RAIL_MENU_JS.split('if (e.key !== "?"', 1)[1]
         assert 'getElementById("rail-collapse-toggle")' in shortcut, "? must open the menu before opening Help in it"
+        tablet = RAIL_CSS.split("@media (min-width: 601px) and (max-width: 1024px) {", 1)[1].split("\n}\n", 1)[0]
+        assert ".rail-admin .rail-i-label" in tablet and "clip-path: none;" in tablet, "a bare gear does not read as Admin"
 
     def test_an_opened_section_scrolls_its_pages_into_view(self) -> None:
         handler = ADMIN_NAV_JS.split("const willOpen = !!(body && body.hidden);", 1)[1].split("writeSectionState(", 1)[0]
