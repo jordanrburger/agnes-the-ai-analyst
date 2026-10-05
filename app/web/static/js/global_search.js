@@ -20,16 +20,23 @@
     return /\?\s*$/.test(query) || words(query).length >= 3;
   }
 
+  function titleRank(row, query) {
+    const at = fold(row.title).indexOf(fold(query).trim());
+    return at === 0 ? 0 : at !== -1 ? 1 : 2;
+  }
+
   function titleFirst(rows, query) {
-    const needle = fold(query).trim();
-    const rank = (row) => {
-      const at = fold(row.title).indexOf(needle);
-      return at === 0 ? 0 : at !== -1 ? 1 : 2;
-    };
     return rows
-      .map((row, i) => ({ row: row, i: i, r: rank(row) }))
+      .map((row, i) => ({ row: row, i: i, r: titleRank(row, query) }))
       .sort((a, b) => a.r - b.r || a.i - b.i)
       .map((x) => x.row);
+  }
+
+  function groupsByTitle(groups, query) {
+    return groups
+      .map((group, i) => ({ group: group, i: i, r: Math.min.apply(null, group.rows.map((row) => titleRank(row, query))) }))
+      .sort((a, b) => a.r - b.r || a.i - b.i)
+      .map((x) => x.group);
   }
 
   function plainText(html) {
@@ -171,14 +178,14 @@
       );
       if (knowledgeRows.length) groups.push({ label: "Data and knowledge", rows: knowledgeRows });
     }
+    const ranked = groupsByTitle(groups, query);
     if (st.canChat) {
-      const needle = fold(query).trim();
-      const named = groups.some((g) => g.rows.some((r) => fold(r.title).indexOf(needle) !== -1));
+      const named = ranked.some((g) => g.rows.some((r) => titleRank(r, query) < 2));
       const ask = { label: st.askLabel, rows: [askRow(query, "", st.askLabel)] };
-      if (looksLikeQuestion(query) && !named) groups.unshift(ask);
-      else groups.push(ask);
+      if (looksLikeQuestion(query) && !named) ranked.unshift(ask);
+      else ranked.push(ask);
     }
-    return groups;
+    return ranked;
   }
 
   window.AgnesSearch = { buildGroups: buildGroups, fold: fold, looksLikeQuestion: looksLikeQuestion, knowledgeHref: knowledgeHref };

@@ -149,3 +149,14 @@ def test_knowledge_hits_open_their_own_page_but_only_on_this_site():
     )
     out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
     assert json.loads(out.stdout.strip().splitlines()[-1]) == ["/library/notes/f/cf_1", "/library", "/catalog/t/orders"]
+
+
+def test_the_group_holding_the_title_match_leads():
+    agents = [{"id": "a1", "name": "Board Pack Writer", "description": "Drafts the monthly partner meeting pack"}]
+    server = {
+        "query": "Partner Meeting Pack",
+        "artifacts": [{"id": "x1", "title": "Partner Meeting Pack: October", "owner_name": "Admin"}],
+    }
+    groups = _groups("Partner Meeting Pack", agents=agents, server=server)
+    assert _first_row(groups)["title"] == "Partner Meeting Pack: October"
+    assert [g["label"] for g in groups][:2] == ["Artifacts", "Agents"]
