@@ -160,3 +160,21 @@ def test_a_failed_admission_dry_run_refuses_the_service_view(with_passthrough_vi
     assert r.status_code == 403, r.text
     assert r.json()["detail"]["reason"] == "passthrough_path_unsupported"
     assert with_passthrough_view.analytics.fetched == []
+
+
+def test_a_catalog_sample_of_a_service_view_over_a_passthrough_table_is_refused(svc_view_over_ue, monkeypatch):
+    import app.api.v2_sample as sample
+
+    def _no_fetch(*_a, **_k):
+        raise AssertionError("the sample ran under the service identity")
+
+    monkeypatch.setattr(sample, "_fetch_bq_sample", _no_fetch)
+    overrides = svc_view_over_ue.client.app.dependency_overrides
+    overrides[sample.get_bq_access] = lambda: svc_view_over_ue.service
+    try:
+        r = svc_view_over_ue.client.get("/api/v2/sample/bq.ops.svc_view?n=1", headers=_auth(svc_view_over_ue.token))
+    finally:
+        overrides.pop(sample.get_bq_access, None)
+
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"]["reason"] == "mixed_enforcement_unsupported"

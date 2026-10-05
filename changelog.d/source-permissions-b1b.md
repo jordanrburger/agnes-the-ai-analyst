@@ -64,3 +64,8 @@
   lowers another), and `formal-models.yml` gains a `lean` job that installs
   the pinned toolchain, refuses `sorry`, and builds every Lean project under
   `formal/`. The workflow also runs on changes to `src/source_access/`.
+- The service-identity BigQuery transport guard now names, for every
+  allowlisted transport that claims a gate, the behavioural test proving a
+  statement over a passthrough table is refused through it, and fails when a
+  gated transport has none; two allowlist reasons that overstated the read
+  guard and the push-down-only check are corrected.
