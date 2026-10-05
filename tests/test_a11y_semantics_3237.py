@@ -122,4 +122,15 @@ class TestAgentCardSemantics:
         template = AGENTS_TEMPLATE.read_text()
         assert ".ag-card-open::after" in template
         assert re.search(r"\.ag-card \{ position: relative;", template)
-        assert ".ag-card-side, .ag-card-attn, .ag-card-foot { position: relative; z-index: 1; }" in template
+        lifted = re.search(r"\.ag-card-side, \.ag-card-attn, \.ag-card-foot \{([^}]*)\}", template)
+        assert lifted
+        assert "z-index: 1" in lifted.group(1)
+        assert "pointer-events: none" in lifted.group(1)
+
+    def test_only_the_card_controls_take_clicks_above_the_stretched_button(self):
+        template = AGENTS_TEMPLATE.read_text()
+        assert (
+            ".ag-card-attn, .ag-card-side :is(a, button), .ag-card-foot :is(a, button) { pointer-events: auto; }"
+            in template
+        )
+        assert ".ag-card-foot > *" not in template
