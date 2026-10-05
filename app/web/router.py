@@ -15619,6 +15619,25 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         carried.update({"label": tag, "topic": keyword, "owner": owner})
         qs = urlencode({k: v for k, v in carried.items() if v})
         preview_url = f"/artifacts-preview?{qs}" if qs else preview_url
+    filters_preview_url = "/artifacts-filters"
+    if preview_banner:
+        carried_owner = None
+        if owner:
+            carried_owner = "You" if owner == str(user["id"]) else owner_label
+            if carried_owner == "Owner filter":
+                carried_owner = None
+        filters_carried = {
+            "view": view if view in ("mine", "shared", "instance") else None,
+            "status": status,
+            "q": q,
+            "tag": tag,
+            "topic": keyword,
+            "owner": carried_owner,
+            "watching": "1" if watching else None,
+            "live": "1" if live else None,
+        }
+        filters_qs = urlencode({k: v for k, v in filters_carried.items() if v})
+        filters_preview_url = f"/artifacts-filters?{filters_qs}" if filters_qs else filters_preview_url
 
     from src.content_systems.resolve import list_available
 
@@ -15630,6 +15649,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             **_chrome_ctx(request, user),
             "preview_banner": preview_banner,
             "preview_url": preview_url,
+            "filters_preview_url": filters_preview_url,
             "artifacts": artifacts,
             "groups": groups,
             "grouped": grouped,

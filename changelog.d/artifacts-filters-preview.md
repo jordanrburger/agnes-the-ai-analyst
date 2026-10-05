@@ -1,0 +1,34 @@
+### Added
+- **A second opt-in Artifacts list at `/artifacts-filters`, to compare with
+  `/artifacts-preview`.** A short list of places with counts (All I can see, My
+  work, Shared with me, Watching, Trash, and All on instance for admins) sits
+  beside one list of artifacts and folds into one menu on a narrow screen.
+  Above the list: a search box that filters as you type, an All / Final /
+  Drafts tabs with counts, a Live data switch, the Library's Filter menu
+  (press F) for owner, agent, keyword, access, last edited and open comments,
+  with several values per filter and a count on each, and a Sort that always
+  shows the order in use. Your tags sit under the places and open as their
+  own list, and the page links to design systems. Like the Library, it sits on
+  a white page. Each filter becomes a chip you can edit or remove,
+  and an empty result names the filter to remove. Rows lead with a status dot, show the
+  agent that made them, mark live data, open comments and new shares, and their
+  menu marks final or draft and moves to or from the trash. Shared with me
+  shows only what was sent to you or your groups. The whole view lives in the
+  URL. It follows the same `features.artifacts_list_preview` switch and
+  collects its own visits and votes under the preview key `artifacts-filters`.
+
+### Changed
+- The banner on `/artifacts` now offers both new pages as "Design A"
+  (`/artifacts-preview`) and "Design B" (`/artifacts-filters`), each carrying
+  the current search and filters.
+  It is a new banner, so people who dismissed the earlier one see it once more.
+
+### Internal
+- A React page can opt into the white page surface the index pages use
+  (`"sheet": true` in `web/spa-routes.json`), and the filter toolbar pattern
+  gained the Library's on/off switch (`FacetToggle`) and its tab row
+  (`FilterTabs`).
+- The shared React filter menu (`FacetFilter`) can show how many rows each
+  value would leave under the other filters (hiding values that would leave
+  none) and keep a fixed value order, both opt-in. Opening it moves focus into
+  the menu, and closing it with Escape returns focus to the Filter button.

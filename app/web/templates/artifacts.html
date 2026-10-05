@@ -518,10 +518,11 @@
 {% block page %}
 <div class="artifacts-page art-list" data-art-view="{{ view }}" data-art-group="{{ group_by }}">
   {% if preview_banner %}
-  <div class="preview-banner" id="preview-banner" data-preview-key="artifacts-list" role="region" aria-label="New Artifacts page preview">
-    <span class="preview-banner__text"><strong>Try the new Artifacts page.</strong> Topics, people and agents in one sidebar, final documents on top.</span>
+  <div class="preview-banner" id="preview-banner" data-preview-key="artifacts-pages" role="region" aria-label="New Artifacts page previews">
+    <span class="preview-banner__text"><strong>Try a new Artifacts page.</strong> We are comparing two designs. Open each and tell us which works better for you.</span>
     <span class="preview-banner__actions">
-      <a class="preview-banner__link" href="{{ preview_url }}">Open the new page</a>
+      <a class="preview-banner__link" href="{{ preview_url }}">Design A</a>
+      <a class="preview-banner__link" href="{{ filters_preview_url }}">Design B</a>
       <button type="button" class="preview-banner__dismiss" id="preview-banner-dismiss">Not now</button>
     </span>
   </div>

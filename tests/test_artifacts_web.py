@@ -2406,14 +2406,28 @@ def preview_on(monkeypatch):
 
 def test_banner_shown_when_switch_on(web_client, owner_headers, preview_on):
     text = web_client.get("/artifacts", headers=owner_headers).text
-    assert "Try the new Artifacts page." in text
-    assert "Open the new page" in text and "Not now" in text
+    assert "Try a new Artifacts page." in text
+    assert "Design A" in text and "Design B" in text and "Not now" in text
+    assert 'data-preview-key="artifacts-pages"' in text
+
+
+def test_banner_links_the_filters_version_with_the_same_filters(web_client, owner_headers, preview_on):
+    text = web_client.get(
+        "/artifacts?view=mine&status=draft&q=pricing&tag=to-read&keyword=sales&watching=1&live=1",
+        headers=owner_headers,
+    ).text
+    assert (
+        'href="/artifacts-filters?view=mine&amp;status=draft&amp;q=pricing&amp;tag=to-read'
+        '&amp;topic=sales&amp;watching=1&amp;live=1"'
+    ) in text
+    plain = web_client.get("/artifacts", headers=owner_headers).text
+    assert 'href="/artifacts-filters"' in plain
 
 
 def test_banner_absent_when_switch_off(web_client, owner_headers, preview_on):
     preview_on["on"] = False
     text = web_client.get("/artifacts", headers=owner_headers).text
-    assert "Try the new Artifacts page." not in text
+    assert "Try a new Artifacts page." not in text
     assert 'id="preview-banner"' not in text
 
 
@@ -2437,3 +2451,10 @@ def test_banner_link_carries_label_topic_owner_and_watching(web_client, owner_he
         '&amp;topic=pricing&amp;owner=u-1"'
     ) in text
     assert "live=1" not in text.split('id="preview-banner"', 1)[1].split("</", 1)[0]
+
+
+def test_banner_carries_an_owner_filter_as_a_name_design_b_can_match(web_client, owner_headers, preview_on):
+    mine = web_client.get("/artifacts?owner=analyst1", headers=owner_headers).text
+    assert 'href="/artifacts-filters?owner=You"' in mine
+    unknown = web_client.get("/artifacts?owner=nobody-here", headers=owner_headers).text
+    assert 'href="/artifacts-filters"' in unknown
