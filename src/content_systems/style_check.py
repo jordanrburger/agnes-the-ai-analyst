@@ -178,11 +178,8 @@ def _segment(text: str, abbreviations: frozenset[str]) -> list[tuple[int, str]]:
         boundary = close_end
         while boundary < size and text[boundary].isspace():
             boundary += 1
-        probe = boundary
-        while probe < size and text[probe] in _OPENERS:
-            probe += 1
         i = boundary
-        if probe >= size or not (text[probe].isupper() or text[probe].isdigit()):
+        if boundary >= size:
             continue
         if text[run_start:run_end] == "." and _is_abbreviation(text, run_end, start, abbreviations):
             continue

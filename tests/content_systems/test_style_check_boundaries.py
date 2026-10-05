@@ -1,0 +1,33 @@
+from __future__ import annotations
+
+import pytest
+
+from src.content_systems.schema import validate_payload
+from src.content_systems.style_check import check_style
+from tests.content_systems.test_style_schema import _style
+
+
+def _run(markdown, language="en", **over):
+    payload = validate_payload(_style(**over))
+    return check_style(payload, markdown, ref="agnes/plain@1", digest="d", language=language)
+
+
+def test_a_lowercase_start_still_begins_a_new_sentence():
+    result = _run("first. second. third.\n", paragraph={"max_sentences": 2})
+    assert [f["code"] for f in result["findings"]] == ["paragraph_too_long"]
+    assert result["findings"][0]["observed"] == 3
+
+
+@pytest.mark.parametrize(
+    ("text", "language"),
+    [
+        ("Use e.g. salt here.", "en"),
+        ("We met J. Smith today.", "en"),
+        ("To je např. věc.", "cs"),
+        ("Add salt, i.e. a pinch, now.", "en"),
+        ("Pak atd. dál.", "cs"),
+    ],
+)
+def test_abbreviations_and_initials_stay_one_sentence(text, language):
+    result = _run(text + "\n", language=language, paragraph={"max_sentences": 1}, advisory=None)
+    assert result["findings"] == []
