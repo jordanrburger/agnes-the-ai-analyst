@@ -147,25 +147,51 @@ class TestEnv:
         assert "sha256" in dumped
 
 
-class TestResourceLimits:
-    def test_owner_cannot_change_limits(self, owned, patch):
-        r = patch("owner", "sapp", {"mem_limit": "2g"})
+class TestResourceLimitsRemoved:
+    @pytest.mark.parametrize("body", [{"mem_limit": "2g"}, {"cpus": 1.5}, {"mem_limit": "2g", "cpus": 1.5}])
+    def test_raw_limits_are_no_longer_accepted(self, owned, patch, body):
+        for who in ("owner", "admin"):
+            r = patch(who, "sapp", body)
+            assert r.status_code == 400
+            assert r.json()["detail"] == "nothing_to_update"
+
+    def test_owner_cannot_set_size(self, owned, patch):
+        r = patch("owner", "sapp", {"size": "large"})
         assert r.status_code == 403
-        assert r.json()["detail"] == "admin_required_for_resource_limits"
+        assert r.json()["detail"] == "admin_required_for_app_size"
 
-    def test_admin_can(self, owned, patch):
-        _set_state("sapp", "running")
-        body = patch("admin", "sapp", {"mem_limit": "2G", "cpus": 1.5}).json()
-        assert body["mem_limit"] == "2g"
-        assert body["cpu_limit"] == "1.5"
-        assert sorted(body["redeploy_required_fields"]) == ["cpus", "mem_limit"]
-        assert body["redeploy_required"] is True
 
-    def test_invalid_limits(self, owned, patch):
-        assert patch("admin", "sapp", {"mem_limit": "lots"}).json()["detail"] == "invalid_mem_limit"
-        assert patch("admin", "sapp", {"cpus": 500}).json()["detail"] == "invalid_cpus"
+class TestInstanceDefaultResources:
+    def _write_defaults(self, api_env, **defaults):
+        import yaml
 
-    def test_empty_mem_limit_resets_to_default(self, owned, patch):
-        patch("admin", "sapp", {"mem_limit": "2g"})
-        body = patch("admin", "sapp", {"mem_limit": ""}).json()
-        assert body["mem_limit"] == ""
+        import app.instance_config as instance_config
+
+        state = api_env["data_dir"] / "state"
+        (state / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": True, **defaults}}))
+        instance_config._instance_config = None
+
+    def test_unsized_app_reports_the_instance_default_and_follows_changes_live(self, owned, api_env):
+        client = api_env["client"]
+        headers = _auth(api_env["owner_pat"])
+        body = client.get("/api/data-apps/sapp", headers=headers).json()
+        assert (body["size"], body["resources"]) == ("small", {"memory": "1g", "cpus": 1.0})
+
+        self._write_defaults(api_env, default_mem_limit="2g", default_cpus=2.0)
+        body = client.get("/api/data-apps/sapp", headers=headers).json()
+        assert (body["size"], body["resources"]) == ("medium", {"memory": "2g", "cpus": 2.0})
+
+        self._write_defaults(api_env, default_mem_limit="3g", default_cpus=1.5)
+        body = client.get("/api/data-apps/sapp", headers=headers).json()
+        assert (body["size"], body["resources"]) == ("custom", {"memory": "3g", "cpus": 1.5})
+
+    def test_deploy_spec_gets_the_instance_default(self, owned, api_env):
+        from src.data_apps.spec import build_container_spec
+        from app.api.data_apps import _effective_config
+        from src.repositories import data_apps_repo
+
+        self._write_defaults(api_env, default_mem_limit="2g")
+        spec = build_container_spec(
+            data_apps_repo().get_by_slug("sapp"), defaults=_effective_config(), data_dir=str(api_env["data_dir"])
+        )
+        assert spec["mem_limit"] == "2g"

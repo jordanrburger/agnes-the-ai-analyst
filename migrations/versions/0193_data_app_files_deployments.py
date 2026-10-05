@@ -1,4 +1,10 @@
-"""data_app_files + data_app_deployments: hosted-app file metadata and deployment history.
+"""data_app_files + data_app_deployments + data_apps.size.
+
+Hosted-app file metadata, deployment history, and the Postgres-only nullable
+``data_apps.size`` column (``xsmall`` | ``small`` | ``medium`` | ``large``,
+NULL = never sized) with a CHECK constraint. No DuckDB ladder step: a
+DuckDB-backed row lacks the column and ``src.data_apps.sizes.resolve`` reads
+that as the default class.
 
 Revision ID: 0193_data_app_files_deployments
 Revises: 0192_agent_artifacts_turn_id
@@ -20,6 +26,12 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    op.add_column("data_apps", sa.Column("size", sa.String(), nullable=True))
+    op.create_check_constraint(
+        "ck_data_apps_size",
+        "data_apps",
+        "size IS NULL OR size IN ('xsmall', 'small', 'medium', 'large')",
+    )
     op.create_table(
         "data_app_files",
         sa.Column("app_id", sa.String(), nullable=False),
@@ -58,6 +70,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_constraint("ck_data_apps_size", "data_apps", type_="check")
+    op.drop_column("data_apps", "size")
     op.drop_index("ix_data_app_deployments_app_started", table_name="data_app_deployments")
     op.drop_table("data_app_deployments")
     op.drop_table("data_app_files")

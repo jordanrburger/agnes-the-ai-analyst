@@ -6638,6 +6638,13 @@ _STATE_BADGE_CLASS = {
 }
 
 
+def _size_current(serialized: dict) -> dict:
+    from src.data_apps import sizes
+
+    name = serialized.get("size") or sizes.DEFAULT_SIZE
+    return {"name": name, "label": sizes.label_for(name, serialized.get("resources"))}
+
+
 def _state_badge_class(state: str) -> str:
     return _STATE_BADGE_CLASS.get(state, "")
 
@@ -6780,7 +6787,7 @@ async def data_app_detail_page(
 
     owner = users_repo().get_by_id(row["owner_user_id"])
     from app.api.data_apps import _IDLE_TIMEOUT_MAX, _IDLE_TIMEOUT_MIN, _effective_config
-    from src.data_apps import runtime_settings
+    from src.data_apps import runtime_settings, sizes
     from src.data_apps.files import FileLimits
 
     serialized = _serialize(row, include_env=can_manage)
@@ -6813,6 +6820,8 @@ async def data_app_detail_page(
                 "max_total_bytes_per_app": file_limits.max_total_bytes_per_app,
             },
             "sleep_modes": list(runtime_settings.SLEEP_MODES),
+            "size_options": sizes.catalogue(),
+            "size_current": _size_current(serialized),
             "is_owner": is_owner,
             "is_admin": is_admin,
             "can_manage": can_manage,

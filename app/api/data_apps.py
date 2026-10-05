@@ -87,7 +87,7 @@ from app.resource_types import ResourceType
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
-from src.data_apps import runtime_settings, secret_blob
+from src.data_apps import runtime_settings, secret_blob, sizes
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
 from src.data_apps.description import effective_description
 from src.data_apps.external_url import is_safe_external_url
@@ -798,6 +798,14 @@ def state_label(state: str | None) -> str:
     return _STATE_LABELS.get(state or "", state or "")
 
 
+def _size_fields(row: dict) -> tuple[str, dict]:
+    try:
+        name, size = sizes.resolve(row)
+    except ValueError:
+        return sizes.CUSTOM_SIZE, {"memory": row.get("mem_limit") or sizes.SIZES[sizes.DEFAULT_SIZE].mem_limit, "cpus": None}
+    return name, sizes.resources(size)
+
+
 def _serialize(row: dict, cfg: dict | None = None, *, include_env: bool = False) -> dict:
     cfg = cfg if cfg is not None else _effective_config()
     out = {k: v for k, v in row.items() if k not in ("secrets_enc", "service_token_id")}
@@ -835,6 +843,7 @@ def _serialize(row: dict, cfg: dict | None = None, *, include_env: bool = False)
     # grant on it (issue #2554, M3). Resolve an ID's contents analyst-side
     # (`agnes stack add data_package <id>` already answers `403 no_grant`).
     out["data_package_ids"] = declared_package_ids_of(row)
+    out["size"], out["resources"] = _size_fields(row) if kind == "hosted" else (None, None)
     return out
 
 
@@ -848,6 +857,7 @@ _HOSTED_ONLY_CREATE_FIELDS: tuple[str, ...] = (
     "repo_branch",
     "idle_timeout_s",
     "sleep_mode",
+    "size",
 )
 
 
@@ -898,11 +908,32 @@ def _clamp_idle_timeout(value: int | None) -> int | None:
     return value
 
 
-_RUNTIME_SETTING_FIELDS = ("idle_timeout_s", "sleep_mode", "mem_limit", "cpus", "env", "unset_env")
+_RUNTIME_SETTING_FIELDS = ("idle_timeout_s", "sleep_mode", "size", "env", "unset_env")
 
 
 def _runtime_settings_requested(payload: PatchDataAppRequest) -> bool:
     return any(getattr(payload, field) is not None for field in _RUNTIME_SETTING_FIELDS)
+
+
+def _invalid_size(name: str) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={"error": "invalid_app_size", "valid_sizes": list(sizes.SIZES), "got": name},
+    )
+
+
+def _require_pg_for_size() -> None:
+    from src.repositories import RequiresPostgresBackend, use_pg
+
+    if not use_pg():
+        raise RequiresPostgresBackend("data_app.size")
+
+
+def _require_admin_for_size(user: dict, name: str) -> None:
+    if not is_user_admin(user["id"]):
+        raise HTTPException(status_code=403, detail="admin_required_for_app_size")
+    if not sizes.is_valid(name):
+        raise _invalid_size(name)
 
 
 def _plan_runtime_settings(row: dict, payload: PatchDataAppRequest, user: dict) -> tuple[dict, dict, list[str]]:
@@ -917,19 +948,17 @@ def _plan_runtime_settings(row: dict, payload: PatchDataAppRequest, user: dict) 
     if payload.sleep_mode is not None and payload.sleep_mode != row.get("sleep_mode"):
         updates["sleep_mode"] = payload.sleep_mode
         changes["sleep_mode"] = {"from": row.get("sleep_mode"), "to": payload.sleep_mode}
-    if (payload.mem_limit is not None or payload.cpus is not None) and not is_user_admin(user["id"]):
-        raise HTTPException(status_code=403, detail="admin_required_for_resource_limits")
+    redeploy_fields: list[str] = []
+    if payload.size is not None:
+        _require_admin_for_size(user, payload.size)
+        _require_pg_for_size()
+        current_name, current = sizes.resolve(row)
+        if payload.size != row.get("size"):
+            updates["size"] = payload.size
+            changes["size"] = {"from": current_name, "to": payload.size}
+            if sizes.SIZES[payload.size] != current:
+                redeploy_fields.append("size")
     try:
-        if payload.mem_limit is not None:
-            value = runtime_settings.normalise_mem_limit(payload.mem_limit)
-            if value != (row.get("mem_limit") or ""):
-                updates["mem_limit"] = value
-                changes["mem_limit"] = {"from": row.get("mem_limit") or "", "to": value}
-        if payload.cpus is not None:
-            value = runtime_settings.normalise_cpus(payload.cpus)
-            if value != (row.get("cpu_limit") or ""):
-                updates["cpu_limit"] = value
-                changes["cpus"] = {"from": row.get("cpu_limit") or "", "to": value}
         if payload.env is not None or payload.unset_env is not None:
             to_set = payload.env or {}
             to_unset = payload.unset_env or []
@@ -940,7 +969,8 @@ def _plan_runtime_settings(row: dict, payload: PatchDataAppRequest, user: dict) 
                 changes["env"] = runtime_settings.env_audit_summary(before, to_set, to_unset)
     except runtime_settings.SettingsError as exc:
         raise HTTPException(status_code=422, detail=exc.code) from exc
-    redeploy_fields = [name for name in changes if name in runtime_settings.REDEPLOY_FIELDS]
+    if "env" in changes:
+        redeploy_fields.append("env")
     return updates, changes, redeploy_fields
 
 
@@ -1687,6 +1717,7 @@ class CreateDataAppRequest(BaseModel):
     external_url: str = ""
     idle_timeout_s: int | None = None
     sleep_mode: str | None = None
+    size: str | None = None
 
 
 class DeployRequest(BaseModel):
@@ -1726,8 +1757,7 @@ class PatchDataAppRequest(BaseModel):
     confirm_broad_share: bool = False
     idle_timeout_s: int | None = None
     sleep_mode: Literal["recreate", "pause"] | None = None
-    mem_limit: str | None = None
-    cpus: float | None = None
+    size: str | None = None
     env: dict[str, str] | None = None
     unset_env: list[str] | None = None
 
@@ -1753,6 +1783,13 @@ class PatchDataAppRequest(BaseModel):
         return value
 
 
+class DataAppResources(BaseModel):
+    """Container resources an app runs with — see ``src/data_apps/sizes.py``."""
+
+    memory: str
+    cpus: float | None = None
+
+
 class DataAppSerialized(BaseModel):
     """Public shape of one data app row — mirrors ``_serialize()`` exactly,
     minus the dropped ``secrets_enc``/``service_token_id`` columns."""
@@ -1772,6 +1809,8 @@ class DataAppSerialized(BaseModel):
     env: str | None = None
     cpu_limit: str | None = None
     mem_limit: str | None = None
+    size: str | None = None
+    resources: DataAppResources | None = None
     idle_timeout_s: int | None = None
     sleep_mode: str | None = None
     parent_app_id: str | None = None
@@ -2024,10 +2063,13 @@ async def patch_data_app(
 
     **Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s`` and
     ``sleep_mode`` (``recreate``|``pause``) take effect live; ``env`` (merge
-    ``env``, drop ``unset_env``), ``mem_limit`` and ``cpus`` are baked into the
-    container, so the response carries ``redeploy_required`` and
-    ``redeploy_required_fields`` and a redeploy applies them. ``mem_limit`` and
-    ``cpus`` are Admin-only. ``env`` is NOT for secrets: it is stored in
+    ``env``, drop ``unset_env``) and ``size`` are baked into the container, so
+    the response carries ``redeploy_required`` and ``redeploy_required_fields``
+    and a redeploy applies them. ``size`` is one of ``xsmall``, ``small``,
+    ``medium``, ``large`` and is set by an Admin only (``403
+    admin_required_for_app_size``; an unknown name is ``422 invalid_app_size``);
+    owners read it from ``GET /{slug}`` (``size`` and ``resources``). Postgres
+    app-state only (501 otherwise). ``env`` is NOT for secrets: it is stored in
     clear and readable by the owner and Admins in ``GET /{slug}``; use
     ``PUT /{slug}/secrets/{name}`` for credentials.
     """
@@ -2209,7 +2251,11 @@ async def patch_data_app(
             _audit(conn, user["id"], "data_app.set_description", f"data_app:{slug}", {})
 
         if runtime_updates:
-            repo.update(row["id"], **runtime_updates)
+            new_size = runtime_updates.pop("size", None)
+            if new_size is not None:
+                repo.set_size(slug, new_size)
+            if runtime_updates:
+                repo.update(row["id"], **runtime_updates)
             log_safe(
                 user_id=user["id"],
                 action="data_app.settings_update",
@@ -2286,8 +2332,13 @@ async def create_data_app(
         raise HTTPException(status_code=400, detail="external_url_requires_linked")
     idle_timeout_s = _clamp_idle_timeout(payload.idle_timeout_s)
 
-    cfg = _effective_config()
     is_admin = is_user_admin(user["id"])
+    requested_size = payload.size if payload.size not in (None, sizes.DEFAULT_SIZE) else None
+    if requested_size is not None:
+        _require_admin_for_size(user, requested_size)
+        _require_pg_for_size()
+
+    cfg = _effective_config()
     # Quota is admin-exempt, so the race this lease guards against (two
     # concurrent requests both observing count < max_apps_per_user) only
     # exists for non-admin callers — skip the lease entirely for Admin.
@@ -2348,10 +2399,16 @@ async def create_data_app(
         except (duckdb.ConstraintException, sa_exc.IntegrityError):
             raise HTTPException(status_code=409, detail="slug_exists")
 
+        if requested_size is not None:
+            repo.set_size(payload.slug, requested_size)
+
         if payload.repo_mode == "internal":
             init_app_repo(payload.slug)
 
-        _audit(conn, user["id"], "data_app.create", f"data_app:{payload.slug}", {"name": payload.name})
+        create_params: dict[str, Any] = {"name": payload.name}
+        if requested_size is not None:
+            create_params["size"] = requested_size
+        _audit(conn, user["id"], "data_app.create", f"data_app:{payload.slug}", create_params)
 
         public = get_public_url()
         git_url = f"{public}/data-apps.git/{payload.slug}" if public else f"/data-apps.git/{payload.slug}"

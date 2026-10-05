@@ -379,7 +379,7 @@ def test_detail_page_renders_when_data_identity_absent_from_serialized_row(web_e
     resp = c.get("/apps/detail/noidentity", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     assert 'id="dda-identity"' in resp.text
-    assert '<option value="owner" selected>' in resp.text
+    assert 'value="owner" class="dda-mode__input" checked' in resp.text
 
 
 # ---------------------------------------------------------------------------
@@ -720,19 +720,107 @@ def test_detail_owner_gets_every_workspace_card(web_env):
         assert f'data-tab="{name}"' in resp.text
 
 
-def test_detail_resource_limits_are_editable_for_admin_only(web_env):
+def _size_options(page_html: str) -> list[str]:
+    import re
+
+    block = page_html[page_html.index('id="dda-size-select"') :]
+    block = block[: block.index("</select>")]
+    return re.findall(r'<option value="([a-z]+)"', block)
+
+
+def test_detail_has_no_raw_memory_or_cpu_inputs_for_anyone(web_env):
     _create_app_row(slug="wslimits", owner_id="owner1", state="running")
     _set_app_columns("wslimits", mem_limit="512m")
     c = web_env["client"]
-    owner = c.get("/apps/detail/wslimits", headers=_auth(web_env["owner_pat"]))
-    assert 'id="dda-mem-limit"' not in owner.text
-    assert 'id="dda-cpus"' not in owner.text
-    assert 'id="dda-mem-limit-readout"' in owner.text
-    assert "512m" in owner.text
-    admin = c.get("/apps/detail/wslimits", headers=_auth(web_env["admin_pat"]))
-    assert 'id="dda-mem-limit"' in admin.text
-    assert 'id="dda-cpus"' in admin.text
-    assert 'id="dda-mem-limit-readout"' not in admin.text
+    for who in ("owner_pat", "admin_pat"):
+        page = c.get("/apps/detail/wslimits", headers=_auth(web_env[who])).text
+        for gone in ('id="dda-mem-limit"', 'id="dda-cpus"', "Memory limit", "dda-cpus-readout"):
+            assert gone not in page, (who, gone)
+
+
+def test_detail_owner_sees_the_size_read_only_with_an_admin_hint(web_env):
+    _create_app_row(slug="sizeowner", owner_id="owner1", state="running")
+    page = web_env["client"].get("/apps/detail/sizeowner", headers=_auth(web_env["owner_pat"])).text
+    assert 'id="dda-size-readout"' in page
+    assert "Small — 1 GiB memory, 1 CPU" in page
+    assert 'id="dda-size-select"' not in page
+    assert "An administrator sets the size" in page
+
+
+def test_detail_admin_gets_a_select_of_the_four_classes(web_env):
+    _create_app_row(slug="sizeadmin", owner_id="owner1", state="running")
+    page = web_env["client"].get("/apps/detail/sizeadmin", headers=_auth(web_env["admin_pat"])).text
+    assert _size_options(page) == ["xsmall", "small", "medium", "large"]
+    for label in (
+        "Xsmall — 512 MiB memory, 0.5 CPU",
+        "Small — 1 GiB memory, 1 CPU",
+        "Medium — 2 GiB memory, 2 CPUs",
+        "Large — 4 GiB memory, 4 CPUs",
+    ):
+        assert label in page, label
+    assert 'id="dda-size-readout"' not in page
+    assert '<option value="small" selected' in page
+    assert "An administrator sets the size" not in page
+
+
+def test_detail_shows_legacy_raw_limits_as_a_custom_size(web_env):
+    _create_app_row(slug="sizelegacy", owner_id="owner1", state="running")
+    _set_app_columns("sizelegacy", mem_limit="3g", cpu_limit="1.5")
+    owner = web_env["client"].get("/apps/detail/sizelegacy", headers=_auth(web_env["owner_pat"])).text
+    assert "Custom — 3g memory, 1.5 CPUs" in owner
+    admin = web_env["client"].get("/apps/detail/sizelegacy", headers=_auth(web_env["admin_pat"])).text
+    assert 'value="" selected' in admin
+    assert "Custom — 3g memory, 1.5 CPUs" in admin
+
+
+def test_detail_settings_script_sends_size_not_raw_limits(web_env):
+    _create_app_row(slug="sizescript", owner_id="owner1", state="running")
+    page = web_env["client"].get("/apps/detail/sizescript", headers=_auth(web_env["admin_pat"])).text
+    assert "payload.size" in page
+    assert "payload.mem_limit" not in page
+    assert "payload.cpus" not in page
+    assert "admin_required_for_app_size" in page
+    assert "invalid_app_size" in page
+
+
+def test_detail_identity_cards_are_the_radio_control(web_env):
+    _create_app_row(slug="idradio", owner_id="owner1", state="stopped")
+    page = web_env["client"].get("/apps/detail/idradio", headers=_auth(web_env["owner_pat"])).text
+    assert 'role="radiogroup"' in page
+    assert 'id="dda-identity"' in page
+    assert "<select id=\"dda-identity\"" not in page
+    assert page.count('type="radio" name="dda-identity"') == 2
+    assert 'type="radio" name="dda-identity" value="owner" class="dda-mode__input" checked' in page
+    assert 'id="dda-identity-save"' in page
+    assert 'id="dda-identity-note"' in page
+
+
+def test_detail_identity_viewer_card_is_checked_for_a_viewer_app(web_env):
+    _create_app_row(slug="idviewer", owner_id="owner1", state="stopped")
+    page = web_env["client"].get("/apps/detail/idviewer", headers=_auth(web_env["owner_pat"])).text
+    assert 'value="viewer" class="dda-mode__input"' in page
+
+
+def test_detail_deployments_table_stacks_on_mobile_and_keeps_state_visible(web_env):
+    _create_app_row(slug="depcss", owner_id="owner1", state="running")
+    page = web_env["client"].get("/apps/detail/depcss", headers=_auth(web_env["owner_pat"])).text
+    assert 'class="dda-table dda-table--stack"' in page
+    assert "attr(data-label)" in page
+    assert "position: sticky" in page
+    assert ".dda-actions-cell" in page
+    assert 'text: "Roll back"' in page
+    assert 'text: "Roll back to this version"' not in page
+    assert '"aria-label": "Roll back to the version deployed' in page
+    assert "#dda-deployment-detail" in page
+
+
+def test_detail_tab_strip_shows_that_it_scrolls(web_env):
+    _create_app_row(slug="tabfade", owner_id="owner1", state="running")
+    page = web_env["client"].get("/apps/detail/tabfade", headers=_auth(web_env["owner_pat"])).text
+    assert "scroll-snap-type" in page
+    assert "has-more-end" in page
+    assert "has-more-start" in page
+    assert "updateStripFades" in page
 
 
 def test_detail_granted_viewer_gets_no_workspace(web_env):

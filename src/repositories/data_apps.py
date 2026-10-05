@@ -382,6 +382,11 @@ class DataAppsRepository:
         )
         return True
 
+    def set_size(self, slug: str, value: str | None) -> bool:
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.size")
+
     def set_data_identity(self, slug: str, value: str) -> bool:
         """``data_identity`` is a Postgres-only column (A3 ratchet — Alembic
         revision 0113, no DuckDB ladder step). Present on this side only so

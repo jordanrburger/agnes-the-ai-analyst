@@ -90,8 +90,8 @@ you do not need a terminal. Open the app and, as its owner or an admin, you get
 a set of tabs next to the app's state:
 
 - **Settings** holds the idle timeout, sleep mode, environment variables, the
-  memory and CPU limits (shown to you, editable by admins only), the data
-  identity and the description. When a change needs a redeploy, the page says so
+  app's size (shown to you, set by an administrator), the data identity and
+  the description. When a change needs a redeploy, the page says so
   and offers a **Redeploy now** button.
 - **Secrets** lists the names of the app's secrets and when each changed, never
   a value. Add or replace one (the value field hides what you type and is cleared
@@ -161,9 +161,15 @@ can change it) and goes away when the app is deleted. It is available when your
 An app's owner (or an admin) can change how a hosted app runs after it was
 created, without touching its code. How long an idle app waits before it goes to
 sleep, and whether it is paused or recreated, take effect straight away. Plain
-environment variables and the memory and CPU limits become part of the
-container, so they apply on the app's next deploy; {{ brand }} tells you when a
-redeploy is needed. Only an admin can change the memory and CPU limits.
+environment variables and the app's size become part of the container, so they
+apply on the app's next deploy; {{ brand }} tells you when a redeploy is
+needed.
+
+An app's **size** decides how much memory and processor it gets. There are four
+sizes: Xsmall (512 MiB memory, half a CPU), Small (1 GiB, 1 CPU), Medium (2 GiB,
+2 CPUs) and Large (4 GiB, 4 CPUs). A new app is Small unless an administrator changed the instance default. You can always see the
+size of your app on its Settings tab, but only an administrator can change it
+(`agnes app set <slug> --size medium`), so ask one if your app needs more.
 
 Anything sensitive, such as an API key for another system, is a **secret**, not
 an environment variable. A secret is stored encrypted, can be set or replaced

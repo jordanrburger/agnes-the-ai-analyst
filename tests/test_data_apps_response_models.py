@@ -142,3 +142,29 @@ def test_data_app_logs_out_keeps_its_one_field():
     dumped = DataAppLogsOut.model_validate(expected).model_dump()
 
     assert dumped == expected
+
+
+def test_serialize_reports_the_effective_size_and_resources():
+    out = _serialize(_app_row(), {"subdomain_base": ""})
+    assert out["size"] == "small"
+    assert out["resources"] == {"memory": "1g", "cpus": 1.0}
+    out = _serialize(_app_row(size="large"), {"subdomain_base": ""})
+    assert (out["size"], out["resources"]) == ("large", {"memory": "4g", "cpus": 4.0})
+
+
+def test_serialize_reports_custom_for_legacy_raw_limits():
+    out = _serialize(_app_row(mem_limit="3g", cpu_limit="1.5"), {"subdomain_base": ""})
+    assert out["size"] == "custom"
+    assert out["resources"] == {"memory": "3g", "cpus": 1.5}
+
+
+def test_serialize_survives_an_unparseable_legacy_cpu_limit():
+    out = _serialize(_app_row(cpu_limit="lots"), {"subdomain_base": ""})
+    assert out["size"] == "custom"
+    assert out["resources"]["cpus"] is None
+
+
+def test_serialize_has_no_size_for_a_linked_app():
+    out = _serialize(_app_row(repo_mode="linked", external_url="https://example.com"), {"subdomain_base": ""})
+    assert out["size"] is None
+    assert out["resources"] is None

@@ -69,10 +69,9 @@
     forbidden: "You do not have permission to do that.",
     operation_in_progress: "Another operation on this app is still running. Try again in a moment.",
     linked_app_not_hosted: "This app runs outside Agnes, so this does not apply to it.",
-    admin_required_for_resource_limits: "Only an admin can change memory and CPU limits.",
+    admin_required_for_app_size: "Only an administrator can change the size of an app.",
+    invalid_app_size: "Pick one of the four sizes: xsmall, small, medium or large.",
     nothing_to_update: "Nothing to save.",
-    invalid_mem_limit: "Memory limit must look like 512m or 2g, between 128 MiB and 64 GiB.",
-    invalid_cpus: "CPUs must be between 0.1 and 64.",
     invalid_env_name: "Variable names use letters, digits and underscores, start with a letter or underscore, and have at most 64 characters.",
     reserved_env_name: "Names starting with AGNES_ are reserved by the platform.",
     env_value_too_large: "An environment value is larger than 2 KiB.",
@@ -331,7 +330,6 @@
 {% if show_workspace and not app.is_draft %}
   const identityForm = $("dda-identity-form");
   if (identityForm) {
-    const select = $("dda-identity");
     const resultNode = $("dda-identity-result");
     const noteNode = $("dda-identity-note");
     const save = $("dda-identity-save");
@@ -342,7 +340,8 @@
       save.disabled = true;
       try {
         const patch = (confirmBroadShare) => {
-          const payload = { data_identity: select.value };
+          const chosen = identityForm.querySelector('input[name="dda-identity"]:checked');
+          const payload = { data_identity: chosen ? chosen.value : "owner" };
           if (confirmBroadShare) payload.confirm_broad_share = true;
           return call("PATCH", "", { json: payload });
         };
@@ -382,6 +381,27 @@
   const loaded = {};
   const loaders = {};
 
+  const tabStrip = document.querySelector("#dda-tabs .tab-strip");
+
+  function updateStripFades() {
+    if (!tabStrip) return;
+    const maxScroll = tabStrip.scrollWidth - tabStrip.clientWidth;
+    tabStrip.classList.toggle("has-more-start", tabStrip.scrollLeft > 4);
+    tabStrip.classList.toggle("has-more-end", tabStrip.scrollLeft < maxScroll - 4);
+  }
+
+  function revealTab(tab) {
+    if (!tabStrip || tabStrip.scrollWidth <= tabStrip.clientWidth) return;
+    const target = tab.offsetLeft - (tabStrip.clientWidth - tab.offsetWidth) / 2;
+    tabStrip.scrollTo({ left: Math.max(0, target), behavior: "smooth" });
+  }
+
+  if (tabStrip) {
+    tabStrip.addEventListener("scroll", updateStripFades, { passive: true });
+    window.addEventListener("resize", updateStripFades);
+    updateStripFades();
+  }
+
   function activateTab(name, focus) {
     tabButtons.forEach((tab) => {
       const active = tab.dataset.tab === name;
@@ -389,6 +409,7 @@
       tab.setAttribute("aria-selected", active ? "true" : "false");
       tab.tabIndex = active ? 0 : -1;
       if (active && focus) tab.focus();
+      if (active) revealTab(tab);
     });
     document.querySelectorAll("#dda-tabs [data-panel]").forEach((panel) => {
       panel.hidden = panel.dataset.panel !== name;
@@ -431,8 +452,7 @@
     const baseline = {
       idle: $("dda-idle-timeout").value,
       sleep: $("dda-sleep-mode").value,
-      mem: $("dda-mem-limit") ? $("dda-mem-limit").value : "",
-      cpus: $("dda-cpus") ? $("dda-cpus").value : ""
+      size: $("dda-size-select") ? $("dda-size-select").value : ""
     };
 
     function resetModel() {
@@ -493,15 +513,8 @@
       }
       const sleep = $("dda-sleep-mode").value;
       if (sleep !== baseline.sleep) payload.sleep_mode = sleep;
-      if (cfg.isAdmin) {
-        const mem = $("dda-mem-limit").value.trim();
-        if (mem !== baseline.mem) payload.mem_limit = mem;
-        const cpus = $("dda-cpus").value.trim();
-        if (cpus !== baseline.cpus) {
-          if (!cpus) return { error: "Enter a CPU value; the platform default cannot be restored from here." };
-          payload.cpus = Number(cpus);
-        }
-      }
+      const sizeSelect = $("dda-size-select");
+      if (sizeSelect && sizeSelect.value && sizeSelect.value !== baseline.size) payload.size = sizeSelect.value;
       const set = {};
       const unset = [];
       const seen = {};
@@ -535,19 +548,14 @@
       if (!r.ok) { setResult(result, describeError(r), "error"); return; }
       baseline.idle = r.data.idle_timeout_s === null || r.data.idle_timeout_s === undefined ? "" : String(r.data.idle_timeout_s);
       baseline.sleep = r.data.sleep_mode || baseline.sleep;
-      if (cfg.isAdmin) {
-        baseline.mem = r.data.mem_limit || "";
-        baseline.cpus = r.data.cpu_limit || "";
-        $("dda-mem-limit").value = baseline.mem;
-        $("dda-cpus").value = baseline.cpus;
-      }
+      if ($("dda-size-select") && r.data.size && r.data.size !== "custom") baseline.size = r.data.size;
       try { baselineEnv = JSON.parse(r.data.env || "{}"); } catch (e) { baselineEnv = {}; }
       resetModel();
       renderEnv();
       setResult(result, "Saved.", "ok");
       const fields = r.data.redeploy_required_fields || [];
       if (r.data.redeploy_required) {
-        $("dda-settings-redeploy-text").textContent = "Changed " + fields.join(", ").replace("mem_limit", "memory limit").replace("cpus", "CPUs").replace("env", "environment variables") + ". It takes effect after a redeploy.";
+        $("dda-settings-redeploy-text").textContent = "Changed " + fields.map((name) => (name === "env" ? "environment variables" : name)).join(", ") + ". It takes effect after a redeploy.";
         notice.hidden = false;
       } else {
         notice.hidden = true;
@@ -736,21 +744,23 @@
           el("button", { type: "button", class: "btn btn-secondary btn-sm", text: "Details", "aria-label": "Details of deployment from " + (item.started_at || item.id), onclick: () => showDetail(item) }));
         if (canRollBack(item)) {
           actions.append(el("button", {
-            type: "button", class: "btn btn-secondary btn-sm", text: "Roll back to this version",
+            type: "button", class: "btn btn-secondary btn-sm", text: "Roll back",
+            "aria-label": "Roll back to the version deployed " + (item.started_at || item.id),
             onclick: () => rollBack(item)
           }));
         }
         const shaCell = item.sha ? el("code", { class: "dda-code", title: item.sha, text: shortSha(item.sha) }) : el("span", { class: "dda-hint", title: "A draft records no commit", text: "none" });
-        const triggerCell = el("td", { class: "nowrap" }, item.trigger);
-        if (item.rollback_of) triggerCell.append(" ", badge("restores " + item.rollback_of.slice(0, 8), "warn"));
+        const triggerText = el("span", null, item.trigger);
+        if (item.rollback_of) triggerText.append(" ", badge("restores " + item.rollback_of.slice(0, 8), "warn"));
+        triggerText.append(el("div", { class: "dda-hint", text: item.triggered_by || "—" }));
+        const triggerCell = el("td", { class: "nowrap", "data-label": "Trigger" }, triggerText);
         const row = el("tr", { "data-id": item.id },
-          el("td", { class: "nowrap" }, badge(item.state, stateClass(item.state))),
-          el("td", { class: "nowrap" }, shaCell),
+          el("td", { class: "nowrap", "data-label": "State" }, badge(item.state, stateClass(item.state))),
+          el("td", { class: "nowrap", "data-label": "Commit" }, shaCell),
           triggerCell,
-          el("td", null, item.triggered_by || "—"),
-          el("td", { class: "nowrap" }, formatTime(item.started_at)),
-          el("td", { class: "nowrap" }, formatTime(item.finished_at)),
-          el("td", null, actions));
+          el("td", { class: "nowrap", "data-label": "Started" }, formatTime(item.started_at)),
+          el("td", { class: "nowrap", "data-label": "Finished" }, formatTime(item.finished_at)),
+          el("td", { class: "dda-actions-cell" }, actions));
         deploymentsBody.append(row);
       });
     }

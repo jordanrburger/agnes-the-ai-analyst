@@ -15954,10 +15954,13 @@ export interface paths {
          *
          *     **Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s`` and
          *     ``sleep_mode`` (``recreate``|``pause``) take effect live; ``env`` (merge
-         *     ``env``, drop ``unset_env``), ``mem_limit`` and ``cpus`` are baked into the
-         *     container, so the response carries ``redeploy_required`` and
-         *     ``redeploy_required_fields`` and a redeploy applies them. ``mem_limit`` and
-         *     ``cpus`` are Admin-only. ``env`` is NOT for secrets: it is stored in
+         *     ``env``, drop ``unset_env``) and ``size`` are baked into the container, so
+         *     the response carries ``redeploy_required`` and ``redeploy_required_fields``
+         *     and a redeploy applies them. ``size`` is one of ``xsmall``, ``small``,
+         *     ``medium``, ``large`` and is set by an Admin only (``403
+         *     admin_required_for_app_size``; an unknown name is ``422 invalid_app_size``);
+         *     owners read it from ``GET /{slug}`` (``size`` and ``resources``). Postgres
+         *     app-state only (501 otherwise). ``env`` is NOT for secrets: it is stored in
          *     clear and readable by the owner and Admins in ``GET /{slug}``; use
          *     ``PUT /{slug}/secrets/{name}`` for credentials.
          */
@@ -31746,6 +31749,8 @@ export interface components {
              * @default
              */
             repo_url: string;
+            /** Size */
+            size?: string | null;
             /** Sleep Mode */
             sleep_mode?: string | null;
             /** Slug */
@@ -32396,8 +32401,11 @@ export interface components {
             repo_mode: string;
             /** Repo Url */
             repo_url?: string | null;
+            resources?: components["schemas"]["DataAppResources"] | null;
             /** Runtime Tag */
             runtime_tag?: string | null;
+            /** Size */
+            size?: string | null;
             /** Sleep Mode */
             sleep_mode?: string | null;
             /** Slug */
@@ -32598,8 +32606,11 @@ export interface components {
             repo_mode: string;
             /** Repo Url */
             repo_url?: string | null;
+            resources?: components["schemas"]["DataAppResources"] | null;
             /** Runtime Tag */
             runtime_tag?: string | null;
+            /** Size */
+            size?: string | null;
             /** Sleep Mode */
             sleep_mode?: string | null;
             /** Slug */
@@ -32693,8 +32704,11 @@ export interface components {
             repo_mode: string;
             /** Repo Url */
             repo_url?: string | null;
+            resources?: components["schemas"]["DataAppResources"] | null;
             /** Runtime Tag */
             runtime_tag?: string | null;
+            /** Size */
+            size?: string | null;
             /** Sleep Mode */
             sleep_mode?: string | null;
             /** Slug */
@@ -32711,6 +32725,16 @@ export interface components {
             updated_at?: string | null;
             /** Url */
             url: string;
+        };
+        /**
+         * DataAppResources
+         * @description Container resources an app runs with — see ``src/data_apps/sizes.py``.
+         */
+        DataAppResources: {
+            /** Cpus */
+            cpus?: number | null;
+            /** Memory */
+            memory: string;
         };
         /** DataAppSecretOut */
         DataAppSecretOut: {
@@ -36769,8 +36793,6 @@ export interface components {
              * @default false
              */
             confirm_broad_share: boolean;
-            /** Cpus */
-            cpus?: number | null;
             /** Data Identity */
             data_identity?: ("owner" | "viewer") | null;
             /** Data Package Ids */
@@ -36783,8 +36805,8 @@ export interface components {
             } | null;
             /** Idle Timeout S */
             idle_timeout_s?: number | null;
-            /** Mem Limit */
-            mem_limit?: string | null;
+            /** Size */
+            size?: string | null;
             /** Sleep Mode */
             sleep_mode?: ("recreate" | "pause") | null;
             /** Unset Env */

@@ -465,6 +465,22 @@ class DataAppsPgRepository:
             )
             return (result.rowcount or 0) > 0
 
+    def set_size(self, slug: str, value: str | None) -> bool:
+        """Set (or clear, with ``None``) the ``size`` class on a row —
+        Postgres-only column (revision 0193); the DuckDB sibling raises
+        ``RequiresPostgresBackend``. Returns False if the slug does not
+        exist. ``ValueError`` on a name outside ``src.data_apps.sizes``."""
+        from src.data_apps import sizes
+
+        if value is not None and not sizes.is_valid(value):
+            raise ValueError(f"size must be one of {list(sizes.SIZES)} or None, got {value!r}")
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("UPDATE data_apps SET size = :v, updated_at = now() WHERE slug = :slug"),
+                {"v": value, "slug": slug},
+            )
+            return (result.rowcount or 0) > 0
+
     def set_data_identity(self, slug: str, value: str) -> bool:
         """Set ``data_identity`` (``'owner'`` | ``'viewer'``) on a row —
         Postgres-only column (revision 0113); the DuckDB sibling raises

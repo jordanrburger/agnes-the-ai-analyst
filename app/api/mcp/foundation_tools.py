@@ -7557,8 +7557,7 @@ def register_foundation_tools(
         slug: str,
         idle_timeout_s: int | None = None,
         sleep_mode: Literal["recreate", "pause"] | None = None,
-        mem_limit: str | None = None,
-        cpus: float | None = None,
+        size: Literal["xsmall", "small", "medium", "large"] | None = None,
         env: dict[str, str] | None = None,
         unset_env: list[str] | None = None,
     ) -> dict:
@@ -7566,9 +7565,11 @@ def register_foundation_tools(
 
         ``idle_timeout_s`` (300-86400) and ``sleep_mode`` apply live. ``env``
         (names to set, merged into the existing set), ``unset_env`` (names to
-        drop), ``mem_limit`` (e.g. ``512m``) and ``cpus`` are baked into the
-        container, so the result says ``redeploy_required`` and a
-        ``data_app_deploy`` applies them; ``mem_limit``/``cpus`` are Admin-only.
+        drop) and ``size`` are baked into the container, so the result says
+        ``redeploy_required`` and a ``data_app_deploy`` applies them. ``size`` is
+        the app's size class (``xsmall`` 512 MiB / 0.5 CPU, ``small`` 1 GiB /
+        1 CPU, ``medium`` 2 GiB / 2 CPUs, ``large`` 4 GiB / 4 CPUs); only an
+        Admin may set it - anyone else gets ``admin_required_for_app_size``.
         ``env`` is stored in clear and visible to the owner and Admins - NEVER
         put a credential in it. Secrets are set only by a human with
         ``agnes app secrets set``; no tool sets one.
@@ -7577,8 +7578,7 @@ def register_foundation_tools(
             slug:           The app's slug.
             idle_timeout_s: Seconds idle before the app sleeps.
             sleep_mode:     ``"recreate"`` or ``"pause"``.
-            mem_limit:      Container memory such as ``512m`` or ``2g`` (empty string resets).
-            cpus:           Container CPUs such as ``1.5``.
+            size:           Size class: ``xsmall``, ``small``, ``medium`` or ``large`` (Admin only).
             env:            ``{NAME: value}`` to set; names starting ``AGNES_`` are reserved.
             unset_env:      Names to remove.
 
@@ -7591,8 +7591,7 @@ def register_foundation_tools(
             for key, value in {
                 "idle_timeout_s": idle_timeout_s,
                 "sleep_mode": sleep_mode,
-                "mem_limit": mem_limit,
-                "cpus": cpus,
+                "size": size,
                 "env": env,
                 "unset_env": unset_env,
             }.items()

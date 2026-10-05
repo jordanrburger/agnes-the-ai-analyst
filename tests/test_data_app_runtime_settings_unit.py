@@ -33,33 +33,6 @@ class TestVarNames:
         assert rs.check_var_name(name, "env") == "reserved_env_name"
 
 
-class TestMemLimit:
-    @pytest.mark.parametrize("raw,expected", [("512m", "512m"), ("2G", "2g"), ("1g", "1g")])
-    def test_normalises(self, raw, expected):
-        assert rs.normalise_mem_limit(raw) == expected
-
-    @pytest.mark.parametrize("raw", ["64m", "1000g", "abc", "1.5g", "-1g", "0g", "1t"])
-    def test_rejects(self, raw):
-        with pytest.raises(rs.SettingsError) as exc:
-            rs.normalise_mem_limit(raw)
-        assert exc.value.code == "invalid_mem_limit"
-
-    def test_empty_resets_to_default(self):
-        assert rs.normalise_mem_limit("") == ""
-
-
-class TestCpus:
-    def test_normalises(self):
-        assert rs.normalise_cpus(1.5) == "1.5"
-        assert rs.normalise_cpus(2) == "2.0"
-
-    @pytest.mark.parametrize("raw", [0, -1, 0.01, 65])
-    def test_rejects(self, raw):
-        with pytest.raises(rs.SettingsError) as exc:
-            rs.normalise_cpus(raw)
-        assert exc.value.code == "invalid_cpus"
-
-
 class TestEnvMerge:
     def test_set_and_unset(self):
         merged = rs.merge_env('{"A": "1", "B": "2"}', {"B": "3", "C": "4"}, ["A"])

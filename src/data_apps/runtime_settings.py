@@ -12,13 +12,7 @@ MAX_ENV_VALUE_BYTES = 2048
 
 SLEEP_MODES = ("recreate", "pause")
 
-MEM_LIMIT_RE = re.compile(r"^([1-9][0-9]{0,5})([mMgG])$")
-MIN_MEM_MIB = 128
-MAX_MEM_MIB = 64 * 1024
-MIN_CPUS = 0.1
-MAX_CPUS = 64.0
-
-REDEPLOY_FIELDS = ("mem_limit", "cpus", "env")
+REDEPLOY_FIELDS = ("size", "env")
 
 
 class SettingsError(Exception):
@@ -33,28 +27,6 @@ def check_var_name(name: str, kind: str) -> str | None:
     if name.upper().startswith(PLATFORM_PREFIX):
         return f"reserved_{kind}_name"
     return None
-
-
-def normalise_mem_limit(raw: str) -> str:
-    value = raw.strip()
-    if value == "":
-        return ""
-    match = MEM_LIMIT_RE.match(value)
-    if not match:
-        raise SettingsError("invalid_mem_limit")
-    amount = int(match.group(1))
-    unit = match.group(2).lower()
-    mib = amount * 1024 if unit == "g" else amount
-    if mib < MIN_MEM_MIB or mib > MAX_MEM_MIB:
-        raise SettingsError("invalid_mem_limit")
-    return f"{amount}{unit}"
-
-
-def normalise_cpus(value: float) -> str:
-    cpus = float(value)
-    if cpus < MIN_CPUS or cpus > MAX_CPUS:
-        raise SettingsError("invalid_cpus")
-    return str(cpus)
 
 
 def _load_env(stored: str | None) -> dict[str, str]:

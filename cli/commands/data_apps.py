@@ -85,7 +85,7 @@ deploy it with ``agnes app deploy <draft_slug> --mode dev``.
 
 Settings, readiness and secrets (``app/api/data_apps_secrets.py``):
 
-  - ``set <slug> [--idle-timeout|--sleep-mode|--mem-limit|--cpus|--env|--unset-env]``
+  - ``set <slug> [--idle-timeout|--sleep-mode|--size|--env|--unset-env]``
                                        PATCH  /api/data-apps/{slug}
   - ``readiness <slug>``               GET    /api/data-apps/{slug}/readiness
   - ``secrets ls <slug>``              GET    /api/data-apps/{slug}/secrets
@@ -103,6 +103,7 @@ import json as json_lib
 import mimetypes
 import sys
 import time
+from enum import Enum
 from pathlib import Path
 from urllib.parse import quote
 
@@ -111,6 +112,9 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put
 from cli.config import get_token
+from src.data_apps import sizes
+
+SizeChoice = Enum("SizeChoice", {name: name for name in sizes.SIZES}, type=str)
 
 data_apps_app = typer.Typer(help="Manage hosted data apps")
 
@@ -235,9 +239,8 @@ _ERROR_MESSAGES = {
     "too_many_env_vars": "This app already has the maximum number of env variables.",
     "secret_not_found": "No such secret on this app. List them with `agnes app secrets ls <slug>`.",
     "secrets_unreadable": "The stored secrets cannot be decrypted with this server's vault key.",
-    "invalid_mem_limit": "--mem-limit must look like 512m or 2g (128m to 64g).",
-    "invalid_cpus": "--cpus must be between 0.1 and 64.",
-    "admin_required_for_resource_limits": "Only an Admin can change an app's memory or CPU limits.",
+    "invalid_app_size": f"--size must be one of {', '.join(sizes.SIZES)}.",
+    "admin_required_for_app_size": "Only an Admin can set an app's size (xsmall, small, medium, large).",
     "operation_in_progress": "Another operation on this app is in progress. Try again in a moment.",
     "broad_share_needs_confirmation": (
         "This app is shared broadly while still in 'owner' data identity — every viewer will"
@@ -488,6 +491,9 @@ def show_app(
         typer.echo(f"Description: {a.get('effective_description') or a['description']}")
     if a.get("deployed_sha"):
         typer.echo(f"Deployed:    {a['deployed_sha']}")
+    size_line = _size_summary(a)
+    if size_line:
+        typer.echo(f"Size:        {size_line}")
     # Declarative claim of which data package(s) this app is built on (IDs
     # only — resolve one with `agnes stack add data_package <id>`, which
     # answers `403 no_grant` if you don't have one).
@@ -507,6 +513,9 @@ def create_app(
     description: str = typer.Option("", "--description", help="Description"),
     repo_url: str | None = typer.Option(None, "--repo-url", help="External git repo URL — sets repo_mode=external"),
     repo_branch: str = typer.Option("main", "--repo-branch", help="Branch to track (external repo mode only)"),
+    size: SizeChoice | None = typer.Option(
+        None, "--size", help="Size class: xsmall, small, medium or large (Admin only when not small)"
+    ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Create a new data app.
@@ -521,6 +530,8 @@ def create_app(
         payload["repo_mode"] = "external"
         payload["repo_url"] = repo_url
         payload["repo_branch"] = repo_branch
+    if size is not None:
+        payload["size"] = size.value
 
     resp = api_post("/api/data-apps", json=payload)
     if resp.status_code != 201:
@@ -936,13 +947,22 @@ def _parse_env_pairs(pairs: list[str]) -> dict[str, str]:
     return env
 
 
+def _size_summary(body: dict) -> str:
+    name = body.get("size")
+    resources = body.get("resources")
+    if not name:
+        return ""
+    if not resources:
+        return name
+    return f"{name} ({sizes.short(resources['memory'], resources.get('cpus'))})"
+
+
 def _print_settings_result(body: dict) -> None:
     typer.echo(f"Idle timeout: {body.get('idle_timeout_s')}s")
     typer.echo(f"Sleep mode:   {body.get('sleep_mode')}")
-    if body.get("mem_limit"):
-        typer.echo(f"Memory:       {body['mem_limit']}")
-    if body.get("cpu_limit"):
-        typer.echo(f"CPUs:         {body['cpu_limit']}")
+    size_line = _size_summary(body)
+    if size_line:
+        typer.echo(f"Size:         {size_line}")
     try:
         env = json_lib.loads(body.get("env") or "{}")
     except ValueError:
@@ -961,8 +981,9 @@ def set_settings(
     slug: str = typer.Argument(..., help="App slug"),
     idle_timeout: int | None = typer.Option(None, "--idle-timeout", help="Seconds idle before the app sleeps (300-86400)"),
     sleep_mode: str | None = typer.Option(None, "--sleep-mode", help="'recreate' or 'pause'"),
-    mem_limit: str | None = typer.Option(None, "--mem-limit", help="Container memory, e.g. 512m or 2g (Admin only; '' resets)"),
-    cpus: float | None = typer.Option(None, "--cpus", help="Container CPUs, e.g. 1.5 (Admin only)"),
+    size: SizeChoice | None = typer.Option(
+        None, "--size", help="Size class: xsmall, small, medium or large (Admin only; needs a redeploy)"
+    ),
     env: list[str] = typer.Option(
         [],
         "--env",
@@ -974,18 +995,17 @@ def set_settings(
 ):
     """Change a hosted app's settings after creation (owner/Admin).
 
-    Idle timeout and sleep mode apply live; env, memory and CPUs are baked into
-    the container and need `agnes app deploy` to take effect.
+    Idle timeout and sleep mode apply live; env and size are baked into the
+    container and need `agnes app deploy` to take effect. Only an Admin sets the
+    size.
     """
     body: dict = {}
     if idle_timeout is not None:
         body["idle_timeout_s"] = idle_timeout
     if sleep_mode is not None:
         body["sleep_mode"] = sleep_mode
-    if mem_limit is not None:
-        body["mem_limit"] = mem_limit
-    if cpus is not None:
-        body["cpus"] = cpus
+    if size is not None:
+        body["size"] = size.value
     if env:
         body["env"] = _parse_env_pairs(env)
     if unset_env:
@@ -994,7 +1014,7 @@ def set_settings(
         body["description"] = description
     if not body:
         typer.echo(
-            "Nothing to change - pass at least one of --idle-timeout, --sleep-mode, --mem-limit, --cpus, --env, --unset-env, --description.",
+            "Nothing to change - pass at least one of --idle-timeout, --sleep-mode, --size, --env, --unset-env, --description.",
             err=True,
         )
         raise typer.Exit(1)

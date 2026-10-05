@@ -5723,9 +5723,18 @@ never MCP-exposed.
 **Settings after creation.** `PATCH /{slug}` also takes `idle_timeout_s`
 (300-86400) and `sleep_mode` (`recreate`|`pause`), which apply live, and `env`
 (`{NAME: value}`, merged into the stored set), `unset_env` (`[NAME]`),
-`mem_limit` (`512m`, `2g`; 128m to 64g; `""` resets to the instance default)
-and `cpus` (0.1 to 64), which are baked into the container. `mem_limit` and
-`cpus` are Admin-only (`403 admin_required_for_resource_limits`). The response
+`size` (`xsmall`, `small`, `medium` or `large`), which are baked into the
+container. `size` is Admin-only (`403 admin_required_for_app_size`; an unknown
+name is `422 invalid_app_size` with a `valid_sizes` list) and needs the
+Postgres app-state backend (typed `501` otherwise). The classes are fixed in
+`src/data_apps/sizes.py`: `xsmall` 512 MiB / 0.5 CPU, `small` 1 GiB / 1 CPU (the
+default: an app that was never sized runs with the instance defaults
+`data_apps.default_mem_limit` and `default_cpus`, which start at this class), `medium` 2 GiB /
+2 CPUs, `large` 4 GiB / 4 CPUs. `GET /{slug}` returns `size` (the effective
+class, or `custom` for an app that only carries raw limits set before sizes
+existed) and `resources` (`{"memory": "1g", "cpus": 1.0}`) to everyone who can
+see the app; `POST /api/data-apps` accepts `size` too, Admin only unless it is
+`small`. The response
 adds `redeploy_required` (a baked field changed and the app is running) and
 `redeploy_required_fields`; the redeploy itself stays an explicit `POST
 /{slug}/deploy`. `env` is stored in clear: use it for non-secret configuration
@@ -5734,7 +5743,9 @@ only. Env names follow the secret-name rules (`422 invalid_env_name`,
 64). `GET /{slug}` returns the stored env as a JSON-object string in `env` to
 the owner and Admins only; every other reader, and the list, get `null`. Audit
 action `data_app.settings_update` records old and new values for the plain
-fields and, for env, only the key names and a digest. CLI: `agnes app set`.
+fields (a size change records the class it moved from and to) and, for env,
+only the key names and a digest. CLI: `agnes app set [--size ...]`, `agnes app
+create --size ...`, and `agnes app show` prints `Size: small (1g, 1 CPU)`.
 MCP: `data_app_set_settings`. `GET /{slug}/readiness` (`{state, ready}`) has the
 CLI `agnes app readiness` and the MCP tool `data_app_readiness`; `POST
 /{slug}/stop` the MCP tool `data_app_stop`; `DELETE /{slug}` the MCP tool

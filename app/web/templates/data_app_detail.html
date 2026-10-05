@@ -57,8 +57,24 @@
 
   #dda-app, .dda-tabs, .dda-panel, .dda-card { min-width: 0; max-width: 100%; }
   .dda-tabs { margin: 8px 0 0; }
-  .dda-tabs .tab-strip { overflow-x: auto; max-width: 100%; flex-wrap: nowrap; }
-  .dda-tabs .tab-strip__item { white-space: nowrap; }
+  .dda-tabs .tab-strip {
+    overflow-x: auto; max-width: 100%; flex-wrap: nowrap;
+    scroll-snap-type: x proximity; scrollbar-width: none;
+  }
+  .dda-tabs .tab-strip::-webkit-scrollbar { display: none; }
+  .dda-tabs .tab-strip__item { white-space: nowrap; scroll-snap-align: center; }
+  .dda-tabs .tab-strip.has-more-end {
+    -webkit-mask-image: linear-gradient(to right, black calc(100% - 36px), transparent);
+    mask-image: linear-gradient(to right, black calc(100% - 36px), transparent);
+  }
+  .dda-tabs .tab-strip.has-more-start {
+    -webkit-mask-image: linear-gradient(to left, black calc(100% - 36px), transparent);
+    mask-image: linear-gradient(to left, black calc(100% - 36px), transparent);
+  }
+  .dda-tabs .tab-strip.has-more-start.has-more-end {
+    -webkit-mask-image: linear-gradient(to right, transparent, black 36px, black calc(100% - 36px), transparent);
+    mask-image: linear-gradient(to right, transparent, black 36px, black calc(100% - 36px), transparent);
+  }
   .dda-panel { padding: 18px 0 8px; }
   .dda-panel[hidden] { display: none; }
   .dda-card {
@@ -94,11 +110,25 @@
 
   .dda-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin: 0 0 14px; padding: 0; list-style: none; }
   .dda-mode {
+    position: relative; display: block; cursor: pointer;
     border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md, 10px);
     padding: 10px 12px; background: var(--ds-surface-sunken); font-size: 13px; color: var(--ds-text-secondary);
   }
-  .dda-mode.is-current { border-color: var(--ds-primary); background: var(--ds-surface); }
-  .dda-mode strong { display: block; color: var(--ds-text-primary); margin-bottom: 2px; font-size: 13px; }
+  .dda-mode:has(.dda-mode__input:checked) { border-color: var(--ds-primary); background: var(--ds-surface); box-shadow: 0 0 0 1px var(--ds-primary); }
+  .dda-mode:has(.dda-mode__input:focus-visible) { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
+  .dda-mode__input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+  .dda-mode strong { display: flex; align-items: center; gap: 8px; color: var(--ds-text-primary); margin-bottom: 4px; font-size: 13px; }
+  .dda-mode__dot {
+    flex: none; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%;
+    border: 2px solid var(--ds-border); background: var(--ds-surface);
+  }
+  .dda-mode:has(.dda-mode__input:checked) .dda-mode__dot { border-color: var(--ds-primary); background: radial-gradient(circle, var(--ds-primary) 0 38%, var(--ds-surface) 42%); }
+  .dda-mode__tag {
+    display: none; margin-left: auto; font-size: 11px; font-weight: 600; padding: 1px 8px;
+    border-radius: var(--ds-radius-pill); background: var(--ds-surface-sunken); color: var(--ds-text-secondary);
+  }
+  .dda-mode.is-current .dda-mode__tag { display: inline-block; }
+  #dda-identity-form .dda-form-actions { margin-top: 2px; }
   .dda-form-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
   .dda-env-rows { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
@@ -135,6 +165,18 @@
   .dda-table td.nowrap { white-space: nowrap; }
   .dda-table tr.is-selected td { background: var(--ds-surface-sunken); }
   .dda-row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+  .dda-actions-cell { min-width: 176px; }
+  .dda-actions-cell .dda-row-actions { flex-wrap: nowrap; }
+  .dda-actions-cell .btn { white-space: nowrap; }
+  .dda-table--stack th:first-child, .dda-table--stack td:first-child {
+    position: sticky; left: 0; z-index: 1; box-shadow: 1px 0 0 var(--ds-border-light);
+  }
+  .dda-table--stack td:first-child { background: var(--ds-surface); }
+  .dda-table--stack th:first-child { background: var(--ds-surface-sunken); }
+  .dda-table--stack tr.is-selected td:first-child { background: var(--ds-surface-sunken); }
+  #dda-deployment-detail { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--ds-border-light); }
+  #dda-deployment-detail > h3 { margin: 16px 0 8px; }
+  #dda-deployment-detail > h3:first-child { margin-top: 0; }
   .dda-link-btn {
     border: 0; background: none; padding: 0; font: inherit; color: var(--ds-text-link); cursor: pointer; text-decoration: underline;
   }
@@ -175,6 +217,26 @@
   .dda-thumb--icon { display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: var(--ds-text-muted); }
 
   @media (max-width: 640px) {
+    .dda-table--stack { min-width: 0; }
+    .dda-table--stack thead {
+      position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+    }
+    .dda-table--stack, .dda-table--stack tbody { display: block; }
+    .dda-table--stack tr { display: block; padding: 12px 14px; }
+    .dda-table--stack tr + tr { border-top: 1px solid var(--ds-border-light); }
+    .dda-table--stack td, .dda-table--stack td:first-child {
+      position: static; box-shadow: none; background: none;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 4px 0; border: 0; text-align: right;
+    }
+    .dda-table--stack td::before {
+      content: attr(data-label); flex: none; text-align: left;
+      font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ds-text-muted);
+    }
+    .dda-table--stack td.dda-actions-cell { min-width: 0; padding-top: 10px; }
+    .dda-table--stack td.dda-actions-cell::before { content: none; }
+    .dda-table--stack .dda-row-actions { justify-content: flex-start; width: 100%; }
+    .dda-table--stack tr.is-selected { background: var(--ds-surface-sunken); }
     .dda-env-row { grid-template-columns: 1fr; }
     .dda-card { padding: 14px; }
     .dda-facts { padding: 14px; }
@@ -317,7 +379,7 @@
     <section class="dda-panel" id="dda-panel-settings" data-panel="settings" role="tabpanel" tabindex="0" aria-label="Settings">
       <div class="dda-card" id="dda-runtime-card">
         <h3>Runtime settings</h3>
-        <p class="dda-lede">Idle timeout and sleep mode apply live. Memory, CPU and environment variables are baked into the container, so they take effect after a redeploy.</p>
+        <p class="dda-lede">Idle timeout and sleep mode apply live. Size and environment variables are baked into the container, so they take effect after a redeploy.</p>
         <form id="dda-settings-form" autocomplete="off" novalidate>
           <div class="dda-grid">
             <div class="dda-field">
@@ -335,23 +397,19 @@
               <p class="dda-hint">Recreate removes the idle container and rebuilds it on the next request. Pause freezes it and resumes faster.</p>
             </div>
             <div class="dda-field">
-              <label for="dda-mem-limit">Memory limit</label>
               {% if is_admin %}
-              <input class="dda-input" type="text" id="dda-mem-limit" value="{{ app.mem_limit or '' }}" placeholder="512m or 2g" autocomplete="off">
-              <p class="dda-hint">Blank keeps the platform default.</p>
+              <label for="dda-size-select">Size</label>
+              <span class="fbar-select">
+                <select id="dda-size-select">
+                  {% if size_current.name == 'custom' %}<option value="" selected>Custom — {{ size_current.label }}</option>{% endif %}
+                  {% for option in size_options %}<option value="{{ option.name }}"{% if option.name == size_current.name %} selected{% endif %}>{{ option.name | capitalize }} — {{ option.label }}</option>{% endfor %}
+                </select>
+              </span>
+              <p class="dda-hint">How much memory and CPU the container gets. Takes effect after a redeploy.</p>
               {% else %}
-              <div class="dda-readout" id="dda-mem-limit-readout">{% if app.mem_limit %}<code>{{ app.mem_limit }}</code>{% else %}Platform default{% endif %}</div>
-              <p class="dda-hint">Only an admin can change resource limits.</p>
-              {% endif %}
-            </div>
-            <div class="dda-field">
-              <label for="dda-cpus">CPUs</label>
-              {% if is_admin %}
-              <input class="dda-input" type="number" id="dda-cpus" min="0.1" max="64" step="0.1" value="{{ app.cpu_limit or '' }}" placeholder="e.g. 1.5">
-              <p class="dda-hint">Blank keeps the platform default.</p>
-              {% else %}
-              <div class="dda-readout" id="dda-cpus-readout">{% if app.cpu_limit %}<code>{{ app.cpu_limit }}</code>{% else %}Platform default{% endif %}</div>
-              <p class="dda-hint">Only an admin can change resource limits.</p>
+              <span class="dda-label" id="dda-size-label">Size</span>
+              <div class="dda-readout" id="dda-size-readout">{{ size_current.name | capitalize }} — {{ size_current.label }}</div>
+              <p class="dda-hint">An administrator sets the size.</p>
               {% endif %}
             </div>
           </div>
@@ -376,23 +434,24 @@
 
       {% if not app.is_draft %}
       <div class="dda-card" id="dda-identity-card">
-        <h3>Data identity</h3>
-        <p class="dda-lede">Decides whose data grants the app reads Agnes data with.</p>
-        <ul class="dda-modes">
-          <li class="dda-mode{% if app.data_identity != 'viewer' %} is-current{% endif %}" data-mode="owner"><strong>Owner</strong>The app always reads data under its owner's grants. Everyone who can open the app sees the same data, so sharing the app publishes what it fetches.</li>
-          <li class="dda-mode{% if app.data_identity == 'viewer' %} is-current{% endif %}" data-mode="viewer"><strong>Viewer</strong>The app reads data under each viewer's own grants, with row-level policies applied to them. Two viewers can see different data.</li>
-        </ul>
-        <form id="dda-identity-form" class="dda-form-actions">
-          <div class="dda-field dda-field--grow">
-            <label for="dda-identity">Data identity</label>
-            <span class="fbar-select">
-              <select id="dda-identity">
-                <option value="owner"{% if app.data_identity != 'viewer' %} selected{% endif %}>Owner — runs under the app owner's grants</option>
-                <option value="viewer"{% if app.data_identity == 'viewer' %} selected{% endif %}>Viewer — runs under each viewer's own grants</option>
-              </select>
-            </span>
+        <h3 id="dda-identity-title">Data identity</h3>
+        <p class="dda-lede">Decides whose data grants the app reads Agnes data with. Pick one, then save.</p>
+        <form id="dda-identity-form">
+          <div class="dda-modes" role="radiogroup" id="dda-identity" aria-labelledby="dda-identity-title">
+            <label class="dda-mode{% if app.data_identity != 'viewer' %} is-current{% endif %}" data-mode="owner">
+              <input type="radio" name="dda-identity" value="owner" class="dda-mode__input"{% if app.data_identity != 'viewer' %} checked{% endif %}>
+              <strong><span class="dda-mode__dot" aria-hidden="true"></span>Owner<span class="dda-mode__tag">Current</span></strong>
+              The app runs under the app owner's grants, so everyone who can open it sees the same data. Sharing the app publishes what it fetches.
+            </label>
+            <label class="dda-mode{% if app.data_identity == 'viewer' %} is-current{% endif %}" data-mode="viewer">
+              <input type="radio" name="dda-identity" value="viewer" class="dda-mode__input"{% if app.data_identity == 'viewer' %} checked{% endif %}>
+              <strong><span class="dda-mode__dot" aria-hidden="true"></span>Viewer<span class="dda-mode__tag">Current</span></strong>
+              The app runs under each viewer's own grants, with row-level policies applied to them. Two viewers can see different data.
+            </label>
           </div>
-          {{ ds.button('Save', variant='primary', id='dda-identity-save', type='submit') }}
+          <div class="dda-form-actions">
+            {{ ds.button('Save', variant='primary', id='dda-identity-save', type='submit') }}
+          </div>
         </form>
         <p class="dda-result" id="dda-identity-result" role="status" hidden></p>
       </div>
@@ -452,8 +511,8 @@
         </div>
         <div id="dda-deployments-state"></div>
         <div class="dda-table-wrap" id="dda-deployments-wrap" hidden>
-          <table class="dda-table">
-            <thead><tr><th scope="col">State</th><th scope="col">Commit</th><th scope="col">Trigger</th><th scope="col">By</th><th scope="col">Started</th><th scope="col">Finished</th><th scope="col"><span class="dda-sr">Actions</span></th></tr></thead>
+          <table class="dda-table dda-table--stack">
+            <thead><tr><th scope="col">State</th><th scope="col">Commit</th><th scope="col">Trigger</th><th scope="col">Started</th><th scope="col">Finished</th><th scope="col"><span class="dda-sr">Actions</span></th></tr></thead>
             <tbody id="dda-deployments-body"></tbody>
           </table>
         </div>

@@ -1247,10 +1247,20 @@ sets one.
 `PATCH /{slug}` carries the post-create settings, planned by
 `_plan_runtime_settings` before any write. `idle_timeout_s` and `sleep_mode` are
 read live by the reaper and the wake path; `env` (stored as JSON in the
-existing `env` column), `mem_limit` and `cpu_limit` are baked in by
-`build_container_spec`, so the answer reports `redeploy_required` while the app
-is in a reachable state, and the redeploy stays an explicit deploy. The memory
-and CPU limits are Admin-only because they spend instance resources. `env` is
+existing `env` column) and `size` are baked in by `build_container_spec`, so
+the answer reports `redeploy_required` while the app is in a reachable state,
+and the redeploy stays an explicit deploy. Nobody picks raw memory or CPU: an
+app has a size class (`xsmall`, `small`, `medium`, `large`), a fixed ordered
+table in `src/data_apps/sizes.py`, resolved by `sizes.resolve` as stored class,
+else the legacy `mem_limit`/`cpu_limit` pair (reported as `custom`), else the
+instance defaults `data_apps.default_mem_limit`/`default_cpus` read on every
+call (1 GiB / 1 CPU, the `small` class, unless an admin changed them; reported
+as the class they equal, or `custom`). Only an Admin sets
+it, because it spends instance resources; the column `data_apps.size` is
+Postgres-only (A3, revision `0193`), so on a DuckDB app-state backend the write
+answers the typed `501` and every row reads as the default. The class sits next
+to the single-VM reality: a class is one container's share of the host, so the
+largest class is deliberately small next to a cloud data-app backend. `env` is
 returned to the owner and Admins only (`_serialize(include_env=...)` is
 default-deny), and the audit row records env key names and a digest, never
 values. `tests/test_data_apps_surface_parity.py` holds the capability matrix

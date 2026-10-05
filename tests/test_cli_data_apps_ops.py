@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from cli.main import app
 from tests._cli import CliRunner
 
@@ -15,6 +17,79 @@ def _resp(status_code, body):
     resp.json.return_value = body
     resp.text = str(body)
     return resp
+
+
+class TestSize:
+    def test_set_size_sends_the_class(self):
+        fake = _resp(
+            200,
+            {
+                "slug": "a",
+                "size": "large",
+                "resources": {"memory": "4g", "cpus": 4.0},
+                "redeploy_required": True,
+                "redeploy_required_fields": ["size"],
+            },
+        )
+        with patch("cli.commands.data_apps.api_patch", return_value=fake) as m:
+            result = runner.invoke(app, ["app", "set", "a", "--size", "large"])
+        assert result.exit_code == 0, result.output
+        assert m.call_args.kwargs["json"] == {"size": "large"}
+        assert "Size:         large (4g, 4 CPUs)" in result.stdout
+        assert "Redeploy required" in result.stdout
+
+    def test_unknown_size_is_refused_locally(self):
+        with patch("cli.commands.data_apps.api_patch") as m:
+            result = runner.invoke(app, ["app", "set", "a", "--size", "gigantic"])
+        assert result.exit_code != 0
+        m.assert_not_called()
+        assert "xsmall" in result.output
+
+    @pytest.mark.parametrize("flag", ["--mem-limit", "--cpus"])
+    def test_raw_limit_flags_are_gone(self, flag):
+        with patch("cli.commands.data_apps.api_patch") as m:
+            result = runner.invoke(app, ["app", "set", "a", flag, "2"])
+        assert result.exit_code != 0
+        m.assert_not_called()
+
+    def test_non_admin_gets_a_plain_sentence(self):
+        fake = _resp(403, {"detail": "admin_required_for_app_size"})
+        with patch("cli.commands.data_apps.api_patch", return_value=fake):
+            result = runner.invoke(app, ["app", "set", "a", "--size", "large"])
+        assert result.exit_code == 1
+        assert "Only an Admin can set an app's size" in result.output
+
+    def test_show_prints_the_size_line(self):
+        fake = _resp(
+            200,
+            {"slug": "a", "name": "A", "state": "running", "url": "/x", "size": "small", "resources": {"memory": "1g", "cpus": 1.0}},
+        )
+        with patch("cli.commands.data_apps.api_get", return_value=fake):
+            result = runner.invoke(app, ["app", "show", "a"])
+        assert result.exit_code == 0, result.output
+        assert "Size:        small (1g, 1 CPU)" in result.stdout
+
+    def test_show_prints_a_custom_size(self):
+        fake = _resp(
+            200,
+            {"slug": "a", "name": "A", "state": "running", "url": "/x", "size": "custom", "resources": {"memory": "3g", "cpus": 1.5}},
+        )
+        with patch("cli.commands.data_apps.api_get", return_value=fake):
+            result = runner.invoke(app, ["app", "show", "a"])
+        assert "Size:        custom (3g, 1.5 CPUs)" in result.stdout
+
+    def test_create_sends_the_size(self):
+        fake = _resp(201, {"slug": "a", "git_url": "/g"})
+        with patch("cli.commands.data_apps.api_post", return_value=fake) as m:
+            result = runner.invoke(app, ["app", "create", "a", "A", "--size", "medium"])
+        assert result.exit_code == 0, result.output
+        assert m.call_args.kwargs["json"]["size"] == "medium"
+
+    def test_create_without_size_omits_it(self):
+        fake = _resp(201, {"slug": "a", "git_url": "/g"})
+        with patch("cli.commands.data_apps.api_post", return_value=fake) as m:
+            runner.invoke(app, ["app", "create", "a", "A"])
+        assert "size" not in m.call_args.kwargs["json"]
 
 
 class TestSet:

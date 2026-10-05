@@ -3,12 +3,13 @@
 Mirrors the DuckDB DDL (``src/db.py``'s ``_DATA_APPS_CREATE_SQL`` / shared by
 fresh-install and ``_v95_to_v96``) and the Alembic migration
 ``migrations/versions/0043_data_apps_v96.py`` column-for-column — with TWO
-Postgres-only exceptions, ``data_identity`` (revision ``0113``) and
-``data_package_ids`` (revision ``0123``): the DuckDB app-state ladder is
-frozen (A3), so these columns exist on this side alone and every reader
-defaults their absence to ``'owner'`` / ``[]`` respectively
-(``src.data_apps.identity.data_identity_of`` /
-``src.data_apps.packages.declared_package_ids_of``). Cross-engine behavior
+Postgres-only exceptions, ``data_identity`` (revision ``0113``),
+``data_package_ids`` (revision ``0123``) and ``size`` (revision ``0193``): the
+DuckDB app-state ladder is frozen (A3), so these columns exist on this side
+alone and every reader defaults their absence to ``'owner'`` / ``[]`` /
+the default size class respectively (``src.data_apps.identity.data_identity_of``
+/ ``src.data_apps.packages.declared_package_ids_of`` /
+``src.data_apps.sizes.resolve``). Cross-engine behavior
 parity (not just schema) is covered by
 ``tests/db_pg/test_data_apps_contract.py``; the raw-SQL PG repository lives
 at ``src/repositories/data_apps_pg.py``.
@@ -18,7 +19,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -69,8 +70,13 @@ class DataApp(Base):
     # 0123 (PG-only): declarative list of `data_packages.id` this app is built
     # on — never an enforcement boundary, see module docstring.
     data_package_ids: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"), nullable=False)
+    size: Mapped[str | None] = mapped_column(String, nullable=True)
     # Neither the DuckDB DDL nor the alembic migration marks these NOT NULL
     # (both rely on the default) — mirror that exactly so autogenerate
     # doesn't see a constraint the applied migration never creates.
     created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=text("now()"), nullable=True)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=text("now()"), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("size IS NULL OR size IN ('xsmall', 'small', 'medium', 'large')", name="ck_data_apps_size"),
+    )

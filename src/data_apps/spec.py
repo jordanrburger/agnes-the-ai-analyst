@@ -10,6 +10,7 @@ import json
 import re
 from urllib.parse import quote, urlparse
 
+from src.data_apps import sizes
 from src.data_apps.identity import data_identity_of
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$")
@@ -204,11 +205,7 @@ def build_container_spec(app_row: dict, *, defaults: dict, data_dir: str) -> dic
     image = defaults["runtime_image"]
     if app_row.get("runtime_tag"):
         image = image.rsplit(":", 1)[0] + ":" + app_row["runtime_tag"]
-    cpu_str = app_row.get("cpu_limit") or defaults["default_cpus"]
-    try:
-        cpus = float(cpu_str)
-    except ValueError as exc:
-        raise ValueError(f"data app {slug}: invalid cpu_limit '{cpu_str}': {exc}") from exc
+    _, size = sizes.resolve(app_row, defaults)
     read_only = bool(defaults.get("container_read_only", False))
     return {
         "name": f"agnes-dataapp-{slug}",
@@ -235,8 +232,8 @@ def build_container_spec(app_row: dict, *, defaults: dict, data_dir: str) -> dic
         },
         "config_dir": f"{data_dir}/apps/{slug}",
         "cache_volume": f"agnes-dataapp-cache-{slug}",
-        "mem_limit": app_row.get("mem_limit") or defaults["default_mem_limit"],
-        "cpus": cpus,
+        "mem_limit": size.mem_limit,
+        "cpus": size.cpus,
         "env": env,
         # Defense-in-depth for an internet-facing web server, mirroring the
         # posture `services/apps_runner/sandbox_api.py` already applies to

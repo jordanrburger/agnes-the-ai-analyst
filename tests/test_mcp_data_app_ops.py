@@ -64,6 +64,26 @@ class TestFoundation:
 
         assert json.loads(request.content) == {"sleep_mode": "pause", "env": {"A": "1"}, "unset_env": ["B"]}
 
+    def test_set_settings_sends_the_size_class(self, harness):
+        harness["responses"].append(httpx.Response(200, json={"size": "large"}))
+        _run(harness["tools"]["data_app_set_settings"]("demo", size="large"))
+        import json
+
+        assert json.loads(harness["sent"][0].content) == {"size": "large"}
+
+    def test_set_settings_for_a_non_admin_surfaces_the_403_text(self, harness):
+        harness["responses"].append(httpx.Response(403, json={"detail": "admin_required_for_app_size"}))
+        with pytest.raises(Exception, match="admin_required_for_app_size"):
+            _run(harness["tools"]["data_app_set_settings"]("demo", size="large"))
+
+    def test_set_settings_has_no_raw_limit_parameters(self, harness):
+        import inspect
+
+        params = inspect.signature(harness["tools"]["data_app_set_settings"]).parameters
+        assert "size" in params
+        assert "mem_limit" not in params
+        assert "cpus" not in params
+
     def test_secrets_list(self, harness):
         harness["responses"].append(httpx.Response(200, json={"secrets": []}))
         assert _run(harness["tools"]["data_app_secrets_list"]("demo")) == {"secrets": []}
@@ -111,6 +131,19 @@ class TestStdio:
         with patch.object(server, "api_patch_json", return_value={"ok": 1}) as patched:
             server.data_app_set_settings("demo", idle_timeout_s=900, env={"A": "1"})
         patched.assert_called_once_with("/api/data-apps/demo", {"idle_timeout_s": 900, "env": {"A": "1"}})
+
+    def test_set_settings_size(self):
+        with patch.object(server, "api_patch_json", return_value={"ok": 1}) as patched:
+            server.data_app_set_settings("demo", size="medium")
+        patched.assert_called_once_with("/api/data-apps/demo", {"size": "medium"})
+
+    def test_set_settings_has_no_raw_limit_parameters(self):
+        import inspect
+
+        params = inspect.signature(server.data_app_set_settings).parameters
+        assert "size" in params
+        assert "mem_limit" not in params
+        assert "cpus" not in params
 
     def test_secrets_list_and_unset(self):
         with patch.object(server, "api_get_json", return_value={"secrets": []}) as get:
