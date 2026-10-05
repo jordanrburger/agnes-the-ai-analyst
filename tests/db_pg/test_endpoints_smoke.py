@@ -5872,6 +5872,8 @@ KNOWN_UNTESTED = {
     "GET /api/admin/design-systems/examples",
     "GET /artifacts",
     "GET /artifacts/design-systems",
+    "GET /artifacts/content-systems",
+    "GET /artifacts/content-systems/{ref}",
     "GET /artifacts/handoff",
     "GET /artifacts/{artifact_id}",
     # The "Ask Agnes" companion page — access matrix, refusal states and

@@ -9491,7 +9491,7 @@ def register_foundation_tools(
         A content system is a way of composing and writing a document: its
         outline, method, voice and checklist. Pick one when the user asks
         for a kind of document (a design proposal, a data report, a findings
-        report, a strategy brief, a living register) and pass its ``ref`` as
+        report, a strategy brief, a living register, a runbook) and pass its ``ref`` as
         ``artifact_create``'s ``content_system``.
 
         Returns ``{"content_systems": [{"ref", "kind", "title", "purpose",

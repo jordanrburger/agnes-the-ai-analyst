@@ -74,7 +74,10 @@ user sees there, and when to send them.
   can read: visibility, status, head version, open comments/proposals. The
   toolbar's *New artifact* uploads a file or pastes Markdown; its
   *Design systems* tab opens `/artifacts/design-systems`, the versioned
-  token/component-bundle gallery every signed-in user can browse. Rows open
+  token/component-bundle gallery every signed-in user can browse, and its
+  *Content systems* tab opens `/artifacts/content-systems`, the gallery of
+  ways to compose and write a document (built-in and Store ones) with a
+  guide for each (a worked example only for built-in ones, not Store ones) and an *Add content system* dialog. Rows open
   `/artifacts/{id}` — link (copy/rotate/password), People & access (the
   Reader / Commenter / Editor roles, who may comment and who sees the
   comments), versions with pin/delete, the Comments panel (passage and

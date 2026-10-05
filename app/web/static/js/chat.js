@@ -4492,14 +4492,6 @@ async function loadSidebar() {
   }
 }
 
-/** Single sidebar <li> for a session. Pulled out so the date-group
- *  loop above stays readable.
- *
- *  Keyboard-accessible: ``role="button"`` + ``tabindex="0"`` + Enter
- *  and Space handlers. Without these, Tab skips every conversation
- *  (the `<li onclick>` pattern doesn't put the element in the focus
- *  ring) — a hard a11y bug that left screen-reader and
- *  keyboard-only users unable to open a session. */
 /** Pushpin glyph for the pin toggle. Duplicated in rail_history.js's copy of
  *  the row renderer (same reason that whole function is duplicated: the rail
  *  script must render identical markup on pages where chat.js isn't loaded).
@@ -4526,20 +4518,21 @@ function _makeSidebarItem(s) {
   // Both carry the agent too: the mark below is `aria-hidden`, so this is
   // where a monogram becomes a name — on hover, and for a screen reader.
   const describe = (window.agentMark && window.agentMark.describe) || ((_s, t) => t);
-  li.title = describe(s, s.title || `Untitled · ${s.id}`);
-  li.setAttribute("role", "button");
-  li.tabIndex = 0;
-  li.setAttribute("aria-label", `Open ${describe(s, s.title || "untitled conversation")}`);
+  const link = document.createElement("a");
+  link.className = "cloud-chat-list-link";
+  link.href = `/chat?session=${encodeURIComponent(s.id)}`;
+  link.title = describe(s, s.title || `Untitled · ${s.id}`);
+  link.setAttribute("aria-label", describe(s, s.title || "Untitled chat"));
+  if (s.id === currentChatId) link.setAttribute("aria-current", "page");
   // The journey starts on the gesture and is claimed by the open it makes
   // (`_journeyClaimOpen`), which is what tells it apart from any other open.
-  li.onclick = () => { _journeyStart("chat_open"); openSession(s.id); };
-  li.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      _journeyStart("chat_open");
-      openSession(s.id);
-    }
+  link.addEventListener("click", (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    _journeyStart("chat_open");
+    openSession(s.id);
   });
+  li.appendChild(link);
 
   // WHO answered, before the title — a fixed 20px slot the title flexes
   // against, so a long conversation name truncates and the mark never does.
@@ -4547,12 +4540,12 @@ function _makeSidebarItem(s) {
   // scratch identity, an agent that no longer resolves) gets an EMPTY tile, so
   // that row's title still starts where every other row's does.
   const mark = window.agentMark && window.agentMark.el(s);
-  if (mark) li.appendChild(mark);
+  if (mark) link.appendChild(mark);
 
   const label = document.createElement("span");
   label.className = "cloud-chat-list-label";
   label.textContent = s.title || "Untitled chat";
-  li.appendChild(label);
+  link.appendChild(label);
 
   // Live status dot — running · needs your input · finished while you were
   // away · failed. Owned by js/chat_session_status.js so this renderer and
@@ -4575,7 +4568,7 @@ function _makeSidebarItem(s) {
     badge.className = "cloud-chat-surface-badge";
     badge.textContent = "Slack";
     badge.setAttribute("aria-hidden", "true");  // label already names the row
-    li.appendChild(badge);
+    link.appendChild(badge);
   } else if (s.unattended) {
     // Same question as the Slack pill — where did this conversation come from
     // — for the answer "you didn't start it". A scheduled run or a delegation
@@ -4585,7 +4578,7 @@ function _makeSidebarItem(s) {
     badge.className = "chat-origin-badge";
     badge.textContent = "Automated";
     badge.setAttribute("aria-hidden", "true");
-    li.appendChild(badge);
+    link.appendChild(badge);
   }
 
   // Paused badge: shown when the server reports sandbox_paused_at is set,
@@ -4596,7 +4589,7 @@ function _makeSidebarItem(s) {
     pausedBadge.className = "cloud-chat-paused-badge";
     pausedBadge.textContent = "paused";
     pausedBadge.setAttribute("aria-label", "session paused");
-    li.appendChild(pausedBadge);
+    link.appendChild(pausedBadge);
   }
 
   // Pinned-state indicator — not a control (the pin ACTION is in the row menu).
@@ -4608,7 +4601,7 @@ function _makeSidebarItem(s) {
     flag.className = "cloud-chat-pin-flag";
     flag.setAttribute("aria-hidden", "true");
     flag.innerHTML = PIN_SVG;
-    li.appendChild(flag);
+    link.appendChild(flag);
   }
 
   // One "⋮" for all three row actions (Pin/Unpin · Rename · Archive), from the
@@ -4811,7 +4804,11 @@ function markActiveSidebar(chatId) {
   // Both lists: under rail the open conversation may be a pinned one, living in
   // the rail's Pinned section rather than in #chat-list (see loadSidebar).
   for (const li of _sidebarRows()) {
-    li.classList.toggle("is-active", li.dataset.id === chatId);
+    const active = li.dataset.id === chatId;
+    li.classList.toggle("is-active", active);
+    const link = li.querySelector(".cloud-chat-list-link");
+    if (link && active) link.setAttribute("aria-current", "page");
+    else if (link) link.removeAttribute("aria-current");
   }
 }
 
@@ -7508,8 +7505,12 @@ function applySessionRename(frame) {
         label.textContent = title;
       }
     }
-    li.title = title;
-    li.setAttribute("aria-label", `Open ${title}`);
+    const link = li.querySelector(".cloud-chat-list-link");
+    if (link) {
+      const describe = (window.agentMark && window.agentMark.describe) || ((_s, t) => t);
+      link.title = describe(cached || {}, title);
+      link.setAttribute("aria-label", link.title);
+    }
     // The row menu's trigger names the conversation in its accessible label.
     // (Its menu ITEMS don't — they're generic verbs inside a panel already
     // scoped to this row — so there is nothing else here to re-label.)
@@ -8731,7 +8732,7 @@ function _persistableSelection(selection) {
 function _persistableAttachments(items) {
   return (Array.isArray(items) ? items : [])
     .filter((a) => a && a.status === "ready" && a.path)
-    .map((a) => ({ uploadName: a.uploadName, path: a.path, kind: a.kind }));
+    .map((a) => ({ uploadName: a.uploadName, path: a.path, kind: a.kind, uploadId: a.uploadId || null, uploadChatId: a.uploadChatId || null }));
 }
 
 function _rehydratePendingSubmits(chatId) {
@@ -12457,7 +12458,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
       // and is still worth keeping (review on #2701).
       const readyFiles = (pendingAttachments || [])
         .filter((a) => a.status === "ready" && a.path)
-        .map((a) => ({ uploadName: a.uploadName, path: a.path, kind: a.kind }));
+        .map((a) => ({ uploadName: a.uploadName, path: a.path, kind: a.kind, uploadId: a.uploadId || null, uploadChatId: a.uploadChatId || null }));
       _stashDraftForSignIn(currentChatId, { typed: text, attachments: readyFiles, artifacts: pendingArtifacts });
     }
     // For every OTHER failure, no status pill. It is the thread's error
@@ -12941,7 +12942,7 @@ function _restoreRefusedSubmit(id) {
     ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n\n" + text : text;
     autosizeComposer();
   }
-  for (const f of files) ChatAttachments.addUploaded({ uploadName: f.uploadName, path: f.path, kind: f.kind, uploadChatId: p.chatId });
+  for (const f of files) ChatAttachments.addUploaded({ uploadName: f.uploadName, path: f.path, kind: f.kind, uploadChatId: p.chatId, uploadId: f.uploadId || null });
   if (picker && arts.length) picker.restore(arts);
   if (p.selection) _restoreDockSelection(p.selection);
   return true;
@@ -14087,7 +14088,7 @@ const ChatAttachments = (() => {
    *  Returns false (with the same toast ``add()`` shows) when the strip is
    *  already full — the file is on the server either way, only the chip is
    *  refused. */
-  function addUploaded({ uploadName, path, kind, deliveryWarning = null, uploadChatId = null }) {
+  function addUploaded({ uploadName, path, kind, deliveryWarning = null, uploadChatId = null, uploadId = null }) {
     if (_items.length >= MAX_ITEMS) {
       showToast(`Up to ${MAX_ITEMS} attachments per message.`, "warn");
       return false;
@@ -14098,6 +14099,7 @@ const ChatAttachments = (() => {
       file: null,
       uploadName,
       uploadChatId,
+      uploadId,
       kind,
       status: "ready",
       path,
@@ -14546,6 +14548,8 @@ if (_recoveredDraftAttachments.length) {
       uploadName: String(a.uploadName || a.path || "file"),
       path: String(a.path),
       kind: a.kind || "document",
+      uploadId: a.uploadId || null,
+      uploadChatId: a.uploadChatId || null,
       status: "ready",
       promise: null,
       previewUrl: null,
@@ -14937,6 +14941,7 @@ if (_recoveredDraftAttachments.length) {
             kind: "data",
             deliveryWarning: data.delivery_warning || null,
             uploadChatId: chatId,
+            uploadId: data.upload_id || null,
           });
         } else {
           let msg = "Upload failed.";
@@ -15265,6 +15270,7 @@ if (_recoveredDraftAttachments.length) {
             kind,
             deliveryWarning: data.delivery_warning || null,
             uploadChatId: chatId,
+            uploadId: data.upload_id || null,
           });
         } else {
           let msg = "Upload failed.";
@@ -15443,6 +15449,7 @@ if (_recoveredDraftAttachments.length) {
       ChatAttachments.restore([
         {
           id: `att-existing-${data.id}`,
+          uploadId: data.id,
           uploadName: data.filename,
           uploadChatId: chatId,
           path: `uploads/${data.filename}`,
