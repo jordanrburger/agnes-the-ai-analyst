@@ -3172,7 +3172,7 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         memory_domains = _build_memory_domains_section(conn, user)
     except Exception:
         logger.exception("manifest memory_domains section build failed")
-        memory_domains = []
+        raise _manifest_unavailable() from None
     try:
         direct_tables = _build_direct_tables_section(
             conn,
@@ -3188,7 +3188,7 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         knowledge_artifacts = _build_knowledge_artifacts_section(user)
     except Exception:
         logger.exception("manifest knowledge_artifacts section build failed")
-        knowledge_artifacts = []
+        raise _manifest_unavailable() from None
 
     manifest = {
         "tables": tables,
