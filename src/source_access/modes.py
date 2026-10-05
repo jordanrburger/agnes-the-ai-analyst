@@ -694,10 +694,17 @@ class ConnectionModeChange:
     mode_before: str | None
     mode_after: str | None
     tables_widened: int
+    mode_before_error: str | None = None
 
     def audit_params(self) -> dict[str, Any]:
         params: dict[str, Any] = {}
-        if self.mode_before != self.mode_after:
+        if self.mode_before_error is not None:
+            params["enforcement_mode"] = {
+                "before": None,
+                "before_error": self.mode_before_error,
+                "after": self.mode_after,
+            }
+        elif self.mode_before != self.mode_after:
             params["enforcement_mode"] = {"before": self.mode_before, "after": self.mode_after}
         if self.tables_widened:
             params["tables_widened"] = self.tables_widened
@@ -758,34 +765,30 @@ def _gate_modes(
 ) -> list[Mapping[str, Any]]:
     before_view, before_project = before
     after_view, after_project = after
-    old_modes = _gate_registry_modes(rows, before_view, before_project)
-    new_modes = _gate_registry_modes(rows, after_view, after_project.project)
-    modes = [(r, old_modes[str(r.get("id"))], new_modes[str(r.get("id"))]) for r in rows]
+    old_modes = registry_modes(rows, before_view, before_project)
+    new_modes = registry_modes(rows, after_view, after_project.project)
+    modes = [(r, old_modes[str(r.get("id"))], new_modes[str(r.get("id"))]) for r in rows if is_bigquery_row(r)]
     flipped = [r for r, old, new in modes if old != "passthrough" and new == "passthrough"]
     if after_project.resolved:
-        widened = [r for r, old, new in modes if old == "passthrough" and new != "passthrough"]
+        widened = [r for r, old, new in modes if _protected(old) and not _protected(new)]
     else:
         widened = [
-            r
-            for r, old, _ in modes
-            if old == "passthrough" and _gate_mode(mode_in_view, r, after_view) != "passthrough"
+            r for r, old, _ in modes if _protected(old) and not _protected(_gate_mode(mode_in_view, r, after_view)[0])
         ]
     _refuse_passthrough(flipped, setting_passthrough=setting_passthrough)
     _refuse_widening(widened, confirm_widen=confirm_widen)
     return widened
 
 
-def _gate_mode(resolve: Any, *args: Any) -> str:
+def _protected(mode: str | None) -> bool:
+    return mode is None or mode == "passthrough"
+
+
+def _gate_mode(resolve: Any, *args: Any) -> tuple[str | None, str | None]:
     try:
-        return str(resolve(*args))
-    except EnforcementUnresolvable:
-        return "passthrough"
-
-
-def _gate_registry_modes(
-    rows: Iterable[Mapping[str, Any]], view: ConnectionView, default_project: str | None
-) -> dict[str, str]:
-    return {rid: mode or "passthrough" for rid, mode in registry_modes(rows, view, default_project).items()}
+        return str(resolve(*args)), None
+    except EnforcementUnresolvable as exc:
+        return None, exc.cause
 
 
 def _gate_view_change(
@@ -875,7 +878,9 @@ def gate_connection_write(
     before = snapshot.view
     after = _view_with(before, conn_row_after, make_default=make_default)
     previous = before.by_id.get(str(conn_row_after["id"]))
-    mode_before = _gate_mode(connection_enforcement_mode, previous) if previous is not None else None
+    mode_before, before_error = (
+        _gate_mode(connection_enforcement_mode, previous) if previous is not None else (None, None)
+    )
     mode_after = connection_enforcement_mode(conn_row_after)
     setting_passthrough = mode_after == "passthrough" and mode_before != "passthrough"
     if setting_passthrough and not passthrough_backend_available():
@@ -883,7 +888,12 @@ def gate_connection_write(
 
         raise RequiresPostgresBackend("BigQuery passthrough enforcement")
     widened = _gate_view_change(snapshot, after, setting_passthrough=setting_passthrough, confirm_widen=confirm_widen)
-    return ConnectionModeChange(mode_before=mode_before, mode_after=mode_after, tables_widened=len(widened))
+    return ConnectionModeChange(
+        mode_before=mode_before,
+        mode_after=mode_after,
+        tables_widened=len(widened),
+        mode_before_error=before_error,
+    )
 
 
 def gate_connection_delete(conn_row: Mapping[str, Any], *, confirm_widen: bool) -> ConnectionModeChange:
@@ -895,21 +905,27 @@ def gate_connection_delete(conn_row: Mapping[str, Any], *, confirm_widen: bool) 
         default=None if before.default is not None and str(before.default["id"]) == conn_id else before.default,
     )
     widened = _gate_view_change(snapshot, after, setting_passthrough=False, confirm_widen=confirm_widen)
+    mode_before, before_error = _gate_mode(connection_enforcement_mode, conn_row)
     return ConnectionModeChange(
-        mode_before=_gate_mode(connection_enforcement_mode, conn_row),
+        mode_before=mode_before,
         mode_after=None,
         tables_widened=len(widened),
+        mode_before_error=before_error,
     )
 
 
 @dataclass(frozen=True)
 class TableModeChange:
     widened: tuple[str, ...] = ()
+    before_error: str | None = None
 
     def audit_params(self) -> dict[str, Any]:
-        if not self.widened:
-            return {}
-        return {"tables_widened": len(self.widened), "widened_tables": list(self.widened)}
+        params: dict[str, Any] = {}
+        if self.widened:
+            params.update(tables_widened=len(self.widened), widened_tables=list(self.widened))
+        if self.before_error is not None:
+            params["enforcement_mode_before_error"] = self.before_error
+        return params
 
 
 def _registry_with(
@@ -931,8 +947,8 @@ def gate_table_change(
     before_rows = _registry_with(rows, table_id, before_row)
     after_rows = _registry_with(rows, table_id, after_row)
     default_project = snapshot.default_project
-    before = _gate_registry_modes(before_rows, view, default_project)
-    after = _gate_registry_modes(after_rows, view, default_project)
+    before = registry_modes(before_rows, view, default_project)
+    after = registry_modes(after_rows, view, default_project)
     flipped = [
         r
         for r in after_rows
@@ -940,10 +956,11 @@ def gate_table_change(
     ]
     _refuse_passthrough(flipped, setting_passthrough=bool(flipped))
     widened = [
-        r for r in before_rows if before[str(r.get("id"))] == "passthrough" and after.get(str(r.get("id"))) == "service"
+        r for r in before_rows if _protected(before[str(r.get("id"))]) and after.get(str(r.get("id"))) == "service"
     ]
     _refuse_widening(widened, confirm_widen=confirm_widen)
-    return TableModeChange(widened=tuple(sorted(str(r.get("id")) for r in widened)))
+    before_error = _gate_mode(mode_in_view, before_row, view)[1] if is_bigquery_row(before_row) else None
+    return TableModeChange(widened=tuple(sorted(str(r.get("id")) for r in widened)), before_error=before_error)
 
 
 def refuse_local_copy(row: Mapping[str, Any]) -> None:

@@ -113,6 +113,40 @@ def test_scenario_b_writes_committed_during_the_load_are_not_seen(pg_modes, betw
     assert modes.ModeResolver().mode({"id": "a", "source_type": "bigquery"}) == "passthrough"
 
 
+@pytest.mark.parametrize("between_step", ["epoch", "registry", "connections"])
+def test_scenario_b_a_load_torn_across_the_writes_would_read_service(pg_modes, between_step):
+    from src.repositories import source_connections_repo, table_registry_repo
+    from src.source_access import modes
+
+    _connection("bq", "passthrough", default=True)
+    _register("a")
+    fired: list[str] = []
+
+    def _writes_land(step: str) -> None:
+        if step != between_step or fired:
+            return
+        fired.append(step)
+        done = threading.Event()
+
+        def _writer() -> None:
+            _set_override("a", "passthrough")
+            _set_connection_mode("bq", "service")
+            done.set()
+
+        worker = threading.Thread(target=_writer)
+        worker.start()
+        worker.join(timeout=30)
+        assert done.is_set()
+
+    snapshot = modes.load_snapshot(between=_writes_land)
+
+    assert fired == [between_step]
+    assert table_registry_repo().get("a")["enforcement_mode"] == "passthrough"
+    assert source_connections_repo().get("bq")["config"]["enforcement_mode"] == "service"
+    assert snapshot.mode({"id": "a", "source_type": "bigquery"}) == "passthrough"
+    assert modes.bigquery_read_posture(snapshot).any_passthrough is True
+
+
 def test_every_bigquery_writer_bumps_the_epoch_and_others_do_not(pg_modes):
     engine = pg_modes
     start = _epoch(engine)

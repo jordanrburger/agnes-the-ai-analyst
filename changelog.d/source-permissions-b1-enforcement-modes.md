@@ -69,12 +69,16 @@
   passthrough.** An unreadable registry, connection list or project setting,
   a stored mode that is not `service` or `passthrough`, or a pin to a
   connection that is not a BigQuery connection makes the mode unresolvable:
-  reads of the affected tables, mode-changing admin writes and
-  `/api/sync/manifest` answer `503 enforcement_unresolvable` with
-  `Retry-After` and do nothing, the materialize pass skips the table, and no
-  manifest mark or documentation page is derived from it.
-  `/api/admin/registry` and the source-connections list show such a mode as
-  `null` with `enforcement_error`.
+  reads of the affected tables and `/api/sync/manifest` answer
+  `503 enforcement_unresolvable` with `Retry-After` and do nothing (the
+  manifest for every user who can see a broken table, until an admin fixes
+  it), the materialize pass skips the table, and no manifest mark or
+  documentation page is derived from it. A mode-changing admin write answers
+  the same only when the modes cannot be read at all; next to one broken row
+  it goes through, the broken row counts as passthrough when deciding whether
+  the write widens access, and repairing it to passthrough is refused exactly
+  as from `service`. `/api/admin/registry` and the source-connections list
+  show such a mode as `null` with `enforcement_error`.
 - **Each request decides BigQuery modes from one consistent snapshot.** The
   registry rows, connections and default connection are read in one
   `REPEATABLE READ` transaction, so a request never combines states from
