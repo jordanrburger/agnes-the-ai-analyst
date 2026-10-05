@@ -785,6 +785,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "chat_skills": "List Chat Skills",
     "chat_suggestions": "List Suggested Chat Starters",
     "whoami": "Get Caller Identity",
+    "source_credentials_status": "Check Your Source Connections",
     "tool_docs": "Get Tool Documentation",
     "documentation_api": "Get API Documentation",
     "pull": "Sync Data To This Machine",

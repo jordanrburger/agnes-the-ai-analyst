@@ -235,6 +235,8 @@ __all__ = [
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
     "google_group_sync_state_repo",
+    "source_user_credentials_repo",
+    "source_oauth_flows_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
@@ -899,6 +901,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # on DuckDB the background resync is a no-op.
     "google_group_sync_state": {
         PG: ("src.repositories.google_group_sync_state_pg", "GoogleGroupSyncStatePgRepository"),
+    },
+    "source_user_credentials": {
+        PG: ("src.repositories.source_user_credentials_pg", "SourceUserCredentialsPgRepository"),
+    },
+    "source_oauth_flows": {
+        PG: ("src.repositories.source_oauth_flows_pg", "SourceOAuthFlowsPgRepository"),
     },
     # App-owned tables for hosted data apps (write-back declarations,
     # migration 0120_data_app_tables) — POSTGRES-ONLY, A3 ratchet: brand-new
@@ -1597,6 +1605,14 @@ def export_watermarks_repo() -> Any:
 # (app/auth/group_resync.py) treats that as "feature off".
 def google_group_sync_state_repo() -> Any:
     return _build("google_group_sync_state")
+
+
+def source_user_credentials_repo() -> Any:
+    return _build("source_user_credentials")
+
+
+def source_oauth_flows_repo() -> Any:
+    return _build("source_oauth_flows")
 
 
 # App-owned tables for hosted data apps (write-back declarations) —

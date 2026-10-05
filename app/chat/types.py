@@ -106,6 +106,7 @@ class ChatSession:
     #: DuckDB app-state backend refuses to create a session carrying one and
     #: reads None back for every row.
     profile_context: Optional[dict] = None
+    origin: Optional[str] = None
 
 
 @dataclass

@@ -429,7 +429,7 @@ class LiveDataService:
             key = self._object_key(pid, query.name, generation=generation, run=run)
             prior = previous.get(query.name)
             try:
-                result = self._run(query, identity)
+                result = self._run(query, identity, shared_identity=True)
                 payload = self._payload(query.name, result, generation)
                 self._assert_result_size(payload)
             except Exception as exc:  # one failing query never fails the rest
@@ -535,9 +535,9 @@ class LiveDataService:
             "refreshed": True,
         }
 
-    def refresh_viewer(self, artifact: dict, *, viewer: dict) -> dict:
-        """Run every query AS ``viewer`` and cache it for that viewer alone."""
+    def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request: Any = None) -> dict:
         self._require_mode(artifact, "viewer")
+        self.require_person_session(artifact, viewer, http_request)
         if not self.manifest(artifact).queries:
             raise _no_queries()
         pid = artifact["id"]
@@ -583,7 +583,7 @@ class LiveDataService:
                 )
                 continue
             try:
-                result = self._run(query, viewer)
+                result = self._run(query, viewer, http_request=http_request)
                 entry = {
                     "columns": list(result.columns),
                     "rows": [list(r) for r in result.rows],
@@ -656,6 +656,17 @@ class LiveDataService:
             "refreshed": True,
         }
 
+    def require_person_session(self, artifact: dict, viewer: Any, http_request: Any) -> None:
+        if http_request is None:
+            return
+        from app.auth.session_binding import request_chat_session_id
+        from src.source_access.session_origin import assert_session_reads_as_person
+
+        if request_chat_session_id(http_request, viewer) is None:
+            return
+        if self._reads_passthrough_bigquery(artifact):
+            assert_session_reads_as_person(http_request, viewer)
+
     def _shared_bigquery_refused(self, artifact: dict) -> bool:
         return self._reads_passthrough_bigquery(artifact)
 
@@ -723,12 +734,14 @@ class LiveDataService:
     # internals
     # ------------------------------------------------------------------
 
-    def _run(self, query: Any, user: dict) -> Any:
+    def _run(self, query: Any, user: dict, *, shared_identity: bool = False, http_request: Any = None) -> Any:
         result = self.runner.run(
             query.sql,
             user=user,
             max_rows=min(int(query.max_rows), int(self.limits.get("max_rows_per_query", query.max_rows))),
             timeout_s=int(self.limits.get("query_timeout_s", 60)),
+            shared_identity=shared_identity,
+            http_request=http_request,
         )
         # Normalized ONCE, here, so the size check, the stored object, the
         # viewer cache and the reader's JSON response all encode the same

@@ -112,6 +112,12 @@ ALLOWLIST: dict[tuple[str, str, str], str] = {
         "_configured_bq_data_project",
         "get_bq_access",
     ): "config lookup of the data project, no query",
+    ("src/source_access/bigquery.py", "user_bq_access", "get_bq_access"): "person's delegated credential",
+    (
+        "src/source_access/bigquery.py",
+        "user_bq_access._client_factory",
+        "bigquery.Client",
+    ): "person's delegated credential",
 }
 
 STALE_MESSAGE = (

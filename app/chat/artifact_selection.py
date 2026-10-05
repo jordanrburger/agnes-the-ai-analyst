@@ -458,7 +458,9 @@ def prepare_selection(session: Any, user: Any, raw_selection: Any, text: str) ->
 
         rich = parse_rich_selection(raw_selection)
         target = resolve_selection_target(session, user, raw_target)
-        return PendingSelection(text=text, grounded=ground_rich(user, target, rich))
+        return PendingSelection(
+            text=text, grounded=ground_rich(user, target, rich, session_id=getattr(session, "id", None))
+        )
     if isinstance(raw_selection, dict) and raw_selection.get("kind") == "text":
         raw_selection = {k: v for k, v in raw_selection.items() if k != "kind"}
     selection = parse_selection(raw_selection)

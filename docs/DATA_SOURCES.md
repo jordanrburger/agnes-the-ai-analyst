@@ -316,13 +316,16 @@ identity BigQuery sees for that table:
 
 - **`service`** (default): every read runs as the service account above, and
   Agnes's groups, grants and table access policies decide who sees what.
-- **`passthrough`**: the table is to be read as the person asking, so that
-  BigQuery's own IAM, policy tags, masking and row access policies apply per
-  person. Reading as the person is not enabled in this release: every read of
-  a passthrough table is refused `409 passthrough_reads_unavailable`, never
-  served as the service account. Passthrough keeps no shared or materialized
-  copy: `materialized` BigQuery rows, snapshots and scans are refused. The
-  service account above still serves table registration and schema metadata.
+- **`passthrough`**: every read runs as the person asking, under the Google
+  account they connected on [My connections](/me/connections) (`agnes sources
+  connect bigquery`). BigQuery's own IAM, policy tags, masking and row access
+  policies apply per person, and Agnes can only narrow them. Passthrough keeps
+  no shared or materialized copy: `materialized` BigQuery rows, snapshots and
+  scans are refused, a
+  statement may not mix a passthrough table with another source, and anything Agnes
+  cannot run as the person is a structured refusal, never a silent read as
+  the service account. The service account above still serves table
+  registration and schema metadata.
 
 Set the connection's mode on the Data tab (`/admin/data-sources`, or the
 BigQuery step of **+ Add source**) or with
@@ -336,8 +339,9 @@ one mode: a mix of passthrough and service tables is refused
 `mixed_enforcement_unsupported`. A change that moves tables back to `service`
 asks for confirmation (`enforcement_mode_would_widen`). The former
 instance-wide `data_source.bigquery.enforcement_mode` key is retired and
-ignored. Prerequisites, how service statements are checked while any table
-reads as passthrough, and every refusal reason:
+ignored. Prerequisites (Postgres app-state, the Google client's redirect URI,
+per-person IAM), how service statements are checked while any table reads as
+passthrough, and every refusal reason:
 [`source-permissions.md`](source-permissions.md).
 
 ### Registering BigQuery tables

@@ -296,6 +296,21 @@ def _expiry_date_input(value: object) -> str:
 templates.env.filters["expiry_date_input"] = _expiry_date_input
 
 
+def _utc_minute(value: "datetime | str | None") -> str:
+    if not value:
+        return ""
+    try:
+        dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    except ValueError:
+        return str(value)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+templates.env.filters["utc_minute"] = _utc_minute
+
+
 def _store_display_name(name: str | None) -> str:
     """Strip the archive-rename suffix from a store entity's display
     name so admin queue / my-stack / detail templates show the
@@ -1962,10 +1977,20 @@ async def me_connections_page(
     sources = connection_statuses(user, is_admin=caller_is_admin)
     from app.api.mcp_oauth_connect import CONNECT_ERROR_FALLBACK, CONNECT_ERROR_MESSAGES
 
+    from app.api.source_credentials import SOURCE_CONNECT_ERROR_MESSAGES, connection_cards
+
+    source_cards = connection_cards(user)
+    error_messages = {**SOURCE_CONNECT_ERROR_MESSAGES, **CONNECT_ERROR_MESSAGES}
     error_code = request.query_params.get("connect_error") or ""
     connected = request.query_params.get("connected") or ""
     connected_name = ""
-    if connected:
+    source_card = next((c for c in source_cards if c["connection"] == connected), None)
+    if source_card is not None:
+        if source_card["connected"]:
+            connected_name = source_card["label"]
+        else:
+            connected = ""
+    elif connected:
         if mcp_user_oauth_tokens_repo().get(connected, user["id"]) is None:
             connected = ""
         else:
@@ -1990,7 +2015,8 @@ async def me_connections_page(
         highlight_source=request.query_params.get("source") or "",
         connected_source=connected,
         connected_name=connected_name,
-        connect_error=CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else "",
+        source_cards=source_cards,
+        connect_error=error_messages.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else "",
         # `retry` (the authorize URL) is useless for this one code — the
         # authorize call would just 303 right back with the same error, since
         # nothing about retrying changes whether a client is registered. An

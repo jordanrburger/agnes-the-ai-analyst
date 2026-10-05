@@ -130,6 +130,7 @@ def dispatch_agent_run(
             "prompt": prompt,
             "metadata": {"trigger": TRIGGER, "channel_id": channel["id"], **metadata},
             "response_format": None,
+            "origin": "artifact_watch",
         },
         idempotency_key=idempotency_key,
     )

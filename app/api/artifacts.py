@@ -1558,7 +1558,7 @@ def _require_reader_data_parity(user: Any, pub: dict) -> None:
 
 
 @router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
-def get_data_query(name: str, ctx: Any = Depends(_require_agent_read)) -> dict:
+def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agent_read)) -> dict:
     """One published query's current result, as the CALLER would see it.
 
     Declared after ``/data``/``/data/refresh`` so a literal path segment is
@@ -1584,7 +1584,7 @@ def get_data_query(name: str, ctx: Any = Depends(_require_agent_read)) -> dict:
     user, pub, level = ctx
     try:
         _require_reader_data_parity(user, pub)
-        return read_query(pub, name, level=level, viewer=user)
+        return read_query(pub, name, level=level, viewer=user, http_request=request)
     except ArtifactError as exc:
         raise _translate(exc) from exc
 

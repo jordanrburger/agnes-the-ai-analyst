@@ -47,7 +47,9 @@ class FakeRunner:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
 
-    def run(self, sql: str, *, user: dict, max_rows: int, timeout_s: int):
+    def run(
+        self, sql: str, *, user: dict, max_rows: int, timeout_s: int, shared_identity: bool = False, http_request=None
+    ):
         self.calls.append({"sql": sql, "user": user})
         return FakeResult()
 

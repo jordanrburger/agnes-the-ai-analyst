@@ -6381,9 +6381,7 @@ applies to the `where` of `POST /api/v2/scan` and `/api/v2/scan/estimate`.
 BigQuery pipe syntax (`|>`) is refused on that path for everyone, admins and
 `/api/query/hybrid` included (`403 passthrough_path_unsupported`). A
 materialized table built from tables that now read as passthrough, or with no
-record of what it read, is refused the same way. A statement over a
-passthrough table alone is refused `409 passthrough_reads_unavailable`:
-reading as each person is not enabled on this release. See
+record of what it read, is refused the same way. See
 [`source-permissions.md`](source-permissions.md#service-statements-while-any-table-reads-as-passthrough).
 
 - /api/query
@@ -6420,6 +6418,49 @@ reading as each person is not enabled on this release. See
 - /api/slack/commands
 - /api/slack/events
 - /api/slack/interactivity
+
+### `/api/source-credentials` — Your own source accounts
+
+When a source reads with each person's own credential (a BigQuery connection
+or table in `passthrough` enforcement mode, Postgres app-state only;
+the DuckDB backend answers the typed `501`), a person connects their own
+Google account here. Every route acts for the signed-in person only: service
+accounts, system identities, agent and data-app PATs, Keboola header users
+and view-as are refused.
+
+Modes, prerequisites, which paths serve passthrough data and every refusal
+reason (`credential_missing`, `protected_in_source`, …) with its next step:
+[`source-permissions.md`](source-permissions.md).
+
+- `GET /api/source-credentials/{connection}/connect` — browser navigation;
+  302 to Google's consent screen (offline access, PKCE, `login_hint` = your
+  email). Without a session it bounces through `/login`. This is the
+  `connect_url` a `credential_missing` / `credential_expired` refusal carries.
+  Only `bigquery` in Phase 1 (else 404).
+- `GET /api/source-credentials/callback` — Google's redirect target
+  (`<public URL>/api/source-credentials/callback` must be an authorized
+  redirect URI of the instance's Google sign-in client). Verifies the signed
+  `state` (600 s, bound to the signed-in user) and consumes its single-use
+  flow, exchanges the code, and requires the verified id_token `email` to
+  equal your Agnes email (case-insensitive, `email_verified` true). 303 to
+  `/me/connections?connected=bigquery`, or `?connect_error=<code>` with a fixed
+  code (`state_invalid`, `flow_consumed`, `session_mismatch`,
+  `identity_mismatch`, `public_url_unset`, …); nothing is stored on failure.
+- `GET /api/source-credentials` — `[{"connection", "connected", "status"
+  (active|expired|not_connected), "display_key", "updated_at", "required"}]`;
+  never token material. CLI `agnes sources status [--json]`, MCP
+  `source_credentials_status`.
+- `DELETE /api/source-credentials/{connection}` — 204; revokes at Google
+  (best effort, never blocks) and deletes your credential. CLI
+  `agnes sources disconnect bigquery`.
+
+`agnes sources connect bigquery` prints the connect URL and, in a terminal,
+opens it and waits for the connection.
+
+- /api/source-credentials
+- /api/source-credentials/callback
+- /api/source-credentials/{connection}
+- /api/source-credentials/{connection}/connect
 
 ### `/api/stack` — Stack subscriptions
 

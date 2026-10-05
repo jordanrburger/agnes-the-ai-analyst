@@ -199,7 +199,9 @@ def mint_viewer_assertion(row: Mapping[str, Any], user: Mapping[str, Any], via: 
     return jwt.encode(payload, derive_viewer_secret(slug, token_id), algorithm=ALGORITHM)
 
 
-def mint_viewer_data_token(row: Mapping[str, Any], user: Mapping[str, Any], chat_session_id: str | None = None) -> str:
+def mint_viewer_data_token(
+    row: Mapping[str, Any], user: Mapping[str, Any], chat_session_id: str | None = None
+) -> str:
     """The server-signed viewer data token (viewer mode only — the caller
     checks ``viewer_mode(row)``). ``app_id`` pins it to THIS registry row so a
     token outlives neither a delete+recreate of the slug nor the mode flip
@@ -271,8 +273,17 @@ def build_viewer_headers(
     if assertion:
         headers[VIEWER_HEADER] = assertion
     if viewer_mode(row):
+        refuse_viewer_data_for_a_refused_session(chat_session_id, user)
         headers[VIEWER_TOKEN_HEADER] = mint_viewer_data_token(row, user, chat_session_id)
     return headers
+
+
+def refuse_viewer_data_for_a_refused_session(chat_session_id: str | None, user: Any) -> None:
+    from src.source_access import modes
+    from src.source_access.session_origin import assert_session_id_reads_as_person
+
+    if modes.any_bigquery_passthrough():
+        assert_session_id_reads_as_person(chat_session_id, user)
 
 
 # ---------------------------------------------------------------------------

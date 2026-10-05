@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import httpx
+import pytest
+import yaml
+
+from app.chat.types import Surface
+from tests.helpers.bigquery_mode import set_bigquery_connection_mode
+from tests.source_access.test_query_passthrough import _BoomClientBqAccess, _RecordingAnalytics, _UserRunner
+
+SLUG = "viewer-app"
+TABLE_ID = "bq.fin.ue"
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+class _Body(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        yield b"hello from app"
+
+    async def aclose(self) -> None:
+        pass
+
+
+class _Upstream:
+    def __init__(self):
+        self.requests: list[httpx.Request] = []
+
+    def client(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            self.requests.append(request)
+            return httpx.Response(200, headers={"content-type": "text/plain"}, stream=_Body())
+
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch, pg_engine):
+    import app.api.data_apps_proxy as proxy_api
+    import src.source_access.bigquery as sa_bq
+    from app.auth.jwt import create_access_token
+    from app.coordination.factory import reset_coordination_for_tests
+    from src.repositories import data_apps_repo, table_registry_repo, users_repo
+    from tests.db_pg._parity_sweep_util import build_seeded_client
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", "Z3Vlc3Mtd2hhdC10aGlzLWlzLWEtZmVybmV0LWtleS0wMDE=")
+    client, _admin = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    state = tmp_path / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": True, "allow_same_origin": True}}))
+    from app import instance_config
+
+    instance_config._instance_config = None
+    reset_coordination_for_tests()
+
+    users_repo().create(id="owner1", email="owner@test.com", name="Owner")
+    repo = data_apps_repo()
+    app_id = repo.create(slug=SLUG, name="Viewer app", owner_user_id="owner1")
+    repo.set_state(app_id, "running")
+    repo.update(app_id, service_token_id="svc-1")
+    repo.set_data_identity(SLUG, "viewer")
+    table_registry_repo().register(
+        id=TABLE_ID, name="ue", source_type="bigquery", bucket="fin", source_table="ue", query_mode="remote"
+    )
+
+    monkeypatch.setattr(
+        "src.grant_intersection.compute_viewer_intersection",
+        lambda owner_id, viewer_id, conn=None: {"table": frozenset({TABLE_ID}), "data_app": frozenset({SLUG})},
+    )
+    set_bigquery_connection_mode("passthrough")
+    service = _BoomClientBqAccess()
+    monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
+    monkeypatch.setattr(sa_bq, "get_bq_access", lambda: service)
+    monkeypatch.setattr(sa_bq, "get_valid_access_token", lambda user_id, *, connection_key: (f"tok-{user_id}", 1))
+    monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: _RecordingAnalytics(), raising=False)
+    runner = _UserRunner()
+    monkeypatch.setattr(sa_bq, "run_user_query_to_arrow", runner)
+    upstream = _Upstream()
+    monkeypatch.setattr(proxy_api, "_upstream_client", upstream.client)
+    return SimpleNamespace(
+        client=client,
+        runner=runner,
+        upstream=upstream,
+        browser_token=create_access_token("owner1", "owner@test.com"),
+    )
+
+
+def _session(origin: str) -> str:
+    from src.repositories import chat_session_repo
+
+    surface = Surface.API if origin == "agent_pat" else Surface.WEB
+    agent_id = "agent-1" if origin == "agent_pat" else None
+    return (
+        chat_session_repo()
+        .create_session(user_email="owner@test.com", surface=surface, agent_id=agent_id, origin=origin)
+        .id
+    )
+
+
+def _sandbox_token(session_id: str) -> str:
+    from app.auth.access import mint_session_jwt
+
+    return mint_session_jwt("owner@test.com", session_id)
+
+
+def _viewer_token_via_preview(world, token: str) -> str:
+    from app.auth.data_app_viewer import VIEWER_TOKEN_HEADER
+
+    grant = world.client.post(f"/api/data-apps/{SLUG}/preview-grant", headers=_auth(token))
+    assert grant.status_code == 200, grant.text
+    cookie = grant.json()["preview_cookie"].split(";", 1)[0]
+    served = world.client.get(f"/apps/{SLUG}/hello", headers={"cookie": cookie})
+    assert served.status_code == 200, served.text
+    return world.upstream.requests[-1].headers[VIEWER_TOKEN_HEADER]
+
+
+def _query(world, viewer_token: str):
+    return world.client.post("/api/query", json={"sql": "SELECT * FROM ue"}, headers=_auth(viewer_token))
+
+
+def test_a_refused_session_gets_no_preview_grant(world):
+    r = world.client.post(f"/api/data-apps/{SLUG}/preview-grant", headers=_auth(_sandbox_token(_session("agent_pat"))))
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["reason"] == "principal_unresolvable"
+    assert "set-cookie" not in r.headers
+
+
+def test_a_refused_session_gets_no_viewer_data_token_from_the_proxy(world):
+    r = world.client.get(f"/apps/{SLUG}/hello", headers=_auth(_sandbox_token(_session("agent_pat"))))
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["reason"] == "principal_unresolvable"
+    assert world.upstream.requests == []
+
+
+def test_a_person_session_previews_and_reads(world):
+    viewer_token = _viewer_token_via_preview(world, _sandbox_token(_session("session")))
+
+    r = _query(world, viewer_token)
+
+    assert r.status_code == 200, r.text
+    assert [call["bq"].user_id for call in world.runner.calls] == ["owner1"]
+
+
+def test_a_session_escalated_after_minting_is_refused_at_read_time(world):
+    from src.source_access.session_origin import mark_driven_by_agent_pat
+
+    session_id = _session("session")
+    viewer_token = _viewer_token_via_preview(world, _sandbox_token(session_id))
+    mark_driven_by_agent_pat(session_id)
+
+    r = _query(world, viewer_token)
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["reason"] == "principal_unresolvable"
+    assert world.runner.calls == []
+
+
+def test_a_browser_viewer_previews_and_reads(world):
+    viewer_token = _viewer_token_via_preview(world, world.browser_token)
+
+    r = _query(world, viewer_token)
+
+    assert r.status_code == 200, r.text
+    assert [call["bq"].user_id for call in world.runner.calls] == ["owner1"]
+
+
+def test_a_refused_session_gets_no_viewer_data_token_on_a_websocket(world, monkeypatch):
+    import websockets
+    from starlette.websockets import WebSocketDisconnect
+
+    connected: list[dict] = []
+    monkeypatch.setattr(websockets, "connect", lambda url, **kw: connected.append(kw))
+
+    with (
+        pytest.raises(WebSocketDisconnect) as exc,
+        world.client.websocket_connect(f"/apps/{SLUG}/ws", headers=_auth(_sandbox_token(_session("agent_pat")))) as ws,
+    ):
+        ws.receive_text()
+
+    assert exc.value.code == 4403
+    assert connected == []

@@ -1181,6 +1181,11 @@ def _carry_unattended_denials(out: dict, run_result: dict) -> None:
         out["unattended_denied_tool"] = run_result.get("unattended_denied_tool")
 
 
+def _agent_response_origin(payload: dict) -> str | None:
+    origin = payload.get("origin")
+    return origin if isinstance(origin, str) and origin else None
+
+
 def _run_agent_response(payload: dict) -> dict:
     """Task 9's ``agent_response`` handler — see the module docstring's
     ``agent_response`` entry for the ``"fresh"``/``"continue"`` mode split
@@ -1236,6 +1241,7 @@ def _run_agent_response(payload: dict) -> dict:
             prompt=payload["prompt"],
             timeout_s=timeout_s,
             owner_user_id=payload.get("owner_user_id"),
+            origin=_agent_response_origin(payload),
             **mandate_kwargs,
         )
     # `run_coroutine_threadsafe` schedules onto the loop the live

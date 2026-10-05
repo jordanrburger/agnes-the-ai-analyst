@@ -76,6 +76,19 @@ def test_set_title_overwrites(repo):
     assert repo.get_session(s.id).title == "Second"
 
 
+def test_create_session_accepts_an_origin_on_both_backends(repo, request):
+    s = repo.create_session(user_email="u@x.com", surface=Surface.API, agent_id="a1", origin="agent_pat")
+    expected = "agent_pat" if request.node.callspec.params["repo"] == "pg" else None
+    assert repo.get_session(s.id).origin == expected
+
+
+def test_escalate_origin_on_both_backends(repo, request):
+    s = repo.create_session(user_email="u@x.com", surface=Surface.API, agent_id="a1", origin="session")
+    pg = request.node.callspec.params["repo"] == "pg"
+    assert repo.escalate_origin(s.id, "agent_pat", keep=("agent_pat",)) is pg
+    assert repo.get_session(s.id).origin == ("agent_pat" if pg else None)
+
+
 def test_set_title_if_unset_fills_only_an_empty_title(repo):
     s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
     assert repo.get_session(s.id).title in (None, "")

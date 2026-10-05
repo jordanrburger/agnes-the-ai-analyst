@@ -1174,7 +1174,18 @@ class SlugNotCookieSafeError(ValueError):
 _PREVIEW_TOKEN_TTL_S = 1800
 
 
-def _mint_preview_token(row: dict, requester: dict, *, ttl_s: int = _PREVIEW_TOKEN_TTL_S) -> tuple[str, str]:
+def _preview_claims(slug: str, chat_session_id: str | None) -> dict[str, str]:
+    from app.auth.session_binding import CARRIED_SESSION_CLAIM
+
+    claims = {"scope": f"{DATA_APP_PREVIEW_SCOPE_PREFIX}{slug}"}
+    if chat_session_id:
+        claims[CARRIED_SESSION_CLAIM] = chat_session_id
+    return claims
+
+
+def _mint_preview_token(
+    row: dict, requester: dict, *, ttl_s: int = _PREVIEW_TOKEN_TTL_S, chat_session_id: str | None = None
+) -> tuple[str, str]:
     """Mint a short-TTL `data-app-preview:<slug>` scoped token for the
     ``requester`` (the RBAC-approved caller who asked for the grant — owner,
     Admin, or a granted viewer, NOT necessarily the app owner) and return
@@ -1220,7 +1231,7 @@ def _mint_preview_token(row: dict, requester: dict, *, ttl_s: int = _PREVIEW_TOK
         token_id=token_id,
         typ="pat",
         expires_delta=ttl,
-        extra_claims={"scope": f"{DATA_APP_PREVIEW_SCOPE_PREFIX}{slug}"},
+        extra_claims=_preview_claims(slug, chat_session_id),
     )
     access_token_repo().create(
         id=token_id,
@@ -2430,6 +2441,7 @@ async def mint_git_credential(
 @router.post("/{slug}/preview-grant", dependencies=[Depends(reject_keboola_header_credential)])
 async def create_preview_grant(
     slug: str,
+    request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -2450,8 +2462,15 @@ async def create_preview_grant(
     if not _can_view(user, row):
         raise HTTPException(status_code=403, detail="forbidden")
     _reject_linked(row)
+    from app.auth.data_app_viewer import refuse_viewer_data_for_a_refused_session
+    from app.auth.session_binding import request_chat_session_id
+    from src.data_apps.identity import viewer_mode
+
+    chat_session_id = request_chat_session_id(request, user)
+    if viewer_mode(row):
+        refuse_viewer_data_for_a_refused_session(chat_session_id, user)
     try:
-        _token, cookie = _mint_preview_token(row, user)
+        _token, cookie = _mint_preview_token(row, user, chat_session_id=chat_session_id)
     except SlugNotCookieSafeError:
         # The mint's own header-safety refusal (slug unsafe in a cookie name)
         # is deliberate and side-effect-free — surface it as a clean 400, not

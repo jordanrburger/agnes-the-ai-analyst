@@ -297,6 +297,10 @@ _Avoid_: Impersonation, user mode, pass-through
 A person's own credential for a data source, granted through the source's consent screen and held by Agnes to read on that person's behalf under Passthrough. A person connects, reconnects and disconnects it themselves.
 _Avoid_: User token, personal token (that is a personal access token), source login
 
+**Session Origin**:
+The kind of credential that started a chat conversation, or later drove it: a person, a person's own token, a schedule, an agent API key, a channel-wide Slack thread, or someone other than its starter. It only ever moves toward refused, and decides whether Passthrough reads may run in the conversation.
+_Avoid_: Session source, channel
+
 ## Agent Wallet
 
 **Agent Wallet**:

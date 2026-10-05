@@ -186,6 +186,7 @@ class ChatRepository:
         profile_subject_id: Optional[str] = None,
         delegation_depth: int = 0,
         profile_context: Optional[dict] = None,
+        origin: Optional[str] = None,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id instead of taking a
         generated ``chat_<hex>`` one. Needed when an external turn engine
@@ -210,6 +211,7 @@ class ChatRepository:
                 profile_subject_id=profile_subject_id,
                 delegation_depth=delegation_depth,
                 profile_context=profile_context,
+                origin=origin,
             )
         if profile_context is not None:
             # A3: no `profile_context` column here and none coming. Unlike
@@ -494,6 +496,11 @@ class ChatRepository:
             except duckdb.Error:
                 pass  # no such table on this backend
             return bool(self._conn.execute(parent_sql, [chat_id]).fetchall())
+
+    def escalate_origin(self, chat_id: str, origin: str, *, keep: tuple[str, ...]) -> bool:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.escalate_origin(chat_id, origin, keep=keep)
+        return False
 
     def set_title(self, chat_id: str, title: str) -> None:
         """Persist a new title for a session. Safe to call after

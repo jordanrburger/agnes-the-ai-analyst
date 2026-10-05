@@ -266,3 +266,27 @@ def test_renders_policy_error_without_leaking_engine_detail(render_error):
     assert "policy_error" in out
     assert "tbl_orders" in out
     assert "administrator" in out.lower()
+
+
+def test_source_access_credential_missing_points_at_connect(render_error):
+    out = render_error(
+        403,
+        {
+            "detail": {
+                "reason": "credential_missing",
+                "connection": "bigquery",
+                "hint": "No Google credential on file.",
+                "connect_url": "https://x.example/api/source-credentials/bigquery/connect",
+            }
+        },
+    )
+    assert "agnes sources connect bigquery" in out
+    assert "https://x.example/api/source-credentials/bigquery/connect" in out
+
+
+def test_source_access_protected_in_source_suggests_except(render_error):
+    out = render_error(
+        403,
+        {"detail": {"reason": "protected_in_source", "connection": "bigquery", "object": "ds.t", "columns": ["c1", "c2"]}},
+    )
+    assert "retry without: c1, c2 (e.g. SELECT * EXCEPT(c1, c2))" in out

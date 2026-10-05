@@ -34359,6 +34359,56 @@
         "title": "SlidePreview",
         "type": "object"
       },
+      "SourceCredentialStatus": {
+        "properties": {
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "connection": {
+            "title": "Connection",
+            "type": "string"
+          },
+          "display_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Key"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "connection",
+          "connected",
+          "status",
+          "required"
+        ],
+        "title": "SourceCredentialStatus",
+        "type": "object"
+      },
       "SourceDetailDTO": {
         "properties": {
           "auth_kind": {
@@ -99328,6 +99378,295 @@
         "summary": "Slack Interactivity",
         "tags": [
           "slack"
+        ]
+      }
+    },
+    "/api/source-credentials": {
+      "get": {
+        "description": "Your own source credentials: one entry per connectable source, never token material.\n\n``required`` is true when the source reads with each person's own\ncredential (BigQuery ``enforcement_mode: passthrough``), i.e. when an\nunconnected account is refused.",
+        "operationId": "list_source_credentials_api_source_credentials_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SourceCredentialStatus"
+                  },
+                  "title": "Response List Source Credentials Api Source Credentials Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Source Credentials",
+        "tags": [
+          "source-credentials"
+        ]
+      }
+    },
+    "/api/source-credentials/callback": {
+      "get": {
+        "description": "Google redirects the browser here after consent (or refusal).\n\nA landing page, not a JSON API: every outcome is a 303 to\n``/me/connections`` \u2014 ``?connected=<connection>`` on success, else\n``?connect_error=<code>``. ``error_description`` is accepted and ignored:\nit is attacker-controllable text on a URL anyone can craft.",
+        "operationId": "source_credential_callback_api_source_credentials_callback_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Error"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error_description",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Error Description"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "307": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Source Credential Callback",
+        "tags": [
+          "source-credentials"
+        ]
+      }
+    },
+    "/api/source-credentials/{connection}": {
+      "delete": {
+        "description": "Drop your own credential for ``connection`` and revoke it at Google (best effort).\n\nIdempotent: 204 whether or not a credential was stored. A failed or slow\nrevocation never blocks the delete.",
+        "operationId": "disconnect_source_credential_api_source_credentials__connection__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection",
+            "required": true,
+            "schema": {
+              "title": "Connection",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Disconnect Source Credential",
+        "tags": [
+          "source-credentials"
+        ]
+      }
+    },
+    "/api/source-credentials/{connection}/connect": {
+      "get": {
+        "description": "Start connecting your own account for ``connection``: 302 to Google's consent screen.\n\nA browser navigation (the Connect button on ``/me/connections``, the link\nin a ``credential_missing`` refusal, or the URL ``agnes sources connect``\nprints). Without a session it bounces through login and returns here.\nFailures land back on ``/me/connections`` with a fixed banner code.",
+        "operationId": "connect_source_credential_api_source_credentials__connection__connect_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection",
+            "required": true,
+            "schema": {
+              "title": "Connection",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "307": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connect Source Credential",
+        "tags": [
+          "source-credentials"
         ]
       }
     },

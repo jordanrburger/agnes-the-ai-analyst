@@ -195,10 +195,12 @@ class _HeadlessManager:
         self.decisions: list[dict] = []
         self.results: list[dict] = []
 
-    async def create_session(self, *, user_email, surface, agent_id=None, profile=None):
+    async def create_session(self, *, user_email, surface, agent_id=None, profile=None, origin=None):
         from src.repositories import chat_session_repo
 
-        return chat_session_repo().create_session(user_email=user_email, surface=surface, agent_id=agent_id)
+        return chat_session_repo().create_session(
+            user_email=user_email, surface=surface, agent_id=agent_id, origin=origin
+        )
 
     async def attach(self, chat_id, sink, is_primary=True):
         self.sink = sink

@@ -18,9 +18,19 @@ function errorText(body: unknown, fallback: string): string {
   const detail = (body as { detail?: unknown } | null)?.detail
   if (typeof detail === 'string' && detail) return detail
   if (detail && typeof detail === 'object') {
-    const { message, reason } = detail as { message?: unknown; reason?: unknown }
-    if (typeof message === 'string' && message) return message
-    if (typeof reason === 'string' && reason) return reason
+    const { hint, message, reason, columns } = detail as {
+      columns?: unknown
+      hint?: unknown
+      message?: unknown
+      reason?: unknown
+    }
+    const names = Array.isArray(columns)
+      ? columns.filter((c): c is string => typeof c === 'string' && c !== '')
+      : []
+    const suffix = names.length ? ` Protected columns: ${names.join(', ')}` : ''
+    if (typeof hint === 'string' && hint) return hint + suffix
+    if (typeof message === 'string' && message) return message + suffix
+    if (typeof reason === 'string' && reason) return reason + suffix
   }
   return fallback
 }

@@ -11,10 +11,12 @@ sign-in.
 
 import os
 import logging
+from urllib.parse import quote
 
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.jwt import create_access_token, SESSION_COOKIE_MAX_AGE_SECONDS
 from app.auth._common import safe_next_path
@@ -37,6 +39,10 @@ GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
 
 SIGN_IN_SCOPES = ("openid", "email", "profile")
 CLIENT_KWARGS = {"scope": " ".join(SIGN_IN_SCOPES), "code_challenge_method": "S256"}
+
+DATA_SCOPE_REQUESTED_KEY = "google_signin_data_scope"
+IDENTITY_ONLY_KEY = "google_signin_identity_only"
+DATA_SCOPE_REFUSALS = frozenset({"access_denied", "admin_policy_enforced", "consent_required", "invalid_scope"})
 
 
 def is_available() -> bool:
@@ -81,6 +87,28 @@ def _setup_oauth():
 _setup_oauth()
 
 
+def _bigquery_passthrough() -> bool:
+    from src.source_access.modes import any_bigquery_passthrough
+
+    try:
+        return any_bigquery_passthrough()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("google sign-in: BigQuery enforcement mode unreadable: %s", type(exc).__name__)
+        return False
+
+
+def _authorize_params() -> dict[str, str]:
+    if not _bigquery_passthrough():
+        return {}
+    from src.source_access.google_oauth import DATA_SCOPE
+
+    return {
+        "scope": " ".join((*SIGN_IN_SCOPES, DATA_SCOPE)),
+        "access_type": "offline",
+        "include_granted_scopes": "true",
+    }
+
+
 @router.get("/login")
 async def google_login(request: Request):
     """Redirect to Google OAuth.
@@ -99,7 +127,25 @@ async def google_login(request: Request):
         # Clear any stale value from an earlier aborted attempt.
         request.session.pop("login_next", None)
     redirect_uri = str(request.url_for("google_callback"))
-    return await oauth.google.authorize_redirect(request, redirect_uri)
+    identity_only = bool(request.session.pop(IDENTITY_ONLY_KEY, False))
+    params = {} if identity_only else await run_in_threadpool(_authorize_params)
+    if params:
+        request.session[DATA_SCOPE_REQUESTED_KEY] = True
+    else:
+        request.session.pop(DATA_SCOPE_REQUESTED_KEY, None)
+    return await oauth.google.authorize_redirect(request, redirect_uri, **params)
+
+
+def _identity_only_retry(request: Request) -> RedirectResponse | None:
+    data_scope_requested = bool(request.session.pop(DATA_SCOPE_REQUESTED_KEY, False))
+    error = request.query_params.get("error")
+    if not data_scope_requested or error not in DATA_SCOPE_REFUSALS:
+        return None
+    logger.warning("google sign-in: Google refused the BigQuery scope (%s); retrying with sign-in scopes only", error)
+    request.session[IDENTITY_ONLY_KEY] = True
+    next_path = request.session.get("login_next")
+    url = "/auth/google/login" + (f"?next={quote(next_path, safe='')}" if next_path else "")
+    return RedirectResponse(url=url, status_code=302)
 
 
 @router.get("/callback")
@@ -107,6 +153,10 @@ async def google_callback(request: Request):
     """Handle Google OAuth callback."""
     if not is_available():
         return RedirectResponse(url="/login?error=google_not_configured")
+
+    retry = _identity_only_retry(request)
+    if retry is not None:
+        return retry
 
     try:
         token = await oauth.google.authorize_access_token(request)
@@ -171,6 +221,10 @@ async def google_callback(request: Request):
         from app.auth.login_audit import audit_login_success
 
         audit_login_success(user["id"], provider="google", request=request)
+
+        from app.api.source_credentials import capture_sign_in_credential
+
+        await run_in_threadpool(capture_sign_in_credential, user, token)
 
         # Redirect to the post-login target. Prefer the value stashed by
         # google_login() — re-sanitize defensively in case of session tampering.

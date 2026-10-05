@@ -1,0 +1,87 @@
+---
+title: Connecting your Google account for BigQuery
+summary: Connect your own Google account once, so BigQuery shows you exactly what your account may see.
+section: Working with data
+order: 15
+requires: bigquery_passthrough
+---
+
+On this instance, {{ brand }} reads some or all BigQuery tables with each
+person's own Google account rather than one shared account. For those tables
+you see exactly what your Google account may see in BigQuery: the same rows
+and the same masked columns. This applies everywhere you use {{ brand }}: the
+web chat, the CLI, and any connected AI tool. Your administrator decides which
+tables read as you; other tables keep using the shared account.
+
+## Connect your account
+
+If you sign in to {{ brand }} with Google, you are connected automatically:
+the Google sign-in screen also asks for access to BigQuery. Leave that box
+ticked. If you untick it, you are still signed in, and you can connect later
+from [My connections](/me/connections).
+
+If you sign in another way, or need to reconnect:
+
+1. Open [My connections](/me/connections).
+2. On the **BigQuery** card, click **Connect Google account**.
+3. Sign in with the Google account that matches your {{ brand }} sign-in, and
+   allow access.
+
+The card then shows **Connected** and the account you used. Until you
+connect, BigQuery questions are answered with a message that asks you to
+connect and gives you a link to do it.
+
+If the card shows **Expired**, click **Reconnect**. A connection ends when
+your organization's Google settings end it, when you remove {{ brand }}'s
+access in your Google account, or when BigQuery rejects it during a query.
+
+## What changes when BigQuery reads as you
+
+- **Some columns may be protected.** If you ask for every column and one of
+  them is protected for you in BigQuery, the answer names that column. Ask
+  again without it.
+- **Results are not saved on your computer.** Snapshots and downloads of
+  BigQuery tables that read as you are not available. Each question runs in BigQuery. Copies
+  of BigQuery data already on your computer are removed the next time
+  `agnes pull` runs, and it tells you which ones.
+- **One source per question.** A single query cannot combine BigQuery tables
+  that read as you with other data, or with BigQuery tables that use the
+  shared account. Ask about each part on its own.
+- **Some conversations cannot read as you.** These cannot read BigQuery with
+  your account:
+  - a conversation started through an agent's API key;
+  - a conversation an automation started, such as a webhook or an artifact
+    watch;
+  - a Slack thread that answers a whole channel;
+  - a conversation someone else has taken over.
+
+  Start a new conversation of your own, or ask in a direct message.
+- **Name tables the way the catalog lists them.** A question over tables that
+  use the shared account must use the table names `agnes catalog` shows, not
+  BigQuery paths such as `dataset.table` or a name in backticks. Write an
+  array field as `UNNEST(alias.field)`.
+- **Some stored results pause.** A shared artifact's data or a synced table
+  built with the shared account from tables that now read as each person is
+  not shown until it is rebuilt.
+- **Big queries are capped.** A query that would scan more than your
+  organization's limit is stopped. Narrow it with a date range or a filter.
+- **What you saw stays in your history.** Answers in your chats keep the rows
+  you were shown, even if your BigQuery access changes later.
+
+## From the command line
+
+```bash
+agnes sources status               # connected, expired or not connected
+agnes sources connect bigquery     # opens the Google sign-in and waits
+agnes sources disconnect bigquery  # removes the connection
+```
+
+Disconnecting deletes the stored connection and withdraws it at Google.
+
+## Tips
+
+- For access to a BigQuery table, ask whoever manages BigQuery permissions in
+  your organization: on this instance BigQuery decides what you can read.
+- If a question about a table you can read in BigQuery is refused, check
+  [My connections](/me/connections) first. An expired connection is the most
+  common cause.

@@ -701,6 +701,9 @@ def resolve_token_to_user(
     # `or "all"` below is belt-and-braces for a NULL that slipped through.
     user["credential_surface"] = record.get("surface") or "all"
 
+    user["pat_kind"] = payload.get("typ")
+    user["pat_scope"] = scope
+
     if payload.get("typ") != "agent_pat":
         _schedule_group_resync(user)
     _stash_payload(request, payload)

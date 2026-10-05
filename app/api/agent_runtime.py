@@ -109,6 +109,7 @@ from src.repositories import (
     llm_usage_repo,
 )
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
+from src.source_access.session_origin import origin_for_request
 from src.wallet.mandates import MandateRefused, MandateSpec, check_mandate_request
 
 logger = logging.getLogger(__name__)
@@ -772,6 +773,7 @@ async def _create_agent_response_impl(
     # make the record stop matching the request that produced it. Nothing is
     # lost: the directive is derived from `response_format`.
     run_id = _open_response_run(agent, user, body.input, trigger_kind)
+    origin = await asyncio.to_thread(origin_for_request, request, user)
 
     # Every exit from the dispatch below must leave the run row in a
     # state something can still act on. The explicit `_abandon_run`
@@ -791,6 +793,7 @@ async def _create_agent_response_impl(
                 "prompt": effective_input,
                 "metadata": metadata,
                 "response_format": response_format,
+                "origin": origin,
             }
             if body.mandate is not None:
                 fresh_payload["mandate"] = body.mandate.model_dump()
@@ -829,6 +832,7 @@ async def _create_agent_response_impl(
                     prompt=effective_input,
                     timeout_s=timeout_s,
                     owner_user_id=user["id"],
+                    origin=origin,
                     **mandate_kwargs,
                 )
             except MandateRefused as exc:

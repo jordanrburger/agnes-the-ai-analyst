@@ -86,36 +86,67 @@ class _RecordingAnalytics:
         pass
 
 
+class _UserRunner:
+    def __init__(self, *, table=None, job_info=None, exc=None):
+        self.calls: list[dict] = []
+        self.table = table if table is not None else pa.table({"n": [1, 2]})
+        self.job_info = job_info or {"bq_job_id": "job_user_1", "bytes_scanned": 2048, "bytes_billed": 10_485_760}
+        self.exc = exc
+
+    def __call__(self, bq, sql, **kwargs):
+        from src.source_access.bigquery import UserBqAccess
+
+        assert isinstance(bq, UserBqAccess), f"executor got a non-user access: {type(bq).__name__}"
+        self.calls.append({"bq": bq, "sql": sql, **kwargs})
+        if self.exc is not None:
+            raise self.exc
+        return self.table, dict(self.job_info)
+
+
 @pytest.fixture
 def passthrough(seeded_app, monkeypatch):
+    import src.source_access.bigquery as sa_bq
+
     set_bigquery_connection_mode("passthrough")
     service = _BoomClientBqAccess()
     monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
+    monkeypatch.setattr(sa_bq, "get_bq_access", lambda: service)
+
+    token_calls: list[str] = []
+
+    def _token(user_id, *, connection_key):
+        assert connection_key == "bigquery"
+        token_calls.append(user_id)
+        return f"tok-{user_id}", 1
+
+    monkeypatch.setattr(sa_bq, "get_valid_access_token", _token)
 
     def _no_dry_run(*a, **k):
-        raise AssertionError("_bq_dry_run_bytes (jobs.insert) ran for a passthrough table")
+        raise AssertionError("_bq_dry_run_bytes (jobs.insert) ran in passthrough mode")
 
     monkeypatch.setattr("app.api.query._bq_dry_run_bytes", _no_dry_run, raising=False)
 
     def _no_service_jobs(*a, **k):
-        raise AssertionError("run_bq_query_to_arrow (service/jobs.insert) ran for a passthrough table")
+        raise AssertionError("run_bq_query_to_arrow (service/jobs.insert) ran in passthrough mode")
 
     monkeypatch.setattr("app.api.query.run_bq_query_to_arrow", _no_service_jobs, raising=False)
 
     analytics = _RecordingAnalytics()
     monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: analytics, raising=False)
+    runner = _UserRunner()
+    monkeypatch.setattr(sa_bq, "run_user_query_to_arrow", runner)
     _register("bq.fin.ue", name="ue", source_table="ue")
     return SimpleNamespace(
         client=seeded_app["client"],
         token=seeded_app["admin_token"],
         analytics=analytics,
-        runner=SimpleNamespace(calls=[]),
-        token_calls=[],
+        runner=runner,
+        token_calls=token_calls,
         monkeypatch=monkeypatch,
         seeded=seeded_app,
     )
 
 
-def assert_reads_unavailable(response) -> None:
-    assert response.status_code == 409, response.text
-    assert response.json()["detail"]["reason"] == "passthrough_reads_unavailable"
+def _no_bigquery_on_analytics(analytics: _RecordingAnalytics) -> None:
+    assert not any("bigquery_query(" in s for s in analytics.sqls), analytics.sqls
+    assert analytics.fetched == [], analytics.fetched

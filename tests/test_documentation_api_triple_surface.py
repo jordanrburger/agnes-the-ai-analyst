@@ -267,6 +267,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # desktop's bootstrap read use. `agnes whoami` is a top-level alias of
     # `agnes auth whoami` (both resolve to the same callback).
     "/api/me": ("whoami", "whoami"),
+    "/api/source-credentials": ("sources status", "source_credentials_status"),
     # Chat workspace file upload — any authenticated user can upload data/image/document
     # files into their per-user workspace so Claude sees them in the next session.
     "/api/chat/uploads": ("chat upload", "chat_upload_file"),
@@ -1148,6 +1149,14 @@ _OAUTH_DISCONNECT_REASON = (
     "agent-invokable tool that could sever its owner's upstream credential "
     "out from under a live session is the same class of self-service "
     "identity operation the my-secret endpoints were never MCP-exposed for."
+)
+_SOURCE_CREDENTIAL_DISCONNECT_REASON = (
+    "source-credential disconnect (source-native permissions Phase 1) — drops "
+    "and revokes the caller's OWN delegated Google credential, human-only "
+    "(deny_principal + resolve_passthrough_human). CLI-reachable (`agnes "
+    "sources disconnect bigquery`), no MCP tool, on the same reasoning as "
+    "_OAUTH_DISCONNECT_REASON: an agent-invokable tool must not be able to "
+    "sever its caller's source credential mid-session."
 )
 _MCP_SOURCE_GRANT_REASON = (
     "grant/revoke every tool of one MCP source to a group — an RBAC widening "
@@ -2057,6 +2066,9 @@ _EXEMPT: dict[str, str] = {
     "/api/mcp/sources/{source_id}/oauth/authorize": _OAUTH_CONNECT_BROWSER_REASON,
     "/api/mcp/oauth-client/callback": _OAUTH_CONNECT_BROWSER_REASON,
     "/api/mcp/sources/{source_id}/oauth/connection": _OAUTH_DISCONNECT_REASON,
+    "/api/source-credentials/{connection}/connect": _OAUTH_CONNECT_BROWSER_REASON,
+    "/api/source-credentials/callback": _OAUTH_CONNECT_BROWSER_REASON,
+    "/api/source-credentials/{connection}": _SOURCE_CREDENTIAL_DISCONNECT_REASON,
     "/api/admin/registry/rebuild": (
         "admin-only registry rebuild trigger — server/consumer maintenance op "
         "(companion to register-table's defer_rebuild for bulk onboarding); no "

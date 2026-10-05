@@ -7,12 +7,14 @@ import math
 import time
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.api.access_policy_http import assert_no_empty_policy_mapping
 from app.api.v2_cache import TTLCache
+from app.api.v2_quota import QuotaExceededError, _build_quota_tracker
 from app.auth.dependencies import _get_db, get_current_user
-from connectors.bigquery.access import BqAccess, BqAccessError, get_bq_access
+from connectors.bigquery.access import BqAccess, BqAccessError, BqQueryTimeout, get_bq_access
+from connectors.bigquery.labels import job_labels_for
 from src.access_policy import (
     PolicyError,
     PolicyIdentityUnresolvable,
@@ -226,6 +228,89 @@ def _bq_sample_sql(data_project: str, dataset: str, table: str, n: int) -> str:
     return f"SELECT * FROM `{data_project}.{dataset}.{table}` LIMIT {int(n)}"
 
 
+def _fetch_bq_sample_as_user(
+    user,
+    http_request,
+    dataset: str,
+    table: str,
+    n: int,
+    *,
+    project: str | None,
+    job_info: dict | None,
+) -> list[dict]:
+    from app.api.query import (
+        _PASSTHROUGH_SCAN_SUGGESTION,
+        _check_daily_budget_http,
+        _concurrent_slot_http,
+        _default_remote_query_cap_bytes,
+    )
+    from connectors.bigquery.access import translate_bq_error
+    from src.source_access import bigquery as sa_bq
+    from src.source_access.session_origin import assert_session_reads_as_person
+
+    quota = _build_quota_tracker()
+    audit_uid, audit_email = identity_for_audit(user)
+    quota_user = audit_email or audit_uid or "anon"
+    _check_daily_budget_http(quota, quota_user)
+    if job_info is not None:
+        job_info["credential"] = "delegated"
+    assert_session_reads_as_person(http_request, user)
+    user_bq = sa_bq.user_bq_access(user)
+    data_project = project or user_bq.projects.data
+    if not data_project:
+        raise BqAccessError("not_configured", "BigQuery project not configured")
+    bq_sql = _bq_sample_sql(data_project, dataset, table, n)
+    cap = _default_remote_query_cap_bytes()
+    max_bytes_billed = cap if cap > 0 else None
+    object_name = f"{dataset}.{table}"
+    try:
+        with quota.acquire(user=quota_user):
+            try:
+                result, info = sa_bq.run_user_query_to_arrow(
+                    user_bq,
+                    bq_sql,
+                    labels=job_labels_for(user, "sample"),
+                    max_bytes_billed=max_bytes_billed,
+                    timeout_s=sa_bq.query_timeout_s(),
+                )
+            except BqQueryTimeout as exc:
+                raise HTTPException(
+                    status_code=504,
+                    detail={"reason": "remote_query_timeout", "timeout_s": exc.timeout_s, "hint": str(exc)},
+                ) from exc
+            except (SourceAccessRefusal, BqAccessError):
+                raise
+            except Exception as exc:
+                refusal = sa_bq.map_user_bigquery_error(exc, user_bq, object_hint=object_name)
+                if refusal is not None:
+                    raise refusal from exc
+                if sa_bq.is_bytes_billed_limit_exceeded(exc):
+                    raise HTTPException(
+                        status_code=400,
+                        detail={
+                            "reason": "remote_scan_too_large",
+                            "scan_bytes": None,
+                            "limit_bytes": max_bytes_billed,
+                            "tables": [object_name],
+                            "suggestion": _PASSTHROUGH_SCAN_SUGGESTION,
+                        },
+                    ) from exc
+                raise translate_bq_error(exc, user_bq.projects, bad_request_status="upstream_error") from exc
+            scanned = info.get("bytes_scanned")
+            if scanned is not None:
+                try:
+                    quota.record_bytes(user=quota_user, n=int(scanned))
+                except Exception:  # noqa: BLE001
+                    logger.warning("quota record_bytes failed for user=%s", quota_user)
+    except QuotaExceededError as exc:
+        raise _concurrent_slot_http(exc) from exc
+    if job_info is not None:
+        job_info["bq_job_id"] = info.get("bq_job_id")
+        job_info["bytes_scanned"] = info.get("bytes_scanned")
+        job_info["bytes_billed"] = info.get("bytes_billed")
+    return result.to_pylist()
+
+
 def _fetch_remote_view_sample(table_id: str, row: dict, n: int) -> list[dict]:
     """Live sample for a ``query_mode='remote'`` row through its analytics view.
 
@@ -318,6 +403,8 @@ def build_sample(
     *,
     n: int,
     bq: BqAccess,
+    http_request: Request | None = None,
+    job_info: dict | None = None,
 ) -> dict:
     n = max(1, min(int(n), _MAX_N))
 
@@ -448,10 +535,11 @@ def build_sample(
 
         _ds, _tbl, _proj = bq_row_target(row)
         if bigquery_passthrough:
-            from app.auth.session_binding import acting_user_id
-
-            raise SourceAccessRefusal("passthrough_reads_unavailable", user_id=acting_user_id(user))
-        rows = _fetch_bq_sample(bq, _ds, _tbl or table_id, n, project=_proj)
+            rows = _fetch_bq_sample_as_user(
+                user, http_request, _ds, _tbl or table_id, n, project=_proj, job_info=job_info
+            )
+        else:
+            rows = _fetch_bq_sample(bq, _ds, _tbl or table_id, n, project=_proj)
     elif (row.get("query_mode") or "") == "remote":
         # Non-BQ remote rows: live sample through the analytics view — the
         # parity twin of the BQ branch above (these rows used to be refused
@@ -596,9 +684,14 @@ def build_sample(
     return payload
 
 
+def _credential_param(job_info: dict) -> dict:
+    return {"credential": job_info["credential"]} if job_info.get("credential") else {}
+
+
 @router.get("/sample/{table_id}")
 def sample(
     table_id: str,
+    request: Request,
     n: int = Query(default=5, ge=1, le=_MAX_N),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -608,8 +701,9 @@ def sample(
     # through the BQ extension. See PR #188 Tier 1 entry.
     t0 = time.monotonic()
     resource = f"table:{table_id}"[:256]
+    job_info: dict = {}
     try:
-        result = build_sample(conn, user, table_id, n=n, bq=bq)
+        result = build_sample(conn, user, table_id, n=n, bq=bq, http_request=request, job_info=job_info)
         try:
             audit_repo().log(
                 user_id=identity_for_audit(user)[0],
@@ -618,6 +712,7 @@ def sample(
                 params={
                     "rows_returned": len(result.get("rows", [])),
                     "duration_ms": int((time.monotonic() - t0) * 1000),
+                    **job_info,
                 },
                 result="success",
                 client_kind=client_kind_from_user(user),
@@ -634,6 +729,7 @@ def sample(
                 params={
                     "duration_ms": int((time.monotonic() - t0) * 1000),
                     "error": refusal.reason,
+                    "credential": "delegated",
                 },
                 result=f"error.{refusal.status_code}",
                 client_kind=client_kind_from_user(user),
@@ -660,6 +756,7 @@ def sample(
                 params={
                     "duration_ms": int((time.monotonic() - t0) * 1000),
                     "error": str(exc.detail)[:200],
+                    **_credential_param(job_info),
                 },
                 result=f"error.{exc.status_code}",
                 client_kind=client_kind_from_user(user),
@@ -684,6 +781,7 @@ def sample(
                 params={
                     "duration_ms": int((time.monotonic() - t0) * 1000),
                     "error": str(exc)[:200],
+                    **_credential_param(job_info),
                 },
                 result=f"error.{status_code}",
                 client_kind=client_kind_from_user(user),

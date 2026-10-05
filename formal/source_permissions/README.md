@@ -1,0 +1,51 @@
+# Source-native permissions (TLA+)
+
+The authorization core for honouring source permissions (BigQuery, Snowflake,
+Unity Catalog, SharePoint, …) at cell grain. Map and decisions:
+`docs/superpowers/maps/source-permissions/map.md` (ticket 06). Operator and
+user reference for what is built: [`docs/source-permissions.md`](../../docs/source-permissions.md).
+
+Phase 1 implements BigQuery **passthrough**: every read runs under the
+person's own Google credential, so the source verdict is BigQuery's own
+(IAM, policy tags, masking, row access policies) and Agnes's grants and
+policies can only narrow it. Mirror mode, derived-artifact labels and
+service-account `runAs` remain requirements for later phases.
+
+## Concurrency and time (`SourceAccess.tla`, TLA+)
+
+Models the data-access gateway as decided in the map (ticket 07). Run with the
+shared runner:
+
+    formal/run_tlc.sh formal/source_permissions
+
+The clean `SourceAccess.cfg` (passthrough, `SharedConn = FALSE`,
+`AllowFallback = FALSE`) is the configuration BigQuery passthrough implements.
+Action to code:
+
+| Action | Code |
+|---|---|
+| `slot[u]` with `SharedConn = FALSE` | a per-request `UserBqAccess` client; `src/db.py::_reattach_remote_extensions` withholds the service ATTACH on read connections, and `tests/source_access/test_no_service_bq_transport_guard.py` fails a new service-identity BigQuery transport |
+| `Arm(u)` | `src/source_access/bigquery.py::user_bq_access` (person resolved by `src/source_access/principal.py::resolve_passthrough_human`) |
+| `Execute(u)` | `app/api/query.py::run_catalog_query` → `_passthrough_bq_or_none` → `_run_passthrough_select` → `src/source_access/bigquery.py::run_user_query_to_arrow` (`jobs.query`) |
+| `Expire(u)` | `src/source_access/credentials.py::get_valid_access_token` (`invalid_grant` marks the credential expired and refuses `credential_expired`; no retry under the service identity, which is what `AllowFallback = FALSE` pins) |
+| `Revoke(u)` | BigQuery itself: IAM, policy tags and row access policies are evaluated on every `jobs.query` |
+| `Tick` / `Sync`, `Build` / `ReadArtifact`, `SessionUpload` / `ReadCorpus` | not built (mirror mode, derived-artifact labels; the session-upload limit is accepted) |
+
+The live check of `NoCrossUser` on real BigQuery is
+`tests/e2e/source_permissions/test_bigquery_passthrough_e2e.py` (60 mixed
+requests from five personas on eight threads; runs only when
+`AGNES_E2E_BQ_SANDBOX_PROJECT` names the provisioned sandbox project).
+
+| Config | Verdict | What it pins |
+|---|---|---|
+| `SourceAccess.cfg` | clean | passthrough design: `NoCrossUser`, `BoundedStaleness` (live verdict only), `NoServiceFallback`, `LabelsCheckedAtRead`, `NoCorpusLeak` |
+| `SourceAccess__mirror.cfg` | clean | mirror design: a revoked user is served at most `Limit` ticks after revocation (generalised `must_not`) |
+| `SourceAccess__shared_conn.cfg` | `EXPECT: violation NoCrossUser` | rejected: one credential slot shared by concurrent requests — trace `Arm(a)`, `Arm(h)`, `Execute(a)`, the leak measured on the BigQuery sandbox (ticket 11) |
+| `SourceAccess__fallback.cfg` | `EXPECT: violation NoServiceFallback` | rejected: falling back to the service identity when a user's token expired (ticket 15) |
+| `SourceAccess__frozen_labels.cfg` | `EXPECT: violation LabelsCheckedAtRead` | rejected: trusting a derived artifact's build-time label (ticket 13) |
+| `SourceAccess__session_upload.cfg` | `EXPECT: violation NoCorpusLeak` | **accepted limit**: uploaded Claude Code transcripts (ticket 12 §4) |
+
+Mutation sanity (2026-09-30): removing the mirror staleness check, or letting
+passthrough ignore the live verdict, both make the clean configs fail with
+`BoundedStaleness`. The first draft had `BoundedStaleness` vacuous in
+passthrough mode; the mutation run caught it.

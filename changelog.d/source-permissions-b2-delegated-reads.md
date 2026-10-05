@@ -1,0 +1,68 @@
+### Added
+- **A `passthrough` BigQuery table is now read under the asking person's own
+  Google account**, so BigQuery's IAM, policy tags, data masking and row access
+  policies apply per person and Agnes can only narrow them. Live reads that
+  answered `409 passthrough_reads_unavailable` (`/api/query`, `agnes query`,
+  MCP `query`, catalog samples, viewer-mode artifact live data,
+  viewer-identity data apps) now run as the person. Three features can still
+  carry one person's rows to others and are not refused in this release: agent
+  memory notebooks, published artifacts or static content an agent builds from
+  the rows, and shared or co-driven conversations. Postgres app-state only.
+  See `docs/source-permissions.md`.
+- **People connect their own Google account** on My connections, with
+  `agnes sources connect|status|disconnect bigquery`, or by following the
+  `connect_url` a refusal carries. MCP `source_credentials_status` reports the
+  state. The REST routes are `/api/source-credentials`. The flow reuses the
+  instance's Google sign-in client. Operators add
+  `https://<your-host>/api/source-credentials/callback` as a redirect URI and
+  grant each person `roles/bigquery.jobUser` on the billing project (see
+  `docs/DEPLOYMENT.md`).
+- **Signing in with Google connects BigQuery in the same step** while any
+  BigQuery connection or table is `passthrough`. The sign-in consent also asks
+  for `cloud-platform.read-only` with offline access, and the credential is
+  stored when the person grants it and their verified Google email matches
+  their account. Unticking the scope, a missing refresh token or a mismatch
+  leaves sign-in working and the person unconnected. If Google refuses the
+  sign-in because of the data scope, Agnes retries it once without the scope.
+  Operators add the data scope to the sign-in client's consent screen.
+- **Passthrough reads run as BigQuery `jobs.query`, capped by
+  `maximumBytesBilled`** (the existing `bq_max_scan_bytes` cap). A query over
+  the cap answers `remote_scan_too_large`. A query over row-level-security
+  tables, whose bytes BigQuery does not report, is recorded with
+  `bytes_scanned: null`. Every job is bounded by
+  `data_source.bigquery.query_timeout_ms`. Catalog samples run as the person,
+  are billed, and are never cached.
+- **What a read as the person cannot do is a structured refusal, never a read
+  as the service account.** New reasons: `credential_missing`,
+  `credential_expired`, `principal_unresolvable`,
+  `cross_source_passthrough_unsupported` (400), `protected_in_source` (naming
+  the table and the policy-tagged columns, so `SELECT * EXCEPT (…)` recovers)
+  and `source_unavailable` (502). Owner-identity data apps and agent PATs are
+  refused `principal_unresolvable`. Audit actions: `source_access.connect`,
+  `connect_refused`, `disconnect`, `token_refresh_failed` and
+  `credential_rejected`.
+- **A credential BigQuery rejects during a read is marked expired.** A 401 or
+  invalid-credentials error marks it at once (compare-and-set on the
+  generation the read used), audits `source_access.credential_rejected` and
+  starts a 60-second cooldown. The person is asked to reconnect instead of
+  the dead token being replayed on every request.
+- **Chat sessions record which credential started them** (their session
+  origin). Inside a session started by an agent API key, an agent webhook
+  trigger or an artifact watch, a routed Slack thread, or a session driven by
+  someone other than the person who started it, passthrough reads are
+  refused `principal_unresolvable` with a hint naming the cause.
+
+### Changed
+- **Sessions from before this release now count as unknown in passthrough.**
+  Agent-API sessions and Slack threads created before this release are
+  treated as unknown and refused passthrough reads. Other older sessions read
+  as their owner.
+
+### Internal
+- No new Alembic revision: the credential and OAuth-flow tables and the chat
+  session `origin` column this release starts using were created by
+  `0184_source_user_credentials` and `0185_chat_session_origin` (with
+  `0186_merge_source_access`, `0188_merge_agent_wallet` and
+  `0196_merge_source_access_core`). The `source_user_credentials` and
+  `source_oauth_flows` repositories are Postgres-only. The TLA+ model of the
+  data-access gateway lives in `formal/source_permissions/`.

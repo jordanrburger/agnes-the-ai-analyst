@@ -447,3 +447,10 @@ def test_setup_logging_registers_oauth_callback_filter_on_access_logger():
     setup_logging("app")
     access_logger = logging.getLogger("uvicorn.access")
     assert any(isinstance(f, _OAuthCallbackQueryRedactFilter) for f in access_logger.filters)
+
+
+def test_oauth_callback_filter_strips_source_credential_callback_query():
+    rec = _access_record("/api/source-credentials/callback?code=SECRET-CODE&state=SIGNED-STATE")
+    assert _OAuthCallbackQueryRedactFilter().filter(rec) is True
+    assert rec.args[2] == "/api/source-credentials/callback"
+    assert "SECRET-CODE" not in rec.getMessage()

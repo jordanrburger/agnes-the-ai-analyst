@@ -61,6 +61,7 @@ def _row_to_session(row) -> ChatSession:
         delegation_depth=row.get("delegation_depth"),
         # 0171, same posture: absent on a database one revision behind.
         profile_context=_binding_or_none(row.get("profile_context")),
+        origin=row.get("origin"),
     )
 
 
@@ -118,6 +119,7 @@ class ChatSessionPgRepository:
         profile_subject_id: Optional[str] = None,
         delegation_depth: int = 0,
         profile_context: Optional[dict] = None,
+        origin: Optional[str] = None,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id — see the DuckDB sibling's
         docstring for why an external turn engine needs it. Omitted ⇒
@@ -143,10 +145,10 @@ class ChatSessionPgRepository:
                     "INSERT INTO chat_sessions "
                     "(id, user_email, surface, slack_channel_id, slack_thread_ts, "
                     "title, started_at, last_message_at, message_count, archived, agent_id, "
-                    "profile, profile_subject_id, delegation_depth, profile_context) "
+                    "profile, profile_subject_id, delegation_depth, profile_context, origin) "
                     "VALUES (:id, :user_email, :surface, :slack_channel_id, "
                     ":slack_thread_ts, :title, :started_at, NULL, 0, FALSE, :agent_id, "
-                    ":profile, :profile_subject_id, :delegation_depth, CAST(:profile_context AS jsonb))"
+                    ":profile, :profile_subject_id, :delegation_depth, CAST(:profile_context AS jsonb), :origin)"
                 ),
                 {
                     "id": chat_id,
@@ -161,6 +163,7 @@ class ChatSessionPgRepository:
                     "profile_subject_id": profile_subject_id,
                     "delegation_depth": delegation_depth,
                     "profile_context": None if profile_context is None else json.dumps(profile_context),
+                    "origin": origin,
                 },
             )
         fetched = self.get_session(chat_id)
@@ -467,6 +470,17 @@ class ChatSessionPgRepository:
                 {"id": chat_id},
             )
         return True
+
+    def escalate_origin(self, chat_id: str, origin: str, *, keep: tuple[str, ...]) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions SET origin = :origin "
+                    "WHERE id = :id AND (origin IS NULL OR NOT (origin = ANY(:keep)))"
+                ),
+                {"origin": origin, "id": chat_id, "keep": list(keep)},
+            )
+            return (result.rowcount or 0) > 0
 
     def set_title(self, chat_id: str, title: str) -> None:
         with self._engine.begin() as conn:

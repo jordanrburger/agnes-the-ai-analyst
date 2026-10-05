@@ -661,6 +661,8 @@ working on its own but is worth tracking:
 - **The Google OAuth client** — add
   `https://<new-domain>/auth/google/callback` to its authorized redirect URIs
   (and the origin) *before* the cutover; adding one does not invalidate the old.
+  With BigQuery passthrough on, add `https://<new-domain>/api/source-credentials/callback`
+  as well (see [BigQuery passthrough](#bigquery-passthrough-per-user-google-credentials)).
   A domain new to the consent screen must be listed there first — see
   [Custom domain: when someone else holds the DNS zone](#custom-domain-when-someone-else-holds-the-dns-zone).
 - **Existing MCP connectors** configured with the *old* hostname keep working
@@ -1927,6 +1929,86 @@ SeaweedFS overlay, vault credentials, reader-host TLS from a corporate CA,
 backups). Full enable checklist and the startup guard's failure modes are in
 [`artifacts.md`](artifacts.md).
 
+## BigQuery passthrough (per-user Google credentials)
+
+With a BigQuery source connection, or a single table, in `passthrough`
+enforcement mode, every read of those tables runs under the person's own
+Google credential instead of the service identity. What it changes and every refusal it can answer:
+[`source-permissions.md`](source-permissions.md). The deployment side:
+
+- **Postgres app-state.** The feature is Postgres-only; on the DuckDB
+  app-state backend its routes answer the typed `501`.
+- **Redirect URI on the existing Google sign-in client.** Passthrough reuses
+  `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`; there is no second client or
+  secret. Add `https://<your-host>/api/source-credentials/callback` to the
+  client's authorized redirect URIs, next to `/auth/google/callback`. Unlike
+  sign-in, this URI is not taken from the incoming request: it is built from
+  the instance's public URL (`PUBLIC_URL`, then `server.public_url`, then
+  `AGNES_BASE_URL` / `SERVER_URL`), and with none of them set the connect flow
+  answers `connect_error=public_url_unset`. That URL must name the canonical
+  `DOMAIN`, not a `DOMAIN_ALIAS` name; a person who starts the connect flow on
+  the alias host loses the session cookie at the callback and has to start
+  again from the canonical host. A domain migration adds the new host's
+  callback before the cutover, like the sign-in one.
+- **Consent screen scopes.** The connect flow asks for `openid`, `email` and
+  `https://www.googleapis.com/auth/cloud-platform.read-only` with offline
+  access. While any BigQuery connection or table is passthrough, Google sign-in (`/auth/google/login`) asks for the
+  same data scope with offline access in the sign-in consent, so a person who
+  signs in with Google is connected without a separate step. Add
+  `cloud-platform.read-only` to the sign-in client's OAuth consent screen
+  scopes; it is a sensitive scope, so an External consent screen needs
+  Google's verification, while an Internal one (Workspace) does not. Marking
+  the client Trusted (below) also keeps Workspace from blocking the extra
+  scope at sign-in. When Google refuses the sign-in because of the data scope
+  and redirects back with an error (`access_denied`, `admin_policy_enforced`,
+  `consent_required`, `invalid_scope`), Agnes retries the sign-in once without
+  it, so a misconfigured client does not lock people out of Agnes; they then
+  stay unconnected until the client is fixed and they use Connect. A block
+  Google shows on its own page without redirecting back cannot be retried:
+  set the BigQuery connection (and any passthrough table) back to `service`
+  after signing in another way, or with
+  `agnes admin connection mode <id> service --confirm-widen` and an admin
+  token. `bigquery.readonly` is not enough: BigQuery's v2 job methods do not
+  accept it.
+- **Two Google Workspace settings, both in the admin console** (menu paths
+  are approximate; Google renames them):
+  - **Mark the OAuth client Trusted.** Use the client ID, under Security →
+    Access and data control → API controls → Manage third-party app access.
+    Otherwise third-party-app policies can block or revoke the grant.
+  - **Exempt it from Google Cloud session control.** Security → Access and
+    data control → Google Cloud session control sets a reauthentication
+    policy; tick the exemption for trusted apps (or set the policy to never
+    require reauthentication). Otherwise every reauthentication interval
+    ends the refresh tokens.
+
+  Without them, people see `credential_expired` until they reconnect.
+- **IAM for every person who queries.** `roles/bigquery.jobUser` on the
+  billing project (`data_source.bigquery.billing_project`, or `project` when
+  unset) plus read access to the data (`roles/bigquery.dataViewer` on the
+  datasets or tables, or authorized views, and fine-grained or masked reader
+  on any policy tags they should see). `roles/bigquery.readSessionUser` is not
+  needed: results download through the BigQuery REST API, because the Storage
+  Read API refuses the `cloud-platform.read-only` scope. Grant through Google
+  groups rather than per person.
+- **Outbound traffic.** The app server calls `oauth2.googleapis.com` (token
+  exchange, refresh, revocation) and `bigquery.googleapis.com` /
+  `bigquerystorage.googleapis.com` per person; see
+  [`on-prem-deployment.md` → Appendix A](on-prem-deployment.md#appendix-a--what-leaves-your-network).
+- **Topology.** Not available while the analytics backend is DuckLake with a
+  DuckDB-file catalog (`409 passthrough_blocked_by_ducklake_file_catalog`);
+  move the catalog to Postgres first. A connection or table cannot become
+  passthrough while a `materialized` table would read as passthrough
+  (`409 passthrough_blocked_by_materialized`); give such tables a `service`
+  override or convert them to `remote`.
+
+Then set the mode on the BigQuery connection in the Data tab
+(`/admin/data-sources`) or with `agnes admin connection mode <id> passthrough`,
+or on single tables in `/admin/tables`. No restart is needed. Switching back
+to `service` is always allowed; on a connection it asks for confirmation
+first, because it widens access. `data_source.bigquery.enforcement_mode` in
+`instance.yaml` is retired and ignored (a leftover value logs a warning at
+startup).
+
 ## Related documentation
 
 - [`ONBOARDING.md`](ONBOARDING.md) — end-to-end Terraform onboarding checklist
@@ -1935,4 +2017,5 @@ backups). Full enable checklist and the startup guard's failure modes are in
 - [`QUICKSTART.md`](QUICKSTART.md) — local development setup
 - [`cloud-chat.md`](cloud-chat.md) — cloud-hosted Claude Code (`/chat` + Slack)
 - [`artifacts.md`](artifacts.md) — publish self-contained documents to a stable link (enable checklist, sharing, security model)
+- [`source-permissions.md`](source-permissions.md) — BigQuery passthrough: reads under each person's own Google credential
 - [`archive/superpowers/specs/2026-04-21-multi-customer-deployment-spec.md`](archive/superpowers/specs/2026-04-21-multi-customer-deployment-spec.md) — design rationale for the multi-customer model

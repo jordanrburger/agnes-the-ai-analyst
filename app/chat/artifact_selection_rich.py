@@ -411,7 +411,13 @@ class _NoRefresh:
     def manifest(self, artifact: dict) -> Any:
         return self._live.manifest(artifact)
 
-    def refresh_viewer(self, artifact: dict, *, viewer: dict) -> dict:
+    def require_person_session(self, artifact: dict, viewer: Any, http_request: Any) -> None:
+        self._live.require_person_session(artifact, viewer, http_request)
+
+    def passthrough_query_names(self, artifact: dict) -> set[str]:
+        return self._live.passthrough_query_names(artifact)
+
+    def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request: Any = None) -> dict:
         return {"results": {}}
 
 
@@ -488,32 +494,40 @@ def _bound(rows: list[list[Any]]) -> tuple[list[list[Any]], bool, bool, int]:
 
 
 def _resolve_queries(
-    user: Any, pub: dict, binding: Any, sel: RichSelection
+    user: Any, pub: dict, binding: Any, sel: RichSelection, *, session_id: str | None = None
 ) -> tuple[list[QueryData], list[dict[str, str]]]:
     """``binding`` is anything with the reader's ``artifact_id``/``ref`` and a
     ``version`` — a companion's binding or a :class:`SelectionTarget`."""
     from app.artifacts.access import agent_read_level
+    from app.auth.session_binding import session_context
     from src.artifacts.agent_access import read_query
+    from src.artifacts.live_data import live_data_service
+    from src.source_access.refusals import SourceAccessRefusal
 
     names = sel.query_names
     if not names:
         return [], []
+    live = _NoRefresh(live_data_service())
     resolved: list[QueryData] = []
     dropped: list[dict[str, str]] = []
+    if not session_id:
+        unresolvable = live.passthrough_query_names(pub)
+        dropped = [{"name": n, "reason": "principal_unresolvable"} for n in names if n in unresolvable]
+        names = [n for n in names if n not in unresolvable]
+        if not names:
+            return [], dropped
     if (pub.get("data_mode") or "none") == "none":
-        return [], [{"name": n, "reason": "data_disabled"} for n in names]
+        return [], [*dropped, *({"name": n, "reason": "data_disabled"} for n in names)]
     try:
         _data_parity(user, pub)
     except ArtifactError as exc:
-        return [], [{"name": n, "reason": exc.code} for n in names]
+        return [], [*dropped, *({"name": n, "reason": exc.code} for n in names)]
     # The level for the ref the companion was opened with (the CURRENT
     # share id for a public-link reader) — the same function and the same
     # stored ref ``validate_binding`` resolved, never the internal id.
     ref = binding.ref if isinstance(binding, SelectionTarget) else binding.artifact_id
     level = agent_read_level(user, pub, ref)
-    from src.artifacts.live_data import live_data_service
-
-    live = _NoRefresh(live_data_service())
+    session = session_context(session_id) if session_id else None
     for name in names:
         try:
             # The BOUND version's viewer hold (the one the reader is looking
@@ -528,9 +542,13 @@ def _resolve_queries(
                 live=live,
                 hold_version=int(binding.version),
                 schedule_review=False,
+                http_request=session,
             )
         except ArtifactError as exc:
             dropped.append({"name": name, "reason": exc.code})
+            continue
+        except SourceAccessRefusal as exc:
+            dropped.append({"name": name, "reason": exc.reason})
             continue
         except Exception:
             logger.warning("selection grounding: query %r could not be read", name, exc_info=True)
@@ -563,7 +581,7 @@ def _resolve_queries(
     return resolved, dropped
 
 
-def ground_rich(user: Any, binding: Any, sel: RichSelection) -> GroundedRich:
+def ground_rich(user: Any, binding: Any, sel: RichSelection, *, session_id: str | None = None) -> GroundedRich:
     """Verify and resolve — as the reader, against the BOUND version.
     ``binding`` is a companion's :class:`CompanionBinding` — validated
     FIRST, before any read (:class:`CompanionRefused`) — or an
@@ -572,7 +590,7 @@ def ground_rich(user: Any, binding: Any, sel: RichSelection) -> GroundedRich:
     pub = target.artifact
     text = bound_version_text(pub, target)
     verified = sel.has_text and squash(sel.text) in text
-    data, dropped = _resolve_queries(user, pub, target, sel)
+    data, dropped = _resolve_queries(user, pub, target, sel, session_id=session_id)
     head = pub.get("head_version")
     return GroundedRich(
         selection=sel,
@@ -712,7 +730,7 @@ def compose_rich(
     binding: Any = target
     if binding is None:
         binding = CompanionBinding.from_stored(getattr(session, "profile_context", None))
-    return finish_rich(ground_rich(user, binding, sel), text)
+    return finish_rich(ground_rich(user, binding, sel, session_id=getattr(session, "id", None)), text)
 
 
 def _image_limit(sel: RichSelection) -> int:

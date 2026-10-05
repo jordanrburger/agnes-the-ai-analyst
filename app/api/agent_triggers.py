@@ -834,6 +834,7 @@ async def fire_trigger(trigger_id: str, request: Request):
                     "event": delivery.event,
                 },
                 "response_format": None,
+                "origin": "webhook",
             },
             idempotency_key=_job_key(trigger_id, delivery.delivery_id),
             require_sql=guard_sql,

@@ -607,6 +607,7 @@ def test_agent_digest_runs_once_as_the_watching_user(env, monkeypatch, pg_engine
     # The subscriber's identity — never the artifact owner's.
     assert payload["owner_user_id"] == READER and payload["owner_email"] == f"{READER}@example.com"
     assert payload["agent_id"] == agent_id
+    assert payload["origin"] == "artifact_watch"
     assert payload["metadata"]["trigger"] == "artifact_watch" and payload["metadata"]["channel_id"] == ch["id"]
     prompt = payload["prompt"]
     assert prompt.startswith("When an artifact changes, assess the change")

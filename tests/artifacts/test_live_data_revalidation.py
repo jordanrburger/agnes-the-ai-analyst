@@ -247,7 +247,9 @@ class FakeRunner:
         self.outcome: Any = FakeResult()
         self.calls = 0
 
-    def run(self, sql: str, *, user: dict, max_rows: int, timeout_s: int):
+    def run(
+        self, sql: str, *, user: dict, max_rows: int, timeout_s: int, shared_identity: bool = False, http_request=None
+    ):
         self.calls += 1
         if isinstance(self.outcome, Exception):
             raise self.outcome

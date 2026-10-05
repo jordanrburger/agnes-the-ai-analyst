@@ -85,6 +85,24 @@ _ACCESS_POLICY_HINTS: dict[str, str] = {
 }
 
 
+def _with_source_access_hint(detail: dict) -> dict:
+    reason = detail.get("reason")
+    conn = detail.get("connection") or "bigquery"
+    if reason in ("credential_missing", "credential_expired"):
+        step = f"Run `agnes sources connect {conn}`"
+        if detail.get("connect_url"):
+            step += f" or open {detail['connect_url']}"
+        step += " to connect your own account, then retry."
+        base = detail.get("hint")
+        return {**detail, "hint": f"{base} {step}" if base else step}
+    if reason == "protected_in_source" and detail.get("columns"):
+        cols = ", ".join(str(c) for c in detail["columns"])
+        step = f"retry without: {cols} (e.g. SELECT * EXCEPT({cols}))"
+        base = detail.get("hint")
+        return {**detail, "hint": f"{base} {step}" if base else step}
+    return detail
+
+
 def _with_access_policy_hint(detail: dict) -> dict:
     """Inject the §16 next-step text for a recognized access-policy
     ``reason`` when the server payload doesn't already carry its own
@@ -177,7 +195,7 @@ def _format_dict(status_code: int, detail: dict) -> str:
     other must still appear in the key/value section so its value isn't
     silently dropped. Devin Review iter #4 caught this.
     """
-    detail = _with_access_policy_hint(detail)
+    detail = _with_source_access_hint(_with_access_policy_hint(detail))
     label_key = next(
         (k for k in ("kind", "reason", "code") if detail.get(k)),
         None,

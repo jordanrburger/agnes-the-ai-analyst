@@ -242,6 +242,7 @@ async def run_one_shot(
     timeout_s: int,
     owner_user_id: Optional[str] = None,
     profile: Optional[str] = None,
+    origin: Optional[str] = None,
     mandate: MandateSpec | None = None,
     mandate_id: str | None = None,
 ) -> dict[str, Any]:
@@ -281,6 +282,7 @@ async def run_one_shot(
         surface=Surface.API,
         agent_id=agent_id,
         profile=profile,
+        origin=origin,
     )
     chat_id = session.id
     if mandate is not None:

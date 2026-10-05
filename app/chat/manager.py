@@ -81,6 +81,7 @@ from src.repositories import (
     use_pg,
     users_repo,
 )
+from src.source_access.session_origin import inherited_origin
 
 if TYPE_CHECKING:  # import cost only where it is free
     from app.chat.artifact_harvest import HarvestSummary
@@ -677,6 +678,13 @@ class ChatShuttingDown(Exception):
 #: ``LiveSession.delegation_depth`` (i.e. itself a delegate target) may not
 #: delegate further.
 _MAX_DELEGATION_DEPTH = 1
+
+
+def _default_origin_for_surface(surface, agent_id: str | None = None) -> str | None:
+    if surface == Surface.SLACK_THREAD and agent_id:
+        return "slack_routed"
+    return "slack" if surface in (Surface.SLACK_DM, Surface.SLACK_THREAD) else None
+
 
 #: Frame types that carry the turn's id to the client (spec 3.2). Only the
 #: frames a reader can act on: the client needs the id to send feedback about
@@ -2060,6 +2068,7 @@ class ChatManager:
         delegation_depth: int = 0,
         profile_context_json: dict | None = None,
         keep_session_ids: set[str] | None = None,
+        origin: str | None = None,
     ) -> ChatSession:
         """``keep_session_ids``: sessions the empty-session sweep below must
         spare for THIS create even though they are neither live nor the
@@ -2185,6 +2194,7 @@ class ChatManager:
             # rebuilt LiveSession reads it back (`_delegation_depth_of`).
             delegation_depth=delegation_depth,
             profile_context=profile_context_json,
+            origin=origin if origin is not None else _default_origin_for_surface(surface, agent_id),
         )
         # Record it in-process only where the backend cannot and the
         # fail-closed fallback would get it wrong — in practice an agent-API
@@ -7138,6 +7148,7 @@ class ChatManager:
                 surface=Surface.API,
                 agent_id=target["id"],
                 delegation_depth=live.delegation_depth + 1,
+                origin=await asyncio.to_thread(inherited_origin, chat_id),
             )
         except ConcurrencyCapHit:
             return {
@@ -9727,6 +9738,7 @@ def resolve_or_create_slack_session(
         # provider can never spawn, and the Slack de-dupe pinned the DM to
         # that dead row forever.
         session_id=engine_session_id(config),
+        origin=_default_origin_for_surface(surface, agent_id),
     )
 
 

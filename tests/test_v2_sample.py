@@ -305,6 +305,7 @@ class TestBqAccessErrors:
                 (
                     v2_sample.sample(
                         table_id="bq_view",
+                        request=None,
                         n=5,
                         user=user,
                         conn=conn,
@@ -339,6 +340,7 @@ class TestBqAccessErrors:
                 (
                     v2_sample.sample(
                         table_id="bq_view",
+                        request=None,
                         n=5,
                         user=user,
                         conn=conn,
@@ -372,6 +374,7 @@ class TestBqAccessErrors:
                 (
                     v2_sample.sample(
                         table_id="bq_view",
+                        request=None,
                         n=5,
                         user=user,
                         conn=conn,
@@ -415,6 +418,7 @@ class TestBqAccessErrors:
             (
                 v2_sample.sample(
                     table_id="bq_view",
+                    request=None,
                     n=5,
                     user=user,
                     conn=conn,
@@ -490,7 +494,7 @@ class TestNotSyncedDetail:
             self._register_keboola_row(conn, "kbc_endpoint")
             user = {"id": "admin1", "email": "a@x.com"}
             with pytest.raises(HTTPException) as exc_info:
-                v2_sample.sample(table_id="kbc_endpoint", n=5, user=user, conn=conn, bq=_bq())
+                v2_sample.sample(table_id="kbc_endpoint", request=None, n=5, user=user, conn=conn, bq=_bq())
         finally:
             conn.close()
         assert exc_info.value.status_code == 404

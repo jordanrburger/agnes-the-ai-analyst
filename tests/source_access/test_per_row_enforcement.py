@@ -8,7 +8,7 @@ import pytest
 from src.source_access.refusals import SourceAccessRefusal
 from tests._remote_attach_gate_util import allow_every_remote_source
 from tests.helpers.bigquery_mode import set_bigquery_connection_mode
-from tests.source_access.passthrough_fixture import UE_ROW, _auth, assert_reads_unavailable, passthrough  # noqa: F401
+from tests.source_access.passthrough_fixture import UE_ROW, _auth, passthrough  # noqa: F401
 
 
 @pytest.fixture
@@ -80,12 +80,14 @@ def test_service_table_runs_on_the_service_path_next_to_a_passthrough_table(pt, 
     assert any("bigquery_query(" in s and "svc" in s for s in pt.analytics.fetched)
 
 
-def test_passthrough_table_next_to_a_service_table_is_refused_on_its_own(pt):
+def test_passthrough_table_still_reads_as_the_person_next_to_a_service_table(pt):
     _pin_service_table()
 
     r = pt.client.post("/api/query", json={"sql": "SELECT * FROM ue"}, headers=_auth(pt.token))
 
-    assert_reads_unavailable(r)
+    assert r.status_code == 200, r.text
+    [call] = pt.runner.calls
+    assert call["bq"].user_id == "admin1"
     assert pt.analytics.fetched == []
 
 
@@ -96,7 +98,8 @@ def test_passthrough_table_under_a_service_connection(pt):
 
     r = pt.client.post("/api/query", json={"sql": "SELECT * FROM pt"}, headers=_auth(pt.token))
 
-    assert_reads_unavailable(r)
+    assert r.status_code == 200, r.text
+    assert [c["bq"].user_id for c in pt.runner.calls] == ["admin1"]
 
 
 @pytest.mark.parametrize(
@@ -104,24 +107,27 @@ def test_passthrough_table_under_a_service_connection(pt):
     [("service", "passthrough", "passthrough"), ("passthrough", "service", None)],
 )
 def test_table_override_decides_the_path(pt, connection_mode, override, expected):
-    from app.api.query import _bigquery_enforcement_of
+    from app.api.query import _passthrough_bq_or_none
 
     set_bigquery_connection_mode(connection_mode)
-    kind = _bigquery_enforcement_of([{**UE_ROW, "enforcement_mode": override}], {"id": "admin1"})
+    result = _passthrough_bq_or_none(
+        {"id": "admin1", "email": "admin@test.com"}, None, rows=[{**UE_ROW, "enforcement_mode": override}]
+    )
 
-    assert (kind if kind == "passthrough" else None) == expected
+    assert ("passthrough" if result is not None else None) == expected
 
 
 def test_mixed_by_override_is_refused_by_the_classifier(pt):
-    from app.api.query import _bigquery_enforcement_of
+    from app.api.query import _passthrough_bq_or_none
 
     with pytest.raises(SourceAccessRefusal) as exc:
-        _bigquery_enforcement_of(
-            [
+        _passthrough_bq_or_none(
+            {"id": "admin1"},
+            None,
+            rows=[
                 UE_ROW,
                 {**UE_ROW, "id": "bq.fin.svc", "name": "svc", "source_table": "svc", "enforcement_mode": "service"},
             ],
-            {"id": "admin1"},
         )
     assert exc.value.reason == "mixed_enforcement_unsupported"
     assert exc.value.status_code == 400

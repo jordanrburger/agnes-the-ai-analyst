@@ -15,6 +15,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -57,8 +58,26 @@ class FakeRunner:
         self.results: dict[str, Any] = {}
         self.default = FakeResult()
 
-    def run(self, sql: str, *, user: dict, max_rows: int, timeout_s: int):
-        self.calls.append({"sql": sql, "user": user, "max_rows": max_rows, "timeout_s": timeout_s})
+    def run(
+        self,
+        sql: str,
+        *,
+        user: dict,
+        max_rows: int,
+        timeout_s: int,
+        shared_identity: bool = False,
+        http_request: Any = None,
+    ):
+        self.calls.append(
+            {
+                "sql": sql,
+                "user": user,
+                "max_rows": max_rows,
+                "timeout_s": timeout_s,
+                "shared_identity": shared_identity,
+                "http_request": http_request,
+            }
+        )
         outcome = self.results.get(sql, self.default)
         if isinstance(outcome, Exception):
             raise outcome
@@ -280,6 +299,7 @@ def test_a_shared_refresh_runs_as_the_service_account_and_stores_objects(svc, re
     assert sorted(out["results"]) == ["regions", "revenue"]
     # Ran as the backing account, never as the person who pressed Refresh.
     assert {c["user"]["id"] for c in runner.calls} == {"svc"}
+    assert {c["shared_identity"] for c in runner.calls} == {True}
     for name in ("revenue", "regions"):
         row = repos["data"].get(pub["id"], name)
         key = row["object_key"]
@@ -552,6 +572,7 @@ def test_a_viewer_refresh_runs_as_the_viewer_and_is_never_stored(svc, repos, liv
     assert out["results"]["revenue"]["rows"] == [[1]]
     # The policy-bound identity is the VIEWER's own dict, passed through whole.
     assert [c["user"] for c in runner.calls] == [VIEWER, VIEWER]
+    assert {c["shared_identity"] for c in runner.calls} == {False}
     # Nothing shared: no object, no snapshot row.
     assert not [k for k in store.objects if "/data/" in k]
     assert repos["data"].list(pub["id"]) == []
@@ -561,6 +582,13 @@ def test_a_viewer_refresh_runs_as_the_viewer_and_is_never_stored(svc, repos, liv
     key = next(iter(cache.values))
     assert key.startswith(f"artdata:{pub['id']}:u2:")
     assert cache.ttls[key] == 7200
+
+
+def test_a_viewer_refresh_hands_the_request_to_every_run(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="viewer")
+    request = object()
+    live.refresh_viewer(pub, viewer=VIEWER, http_request=request)
+    assert [c["http_request"] for c in runner.calls] == [request, request]
 
 
 def test_a_slower_older_viewer_refresh_does_not_overwrite_a_newer_one(svc, repos, live, runner, cache, monkeypatch):
@@ -1406,3 +1434,316 @@ def test_a_failed_query_reports_ok_false_and_no_error_text(svc, repos, live, run
     live.refresh_shared(pub, actor_user_id=None)
     ((_name, _pid, actor, attrs),) = emitted
     assert actor is None and attrs == {"agnes.data.mode": "shared", "agnes.data.ok": False}
+
+
+_BQ_TABLE_MODE = {"web_sessions": "service", "mat_sessions": "service"}
+
+
+class BigQueryCatalog:
+    def list_all(self):
+        return [
+            {"id": "orders", "query_mode": "local", "source_type": "keboola"},
+            {
+                "id": "web_sessions",
+                "query_mode": "remote",
+                "source_type": "bigquery",
+                "enforcement_mode": _BQ_TABLE_MODE["web_sessions"],
+            },
+            {
+                "id": "mat_sessions",
+                "query_mode": "materialized",
+                "source_type": "bigquery",
+                "enforcement_mode": _BQ_TABLE_MODE["mat_sessions"],
+            },
+        ]
+
+
+def _records_service_bases(monkeypatch, runner, bases):
+    from src.source_access import bq_references
+    from src.source_access.bq_references import DryRun
+
+    billing = SimpleNamespace(projects=SimpleNamespace(billing="data-prj"))
+    real = runner.run
+
+    def _run(sql, **kwargs):
+        bq_references._note_source_bases(billing, "SELECT 1", DryRun(0, tuple(bases), "SELECT"))
+        return real(sql, **kwargs)
+
+    monkeypatch.setattr(runner, "run", _run)
+
+
+def _set_table_modes(monkeypatch, **modes):
+    for table, mode in modes.items():
+        monkeypatch.setitem(_BQ_TABLE_MODE, table, mode)
+
+
+def _refresh_counter(repos, artifact_id):
+    with repos["data"].engine.connect() as conn:
+        return conn.execute(
+            sa.text("SELECT COALESCE(SUM(value), 0) FROM artifact_counters WHERE scope = 'refreshes' AND key = :k"),
+            {"k": artifact_id},
+        ).scalar()
+
+
+@pytest.fixture
+def bq_passthrough(live, monkeypatch):
+    import src.source_access.session_origin as so
+    from src.source_access import modes
+
+    live._catalog = BigQueryCatalog()
+    _set_table_modes(monkeypatch, web_sessions="passthrough", mat_sessions="passthrough")
+    table = {
+        "sess_pat": SimpleNamespace(origin="agent_pat", surface=SimpleNamespace(value="api"), agent_id="a1"),
+        "sess_web": SimpleNamespace(origin="session", surface=SimpleNamespace(value="web"), agent_id=None),
+    }
+    monkeypatch.setattr(so, "_get_session", lambda sid: table.get(sid))
+    return live
+
+
+def _in_session(session_id):
+    return SimpleNamespace(state=SimpleNamespace(token_payload={"scope": "chat", "chat_session_id": session_id}))
+
+
+def _bq_viewer_artifact(svc, repos, live, monkeypatch):
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *a, **k: None)
+    pub = _artifact(svc, repos, mode="viewer", remote_allowed=True)
+    live.store.objects[repos["pub"].get_version(pub["id"], 1)["queries_key"]] = json.dumps(
+        {"schema": 1, "queries": [{"name": "sessions", "sql": "SELECT 1 AS n FROM web_sessions", "max_rows": 10}]}
+    ).encode()
+    return pub
+
+
+def test_a_refused_session_gets_no_cached_viewer_rows(svc, repos, bq_passthrough, runner, cache, monkeypatch):
+    from src.artifacts.agent_access import read_query
+    from src.source_access.refusals import SourceAccessRefusal
+
+    live = bq_passthrough
+    pub = _bq_viewer_artifact(svc, repos, live, monkeypatch)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    cache_before, runs_before, charged_before = (
+        dict(cache.values),
+        len(runner.calls),
+        _refresh_counter(repos, pub["id"]),
+    )
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        read_query(pub, "sessions", level="read", viewer=VIEWER, live=live, http_request=_in_session("sess_pat"))
+    assert exc.value.reason == "principal_unresolvable"
+
+    assert cache.values == cache_before
+    assert len(runner.calls) == runs_before
+    assert _refresh_counter(repos, pub["id"]) == charged_before
+
+
+@pytest.mark.parametrize(("session_id", "served"), [("sess_pat", False), ("sess_web", True)])
+def test_selection_grounding_serves_cached_viewer_rows_only_to_a_person_session(
+    svc, repos, bq_passthrough, runner, monkeypatch, session_id, served
+):
+    from app.chat import artifact_selection_rich as rich
+
+    live = bq_passthrough
+    pub = _bq_viewer_artifact(svc, repos, live, monkeypatch)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    runs_before = len(runner.calls)
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: live)
+    monkeypatch.setattr("app.artifacts.access.agent_read_level", lambda user, artifact, ref: "read")
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, artifact: "read")
+    selection = rich.parse_rich_selection({"kind": "pick", "text": "n", "query": "sessions"})
+    target = SimpleNamespace(artifact_id=pub["id"], version=1)
+
+    resolved, dropped = rich._resolve_queries(VIEWER, pub, target, selection, session_id=session_id)
+
+    if served:
+        assert [d.name for d in resolved] == ["sessions"]
+        assert dropped == []
+    else:
+        assert resolved == []
+        assert dropped == [{"name": "sessions", "reason": "principal_unresolvable"}]
+    assert len(runner.calls) == runs_before
+
+
+def test_a_refused_refresh_leaves_the_cache_and_counters_untouched(
+    svc, repos, bq_passthrough, runner, cache, monkeypatch
+):
+    from src.source_access.refusals import SourceAccessRefusal
+
+    live = bq_passthrough
+    pub = _bq_viewer_artifact(svc, repos, live, monkeypatch)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    for key in list(cache.values):
+        payload = json.loads(cache.values[key])
+        payload["refreshed_at"] = "2000-01-01T00:00:00+00:00"
+        cache.values[key] = json.dumps(payload)
+    cache_before, runs_before, charged_before = (
+        dict(cache.values),
+        len(runner.calls),
+        _refresh_counter(repos, pub["id"]),
+    )
+
+    assert charged_before >= 1
+    assert live.next_allowed_at(pub, VIEWER) is None
+
+    with pytest.raises(SourceAccessRefusal):
+        live.refresh_viewer(pub, viewer=VIEWER, http_request=_in_session("sess_pat"))
+
+    assert cache.values == cache_before
+    assert len(runner.calls) == runs_before
+    assert _refresh_counter(repos, pub["id"]) == charged_before
+
+
+@pytest.mark.parametrize("request_factory", [lambda: None, lambda: _in_session("sess_web")], ids=["browser", "person"])
+def test_a_person_still_gets_the_cached_viewer_rows(svc, repos, bq_passthrough, runner, monkeypatch, request_factory):
+    from src.artifacts.agent_access import read_query
+
+    live = bq_passthrough
+    pub = _bq_viewer_artifact(svc, repos, live, monkeypatch)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    runs_before = len(runner.calls)
+
+    out = read_query(pub, "sessions", level="read", viewer=VIEWER, live=live, http_request=request_factory())
+
+    assert out["rows"] == [[1]]
+    assert len(runner.calls) == runs_before
+
+
+def test_an_artifact_without_bigquery_is_not_session_checked(svc, repos, bq_passthrough, monkeypatch):
+    from src.artifacts.agent_access import read_query
+
+    live = bq_passthrough
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *a, **k: None)
+    pub = _artifact(svc, repos, mode="viewer")
+    live.refresh_viewer(pub, viewer=VIEWER)
+
+    out = read_query(pub, "revenue", level="read", viewer=VIEWER, live=live, http_request=_in_session("sess_pat"))
+    assert out["rows"] == [[1]]
+
+
+def _bq_shared_artifact(svc, repos, live, table="web_sessions"):
+    pub = _artifact(svc, repos, mode="shared", remote_allowed=True)
+    live.store.objects[repos["pub"].get_version(pub["id"], 1)["queries_key"]] = json.dumps(
+        {"schema": 1, "queries": [{"name": "sessions", "sql": f"SELECT 1 AS n FROM {table}", "max_rows": 10}]}
+    ).encode()
+    return pub
+
+
+def _service_mode(monkeypatch):
+    _set_table_modes(monkeypatch, web_sessions="service", mat_sessions="service")
+
+
+def _passthrough_mode(monkeypatch):
+    _set_table_modes(monkeypatch, web_sessions="passthrough", mat_sessions="passthrough")
+
+
+def test_a_service_mode_shared_snapshot_is_refused_once_passthrough_is_on(svc, repos, live, monkeypatch):
+    from src.artifacts.agent_access import read_query
+    from src.source_access.refusals import SourceAccessRefusal
+
+    live._catalog = BigQueryCatalog()
+    pub = _bq_shared_artifact(svc, repos, live)
+    _service_mode(monkeypatch)
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert live.snapshot(pub, "sessions")["rows"] == [[1]]
+
+    _passthrough_mode(monkeypatch)
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact: None)
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        live.snapshot(pub, "sessions")
+    assert exc.value.reason == "passthrough_path_unsupported"
+    with pytest.raises(SourceAccessRefusal):
+        read_query(pub, "sessions", level="read", viewer=None, live=live)
+
+
+def test_a_shared_snapshot_over_a_materialized_bigquery_table_is_refused_in_passthrough(svc, repos, live, monkeypatch):
+    from src.source_access.refusals import SourceAccessRefusal
+
+    live._catalog = BigQueryCatalog()
+    pub = _bq_shared_artifact(svc, repos, live, table="mat_sessions")
+    _service_mode(monkeypatch)
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert live.snapshot(pub, "sessions")["rows"] == [[1]]
+
+    _passthrough_mode(monkeypatch)
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        live.snapshot(pub, "sessions")
+    assert exc.value.reason == "passthrough_path_unsupported"
+
+
+@pytest.mark.parametrize("table", ["web_sessions", "mat_sessions"])
+def test_the_shared_manifest_withholds_service_counts_of_bigquery_data_in_passthrough(
+    svc, repos, live, runner, monkeypatch, table
+):
+    live._catalog = BigQueryCatalog()
+    pub = _bq_shared_artifact(svc, repos, live, table=table)
+    _service_mode(monkeypatch)
+    live.refresh_shared(pub, actor_user_id="u1")
+    served = live.manifest_for(pub)["queries"][0]
+    assert served["row_count"] == 1
+
+    _passthrough_mode(monkeypatch)
+    entry = live.manifest_for(pub)["queries"][0]
+
+    assert entry["row_count"] is None
+    assert entry["truncated"] is False
+    assert entry["last_error"] is None
+
+
+def test_the_shared_manifest_keeps_counts_without_bigquery_in_passthrough(svc, repos, live, monkeypatch):
+    live._catalog = BigQueryCatalog()
+    pub = _artifact(svc, repos, mode="shared")
+    _service_mode(monkeypatch)
+    live.refresh_shared(pub, actor_user_id="u1")
+    _passthrough_mode(monkeypatch)
+
+    assert live.manifest_for(pub)["queries"][0]["row_count"] == 1
+
+
+def test_a_shared_snapshot_without_bigquery_is_still_served_in_passthrough(svc, repos, live, monkeypatch):
+    live._catalog = BigQueryCatalog()
+    pub = _artifact(svc, repos, mode="shared")
+    _service_mode(monkeypatch)
+    live.refresh_shared(pub, actor_user_id="u1")
+    _passthrough_mode(monkeypatch)
+
+    assert live.snapshot(pub, "revenue")["rows"] == [[1]]
+
+
+def test_a_viewer_entry_cached_in_service_mode_is_not_served_in_passthrough(svc, repos, live, runner, monkeypatch):
+    live._catalog = BigQueryCatalog()
+    pub = _bq_viewer_artifact(svc, repos, live, monkeypatch)
+    _service_mode(monkeypatch)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert live.snapshot(pub, "sessions", viewer=VIEWER)["rows"] == [[1]]
+
+    _passthrough_mode(monkeypatch)
+
+    assert live.snapshot(pub, "sessions", viewer=VIEWER) is None
+    assert live.manifest_for(pub, viewer=VIEWER)["queries"][0]["row_count"] is None
+    assert live.next_allowed_at(pub, VIEWER) is None
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert live.snapshot(pub, "sessions", viewer=VIEWER)["rows"] == [[1]]
+
+
+def test_a_viewer_entry_cached_in_passthrough_stays_served_after_switching_back(svc, repos, live, monkeypatch):
+    live._catalog = BigQueryCatalog()
+    pub = _bq_viewer_artifact(svc, repos, live, monkeypatch)
+    _passthrough_mode(monkeypatch)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    _service_mode(monkeypatch)
+
+    assert live.snapshot(pub, "sessions", viewer=VIEWER)["rows"] == [[1]]
+
+
+def test_a_shared_snapshot_is_refused_when_only_its_own_table_turns_passthrough(svc, repos, live, monkeypatch):
+    from src.source_access.refusals import SourceAccessRefusal
+
+    live._catalog = BigQueryCatalog()
+    pub = _bq_shared_artifact(svc, repos, live)
+    _service_mode(monkeypatch)
+    live.refresh_shared(pub, actor_user_id="u1")
+    _set_table_modes(monkeypatch, web_sessions="passthrough")
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact: None)
+
+    with pytest.raises(SourceAccessRefusal):
+        live.snapshot(pub, "sessions")

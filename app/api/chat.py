@@ -96,6 +96,7 @@ from src.repositories import (
     user_journey_repo,
 )
 from src.session_purge import PurgeReport, purge_chat_sessions
+from src.source_access.session_origin import origin_for_request
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -474,6 +475,7 @@ async def create_session(
             preview_skill=body.preview_skill.model_dump() if body.preview_skill else None,
             profile_context=context_text,
             profile_context_json=bound.binding.as_dict() if bound is not None else None,
+            origin=await asyncio.to_thread(origin_for_request, request, user),
         )
     except ConcurrencyCapHit as exc:
         raise _concurrency_cap_http(exc) from exc
@@ -1213,6 +1215,7 @@ async def open_in_full_chat(
     # `create_session` makes for a "Discuss in Agnes" session.
     context_text = await asyncio.to_thread(render_profile_context, ARTIFACT_DISCUSS_SLUG, {"artifact_id": ref}, user)
     mgr = _get_manager(request)
+    origin = await asyncio.to_thread(origin_for_request, request, user)
 
     async def _create_discuss():
         return await mgr.create_session(
@@ -1227,6 +1230,7 @@ async def open_in_full_chat(
             # EMPTY companion whose runner the retry below released would
             # otherwise be archived by the create that copies it.
             keep_session_ids={chat_id},
+            origin=origin,
         )
 
     try:

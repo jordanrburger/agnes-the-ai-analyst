@@ -216,6 +216,7 @@ def read_query(
     live: Any = None,
     hold_version: int | None = None,
     schedule_review: bool = True,
+    http_request: Any = None,
 ) -> dict:
     """One published query's current result, as ``viewer`` would see it.
 
@@ -291,9 +292,11 @@ def read_query(
         hold = viewer_hold(artifact, number) if schedule_review else viewer_hold(artifact, number, schedule=False)
         if hold is not None:
             raise hold_error(hold)
+        if http_request is not None:
+            live.require_person_session(artifact, viewer, http_request)
         snapshot = live.snapshot(artifact, name, viewer=viewer)
         if snapshot is None:
-            refreshed = live.refresh_viewer(artifact, viewer=viewer)
+            refreshed = live.refresh_viewer(artifact, viewer=viewer, http_request=http_request)
             snapshot = (refreshed.get("results") or {}).get(name)
     else:
         raise ArtifactError("data_disabled", 409, f"unsupported data mode {mode!r}")

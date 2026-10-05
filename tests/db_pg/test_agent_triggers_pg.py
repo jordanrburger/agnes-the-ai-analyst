@@ -346,6 +346,7 @@ class TestFire:
         assert p["owner_email"] == "owner@test.com"
         assert p["agent_id"] == "ag_coder"
         assert p["mode"] == "fresh"
+        assert p["origin"] == "webhook"
         assert "T-42" in p["prompt"]
         assert "<untrusted_external_content>T-42</untrusted_external_content>" in p["prompt"]
         assert p["metadata"] == {

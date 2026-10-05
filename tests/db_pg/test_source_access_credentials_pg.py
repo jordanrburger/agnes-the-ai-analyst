@@ -1,0 +1,437 @@
+from __future__ import annotations
+
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+
+from connectors.mcp.oauth_client import OAuthTokenError, OAuthTransportError, TokenSet
+from src.source_access import credentials
+from src.source_access.refusals import SourceAccessRefusal
+from tests.db_pg._schema_replay import migrate_to_head
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CONN = "bigquery"
+INVALID_GRANT = "token refresh failed (HTTP 400): invalid_grant: Token has been expired or revoked."
+
+
+class FakeGoogle:
+    def __init__(self):
+        self.calls = 0
+        self.lock = threading.Lock()
+        self.behaviour = lambda rt: TokenSet(f"new-for-{rt}", None, 3599, None)
+        self.delay = 0.0
+
+    def __call__(self, refresh_token):
+        with self.lock:
+            self.calls += 1
+        if self.delay:
+            time.sleep(self.delay)
+        return self.behaviour(refresh_token)
+
+
+@pytest.fixture
+def env(pg_engine, monkeypatch):
+    monkeypatch.setenv("AGNES_VAULT_KEY", "TWMxHbnAmXbo9lHXNfLC8_ItqIYWatKQ_rOx1Vgg1yA=")
+    monkeypatch.setenv("AGNES_COORDINATION_BACKEND", "memory")
+    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    migrate_to_head(cfg)
+    with pg_engine.begin() as conn:
+        for uid in ("u1", "u2"):
+            conn.execute(
+                sa.text("INSERT INTO users (id, email, name) VALUES (:id, :e, :e)"),
+                {"id": uid, "e": f"{uid}@example.com"},
+            )
+
+    from app.coordination.factory import reset_coordination_for_tests
+    from src.repositories.source_user_credentials_pg import SourceUserCredentialsPgRepository
+
+    reset_coordination_for_tests()
+    credentials.reset_for_tests()
+    repo = SourceUserCredentialsPgRepository(pg_engine)
+    monkeypatch.setattr(credentials, "_repo", lambda: repo)
+    audits: list[dict] = []
+    monkeypatch.setattr(credentials, "log_safe", lambda **kw: audits.append(kw))
+    google = FakeGoogle()
+    monkeypatch.setattr(credentials.google_oauth, "refresh", google)
+    monkeypatch.setattr(credentials, "_LEASE_POLL_INTERVAL_S", 0.01)
+    yield repo, google, audits
+    credentials.reset_for_tests()
+    reset_coordination_for_tests()
+
+
+def _save(repo, uid="u1", *, access="at-1", refresh="rt-1", expires_in=3600):
+    repo.upsert(
+        CONN,
+        uid,
+        access_token=access,
+        refresh_token=refresh,
+        expires_at=None if expires_in is None else datetime.now(UTC) + timedelta(seconds=expires_in),
+        scopes="openid email",
+        subject=f"sub-{uid}",
+        display_key=f"{uid}@example.com",
+    )
+
+
+def _refusal(uid="u1") -> SourceAccessRefusal:
+    with pytest.raises(SourceAccessRefusal) as exc:
+        credentials.get_valid_access_token(uid, CONN)
+    return exc.value
+
+
+def test_fresh_token_is_returned_without_calling_google(env):
+    repo, google, _ = env
+    _save(repo)
+    assert credentials.get_valid_access_token("u1", CONN) == ("at-1", 1)
+    assert google.calls == 0
+
+
+def test_missing_row_refuses_credential_missing_with_connect_url(env):
+    _, google, _ = env
+    r = _refusal()
+    assert r.reason == "credential_missing"
+    assert r.user_id == "u1"
+    assert r.to_detail()["connect_url"] == "https://agnes.example.com/api/source-credentials/bigquery/connect"
+    assert google.calls == 0
+
+
+def test_expired_row_refuses_without_calling_google(env):
+    repo, google, _ = env
+    _save(repo)
+    repo.mark_expired(CONN, "u1")
+    r = _refusal()
+    assert r.reason == "credential_expired"
+    assert r.user_id == "u1"
+    assert "connect_url" in r.to_detail()
+    assert google.calls == 0
+
+
+def test_near_expiry_refreshes_and_persists(env):
+    repo, google, _ = env
+    _save(repo, expires_in=30)
+    google.behaviour = lambda rt: TokenSet("at-new", "rt-rotated", 3599, None)
+    assert credentials.get_valid_access_token("u1", CONN) == ("at-new", 1)
+    row = repo.get(CONN, "u1")
+    assert row["access_token"] == "at-new"
+    assert row["refresh_token"] == "rt-rotated"
+    assert row["expires_at"] > datetime.now(UTC) + timedelta(minutes=50)
+    assert credentials.get_valid_access_token("u1", CONN) == ("at-new", 1)
+    assert google.calls == 1
+
+
+def test_unknown_expiry_refreshes(env):
+    repo, google, _ = env
+    _save(repo, expires_in=None)
+    assert credentials.get_valid_access_token("u1", CONN) == ("new-for-rt-1", 1)
+    assert google.calls == 1
+
+
+def test_refresh_keeps_stored_refresh_token_when_google_does_not_rotate(env):
+    repo, _, _ = env
+    _save(repo, expires_in=10)
+    credentials.get_valid_access_token("u1", CONN)
+    assert repo.get(CONN, "u1")["refresh_token"] == "rt-1"
+
+
+def _hammer(n, uid="u1"):
+    barrier = threading.Barrier(n)
+    results, errors = [], []
+
+    def worker():
+        barrier.wait()
+        try:
+            results.append(credentials.get_valid_access_token(uid, CONN))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    return results, errors
+
+
+def test_eight_concurrent_callers_refresh_exactly_once(env):
+    repo, google, _ = env
+    _save(repo, expires_in=20)
+    google.delay = 0.2
+    results, errors = _hammer(8)
+    assert errors == []
+    assert results == [("new-for-rt-1", 1)] * 8
+    assert google.calls == 1
+
+
+def test_coordination_unavailable_still_single_refresh_per_process(env, monkeypatch):
+    from app.coordination.base import CoordinationUnavailable
+
+    repo, google, _ = env
+    _save(repo, expires_in=20)
+    google.delay = 0.2
+
+    class DownBackend:
+        def lease_acquire(self, *a, **k):
+            raise CoordinationUnavailable("down")
+
+        def lease_release(self, *a, **k):
+            raise CoordinationUnavailable("down")
+
+    monkeypatch.setattr(credentials, "coordination", lambda: DownBackend())
+    results, errors = _hammer(8)
+    assert errors == []
+    assert results == [("new-for-rt-1", 1)] * 8
+    assert google.calls == 1
+
+
+def test_lease_held_elsewhere_does_not_refresh_and_returns_still_valid_token(env, monkeypatch):
+    repo, google, _ = env
+    _save(repo, expires_in=30)
+
+    class HeldElsewhere:
+        def lease_acquire(self, *a, **k):
+            return False
+
+        def lease_release(self, *a, **k):
+            raise AssertionError("must not release a lease it never acquired")
+
+    monkeypatch.setattr(credentials, "coordination", lambda: HeldElsewhere())
+    assert credentials.get_valid_access_token("u1", CONN) == ("at-1", 1)
+    assert google.calls == 0
+
+
+def test_lease_held_elsewhere_with_lapsed_token_refuses_source_unavailable(env, monkeypatch):
+    repo, google, _ = env
+    _save(repo, expires_in=-5)
+
+    class HeldElsewhere:
+        def lease_acquire(self, *a, **k):
+            return False
+
+    monkeypatch.setattr(credentials, "coordination", lambda: HeldElsewhere())
+    r = _refusal()
+    assert r.reason == "source_unavailable"
+    assert google.calls == 0
+
+
+def test_lease_released_after_refresh(env):
+    from app.coordination.factory import coordination
+
+    repo, _, _ = env
+    _save(repo, expires_in=10)
+    credentials.get_valid_access_token("u1", CONN)
+    assert coordination().lease_owner(f"source_cred_refresh:{CONN}:u1") is None
+
+
+def test_invalid_grant_marks_expired_and_refuses(env):
+    repo, google, audits = env
+    _save(repo, expires_in=10)
+
+    def revoked(rt):
+        raise OAuthTokenError(INVALID_GRANT)
+
+    google.behaviour = revoked
+    r = _refusal()
+    assert r.reason == "credential_expired"
+    assert r.user_id == "u1"
+    assert "connect_url" in r.to_detail()
+    assert repo.get(CONN, "u1")["status"] == "expired"
+    assert len(audits) == 1
+    a = audits[0]
+    assert a["action"] == "source_access.token_refresh_failed"
+    assert a["user_id"] == "u1"
+    assert a["resource"] == f"source_credential:{CONN}"
+    assert a["params"]["error"] == "invalid_grant"
+    flat = repr(a)
+    assert "rt-1" not in flat and "at-1" not in flat
+
+    assert _refusal().reason == "credential_expired"
+    assert google.calls == 1
+
+
+def test_invalid_grant_cooldown_holds_when_the_row_could_not_be_marked(env, monkeypatch):
+    repo, google, audits = env
+    _save(repo, expires_in=10)
+
+    def revoked(rt):
+        raise OAuthTokenError(INVALID_GRANT)
+
+    google.behaviour = revoked
+
+    def db_down(*a, **k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(repo, "mark_expired", db_down)
+    assert _refusal().reason == "credential_expired"
+    assert repo.get(CONN, "u1")["status"] == "active"
+    r = _refusal()
+    assert r.reason == "credential_expired"
+    assert r.user_id == "u1"
+    assert google.calls == 1
+    assert len(audits) == 1
+
+
+def test_transport_error_refuses_source_unavailable_and_backs_off(env):
+    repo, google, audits = env
+    _save(repo, expires_in=-1)
+
+    def unreachable(rt):
+        raise OAuthTransportError("token refresh failed: ConnectTimeout")
+
+    google.behaviour = unreachable
+    r = _refusal()
+    assert r.reason == "source_unavailable"
+    assert r.status_code == 502
+    assert r.user_id == "u1"
+    assert repo.get(CONN, "u1")["status"] == "active"
+    assert audits[0]["params"]["error"] == "transport"
+
+    assert _refusal().reason == "source_unavailable"
+    assert google.calls == 1
+
+
+def test_non_oauth_exception_is_source_unavailable_with_cooldown(env):
+    repo, google, _ = env
+    _save(repo, expires_in=-1)
+
+    def ssrf(rt):
+        raise RuntimeError("blocked address")
+
+    google.behaviour = ssrf
+    assert _refusal().reason == "source_unavailable"
+    assert _refusal().reason == "source_unavailable"
+    assert google.calls == 1
+
+
+def test_cooldown_returns_still_valid_token_instead_of_refusing(env):
+    repo, google, _ = env
+    _save(repo, expires_in=30)
+
+    def unreachable(rt):
+        raise OAuthTransportError("down")
+
+    google.behaviour = unreachable
+    assert credentials.get_valid_access_token("u1", CONN) == ("at-1", 1)
+    assert credentials.get_valid_access_token("u1", CONN) == ("at-1", 1)
+    assert google.calls == 1
+
+
+def test_reconnect_clears_cooldown(env):
+    repo, google, _ = env
+    _save(repo, expires_in=-1)
+
+    def unreachable(rt):
+        raise OAuthTransportError("down")
+
+    google.behaviour = unreachable
+    assert _refusal().reason == "source_unavailable"
+    _save(repo, access="at-2", refresh="rt-2", expires_in=-1)
+    google.behaviour = lambda rt: TokenSet(f"new-for-{rt}", None, 3599, None)
+    assert credentials.get_valid_access_token("u1", CONN) == ("new-for-rt-2", 2)
+
+
+def test_cas_loss_to_revocation_refuses_credential_expired(env):
+    repo, google, _ = env
+    _save(repo, expires_in=10)
+
+    def revoked_meanwhile(rt):
+        repo.mark_expired(CONN, "u1")
+        return TokenSet("at-stale", None, 3599, None)
+
+    google.behaviour = revoked_meanwhile
+    r = _refusal()
+    assert r.reason == "credential_expired"
+    assert repo.get(CONN, "u1")["access_token"] == "at-1"
+
+
+def test_cas_loss_to_reconnect_returns_the_reconnected_token(env):
+    repo, google, _ = env
+    _save(repo, expires_in=10)
+
+    def reconnected_meanwhile(rt):
+        _save(repo, access="at-reconnected", refresh="rt-2", expires_in=3600)
+        return TokenSet("at-from-old-generation", None, 3599, None)
+
+    google.behaviour = reconnected_meanwhile
+    assert credentials.get_valid_access_token("u1", CONN) == ("at-reconnected", 2)
+    assert repo.get(CONN, "u1")["access_token"] == "at-reconnected"
+
+
+def test_invalid_grant_does_not_expire_a_concurrent_reconnect(env):
+    repo, google, _ = env
+    _save(repo, expires_in=10)
+
+    def reconnected_then_revoked(rt):
+        _save(repo, access="at-reconnected", refresh="rt-2", expires_in=3600)
+        raise OAuthTokenError(INVALID_GRANT)
+
+    google.behaviour = reconnected_then_revoked
+    assert credentials.get_valid_access_token("u1", CONN) == ("at-reconnected", 2)
+    assert repo.get(CONN, "u1")["status"] == "active"
+
+
+def test_no_refresh_token_and_lapsed_access_token_refuses_expired(env):
+    repo, google, _ = env
+    _save(repo, refresh=None, expires_in=-1)
+    assert _refusal().reason == "credential_expired"
+    assert google.calls == 0
+
+
+def test_no_refresh_token_but_still_valid_returns_it(env):
+    repo, google, _ = env
+    _save(repo, refresh=None, expires_in=30)
+    assert credentials.get_valid_access_token("u1", CONN) == ("at-1", 1)
+    assert google.calls == 0
+
+
+def test_each_user_only_ever_gets_their_own_token(env):
+    repo, google, _ = env
+    _save(repo, "u1", access="at-u1", refresh="rt-u1", expires_in=10)
+    _save(repo, "u2", access="at-u2", refresh="rt-u2", expires_in=10)
+    google.delay = 0.05
+    out: dict[str, list] = {"u1": [], "u2": []}
+
+    def worker(uid):
+        out[uid].append(credentials.get_valid_access_token(uid, CONN))
+
+    threads = [threading.Thread(target=worker, args=(u,)) for u in ("u1", "u2") * 4]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert out["u1"] == [("new-for-rt-u1", 1)] * 4
+    assert out["u2"] == [("new-for-rt-u2", 1)] * 4
+    assert google.calls == 2
+
+
+def test_lock_wait_is_bounded_and_refuses_source_unavailable(env, monkeypatch):
+    repo, google, _ = env
+    _save(repo, expires_in=-1)
+    google.delay = 1.0
+    monkeypatch.setattr(credentials, "_lock_wait_s", lambda: 0.2)
+    first: list = []
+    t = threading.Thread(target=lambda: first.append(credentials.get_valid_access_token("u1", CONN)))
+    t.start()
+    time.sleep(0.1)
+    started = time.monotonic()
+    r = _refusal()
+    waited = time.monotonic() - started
+    t.join(timeout=10)
+    assert r.reason == "source_unavailable"
+    assert r.user_id == "u1"
+    assert waited < 0.8
+    assert first == [("new-for-rt-1", 1)]
+    assert google.calls == 1
+
+
+def test_lock_wait_bound_tracks_the_oauth_timeout():
+    from connectors.mcp.oauth_client import DEFAULT_TIMEOUT_SEC
+
+    assert DEFAULT_TIMEOUT_SEC < credentials._lock_wait_s() <= DEFAULT_TIMEOUT_SEC + 10

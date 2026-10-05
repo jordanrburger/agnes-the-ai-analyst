@@ -555,6 +555,7 @@ class TokenSet:
     refresh_token: Optional[str]
     expires_in: Optional[int]  # seconds; caller converts to an absolute expires_at
     scopes: Optional[str]
+    id_token: Optional[str] = None
 
 
 async def _raise_as_error(
@@ -615,11 +616,13 @@ def _token_set_from_response(body: Dict[str, Any]) -> TokenSet:
     if not access_token:
         raise OAuthTokenError("token response carries no 'access_token'")
     scope = body.get("scope")
+    id_token = body.get("id_token")
     return TokenSet(
         access_token=access_token,
         refresh_token=body.get("refresh_token"),
         expires_in=_coerce_expires_in(body.get("expires_in")),
         scopes=scope if isinstance(scope, str) else None,
+        id_token=id_token if isinstance(id_token, str) else None,
     )
 
 

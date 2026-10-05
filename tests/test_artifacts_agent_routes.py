@@ -77,6 +77,7 @@ class _FakeLive:
     def __init__(self, snapshot: dict | None) -> None:
         self._snapshot = snapshot
         self.calls: list[dict] = []
+        self.session_checks: list[str | None] = []
 
     def snapshot(self, artifact: dict, name: str, *, viewer: dict | None = None) -> dict | None:
         self.calls.append({"name": name, "viewer_id": (viewer or {}).get("id")})
@@ -84,6 +85,9 @@ class _FakeLive:
 
     def manifest(self, artifact: dict):
         return _EmptyManifest()
+
+    def require_person_session(self, artifact: dict, viewer, http_request) -> None:
+        self.session_checks.append(viewer.get("id"))
 
 
 class _EmptyManifest:
@@ -179,6 +183,7 @@ def test_data_query_as_caller_viewer_mode(
     assert body["mode"] == "viewer"
     assert body["row_count"] == 1
     assert fake_live.calls == [{"name": "some_query", "viewer_id": "viewer1"}]
+    assert fake_live.session_checks == ["viewer1"]
 
 
 def test_data_query_refuses_held_version(

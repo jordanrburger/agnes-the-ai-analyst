@@ -96,6 +96,7 @@ from app.resource_types import ResourceType
 from src.agent_credentials import agent_has_git_credential
 from src.audit_helpers import log_safe
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
+from src.source_access.session_origin import origin_for_request
 
 if TYPE_CHECKING:
     from app.chat.marketplace_payload import PluginRoots
@@ -239,7 +240,7 @@ class KaiSessionResponse(BaseModel):
     expires_at: int
 
 
-def _create_session_and_credential(user_email: str) -> tuple[str, str, int]:
+def _create_session_and_credential(user_email: str, origin: str | None = None) -> tuple[str, str, int]:
     """The synchronous DB half of session minting: the ``chat_sessions`` row
     plus the signed token bound to it (via :func:`mint_engine_session_token`,
     so the route and the embedded provider share one claims definition).
@@ -329,6 +330,7 @@ def _create_session_and_credential(user_email: str) -> tuple[str, str, int]:
         user_email=user_email,
         surface=Surface.WEB,
         session_id=str(uuid.uuid4()),
+        origin=origin,
     )
     # The credential is minted against the session (inside the token helper),
     # so resolving it later yields the identity + session without the engine
@@ -455,7 +457,9 @@ def sandbox_profile_fingerprint(session_id: str) -> str:
     # two calls). Found by Devin Review on this PR.
     dependencies=[Depends(reject_keboola_header_credential)],
 )
-async def create_kai_session(response: Response, user: dict = Depends(require_chat_access)) -> KaiSessionResponse:
+async def create_kai_session(
+    response: Response, request: Request, user: dict = Depends(require_chat_access)
+) -> KaiSessionResponse:
     """Create a chat session and mint the engine session token for it.
 
     Authenticated as an ordinary user **who holds the chat grant**: the caller
@@ -479,7 +483,8 @@ async def create_kai_session(response: Response, user: dict = Depends(require_ch
     ("Failed to stop profiling … same thread" → 500 in local dev). Every other
     route in this family is async for the same reason.
     """
-    session_id, token, expires_at = await asyncio.to_thread(_create_session_and_credential, user["email"])
+    origin = await asyncio.to_thread(origin_for_request, request, user)
+    session_id, token, expires_at = await asyncio.to_thread(_create_session_and_credential, user["email"], origin)
     response.headers.update(_NO_STORE)
     return KaiSessionResponse(chat_id=session_id, token=token, expires_at=expires_at)
 

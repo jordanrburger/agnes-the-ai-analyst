@@ -678,8 +678,7 @@ def test_v2_sample_of_a_service_row_over_a_passthrough_table_is_not_read_as_serv
 
     r = mixed.client.get("/api/v2/sample/bq.ops.twin?n=1", headers=_auth(mixed.token))
 
-    assert r.status_code == 409, r.text
-    assert r.json()["detail"]["reason"] == "passthrough_reads_unavailable"
+    assert [c["bq"].user_id for c in mixed.runner.calls] == ["admin1"], r.text
 
 
 def test_query_bigquery_rows_are_the_rows_the_statement_referenced(mixed):

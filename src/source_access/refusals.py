@@ -18,7 +18,6 @@ REASONS: frozenset[str] = frozenset(
         "protected_in_source",
         "source_unavailable",
         "mixed_enforcement_unsupported",
-        "passthrough_reads_unavailable",
     }
 )
 
@@ -26,7 +25,6 @@ _DEFAULT_STATUS: dict[str, int] = {
     "cross_source_passthrough_unsupported": 400,
     "mixed_enforcement_unsupported": 400,
     "source_unavailable": 502,
-    "passthrough_reads_unavailable": 409,
 }
 
 _DEFAULT_HINT: dict[str, str] = {
@@ -39,10 +37,6 @@ _DEFAULT_HINT: dict[str, str] = {
     "passthrough_path_unsupported": "This access path is not available for this source. Use /api/query or the MCP query tool.",
     "protected_in_source": "Some requested columns are protected in the source. Remove the named columns from your query, or ask the data owner for access.",
     "source_unavailable": "The source could not be reached. Retry later.",
-    "passthrough_reads_unavailable": (
-        "This BigQuery table reads as each person, and delegated reads are not enabled on this instance. "
-        "Ask an admin to switch the table or its connection back to service mode."
-    ),
     "mixed_enforcement_unsupported": (
         "This statement reads BigQuery tables that run under different identities: some as each person "
         "(passthrough), some as the service account. Split the query so each part reads tables of one mode, "

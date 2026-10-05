@@ -104,6 +104,12 @@ has **Plugin packages**. These are downloadable zip files of the plugins you
 have access to, which you can upload as personal plugins in Cowork. For live
 data, use the connector.
 
+## Reading BigQuery with your own Google account
+
+If your organization has {{ brand }} read BigQuery with each person's own
+Google account, connect yours once. See
+[Connecting your Google account for BigQuery](/documentation/connect-bigquery-account).
+
 ## Keeping your access safe
 
 - **Treat the connector URL as private.** The setup page asks you not to share

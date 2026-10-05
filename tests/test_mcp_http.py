@@ -590,6 +590,7 @@ class TestToolRegistration:
             # `agnes library list|show|add|remove`).
             "chat_suggestions",
             "whoami",
+            "source_credentials_status",
             "library_list",
             "library_show",
             "library_add",

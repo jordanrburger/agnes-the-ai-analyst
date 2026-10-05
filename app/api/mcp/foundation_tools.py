@@ -649,6 +649,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # task 7). Triple-surface with GET /api/me + `agnes whoami` (top-level
     # alias of `agnes auth whoami`).
     "whoami",
+    "source_credentials_status",
     # Unified Library — read/write parity with `agnes library list|show|
     # add|remove` and GET/POST/DELETE /api/library* (spec §5.1-§5.2,
     # desktop/web IA parity task 13). `stack_browse`/`marketplace_search`
@@ -3724,6 +3725,29 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True)
+    async def source_credentials_status() -> dict:
+        """Whether YOUR own account is connected for each data source that reads as you.
+
+        When BigQuery runs in passthrough mode every read uses the asking
+        person's own Google credential, and a query from someone who has not
+        connected is refused with ``credential_missing``. Call this to check
+        before (or after) such a refusal.
+
+        Returns ``{"sources": [{"connection", "connected", "status",
+        "display_key", "updated_at", "required"}]}`` — ``status`` is
+        ``active`` / ``expired`` / ``not_connected``, ``display_key`` the
+        connected account's email, ``required`` whether the source refuses
+        unconnected readers. Never returns token material. To connect, the
+        person opens the ``connect_url`` from a refusal (or runs
+        ``agnes sources connect bigquery``) in their own browser; a tool
+        cannot do it for them.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/source-credentials", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return {"sources": r.json()}
 
     @tool(read_only=True)
     async def whoami() -> dict:

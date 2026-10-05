@@ -130,6 +130,25 @@ class TestSupportSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestSourceCredentialsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/source-credentials",
+        "DELETE /api/source-credentials/{connection}",
+    }
+
+    def test_status_and_idempotent_disconnect(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        r = c.get("/api/source-credentials", headers=h)
+        d = c.delete("/api/source-credentials/bigquery", headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
+            assert d.status_code == 501
+            return
+        assert r.status_code == 200, r.text
+        assert [row["connection"] for row in r.json()] == ["bigquery"]
+        assert d.status_code == 204
+
+
 class TestOtlpHeadersSmoke:
     """The OTLP trace collector's auth headers, a ``system_secrets`` vault row
     (a frozen pre-A3 pair), so the round trip works on both backends.
@@ -4572,6 +4591,8 @@ KNOWN_UNTESTED = {
     "GET /api/mcp/sources/{source_id}/oauth/authorize",
     "GET /api/mcp/oauth-client/callback",
     "DELETE /api/mcp/sources/{source_id}/oauth/connection",
+    "GET /api/source-credentials/{connection}/connect",
+    "GET /api/source-credentials/callback",
     "POST /api/admin/mcp-tools",
     "POST /api/admin/mcp-tools/{tool_id}/grants",
     "PUT /api/admin/mcp-sources/{source_id}",
