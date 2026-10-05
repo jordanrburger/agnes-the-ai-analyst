@@ -430,10 +430,15 @@ def _validate_ai_section(sections: dict[str, dict[str, Any]]) -> None:
     )
 
 
-def _refuse_ambiguous_model_regions(patch: dict) -> None:
+def _refuse_ambiguous_model_regions(before: dict, sections: dict[str, dict[str, Any]]) -> None:
+    patch_ai = sections.get("ai")
+    patch_vertex = patch_ai.get("vertex") if isinstance(patch_ai, dict) else None
+    patch = patch_vertex.get("model_regions") if isinstance(patch_vertex, dict) else None
+    if not isinstance(patch, dict):
+        return
     from connectors.llm.vertex_provider import base_model_id
 
-    current_ai = _load_current_instance_yaml().get("ai")
+    current_ai = before.get("ai")
     current_vertex = current_ai.get("vertex") if isinstance(current_ai, dict) else None
     current = current_vertex.get("model_regions") if isinstance(current_vertex, dict) else None
     merged = dict(current) if isinstance(current, dict) else {}
@@ -468,7 +473,6 @@ def _validate_ai_vertex_model_regions(sections: dict[str, dict[str, Any]]) -> No
         )
     from connectors.llm.vertex_provider import base_model_id, is_valid_vertex_region
 
-    _refuse_ambiguous_model_regions(model_regions)
     for model, region in model_regions.items():
         if region is None:
             continue
@@ -6543,6 +6547,7 @@ async def update_server_config(
 
         # Same snapshot, same lock: only a value this save CHANGES is held to the sink rules.
         _validate_sink_values_in_patch(before, request.sections)
+        _refuse_ambiguous_model_regions(before, request.sections)
 
         # Blast-radius gate, INSIDE the lock and before any write: `before` is
         # the snapshot the merge below is computed from, so the count the
