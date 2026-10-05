@@ -348,3 +348,39 @@ def test_a_publish_racing_the_update_conflicts_only_that_example(state_backend, 
     body = c.post(ENDPOINT, headers=admin).json()
     assert body["conflicts"] == ["runbook"]
     assert body["updated"] == ["data-report"]
+
+
+def test_an_unrelated_artifact_with_the_slug_keyword_does_not_block_the_import(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    other = c.post(
+        "/api/artifacts",
+        json={"html": "<h1>Mine</h1><p>Unrelated.</p>", "keywords": ["agnes-example:runbook"]},
+        headers=admin,
+    )
+    assert other.status_code == 201, other.text
+    other_id = other.json()["id"]
+
+    body = c.post(ENDPOINT, headers=admin).json()
+    assert "runbook" in body["imported"] and body["conflicts"] == []
+    assert _row("runbook")["artifact_id"] != other_id
+    assert c.get(f"/api/artifacts/{other_id}", headers=admin).json()["head_version"] == 1
+
+
+def test_content_changed_in_place_under_the_recorded_version_is_a_conflict(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    c.post(ENDPOINT, headers=admin)
+    artifact_id = _row("runbook")["artifact_id"]
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_versions SET html_sha256 = 'edited' WHERE artifact_id = :id AND number = 1"),
+            {"id": artifact_id},
+        )
+
+    body = c.post(ENDPOINT, headers=admin).json()
+    assert body["conflicts"] == ["runbook"] and "runbook" not in body["skipped"]
