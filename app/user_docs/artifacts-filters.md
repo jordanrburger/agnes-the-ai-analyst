@@ -19,13 +19,15 @@ and the current page keeps working exactly as before.
 
 A short list of places beside the artifacts says where you are and how many
 artifacts each holds: **All I can see**, **My work** (what you own), **Shared
-with me** (what was sent to you or one of your groups), **Watching**,
-**Trash**, and for admins **All on instance**. Under them, **My tags** lists
-the tags you put on artifacts, most used first, and opens each one as its own
-list; only you see your tags. **Design systems** at the bottom opens the
-design systems your artifacts can use. On a narrow screen the same list opens
-from a single menu above the artifacts. Moving to another place keeps your
-search and filters.
+with me** (what was sent to you or one of your groups), **Watching**, and for
+admins **All on instance**. The **Tags** section under them lists the tags you
+put on artifacts, most used first, and opens each one as its own list; only you
+see your tags. At the bottom, **Design systems** lists the design systems your
+artifacts can use, with a link to each one's style guide; **New design system**
+creates one there, and admins can add the starter set that ships with {{ brand
+}}. **Trash** sits beside it. On a narrow screen the same list opens from a
+single menu above the artifacts. Moving to another place keeps your search and
+filters.
 
 **Shared with me** leaves out what everyone on {{ brand }} can open; those are
 in **All I can see**.

@@ -280,6 +280,48 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All I can see')
   })
 
+  it('Design systems open inside the page, and a new one is created from a side panel', async () => {
+    const user = userEvent.setup()
+    const created: unknown[] = []
+    const { history } = mount({
+      'GET /api/design-systems': () =>
+        json({
+          data: [
+            {
+              id: 'ds_1',
+              slug: 'exec-report',
+              name: 'Executive Report',
+              description: 'Navy and gold',
+              owner_email: 'ada@example.com',
+              guide_url: 'https://artifacts.example.com/ds/exec-report',
+              head_version: 2,
+            },
+          ],
+          reader_host_configured: true,
+        }),
+      'POST /api/design-systems': async (req) => {
+        created.push(await req.json())
+        return json({ id: 'ds_2', slug: 'board-pack', name: 'Board pack' }, 201)
+      },
+    })
+    await screen.findByText('Rough notes')
+    await user.click(screen.getAllByRole('link', { name: /^Design systems/ })[0] as HTMLElement)
+    await waitFor(() => expect(history.location.search).toContain('view=design-systems'))
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Design systems')
+    expect(await screen.findByText('Executive Report')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Style guide/ })).toHaveAttribute(
+      'href',
+      'https://artifacts.example.com/ds/exec-report',
+    )
+    await user.click(screen.getByRole('button', { name: 'New design system' }))
+    await user.type(await screen.findByLabelText('Name'), 'Board pack')
+    expect(screen.getByLabelText('Short name for links')).toHaveValue('board-pack')
+    await user.click(screen.getByRole('button', { name: 'Create' }))
+    await waitFor(() =>
+      expect(created).toEqual([{ slug: 'board-pack', name: 'Board pack', description: null }]),
+    )
+  })
+
   it('offers All on instance only to admins, and falls back for everyone else', async () => {
     mount({}, '/artifacts-filters?view=instance')
     await screen.findByText('Rough notes')
@@ -369,14 +411,11 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.getByText('Pricing sketch')).toBeInTheDocument()
   })
 
-  it('your tags sit in the sidebar and open as their own list; Design systems is linked', async () => {
+  it('your tags sit in their own sidebar section and open as their own list', async () => {
     const user = userEvent.setup()
     const { history } = mount()
     await screen.findByText('Rough notes')
-    expect(screen.getAllByRole('link', { name: /Design systems/ })[0]).toHaveAttribute(
-      'href',
-      '/artifacts/design-systems',
-    )
+    expect(screen.getByRole('heading', { level: 2, name: 'Tags' })).toBeInTheDocument()
     await user.click(screen.getAllByRole('link', { name: /^to-read/ })[0] as HTMLElement)
     await waitFor(() => expect(history.location.search).toContain('tag=to-read'))
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('to-read')

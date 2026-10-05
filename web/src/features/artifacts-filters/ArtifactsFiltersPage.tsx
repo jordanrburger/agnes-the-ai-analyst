@@ -21,6 +21,12 @@ import { T } from '../artifacts-preview/styles'
 import type { ArtifactRowData, FacetQuery } from '../artifacts-preview/types'
 import { KEYS, NEW_ARTIFACT_PATH, WATCHES_PATH, artifactsFiltersApi, type FiltersApi } from './api'
 import { ArtifactCard, columns, openHref, type RowContext } from './columns'
+import {
+  DesignSystemsList,
+  NewDesignSystemPanel,
+  matchesDesignSystem,
+  type DesignSystemRow,
+} from './DesignSystems'
 import { NewMenu, SortMenu } from './Menus'
 import { PlacesNav, type PlaceCounts, type TagCount } from './Places'
 import { rowFacets } from './rowFacets'
@@ -49,7 +55,7 @@ import {
 
 const NARROW_QUERY = '(max-width: 760px)'
 const TWO_COLUMN_MIN = 900
-const NAV_WIDTH = 192
+const NAV_WIDTH = 216
 const COMPACT_TABLE_MAX = 1100
 const SEARCH_DELAY_MS = 300
 
@@ -220,11 +226,32 @@ export function ArtifactsFiltersPage({
   }
 
   const query = listQuery(search)
+  const isDesignSystems = place === 'design-systems'
   const list = useQuery({
     queryKey: KEYS.list(query),
     queryFn: () => api.list(query),
     placeholderData: keepPreviousData,
+    enabled: !isDesignSystems,
   })
+  const designSystems = useQuery({
+    queryKey: KEYS.designSystems,
+    queryFn: api.designSystems,
+    staleTime: 30_000,
+  })
+  const allDesignSystems: DesignSystemRow[] = designSystems.data?.data ?? []
+  placeCounts['design-systems'] = designSystems.data?.data.length
+  const designSystemRows = allDesignSystems.filter((row) => matchesDesignSystem(row, search.q))
+  const examples = useQuery({
+    queryKey: KEYS.designSystemExamples,
+    queryFn: api.designSystemExamples,
+    enabled: isAdmin && isDesignSystems,
+    staleTime: Infinity,
+    retry: false,
+  })
+  const installed = new Set(allDesignSystems.map((row) => row.slug))
+  const missingExamples = (examples.data?.data ?? []).filter((e) => !installed.has(e.slug)).length
+  const [newDesignSystemOpen, setNewDesignSystemOpen] = useState(false)
+  const [newDesignSystemError, setNewDesignSystemError] = useState<string | null>(null)
   const loaded = list.data?.data ?? []
   const baseRows = sharedPlace ? loaded.filter(isSentToMe) : loaded
   const truncated = (list.data?.total ?? 0) > ROW_LIMIT
@@ -300,6 +327,38 @@ export function ArtifactsFiltersPage({
   ]
   const bestRelax = relaxCandidates.filter((c) => c.total > 0).sort((a, b) => b.total - a.total)[0]
 
+  const createDesignSystem = useMutation({
+    mutationFn: api.createDesignSystem,
+    onSuccess: (created) => {
+      setNewDesignSystemOpen(false)
+      setNewDesignSystemError(null)
+      toast.success(`Created ${created.name ?? created.slug}`, {
+        description: 'Publish its first version with agnes design-system version.',
+      })
+      return queryClient.invalidateQueries({ queryKey: KEYS.designSystems })
+    },
+    onError: (error) =>
+      setNewDesignSystemError(
+        error instanceof ApiError && error.status === 409
+          ? 'A design system with this short name already exists.'
+          : error instanceof Error
+            ? error.message
+            : 'The design system could not be created.',
+      ),
+  })
+  const importExamples = useMutation({
+    mutationFn: api.importDesignSystemExamples,
+    onSuccess: (result) => {
+      toast.success(`Added ${plural(result.imported.length, 'starter design system')}`)
+      return queryClient.invalidateQueries({ queryKey: KEYS.designSystems })
+    },
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : 'Something went wrong'),
+  })
+  const openNewDesignSystem = () => {
+    setNewDesignSystemError(null)
+    setNewDesignSystemOpen(true)
+  }
   const [needsChannel, setNeedsChannel] = useState(false)
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEYS.all })
   const fail = (error: unknown) => {
@@ -513,6 +572,7 @@ export function ArtifactsFiltersPage({
       isAdmin={isAdmin}
       counts={placeCounts}
       tags={tags}
+      compact={!twoColumn}
       hrefFor={(target: Place) => searchHref(placeSearch(target))}
       tagHref={(tag) => searchHref({ tag })}
       onPlace={(target: Place) => onSearch(goToPlace(search, target))}
@@ -542,13 +602,25 @@ export function ArtifactsFiltersPage({
           }}
         >
           {twoColumn ? (
-            <div style={{ position: 'sticky', top: 16 }}>{nav}</div>
+            <aside
+              aria-label="Artifacts sections"
+              className="tw:sticky tw:top-0 tw:overflow-y-auto"
+              style={{
+                height: '100vh',
+                marginLeft: 'calc(-1 * var(--space-4))',
+                marginTop: 'calc(-1 * var(--space-4))',
+                padding: 'var(--space-4) var(--space-2)',
+                borderRight: `1px solid ${T.border}`,
+              }}
+            >
+              {nav}
+            </aside>
           ) : (
             <div className="tw:@container/section-nav" style={{ maxWidth: 600, width: '100%' }}>
               {nav}
             </div>
           )}
-          <div className="tw:min-w-0">
+          <div className="tw:min-w-0" style={{ maxWidth: 'var(--width-wide)' }}>
             <div
               className="tw:mb-4 tw:flex tw:items-center tw:justify-between tw:gap-2 tw:text-xs"
               style={{ color: T.textMuted }}
@@ -568,20 +640,96 @@ export function ArtifactsFiltersPage({
               <div className="tw:min-w-0">
                 <h1 className="page-title tw:flex tw:items-baseline tw:gap-2">
                   {placeTitle}
-                  {settled && !failed && (
+                  {(isDesignSystems ? designSystems.isSuccess : settled && !failed) && (
                     <span
                       className="tw:text-base tw:font-medium tw:tabular-nums"
                       style={{ color: T.textMuted }}
                     >
-                      {headingCount}
+                      {isDesignSystems
+                        ? search.q
+                          ? `${designSystemRows.length} of ${allDesignSystems.length}`
+                          : allDesignSystems.length
+                        : headingCount}
                     </span>
                   )}
                 </h1>
                 <p className="page-lede">{placeLede}</p>
               </div>
-              {(narrow || nothingAtAll) && <NewMenu />}
+              {isDesignSystems
+                ? narrow && (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="small"
+                      onClick={openNewDesignSystem}
+                    >
+                      New design system
+                    </Button>
+                  )
+                : (narrow || nothingAtAll) && (
+                    <NewMenu
+                      onDesignSystem={() => {
+                        onSearch(placeSearch('design-systems'))
+                        openNewDesignSystem()
+                      }}
+                    />
+                  )}
             </div>
-            {!nothingAtAll && (
+            {isDesignSystems && (
+              <>
+                <div className="fbar fbar--ranked" role="group" aria-label="Find design systems">
+                  <div className="fbar__search" role="search">
+                    <SearchInput
+                      ref={searchRef}
+                      className="fbar__search-input"
+                      role="searchbox"
+                      aria-label="Search design systems"
+                      placeholder="Search design systems"
+                      aria-keyshortcuts="/"
+                      autoComplete="off"
+                      value={draft}
+                      disableDebounce
+                      allowClear
+                      onValueChange={setDraft}
+                    />
+                  </div>
+                  <span className="fbar__end tw:flex tw:items-center tw:gap-2">
+                    {isAdmin && missingExamples > 0 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="small"
+                        disabled={importExamples.isPending}
+                        onClick={() => importExamples.mutate()}
+                      >
+                        Add {plural(missingExamples, 'starter design system')}
+                      </Button>
+                    )}
+                    {!narrow && (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="small"
+                        onClick={openNewDesignSystem}
+                      >
+                        New design system
+                      </Button>
+                    )}
+                  </span>
+                </div>
+                <DesignSystemsList
+                  rows={designSystemRows}
+                  state={
+                    designSystems.isError ? 'failed' : designSystems.isPending ? 'loading' : 'ready'
+                  }
+                  narrow={narrow}
+                  searching={Boolean(search.q)}
+                  onNew={openNewDesignSystem}
+                  onClearSearch={() => onSearch(placeSearch('design-systems'))}
+                />
+              </>
+            )}
+            {!isDesignSystems && !nothingAtAll && (
               <>
                 <div className="fbar fbar--ranked" role="group" aria-label="Find artifacts">
                   <div className="fbar__search" role="search">
@@ -617,7 +765,14 @@ export function ArtifactsFiltersPage({
                   />
                   <span className="fbar__end tw:flex tw:items-center tw:gap-2">
                     <SortMenu search={search} onPatch={patch} />
-                    {!narrow && <NewMenu />}
+                    {!narrow && (
+                      <NewMenu
+                        onDesignSystem={() => {
+                          onSearch(placeSearch('design-systems'))
+                          openNewDesignSystem()
+                        }}
+                      />
+                    )}
                   </span>
                 </div>
                 <FacetChips
@@ -647,7 +802,15 @@ export function ArtifactsFiltersPage({
                 .
               </p>
             )}
-            <div>{body()}</div>
+            {!isDesignSystems && <div>{body()}</div>}
+            <NewDesignSystemPanel
+              key={newDesignSystemOpen ? 'open' : 'closed'}
+              open={newDesignSystemOpen}
+              onOpenChange={setNewDesignSystemOpen}
+              submitting={createDesignSystem.isPending}
+              error={newDesignSystemError}
+              onCreate={(body) => createDesignSystem.mutate(body)}
+            />
           </div>
         </div>
         <Toaster />

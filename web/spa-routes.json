@@ -147,7 +147,8 @@
       "admin": false,
       "legacy": false,
       "stylesheets": ["css/filter_toolbar.css"],
-      "sheet": true
+      "sheet": true,
+      "full_width": true
     },
     {
       "path": "/documentation",

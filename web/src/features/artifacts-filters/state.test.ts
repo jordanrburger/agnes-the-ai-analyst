@@ -55,6 +55,18 @@ describe('validateSearch', () => {
     expect(nextSearch({ data: 'Static', live: true } as never)).toEqual({ live: true })
   })
 
+  it('treats design systems as a place with only a search', () => {
+    expect(validateSearch({ view: 'design-systems', q: 'memo', owner: 'You', live: '1' })).toEqual({
+      view: 'design-systems',
+      q: 'memo',
+    })
+    expect(placeOf({ view: 'design-systems' })).toBe('design-systems')
+    expect(goToPlace({ q: 'pipeline', topic: 'x' }, 'design-systems')).toEqual({
+      view: 'design-systems',
+    })
+    expect(goToPlace({ view: 'design-systems', q: 'memo' }, 'mine')).toEqual({ view: 'mine' })
+  })
+
   it('treats a tag as a place of its own', () => {
     expect(placeOf({ tag: 'to-read' })).toBe('tag')
     expect(validateSearch({ tag: 'a,b' })).toEqual({ tag: 'a' })

@@ -1,9 +1,9 @@
 import { Button, DropdownMenu } from '@keboola/design'
 import { ArrowUpDown, ChevronDown, Plus } from '@keboola/design/icons'
-import { DESIGN_SYSTEMS_PATH, NEW_ARTIFACT_PATH } from './api'
+import { NEW_ARTIFACT_PATH } from './api'
 import { SORT_LABELS, sortOf, type FiltersSearch, type Sort } from './state'
 
-export function NewMenu() {
+export function NewMenu({ onDesignSystem }: { onDesignSystem: () => void }) {
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
@@ -17,9 +17,7 @@ export function NewMenu() {
         <DropdownMenu.Item asChild>
           <a href={NEW_ARTIFACT_PATH}>Artifact</a>
         </DropdownMenu.Item>
-        <DropdownMenu.Item asChild>
-          <a href={DESIGN_SYSTEMS_PATH}>Design system</a>
-        </DropdownMenu.Item>
+        <DropdownMenu.Item onSelect={onDesignSystem}>Design system</DropdownMenu.Item>
       </DropdownMenu.Content>
     </DropdownMenu>
   )

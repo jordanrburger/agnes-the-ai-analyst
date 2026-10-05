@@ -7,9 +7,10 @@
   Drafts tabs with counts, a Live data switch, the Library's Filter menu
   (press F) for owner, agent, keyword, access, last edited and open comments,
   with several values per filter and a count on each, and a Sort that always
-  shows the order in use. Your tags sit under the places and open as their
-  own list, and the page links to design systems. Like the Library, it sits on
-  a white page. Each filter becomes a chip you can edit or remove,
+  shows the order in use. Your tags have their own section under the places
+  and open as their own list, and Design systems opens inside the page, with
+  a side panel to create one and, for admins, the starter set. Like the
+  Library, it sits on a white page. Each filter becomes a chip you can edit or remove,
   and an empty result names the filter to remove. Rows lead with a status dot, show the
   agent that made them, mark live data, open comments and new shares, and their
   menu marks final or draft and moves to or from the trash. Shared with me
@@ -25,7 +26,8 @@
 
 ### Internal
 - A React page can opt into the white page surface the index pages use
-  (`"sheet": true` in `web/spa-routes.json`), and the filter toolbar pattern
+  (`"sheet": true` in `web/spa-routes.json`) and into a full-width container
+  for a page with its own sidebar (`"full_width": true`), and the filter toolbar pattern
   gained the Library's on/off switch (`FacetToggle`) and its tab row
   (`FilterTabs`).
 - The shared React filter menu (`FacetFilter`) can show how many rows each

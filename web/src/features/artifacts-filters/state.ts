@@ -4,13 +4,16 @@ import type { ArtifactRowData, ListQuery } from '../artifacts-preview/types'
 export type Scope = 'all' | 'mine' | 'shared' | 'instance'
 export type Status = 'final' | 'draft' | 'trashed'
 export type Sort = 'updated' | 'created' | 'title' | 'opens' | 'relevance'
-export type Place = 'all' | 'mine' | 'shared' | 'watching' | 'trash' | 'instance' | 'tag'
+export type Place =
+  'all' | 'mine' | 'shared' | 'watching' | 'trash' | 'instance' | 'tag' | 'design-systems'
+
+export const DESIGN_SYSTEMS_VIEW = 'design-systems'
 
 export const FACET_KEYS = ['owner', 'agent', 'topic', 'access', 'edited', 'comments'] as const
 export type FacetKey = (typeof FACET_KEYS)[number]
 
 export type FiltersSearch = {
-  view?: Exclude<Scope, 'all'>
+  view?: Exclude<Scope, 'all'> | typeof DESIGN_SYSTEMS_VIEW
   status?: Status
   q?: string
   watching?: boolean
@@ -27,6 +30,7 @@ export const PLACE_TITLES: Record<Place, string> = {
   trash: 'Trash',
   instance: 'All on instance',
   tag: 'Tagged',
+  'design-systems': 'Design systems',
 }
 
 export const PLACE_DESCRIPTIONS: Record<Exclude<Place, 'tag'>, string> = {
@@ -36,6 +40,8 @@ export const PLACE_DESCRIPTIONS: Record<Exclude<Place, 'tag'>, string> = {
   watching: 'Artifacts you hear about when they get a new version or a comment.',
   trash: 'Artifacts moved to trash. Restoring one brings it back as a draft.',
   instance: 'Every artifact on this instance, private ones included. Only admins see this.',
+  'design-systems':
+    'Looks your artifacts can use: colours, type and components, with a style guide.',
 }
 
 export const STATUS_LABELS: Record<Exclude<Status, 'trashed'>, string> = {
@@ -102,6 +108,10 @@ function joinValues(values: readonly string[]): string | undefined {
 }
 
 export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
+  if (raw.view === DESIGN_SYSTEMS_VIEW) {
+    const q = text(raw.q)
+    return q ? { view: DESIGN_SYSTEMS_VIEW, q } : { view: DESIGN_SYSTEMS_VIEW }
+  }
   const out: FiltersSearch = {}
   const view = SCOPES.find((s) => s === raw.view)
   if (view) out.view = view
@@ -135,10 +145,11 @@ export function nextSearch(next: FiltersSearch): FiltersSearch {
 }
 
 export function scopeOf(search: FiltersSearch): Scope {
-  return search.view ?? 'all'
+  return search.view === DESIGN_SYSTEMS_VIEW ? 'all' : (search.view ?? 'all')
 }
 
 export function placeOf(search: FiltersSearch): Place {
+  if (search.view === DESIGN_SYSTEMS_VIEW) return 'design-systems'
   const scope = scopeOf(search)
   if (search.status === 'trashed') return 'trash'
   if (scope !== 'all') return scope
@@ -152,6 +163,7 @@ export function placeSearch(place: Place): FiltersSearch {
     case 'mine':
     case 'shared':
     case 'instance':
+    case 'design-systems':
       return { view: place }
     case 'watching':
       return { watching: true }
@@ -178,6 +190,7 @@ export function withSelection(search: FiltersSearch, sel: FacetSelection): Filte
 }
 
 export function goToPlace(search: FiltersSearch, place: Place): FiltersSearch {
+  if (place === 'design-systems' || placeOf(search) === 'design-systems') return placeSearch(place)
   const sel = { ...selectionOf(search) }
   if (place === 'shared' && sel.owner) sel.owner = sel.owner.filter((v) => v !== YOU)
   const keep = withSelection(
