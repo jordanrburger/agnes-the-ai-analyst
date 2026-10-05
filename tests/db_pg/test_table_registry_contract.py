@@ -671,7 +671,9 @@ def test_a_non_bigquery_upsert_cannot_take_over_a_bigquery_row(repos, other):
     from src.repository_errors import BigQueryRegistryIdTaken
 
     repo = repos["registry"]
-    repo.register(id="bq.fin.ue", name="ue", source_type="bigquery", bucket="fin", source_table="ue", query_mode="remote")
+    repo.register(
+        id="bq.fin.ue", name="ue", source_type="bigquery", bucket="fin", source_table="ue", query_mode="remote"
+    )
 
     with pytest.raises(BigQueryRegistryIdTaken) as exc:
         repo.register(id="bq.fin.ue", name="ue", source_type=other, query_mode="local")
@@ -684,8 +686,12 @@ def test_a_non_bigquery_upsert_cannot_take_over_a_bigquery_row(repos, other):
 
 def test_a_bigquery_row_may_still_be_rewritten_as_bigquery_and_others_as_anything(repos):
     repo = repos["registry"]
-    repo.register(id="bq.fin.ue", name="ue", source_type="bigquery", bucket="fin", source_table="ue", query_mode="remote")
-    repo.register(id="bq.fin.ue", name="ue2", source_type="bigquery", bucket="fin", source_table="ue", query_mode="remote")
+    repo.register(
+        id="bq.fin.ue", name="ue", source_type="bigquery", bucket="fin", source_table="ue", query_mode="remote"
+    )
+    repo.register(
+        id="bq.fin.ue", name="ue2", source_type="bigquery", bucket="fin", source_table="ue", query_mode="remote"
+    )
     repo.register(id="kb_t", name="kb_t", source_type="keboola", query_mode="local")
     repo.register(id="kb_t", name="kb_t", source_type="bigquery", bucket="fin", source_table="t", query_mode="remote")
 
