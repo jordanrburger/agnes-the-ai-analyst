@@ -242,8 +242,16 @@ A versioned brand kit for Artifacts: design tokens, role aliases, components, an
 _Avoid_: Theme (that is the Agnes UI's colour scheme), brand kit, template (as the name)
 
 **Content system**:
-A versioned guide to a document's structure and wording: its outline (sections in order, each with the question it answers and a word budget), the method for writing it, its voice and banned phrases, and a checklist. It says how an Artifact is composed and written, as a Design system says how it looks; the two are independent. Built-in ones are referenced as `agnes/<slug>@<n>`, Store ones as `<store item id>@<version>`. An Artifact version records the content system it follows, pinned by digest; a new version keeps its base version's content system unless the publish replaces or removes it. A content system authorises nothing: it shapes the document, never what the agent may do.
-_Avoid_: Template, recipe (an SQL query template), writing style, playbook, document type
+A versioned guide to how an Artifact is written, of one of two kinds: a Document type (structure) or a Writing style (sentences). Together with a Design system, which says how an Artifact looks, they are independent axes: an Artifact can carry one of each. Built-in ones are referenced as `agnes/<slug>@<n>`, Store ones as `<store item id>@<version>`. An Artifact version records the content system it follows, pinned by digest; a new version keeps its base version's content system unless the publish replaces or removes it. A content system authorises nothing: it shapes the document, never what the agent may do.
+_Avoid_: Template, recipe (an SQL query template), playbook
+
+**Document type**:
+The kind of Content system that says how a document is composed: its outline (sections in order, each with the question it answers and a word budget), the method for writing it, its voice and banned phrases, and a checklist. An Artifact version records its document type in `content_system`.
+_Avoid_: Template, content type, format
+
+**Writing style**:
+The kind of Content system that says how a document's sentences are written: the languages it covers, sentence and paragraph length limits, rules, words to avoid with what to use instead, before-and-after examples and a checklist. It owns wording and sentence construction, never structure: it cannot remove a section or relax a budget, and facts, numbers and quotes are preserved. An Artifact version records its writing style in `writing_style`, and a check reports where the text breaks its limits.
+_Avoid_: Tone of voice, house style, style guide, theme (that is a Design system or the Agnes UI colour scheme)
 
 **Decision**:
 A record on one Artifact of something decided about it: what was decided and why, its outcome (accepted, rejected or deferred), who decided and when, and the comments it came from. Editors record Decisions and every reader of the Artifact sees them; a later accepted Decision can replace an earlier one, which then reads as superseded. A Decision is a record beside the document and never changes it.

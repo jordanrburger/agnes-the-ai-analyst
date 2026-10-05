@@ -2290,23 +2290,36 @@ afterwards: rename it, push a new version onto it, fork it, or delete it.
 
 ## Content systems
 
-A content system says how an artifact is composed and written, as a design
-system says how it looks; an artifact can carry one of each. It is a payload
+A content system is one of two kinds, told apart by an optional `kind` key in
+its payload (absent means `structure`, so every payload published before the
+key existed resolves and digests unchanged). A **document type**
+(`kind: structure`) says how an artifact is composed; a **writing style**
+(`kind: style`) says how its sentences are written; a design system says how
+it looks. An artifact carries at most one of each, in the separate fields
+`content_system`, `writing_style` and `design_system`; a reference sent in the
+wrong field is `422` with a hint naming the right one, and a published content
+system can never change kind. A document type is a payload
 (`content-system.json`, schema 1, at most 8 KB) with a purpose, when to use
 it, an ordered list of sections (each with an id, a title, the question it
 answers, a presence rule and an optional word budget), a writing method, a
 lead budget, voice rules and banned phrases, visual hints, variants and a
+checklist. A writing style payload instead holds a purpose, `languages`,
+`sentence.max_words_in_lists` / `max_words_in_paragraphs`,
+`paragraph.max_sentences`, an `avoid` list of `{text, use}` pairs, `advisory`
+checks (`passive_voice`, `progressive`), `rules`, before/after `examples` and a
 checklist. The schema refuses unknown keys and any Claude Code
 dynamic-context syntax (`` !`…` `` or a line starting with `!`) in every
 field.
 
 **Where they come from.**
 
-- **Built in.** Nine starters ship in the image: `design-proposal`,
+- **Built in.** Starters ship in the image. Document types: `design-proposal`,
   `data-report`, `findings-report`, `strategy-brief`, `living-register`,
-  `runbook`, `company-strategy`, `product-feature` and `e2e-test-plan`,
-  referenced as `agnes/<slug>@<n>` (the first five are at v2, the rest at
-  v1; every starter carries a worked example under
+  `runbook`, `company-strategy`, `product-feature`, `e2e-test-plan` and
+  `explainer`; writing styles: `plain-language`, `plain-language-cs`,
+  `simple-technical-english`, `simple-technical-english-strict` and
+  `concise-executive`. Referenced as `agnes/<slug>@<n>` (the first five
+  document types are at v2, the rest at v1; every starter carries a worked example under
   `src/content_systems/starters/examples/<slug>.md`, read through
   `starters.example_markdown`). Their sources are
   `src/content_systems/starters/source/*.yaml` with shared fragments;
@@ -2352,7 +2365,10 @@ An inherited content system that changed (digest mismatch), disappeared or is
 no longer visible to the publisher refuses the publish with `409
 content_system_unavailable`; send a new one or clear it. An unknown or
 unauthorised ref is `422 content_system_invalid`. `artifacts.content_system_ref`
-mirrors the served head's version, like `design_system_ref`. Reader-host
+mirrors the served head's version, like `design_system_ref`. `writing_style`
+(MCP `clear_writing_style=true`, CLI `--writing-style` / `--no-writing-style`)
+follows the same contract with `writing_style_ref` / `writing_style_digest`
+and the error codes `writing_style_invalid` and `writing_style_unavailable`. Reader-host
 `/meta` shows a built-in ref to anyone and a Store ref only to a signed-in
 caller.
 
@@ -2377,6 +2393,28 @@ is `413 content_system_too_large`. The result says "Markdown source checked"
 and is not bound to the published HTML. The checker stores and logs nothing
 about the draft; the generic MCP audit (argument hashes) and chat message
 parts still record tool arguments, as for every tool.
+
+A style check (`check_style`, `src/content_systems/style_check.py`) is
+deterministic too. The ref picks the check by the content system's kind, and
+`language` (REST `language`, CLI `--language`, MCP `language`) is the
+document's language. The checker splits sentences with a fixed segmenter
+(`segmenter_version`) that skips code, URLs, headings, tables, block quotes
+and markers and does not split on abbreviations or decimals; list items use
+the list limit, paragraphs the paragraph limit. It reports
+`sentence_too_long`, `paragraph_too_long` and `avoid_word` (with the style's
+replacement as `suggestion`), and `passive_voice` / `progressive` only when
+the document's language is one the style covers: otherwise those checks are
+listed in `skipped_checks` and `effective_language` is `unknown`. Findings are
+warnings. Writing styles and document types combine under the precedence rules
+in `src/content_systems/render.py` (`PRECEDENCE_RULES`): facts are preserved,
+the type owns structure and budgets, the style owns sentence wording and wins
+over a type's voice rule, and a style never removes a section.
+
+The built-in showcase is one article rendered in every built-in style
+(`starters.showcase_renditions()`), with a switcher page (`showcase_html()`).
+An admin publishes the worked examples and the showcase as artifacts by
+importing the examples; the import never duplicates an example or overwrites
+one an editor changed.
 
 ## Agents
 

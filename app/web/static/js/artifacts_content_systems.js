@@ -65,6 +65,13 @@
     }
   })();
 
+  (function renderShowcase() {
+    const src = $("cs-showcase-src");
+    const doc = $("cs-showcase-doc");
+    if (!src || !doc || !window.AgnesMarkdown) return;
+    doc.innerHTML = window.AgnesMarkdown.render(src.textContent);
+  })();
+
   (function tabs() {
     const strip = document.querySelector('.tab-strip[aria-label="Content system views"]');
     if (!strip) return;

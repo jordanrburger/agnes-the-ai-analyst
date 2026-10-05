@@ -2567,3 +2567,46 @@ def test_gallery_card_shows_example_title(web_client, owner_headers, monkeypatch
     monkeypatch.setattr("src.content_systems.starters.example_markdown", lambda slug: "# Zebra Quarterly\n\nbody")
     text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
     assert "Example:" in text and "Zebra Quarterly" in text
+
+
+def test_content_systems_gallery_groups_document_types_and_writing_styles(web_client, owner_headers):
+    from src.content_systems import starters
+    from src.content_systems.schema import content_kind
+
+    latest = starters.latest_versions()
+    types = [s for s in latest if content_kind(s.payload) == "structure"]
+    styles = [s for s in latest if content_kind(s.payload) == "style"]
+    assert styles and types
+    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
+    assert f"Document types ({len(types)})" in text
+    assert f"Writing styles ({len(styles)})" in text
+    assert text.count('class="csg-card"') == len(latest)
+    types_part, styles_part = text.split('id="content-systems-writing-styles"')
+    assert "agnes/data-report@" in types_part and "agnes/plain-language@" not in types_part
+    assert "agnes/plain-language@" in styles_part
+    assert "Languages." in styles_part and "Limits." in styles_part
+
+
+def test_writing_style_detail_shows_limits_avoid_list_and_examples(web_client, owner_headers):
+    from src.content_systems import render, starters
+
+    payload = starters.get("concise-executive", 1).payload
+    r = web_client.get("/artifacts/content-systems/concise-executive", headers=owner_headers)
+    assert r.status_code == 200
+    text = r.text
+    assert "--writing-style agnes/concise-executive@1" in text
+    assert str(payload["sentence"]["max_words_in_paragraphs"]) in text
+    assert payload["avoid"][0]["text"] in text and payload["avoid"][0]["use"] in text
+    assert payload["examples"][0]["before"] in text
+    assert payload["checklist"][0] in text
+    for rule in render.PRECEDENCE_RULES:
+        assert rule in text
+    assert 'id="cs-showcase-doc"' in text and 'id="cs-showcase-src"' in text
+    assert "after an administrator imports the worked examples" in text
+    assert "<h3>Sections</h3>" not in text
+
+
+def test_add_content_system_prompt_asks_for_type_or_style(web_client, owner_headers):
+    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
+    prompt = text.split('id="cs-add-prompt"')[1].split("</textarea>")[0]
+    assert "document type" in prompt and "writing style" in prompt
