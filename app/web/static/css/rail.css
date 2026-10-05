@@ -661,7 +661,7 @@ html[data-ui-layout="rail"] .agnes-search-foot kbd {
     border: 1px solid var(--ds-border);
     border-radius: 5px;
     background: var(--ds-surface-sunken);
-    color: var(--ds-text-muted);
+    color: var(--ds-text-secondary);
     font-family: inherit;
     font-size: 11px;
     line-height: 1.6;
@@ -693,6 +693,10 @@ html[data-ui-layout="rail"] .agnes-search-row {
 }
 html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] {
     background: var(--ds-surface-sunken);
+}
+html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] .agnes-search-row-where,
+html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] .agnes-search-row-sub {
+    color: var(--ds-text-secondary);
 }
 @media (forced-colors: active) {
     html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] {
@@ -1019,6 +1023,13 @@ html[data-ui-layout="rail"] .rail-chatsec + .rail-chatsec {
     margin-top: 0;
 }
 
+html[data-ui-layout="rail"] .rail-chatsec-title {
+    margin: 0;
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+}
+
 html[data-ui-layout="rail"] .rail-chatsec-hd {
     display: flex;
     align-items: center;
@@ -1098,7 +1109,7 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id].active:ho
 
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id]:focus-visible {
     outline: var(--ds-focus-outline);
-    outline-offset: var(--ds-focus-outline-offset);
+    outline-offset: -2px;
 }
 
 /* Conversation label — grows to fill, truncates rather than wrapping. */
@@ -1139,6 +1150,18 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list-status {
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list-status[data-state="running"] {
     background: var(--ds-primary);
     animation: cloud-chat-status-pulse 1.4s ease-in-out infinite;
+}
+
+html[data-ui-layout="rail"] .rail.rail-icon-mode #nav-chats[data-attention]::after {
+    content: "";
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ds-accent-warn-ink);
+    box-shadow: 0 0 0 2px var(--ds-surface);
 }
 
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list-status[data-state="attention"] {
@@ -1235,8 +1258,8 @@ html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn {
     color: var(--ds-text-muted);
     cursor: pointer;
     line-height: 1;
-    padding: 2px 2px;
-    border-radius: 5px;
+    padding: 5px;
+    border-radius: 6px;
 }
 
 html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn svg {
@@ -1258,7 +1281,7 @@ html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn[aria-expanded="true"
 
 html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn:focus-visible {
     outline: var(--ds-focus-outline);
-    outline-offset: var(--ds-focus-outline-offset);
+    outline-offset: -2px;
 }
 
 /* Coarse pointers get no hover event — pin the reveal-on-hover control on.
@@ -1305,6 +1328,9 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list:not(:empty) + .rail-h
 }
 
 html[data-ui-layout="rail"] .rail-history-all {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
     margin-right: -6px;
     padding: 0 6px;
     border-radius: 6px;
@@ -1376,7 +1402,6 @@ html[data-ui-layout="rail"] .rail-admin-nav__sections {
     flex: 1 1 auto;
     min-height: 0;
     margin-top: 6px;
-    padding-right: 2px;
     overflow-y: auto;
     --rail-fade: 20px;
     --rail-fade-top: 0px;
@@ -1458,6 +1483,15 @@ html[data-ui-layout="rail"] .rail-admin-group__label {
 }
 html[data-ui-layout="rail"] .rail-admin-nav__sections .rail-i:focus-visible,
 html[data-ui-layout="rail"] .rail-admin-nav__sections .rail-admin-group__link:focus-visible {
+    outline-offset: -2px;
+}
+html[data-ui-layout="rail"] .rail-logo:focus-visible,
+html[data-ui-layout="rail"] .rail-collapse-toggle:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+}
+html[data-ui-layout="rail"] .rail-user:focus-visible {
+    outline: var(--ds-focus-outline);
     outline-offset: -2px;
 }
 html[data-ui-layout="rail"] .rail-admin-docs {
@@ -1837,7 +1871,6 @@ html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-panel {
 html[data-ui-layout="rail"] .rail-getstarted {
     position: relative;
     flex-shrink: 0;
-    margin-top: 10px;
 }
 
 /* Retired at 5/5. The row exists to move someone through five steps, so
@@ -2382,7 +2415,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         color: var(--ds-primary-dark);
     }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-admin-nav__sections {
-        padding-right: 0;
         -webkit-mask-image: none;
                 mask-image: none;
     }
@@ -2411,8 +2443,8 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         background: var(--rail-hover-bg);
     }
 
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(:has(.is-flyout, .rail-getstarted.is-open)) .rail-i:hover .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(:has(.is-flyout, .rail-getstarted.is-open)):not(:hover) .rail-i:focus-visible .rail-i-label {
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.is-flyout, .rail-getstarted.is-open)) .rail-i:hover .rail-i-label,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.is-flyout, .rail-getstarted.is-open)):not(:hover) .rail-i:focus-visible .rail-i-label {
         position: fixed;
         left: 62px;
         top: var(--rail-chip-y, 50%);
@@ -3375,6 +3407,20 @@ html[data-ui-layout="rail"] .rail-overflow {
 
     html[data-ui-layout="rail"] .rail.is-nav-open .rail-collapsible {
         display: flex;
+    }
+
+    html[data-ui-layout="rail"] .rail-collapsible,
+    html[data-ui-layout="rail"] .rail-history,
+    html[data-ui-layout="rail"] .rail-history-panel,
+    html[data-ui-layout="rail"] .rail-history-body {
+        min-width: 0;
+        max-width: 100%;
+    }
+    html[data-ui-layout="rail"] .rail-foot .rail-i {
+        width: 100%;
+    }
+    html[data-ui-layout="rail"] .rail .rail-i-kbd {
+        display: none;
     }
 
     html[data-ui-layout="rail"] .rail-nav.rail-admin-nav {

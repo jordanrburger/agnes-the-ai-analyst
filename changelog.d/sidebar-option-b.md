@@ -14,7 +14,7 @@
 - **The collapsed sidebar stays collapsed.** Pointing at it no longer slides
   the full sidebar out over the page. Pointing at an icon shows its name
   instead, and an admin section opens its pages in a small menu beside the
-  icons. Collapsing is one choice for the whole product, so switching between
+  icons. The Chats icon shows a dot when a conversation is waiting for you. Collapsing is one choice for the whole product, so switching between
   the app and admin no longer changes the sidebar's width, and the shortcut
   (`Ctrl+\`, `Cmd+\` on a Mac) works while you are typing in a chat.
 

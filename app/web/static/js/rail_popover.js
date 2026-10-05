@@ -35,6 +35,7 @@
       if (!wrap || !toggle) return false;
 
       function setOpen(open) {
+        if (open && window.railMenu) window.railMenu.closeAll();
         if (open && typeof onOpen === "function") onOpen();
         wrap.classList.toggle("is-open", open);
         // `.is-closed` (rail.css) is the ONLY thing that can override the

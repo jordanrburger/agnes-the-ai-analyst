@@ -942,7 +942,7 @@ class TestRailChatHistory:
         rail = text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
         assert 'id="rail-pinned"' not in rail
         assert rail.count('class="rail-chatsec-title"') == 1
-        assert '<span class="rail-chatsec-title">Chats</span>' in rail
+        assert '<div class="rail-chatsec-hd"><h2 class="rail-chatsec-title">Chats</h2><a class="rail-history-all"' in rail, "View all sits beside the heading, not inside it"
         chats = rail.split('id="rail-chats"', 1)[1].split("</section>", 1)[0]
         assert '<a class="rail-history-all" href="/chats">View all</a>' in chats
         assert (

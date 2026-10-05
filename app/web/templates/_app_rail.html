@@ -179,7 +179,8 @@
            before this ever paints) and again on every click. #}
         <button type="button" class="rail-toggle" id="rail-toggle"
                 aria-expanded="true"
-                aria-label="Collapse navigation">
+                aria-label="Collapse navigation"
+                aria-keyshortcuts="Meta+Backslash Control+Backslash">
             {# The panel glyph — a rounded frame plus the divider that marks off
                the sidebar's own column — not a chevron. This control toggles a
                PANEL, and that is the conventional icon for it (VS Code,
@@ -196,7 +197,7 @@
     </div>
 
     <button type="button" class="rail-collapse-toggle" id="rail-collapse-toggle"
-            aria-expanded="false" aria-controls="rail-collapsible" aria-label="Toggle navigation">
+            aria-expanded="false" aria-controls="rail-collapsible" aria-label="Menu">
         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
     </button>
 
@@ -434,7 +435,7 @@
            redirect to `/` on the same condition, so the row simply follows
            that switch the same way `can_agent_profiles` gates Agents below. #}
         {% if can_artifacts %}
-        <a class="rail-i {% if _on_artifacts %}on{% endif %}" href="/artifacts" id="nav-artifacts">
+        <a class="rail-i {% if _on_artifacts %}on{% endif %}" href="/artifacts" id="nav-artifacts"{% if _on_artifacts %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M8 9h8M8 13h8M8 17h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
             <span class="rail-i-label">Artifacts</span>
         </a>
@@ -540,10 +541,10 @@
             </a>
             <div class="rail-history-body" id="rail-history-body">
                 <section class="rail-chatsec" id="rail-chats">
-                    <h2 class="rail-chatsec-hd"><span class="rail-chatsec-title">Chats</span><a class="rail-history-all" href="/chats"{% if _path.startswith('/chats') %} aria-current="page"{% endif %}>View all</a></h2>
+                    <div class="rail-chatsec-hd"><h2 class="rail-chatsec-title">Chats</h2><a class="rail-history-all" href="/chats"{% if _path.startswith('/chats') %} aria-current="page"{% endif %}>View all</a></div>
                     <div class="rail-chatsec-body" id="rail-chats-body">
                         <ul id="pinned-chat-list" class="cloud-chat-list" role="list" aria-label="Pinned"></ul>
-                        <ul id="chat-list" class="cloud-chat-list" role="list"></ul>
+                        <ul id="chat-list" class="cloud-chat-list" role="list" aria-label="Recent"></ul>
                         {# Starts hidden; chat.js (/chat) and rail_history.js
                            (elsewhere) both unhide it only once a fetch resolves with
                            zero sessions, so "No conversations yet" never flashes
@@ -1281,7 +1282,7 @@
     </div>
 </nav>
 {% set _search_pages = [] %}
-{% macro _sp(label, href, where, keywords='', sub='') %}{% set _ = _search_pages.append({'label': label, 'href': href, 'where': where, 'keywords': keywords, 'sub': sub}) %}{% endmacro %}
+{% macro _sp(label, href, where, keywords='', sub='', offnav=False) %}{% set _ = _search_pages.append({'label': label, 'href': href, 'where': where, 'keywords': keywords, 'sub': sub, 'offnav': offnav}) %}{% endmacro %}
 {% if can_chat %}{{ _sp('New chat', '/chat', 'Page', 'start conversation ask question') }}{{ _sp('Chats', '/chats', 'Page', 'conversations history archived') }}{% endif %}
 {% if can_artifacts %}{{ _sp('Artifacts', '/artifacts', 'Page', 'documents pages dashboards reports published') }}{{ _sp('Artifacts › Design systems', '/artifacts/design-systems', 'Page', 'brand theme colors fonts') }}{% endif %}
 {% if can_agent_profiles %}{{ _sp('Agents', '/agents', 'Page', 'assistants') }}{{ _sp('Agents › Schedules', '/agents/schedules', 'Page', 'scheduled runs automations recurring') }}{{ _sp('New agent', '/agents?new=1', 'Page', 'create build agent') }}{% endif %}
@@ -1328,12 +1329,12 @@
 {% if entry['label'] != section['label'] or not section.get('href') %}{{ _sp(section['label'] ~ ' › ' ~ entry['label'], entry['href'], 'Admin', _admin_keywords.get(entry['href'], ''), entry.get('gloss', '')) }}{% endif %}
 {% endfor %}
 {% endfor %}
-{{ _sp('Sync', '/admin/sync', 'Admin', 'sync runs jobs schedule') }}
-{{ _sp('Extraction fleet', '/admin/extraction', 'Admin', 'extraction workers') }}
-{{ _sp('Semantic layer health', '/admin/semantic-layer', 'Admin', 'semantic model definitions metrics') }}
-{{ _sp('Ontology builder', '/admin/ontology', 'Admin', 'ontology entities graph') }}
-{{ _sp('Database backend', '/admin/database', 'Admin', 'database duckdb postgres migrate') }}
-{{ _sp('Store lint', '/admin/store/lint', 'Admin', 'lint checks findings skills') }}
+{{ _sp('Sync', '/admin/sync', 'Admin', 'sync runs jobs schedule', offnav=True) }}
+{{ _sp('Extraction fleet', '/admin/extraction', 'Admin', 'extraction workers', offnav=True) }}
+{{ _sp('Semantic layer health', '/admin/semantic-layer', 'Admin', 'semantic model definitions metrics', offnav=True) }}
+{{ _sp('Ontology builder', '/admin/ontology', 'Admin', 'ontology entities graph', offnav=True) }}
+{{ _sp('Database backend', '/admin/database', 'Admin', 'database duckdb postgres migrate', offnav=True) }}
+{{ _sp('Store lint', '/admin/store/lint', 'Admin', 'lint checks findings skills', offnav=True) }}
 {% endif %}
 <dialog class="agnes-search" id="agnes-search" aria-label="Search"
         data-can-chat="{{ '1' if can_chat else '0' }}"

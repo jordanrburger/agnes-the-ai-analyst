@@ -112,6 +112,11 @@
     function setOpen(open, restoreFocus) {
       if (open === surface.isOpen()) return;
       if (open) closeOthers(surface);
+      if (open && window.railPopover) {
+        document.querySelectorAll(".rail-getstarted.is-open").forEach(function (card) {
+          window.railPopover.close(card);
+        });
+      }
       // While ANY rail surface is open, nothing behind it may open itself.
       // rail.css gates the onboarding card's CSS `:hover` reveal on this: that
       // card sits one row above the Help menu, so the open panel is painted
@@ -395,6 +400,8 @@
   function placeChip(e) {
     var row = e.target && e.target.closest && e.target.closest(".rail-i");
     if (!row) return;
+    var nav = row.closest("nav.rail");
+    if (nav) nav.classList.remove("rail-chip-hidden");
     var box = row.getBoundingClientRect();
     row.style.setProperty("--rail-chip-y", box.top + box.height / 2 + "px");
   }
@@ -407,6 +414,9 @@
         .observe(rail, { attributes: true, attributeFilter: ["class"] });
       rail.addEventListener("pointerover", placeChip);
       rail.addEventListener("focusin", placeChip);
+      rail.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && rail.classList.contains("rail-icon-mode")) rail.classList.add("rail-chip-hidden");
+      });
     }
 
     /* ── The `?` help menu ── */

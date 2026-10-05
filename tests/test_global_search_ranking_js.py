@@ -178,3 +178,14 @@ def test_the_prefilled_question_leaves_the_address_bar():
     seeded = js.split('const _seededQ = new URLSearchParams(window.location.search).get("q");', 1)[1].split("_journeyEndAfterPaint", 1)[0]
     assert '_withoutQ.searchParams.delete("q")' in seeded
     assert "history.replaceState" in seeded
+
+
+def test_admin_mode_suggests_admin_pages_when_idle():
+    pages = PAGES + [
+        {"label": "Overview", "href": "/admin", "where": "Admin", "keywords": "", "sub": ""},
+        {"label": "Sync", "href": "/admin/sync", "where": "Admin", "keywords": "", "sub": "", "offnav": True},
+    ]
+    go_to = next(g for g in _groups("", admin=True, pages=pages) if g["label"] == "Go to")
+    assert [row["title"] for row in go_to["rows"]] == ["People", "Overview"]
+    app_go_to = next(g for g in _groups("", pages=pages) if g["label"] == "Go to")
+    assert [row["title"] for row in app_go_to["rows"]] == ["New chat", "Library"]

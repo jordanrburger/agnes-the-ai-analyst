@@ -114,7 +114,10 @@
       }
       const recent = chats.filter((s) => !s.unattended).slice(0, 5).map(chatRow);
       if (recent.length) groups.push({ label: "Recent chats", rows: recent });
-      const primary = (st.pages || []).filter((p) => p.where === "Page" && p.label.indexOf("›") === -1).map(pageRow);
+      const home = st.admin ? "Admin" : "Page";
+      const primary = (st.pages || [])
+        .filter((p) => p.where === home && !p.offnav && p.label.indexOf("›") === -1)
+        .map(pageRow);
       if (primary.length) groups.push({ label: "Go to", rows: primary });
       return groups;
     }
@@ -198,6 +201,8 @@
   if (!dialog || !input || !list || typeof dialog.showModal !== "function") return;
 
   const askLabel = dialog.dataset.askLabel || "";
+  const railNav = document.querySelector("nav.rail");
+  const inAdmin = !!railNav && railNav.classList.contains("rail-admin-mode");
   const canChat = dialog.dataset.canChat === "1";
   const canArtifacts = dialog.dataset.canArtifacts === "1";
   const canAgents = dialog.dataset.canAgents === "1";
@@ -355,6 +360,7 @@
     const query = input.value.trim();
     const previous = moved && rows[active] ? rows[active].key : null;
     const groups = buildGroups(query, {
+      admin: inAdmin,
       canChat: canChat,
       askLabel: askLabel,
       pages: pages,

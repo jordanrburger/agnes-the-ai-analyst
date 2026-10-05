@@ -283,6 +283,16 @@
     // is deliberately untouched, so the list still reads as a list of
     // conversations rather than of states.
     dot.setAttribute("aria-label", INDICATOR_LABEL[indicator] || "");
+    dot.title = INDICATOR_LABEL[indicator] || "";
+    syncChatsBadge();
+  }
+
+  function syncChatsBadge() {
+    const chats = document.getElementById("nav-chats");
+    if (!chats) return;
+    const n = attentionCount(statusByChat);
+    if (n > 0) chats.dataset.attention = String(n);
+    else delete chats.dataset.attention;
   }
 
   function redecorate(chatId) {
@@ -290,6 +300,7 @@
   }
 
   function syncTitle() {
+    syncChatsBadge();
     const n = attentionCount(statusByChat);
     document.title = n > 0 ? "(" + n + ") " + originalTitle : originalTitle;
   }
