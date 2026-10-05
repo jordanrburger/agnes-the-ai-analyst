@@ -402,6 +402,22 @@ console.log(JSON.stringify({ prevented: forward.prevented, toSecond, wrapped, re
     assert r == {"prevented": True, "toSecond": True, "wrapped": True, "reversed": True}
 
 
+
+def test_tab_a_page_dialog_already_wrapped_is_not_moved_a_second_time():
+    r = _trap(
+        OPEN_OVERLAYS
+        + """
+const s = makeActive(true); let _active = s.active;
+const d = openShareDialog();
+d.save.focus();
+const e = keyEvent('Tab');
+d.first.focus(); e.defaultPrevented = true;
+_onKeyDown(e);
+console.log(JSON.stringify({ stayedOnFirst: document.activeElement === d.first, preventedAgain: e.prevented }));
+"""
+    )
+    assert r == {"stayedOnFirst": True, "preventedAgain": False}
+
 def test_a_menu_inside_the_spotlight_is_visited_once_and_does_not_make_the_tour_step_aside():
     r = _trap(
         """

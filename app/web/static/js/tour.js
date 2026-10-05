@@ -1591,7 +1591,7 @@ function _onKeyDown(e) {
     _endTour(true);
     return;
   }
-  if (e.key === 'Tab' && _active.popover) _trapTab(e);
+  if (e.key === 'Tab' && _active.popover && !e.defaultPrevented) _trapTab(e);
 }
 
 let _listenersAttached = false;
