@@ -1,0 +1,127 @@
+import pytest
+import sqlalchemy as sa
+
+from app.auth.jwt import create_access_token
+from src.repositories import client_sessions_repo, users_repo
+from src.session_telemetry.ingest import ingest
+from tests.db_pg._parity_sweep_util import build_seeded_client
+from tests.session_telemetry_fixtures import batches
+
+SERVICE = {"id": "svc1", "email": "svc@test.com", "kind": "service"}
+PERSON = {"id": "analyst1", "email": "analyst@test.com", "kind": "human"}
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch, pg_engine):
+    monkeypatch.delenv("LOCAL_DEV_MODE", raising=False)
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    users_repo().create_service_account("svc1", "svc@test.com", "Svc")
+    return client, admin_token
+
+
+@pytest.fixture
+def admin_client(env):
+    client, token = env
+    client.headers["Authorization"] = f"Bearer {token}"
+    return client
+
+
+@pytest.fixture
+def analyst_client(env):
+    client, _ = env
+    client.headers["Authorization"] = f"Bearer {create_access_token('analyst1', 'analyst@test.com')}"
+    return client
+
+
+@pytest.fixture
+def analyst_user(env):
+    return {"id": "analyst1", "email": "analyst@test.com"}
+
+
+def _ingest_all(name, user):
+    for signal, body in batches(name):
+        ingest(signal, body, token_user=user, token_id="tok")
+
+
+@pytest.fixture
+def stored_unassigned_session(env):
+    _ingest_all("codex_basic", SERVICE)
+
+
+@pytest.fixture
+def stored_person_session_with_identity(env):
+    _ingest_all("codex_basic", SERVICE)
+    repo = client_sessions_repo()
+    with repo.engine.begin() as conn:
+        conn.execute(sa.text("update client_sessions set owner_user_id = 'analyst1', owner_source = 'token'"))
+
+
+def test_fixture_session_is_unassigned_with_identity(stored_unassigned_session):
+    with client_sessions_repo().engine.connect() as conn:
+        row = conn.execute(sa.text("select owner_user_id, identity_id from client_sessions")).one()
+    assert row[0] is None and row[1] is not None
+
+
+def test_status_lists_counts(admin_client, stored_unassigned_session):
+    r = admin_client.get("/api/admin/telemetry/ingest")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["unassigned_sessions"] == 1 and body["identities"]["unassigned"] == 1
+    assert body["duplicate_summaries"] == 0 and body["batches_last_24h"] >= 1
+
+
+def test_assigning_an_identity_reowns_its_unassigned_sessions(admin_client, stored_unassigned_session, analyst_user):
+    identity = admin_client.get("/api/admin/telemetry/identities", params={"unassigned": True}).json()["identities"][0]
+    assert identity["sessions"] == 1 and identity["user_email"] is None
+    r = admin_client.put(f"/api/admin/telemetry/identities/{identity['id']}", json={"user": analyst_user["email"]})
+    assert r.status_code == 200 and r.json()["reowned_sessions"] == 1
+    assert r.json()["user_id"] == analyst_user["id"] and r.json()["id"] == identity["id"]
+    assert admin_client.get("/api/admin/telemetry/ingest").json()["unassigned_sessions"] == 0
+    listed = admin_client.get("/api/admin/telemetry/identities").json()["identities"][0]
+    assert listed["user_email"] == analyst_user["email"] and listed["assigned_by"] == "admin1"
+    assert admin_client.get("/api/admin/telemetry/identities", params={"unassigned": True}).json()["identities"] == []
+
+
+def test_unassigning_resets_admin_owned_sessions(admin_client, stored_unassigned_session, analyst_user):
+    identity = admin_client.get("/api/admin/telemetry/identities").json()["identities"][0]
+    admin_client.put(f"/api/admin/telemetry/identities/{identity['id']}", json={"user": analyst_user["id"]})
+    assert admin_client.delete(f"/api/admin/telemetry/identities/{identity['id']}").status_code == 204
+    assert admin_client.get("/api/admin/telemetry/ingest").json()["unassigned_sessions"] == 1
+    again = admin_client.get("/api/admin/telemetry/identities").json()["identities"][0]
+    assert again["user_id"] is None and again["assigned_at"] is None
+
+
+def test_a_verified_session_is_never_reowned(admin_client, stored_person_session_with_identity, analyst_user):
+    identity = admin_client.get("/api/admin/telemetry/identities").json()["identities"][0]
+    r = admin_client.put(f"/api/admin/telemetry/identities/{identity['id']}", json={"user": analyst_user["id"]})
+    assert r.json()["reowned_sessions"] == 0
+    with client_sessions_repo().engine.connect() as conn:
+        assert conn.execute(sa.text("select owner_source from client_sessions")).scalar() == "token"
+    admin_client.delete(f"/api/admin/telemetry/identities/{identity['id']}")
+    with client_sessions_repo().engine.connect() as conn:
+        assert conn.execute(sa.text("select owner_source from client_sessions")).scalar() == "token"
+
+
+@pytest.mark.parametrize(
+    "method,path", [("get", "/api/admin/telemetry/ingest"), ("get", "/api/admin/telemetry/identities")]
+)
+def test_non_admins_get_403(analyst_client, method, path):
+    assert getattr(analyst_client, method)(path).status_code == 403
+
+
+def test_unknown_identity_and_unknown_user_are_404(admin_client, stored_unassigned_session):
+    assert (
+        admin_client.put("/api/admin/telemetry/identities/nope", json={"user": "analyst@test.com"}).status_code == 404
+    )
+    assert admin_client.delete("/api/admin/telemetry/identities/nope").status_code == 404
+    identity = admin_client.get("/api/admin/telemetry/identities").json()["identities"][0]
+    assert (
+        admin_client.put(
+            f"/api/admin/telemetry/identities/{identity['id']}", json={"user": "nobody@example.com"}
+        ).status_code
+        == 404
+    )
+
+
+def test_limit_is_bounded(admin_client):
+    assert admin_client.get("/api/admin/telemetry/identities", params={"limit": 501}).status_code == 422

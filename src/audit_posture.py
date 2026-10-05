@@ -851,6 +851,8 @@ POSTURE: dict[str, str] = {
     # request beyond what the aggregate read below already answers.
     "POST /api/telemetry/web-journeys": "exempt:noise",
     "POST /api/otlp/v1/{signal}": "exempt:noise",
+    "PUT /api/admin/telemetry/identities/{identity_id}": "telemetry.identity.assign",
+    "DELETE /api/admin/telemetry/identities/{identity_id}": "telemetry.identity.unassign",
     # -- app.auth.mcp_oauth ----------------------------------------------------
     "POST /api/mcp/oauth/consent": "mcp_oauth.consent_decision",
     # -- app.auth.providers.email ----------------------------------------------
@@ -2216,6 +2218,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_otlp_headers --
     "GET /api/admin/observability/otlp-headers": "observability.otlp_headers.read",
     "GET /api/admin/observability/otlp-status": "observability.otlp_status.read",
+    "GET /api/admin/telemetry/ingest": "telemetry.ingest_status.read",
+    "GET /api/admin/telemetry/identities": "telemetry.identities.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -2246,6 +2250,8 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/sessions/{username}/{session_file}/download",
         "GET /api/admin/sessions/{username}/{session_file}/transcript",
         "GET /api/admin/telemetry/export",
+        "GET /api/admin/telemetry/identities",
+        "GET /api/admin/telemetry/ingest",
         "GET /api/admin/telemetry/summary",
         "GET /api/admin/users/{user_id}/activity",
         "GET /api/admin/users/{user_id}/sessions/download-all",

@@ -406,3 +406,112 @@ class ClientSessionsPgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
+
+    def ingest_status(self) -> dict:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "select max(last_received_at) as last_received_at, count(*) as total, "
+                        "count(*) filter (where last_received_at > now() - interval '24 hours') as last_24h, "
+                        "count(*) filter (where owner_user_id is null) as unassigned, "
+                        "count(*) filter (where owner_source in ('management', 'client')) as claimed "
+                        "from client_sessions"
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            batches = conn.execute(
+                sa.text("select count(*) from telemetry_batches where received_at > now() - interval '24 hours'")
+            ).scalar_one()
+            identities = (
+                conn.execute(
+                    sa.text(
+                        "select count(*) as total, count(*) filter (where user_id is null) as unassigned "
+                        "from client_identities"
+                    )
+                )
+                .mappings()
+                .one()
+            )
+        return {
+            "last_received_at": row["last_received_at"],
+            "sessions": {"total": row["total"], "last_24h": row["last_24h"]},
+            "batches_last_24h": batches,
+            "unassigned_sessions": row["unassigned"],
+            "claimed_sessions": row["claimed"],
+            "identities": {"total": identities["total"], "unassigned": identities["unassigned"]},
+            "duplicate_summaries": 0,
+        }
+
+    def list_identities(self, *, unassigned_only: bool, limit: int) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "select i.*, (select count(*) from client_sessions s where s.identity_id = i.id) as sessions "
+                        "from client_identities i where (:all or i.user_id is null) "
+                        "order by i.last_seen_at desc, i.id limit :limit"
+                    ),
+                    {"all": not unassigned_only, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def get_identity(self, identity_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "select i.*, (select count(*) from client_sessions s where s.identity_id = i.id) as sessions "
+                        "from client_identities i where i.id = :id"
+                    ),
+                    {"id": identity_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def assign_identity(self, identity_id: str, user_id: str, by_user_id: str) -> int | None:
+        with self._engine.begin() as conn:
+            found = conn.execute(
+                sa.text(
+                    "update client_identities set user_id = :u, assigned_by = :by, assigned_at = now() "
+                    "where id = :id returning id"
+                ),
+                {"u": user_id, "by": by_user_id, "id": identity_id},
+            ).first()
+            if found is None:
+                return None
+            return conn.execute(
+                sa.text(
+                    "update client_sessions set owner_user_id = :u, owner_source = 'admin', revision = revision + 1 "
+                    "where identity_id = :id and (owner_source is null or owner_source = 'admin') "
+                    "and owner_user_id is distinct from :u"
+                ),
+                {"u": user_id, "id": identity_id},
+            ).rowcount
+
+    def unassign_identity(self, identity_id: str) -> bool:
+        with self._engine.begin() as conn:
+            found = conn.execute(
+                sa.text(
+                    "update client_identities set user_id = null, assigned_by = null, assigned_at = null "
+                    "where id = :id returning id"
+                ),
+                {"id": identity_id},
+            ).first()
+            if found is None:
+                return False
+            conn.execute(
+                sa.text(
+                    "update client_sessions set owner_user_id = null, owner_source = null, revision = revision + 1 "
+                    "where identity_id = :id and owner_source = 'admin'"
+                ),
+                {"id": identity_id},
+            )
+            return True

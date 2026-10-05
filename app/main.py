@@ -824,6 +824,7 @@ from app.api.observability import router as observability_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
 from app.api.admin_sessions import router as admin_sessions_router
 from app.api.otlp import router as otlp_router
+from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
 from app.api.admin_usage import router as admin_usage_router
 from app.api.admin_usage_summary import router as admin_usage_summary_router
@@ -3592,6 +3593,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_user_sessions_router)
     app.include_router(admin_sessions_router)
     app.include_router(otlp_router)
+    app.include_router(admin_telemetry_ingest_router)
     app.include_router(admin_session_analysis_router)
     app.include_router(admin_usage_router)
     app.include_router(admin_usage_summary_router)

@@ -57,6 +57,12 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/telemetry/ingest": (
+        "reads client_sessions / client_identities, PG-only tables (0197_client_sessions, A3 ratchet)"
+    ),
+    "GET /api/admin/telemetry/identities": (
+        "reads client_sessions / client_identities, PG-only tables (0197_client_sessions, A3 ratchet)"
+    ),
     "GET /api/admin/processes/restarts": (
         "process_restart_requests_repo() is PG-only (0174_process_restart_requests, spec "
         "2026-09-29, A3 ratchet) -- DuckDB has no implementation to resolve; see "
