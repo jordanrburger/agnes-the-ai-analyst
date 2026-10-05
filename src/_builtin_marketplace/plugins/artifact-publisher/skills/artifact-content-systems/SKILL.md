@@ -23,13 +23,19 @@ and checker messages.
 | Reference | Name | What it is for | Brief |
 |---|---|---|---|
 | `agnes/company-strategy@1` | Company strategy | State where the company is going over a planning horizon, what it chooses and declines, and how it will know the direction is working. | [references/company-strategy.md](references/company-strategy.md) |
+| `agnes/concise-executive@1` | Concise executive | Let a decision maker act after reading the first lines. | [references/concise-executive.md](references/concise-executive.md) |
 | `agnes/data-report@2` | Data report | Explain what the data supports and what should follow from it. | [references/data-report.md](references/data-report.md) |
 | `agnes/design-proposal@2` | Design proposal | Help reviewers decide whether and how to change a system. | [references/design-proposal.md](references/design-proposal.md) |
 | `agnes/e2e-test-plan@1` | End-to-end test plan | Plan the validation of complete user journeys so another tester can set up the same environment, run the same scenarios and reach the same verdict. | [references/e2e-test-plan.md](references/e2e-test-plan.md) |
+| `agnes/explainer@1` | Explainer | Teach a reader who is new to the topic. | [references/explainer.md](references/explainer.md) |
 | `agnes/findings-report@2` | Findings report | Report reproducible findings within an explicit scope. | [references/findings-report.md](references/findings-report.md) |
 | `agnes/living-register@2` | Living register | Keep the current state of a bounded set of tracked items (risks, decisions, vendors, incidents) so a reader can see what is open and what changed. | [references/living-register.md](references/living-register.md) |
+| `agnes/plain-language-cs@1` | Srozumitelná čeština | Aby čtenář text pochopil na první přečtení. | [references/plain-language-cs.md](references/plain-language-cs.md) |
+| `agnes/plain-language@1` | Plain language | Let a general reader understand the text on first reading. | [references/plain-language.md](references/plain-language.md) |
 | `agnes/product-feature@1` | Product feature | Define a user-facing capability precisely enough that design, engineering, support and test can each build or check it without asking the author. | [references/product-feature.md](references/product-feature.md) |
 | `agnes/runbook@1` | Runbook | Enable a qualified reader to perform a bounded, repeatable task, verify it and recover without guessing. | [references/runbook.md](references/runbook.md) |
+| `agnes/simple-technical-english-strict@1` | Simple technical English (strict) | A stricter controlled register inspired by controlled-language practice such as ASD-STE100. | [references/simple-technical-english-strict.md](references/simple-technical-english-strict.md) |
+| `agnes/simple-technical-english@1` | Simple technical English | A controlled register inspired by controlled-language practice such as ASD-STE100. | [references/simple-technical-english.md](references/simple-technical-english.md) |
 | `agnes/strategy-brief@2` | Strategy brief | Frame a consequential choice so a reader can decide it. | [references/strategy-brief.md](references/strategy-brief.md) |
 
 Community content systems are Store skills; list every one you may use with

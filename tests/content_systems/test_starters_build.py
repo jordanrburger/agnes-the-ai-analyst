@@ -21,10 +21,16 @@ EXPECTED = {
     "company-strategy",
     "product-feature",
     "e2e-test-plan",
+    "simple-technical-english",
+    "simple-technical-english-strict",
+    "plain-language",
+    "plain-language-cs",
+    "concise-executive",
+    "explainer",
 }
 
 
-def test_the_nine_starters_ship_and_validate():
+def test_the_fifteen_starters_ship_and_validate():
     latest = starters.latest_versions()
     assert {s.slug for s in latest} == EXPECTED
     for s in latest:

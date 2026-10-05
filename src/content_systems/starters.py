@@ -14,6 +14,7 @@ STARTERS_DIR = Path(__file__).resolve().parent / "starters"
 SOURCE_DIR = STARTERS_DIR / "source"
 EXAMPLES_DIR = STARTERS_DIR / "examples"
 FRAGMENTS_FILE = STARTERS_DIR / "fragments.yaml"
+SHOWCASE_DIR = STARTERS_DIR / "showcase" / "data-freshness-alert"
 BUILD_DIR = STARTERS_DIR / "versions"
 MANIFEST_FILE = BUILD_DIR / "manifest.json"
 NAMESPACE = "agnes"
@@ -127,6 +128,10 @@ def example_html(slug: str) -> str | None:
     if not path.is_file():
         return None
     return path.read_text(encoding="utf-8")
+
+
+def showcase_renditions() -> dict[str, str]:
+    return {path.stem: path.read_text(encoding="utf-8") for path in sorted(SHOWCASE_DIR.glob("*.md"))}
 
 
 def latest_versions() -> list[StarterVersion]:
