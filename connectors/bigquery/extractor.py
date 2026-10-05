@@ -944,6 +944,7 @@ def materialize_query(
     output_dir: str,
     max_bytes: Optional[int] = None,
     fetch_timeout_s: Optional[float] = None,
+    lineage: Any = None,
 ) -> Dict[str, Any]:
     """Run `sql` through the DuckDB BigQuery extension and write the result
     to `<output_dir>/data/<table_id>.parquet` atomically.
@@ -1136,7 +1137,15 @@ def materialize_query(
             parquet_hash = h.hexdigest()
 
             size_bytes = tmp_path.stat().st_size
+            if lineage is not None:
+                try:
+                    lineage.before_publish(source_bases.record())
+                except Exception:
+                    tmp_path.unlink(missing_ok=True)
+                    raise
             atomic_publish_finalize(tmp_path, parquet_path)
+            if lineage is not None:
+                lineage.after_publish(source_bases.record())
 
             rows = int(rows)
 

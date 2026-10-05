@@ -148,6 +148,7 @@ def _materialize_table(
     output_dir: str,
     max_bytes: int | None,
     fetch_timeout_s: float | None = None,
+    lineage: Any = None,
 ) -> dict:
     """Thin wrapper around `connectors.bigquery.extractor.materialize_query`
     so the trigger pass can be unit-tested by patching this seam without
@@ -161,6 +162,7 @@ def _materialize_table(
         output_dir=output_dir,
         max_bytes=max_bytes,
         fetch_timeout_s=fetch_timeout_s,
+        lineage=lineage,
     )
 
 
@@ -632,7 +634,6 @@ def _run_materialized_pass(
             if row_source_type == "bigquery":
                 from src.source_access import stored_results
 
-                stored_results.forget_materialized(str(row["id"]))
                 stats = _materialize_table(
                     table_id=ref_name,
                     sql=row["source_query"],
@@ -640,8 +641,8 @@ def _run_materialized_pass(
                     output_dir=bq_output_dir,
                     max_bytes=bq_max_bytes,
                     fetch_timeout_s=bq_fetch_timeout_s,
+                    lineage=stored_results.MaterializedLineage(str(row["id"])),
                 )
-                stored_results.record_materialized(str(row["id"]), stats.get("source_bases"))
             elif row_source_type == "keboola":
                 conn_id = row.get("connection_id")
                 if conn_id not in keboola_clients:

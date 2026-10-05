@@ -135,27 +135,41 @@ def materialized_record(table_id: str) -> Any:
     return (found or {}).get("source_bases")
 
 
-def forget_materialized(table_id: str) -> None:
-    if not _use_pg():
-        return
-    from src.repositories import materialized_result_bases_repo
-
-    try:
-        materialized_result_bases_repo().delete(table_id)
-    except Exception:
-        logger.exception("stored service results: could not clear the record of %s", table_id)
+def _record_union(previous: Any, new: Any) -> list[list[str | None]] | None:
+    old_refs = parse_record(previous)
+    new_refs = parse_record(new)
+    if old_refs is None or new_refs is None:
+        return None
+    return _sorted_record([*old_refs, *new_refs])
 
 
-def record_materialized(table_id: str, source_bases: Any) -> None:
-    if not _use_pg():
-        return
-    from src.repositories import materialized_result_bases_repo
+class MaterializedLineage:
+    def __init__(self, table_id: str) -> None:
+        self.table_id = table_id
 
-    try:
-        valid = parse_record(source_bases) is not None
-        materialized_result_bases_repo().put(table_id, source_bases if valid else None)
-    except Exception:
-        logger.exception("stored service results: could not record the tables of %s", table_id)
+    def before_publish(self, source_bases: Any) -> None:
+        if not _use_pg():
+            return
+        from src.repositories import materialized_result_bases_repo
+
+        repo = materialized_result_bases_repo()
+        previous = (repo.get(self.table_id) or {}).get("source_bases")
+        repo.put(self.table_id, _record_union(previous, source_bases))
+
+    def after_publish(self, source_bases: Any) -> None:
+        if not _use_pg():
+            return
+        from src.repositories import materialized_result_bases_repo
+
+        try:
+            materialized_result_bases_repo().put(
+                self.table_id, source_bases if parse_record(source_bases) is not None else None
+            )
+        except Exception:
+            logger.exception(
+                "stored service results: could not narrow the record of %s; the one written before publish stays",
+                self.table_id,
+            )
 
 
 def materialized_withheld(row: Mapping[str, Any] | None, *, resolver: Any = None) -> bool:

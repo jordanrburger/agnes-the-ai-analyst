@@ -243,7 +243,7 @@ def test_materialized_pass_collects_errors_per_row(system_db, stub_bq, tmp_path)
 
     from app.api import sync as sync_mod
 
-    def _fake(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None):
+    def _fake(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None, lineage=None):
         if table_id == "bad":
             raise RuntimeError("simulated COPY failure")
         return {"rows": 1, "size_bytes": 100, "query_mode": "materialized"}
@@ -538,7 +538,7 @@ def test_materialized_pass_max_bytes_yaml_coercion(
 
     captured = {}
 
-    def _spy(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None):
+    def _spy(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None, lineage=None):
         captured["max_bytes"] = max_bytes
         return {"rows": 1, "size_bytes": 100, "query_mode": "materialized"}
 
@@ -592,7 +592,7 @@ def test_materialized_pass_keys_sync_state_by_id_not_name(
 
     captured = {}
 
-    def _spy(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None):
+    def _spy(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None, lineage=None):
         captured["table_id"] = table_id
         return {"rows": 1, "size_bytes": 100, "query_mode": "materialized"}
 

@@ -264,44 +264,64 @@ def test_stored_profile_of_a_stale_service_parquet_is_refused(stored):
     assert r.status_code == 403, r.text
 
 
-def test_the_materialize_pass_forgets_before_and_records_after(monkeypatch, tmp_path):
-    from app.api import sync as sync_module
-    from src.repositories.sync_state import SyncStateRepository
-    from src.repositories.table_registry import TableRegistryRepository
-    from tests._system_db import migrated_system_db
+class _RecordingLineage:
+    def __init__(self, parquet, *, fail_before=False):
+        self.parquet = parquet
+        self.fail_before = fail_before
+        self.calls: list[tuple] = []
 
-    conn = migrated_system_db(str(tmp_path / "system.duckdb"))
-    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setattr("app.api.sync.table_registry_repo", lambda: TableRegistryRepository(conn))
-    monkeypatch.setattr("app.api.sync.sync_state_repo", lambda: SyncStateRepository(conn))
-    set_bigquery_connection_mode("service")
-    calls: list[tuple] = []
-    monkeypatch.setattr(stored_results, "forget_materialized", lambda tid: calls.append(("forget", tid)))
-    monkeypatch.setattr(stored_results, "record_materialized", lambda tid, bases: calls.append(("record", tid, bases)))
+    def before_publish(self, bases):
+        self.calls.append(("before", bases, self.parquet.read_bytes() if self.parquet.exists() else None))
+        if self.fail_before:
+            raise RuntimeError("record write failed")
 
-    def _materialize(**kwargs):
-        calls.append(("materialize", kwargs["table_id"]))
-        return {"rows": 1, "size_bytes": 1, "hash": "h", "query_mode": "materialized", "source_bases": [SERVICE_BASE]}
+    def after_publish(self, bases):
+        self.calls.append(("after", bases, self.parquet.read_bytes() != b"old"))
 
-    monkeypatch.setattr(sync_module, "_materialize_table", _materialize)
-    TableRegistryRepository(conn).register(
-        id="bq_sessions",
-        name="bq_sessions",
-        source_type="bigquery",
-        query_mode="materialized",
-        source_query="SELECT 1 AS n",
-        sync_schedule="every 1m",
+
+def _materialize_with(monkeypatch, tmp_path, lineage_factory):
+    from connectors.bigquery.extractor import materialize_query
+    from tests.test_bq_materialize import _make_stub_bq
+
+    monkeypatch.setattr(bq_references, "gate_active", lambda *a, **k: False)
+    fake_service_dry_run(monkeypatch, referenced=[("test-data", "raw", "base")])
+    out = tmp_path / "extracts" / "bigquery"
+    (out / "data").mkdir(parents=True)
+    parquet = out / "data" / "orders_m.parquet"
+    parquet.write_bytes(b"old")
+    lineage = lineage_factory(parquet)
+    bq = _make_stub_bq({"bq.test.orders": "SELECT 1 AS n"})
+    return materialize_query, bq, out, parquet, lineage
+
+
+def test_materialize_records_the_lineage_before_and_after_the_publish(monkeypatch, tmp_path):
+    materialize_query, bq, out, _parquet, lineage = _materialize_with(
+        monkeypatch, tmp_path, lambda p: _RecordingLineage(p)
     )
-    try:
-        sync_module._run_materialized_pass(conn, object(), source_type="bigquery")
-    finally:
-        conn.close()
 
-    assert calls == [
-        ("forget", "bq_sessions"),
-        ("materialize", "bq_sessions"),
-        ("record", "bq_sessions", [SERVICE_BASE]),
-    ]
+    materialize_query(
+        table_id="orders_m", sql="SELECT * FROM bq.test.orders", bq=bq, output_dir=str(out), lineage=lineage
+    )
+
+    assert [c[0] for c in lineage.calls] == ["before", "after"]
+    assert lineage.calls[0][2] == b"old"
+    assert lineage.calls[1][2] is True
+    assert ["test-data", "raw", "base"] in lineage.calls[0][1]
+
+
+def test_a_failed_pre_publish_record_keeps_the_old_parquet(monkeypatch, tmp_path):
+    materialize_query, bq, out, parquet, lineage = _materialize_with(
+        monkeypatch, tmp_path, lambda p: _RecordingLineage(p, fail_before=True)
+    )
+
+    with pytest.raises(RuntimeError, match="record write failed"):
+        materialize_query(
+            table_id="orders_m", sql="SELECT * FROM bq.test.orders", bq=bq, output_dir=str(out), lineage=lineage
+        )
+
+    assert parquet.read_bytes() == b"old"
+    assert [c[0] for c in lineage.calls] == ["before"]
+    assert sorted(p.name for p in parquet.parent.iterdir()) == ["orders_m.parquet", "orders_m.parquet.lock"]
 
 
 def test_materialize_returns_the_tables_its_dry_run_reported(monkeypatch, tmp_path):

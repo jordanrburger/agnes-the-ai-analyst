@@ -18,7 +18,10 @@
   removed by `agnes pull` until the next materialize or refresh rebuilds it;
   every other one is served again. An artifact query over materialized
   BigQuery tables inherits those tables' records. The refusal says "Refresh
-  it" only when a refresh can clear it. Postgres app-state only.
+  it" only when a refresh can clear it. A materialize run records the
+  tables of the new result before it publishes it and narrows the record
+  after, so a table built only from service tables stays served while it
+  runs and after a failed run. Postgres app-state only.
 - **`agnes admin autodoc` skips a `materialized` BigQuery table that reads as
   passthrough**, since its stored profile was read under the service account.
 
