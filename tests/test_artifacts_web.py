@@ -68,8 +68,8 @@ def _fake_effective_level(user, artifact):
 
 
 @pytest.fixture
-def fake_imports() -> FakeExampleImportsRepo:
-    return FakeExampleImportsRepo()
+def fake_imports(web_client) -> FakeExampleImportsRepo:
+    return web_client.example_imports
 
 
 @pytest.fixture
@@ -113,7 +113,7 @@ def fake_service(fake_repo, fake_comments_repo, fake_config):
 
 
 @pytest.fixture
-def web_client(seeded_app, fake_service, fake_repo, fake_config, fake_imports, monkeypatch):
+def web_client(seeded_app, fake_service, fake_repo, fake_config, monkeypatch):
     """`seeded_app`'s TestClient, with the Artifacts service/gate faked
     for both the REST-API `Depends(...)` path and the web pages' plain
     function calls."""
@@ -121,7 +121,8 @@ def web_client(seeded_app, fake_service, fake_repo, fake_config, fake_imports, m
 
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
     monkeypatch.setattr(artifacts, "_service", lambda: fake_service)
-    monkeypatch.setattr("app.api.content_system_examples._repo", lambda: fake_imports)
+    example_imports = FakeExampleImportsRepo()
+    monkeypatch.setattr("app.api.content_system_examples._repo", lambda: example_imports)
     monkeypatch.setattr("app.api.content_system_examples.effective_level", _fake_effective_level)
     monkeypatch.setattr(artifacts, "_require_read", _fake_require_level(fake_repo, "read"))
 
@@ -130,6 +131,7 @@ def web_client(seeded_app, fake_service, fake_repo, fake_config, fake_imports, m
     app.dependency_overrides[artifacts._require_manage] = _fake_require_level(fake_repo, "manage")
     app.dependency_overrides[artifacts._require_owner] = _fake_require_level(fake_repo, "owner")
 
+    monkeypatch.setattr(seeded_app["client"], "example_imports", example_imports, raising=False)
     yield seeded_app["client"]
 
     app.dependency_overrides.pop(artifacts._service, None)
