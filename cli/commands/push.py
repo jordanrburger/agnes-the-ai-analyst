@@ -59,6 +59,8 @@ from cli.config import get_server_url, get_token, get_workspace_root
 from cli.error_render import render_error
 from cli.lib.audit_spool import commit_drain, drain_spool
 from cli.lib.private_list import read_all_private
+from cli.lib.push_lock import acquire_or_skip
+from cli.lib.session_paths import list_session_files
 from cli.lib.session_retract import (
     FAILED,
     RETRACTED,
@@ -67,8 +69,6 @@ from cli.lib.session_retract import (
     retract_uploaded,
     server_supports_retract,
 )
-from cli.lib.push_lock import acquire_or_skip
-from cli.lib.session_paths import list_session_files
 from cli.lib.transcript_redact import redact_bytes, redact_text
 from cli.lib.upload_log import (
     mark_failed_permanent,
@@ -540,7 +540,7 @@ def push(
     if results["retract_unsupported"]:
         typer.echo(
             f"This server cannot remove {results['retract_unsupported']} already uploaded copy(ies) of private "
-            f"session(s); ask an admin to delete them",
+            f"session(s) yet; they are removed automatically once the server is updated",
             err=True,
         )
     if results["dropped_permanent"]:

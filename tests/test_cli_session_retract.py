@@ -216,3 +216,18 @@ def test_a_session_uploaded_again_after_its_removal_is_removed_again(tmp_path):
     assert pending_keys_for(tmp_path, "sid-9") == []
     mark_uploaded(tmp_path, "codex-sid-9", 200, when=t(2))
     assert pending_keys_for(tmp_path, "sid-9") == ["codex-sid-9"]
+
+
+def test_a_retraction_the_old_server_refused_runs_once_the_server_supports_it(tmp_path, monkeypatch, deletes):
+    transcript = tmp_path / "sid-7.jsonl"
+    transcript.write_text("{}\n")
+    _push_env(monkeypatch, tmp_path, files=[transcript])
+    mark_uploaded(tmp_path, "sid-7", 3)
+    add_private(tmp_path, "sid-7")
+    monkeypatch.setattr("cli.commands.push.server_supports_retract", lambda: False)
+    first = json.loads(runner.invoke(push_app, ["--json"]).output)
+    assert first["retract_unsupported"] == 1 and deletes == []
+    monkeypatch.setattr("cli.commands.push.server_supports_retract", lambda: True)
+    second = json.loads(runner.invoke(push_app, ["--json"]).output)
+    assert second["retracted"] == 1
+    assert deletes == ["/api/upload/sessions/sid-7.jsonl"]

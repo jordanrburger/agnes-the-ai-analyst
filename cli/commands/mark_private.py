@@ -9,7 +9,6 @@ import typer
 from cli.config import get_workspace_root
 from cli.lib.private_list import add_private
 
-
 mark_private_app = typer.Typer(
     help="Mark the current session (Claude Code or Codex) as private — exclude it from `agnes push` and remove any copy already uploaded.",
 )
@@ -74,7 +73,9 @@ def _retract_uploaded_copies(workspace: Path, session_id: str) -> None:
         if not pending:
             return
         if not server_supports_retract():
-            typer.echo("This server cannot remove an already uploaded copy; ask an admin to delete it.")
+            typer.echo(
+                "This server cannot remove the copy already uploaded yet; `agnes push` removes it once the server is updated."
+            )
             return
         outcomes = [retract_uploaded(workspace, key) for key in pending]
     except Exception:
