@@ -4057,6 +4057,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "via the API."
             ),
         },
+        "chat_data_overview": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_data_overview", False),
+            "hint": (
+                "Chat on the kai-agent provider starts each conversation with a "
+                "data overview in its workspace (.claude/rules/agnes_data.md: the "
+                "caller's tables ordered by their own query history, columns for "
+                "the ones they use, metric SQL) plus the semantic-model files, and "
+                "the agent is told to plan from them instead of calling catalog "
+                "and schema first. OFF by default. Takes effect for conversations "
+                "started after the change; no effect on the docker provider."
+            ),
+        },
         "chat_user_memory": {
             "kind": "bool",
             "default": _flag_default("features", "chat_user_memory", False),

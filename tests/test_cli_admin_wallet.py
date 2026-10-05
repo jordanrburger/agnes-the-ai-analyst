@@ -1490,9 +1490,11 @@ def test_notice_resolve_requires_note():
     assert runner.invoke(app, ["admin", "wallet", "notice", "resolve", "n1"]).exit_code != 0
 
 
-def _settings(mode="all", available=True):
+def _settings(mode="all", available=True, muted=None):
     return {
         "email_mode": mode,
+        "muted_kinds": muted or [],
+        "mutable_kinds": [{"kind": "wallet.topup", "label": "Agent Wallet topped up"}],
         "eligible_for": "wallet_notices",
         "email_available": available,
         "explanation": "You receive every Agent Wallet notice.",
@@ -1522,3 +1524,27 @@ def test_notice_settings_rejects_unknown_mode_and_prints_json():
     with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, _settings())):
         result = runner.invoke(app, ["admin", "wallet", "notice-settings", "--json"])
     assert json.loads(result.output)["eligible_for"] == "wallet_notices"
+
+
+def test_notice_settings_mute_and_unmute_merge_with_current_list():
+    current = _resp(200, _settings(muted=["merchant.new", "wallet.topup"]))
+    updated = _resp(200, _settings(muted=["allowance.80", "merchant.new"]))
+    with (
+        patch("cli.commands.admin_wallet.api_get", return_value=current) as get,
+        patch("cli.commands.admin_wallet.api_put", return_value=updated) as put,
+    ):
+        result = runner.invoke(
+            app,
+            ["admin", "wallet", "notice-settings", "--mute", "allowance.80", "--unmute", "wallet.topup"],
+        )
+    assert result.exit_code == 0, result.output
+    get.assert_called_once_with(f"{_FIN}/notice-settings")
+    put.assert_called_once_with(f"{_FIN}/notice-settings", json={"muted_kinds": ["allowance.80", "merchant.new"]})
+    assert "hidden notice kinds: allowance.80, merchant.new" in result.output
+    assert "hideable notice kinds: wallet.topup" in result.output
+
+
+def test_notice_settings_reads_show_no_hidden_kinds():
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, _settings())):
+        result = runner.invoke(app, ["admin", "wallet", "notice-settings"])
+    assert "hidden notice kinds: none" in result.output

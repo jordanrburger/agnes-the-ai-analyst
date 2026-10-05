@@ -254,4 +254,5 @@
 0198_facets_knowledge_signals
 0199_memory_signals
 0200_client_sessions_identity_ix
-0201_artifact_access_requests
+0201_wallet_notice_muted_kinds
+0202_artifact_access_requests

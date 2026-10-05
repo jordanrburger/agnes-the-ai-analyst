@@ -27303,6 +27303,24 @@
         "title": "MoveFileBody",
         "type": "object"
       },
+      "MutableNoticeKind": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ],
+        "title": "MutableNoticeKind",
+        "type": "object"
+      },
       "MuteCreate": {
         "description": "One mute. ``muted_by`` is deliberately NOT a field \u2014 it is taken from the\nauthenticated caller, because a signature you can address to somebody else\nis not a signature.\n\nThe caps matter for the same reason they do on feedback: the columns are\n``TEXT``/``VARCHAR`` and generous enough that no genuine mute hits them.",
         "properties": {
@@ -27704,10 +27722,26 @@
           "explanation": {
             "title": "Explanation",
             "type": "string"
+          },
+          "mutable_kinds": {
+            "items": {
+              "$ref": "#/components/schemas/MutableNoticeKind"
+            },
+            "title": "Mutable Kinds",
+            "type": "array"
+          },
+          "muted_kinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Muted Kinds",
+            "type": "array"
           }
         },
         "required": [
           "email_mode",
+          "muted_kinds",
+          "mutable_kinds",
           "eligible_for",
           "email_available",
           "explanation"
@@ -27719,6 +27753,9 @@
         "properties": {
           "email_mode": {
             "title": "Email Mode"
+          },
+          "muted_kinds": {
+            "title": "Muted Kinds"
           }
         },
         "title": "NoticeSettingsBody",
@@ -115241,7 +115278,7 @@
     },
     "/api/v1/wallet/notice-settings": {
       "get": {
-        "description": "Your own Agent Wallet email preference, which notices you are eligible for, and whether email works here.\n\nThe preference only filters notices you already receive: `wallet_notices` for people who manage the Agent Wallet,\n`addressed_only` for everyone else, such as a Funding User. Any signed-in person may read and set their own\npreference; it never widens which notices they receive. In-app delivery is never turned off.",
+        "description": "Your own Agent Wallet email preference, which notices you are eligible for, and whether email works here.\n\nThe preference only filters notices you already receive: `wallet_notices` for people who manage the Agent Wallet,\n`addressed_only` for everyone else, such as a Funding User. Any signed-in person may read and set their own\npreference; it never widens which notices they receive. In-app delivery is turned off only for the activity\nkinds you hide (`muted_kinds`); urgent kinds and anything in Needs action are always delivered.",
         "operationId": "get_notice_settings_api_v1_wallet_notice_settings_get",
         "parameters": [
           {
@@ -115295,7 +115332,7 @@
         ]
       },
       "put": {
-        "description": "Set your own Agent Wallet email preference: `all`, `urgent` or `none`.\n\nDelivery reads the preference at every attempt, so a change applies to notices still waiting to be sent.",
+        "description": "Set your own Agent Wallet email preference (`all`, `urgent` or `none`) and the activity notice kinds you hide.\n\n`muted_kinds` replaces the whole list. Only the Recent activity kinds listed in `mutable_kinds` (informational or\nwarning severity, never urgent) can be hidden; a kind in the Needs action lane or an urgent kind is refused with\n`notice_kind_not_mutable`. Hiding removes a kind from your own Recent activity and your own in-app and email\ndelivery; the Notices log keeps every notice.\nDelivery reads both settings at every attempt, so a change applies to notices still waiting to be sent.",
         "operationId": "set_notice_settings_api_v1_wallet_notice_settings_put",
         "parameters": [
           {
