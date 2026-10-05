@@ -282,6 +282,26 @@ class TestArtifactsUsageTelemetrySmoke:
         assert c.get(f"{self._BASE}/status", headers=h).status_code == 403
 
 
+class TestMemorySignalsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/memory/signals",
+    }
+
+    def test_list(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = c.get("/api/memory/signals", headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert set(r.json()) == {"signals", "counts"}
+
+    def test_requires_admin(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/memory/signals", headers=h).status_code == 403
+
+
 class TestArtifactsStoreProbeSmoke:
     COVERED_ROUTES = {"POST /api/admin/artifacts/store-probe"}
 
@@ -3827,7 +3847,7 @@ class TestWalletFinance:
             ledger,
             exposure,
         ) = responses
-        assert notices.status_code == 200 and notices.json() == {"notices": []}
+        assert notices.status_code == 200 and notices.json() == {"notices": [], "can_manage_notices": True}
         assert overview.status_code == 404
         assert purchases.status_code == 200 and purchases.json()["purchases"] == []
         assert merchants.status_code == 200 and merchants.json() == []

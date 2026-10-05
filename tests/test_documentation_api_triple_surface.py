@@ -2695,6 +2695,10 @@ _EXEMPT: dict[str, str] = {
         "knowledge_items — admin maintenance/diagnostic op, mirrors the "
         "run-corporate-memory exemption; no analyst CLI/MCP analogue"
     ),
+    "/api/memory/signals": (
+        "memory-signal review data for admins, CLI-reachable (agnes admin memory signals list) "
+        "but deliberately not MCP-exposed: an agent never reads the pipeline that curates its own memory"
+    ),
     "/api/admin/sharepoint/connections/{connection_id}/extraction/config": (
         "read-only effective extraction configuration with per-leaf origins for the "
         "source card's config drawer — admin display primitive, no analyst CLI/MCP analogue"

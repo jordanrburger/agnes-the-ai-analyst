@@ -739,7 +739,8 @@ def require_wallet_spending_enabled() -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"kind": "wallet_disabled"})
 
 
-WALLET_READ_IDS: tuple[str, ...] = ("default", "finance-read")
+WALLET_READ_IDS: tuple[str, ...] = ("default", "finance-investigate", "finance-read")
+WALLET_NOTICE_MANAGE_IDS: tuple[str, ...] = ("default", "finance-investigate")
 
 
 def wallet_can_control(user) -> bool:
@@ -748,6 +749,12 @@ def wallet_can_control(user) -> bool:
     if isinstance(user, PRINCIPAL_TYPES):
         return False
     return has_resource_access(user, ResourceType.WALLET, WALLET_GRANT_ID)
+
+
+def wallet_can_manage_notices(user) -> bool:
+    if isinstance(user, PRINCIPAL_TYPES):
+        return False
+    return any(has_resource_access(user, ResourceType.WALLET, rid) for rid in WALLET_NOTICE_MANAGE_IDS)
 
 
 def wallet_page_visible(user: dict | None) -> bool:
@@ -943,6 +950,12 @@ def require_any_resource_access(resource_type: ResourceType, resource_ids: tuple
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
     return dep
+
+
+def require_wallet_notice_manager(user=Depends(get_current_user)):
+    if wallet_can_manage_notices(user):
+        return user
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"code": "wallet_grant_required"})
 
 
 require_chat_access = require_resource_access(ResourceType.CHAT, "chat")

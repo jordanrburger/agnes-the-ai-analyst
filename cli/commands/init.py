@@ -289,6 +289,15 @@ def _trust_optin_command(server_url: str = "") -> str:
     return f"{base} --server-url {server_url}" if server_url else base
 
 
+def _unattended_trust_optin_sentence(server_url: str = "") -> str:
+    return (
+        "Declaring it once instead is that same machine-wide settings write, so it is yours to "
+        f"make rather than an agent's: run `{_trust_optin_command(server_url)}` yourself at a "
+        "shell prompt rather than approving it for an agent — auto mode may refuse it on your "
+        "behalf anyway."
+    )
+
+
 def _maybe_declare_marketplace_trust(host: str, decision: bool | None, server_url: str = "") -> None:
     """Declare *host* in the user-scope ``autoMode.environment`` — if asked to.
 
@@ -362,8 +371,8 @@ def _maybe_declare_marketplace_trust(host: str, decision: bool | None, server_ur
                 f"Not declaring {host} as internal infrastructure: that writes to {settings_path}, "
                 "which applies to every project on this machine, so it is not done unattended. "
                 "Claude Code's auto mode may ask before `agnes refresh-marketplace --bootstrap` "
-                "installs plugins — approve it there, or re-run with "
-                f"`{_trust_optin_command(server_url)}` to declare it once."
+                "installs plugins — approve it there. "
+                f"{_unattended_trust_optin_sentence(server_url)}"
             )
             return
         typer.echo("")

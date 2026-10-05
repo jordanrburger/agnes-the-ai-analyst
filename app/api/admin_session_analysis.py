@@ -38,7 +38,11 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.auth.access import require_admin
-from app.instance_config import get_session_analysis_clustering_config, get_session_analysis_config
+from app.instance_config import (
+    get_memory_config,
+    get_session_analysis_clustering_config,
+    get_session_analysis_config,
+)
 from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
 from src.ingest.embeddings import embedding_capability, embedding_model_name
 from src.llm_pricing import cost_usd
@@ -50,7 +54,7 @@ from src.repositories import (
     session_topics_repo,
 )
 from src.scheduler import format_duration_minutes
-from src.session_analysis.extract import MAX_RESPONSE_TOKENS
+from src.session_analysis.extract import MAX_RESPONSE_TOKENS, SIGNALS_MAX_RESPONSE_TOKENS
 from src.session_analysis.facet_text import EMBEDDING_VERSION
 from src.session_analysis.fit import clustering_available
 from src.session_analysis.llm_model import extractor_model
@@ -83,6 +87,14 @@ router = APIRouter(prefix="/api/admin/session-analysis", tags=["admin-session-an
 #: if `MAX_TRANSCRIPT_CHARS` or the prompt scaffolding changes.
 _EST_INPUT_TOKENS = 3000
 _EST_OUTPUT_TOKENS = MAX_RESPONSE_TOKENS
+_EST_SIGNALS_INPUT_TOKENS = 3500
+_EST_SIGNALS_OUTPUT_TOKENS = SIGNALS_MAX_RESPONSE_TOKENS
+
+
+def _estimate_token_shape() -> tuple[int, int]:
+    if get_memory_config() is not None:
+        return _EST_SIGNALS_INPUT_TOKENS, _EST_SIGNALS_OUTPUT_TOKENS
+    return _EST_INPUT_TOKENS, _EST_OUTPUT_TOKENS
 
 
 def _use_pg() -> bool:
@@ -479,10 +491,11 @@ def backfill_estimate(
     model = _resolved_model(cfg)
     repo = _repo()
     analyzed_count = repo.count_rows(None)
+    input_tokens, output_tokens = _estimate_token_shape()
     per_conversation = cost_usd(
         model=model,
-        input_tokens=_EST_INPUT_TOKENS,
-        output_tokens=_EST_OUTPUT_TOKENS,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
     )
     estimated_usd = round(per_conversation * conversations, 2) if conversations is not None else None
     return {

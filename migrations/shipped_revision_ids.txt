@@ -251,4 +251,6 @@
 0195_group_sync_state
 0196_chat_user_memory
 0197_client_sessions
-0198_ingest_runs_corpus_gin
+0198_facets_knowledge_signals
+0199_memory_signals
+0200_ingest_runs_corpus_gin
