@@ -95,10 +95,10 @@ def test_typed_errors_never_500(env):
     assert _ask(env, message="x" * 1001).json()["detail"]["error"] == "message_too_long"
     created = _ask(env)
     rid = created.json()["id"]
-    assert env["c"].post(f"/api/artifacts/access-requests/{rid}/decline", headers=env["owner"]).status_code == 200
+    assert env["c"].post(f"/api/artifacts/access-requests/{rid}/decision", json={"decision": "decline"}, headers=env["owner"]).status_code == 200
     again = _ask(env)
     assert again.status_code == 409 and again.json()["detail"]["error"] == "request_declined_recently"
-    closed = env["c"].post(f"/api/artifacts/access-requests/{rid}/approve", headers=env["owner"])
+    closed = env["c"].post(f"/api/artifacts/access-requests/{rid}/decision", json={"decision": "approve"}, headers=env["owner"])
     assert closed.status_code == 409 and closed.json()["detail"]["error"] == "request_closed"
 
 
@@ -129,7 +129,7 @@ def test_view_as_cannot_request_or_decide(env, monkeypatch):
     rid = _ask(env).json()["id"]
     monkeypatch.setattr("app.auth.view_as.active_ticket", lambda: object())
     assert _ask(env, "req2").status_code == 404
-    decided = env["c"].post(f"/api/artifacts/access-requests/{rid}/approve", headers=env["owner"])
+    decided = env["c"].post(f"/api/artifacts/access-requests/{rid}/decision", json={"decision": "approve"}, headers=env["owner"])
     assert decided.status_code == 403
     assert env["c"].get("/api/artifacts/access-requests", headers=env["owner"]).status_code == 403
     assert (
@@ -168,16 +168,25 @@ def test_list_requires_owner_or_admin(env):
 def test_decide_by_stranger_is_404(env):
     rid = _ask(env).json()["id"]
     for verb in ("approve", "decline"):
-        r = env["c"].post(f"/api/artifacts/access-requests/{rid}/{verb}", headers=env["req"]["req2"])
+        r = env["c"].post(
+            f"/api/artifacts/access-requests/{rid}/decision", json={"decision": verb}, headers=env["req"]["req2"]
+        )
         assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found"
-    assert env["c"].post("/api/artifacts/access-requests/nope/approve", headers=env["owner"]).status_code == 404
+    assert env["c"].post("/api/artifacts/access-requests/nope/decision", json={"decision": "approve"}, headers=env["owner"]).status_code == 404
+
+
+def test_decision_must_be_approve_or_decline(env):
+    rid = _ask(env).json()["id"]
+    for body in ({"decision": "delete"}, {}):
+        r = env["c"].post(f"/api/artifacts/access-requests/{rid}/decision", json=body, headers=env["owner"])
+        assert r.status_code == 422
 
 
 def test_approve_flow_then_requester_can_read(env, notified):
     c = env["c"]
     rid = _ask(env).json()["id"]
     assert c.get(f"/api/artifacts/{env['pid']}", headers=env["req"]["req1"]).status_code == 404
-    approved = c.post(f"/api/artifacts/access-requests/{rid}/approve", headers=env["owner"])
+    approved = c.post(f"/api/artifacts/access-requests/{rid}/decision", json={"decision": "approve"}, headers=env["owner"])
     assert approved.status_code == 200, approved.text
     body = approved.json()
     assert body["status"] == "approved" and body["granted_level"] == "read" and body["artifact_id"] == env["pid"]
@@ -199,7 +208,7 @@ def test_decline_then_mine_state_declined(env, notified):
     rid = _ask(env).json()["id"]
     pending = c.get(mine_url, headers=env["req"]["req1"]).json()
     assert pending["state"] == "pending" and pending["request"]["id"] == rid
-    declined = c.post(f"/api/artifacts/access-requests/{rid}/decline", headers=env["owner"])
+    declined = c.post(f"/api/artifacts/access-requests/{rid}/decision", json={"decision": "decline"}, headers=env["owner"])
     assert declined.status_code == 200 and declined.json()["status"] == "declined"
     after = c.get(mine_url, headers=env["req"]["req1"]).json()
     assert after["state"] == "declined" and after["request"]["id"] == rid
@@ -218,7 +227,7 @@ def test_audit_rows_carry_ids_never_the_message(env):
 
     rid = _ask(env, message="very private words").json()["id"]
     env["c"].get("/api/artifacts/access-requests", headers=env["owner"])
-    env["c"].post(f"/api/artifacts/access-requests/{rid}/decline", headers=env["owner"])
+    env["c"].post(f"/api/artifacts/access-requests/{rid}/decision", json={"decision": "decline"}, headers=env["owner"])
     rows, _ = audit_repo().query(action_prefix="artifact.access_request.", limit=50)
     actions = {r["action"] for r in rows}
     assert {
@@ -236,8 +245,7 @@ def test_cookie_post_from_another_origin_is_rejected(env):
     try:
         for path, body in (
             ("/api/artifacts/access-requests", {"share_id": env["sid"], "message": ""}),
-            ("/api/artifacts/access-requests/any/approve", None),
-            ("/api/artifacts/access-requests/any/decline", None),
+            ("/api/artifacts/access-requests/any/decision", {"decision": "approve"}),
         ):
             for headers in (
                 {"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example.com"},
@@ -261,8 +269,7 @@ def test_duckdb_501(state_backend, seeded_app_both):
         ("post", "/api/artifacts/access-requests", {"json": {"share_id": "abc"}}),
         ("get", "/api/artifacts/access-requests", {}),
         ("get", "/api/artifacts/access-requests/mine?share_id=abc", {}),
-        ("post", "/api/artifacts/access-requests/x/approve", {}),
-        ("post", "/api/artifacts/access-requests/x/decline", {}),
+        ("post", "/api/artifacts/access-requests/x/decision", {"json": {"decision": "approve"}}),
     ):
         r = getattr(c, method)(path, headers=h, **kwargs)
         assert r.status_code == 501, (path, r.text)

@@ -463,12 +463,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/head": ("artifact head", "artifact_pin_head"),
     "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": ("artifact comment", "artifact_comment_reply"),
     "/api/artifacts/access-requests": ("artifact access-requests list", "artifact_access_requests"),
-    "/api/artifacts/access-requests/{request_id}/approve": (
+    "/api/artifacts/access-requests/{request_id}/decision": (
         "artifact access-requests approve",
-        "artifact_access_request_decide",
-    ),
-    "/api/artifacts/access-requests/{request_id}/decline": (
-        "artifact access-requests decline",
         "artifact_access_request_decide",
     ),
     "/api/artifacts/{artifact_id}/decisions": ("artifact decision list", "artifact_decisions"),

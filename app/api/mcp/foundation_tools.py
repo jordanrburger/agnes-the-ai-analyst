@@ -10181,10 +10181,14 @@ def register_foundation_tools(
 
         Returns the request with its new ``status``. ``request_closed`` when it
         was already answered. Needs a signed-in person's credential. Mirrors
-        ``POST /api/artifacts/access-requests/{id}/approve|decline`` and
+        ``POST /api/artifacts/access-requests/{id}/decision`` and
         ``agnes artifact access-requests approve|decline``.
         """
-        return await _artifact_call("post", f"/api/artifacts/access-requests/{_path_segment(request_id)}/{decision}")
+        return await _artifact_call(
+            "post",
+            f"/api/artifacts/access-requests/{_path_segment(request_id)}/decision",
+            json={"decision": decision},
+        )
 
     @tool(read_only=True, title="List Artifact Decisions")
     async def artifact_decisions(artifact_id: str) -> dict:

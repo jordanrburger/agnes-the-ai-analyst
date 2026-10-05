@@ -26,5 +26,6 @@ def test_list_tool_scopes_to_one_artifact_resolved_from_a_link():
 def test_decide_tool_reaches_each_route():
     for decision in ("approve", "decline"):
         result, client = _call("artifact_access_request_decide", "rq1", decision)
-        assert client.post.call_args[0][0].endswith(f"/api/artifacts/access-requests/rq1/{decision}")
+        assert client.post.call_args[0][0].endswith("/api/artifacts/access-requests/rq1/decision")
+        assert client.post.call_args.kwargs["json"] == {"decision": decision}
         assert result == {"ok": True}

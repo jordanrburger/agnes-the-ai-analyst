@@ -385,6 +385,23 @@
         "title": "AccessRequestDecided",
         "type": "object"
       },
+      "AccessRequestDecision": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "approve",
+              "decline"
+            ],
+            "title": "Decision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "AccessRequestDecision",
+        "type": "object"
+      },
       "AccessRequestItem": {
         "properties": {
           "artifact_id": {
@@ -78352,10 +78369,10 @@
         ]
       }
     },
-    "/api/artifacts/access-requests/{request_id}/approve": {
+    "/api/artifacts/access-requests/{request_id}/decision": {
       "post": {
-        "description": "Grant the requester Reader access (owner or Admin). Adds one grant and\nkeeps every other. `404 not_found` for anyone who may not decide, `409\nrequest_closed` when the request was already answered or is no longer\nopen, `409 audience_exceeded` when the artifact's audience rule forbids the\ngrant.",
-        "operationId": "approve_access_request_api_artifacts_access_requests__request_id__approve_post",
+        "description": "Approve or decline the request (owner or Admin).\n\n`approve` grants the requester Reader access: it adds one grant and keeps\nevery other. `decline` tells the requester once, neutrally, with no\nreviewer identity. `404 not_found` for anyone who may not decide, `409\nrequest_closed` when the request was already answered or is no longer\nopen, `409 audience_exceeded` when the artifact's audience rule forbids\nthe grant.",
+        "operationId": "decide_access_request_api_artifacts_access_requests__request_id__decision_post",
         "parameters": [
           {
             "in": "path",
@@ -78383,6 +78400,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessRequestDecision"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -78411,72 +78438,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Approve Access Request",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/artifacts/access-requests/{request_id}/decline": {
-      "post": {
-        "description": "Decline the request (owner or Admin). The requester gets one neutral\nnotice with no reviewer identity. Same errors as approve.",
-        "operationId": "decline_access_request_api_artifacts_access_requests__request_id__decline_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "request_id",
-            "required": true,
-            "schema": {
-              "title": "Request Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AccessRequestDecided"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Decline Access Request",
+        "summary": "Decide Access Request",
         "tags": [
           "artifacts"
         ]

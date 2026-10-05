@@ -1688,9 +1688,11 @@
     var error = row.querySelector('[data-ar-error]');
     error.hidden = true;
     buttons.forEach(function (b) { b.disabled = true; });
-    fetch(base + '/' + encodeURIComponent(id) + '/' + verb, {
+    fetch(base + '/' + encodeURIComponent(id) + '/decision', {
       method: 'POST',
       credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: verb }),
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (data) {
         if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save the decision (' + r.status + ').');

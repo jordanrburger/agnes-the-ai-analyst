@@ -173,30 +173,32 @@ def _decided(row: dict, user: Any, action: str) -> dict:
     return row
 
 
-@router.post("/{request_id}/approve", response_model=AccessRequestDecided)
-def approve_access_request(request_id: str, user: dict = Depends(require_person_credential)) -> dict:
-    """Grant the requester Reader access (owner or Admin). Adds one grant and
-    keeps every other. `404 not_found` for anyone who may not decide, `409
-    request_closed` when the request was already answered or is no longer
-    open, `409 audience_exceeded` when the artifact's audience rule forbids the
-    grant."""
-    try:
-        row = access_requests.approve(request_id, user)
-    except ArtifactError as exc:
-        raise _translate(exc) from exc
-    return _decided(row, user, "artifact.access_request.approve")
+class AccessRequestDecision(BaseModel):
+    decision: Literal["approve", "decline"]
 
 
-@router.post("/{request_id}/decline", response_model=AccessRequestDecided)
-def decline_access_request(
-    request_id: str, background: BackgroundTasks, user: dict = Depends(require_person_credential)
+@router.post("/{request_id}/decision", response_model=AccessRequestDecided)
+def decide_access_request(
+    request_id: str,
+    body: AccessRequestDecision,
+    background: BackgroundTasks,
+    user: dict = Depends(require_person_credential),
 ) -> dict:
-    """Decline the request (owner or Admin). The requester gets one neutral
-    notice with no reviewer identity. Same errors as approve."""
+    """Approve or decline the request (owner or Admin).
+
+    `approve` grants the requester Reader access: it adds one grant and keeps
+    every other. `decline` tells the requester once, neutrally, with no
+    reviewer identity. `404 not_found` for anyone who may not decide, `409
+    request_closed` when the request was already answered or is no longer
+    open, `409 audience_exceeded` when the artifact's audience rule forbids
+    the grant."""
     try:
-        row = access_requests.decline(request_id, user, notify=False)
+        if body.decision == "approve":
+            row = access_requests.approve(request_id, user)
+        else:
+            row = access_requests.decline(request_id, user, notify=False)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    if row["status"] == "declined":
+    if body.decision == "decline" and row["status"] == "declined":
         background.add_task(access_request_notify.notify_declined, row)
-    return _decided(row, user, "artifact.access_request.decline")
+    return _decided(row, user, f"artifact.access_request.{body.decision}")

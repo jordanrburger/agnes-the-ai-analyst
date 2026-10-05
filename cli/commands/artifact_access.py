@@ -67,7 +67,7 @@ def access_requests_list(
 
 
 def _decide(request_id: str, verb: str, as_json: bool) -> None:
-    resp = api_post(f"{_BASE}/{request_id}/{verb}")
+    resp = api_post(f"{_BASE}/{request_id}/decision", json={"decision": verb})
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()

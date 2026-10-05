@@ -318,8 +318,7 @@ class TestArtifactAccessRequestsSmoke:
         "POST /api/artifacts/access-requests",
         "GET /api/artifacts/access-requests",
         "GET /api/artifacts/access-requests/mine",
-        "POST /api/artifacts/access-requests/{request_id}/approve",
-        "POST /api/artifacts/access-requests/{request_id}/decline",
+        "POST /api/artifacts/access-requests/{request_id}/decision",
     }
     _BASE = "/api/artifacts/access-requests"
 
@@ -337,8 +336,7 @@ class TestArtifactAccessRequestsSmoke:
             ("post", self._BASE, {"json": {"share_id": "abc"}}),
             ("get", self._BASE, {}),
             ("get", f"{self._BASE}/mine?share_id=abc", {}),
-            ("post", f"{self._BASE}/x/approve", {}),
-            ("post", f"{self._BASE}/x/decline", {}),
+            ("post", f"{self._BASE}/x/decision", {"json": {"decision": "approve"}}),
         )
         if seeded_app_both["backend"] == "duckdb":
             for method, path, kwargs in calls:
@@ -347,8 +345,9 @@ class TestArtifactAccessRequestsSmoke:
                 assert r.json()["error"] == "requires_postgres_backend"
             return
         assert c.get(self._BASE, headers=owner).json() == {"items": []}
-        assert c.post(f"{self._BASE}/x/approve", headers=owner).status_code == 404
-        assert c.post(f"{self._BASE}/x/decline", headers=owner).status_code == 404
+        for decision in ("approve", "decline"):
+            r = c.post(f"{self._BASE}/x/decision", json={"decision": decision}, headers=owner)
+            assert r.status_code == 404
         assert c.get(f"{self._BASE}/mine?share_id=abc", headers=owner).status_code == 404
         assert c.post(self._BASE, json={"share_id": "abc"}, headers=owner).status_code == 404
 

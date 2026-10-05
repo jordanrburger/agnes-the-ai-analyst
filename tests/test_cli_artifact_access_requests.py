@@ -71,17 +71,19 @@ def test_list_json(monkeypatch):
 
 
 @pytest.mark.parametrize(("verb", "status"), [("approve", "approved"), ("decline", "declined")])
-def test_decide_posts_to_the_verb_route(monkeypatch, verb, status):
+def test_decide_posts_the_decision(monkeypatch, verb, status):
     seen = {}
 
     def post(path, **kw):
         seen["path"] = path
+        seen["json"] = kw.get("json")
         return _resp(200, {"id": "rq1", "artifact_id": "A1", "status": status})
 
     monkeypatch.setattr("cli.commands.artifact_access.api_post", post)
     result = CliRunner().invoke(app, ["artifact", "access-requests", verb, "rq1"])
     assert result.exit_code == 0, result.output
-    assert seen["path"] == f"/api/artifacts/access-requests/rq1/{verb}"
+    assert seen["path"] == "/api/artifacts/access-requests/rq1/decision"
+    assert seen["json"] == {"decision": verb}
     assert f"Request rq1: {status}" in result.output
 
 

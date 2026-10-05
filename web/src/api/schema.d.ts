@@ -12580,7 +12580,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/artifacts/access-requests/{request_id}/approve": {
+    "/api/artifacts/access-requests/{request_id}/decision": {
         parameters: {
             query?: never;
             header?: never;
@@ -12590,35 +12590,17 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Approve Access Request
-         * @description Grant the requester Reader access (owner or Admin). Adds one grant and
-         *     keeps every other. `404 not_found` for anyone who may not decide, `409
+         * Decide Access Request
+         * @description Approve or decline the request (owner or Admin).
+         *
+         *     `approve` grants the requester Reader access: it adds one grant and keeps
+         *     every other. `decline` tells the requester once, neutrally, with no
+         *     reviewer identity. `404 not_found` for anyone who may not decide, `409
          *     request_closed` when the request was already answered or is no longer
-         *     open, `409 audience_exceeded` when the artifact's audience rule forbids the
-         *     grant.
+         *     open, `409 audience_exceeded` when the artifact's audience rule forbids
+         *     the grant.
          */
-        post: operations["approve_access_request_api_artifacts_access_requests__request_id__approve_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/artifacts/access-requests/{request_id}/decline": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Decline Access Request
-         * @description Decline the request (owner or Admin). The requester gets one neutral
-         *     notice with no reviewer identity. Same errors as approve.
-         */
-        post: operations["decline_access_request_api_artifacts_access_requests__request_id__decline_post"];
+        post: operations["decide_access_request_api_artifacts_access_requests__request_id__decision_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -28667,6 +28649,14 @@ export interface components {
              * @enum {string}
              */
             status: "pending" | "approved" | "declined" | "resolved" | "cancelled";
+        };
+        /** AccessRequestDecision */
+        AccessRequestDecision: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve" | "decline";
         };
         /** AccessRequestItem */
         AccessRequestItem: {
@@ -66224,7 +66214,7 @@ export interface operations {
             };
         };
     };
-    approve_access_request_api_artifacts_access_requests__request_id__approve_post: {
+    decide_access_request_api_artifacts_access_requests__request_id__decision_post: {
         parameters: {
             query?: never;
             header?: {
@@ -66235,54 +66225,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AccessRequestDecided"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessRequestDecision"];
             };
         };
-    };
-    decline_access_request_api_artifacts_access_requests__request_id__decline_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                request_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
