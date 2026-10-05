@@ -218,6 +218,8 @@ def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
 #: the LEFT JOIN then yields NULLs rather than dropping the row.
 _HEAD_VERSION_JOIN = "LEFT JOIN artifact_versions hv ON hv.artifact_id = p.id AND hv.number = p.head_version"
 
+_TITLE_MATCH_RANK = 100
+
 _SEARCH_JOIN = "LEFT JOIN artifact_search_index si ON si.artifact_id = p.id AND si.version_number = p.head_version"
 
 _ACCESS_LABEL = """CASE
@@ -509,7 +511,7 @@ class ArtifactsPgRepository:
             search_join = _SEARCH_JOIN
             rank_col = (
                 "COALESCE(ts_rank(si.tsv, websearch_to_tsquery('simple', :qraw)), 0) "
-                "+ CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN 1 ELSE 0 END AS search_rank,"
+                f"+ CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END AS search_rank,"
             )
         sql = f"""
             SELECT {_PUB_COLS_P},

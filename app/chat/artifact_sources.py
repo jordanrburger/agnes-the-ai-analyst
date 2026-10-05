@@ -220,25 +220,43 @@ def _bare_tool_name(tool: str) -> str | None:
     return name
 
 
+def _json_object(text: str) -> dict[str, Any]:
+    text = text.strip()
+    if not text.startswith("{"):
+        return {}
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _text_of_blocks(blocks: Any) -> str:
+    if not isinstance(blocks, list):
+        return ""
+    return "".join(b["text"] for b in blocks if isinstance(b, dict) and isinstance(b.get("text"), str))
+
+
 def _result_json(result: Any) -> dict[str, Any]:
     """The tool's result as a dict, when it is one (or serialises one).
 
     The native runner joins the MCP server's content blocks into one text —
     the JSON the tool returned — and the kai engine forwards the output as
-    a string or JSON-dumps it. Anything that is not an object answers `{}`:
+    a string, a JSON dump, or the raw MCP envelope (content blocks or
+    ``structuredContent``). Anything that is not an object answers `{}`:
     the fields read out of it are all optional.
     """
-    if isinstance(result, dict):
-        return result
     if isinstance(result, str):
-        text = result.strip()
-        if text.startswith("{"):
-            try:
-                parsed = json.loads(text)
-            except ValueError:
-                return {}
-            return parsed if isinstance(parsed, dict) else {}
-    return {}
+        return _json_object(result)
+    if isinstance(result, list):
+        return _json_object(_text_of_blocks(result))
+    if not isinstance(result, dict):
+        return {}
+    structured = result.get("structuredContent")
+    if isinstance(structured, dict):
+        return structured
+    unwrapped = _json_object(_text_of_blocks(result.get("content")))
+    return unwrapped or result
 
 
 def _int_or_none(value: Any) -> int | None:
@@ -800,7 +818,8 @@ def attach_artifact_sources(
     derived: list[dict] = []
     for aid, res in by_artifact.items():
         if aid in versions:
-            derived.append(_artifact_claim(res, version=versions[aid], query=None, refreshed_at=None))
+            version = versions[aid] if versions[aid] is not None else res.get("head_version")
+            derived.append(_artifact_claim(res, version=version, query=None, refreshed_at=None))
         for name, refreshed_at in queries.get(aid, {}).items():
             derived.append(_artifact_claim(res, version=None, query=name, refreshed_at=refreshed_at))
 
@@ -821,6 +840,8 @@ def attach_artifact_sources(
         res = resolve(ref)
         if res is None or not res.get("artifact_id"):
             continue  # not the viewer's to see — never show the model's id
+        if res["artifact_id"] in by_artifact:
+            continue
         kept.append(
             {
                 **_artifact_claim(res, version=None, query=None, refreshed_at=None),

@@ -1251,3 +1251,36 @@ def test_prior_reads_sharing_a_timestamp_keep_transcript_order():
         SimpleNamespace(id="2", role="assistant", parts=read(2), created_at=t0),
     ]
     assert [u.version for u in artifact_read_uses_at_or_before("3", rows)] == [1, 2]
+
+
+def test_a_declared_claim_resolving_to_a_read_artifact_by_another_name_is_folded_into_the_derived_claim():
+    sources = {
+        "declared": True,
+        "claims": [{"kind": "artifact", "ref": "https://a.example.com/p/shr_1", "verified": True}],
+    }
+    parts = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]
+    out = attach_artifact_sources(sources, parts, USER, resolver=lambda ref, user: _resolver("shr_1", user))
+    artifact_claims = [c for c in out["claims"] if c["kind"] == "artifact"]
+    assert [(c["ref"], c["version"]) for c in artifact_claims] == [("art1", 2)]
+
+
+def test_a_read_whose_result_names_no_version_falls_back_to_the_head_version():
+    parts = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1"}, "not json")]
+    out = attach_artifact_sources({"declared": False, "claims": []}, parts, USER, resolver=_resolver)
+    assert [c["version"] for c in out["claims"]] == [2]
+
+
+@pytest.mark.parametrize("wrap", ["blocks", "content_dict", "structured"])
+def test_a_wrapped_mcp_result_is_unwrapped(wrap):
+    text = _query_result()
+    if wrap == "blocks":
+        result = [{"type": "text", "text": text}]
+    elif wrap == "content_dict":
+        result = {"content": [{"type": "text", "text": text}], "isError": False}
+    else:
+        result = {"structuredContent": json.loads(text), "content": []}
+    parts = [_tool("mcp__agnes__artifact_query", {"artifact_id": "art1", "name": "infra_cost"}, result)]
+    (use,) = artifact_uses(parts)
+    assert use.refreshed_at == "2026-09-28T10:00:00Z"
+    out = attach_artifact_sources({"declared": False, "claims": []}, parts, USER, resolver=_resolver)
+    assert out["claims"][0]["refreshed_at"] == "2026-09-28T10:00:00Z"

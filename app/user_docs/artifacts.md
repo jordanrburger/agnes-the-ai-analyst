@@ -401,6 +401,8 @@ chat history like any other.
 - **Every write asks.** {{ brand }} can comment, reply or publish a new
   version from this conversation, but each write waits for your
   **approval** first — there is no *Allow for session* here.
+- **No handing off to other agents.** A conversation about an artifact answers
+  on its own; it does not pass your question to another agent.
 - **The Editor's settings follow the conversation.** If an agent is pinned
   to the artifact, {{ brand }} answers with that agent's instructions,
   including the format and structure it asks for. When

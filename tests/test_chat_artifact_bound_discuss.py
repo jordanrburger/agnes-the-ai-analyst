@@ -673,6 +673,21 @@ def test_delegation_is_refused_from_a_bound_discuss(manager, monkeypatch):
     asyncio.run(_run())
 
 
+def test_delegation_is_refused_from_a_plain_discuss(manager, monkeypatch):
+    import app.chat.manager as manager_mod
+
+    monkeypatch.setattr(manager_mod, "write_audit", lambda **kw: None)
+
+    async def _run():
+        _live(manager, "chat_plain", DISCUSS, bound=False)
+        out = await manager.handle_delegation(
+            "chat_plain", target_slug="someone", message="please", caller_user_id=USER["id"], caller_email=USER["email"]
+        )
+        assert out["status"] == "denied" and out["reason"] == "companion_session"
+
+    asyncio.run(_run())
+
+
 def test_every_live_session_built_from_a_row_carries_artifact_bound():
     """Every per-turn gate keys on ``LiveSession.artifact_bound``; a site
     that builds a live from a session row without it would leave a bound

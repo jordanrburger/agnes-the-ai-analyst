@@ -31,6 +31,7 @@
   var KIND_HEADLINES = {
     comment: "Post a comment",
     reply: "Reply to a comment",
+    status: "Change a comment's status",
     version: "Publish a new version",
   };
 
@@ -90,6 +91,25 @@
         parts.push({ text: " to a comment on " });
       }
       parts.push(target);
+    } else if (kind === "status") {
+      var verb = preview.status === "addressed" ? "mark" : preview.status === "dismissed" ? "dismiss" : "reopen";
+      parts.push({ text: verb, strong: true });
+      var statusLabel = typeof preview.thread_label === "string" && preview.thread_label ? preview.thread_label : null;
+      if (statusLabel) {
+        parts.push({ text: " the comment \u201c" });
+        parts.push({ text: statusLabel, quote: true });
+        parts.push({ text: "\u201d on " });
+      } else {
+        parts.push({ text: " a comment on " });
+      }
+      parts.push(target);
+      if (preview.status === "addressed") {
+        parts.push({
+          text: isInt(preview.addressed_in_version)
+            ? " as addressed in version " + preview.addressed_in_version
+            : " as addressed",
+        });
+      }
     } else if (kind === "version") {
       var label = isInt(preview.new_version) ? "publish version " + preview.new_version : "publish a new version";
       parts.push({ text: label, strong: true });
@@ -259,7 +279,7 @@
     return preview.markdown_source_same_as_page === true ? "Markdown export (same text as the page)" : "Markdown export";
   }
 
-  var KIND_NOUNS = { comment: "comment", reply: "reply", version: "version" };
+  var KIND_NOUNS = { comment: "comment", reply: "reply", status: "status change", version: "version" };
 
   /** `require_head`: the write refuses itself if the base is no longer the
    *  latest — said, so the approver knows a stale base is caught. */
