@@ -1026,6 +1026,14 @@ class TestRailChatHistory:
         assert ".cloud-chat-list li[data-id].is-over-limit {\n    display: none;" in css
         assert 'html[data-ui-layout="rail"] .rail-history #pinned-chat-list {' not in css
 
+    def test_the_row_menu_takes_the_pins_place_on_hover(self, web_client):
+        css = web_client.get("/static/css/rail.css").text
+        hover = css.split("@media (hover: hover) {", 1)[1].split("\n}\n", 1)[0]
+        assert "li[data-id]:is(:hover, :focus-within) :is(.cloud-chat-pin-flag" in hover
+        assert "display: none;" in hover, "the pin and the row menu share the trailing slot, never at once"
+        touch = css.split("@media (hover: none) {", 1)[1].split("\n}\n", 1)[0]
+        assert ".cloud-chat-list li[data-id] {\n        padding-right: 32px;" in touch, "on touch the always-on menu gets its own room"
+
     def test_rail_history_absent_without_chat_grant(self, web_client, admin_cookie, monkeypatch):
         """No chat reachability → no history section, no New chat item, no
         Finish setup row, no loader (matches the "Chat slot only when

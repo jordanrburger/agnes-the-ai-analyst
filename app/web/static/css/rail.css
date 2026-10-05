@@ -1283,6 +1283,13 @@ html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn:focus-visible {
     outline-offset: -2px;
 }
 
+@media (hover: hover) {
+    html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id]:is(:hover, :focus-within) :is(.cloud-chat-pin-flag, .cloud-chat-list-status, .cloud-chat-surface-badge),
+    html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id]:has(.chat-rowmenu-btn[aria-expanded="true"]) :is(.cloud-chat-pin-flag, .cloud-chat-list-status, .cloud-chat-surface-badge) {
+        display: none;
+    }
+}
+
 /* Coarse pointers get no hover event — pin the reveal-on-hover control on.
    (The menu PANEL itself is styled once, unscoped, in chat.css: it is
    body-appended, so it is not a descendant of .rail and cannot be reached by
@@ -1290,6 +1297,9 @@ html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn:focus-visible {
 @media (hover: none) {
     html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn {
         opacity: 1;
+    }
+    html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] {
+        padding-right: 32px;
     }
     html[data-ui-layout="rail"] .rail-i-kbd,
     html[data-ui-layout="rail"] .agnes-search-esc,
