@@ -475,9 +475,7 @@ def test_the_page_owns_the_deck_panes_grid_track() -> None:
         "const classes = new Set();\n"
         "const shell = { classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) } };\n"
         "const document = { querySelector: (s) => (s === '.cloud-chat-shell' ? shell : null) };\n"
-        "let previewPaneEl = null;\n"
-        + fn
-        + "const seen = [];\n"
+        "let previewPaneEl = null;\n" + fn + "const seen = [];\n"
         "_syncDeckPaneTrack(true); seen.push(classes.has('has-preview-pane'));\n"
         "_syncDeckPaneTrack(false); seen.push(classes.has('has-preview-pane'));\n"
         "_syncDeckPaneTrack(true); previewPaneEl = {}; _syncDeckPaneTrack(false);\n"
@@ -525,9 +523,7 @@ def test_a_reopened_chat_puts_file_chips_back_on_the_answers() -> None:
         "function isDeliverable(f) { return f.path.startsWith('outputs/'); }\n"
         "const attached = [];\n"
         "function attachFileChips(b, chatId, files) {"
-        " attached.push([bubbles.indexOf(b), files.map((f) => f.path)]); }\n"
-        + fn
-        + "\nrestoreFileChips('c1', ["
+        " attached.push([bubbles.indexOf(b), files.map((f) => f.path)]); }\n" + fn + "\nrestoreFileChips('c1', ["
         "{path: 'outputs/q3.pptx', name: 'q3.pptx'},"
         "{path: 'outputs/notes.md', name: 'notes.md'},"
         "{path: 'outputs/never-named.csv', name: 'never-named.csv'},"
@@ -543,6 +539,77 @@ def test_a_reopened_chat_puts_file_chips_back_on_the_answers() -> None:
         [1, ["outputs/q3.pptx", "outputs/notes.md"]],
         [2, ["outputs/q3.pptx"]],
     ]
+
+
+def test_history_replay_attaches_file_chips_via_the_shared_helper() -> None:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    assert 'if (typeof window !== "undefined") window.__agnesAttachFileChipsToBubble = attachFileChips;' in js
+
+    start = js.index('if (m.role === "assistant" && Array.isArray(m.files)')
+    block = js[start : js.index("\n\n", start)]
+    assert "window.__agnesAttachFileChipsToBubble(tailBubble, currentChatId, m.files)" in block
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    script = (
+        "const calls = [];\n"
+        "const window = { __agnesAttachFileChipsToBubble: (b, c, f) => calls.push([b, c, f]) };\n"
+        "const tailBubble = 'BUBBLE';\n"
+        "const currentChatId = 'c1';\n"
+        "function run(m) {\n" + block + "\n}\n"
+        "run({ role: 'assistant', files: [{path: 'outputs/report.docx', name: 'report.docx', size_bytes: 1}] });\n"
+        "run({ role: 'assistant', files: [] });\n"
+        "run({ role: 'user', files: [{path: 'outputs/x', name: 'x', size_bytes: 1}] });\n"
+        "console.log(JSON.stringify(calls));"
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == [
+        ["BUBBLE", "c1", [{"path": "outputs/report.docx", "name": "report.docx", "size_bytes": 1}]],
+    ]
+
+
+def _node_or_skip() -> str:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    return node
+
+
+def test_helper_scripts_get_no_chip_beside_a_deliverable() -> None:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    start = js.index("  const HELPER_SCRIPT_RE")
+    end = js.index("  function attachFileChips(")
+    helper = js[start:end]
+    script = (
+        helper + "\n"
+        "const f = (n) => ({path: 'outputs/' + n, name: n});\n"
+        "const names = (l) => withoutHelperScripts(l).map(x => x.name);\n"
+        "console.log(JSON.stringify([\n"
+        "  names([f('report.docx'), f('build.py'), f('fix.SH'), f('chart.png')]),\n"
+        "  names([f('scrape.py'), f('run.sh')]),\n"
+        "]));"
+    )
+    out = subprocess.run([_node_or_skip(), "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == [["report.docx", "chart.png"], ["scrape.py", "run.sh"]]
+
+
+def test_history_fingerprint_changes_when_a_message_gains_files() -> None:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    start = js.index("function _historyFingerprint(")
+    end = js.index("/** 32-bit FNV-1a")
+    fnv = js[js.index("function _fnv1a(") : js.index("/** The reconciliation")]
+    script = (
+        js[start:end] + fnv + "\n"
+        "const base = {id: 1, role: 'assistant', content: 'done'};\n"
+        "const withFile = {...base, files: [{path: 'outputs/a.docx', size_bytes: 3}]};\n"
+        "console.log(_historyFingerprint([base]) !== _historyFingerprint([withFile]));"
+    )
+    out = subprocess.run([_node_or_skip(), "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "true"
 
 
 def test_deck_chips_open_the_preview_from_their_name_and_mark_the_open_deck() -> None:

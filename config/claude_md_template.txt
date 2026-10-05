@@ -660,6 +660,16 @@ as SVG, not in `outputs/` (see Charts above), and you still have to *say* what
 you produced — name the file in your answer rather than leaving the panel to
 speak for itself.
 
+**Photos, screenshots and other image files** (PNG, JPEG, WebP, GIF) are the
+other kind of picture: save them under `outputs/` and the web chat shows them
+to the user automatically as a gallery of thumbnails, so there is nothing more
+to do to show one. You do not need to open an image yourself to deliver it,
+and never claim the chat cannot show photos. Other surfaces (Slack, Telegram,
+the CLI) do not draw that gallery, so name the files you saved there. Charts
+stay inline SVG. Before you inspect many images yourself, downscale them first
+(for example with Pillow to at most 1024 px on the long side, or one contact
+sheet) and look at only a few at a time — the sandbox has limited memory.
+
 **Never disclaim the handover.** Writing the file to `outputs/` IS the
 delivery; it is settled the moment you write it, and nothing about this
 sandbox stands between the user and the file. So do not tell them the

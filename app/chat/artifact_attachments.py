@@ -114,9 +114,11 @@ def resolve_attachments(user: Any, refs: list[str]) -> list[AttachedArtifact]:
     by artifact (first ref wins), or :class:`AttachmentRefused`
     (``artifact_not_found``) the moment one is not readable — the message
     is refused whole rather than sent with a silently dropped document."""
-    from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
+    from app.artifacts.access import agent_read_level, artifacts_enabled, at_least, resolve_agent_artifact
     from app.auth.session_principal import PRINCIPAL_TYPES
 
+    if refs and not artifacts_enabled():
+        raise AttachmentRefused("artifact_not_found")
     # A restricted principal (an agent's PAT, a co-session token) keeps its
     # own intersection everywhere else; here, like the discuss context and
     # the companion, it attaches nothing at all. A socket with no user row

@@ -168,9 +168,33 @@ from src.models.telemetry import (
 )
 from src.models.user_journey import UserJourneyState
 from src.models.vault import SystemSecret
+from src.models.wallet import (
+    Merchant,
+    SpendingMandate,
+    Wallet,
+    WalletAllowance,
+    WalletChainEvent,
+    WalletJournalEntry,
+    WalletNotice,
+    WalletPurchase,
+)
+from src.models.wallet_access import AccessCredential, AccessUsage, PurchasedAccess, PurchasedAccessGroup
 from src.models.web_journeys import WebJourneySample
+from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "AccessCredential",
+    "AccessUsage",
+    "PurchasedAccess",
+    "PurchasedAccessGroup",
+    "Merchant",
+    "SpendingMandate",
+    "Wallet",
+    "WalletAllowance",
+    "WalletChainEvent",
+    "WalletJournalEntry",
+    "WalletNotice",
+    "WalletPurchase",
     "AccessPolicyRevision",
     "Agent",
     "AgentArtifact",
@@ -297,6 +321,7 @@ __all__ = [
     "SessionFacetEmbedding",
     "SessionProcessorState",
     "SessionSavedView",
+    "UiPreviewFeedback",
     "SessionTopic",
     "SessionTopicAssignment",
     "SessionTopicRun",

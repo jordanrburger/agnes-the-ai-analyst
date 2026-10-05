@@ -28,6 +28,7 @@ from app.api.admin_registry_models import RegistryListResponse
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
+from app.coordination import CoordinationUnavailable
 from app.switches import SWITCHES
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
@@ -51,6 +52,7 @@ from src.orchestrator_security import (
     is_config_secret_env_allowed,
     is_producer_key_env_allowed,
 )
+from src.registry_view_name import view_name_for_registry_row
 from src.repositories import (
     RequiresPostgresBackend,
     access_policy_revisions_repo,
@@ -73,7 +75,9 @@ from src.scheduler import (
     refresh_mode_for_row,
 )
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
+from src.store_guardrails import review_marker
 from src.store_versions import safe_to_remove_whole_item
+from src.wallet.networks import NETWORK_KEYS as WALLET_NETWORK_KEYS
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -141,6 +145,7 @@ def _session_processor_max_per_run() -> int | None:
 import ipaddress as _ipaddress
 import socket as _socket
 from urllib.parse import urlparse as _urlparse
+from urllib.parse import urlsplit as _urlsplit
 
 
 def _validate_url_not_private(url: str, field_name: str = "url") -> None:
@@ -938,6 +943,7 @@ _JIRA_VALUE_SHAPES: dict[str, tuple[re.Pattern[str], str]] = {
         "a bare host name such as your-org.atlassian.net",
     ),
     "cloud_id": (re.compile(r"^[A-Za-z0-9-]+$"), "a cloud id such as 1a2b3c4d-..."),
+    "project": (jira_config.PROJECT_KEY_PATTERN, "a Jira project key such as SUPPORT"),
 }
 
 
@@ -978,9 +984,25 @@ _ARTIFACTS_EDITABLE_USAGE_TELEMETRY_KEYS: frozenset[str] = frozenset(
 #: are plain sub-keys here, like `usage_telemetry.enabled`.
 _ARTIFACTS_EDITABLE_CHAT_KEYS: frozenset[str] = frozenset({"enabled", "selection_images"})
 
+_ARTIFACTS_EDITABLE_OBJECT_STORE_KEYS: frozenset[str] = frozenset({"endpoint_url", "region"})
+
+#: The one `artifacts.limits` leaf an admin edits at runtime: the byte cap on a
+#: reader's answer to an artifact's form. Read per call (`service()` rebuilds
+#: from `artifacts_limits()`), so a save applies to the next answer.
+_ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset({"form_response_max_bytes"})
+
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
-    {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat"}
+    {
+        "code_review",
+        "status_bars",
+        "expiry_reminders",
+        "usage_telemetry",
+        "chat",
+        "download_mode",
+        "object_store",
+        "limits",
+    }
 )
 
 
@@ -1010,7 +1032,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
-                "artifacts.chat.enabled and artifacts.chat.selection_images are editable at runtime. The rest of artifacts is set in "
+                "artifacts.chat.enabled, artifacts.chat.selection_images, artifacts.limits.form_response_max_bytes "
+                "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
         )
@@ -1053,20 +1076,18 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                     f"artifacts.status_bars.{extra[0]} cannot be changed here; only expiry_warning_days and draft are."
                 ),
             )
-        if "expiry_warning_days" in status_bars:
-            days = status_bars["expiry_warning_days"]
-            if isinstance(days, bool) or not isinstance(days, int) or days < 0:
-                raise HTTPException(
-                    status_code=422,
-                    detail="artifacts.status_bars.expiry_warning_days must be a non-negative integer",
-                )
-        if "draft" in status_bars:
-            draft = status_bars["draft"]
-            if draft not in ("badge", "full"):
-                raise HTTPException(
-                    status_code=422,
-                    detail='artifacts.status_bars.draft must be "badge" or "full"',
-                )
+        days = status_bars.get("expiry_warning_days")
+        if days is not None and (isinstance(days, bool) or not isinstance(days, int) or days < 0):
+            raise HTTPException(
+                status_code=422,
+                detail="artifacts.status_bars.expiry_warning_days must be a non-negative integer",
+            )
+        draft = status_bars.get("draft")
+        if draft is not None and draft not in ("badge", "full"):
+            raise HTTPException(
+                status_code=422,
+                detail='artifacts.status_bars.draft must be "badge" or "full"',
+            )
     if "expiry_reminders" in patch:
         expiry_reminders = patch["expiry_reminders"]
         # Same null-replaces-the-subtree hazard as code_review/status_bars above.
@@ -1080,14 +1101,16 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                     f"artifacts.expiry_reminders.{extra[0]} cannot be changed here; only default_days and enforce are."
                 ),
             )
-        if "default_days" in expiry_reminders:
-            default_days = expiry_reminders["default_days"]
-            if isinstance(default_days, bool) or not isinstance(default_days, int) or not (1 <= default_days <= 365):
-                raise HTTPException(
-                    status_code=422,
-                    detail="artifacts.expiry_reminders.default_days must be an integer between 1 and 365",
-                )
-        if "enforce" in expiry_reminders and not isinstance(expiry_reminders["enforce"], bool):
+        default_days = expiry_reminders.get("default_days")
+        if default_days is not None and (
+            isinstance(default_days, bool) or not isinstance(default_days, int) or not (1 <= default_days <= 365)
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="artifacts.expiry_reminders.default_days must be an integer between 1 and 365",
+            )
+        enforce = expiry_reminders.get("enforce")
+        if enforce is not None and not isinstance(enforce, bool):
             raise HTTPException(status_code=422, detail="artifacts.expiry_reminders.enforce must be a boolean")
     if "usage_telemetry" in patch:
         telemetry = patch["usage_telemetry"]
@@ -1104,10 +1127,10 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                     "PUT /api/admin/artifacts/usage-telemetry/headers."
                 ),
             )
-        if "enabled" in telemetry and not isinstance(telemetry["enabled"], bool):
+        if telemetry.get("enabled") is not None and not isinstance(telemetry["enabled"], bool):
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.enabled must be a boolean")
-        if "endpoint" in telemetry:
-            endpoint = telemetry["endpoint"]
+        endpoint = telemetry.get("endpoint")
+        if endpoint is not None:
             if not isinstance(endpoint, str):
                 raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.endpoint must be a string")
             if endpoint and not endpoint.strip().lower().startswith("https://"):
@@ -1115,15 +1138,17 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                     status_code=422,
                     detail="artifacts.usage_telemetry.endpoint must be an https:// URL (or empty to unset)",
                 )
-        if "scope" in telemetry and telemetry["scope"] not in ("all", "live", "static"):
+        if telemetry.get("scope") is not None and telemetry["scope"] not in ("all", "live", "static"):
             raise HTTPException(
                 status_code=422,
                 detail='artifacts.usage_telemetry.scope must be "all", "live" or "static"',
             )
-        if "include_identity" in telemetry and not isinstance(telemetry["include_identity"], bool):
+        if telemetry.get("include_identity") is not None and not isinstance(telemetry["include_identity"], bool):
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.include_identity must be a boolean")
-        if "events" in telemetry and not isinstance(telemetry["events"], bool):
+        if telemetry.get("events") is not None and not isinstance(telemetry["events"], bool):
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.events must be a boolean")
+    if "download_mode" in patch and patch["download_mode"] not in ("redirect", "stream"):
+        raise HTTPException(status_code=422, detail='artifacts.download_mode must be "redirect" or "stream"')
     if "chat" in patch:
         chat = patch["chat"]
         # Same null-replaces-the-subtree hazard as code_review/status_bars above.
@@ -1138,14 +1163,102 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                     "artifacts.chat.selection_images are."
                 ),
             )
-        if "enabled" in chat and not isinstance(chat["enabled"], bool):
+        if chat.get("enabled") is not None and not isinstance(chat["enabled"], bool):
             raise HTTPException(status_code=422, detail="artifacts.chat.enabled must be a boolean")
-        if "selection_images" in chat:
-            limit = chat["selection_images"]
-            if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 3:
-                raise HTTPException(
-                    status_code=422, detail="artifacts.chat.selection_images must be an integer from 1 to 3"
-                )
+        limit = chat.get("selection_images")
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 3):
+            raise HTTPException(
+                status_code=422, detail="artifacts.chat.selection_images must be an integer from 1 to 3"
+            )
+    if "limits" in patch:
+        limits = patch["limits"]
+        if not isinstance(limits, dict):
+            raise HTTPException(status_code=422, detail="artifacts.limits must be an object")
+        extra = sorted(k for k in limits if k not in _ARTIFACTS_EDITABLE_LIMITS_KEYS)
+        if extra:
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.limits.{extra[0]} cannot be changed here; only artifacts.limits.form_response_max_bytes is.",
+            )
+        from src.artifacts.service import MAX_DOCUMENT_COMMENT_BYTES
+
+        cap = limits.get("form_response_max_bytes")
+        if cap is not None and (
+            isinstance(cap, bool) or not isinstance(cap, int) or not 1024 <= cap <= MAX_DOCUMENT_COMMENT_BYTES
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.limits.form_response_max_bytes must be an integer from 1024 to {MAX_DOCUMENT_COMMENT_BYTES}",
+            )
+    if "object_store" in patch:
+        _validate_artifacts_object_store(patch["object_store"])
+
+
+def _validate_artifacts_object_store(object_store: Any) -> None:
+    if not isinstance(object_store, dict):
+        raise HTTPException(status_code=422, detail="artifacts.object_store must be an object")
+    extra = sorted(k for k in object_store if k not in _ARTIFACTS_EDITABLE_OBJECT_STORE_KEYS)
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"artifacts.object_store.{extra[0]} cannot be changed here; only endpoint_url and region are. "
+                "Moving the bucket or prefix strands every stored blob, so it is a migration set in "
+                "instance.yaml; the access key and secret key are set via PUT /api/admin/artifacts/store-credentials."
+            ),
+        )
+    for key, value in object_store.items():
+        if value is not None and not isinstance(value, str):
+            raise HTTPException(status_code=422, detail=f"artifacts.object_store.{key} must be a string")
+    endpoint_url = (object_store.get("endpoint_url") or "").strip().lower()
+    if endpoint_url and not endpoint_url.startswith(("https://", "http://")):
+        raise HTTPException(
+            status_code=422,
+            detail="artifacts.object_store.endpoint_url must be an http(s):// URL (or empty for the S3 default)",
+        )
+    if endpoint_url:
+        reason = _artifacts_endpoint_refusal(endpoint_url)
+        if reason:
+            raise HTTPException(status_code=422, detail=f"artifacts.object_store.endpoint_url {reason}")
+
+
+_ARTIFACTS_METADATA_HOSTS = frozenset({"metadata.google.internal", "metadata"})
+_ARTIFACTS_LINK_LOCAL_NETWORKS = (
+    _ipaddress.ip_network("169.254.0.0/16"),
+    _ipaddress.ip_network("fe80::/10"),
+    _ipaddress.ip_network("fd00:ec2::254/128"),
+)
+
+
+def _literal_ip(host: str) -> _ipaddress.IPv4Address | _ipaddress.IPv6Address | None:
+    try:
+        address = _ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        try:
+            address = _ipaddress.IPv4Address(_socket.inet_aton(host))
+        except OSError:
+            return None
+    if isinstance(address, _ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped
+    return address
+
+
+def _artifacts_endpoint_refusal(endpoint_url: str) -> str | None:
+    try:
+        parts = _urlsplit(endpoint_url)
+        host = (parts.hostname or "").rstrip(".")
+    except ValueError:
+        return "is not a valid URL"
+    if "@" in parts.netloc:
+        return "must not carry credentials; set them via PUT /api/admin/artifacts/store-credentials"
+    if not host:
+        return "must name a host"
+    if host in _ARTIFACTS_METADATA_HOSTS:
+        return "must not point at a cloud metadata service"
+    address = _literal_ip(host)
+    if address is not None and any(address in network for network in _ARTIFACTS_LINK_LOCAL_NETWORKS):
+        return "must not point at a link-local or cloud metadata address"
+    return None
 
 
 def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user: dict) -> None:
@@ -1206,17 +1319,6 @@ def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user
 
 
 def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None:
-    """Allow ``observability.otlp.endpoint`` and nothing else.
-
-    ``observability.content_export`` is a recorded decision (mode, basis,
-    approver) and ``conversation_export`` a push sink; neither is edited from
-    this panel. The endpoint must pass ``src.observability.otel.endpoint_refusal``
-    (https, a host, no credentials, query or fragment), the only form the
-    exporter sends to; an empty value clears it (the deprecated
-    ``OTEL_EXPORTER_OTLP_*`` fallback then applies). The collector's headers
-    are a vault secret (``/api/admin/observability/otlp-headers``), never a
-    field here.
-    """
     patch = sections.get("observability")
     if patch is None:
         return
@@ -1276,16 +1378,20 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         return
     if not isinstance(patch, dict):
         raise HTTPException(status_code=422, detail="data_apps must be an object")
-    allowed_top = {"object_store", *_DATA_APPS_FILE_LIMIT_KEYS}
+    allowed_top = {"object_store", "deploy_wait_seconds", *_DATA_APPS_FILE_LIMIT_KEYS}
     unknown = sorted(k for k in patch if k not in allowed_top)
     if unknown:
         raise HTTPException(
             status_code=422,
             detail=(
                 f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
-                "data_apps.files_max_* and data_apps.deployments_keep are. The rest of data_apps is set in instance.yaml or by the deployment."
+                "data_apps.deploy_wait_seconds, data_apps.files_max_* and data_apps.deployments_keep are. "
+                "The rest of data_apps is set in instance.yaml or by the deployment."
             ),
         )
+    wait = patch.get("deploy_wait_seconds")
+    if wait is not None and (isinstance(wait, bool) or not isinstance(wait, (int, float)) or not 0 <= wait <= 120):
+        raise HTTPException(status_code=422, detail="data_apps.deploy_wait_seconds must be a number from 0 to 120")
     for key in _DATA_APPS_FILE_LIMIT_KEYS:
         if key in patch:
             value = patch[key]
@@ -1312,6 +1418,21 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
     endpoint = (store.get("endpoint_url") or "").strip()
     if endpoint and not endpoint.lower().startswith(("http://", "https://")):
         raise HTTPException(status_code=422, detail="data_apps.object_store.endpoint_url must be an http(s) URL")
+
+
+
+def _validate_wallet_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("wallet")
+    if not isinstance(patch, dict) or "network" not in patch:
+        return
+    value = patch["network"]
+    if value is None or value == "":
+        return
+    if value not in WALLET_NETWORK_KEYS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"wallet.network must be one of {', '.join(WALLET_NETWORK_KEYS)}",
+        )
 
 
 def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -2050,6 +2171,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # see `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked
     # switch stays locked.
     "artifacts",
+    "wallet",
     # Only `otlp.endpoint` (`_PARTIAL_SECTION_LEAVES`); `_validate_observability_section`
     # refuses the rest, `content_export` included.
     "observability",
@@ -2065,9 +2187,10 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
 #: every entry to both conditions.
 _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
     "data_apps": (
-        "only data_apps.object_store.* (the bucket hosted apps store their files in) and "
-        "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length); the data_apps and allow_same_origin switches "
-        "stay locked and _validate_data_apps_section refuses everything else"
+        "only data_apps.object_store.* (the bucket hosted apps store their files in), "
+        "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length) "
+        "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
+        "switches stay locked and _validate_data_apps_section refuses everything else"
     ),
     "artifacts": (
         "only artifacts.code_review.model (the security check's model), "
@@ -2076,7 +2199,10 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.usage_telemetry.* (workspace usage telemetry config; its auth "
         "headers are a separate vault secret) and artifacts.chat.enabled (the "
         "Ask Agnes instance switch) and artifacts.chat.selection_images (chart pictures "
-        "per selection); the artifacts switch "
+        "per selection) and artifacts.download_mode (redirect or stream) and "
+        "artifacts.object_store.endpoint_url/region (how the artifact "
+        "store is reached; its key pair is a separate vault secret) and "
+        "artifacts.limits.form_response_max_bytes (form answer size cap); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
 }
@@ -2096,6 +2222,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("files_max_files_per_app",),
         ("files_max_total_bytes_per_app",),
         ("deployments_keep",),
+        ("deploy_wait_seconds",),
     ),
     "artifacts": (
         ("code_review", "model"),
@@ -2110,6 +2237,10 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("usage_telemetry", "events"),
         ("chat", "enabled"),
         ("chat", "selection_images"),
+        ("download_mode",),
+        ("object_store", "endpoint_url"),
+        ("object_store", "region"),
+        ("limits", "form_response_max_bytes"),
     ),
     "observability": (("otlp", "endpoint"),),
 }
@@ -2270,25 +2401,26 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "features": "live",  # matches its switch
     "mcp": "live",  # matches all five switches under it
     "access_policies": "live",  # matches its switch
+    "wallet": "live",
+    "data_apps": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
     "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail), expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days) and usage_telemetry.* (read per send in src/artifacts/usage_telemetry.py's _resolve_send_target()) and chat.enabled (read per call via app/instance_config.py's artifact_chat_enabled()), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
-    "data_apps": "live",
     "observability": "live",  # its one editable leaf, otlp.endpoint, is read per span and per export batch (src/observability/otel.py::configured_endpoint -> get_value), and the exporter rebuilds itself when it changed
     "jira": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
-    "session_analysis": "restart",  # the scheduler calls build_jobs() ONCE before its loop (services/scheduler/__main__.py::run), so a save that flips `enabled` or changes `interval_minutes` registers no job row until the scheduler restarts. The drivers themselves DO read the config per invocation, which is why "Run now" on /admin/session-analysis works immediately after a save
+    "session_analysis": "live",  # every reader resolves it per call (get_session_analysis_config() / get_session_analysis_clustering_config() over get_value: the admin pages, the worker kinds, the analyst processor, and the scheduler, which re-derives its job rows every minute, services/scheduler/__main__.py::reconcile_tick, #2855), so a save that flips `enabled` or changes `interval_minutes` registers or re-times its rows within a minute with no restart. An AGNES_SESSION_ANALYSIS_* or SCHEDULER_SESSION_* environment override still needs a restart, but locks the field read-only in the editor
     "chat": "restart",  # app.state.chat_config is built once in create_app() (matches both switches under it)
     "auth": "restart",  # OAuth provider client objects (app/auth/providers/*) are constructed once at startup and never rebuilt — a minority of this section's keys (the two Keboola switches) ARE read live, but most (client_id/client_secret/allowed_domain/...) are not
     "server": "restart",  # partial and conservative: get_public_url() is read fresh at most call sites, but app.state.public_url is snapshotted ONCE at startup for the Slack Socket-Mode dispatcher (app/main.py — it has no inbound request to derive a host from); no live per-request reader was found for server.host/server.hostname
     "email": "restart",  # conservative: the actual SMTP send path (app/auth/providers/email.py, password.py) reads SMTP_HOST/SMTP_USER/SMTP_PASSWORD straight from os.environ, never from get_value("email", ...) — a save here was not observed to change behavior at all, live or restart; "restart" is the non-overclaiming answer
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
-    "support": "restart",  # partial: `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), so a save reaches the next report immediately; but the scheduler decides ONCE at start whether the `support-sync` retry row exists and at what cadence (services/scheduler/__main__.py::_support_sync_schedule from build_jobs()), so a save that first makes the tracker reachable, or that changes `retry_interval`, leaves failed sends unretried (or retried at the old cadence) until the scheduler restarts. Same reasoning as `session_analysis`
+    "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
     "corporate_memory": "restart",  # partial: most keys (distribution_mode/approval_mode/sources.*) are read fresh via get_corporate_memory_config() per page render, but corporate_memory.confidence is applied ONCE at startup via services/corporate_memory/confidence.configure() (app/main.py) — conservative for the whole section, same reasoning as auth
 }
 
@@ -2310,19 +2442,10 @@ _EFFECT_RANK: dict[str, int] = {"live": 0, "restart": 1, "deploy": 2}
 #: tests/test_process_restart.py). Evidence per entry is the matching comment
 #: in `_SECTION_BASELINE_EFFECT` above.
 _SECTION_RESTART_TARGETS: dict[str, tuple[str, ...]] = {
-    "session_analysis": ("scheduler",),
-    "support": ("scheduler",),
-    # Only consulted while the section's effect is `restart`: the scheduler's
-    # build_jobs() reads extraction.schedule once, the same way it reads
-    # session_analysis.
-    "extraction": ("scheduler",),
     "chat": ("api", "gateway"),
     "auth": ("api",),
     "server": ("api", "gateway"),
     "data_source": ("scheduler", "worker"),
-    # A `live` section whose `interval_hours` switch is restart-effect: the
-    # scheduler's build_jobs() reads it once (_acl_sync_schedule).
-    "acl_sync": ("scheduler",),
     "corporate_memory": ("api", "worker"),
     "email": (),
     "telegram": (),
@@ -2718,9 +2841,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Seconds between retries of sends that did not complete, minutes-granular: a "
                 "multiple of 60, min 60, default 900. "
-                "The retry job is registered when the scheduler starts, so a change here, or "
-                "turning the mirror on for the first time, is retried on the new footing only "
-                "after a scheduler restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
+                "The scheduler re-reads this every minute, so a change here, or turning the "
+                "mirror on for the first time, is retried on the new footing within about a "
+                "minute, without a restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
             ),
         },
     },
@@ -2767,6 +2890,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "is empty."
             ),
         },
+        "project": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Project key the consistency check limits its Jira search to, e.g. SUPPORT. "
+                "Empty = every project the API token can read. Falls back to JIRA_PROJECT while "
+                "this is empty."
+            ),
+        },
     },
     "data_apps": {
         "object_store": {
@@ -2808,6 +2940,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 1073741824,
             "hint": "Total bytes one app may hold across all its files.",
         },
+        "deploy_wait_seconds": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Seconds a hosted-app deploy waits for the new container's health check before "
+                "answering (0-120; 0 = do not wait). Serving in time answers running; still "
+                "starting answers 202 deploying; a container that exits answers 502. Read fresh "
+                "on every deploy, so a save applies without a restart."
+            ),
+        },
         "deployments_keep": {
             "kind": "int",
             "default": 50,
@@ -2832,17 +2974,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "The collector's base URL, e.g. https://collector.example.com; /v1/traces is "
                         "appended. https to a public address only (the vault headers are sent there). "
                         "Read per span and per batch, so a save takes effect without a "
-                        "restart. Wins over the deprecated OTEL_EXPORTER_OTLP_* variables; empty = "
-                        "those variables if the deployment sets them, else no trace export."
+                        "restart. Empty = no trace export."
                     ),
                 },
             },
         },
     },
-    # Only `web_journeys_days` is declared here; the other opt-in retention
-    # windows (sync_history_days, llm_usage_days, ...) predate this section
-    # and stay instance.yaml/env-only — undeclared, so the form does not
-    # render them, exactly as before "retention" became an editable section.
     "retention": {
         "web_journeys_days": {
             "kind": "int",
@@ -2852,6 +2989,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "web-chat journey timings, #2951) before the daily retention-prune "
                 "sweep deletes them. 0 = keep forever. Read fresh by the sweep, so a "
                 "save applies at the next run without a restart."
+            ),
+        },
+        "session_transcripts_days": {
+            "kind": "int",
+            "default": 0,
+            "hint": (
+                "How many days to keep session transcripts (uploaded Claude Code sessions and "
+                "the exported copies of chat conversations) after their last activity. The daily "
+                "retention-prune sweep then deletes the file together with the usage, review and "
+                "analysis rows derived from it; the chat conversation itself stays in its owner's "
+                "history. 0 = keep forever. Read fresh by the sweep, so a save applies at the next "
+                "run without a restart."
             ),
         },
     },
@@ -2974,6 +3123,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "download_mode": {
+            "kind": "select",
+            "default": "redirect",
+            "options": ["redirect", "stream"],
+            "hint": (
+                "How ?download=1 on a raw artifact is served. redirect sends the reader to a "
+                "short-lived link on the object store; stream serves the file through Agnes, "
+                "for stores readers cannot reach. Applies to the next download, no restart."
+            ),
+        },
         "chat": {
             "kind": "object",
             "hint": (
@@ -3003,6 +3162,48 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "object_store": {
+            "kind": "object",
+            "hint": (
+                "How an S3-compatible artifact store is reached; the gcs and local backends "
+                "ignore the endpoint and region. The bucket and prefix are set in "
+                "instance.yaml, because moving them strands every stored blob. The access key "
+                "and secret key are a separate vault secret (PUT/DELETE "
+                "/api/admin/artifacts/store-credentials), never a field here. An "
+                "AGNES_ARTIFACTS_OBJECT_STORE_* environment variable, where a deployment still "
+                "sets one, overrides the value saved here. Read per call; the store client "
+                "rebuilds on the next request after a save."
+            ),
+            "fields": {
+                "endpoint_url": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "The S3 endpoint, e.g. https://storage.example.com for an on-prem "
+                        "S3-compatible store. Empty uses the provider's default endpoint."
+                    ),
+                },
+                "region": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "The bucket's region. Empty when the store does not need one.",
+                },
+            },
+        },
+        "limits": {
+            "kind": "object",
+            "hint": "Size caps for artifacts.",
+            "fields": {
+                "form_response_max_bytes": {
+                    "kind": "int",
+                    "default": 32768,
+                    "hint": (
+                        "Largest answer, in bytes, a reader may send through an artifact's form "
+                        "(1024 to 204800, the document-comment size cap). Read per call, so a save applies to the next answer."
+                    ),
+                },
+            },
+        },
     },
     "session_analysis": {
         "enabled": {
@@ -3016,9 +3217,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "CALL PER CONVERSATION: turning it on starts a pass over existing "
                 "history, so price it first at POST "
                 "/api/admin/session-analysis/backfill/estimate. Postgres-only. "
-                "Requires a process restart to (de)register the scheduler rows; "
-                'the page\'s "Run now" button processes a batch immediately '
-                "without one."
+                "The scheduler picks up a change within about a minute, "
+                'and the page\'s "Run now" button processes a batch immediately.'
             ),
         },
         # The four knobs below are declared for a reason beyond completeness:
@@ -3060,8 +3260,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "`1 day`, `1 week`, `12h`, `90m`. A bare number means "
                 "minutes. Clamped 5 minutes to 1 week; the default is "
                 "hourly. Wins over `interval_minutes` when both are set. "
-                "Read at scheduler start, so a change needs a scheduler "
-                "restart to take effect."
+                "The scheduler re-reads it every minute, so a change "
+                "applies within about a minute."
             ),
         },
         "interval_minutes": {
@@ -3102,7 +3302,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "model is self-hosted and KMeans is local), but it REQUIRES the "
                 "`agnes[embeddings]` extra — the `-rich` image — for bge-small and "
                 "scikit-learn, and it does nothing until `enabled` above is on too. "
-                "Requires a restart to register its scheduler row."
+                "The scheduler registers its row within about a minute of turning this on."
             ),
             "fields": {
                 "enabled": {
@@ -3115,6 +3315,124 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     ),
                 },
             },
+        },
+    },
+    "wallet": {
+        "enabled": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Agent Wallet: let agents pay x402 services within a Spending Mandate. Gates new spending authority only. Experimental - off by default.",
+        },
+        "network": {
+            "kind": "select",
+            "options": list(WALLET_NETWORK_KEYS),
+            "default": "base-sepolia",
+            "hint": "Network of the next wallet: base-sepolia (test USDC) or base (mainnet, real USDC). Applies at the next key set; the live wallet keeps its network.",
+        },
+        "intent_check_enabled": {
+            "kind": "bool",
+            "default": True,
+            "hint": "Compare each purchase with the Spending Mandate's task before signing; refuse a mismatch.",
+        },
+        "authorization_validity_seconds": {
+            "kind": "int",
+            "default": 120,
+            "hint": "How long a signed payment authorization stays valid.",
+        },
+        "reserved_lease_seconds": {
+            "kind": "int",
+            "default": 60,
+            "hint": "How long a reserved Wallet Purchase holds its amount before it is released.",
+        },
+        "duplicate_window_seconds": {
+            "kind": "int",
+            "default": 600,
+            "hint": "Window in which an identical request to the same Merchant counts as a duplicate.",
+        },
+        "max_purchase_usd": {
+            "kind": "string",
+            "default": "5",
+            "hint": "Instance-wide cap for one Wallet Purchase, in USD as a decimal string.",
+        },
+        "request_timeout_seconds": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Timeout for the outbound purchase request.",
+        },
+        "low_balance_usd": {
+            "kind": "string",
+            "default": "10",
+            "hint": "Balance in USD below which the wallet is flagged as low.",
+        },
+        "unresolved_alert_minutes": {
+            "kind": "int",
+            "default": 15,
+            "hint": "Minutes a signed Wallet Purchase may stay unresolved before an alert.",
+        },
+        "intent_check_timeout_seconds": {
+            "kind": "int",
+            "default": 15,
+            "hint": "Timeout for the intent-check model call.",
+        },
+        "discovery_url": {
+            "kind": "string",
+            "default": "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources",
+            "hint": "x402 discovery catalog copied hourly by the wallet-catalog-sync job while the wallet is on, and searched by `agnes wallet discover` and the wallet_discover tool (public, no credentials). Must be a public https host; private and internal addresses are refused. To keep discovery traffic off the internet, block the host (searches then answer from the last copy) or leave the wallet off.",
+        },
+        "access_call_timeout_seconds": {
+            "kind": "int",
+            "default": 60,
+            "hint": "Timeout for one tool call through a Purchased Access.",
+        },
+        "access_provision_timeout_seconds": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Timeout for checking a newly bought Purchased Access before it is activated.",
+        },
+        "access_max_result_bytes": {
+            "kind": "int",
+            "default": 1048576,
+            "hint": "Largest tool result, in bytes, a Purchased Access call returns to the caller.",
+        },
+        "access_max_receive_bytes": {
+            "kind": "int",
+            "default": 4194304,
+            "hint": "Most bytes received from the Merchant per response stream of a Purchased Access call.",
+        },
+        "access_rate_limit_per_minute": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Calls per minute one person (and their agents) may make through one Purchased Access.",
+        },
+        "access_expiry_notice_hours": {
+            "kind": "int",
+            "default": 48,
+            "hint": "Hours before a Purchased Access expires that its managers are told.",
+        },
+        "access_low_balance_usd": {
+            "kind": "string",
+            "default": "0.5",
+            "hint": "Merchant-reported balance in USD below which a Purchased Access is flagged as low.",
+        },
+        "access_balance_poll_minutes": {
+            "kind": "int",
+            "default": 60,
+            "hint": "Minutes between balance checks of each active Purchased Access.",
+        },
+        "access_recovery_retention_days": {
+            "kind": "int",
+            "default": 15,
+            "hint": "Days the encrypted recovery copy of a purchase response is kept when provisioning did not finish.",
+        },
+        "access_usage_unknown_after_seconds": {
+            "kind": "int",
+            "default": 300,
+            "hint": "Seconds after which a dispatched call without a recorded outcome counts as unknown in Access Usage.",
+        },
+        "access_operation_lease_seconds": {
+            "kind": "int",
+            "default": 120,
+            "hint": "How long a purchase, renewal or reprovision holds the single provisioning slot of a Purchased Access.",
         },
     },
     "graph": {
@@ -3175,8 +3493,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Hours between SharePoint ACL sync runs (scope + zone root "
                 "permission re-reads). The source-side revocation window is at "
-                "most this long. Read by the scheduler sidecar at startup — "
-                "effective after a restart."
+                "most this long. The scheduler re-reads it every minute, so a change "
+                "applies within about a minute."
             ),
         },
         "sweep_interval_days": {
@@ -3223,7 +3541,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Hard ceiling on one built-in crawl run, in seconds — at expiry the crawl "
                 "stops between files/pages, persists its state and the job fails; the next "
-                "run resumes from the persisted deltaLinks/cTags. 0 = unbounded. Must be "
+                "run resumes from the persisted deltaLinks/cTags. Must be "
                 "between 60 and 86400 (24h)."
             ),
         },
@@ -3571,6 +3889,39 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "share stays decidable by API."
             ),
         },
+        "claude_http_mcp": {
+            "kind": "bool",
+            "default": _flag_default("features", "claude_http_mcp", False),
+            "hint": (
+                "Register the hosted HTTP MCP server (agnes_server) in Claude Code "
+                "next to the local stdio server when the CLI converges the "
+                "user-scope layer. OFF by default: Claude Code keeps the local "
+                "stdio server only. Codex is unaffected by this switch. The CLI "
+                "learns the value from the X-Agnes-Accepts header on its next "
+                "agnes update."
+            ),
+        },
+        "mcp_fast_start_windows": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_fast_start_windows", False),
+            "hint": (
+                "Let agnes mcp on Windows start the stdio MCP server before the "
+                "rest of the CLI loads, as it always does on macOS and Linux. OFF "
+                "by default until verified on Windows: the fast path skips the "
+                "console UTF-8 setup the full CLI performs."
+            ),
+        },
+        "artifacts_list_preview": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifacts_list_preview", False),
+            "hint": (
+                "Offers every user the new artifacts list at /artifacts-preview: a "
+                "banner on /artifacts invites them and the preview collects visits and "
+                "a thumbs vote with an optional, admin-visible comment. OFF hides the "
+                "banner, the page and the feedback API. Requires artifacts and the "
+                "Postgres app-state backend."
+            ),
+        },
         "issue_reports_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "issue_reports_enabled", False),
@@ -3770,7 +4121,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "widgets, analytics tags, and error-capture snippets. Rendered with "
                 "| safe — admin trust boundary. Review "
                 "third-party widget privacy posture before enabling (most "
-                "capture session data). Restart required after save."
+                "capture session data). Applies on the next page load."
             ),
         },
         # Operator-authored Support HTML rendered inside the welcome
@@ -4973,16 +5324,18 @@ def _diff_dicts(before: dict, after: dict, path: str = "") -> list[dict[str, Any
 
 
 def _deep_merge(base: dict, patch: dict) -> dict:
-    """Merge `patch` into `base` recursively, returning a new dict.
-
-    Patch values overwrite base values. Dict-into-dict recurses; everything
-    else (lists, scalars, None) is replaced wholesale — admin sets
-    ``email: {smtp_port: 465}`` and we don't try to re-merge nested ports.
-    """
+    """Merge `patch` into `base` recursively, returning a new dict."""
     out = dict(base)
     for key, value in patch.items():
-        if isinstance(value, dict) and isinstance(out.get(key), dict):
-            out[key] = _deep_merge(out[key], value)
+        if value is None:
+            out.pop(key, None)
+        elif isinstance(value, dict):
+            current = out.get(key)
+            merged = _deep_merge(current if isinstance(current, dict) else {}, value)
+            if merged or not value:
+                out[key] = merged
+            else:
+                out.pop(key, None)
         else:
             out[key] = value
     return out
@@ -5223,10 +5576,39 @@ def _load_raw_overlay() -> dict:
 _REPOINT_SAMPLE_SIZE = 5
 
 
+def _effective_config_after(config_path: Path, sections: dict[str, dict[str, Any]]) -> dict:
+    import copy
+
+    import yaml
+
+    from app import instance_config as runtime_config
+    from app.config_env_refs import resolve_overlay_env_refs
+
+    try:
+        from config.loader import load_instance_config as _load_static
+
+        base = _load_static() or {}
+    except Exception:  # noqa: BLE001
+        base = {}
+    overlay: dict = {}
+    if config_path.exists():
+        try:
+            overlay = yaml.safe_load(config_path.read_text()) or {}
+        except Exception:  # noqa: BLE001
+            overlay = {}
+    if not isinstance(overlay, dict):
+        overlay = {}
+    patched_overlay = _deep_merge(overlay, {s: p for s, p in sections.items() if isinstance(p, dict)})
+    effective = runtime_config._deep_merge(base, resolve_overlay_env_refs(patched_overlay))
+    return runtime_config._apply_config_endpoint_locks(copy.deepcopy(effective))
+
+
 def _guard_connection_repoint(
     before: dict,
     sections: dict[str, dict[str, Any]],
     confirmed: bool,
+    *,
+    prospective: dict | None = None,
 ) -> None:
     """Refuse an unconfirmed change to *which upstream* a data source points at.
 
@@ -5250,6 +5632,7 @@ def _guard_connection_repoint(
 
     before_ds = before.get("data_source")
     before_ds = before_ds if isinstance(before_ds, dict) else {}
+    prospective_ds = (prospective or {}).get("data_source") if prospective is not None else None
 
     from app.connection_identity import identity_changes
     from src.repositories import table_registry_repo
@@ -5258,7 +5641,13 @@ def _guard_connection_repoint(
         if not isinstance(source_patch, dict):
             continue
         before_block = before_ds.get(source)
-        changes = identity_changes(source, before_block if isinstance(before_block, dict) else {}, source_patch)
+        before_block = before_block if isinstance(before_block, dict) else {}
+        if isinstance(prospective_ds, dict):
+            after_block = prospective_ds.get(source)
+            after_block = after_block if isinstance(after_block, dict) else {}
+            changes = identity_changes(source, before_block, after_block, replace_semantics=True)
+        else:
+            changes = identity_changes(source, before_block, source_patch)
         if not changes:
             continue
 
@@ -5560,12 +5949,12 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
             else:
                 from app.switches import switch_value
 
-                value = str(switch_value(flag.name))
+                value = switch_value(flag.name)
                 source = _flag_source(flag) or "default"
             out.append(
                 {
                     "name": flag.name,
-                    "value_label": value,
+                    "value_label": str(value),
                     "effective": value != flag.default,
                     "source": source,
                     "default": flag.default,
@@ -5819,7 +6208,11 @@ def _write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any
         existing = overlay_payload.get(section)
         if not isinstance(existing, dict):
             existing = {}
-        overlay_payload[section] = _deep_merge(existing, patch)
+        merged = _deep_merge(existing, patch)
+        if merged or not patch:
+            overlay_payload[section] = merged
+        else:
+            overlay_payload.pop(section, None)
 
     # Atomic via tmp + os.replace so two concurrent admin saves can't
     # interleave bytes and produce corrupt YAML (especially harmful since
@@ -5837,6 +6230,59 @@ def _write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any
     # scripts/ops/agnes-state-applier.sh, which already do this.
     os.chmod(tmp_path, 0o600)
     os.replace(tmp_path, config_path)
+
+
+_RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("data_source", "keboola", "skip_unchanged"): (
+        "it was retired in 1.4 and is ignored; skipping unchanged Keboola tables is the per-table "
+        "`on_change` refresh mode now. Send null to remove a leftover value."
+    ),
+}
+
+
+def _validate_retired_keys_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    for path, reason in _RETIRED_CONFIG_KEYS.items():
+        patch = sections.get(path[0])
+        if not isinstance(patch, dict) or not _leaf_touched(patch, path[1:]):
+            continue
+        node: Any = patch
+        for key in path[1:]:
+            node = node[key]
+        if node is None:
+            continue
+        field = ".".join(path)
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "retired_key",
+                "section": path[0],
+                "field": field,
+                "message": f"{field} cannot be set: {reason}",
+            },
+        )
+
+
+def _refuse_locked_switch_sections(sections: dict[str, dict[str, Any]], unknown: list[str]) -> None:
+    for section in unknown:
+        locked = [s for s in SWITCHES if not s.editable and s.config_keys and s.config_keys[0] == section]
+        if not locked:
+            continue
+        patch = sections[section]
+        touched = [s for s in locked if isinstance(patch, dict) and _switch_touched_by_patch(s, patch)]
+        switch = (touched or locked)[0]
+        field = ".".join(switch.config_keys)
+        reason = f": {switch.lock_reason}" if switch.lock_reason else ""
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "switch_locked",
+                "section": section,
+                "switch": switch.name,
+                "field": field,
+                "lock_reason": switch.lock_reason,
+                "message": f"{field} is locked and cannot be changed here{reason}",
+            },
+        )
 
 
 @router.post("/server-config")
@@ -5865,6 +6311,7 @@ async def update_server_config(
     # their colour change apply.
     unknown = sorted(set(request.sections.keys()) - set(_EDITABLE_SECTIONS))
     if unknown:
+        _refuse_locked_switch_sections(request.sections, unknown)
         raise HTTPException(
             status_code=400,
             detail=f"unknown section(s): {', '.join(unknown)}. Editable: {', '.join(_EDITABLE_SECTIONS)}",
@@ -5879,6 +6326,8 @@ async def update_server_config(
             status_code=400,
             detail=f"section(s) {', '.join(danger_touched)} require confirm_danger=true",
         )
+
+    _validate_retired_keys_in_patch(request.sections)
 
     # A `${VAR}` the overlay loader would keep verbatim is refused here, so the
     # editor never stores a reference that silently does nothing.
@@ -5953,6 +6402,7 @@ async def update_server_config(
     _validate_artifacts_section(scrubbed_sections)
     _validate_observability_section(scrubbed_sections)
     _validate_data_apps_section(scrubbed_sections)
+    _validate_wallet_section(scrubbed_sections)
     # A network call with a 30 s budget: off the event loop.
     from starlette.concurrency import run_in_threadpool
 
@@ -5994,23 +6444,18 @@ async def update_server_config(
         # Blast-radius gate, INSIDE the lock and before any write: `before` is
         # the snapshot the merge below is computed from, so the count the
         # operator confirmed against is the one that actually applies.
-        _guard_connection_repoint(before, scrubbed_sections, request.confirm_connection_change)
-
-        # Deep merge — section-by-section so we never accidentally delete a
-        # sibling section the patch didn't touch. Use the redaction-scrubbed
-        # patch so a round-tripped GET payload can't overwrite real secrets
-        # with the `***` placeholder.
-        after = dict(before)
         for section, patch in scrubbed_sections.items():
             if not isinstance(patch, dict):
                 raise HTTPException(
                     status_code=422,
                     detail=f"section '{section}' must be an object, got {type(patch).__name__}",
                 )
-            if isinstance(after.get(section), dict):
-                after[section] = _deep_merge(after[section], patch)
-            else:
-                after[section] = patch
+        _guard_connection_repoint(
+            before,
+            scrubbed_sections,
+            request.confirm_connection_change,
+            prospective=_effective_config_after(config_path, scrubbed_sections),
+        )
 
         # Write only the sections the user actually patched in this request.
         # Two reasons:
@@ -6036,6 +6481,7 @@ async def update_server_config(
         # change. Hot-reload of running modules (auth providers, SMTP client)
         # is out of scope — the restart banner tells the operator to bounce.
         reset_cache()
+        after = _load_current_instance_yaml()
 
     # Saving the usage-telemetry config resumes a paused flush (spec
     # 2026-09-26 §2 "Pipeline") — the admin has just looked at it. Best-effort.
@@ -6627,6 +7073,49 @@ def _rebuild_databricks_remote_extract() -> str | None:
     if errors:
         return f"Registered. Unity Catalog extract rebuilt with {len(errors)} error(s); see server logs."
     return None
+
+
+def _verify_keboola_source_table(request: "RegisterTableRequest") -> list[str]:
+    """Refuse a Keboola ``local``/``remote`` row whose Storage table is absent (#3077).
+
+    A registration that names a table the project does not have is not a
+    harmless typo: every sync pass 404s on it, and one failing ``local`` row
+    fails the whole source's ``data-refresh`` job. The 404 is deterministic, so
+    it is cheaper to say so once, here, than on every sweep.
+
+    Only a definite ``404`` refuses (422). Anything else — no credential
+    configured, an unreachable stack, a 5xx — must not stop an admin from
+    managing the registry, so it returns warnings for the caller to surface
+    (nothing at all when no credential is configured: that is already the
+    ``_validate_source_type_configured`` gate's business).
+    ``materialized`` rows have no source table to look up.
+    """
+    if request.source_type != "keboola" or (request.query_mode or "local") not in ("local", "remote"):
+        return []
+    if not (request.bucket and request.source_table):
+        return []
+
+    from app.api.sync import _KeboolaCredentialError, _resolve_keboola_credentials
+    from connectors.keboola import storage_api
+
+    table_id = f"{request.bucket}.{storage_api.normalize_source_table(request.bucket, request.source_table)}"
+    try:
+        url, token = _resolve_keboola_credentials(request.connection_id)
+    except _KeboolaCredentialError:
+        return []
+    try:
+        storage_api.KeboolaStorageClient(url=url, token=token).get_table_info(table_id)
+    except storage_api.StorageApiError as exc:
+        if exc.status == 404:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Keboola table '{table_id}' was not found in the project; check the bucket and table name.",
+            )
+        return [f"Keboola table '{table_id}' could not be verified (HTTP {exc.status}); registered anyway."]
+    except Exception as exc:
+        logger.warning("keboola source-table check for %s failed: %s", table_id, type(exc).__name__)
+        return [f"Keboola table '{table_id}' could not be verified ({type(exc).__name__}); registered anyway."]
+    return []
 
 
 def _rebuild_keboola_remote_extract() -> str | None:
@@ -8592,6 +9081,9 @@ def register_table(
     # 400.
     _validate_connection_id_coherence(request.connection_id, request.source_type)
 
+    # #3077: a Keboola table that does not exist upstream 404s every sync pass.
+    source_warnings = _verify_keboola_source_table(request)
+
     # BQ rows go through the extra validation + post-insert materialization
     # contract from issue #108. Other source types keep the legacy insert-only
     # flow — Keboola materialization happens via the scheduled sync, Jira via
@@ -8835,6 +9327,8 @@ def register_table(
         content = {"id": table_id, "name": request.name, "status": status_label}
         if message:
             content["message"] = message
+        if source_warnings:
+            content["warnings"] = source_warnings
         return JSONResponse(status_code=201, content=content)
 
     if request.query_mode == "materialized":
@@ -9064,9 +9558,13 @@ def register_table_precheck(
     if request.source_type != "bigquery":
         # M1 only adds BQ-specific precheck. Other source types get a
         # validation-only response so the CLI / UI can rely on the same
-        # endpoint shape across types.
+        # endpoint shape across types. Keboola additionally confirms the
+        # Storage table exists (#3077) — the dry run must agree with the
+        # real POST.
+        precheck_warnings = _verify_keboola_source_table(request)
         return {
             "ok": True,
+            **({"warnings": precheck_warnings} if precheck_warnings else {}),
             "table": {
                 "name": request.name,
                 "source_type": request.source_type,
@@ -9998,6 +10496,18 @@ def _record_access_policy_revision(
         )
 
 
+def _collection_owned_table(table_id: str, existing: dict) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={
+            "reason": "collection_owned_table",
+            "table_id": table_id,
+            "collection_id": existing.get("bucket"),
+            "fix": "delete the file from its collection to remove the table it was ingested into",
+        },
+    )
+
+
 @router.put("/registry/{table_id}")
 async def update_table(
     table_id: str,
@@ -10039,6 +10549,8 @@ async def update_table(
         existing = repo.get(table_id)
         if not existing:
             raise HTTPException(status_code=404, detail="Table not found")
+        if (existing.get("source_type") or "") == "collection" and request.source_type not in (None, "collection"):
+            raise _collection_owned_table(table_id, existing)
 
         # v79 — validate connection_id FK (+ source_type coherence) before
         # persisting, mirroring register_table. Judged against the row's
@@ -10403,6 +10915,7 @@ async def update_table(
                         table_name=merged.get("name") or table_id,
                         mapping_table_names=_mapping_table_names,
                         for_remote=(merged.get("query_mode") == "remote"),
+                        view_name=view_name_for_registry_row({**merged, "id": table_id}),
                     )
                 except PolicyValidationError as e:
                     raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
@@ -10752,7 +11265,7 @@ _POLICY_PREVIEW_KNOWN_VARIABLES = frozenset({"user_email", "user_id", "user_grou
 _POLICY_PREVIEW_SAMPLE_LIMIT = 20
 
 
-def _policy_preview_sample_is_redirectable(policy_sql: str, table_name: str) -> bool:
+def _policy_preview_sample_is_redirectable(policy_sql: str, table_names: tuple[str, ...]) -> bool:
     """True when a ``WITH "<table_name>" AS (<bounded sample>)`` prelude
     provably redirects EVERY read the policy makes of its own table.
 
@@ -10782,16 +11295,16 @@ def _policy_preview_sample_is_redirectable(policy_sql: str, table_name: str) -> 
     if statement is None:
         return False
 
-    lname = table_name.lower()
+    lnames = {n.lower() for n in table_names}
     for cte in statement.find_all(exp.CTE):
-        if (cte.alias_or_name or "").lower() == lname:
+        if (cte.alias_or_name or "").lower() in lnames:
             return False
 
     saw_bare_reference = False
     for table in statement.find_all(exp.Table):
         if not isinstance(table.this, exp.Identifier):
             continue
-        if table.name.lower() != lname:
+        if table.name.lower() not in lnames:
             continue
         if table.args.get("db") or table.args.get("catalog"):
             return False
@@ -10799,7 +11312,30 @@ def _policy_preview_sample_is_redirectable(policy_sql: str, table_name: str) -> 
     return saw_bare_reference
 
 
-def _policy_preview_samples(analytics_conn, table_name: str, policy_sql: str, params: dict):
+def _policy_preview_names(row: dict) -> tuple[str, tuple[str, ...]]:
+    view_name = view_name_for_registry_row(row)
+    registry_name = row.get("name") or ""
+    if not registry_name or registry_name.lower() == view_name.lower():
+        return view_name, ()
+    return view_name, (registry_name,)
+
+
+def _policy_preview_alias_prelude(alias_names: tuple[str, ...], source_sql: str) -> str:
+    from src.sql_ident import quote_ident
+
+    if not alias_names:
+        return ""
+    ctes = ", ".join(f"{quote_ident(n)} AS (SELECT * FROM {source_sql})" for n in alias_names)
+    return f"WITH {ctes} "
+
+
+def _policy_preview_samples(
+    analytics_conn,
+    table_name: str,
+    policy_sql: str,
+    params: dict,
+    alias_names: tuple[str, ...] = (),
+):
     """Both halves of the before/after preview over the SAME bounded rows.
 
     Returns ``(policied_sample, base_sample, comparable)``.
@@ -10836,7 +11372,7 @@ def _policy_preview_samples(analytics_conn, table_name: str, policy_sql: str, pa
         names = [d[0] for d in cursor.description]
         return [dict(zip(names, r)) for r in cursor.fetchall()]
 
-    if _policy_preview_sample_is_redirectable(policy_sql, table_name):
+    if _policy_preview_sample_is_redirectable(policy_sql, (table_name, *alias_names)):
         # Unique per request: a temp table is connection-scoped, but the
         # DuckLake backend hands out cursors off one long-lived connection,
         # so a fixed name could collide between concurrent previews.
@@ -10852,8 +11388,9 @@ def _policy_preview_samples(analytics_conn, table_name: str, policy_sql: str, pa
                 base_sample = _rows(analytics_conn.execute(f"SELECT * FROM {tmp}"))
                 policied_sample = _rows(
                     analytics_conn.execute(
-                        f"WITH {quoted_table} AS (SELECT * FROM {tmp}) "
-                        f"SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {limit}",
+                        f"WITH {quoted_table} AS (SELECT * FROM {tmp})"
+                        + "".join(f", {quote_ident(a)} AS (SELECT * FROM {tmp})" for a in alias_names)
+                        + f" SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {limit}",
                         params,
                     )
                 )
@@ -10864,9 +11401,10 @@ def _policy_preview_samples(analytics_conn, table_name: str, policy_sql: str, pa
                 except Exception:
                     pass
 
+    fallback_prelude = _policy_preview_alias_prelude(alias_names, quoted_table)
     policied_sample = _rows(
         analytics_conn.execute(
-            f"SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {limit}",
+            f"{fallback_prelude}SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {limit}",
             params,
         )
     )
@@ -11076,6 +11614,7 @@ def _policy_preview_run_persona(
     table_name: str,
     referenced: set,
     *,
+    alias_names: tuple[str, ...] = (),
     persona_user_id: str | None,
     persona_user_email: str | None,
     persona_groups: list[str],
@@ -11099,8 +11638,11 @@ def _policy_preview_run_persona(
     if "user_groups" in referenced:
         params["user_groups"] = persona_groups
 
+    from src.sql_ident import quote_ident
+
+    count_prelude = _policy_preview_alias_prelude(alias_names, quote_ident(table_name))
     rows_visible = analytics_conn.execute(
-        f"SELECT COUNT(*) FROM ({policy_sql}) AS __agnes_policy_preview__",
+        f"{count_prelude}SELECT COUNT(*) FROM ({policy_sql}) AS __agnes_policy_preview__",
         params,
     ).fetchone()[0]
     # Slice 2 (§13.1 before/after): the policied slice AND the RAW sample
@@ -11110,7 +11652,7 @@ def _policy_preview_run_persona(
     # samples` arranges that (and says so via `comparable`) on ONE bounded
     # read.
     sample_rows, base_sample_rows, base_sample_comparable = _policy_preview_samples(
-        analytics_conn, table_name, policy_sql, params
+        analytics_conn, table_name, policy_sql, params, alias_names
     )
     return {
         "rows_visible": int(rows_visible),
@@ -11208,6 +11750,7 @@ def preview_table_policy(
                 table_name=row.get("name") or table_id,
                 mapping_table_names=mapping_table_names,
                 for_remote=(row.get("query_mode") == "remote"),
+                view_name=view_name_for_registry_row(row),
             )
         except PolicyValidationError as e:
             raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
@@ -11367,12 +11910,14 @@ def preview_table_policy(
             )
 
         try:
-            rows_total = analytics_conn.execute(f"SELECT COUNT(*) FROM {quote_ident(row['name'])}").fetchone()[0]
+            view_name, alias_names = _policy_preview_names(row)
+            rows_total = analytics_conn.execute(f"SELECT COUNT(*) FROM {quote_ident(view_name)}").fetchone()[0]
             persona_result = _policy_preview_run_persona(
                 analytics_conn,
                 policy_sql,
-                row["name"],
+                view_name,
                 referenced,
+                alias_names=alias_names,
                 persona_user_id=persona_user_id,
                 persona_user_email=persona_user_email,
                 persona_groups=persona_groups,
@@ -11498,6 +12043,7 @@ def preview_table_policy_all_groups(
             table_name=row.get("name") or table_id,
             mapping_table_names=mapping_table_names,
             for_remote=(row.get("query_mode") == "remote"),
+            view_name=view_name_for_registry_row(row),
         )
     except PolicyValidationError as e:
         raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
@@ -11554,7 +12100,8 @@ def preview_table_policy_all_groups(
     analytics_conn = get_analytics_db_readonly()
     try:
         try:
-            rows_total = analytics_conn.execute(f"SELECT COUNT(*) FROM {quote_ident(row['name'])}").fetchone()[0]
+            view_name, alias_names = _policy_preview_names(row)
+            rows_total = analytics_conn.execute(f"SELECT COUNT(*) FROM {quote_ident(view_name)}").fetchone()[0]
         except Exception as exc:
             raise HTTPException(status_code=422, detail=_policy_preview_failed_detail(exc, table_id=table_id)) from exc
 
@@ -11573,6 +12120,7 @@ def preview_table_policy_all_groups(
                 params["user_groups"] = [group_name]
             try:
                 rows_visible = analytics_conn.execute(
+                    f"{_policy_preview_alias_prelude(alias_names, quote_ident(view_name))}"
                     f"SELECT COUNT(*) FROM ({policy_sql}) AS __agnes_policy_preview__",
                     params,
                 ).fetchone()[0]
@@ -11829,6 +12377,7 @@ def preview_table_policy_matrix(
                 table_name=row.get("name") or table_id,
                 mapping_table_names=mapping_table_names,
                 for_remote=(row.get("query_mode") == "remote"),
+                view_name=view_name_for_registry_row(row),
             )
         except PolicyValidationError as e:
             raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
@@ -11925,7 +12474,8 @@ def preview_table_policy_matrix(
             )
 
         try:
-            rows_total = analytics_conn.execute(f"SELECT COUNT(*) FROM {quote_ident(row['name'])}").fetchone()[0]
+            view_name, alias_names = _policy_preview_names(row)
+            rows_total = analytics_conn.execute(f"SELECT COUNT(*) FROM {quote_ident(view_name)}").fetchone()[0]
         except Exception as exc:
             raise HTTPException(status_code=422, detail=_policy_preview_failed_detail(exc, table_id=table_id)) from exc
 
@@ -11935,7 +12485,7 @@ def preview_table_policy_matrix(
         # per-request temp table) to happen to read the identical LIMIT
         # window every time.
         universe_cursor = analytics_conn.execute(
-            f"SELECT * FROM {quote_ident(row['name'])} LIMIT {_POLICY_PREVIEW_SAMPLE_LIMIT}"
+            f"SELECT * FROM {quote_ident(view_name)} LIMIT {_POLICY_PREVIEW_SAMPLE_LIMIT}"
         )
         universe_names = [d[0] for d in universe_cursor.description]
         universe_rows = [dict(zip(universe_names, r)) for r in universe_cursor.fetchall()]
@@ -11983,8 +12533,9 @@ def preview_table_policy_matrix(
                 result = _policy_preview_run_persona(
                     analytics_conn,
                     policy_sql,
-                    row["name"],
+                    view_name,
                     referenced,
+                    alias_names=alias_names,
                     persona_user_id=None,
                     persona_user_email=None,
                     persona_groups=persona["groups"],
@@ -12133,7 +12684,7 @@ def _policy_builder_schema_columns(
         pass
     except Exception as exc:
         logger.warning("policy builder: schema lookup failed for table %s: %s", table_id, exc)
-        fallback = _policy_builder_describe(row.get("name") or table_id)
+        fallback = _policy_builder_describe(view_name_for_registry_row(row) or table_id)
         if fallback:
             return [{"name": c[0], "type": c[1]} for c in fallback], None
         return [], (
@@ -12141,7 +12692,7 @@ def _policy_builder_schema_columns(
             "or the connection it depends on may be unavailable right now"
         )
 
-    fallback = _policy_builder_describe(row.get("name") or table_id)
+    fallback = _policy_builder_describe(view_name_for_registry_row(row) or table_id)
     if fallback:
         return [{"name": c[0], "type": c[1]} for c in fallback], None
     return [], "this table has not synced yet -- no data found to read a schema from"
@@ -12647,6 +13198,10 @@ async def unregister_table(
 ):
     """Unregister a table from the system.
 
+    A row ingested from a collection file (`source_type='collection'`) is
+    refused with 409 `collection_owned_table`: the file owns the table, so it
+    is removed by deleting the file from its collection.
+
     For BQ rows, schedules a background rebuild so the dropped row's
     master view is removed from analytics.duckdb (rather than hanging
     around until the next scheduled sync).
@@ -12710,6 +13265,9 @@ async def unregister_table(
         was_materialized = existing.get("query_mode") == "materialized"
         source_type = existing.get("source_type") or ""
         name = existing.get("name") or table_id
+
+        if source_type == "collection":
+            raise _collection_owned_table(table_id, existing)
 
         # #1979 (PR #2023 review, finding 3) — purge the table's access-policy
         # revision bodies BEFORE dropping the registry row, not after. Table ids
@@ -14440,6 +14998,7 @@ class StoreSubmissionDetailResponse(BaseModel):
     delete_blocked_reason: str
     sibling_submissions: list[StoreSubmissionSiblingItem]
     guardrails_llm_ready: bool
+    review_state: Literal["held", "in_flight"] | None = None
 
 
 @router.get(
@@ -14613,6 +15172,7 @@ async def admin_get_store_submission_detail(
         delete_blocked_reason=delete_blocked_reason,
         sibling_submissions=[StoreSubmissionSiblingItem(**s) for s in sibling_submissions],
         guardrails_llm_ready=get_guardrails_enabled() and get_guardrails_llm_provider_ready(),
+        review_state=review_marker.review_state(sub),
     )
 
 
@@ -14747,6 +15307,28 @@ async def admin_override_store_submission(
     return {"ok": True, "submission_id": submission_id, "entity_id": entity_id}
 
 
+def _claim_review_slot(submission_id: str) -> str:
+    try:
+        token = review_marker.mark_scheduled(submission_id)
+    except CoordinationUnavailable:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "review_state_unavailable",
+                "hint": "Cannot tell whether a review is already running for this submission. Try again shortly.",
+            },
+        )
+    if token is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "review_in_flight",
+                "hint": "A review is already running for this submission. Wait for its verdict.",
+            },
+        )
+    return token
+
+
 @router.post(
     "/store/submissions/{submission_id}/rescan",
     response_model=StoreSubmissionActionStatusResponse,
@@ -14783,17 +15365,6 @@ async def admin_rescan_store_submission(
         _submission_plugin_dir,
         _version_no_for_submission,
     )
-    from app.instance_config import (
-        get_guardrails_enabled,
-        get_guardrails_llm_provider_ready,
-    )
-    from src.db import get_system_db
-    from src.store_guardrails import run_inline_checks
-    from src.store_guardrails.runner import (
-        default_api_key_loader,
-        default_model_loader,
-        run_llm_review,
-    )
 
     subs = store_submissions_repo()
     sub = subs.get(submission_id)
@@ -14820,6 +15391,52 @@ async def admin_rescan_store_submission(
 
     description = (entity or {}).get("description")
 
+    review_token = _claim_review_slot(submission_id)
+    try:
+        return _rescan_under_claim(
+            submission_id,
+            sub=sub,
+            subs=subs,
+            ents=ents,
+            entity_id=entity_id,
+            plugin_dir=plugin_dir,
+            description=description,
+            target_n=target_n,
+            user=user,
+            background=background,
+            review_token=review_token,
+        )
+    except BaseException:
+        review_marker.clear(submission_id, review_token)
+        raise
+
+
+def _rescan_under_claim(
+    submission_id: str,
+    *,
+    sub: dict,
+    subs: Any,
+    ents: Any,
+    entity_id: str,
+    plugin_dir: Path,
+    description: str | None,
+    target_n: int | None,
+    user: dict,
+    background: BackgroundTasks,
+    review_token: str,
+) -> dict:
+    from app.instance_config import (
+        get_guardrails_enabled,
+        get_guardrails_llm_provider_ready,
+    )
+    from src.db import get_system_db
+    from src.store_guardrails import run_inline_checks
+    from src.store_guardrails.runner import (
+        default_api_key_loader,
+        default_model_loader,
+        run_llm_review,
+    )
+
     inline = run_inline_checks(
         plugin_dir,
         type_=sub["type"],
@@ -14841,6 +15458,7 @@ async def admin_rescan_store_submission(
             resource=f"store_submission:{submission_id}",
             params={"entity_id": entity_id, "outcome": "blocked_inline"},
         )
+        review_marker.clear(submission_id, review_token)
         return {"ok": True, "submission_id": submission_id, "status": "blocked_inline"}
 
     # Inline passes. Three-state matrix:
@@ -14895,7 +15513,10 @@ async def admin_rescan_store_submission(
             conn_factory=get_system_db,
             api_key_loader=default_api_key_loader,
             model_loader=default_model_loader,
+            review_token=review_token,
         )
+    else:
+        review_marker.clear(submission_id, review_token)
     return {"ok": True, "submission_id": submission_id, "status": new_status}
 
 
@@ -14918,7 +15539,10 @@ async def admin_retry_store_submission(
         from a clean slate (review rules may have shifted since).
       * ``pending_llm`` — submission was held when the LLM provider had
         no credentials in env (fail-CLOSED matrix: intent True + not
-        ready). Admin sets the key and re-fires from here.
+        ready). Admin sets the key and re-fires from here. A row whose
+        review is already running (``review_state="in_flight"`` on the
+        detail payload) is refused with 409 ``review_in_flight`` rather
+        than reviewed a second time.
       * ``unpublished`` — the entity was created Private, so it was never
         put into review (see ``UNPUBLISHED_SUBMISSION_STATUS``). This is
         the path an admin takes to review one BEFORE publishing it: the
@@ -14975,13 +15599,18 @@ async def admin_retry_store_submission(
     if not plugin_dir.exists():
         raise HTTPException(status_code=410, detail="bundle_missing")
 
-    subs.update_status(submission_id, status="pending_llm")
-    audit_repo().log(
-        user_id=user["id"],
-        action="store.submission.retry",
-        resource=f"store_submission:{submission_id}",
-        params={"entity_id": entity_id},
-    )
+    review_token = _claim_review_slot(submission_id)
+    try:
+        subs.update_status(submission_id, status="pending_llm")
+        audit_repo().log(
+            user_id=user["id"],
+            action="store.submission.retry",
+            resource=f"store_submission:{submission_id}",
+            params={"entity_id": entity_id},
+        )
+    except BaseException:
+        review_marker.clear(submission_id, review_token)
+        raise
     background.add_task(
         run_llm_review,
         submission_id,
@@ -14989,6 +15618,7 @@ async def admin_retry_store_submission(
         conn_factory=get_system_db,
         api_key_loader=default_api_key_loader,
         model_loader=default_model_loader,
+        review_token=review_token,
     )
     return {"ok": True, "submission_id": submission_id, "status": "pending_llm"}
 
@@ -15267,8 +15897,9 @@ async def run_retention_prune(
     user: dict = Depends(require_admin),
 ):
     """Trigger the opt-in retention sweep for ``sync_history``,
-    ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``, and
-    ``web_journeys``.
+    ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,
+    ``web_journeys``, and ``session_transcripts`` (the transcript files of
+    the session store, each removed together with the rows derived from it).
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
@@ -15291,9 +15922,12 @@ async def run_retention_prune(
         get_chat_feedback_retention_days,
         get_llm_calls_retention_days,
         get_llm_usage_retention_days,
+        get_session_transcripts_retention_days,
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
+    from starlette.concurrency import run_in_threadpool
+
     from src.audit_retention import run_retention_sweep
 
     windows = {
@@ -15303,8 +15937,9 @@ async def run_retention_prune(
         "llm_calls": get_llm_calls_retention_days(),
         "chat_feedback": get_chat_feedback_retention_days(),
         "web_journeys": get_web_journey_retention_days(),
+        "session_transcripts": get_session_transcripts_retention_days(),
     }
-    result = run_retention_sweep(windows)
+    result = await run_in_threadpool(run_retention_sweep, windows)
 
     audit_repo().log(
         user_id=user.get("id"),

@@ -71,6 +71,48 @@ run "disabled_writes_nothing" {
   }
 }
 
+run "s3_backend_mints_the_hmac_key_and_its_secrets" {
+  command = plan
+
+  assert {
+    condition     = length(google_storage_hmac_key.artifacts) == 1 && length(google_secret_manager_secret.artifacts_access_key) == 1 && length(google_secret_manager_secret.artifacts_secret_key) == 1
+    error_message = "the default s3 backend must keep minting the HMAC key and both secrets"
+  }
+}
+
+run "gcs_backend_mints_no_key_and_no_secret" {
+  command = plan
+
+  variables {
+    artifacts_store_backend = "gcs"
+  }
+
+  assert {
+    condition     = length(google_storage_hmac_key.artifacts) == 0 && length(google_secret_manager_secret.artifacts_access_key) == 0 && length(google_secret_manager_secret.artifacts_secret_key) == 0
+    error_message = "the gcs backend must create no HMAC key and no Secret Manager secret"
+  }
+
+  assert {
+    condition     = length(google_storage_bucket.artifacts) == 1 && length(google_storage_bucket_iam_member.vm_artifacts_bucket) == 1
+    error_message = "the gcs backend still needs the bucket and the VM's objectAdmin grant on it"
+  }
+
+  assert {
+    condition     = length([for k in keys(google_secret_manager_secret_iam_member.vm_runtime_env) : k if strcontains(k, "artifacts")]) == 0
+    error_message = "the gcs backend must grant the VM no artifacts secret"
+  }
+}
+
+run "unknown_backend_is_refused" {
+  command = plan
+
+  variables {
+    artifacts_store_backend = "azure"
+  }
+
+  expect_failures = [var.artifacts_store_backend]
+}
+
 run "reader_host_and_prefix_are_per_vm" {
   command = apply
 
@@ -105,6 +147,40 @@ run "reader_host_and_prefix_are_per_vm" {
   }
 }
 
+run "disabled_without_keep_has_no_bucket" {
+  command = plan
+
+  variables {
+    artifacts_enabled = false
+    artifacts_host    = ""
+  }
+
+  assert {
+    condition     = length(google_storage_bucket.artifacts) == 0
+    error_message = "disabled Artifacts without artifacts_keep_bucket must plan no bucket"
+  }
+}
+
+run "disabled_with_keep_retains_only_the_bucket" {
+  command = plan
+
+  variables {
+    artifacts_enabled     = false
+    artifacts_keep_bucket = true
+    artifacts_host        = ""
+  }
+
+  assert {
+    condition     = length(google_storage_bucket.artifacts) == 1
+    error_message = "artifacts_keep_bucket must keep the bucket when Artifacts is disabled"
+  }
+
+  assert {
+    condition     = length(google_storage_hmac_key.artifacts) == 0 && length(google_storage_bucket_iam_member.vm_artifacts_bucket) == 0
+    error_message = "disabling Artifacts must still remove the HMAC key and the bucket grant"
+  }
+}
+
 run "bucket_name_carries_a_random_suffix" {
   command = apply
 
@@ -126,5 +202,37 @@ run "bucket_name_carries_a_random_suffix" {
   assert {
     condition     = strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "AGNES_ARTIFACTS_OBJECT_STORE_BUCKET=${google_storage_bucket.artifacts[0].name}\n")
     error_message = "the VM's .env must carry the suffixed bucket name"
+  }
+}
+
+run "s3_backend_writes_the_key_indirection_and_the_backend" {
+  command = apply
+
+  assert {
+    condition     = strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY_ENV=AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY\n")
+    error_message = "the s3 backend must point the app at the HMAC pair"
+  }
+
+  assert {
+    condition     = strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "\"$INSTANCE_YAML\" \"s3\" <<'PY'")
+    error_message = "the s3 backend must be written into instance.yaml"
+  }
+}
+
+run "a_backend_switch_replaces_only_the_vms_that_serve_artifacts" {
+  command = plan
+
+  variables {
+    artifacts_store_backend = "gcs"
+  }
+
+  assert {
+    condition     = terraform_data.artifacts_store_backend["agnes-prod"].triggers_replace == "gcs" && terraform_data.artifacts_store_backend["agnes-dev"].triggers_replace == "gcs"
+    error_message = "a VM that serves Artifacts must key its replacement on the backend"
+  }
+
+  assert {
+    condition     = terraform_data.artifacts_store_backend["agnes-other"].triggers_replace == ""
+    error_message = "a VM that serves no Artifacts must not be replaced when the backend changes"
   }
 }

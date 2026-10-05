@@ -492,6 +492,13 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "gloss": "Encrypted, in the server vault",
                 "match": ["/admin/datasource-credentials"],
             },
+            {
+                "label": "Wallet",
+                "href": "/wallet",
+                "gloss": "Balance, purchases, merchants and allowances",
+                "match": ["/wallet"],
+                "when": "can_wallet",
+            },
         ],
     },
     {

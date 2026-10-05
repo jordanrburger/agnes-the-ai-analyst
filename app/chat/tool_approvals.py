@@ -128,8 +128,13 @@ def _passthrough_index() -> list[dict[str, Any]]:
     lists), and reach is enforced at the forward seam anyway."""
     from src.repositories import mcp_sources_repo, tool_registry_repo
     from src.repositories.tool_registry import PASSTHROUGH
+    from src.wallet.access_classify import SourceClassificationUnavailable, without_purchased
 
-    sources = {s["id"]: s for s in mcp_sources_repo().list_all(enabled_only=True)}
+    try:
+        sources = {s["id"]: s for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))}
+    except SourceClassificationUnavailable:
+        logger.warning("tool approval: source classification unavailable; no passthrough tool is approvable")
+        return []
     out: list[dict[str, Any]] = []
     for tool in tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=True):
         source = sources.get(tool.get("source_id"))

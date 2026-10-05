@@ -473,9 +473,94 @@ CATALOG: dict[str, AuditEvent] = {
     "slack.secret.read": AuditEvent(
         "slack.secret.read", "read", "The server-wide Slack bot secrets' presence/source status was read."
     ),
-    "jira.secret.set": AuditEvent(
-        "jira.secret.set", "mutation", "A Jira connector secret was set/rotated in the vault."
+    "wallet.key.set": AuditEvent("wallet.key.set", "mutation", "The Agent Wallet operating key was set or rotated."),
+    "wallet.key.delete": AuditEvent(
+        "wallet.key.delete", "mutation", "The Agent Wallet operating key was deleted and its wallet retired."
     ),
+    "wallet.rpc.set": AuditEvent("wallet.rpc.set", "mutation", "The Agent Wallet chain RPC URL was set."),
+    "wallet.secrets.read": AuditEvent(
+        "wallet.secrets.read", "read", "The Agent Wallet key and RPC URL presence status was read."
+    ),
+    "wallet.allowance.set": AuditEvent(
+        "wallet.allowance.set", "mutation", "A user's Agent Wallet Spending Allowance was set or changed."
+    ),
+    "wallet.allowance.read": AuditEvent(
+        "wallet.allowance.read", "read", "The Agent Wallet Spending Allowances were listed."
+    ),
+    "wallet.mandate.create": AuditEvent(
+        "wallet.mandate.create", "mutation", "A Spending Mandate was created for an agent."
+    ),
+    "wallet.mandate.read": AuditEvent("wallet.mandate.read", "read", "Spending Mandates were listed."),
+    "wallet.mandate.revoke": AuditEvent("wallet.mandate.revoke", "mutation", "A Spending Mandate was revoked."),
+    "wallet.overview.read": AuditEvent(
+        "wallet.overview.read", "read", "The Agent Wallet overview (balance, outstanding and settled spend) was read."
+    ),
+    "wallet.purchases.read": AuditEvent(
+        "wallet.purchases.read", "read", "The Wallet Purchases list or CSV export was read."
+    ),
+    "wallet.merchant.read": AuditEvent("wallet.merchant.read", "read", "The Agent Wallet Merchants were listed."),
+    "wallet.notices.read": AuditEvent("wallet.notices.read", "read", "The Agent Wallet notices were listed."),
+    "wallet.merchant.update": AuditEvent(
+        "wallet.merchant.update", "mutation", "A Merchant was blocked, promoted or reset."
+    ),
+    "wallet.freeze": AuditEvent("wallet.freeze", "mutation", "The Agent Wallet was frozen."),
+    "wallet.access.generic_mutation_refused": AuditEvent(
+        "wallet.access.generic_mutation_refused",
+        "system",
+        "A generic MCP source, tool, grant or credential change on a Purchased Access source was refused.",
+    ),
+    "wallet.unfreeze": AuditEvent("wallet.unfreeze", "mutation", "The Agent Wallet was unfrozen."),
+    "wallet.scan.resume": AuditEvent(
+        "wallet.scan.resume", "mutation", "Halted Agent Wallet reconciliation was resumed after a chain check."
+    ),
+    "wallet.access.buy": AuditEvent(
+        "wallet.access.buy", "mutation", "An agent bought, renewed or was refused a Purchased Access."
+    ),
+    "wallet.access.read": AuditEvent("wallet.access.read", "read", "Purchased Accesses were listed or one was read."),
+    "wallet.access.share": AuditEvent(
+        "wallet.access.share", "mutation", "A manager changed, or was refused changing, who may use a Purchased Access."
+    ),
+    "wallet.access.usage.read": AuditEvent(
+        "wallet.access.usage.read", "read", "The Access Usage of a Purchased Access was read."
+    ),
+    "wallet.access.call": AuditEvent(
+        "wallet.access.call", "mutation", "A tool of a Purchased Access was called, or the call was refused."
+    ),
+    "wallet.access.finance.read": AuditEvent(
+        "wallet.access.finance.read", "read", "Finance listed every Purchased Access or read their Access Usage."
+    ),
+    "wallet.access.revoke": AuditEvent(
+        "wallet.access.revoke", "mutation", "Finance revoked a Purchased Access for good."
+    ),
+    "wallet.access.narrow": AuditEvent(
+        "wallet.access.narrow", "mutation", "Finance narrowed and locked, or was refused narrowing, a Purchased Access."
+    ),
+    "wallet.access.unlock": AuditEvent(
+        "wallet.access.unlock", "mutation", "Finance lifted the sharing lock of a Purchased Access."
+    ),
+    "wallet.access.reprovision": AuditEvent(
+        "wallet.access.reprovision",
+        "mutation",
+        "Finance re-ran, or was refused re-running, provisioning of a Purchased Access.",
+    ),
+    "wallet.access.test": AuditEvent(
+        "wallet.access.test", "mutation", "Finance made a test call to a tool of a Purchased Access."
+    ),
+    "wallet.purchase": AuditEvent(
+        "wallet.purchase", "mutation", "An agent made or was refused a Wallet Purchase under a Spending Mandate."
+    ),
+    "wallet.quote": AuditEvent(
+        "wallet.quote", "read", "An agent asked a Merchant for its x402 price without paying (a quote)."
+    ),
+    "wallet.status.read": AuditEvent(
+        "wallet.status.read", "read", "An agent read its Spending Mandate balance and recent Wallet Purchases."
+    ),
+    "wallet.discover.read": AuditEvent(
+        "wallet.discover.read",
+        "read",
+        "Someone searched the x402 discovery catalog for services the Agent Wallet can pay.",
+    ),
+    "jira.secret.set": AuditEvent("jira.secret.set", "mutation", "A Jira connector secret was set/rotated in the vault."),
     "jira.secret.clear": AuditEvent(
         "jira.secret.clear", "mutation", "A Jira connector secret was cleared from the vault."
     ),
@@ -925,6 +1010,11 @@ CATALOG: dict[str, AuditEvent] = {
         "sharepoint_connection.acl_site_group_map_set",
         "mutation",
         "An admin set a SharePoint connection's site-group -> Agnes-group ACL mirroring map.",
+    ),
+    "sharepoint_connection.acl_site_group_map_scrubbed": AuditEvent(
+        "sharepoint_connection.acl_site_group_map_scrubbed",
+        "mutation",
+        "A deleted Agnes group's id was removed from a SharePoint connection's site-group ACL mirroring map.",
     ),
     "sharepoint_connection.clone": AuditEvent(
         "sharepoint_connection.clone",
@@ -2124,6 +2214,17 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.read": AuditEvent(
         "artifact.read", "read", "An artifact's metadata or content was read through the main API."
     ),
+    "ui_preview.feedback_submitted": AuditEvent(
+        "ui_preview.feedback_submitted",
+        "mutation",
+        "A user voted on an opt-in UI preview (thumbs up or down, optional comment); the row records the "
+        "preview key and the vote, never the comment.",
+    ),
+    "ui_preview.feedback_read": AuditEvent(
+        "ui_preview.feedback_read",
+        "read",
+        "An admin read the visits, votes and comments collected for an opt-in UI preview.",
+    ),
     "artifact.usage": AuditEvent("artifact.usage", "read", "An admin read artifacts storage/usage statistics."),
     # Wave 2 Task 5 (spec §3): readership and change webhooks.
     "artifact.reads.read": AuditEvent(
@@ -2231,6 +2332,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A design system's bundle, tokens or starter were read.",
     ),
+    "content_system.read": AuditEvent(
+        "content_system.read",
+        "read",
+        "A content system's brief and payload were read.",
+    ),
     "design_system.version": AuditEvent(
         "design_system.version", "mutation", "A new version of a design system's token bundle was added."
     ),
@@ -2267,6 +2373,26 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.usage_telemetry.headers.read",
         "read",
         "The workspace usage-telemetry OTLP auth headers' presence was read (never a value).",
+    ),
+    "artifact.store_credentials.set": AuditEvent(
+        "artifact.store_credentials.set",
+        "mutation",
+        "The artifact object store's access key and secret key were set/rotated in the vault.",
+    ),
+    "artifact.store_credentials.clear": AuditEvent(
+        "artifact.store_credentials.clear",
+        "mutation",
+        "The artifact object store's access key and secret key were cleared from the vault.",
+    ),
+    "artifact.store_credentials.read": AuditEvent(
+        "artifact.store_credentials.read",
+        "read",
+        "The artifact object store's credential presence and source were read (never a value).",
+    ),
+    "artifact.store.probe": AuditEvent(
+        "artifact.store.probe",
+        "mutation",
+        "An admin tested the artifact object store, writing, reading back and deleting one probe object.",
     ),
     "artifact.usage_telemetry.test": AuditEvent(
         "artifact.usage_telemetry.test",

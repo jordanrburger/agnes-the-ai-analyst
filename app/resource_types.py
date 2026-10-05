@@ -52,6 +52,7 @@ class ResourceType(StrEnum):
     RECIPE = "recipe"
     CHAT = "chat"
     SLACK_CHANNEL = "slack_channel"
+    WALLET = "wallet"
     COLLECTION = "collection"
     KNOWLEDGE_DIGEST = "knowledge_digest"
     DATA_APP = "data_app"
@@ -584,6 +585,22 @@ def _chat_blocks() -> list[Block]:
     ]
 
 
+def _wallet_blocks() -> list[Block]:
+    return [
+        {
+            "id": "agent_wallet",
+            "name": "Agent Wallet",
+            "items": [
+                {
+                    "resource_id": "default",
+                    "name": "Agent Wallet",
+                    "description": "Manage the Agent Wallet: spending allowances, merchants, freezes and its key.",
+                }
+            ],
+        }
+    ]
+
+
 def _data_app_authoring_blocks() -> list[Block]:
     """Singleton feature resource: the one grantable item gating who may author
     a data app. Default-deny. See docs/RBAC.md -> "Authoring an app is its own
@@ -1049,8 +1066,9 @@ def _mcp_source_blocks() -> list[Block]:
     ``mcp_sources.id``.
     """
     from src.repositories import mcp_sources_repo
+    from src.wallet.access_classify import without_purchased
 
-    rows = mcp_sources_repo().list_all()
+    rows = without_purchased(mcp_sources_repo().list_all())
     if not rows:
         return []
     return [
@@ -1272,6 +1290,17 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="chat",
         list_blocks=_chat_blocks,
+    ),
+    ResourceType.WALLET: ResourceTypeSpec(
+        key=ResourceType.WALLET,
+        family=ResourceFamily.SURFACE,
+        display_name="Agent Wallet",
+        description=(
+            "Who may manage the Agent Wallet beyond admins: allowances, "
+            "merchant status and freezes. With no grant only admins may."
+        ),
+        id_format="default",
+        list_blocks=_wallet_blocks,
     ),
     ResourceType.DATA_APP_AUTHORING: ResourceTypeSpec(
         key=ResourceType.DATA_APP_AUTHORING,

@@ -41,6 +41,9 @@ class _FakeRunner:
     def resume(self, slug):
         return {"container": "running", "ready": True}
 
+    def status(self, slug):
+        return {"container": "running", "ready": True}
+
     def logs(self, slug, tail=200):
         return "booting\nlistening on 8000\n"
 

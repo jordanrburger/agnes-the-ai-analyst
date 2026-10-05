@@ -81,3 +81,51 @@ def test_list_shows_the_search_snippet(monkeypatch):
     result = CliRunner().invoke(app, ["artifact", "list", "launch"])
     assert result.exit_code == 0, result.output
     assert "before the [launch] & more" in result.output
+
+
+def test_list_forwards_agent_filters(monkeypatch):
+    seen = {}
+
+    def fake_get(path, **kw):
+        seen.update(kw["params"])
+        return _resp(200, {"data": [], "total": 0})
+
+    monkeypatch.setattr("cli.commands.artifact.api_get", fake_get)
+    result = CliRunner().invoke(app, ["artifact", "list", "--agent", "a1", "--made-by-agents", "--watching"])
+    assert result.exit_code == 0, result.output
+    assert seen["agent"] == "a1" and seen["made_by_agents"] is True and seen["watching"] is True
+
+
+FACETS = {
+    "status": {"draft": 2, "final": 1, "trashed": 0},
+    "topics": [{"topic": "security", "count": 2}],
+    "owners": [{"user_id": "u1", "name": "Alice", "count": 3}],
+    "agents": [{"agent_id": "a1", "name": "Alice Bot", "count": 1}],
+    "made_by_my_agents": 1,
+    "my_labels": [{"tag": "board", "count": 1}],
+    "total": 3,
+}
+
+
+def test_facets_json_prints_the_response(monkeypatch):
+    seen = {}
+
+    def fake_get(path, **kw):
+        seen["path"], seen["params"] = path, kw.get("params")
+        return _resp(200, FACETS)
+
+    monkeypatch.setattr("cli.commands.artifact.api_get", fake_get)
+    result = CliRunner().invoke(app, ["artifact", "facets", "--json", "--view", "mine", "--keyword", "security"])
+    assert result.exit_code == 0, result.output
+    assert seen["path"] == "/api/artifacts/facets"
+    assert seen["params"] == {"view": "mine", "keyword": "security"}
+    assert '"made_by_my_agents": 1' in result.output
+
+
+def test_facets_table_lists_every_group(monkeypatch):
+    monkeypatch.setattr("cli.commands.artifact.api_get", lambda path, **kw: _resp(200, FACETS))
+    result = CliRunner().invoke(app, ["artifact", "facets"])
+    assert result.exit_code == 0, result.output
+    for needle in ("3 artifacts", "draft", "security", "Alice", "Alice Bot", "board"):
+        assert needle in result.output
+    assert "source: server" in result.output
