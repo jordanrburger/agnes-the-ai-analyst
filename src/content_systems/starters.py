@@ -118,6 +118,15 @@ def example_markdown(slug: str) -> str | None:
     return path.read_text(encoding="utf-8")
 
 
+def example_html(slug: str) -> str | None:
+    if not SLUG_RE.match(slug):
+        return None
+    path = EXAMPLES_DIR / f"{slug}.html"
+    if not path.is_file():
+        return None
+    return path.read_text(encoding="utf-8")
+
+
 def latest_versions() -> list[StarterVersion]:
     return [get(entry["slug"], entry["latest"]) for entry in manifest()["starters"]]
 
