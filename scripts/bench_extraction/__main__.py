@@ -154,9 +154,6 @@ def _run_over_corpus(arm: Arm, docs: list[Document]) -> list[ArmResult]:
 # `prepared_false_claims` either, so there is no real trap to have passed
 # (deferred minor 10) -- masked here alongside the rest, even though
 # `report._trap_cell` also renders "no trap" for the same zero-count case
-# in a WITH-gold run. `er_collapse` is deliberately NOT in this list: it is
-# computed from predicted entities alone (score.py:156, :231-250) and stays
-# honest with no gold at all.
 _GOLD_DEPENDENT_FIELDS = (
     "node_precision",
     "node_recall",
@@ -166,6 +163,12 @@ _GOLD_DEPENDENT_FIELDS = (
     "edge_recall",
     "edge_f1",
     "fabrication_trap_passed",
+    "er_collapse",
+    "er_under_merge",
+    "er_over_merge",
+    "er_purity",
+    "er_conflict_rate_per_1000_docs",
+    "er_orphan_rate",
 )
 
 _NO_GOLD_HEADER_NOTE = (
@@ -180,8 +183,8 @@ _NO_GOLD_HEADER_NOTE = (
 def _mask_quality_fields(board: Scoreboard) -> dict[str, Any]:
     """`asdict(board)` with every gold-dependent field replaced by "n/a".
 
-    Truth-independent fields (cost, wall-clock, evidence, skipped_docs, ER
-    collapse) pass through unchanged -- they are honest without gold.
+    Truth-independent fields (cost, wall-clock, evidence, skipped_docs) pass
+    through unchanged -- they are honest without gold.
     """
     record = asdict(board)
     for field_name in _GOLD_DEPENDENT_FIELDS:

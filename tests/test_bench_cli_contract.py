@@ -455,9 +455,15 @@ def test_run_without_gold_renders_na_instead_of_a_perfect_score(tmp_path, two_do
     # must render "n/a", never the vacuous `True` that would otherwise read
     # as "checked and passed".
     assert record["arms"]["empty"]["fabrication_trap_passed"] == "n/a"
-    # er_collapse is deliberately NOT masked: it is computed from predicted
-    # entities alone and stays honest with no gold at all.
-    assert record["arms"]["empty"]["er_collapse"] == 1.0
+    for field_name in (
+        "er_collapse",
+        "er_under_merge",
+        "er_over_merge",
+        "er_purity",
+        "er_conflict_rate_per_1000_docs",
+        "er_orphan_rate",
+    ):
+        assert record["arms"]["empty"][field_name] == "n/a"
 
     report_text = (out_dir / "bench.md").read_text(encoding="utf-8")
     assert "no gold" in report_text.lower()
