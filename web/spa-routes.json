@@ -146,6 +146,13 @@
       "admin": false
     },
     {
+      "path": "/admin/database",
+      "spa": false,
+      "title": "Database backend",
+      "chrome": "admin",
+      "admin": true
+    },
+    {
       "path": "/me/memory-mining",
       "spa": false,
       "title": "Memory mining",

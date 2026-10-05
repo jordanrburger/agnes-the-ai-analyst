@@ -13,6 +13,7 @@ import { Route as AppsRouteImport } from './routes/apps'
 import { Route as ArtifactsPreviewRouteImport } from './routes/artifacts-preview'
 import { Route as DocumentationRouteImport } from './routes/documentation'
 import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
+import { Route as AdminDatabaseRouteImport } from './routes/admin/database'
 import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
 import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
 import { Route as AdminMarketplacesRouteImport } from './routes/admin/marketplaces'
@@ -64,6 +65,11 @@ const DocumentationRoute = DocumentationRouteImport.update({
 const AdminAgentsRoute = AdminAgentsRouteImport.update({
   id: '/admin/agents',
   path: '/admin/agents',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminDatabaseRoute = AdminDatabaseRouteImport.update({
+  id: '/admin/database',
+  path: '/admin/database',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminIssuesRoute = AdminIssuesRouteImport.update({
@@ -239,6 +245,7 @@ export interface FileRoutesByFullPath {
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
   '/admin/agents': typeof AdminAgentsRoute
+  '/admin/database': typeof AdminDatabaseRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/marketplaces': typeof AdminMarketplacesRoute
@@ -277,6 +284,7 @@ export interface FileRoutesByTo {
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
   '/admin/agents': typeof AdminAgentsRoute
+  '/admin/database': typeof AdminDatabaseRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/marketplaces': typeof AdminMarketplacesRoute
@@ -316,6 +324,7 @@ export interface FileRoutesById {
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
   '/admin/agents': typeof AdminAgentsRoute
+  '/admin/database': typeof AdminDatabaseRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/marketplaces': typeof AdminMarketplacesRoute
@@ -356,6 +365,7 @@ export interface FileRouteTypes {
     | '/artifacts-preview'
     | '/documentation'
     | '/admin/agents'
+    | '/admin/database'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/marketplaces'
@@ -394,6 +404,7 @@ export interface FileRouteTypes {
     | '/artifacts-preview'
     | '/documentation'
     | '/admin/agents'
+    | '/admin/database'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/marketplaces'
@@ -432,6 +443,7 @@ export interface FileRouteTypes {
     | '/artifacts-preview'
     | '/documentation'
     | '/admin/agents'
+    | '/admin/database'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/marketplaces'
@@ -471,6 +483,7 @@ export interface RootRouteChildren {
   ArtifactsPreviewRoute: typeof ArtifactsPreviewRoute
   DocumentationRoute: typeof DocumentationRoute
   AdminAgentsRoute: typeof AdminAgentsRoute
+  AdminDatabaseRoute: typeof AdminDatabaseRoute
   AdminIssuesRoute: typeof AdminIssuesRoute
   AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
   AdminMarketplacesRoute: typeof AdminMarketplacesRoute
@@ -533,6 +546,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/agents'
       fullPath: '/admin/agents'
       preLoaderRoute: typeof AdminAgentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/database': {
+      id: '/admin/database'
+      path: '/admin/database'
+      fullPath: '/admin/database'
+      preLoaderRoute: typeof AdminDatabaseRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/issues': {
@@ -767,6 +787,7 @@ const rootRouteChildren: RootRouteChildren = {
   ArtifactsPreviewRoute: ArtifactsPreviewRoute,
   DocumentationRoute: DocumentationRoute,
   AdminAgentsRoute: AdminAgentsRoute,
+  AdminDatabaseRoute: AdminDatabaseRoute,
   AdminIssuesRoute: AdminIssuesRoute,
   AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
   AdminMarketplacesRoute: AdminMarketplacesRoute,
