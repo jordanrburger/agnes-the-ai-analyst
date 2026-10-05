@@ -73,10 +73,20 @@
     });
   }
 
+  function placeFlyout(group) {
+    const toggle = group.querySelector("[data-admin-nav-toggle]");
+    const body = group.querySelector("[data-admin-nav-body]");
+    if (!toggle || !body) return;
+    const top = toggle.getBoundingClientRect().top - 6;
+    const lowest = window.innerHeight - 16 - body.offsetHeight;
+    body.style.setProperty("--rail-flyout-top", Math.max(16, Math.min(top, lowest)) + "px");
+  }
+
   function setFlyout(group, open) {
     closeFlyouts(group);
     group.classList.toggle("is-flyout", open);
     syncExpanded(group);
+    if (open) placeFlyout(group);
   }
 
   groups.forEach((group) => {
@@ -111,15 +121,11 @@
         setFlyout(group, false);
       }
     });
-    group.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape" || !group.classList.contains("is-flyout")) return;
-      e.stopPropagation();
-      setFlyout(group, false);
-      toggle.focus();
-    });
   });
 
+  let wasStrip = stripMode();
   function resync() {
+    wasStrip = stripMode();
     closeFlyouts(null);
     groups.forEach(syncExpanded);
   }
@@ -128,7 +134,21 @@
     const inside = e.target && e.target.closest && e.target.closest(".is-flyout");
     if (!inside) closeFlyouts(null);
   }, true);
-  if (rail) new MutationObserver(resync).observe(rail, { attributes: true, attributeFilter: ["class"] });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const open = nav.querySelector(".is-flyout");
+    if (!open) return;
+    e.stopPropagation();
+    setFlyout(open, false);
+    const toggle = open.querySelector("[data-admin-nav-toggle]");
+    if (toggle) toggle.focus();
+  });
+  window.addEventListener("resize", () => closeFlyouts(null));
+  if (rail) {
+    new MutationObserver(() => {
+      if (stripMode() !== wasStrip) resync();
+    }).observe(rail, { attributes: true, attributeFilter: ["class"] });
+  }
   wide.addEventListener("change", resync);
 
   // ── The column keeps its scroll position across a navigation ──────────
@@ -158,6 +178,10 @@
   }
   if (scroller) {
     scroller.addEventListener("scroll", syncFade, { passive: true });
+    scroller.addEventListener("scroll", () => {
+      const open = nav.querySelector(".is-flyout");
+      if (open) placeFlyout(open);
+    }, { passive: true });
     window.addEventListener("resize", syncFade);
     nav.addEventListener("click", () => requestAnimationFrame(syncFade));
     try {

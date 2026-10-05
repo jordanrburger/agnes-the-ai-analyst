@@ -361,14 +361,6 @@ html[data-ui-layout="rail"] .rail-toggle svg {
     height: 17px;
 }
 
-/* No per-state transform. The chevron this replaced had to flip 180° whenever
-   the rail read as 240px wide, or it pointed the wrong way about what a click
-   would do; a panel glyph is symmetrical in meaning — it names the thing being
-   toggled, not a direction — so both states share one drawing. The state is
-   carried where it belongs: `aria-expanded` plus the accessible name
-   ("Collapse navigation" / "Expand navigation" / "Pin navigation open"),
-   which rail_toggle.js keeps in sync. */
-
 /* Collapse toggle for the ≤1024px row layout (see the media query below) —
    inert and hidden above it, since the column layout has room for
    everything and nothing to collapse. */
@@ -2256,12 +2248,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
                     box-shadow var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) 0s;
     }
 
-    /* ...and the page's own clearance moves WITH it. The rail's width was
-       animated while this reservation flipped 240px <-> 56px instantly, so
-       every toggle click tore the page away from the column it belongs to —
-       content landed at its new position a full 160ms before the rail arrived.
-       Same duration and easing, so the two edges travel together.
- */
     html[data-ui-layout="rail"] body:has(.rail) {
         transition: padding-left var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease);
     }
@@ -2314,17 +2300,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         visibility: visible;
     }
 
-    /* ── The brand mark: the lockup's COLLAPSED form ──────────────────
-       Exact mirror of the hide/reveal pair above, and the same mechanism, so a
-       custom lockup behaves in the strip the way the built-in orb + wordmark
-       always did: the strip shows a mark, the open rail shows the lockup, and
-       the two are never both on screen.
-
-       Only the two of them cross-fade; nothing moves. The mark is out of flow
-       and the lockup keeps its box (`visibility`, per the note above), so the
-       brand row's geometry is identical at both widths and the swap rides the
-       width animation instead of competing with it.
- */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-mark {
         opacity: 1;
         visibility: visible;
@@ -2354,12 +2329,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        `overflow: hidden` clips the glyph while the row is mid-fold, and
        `visibility` still steps at the far end of the transition so a folded row
        takes no clicks and holds no tab stop.
-
-       Timing mirrors the reveal on purpose: folding OUT (rail opening) runs on
-       the same `--rail-peek-text-delay` as the text coming in, so the icon
-       leaves as its replacement arrives rather than before it; folding back IN
-       (rail closing) uses `--rail-peek-text-out` with no delay, matching the
-       "content releases, then the column closes" sequence.
 
        The FOLDED default is not here — it is outside this media query, up with
        the other `.rail-i` rules, because it has to hold below 1025px too. Down
@@ -2391,19 +2360,15 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         color: var(--ds-primary-dark);
     }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-admin-nav__sections {
-        overflow: visible;
         padding-right: 0;
         -webkit-mask-image: none;
                 mask-image: none;
     }
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-admin-group {
-        position: relative;
-    }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-admin-group.is-flyout > .rail-admin-group__body {
         display: flex;
-        position: absolute;
-        top: -6px;
-        left: calc(100% + 14px);
+        position: fixed;
+        top: var(--rail-flyout-top, 16px);
+        left: 62px;
         width: 232px;
         max-height: calc(100vh - 32px);
         overflow-y: auto;
@@ -2413,10 +2378,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         border-radius: 10px;
         box-shadow: var(--ds-shadow-lg);
         z-index: var(--rail-z-popover);
-    }
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-admin-group--docs.is-flyout > .rail-admin-group__body {
-        top: auto;
-        bottom: -6px;
     }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-admin-group.is-flyout > .rail-admin-group__body .rail-admin-group__link {
         padding-left: var(--rail-row-pad-x);
@@ -2428,16 +2389,11 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         background: var(--rail-hover-bg);
     }
 
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(:has(.is-flyout)) .rail-i:hover,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(:has(.is-flyout)) .rail-i:focus-visible {
-        position: relative;
-        overflow: visible;
-    }
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(:has(.is-flyout)) .rail-i:hover .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(:has(.is-flyout)) .rail-i:focus-visible .rail-i-label {
-        position: absolute;
-        left: calc(100% + 6px);
-        top: 50%;
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(:has(.is-flyout, .rail-getstarted.is-open)) .rail-i:hover .rail-i-label,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(:has(.is-flyout, .rail-getstarted.is-open)):not(:hover) .rail-i:focus-visible .rail-i-label {
+        position: fixed;
+        left: 62px;
+        top: var(--rail-chip-y, 50%);
         transform: translateY(-50%);
         z-index: var(--rail-z-chip);
         flex: 0 0 auto;
@@ -2738,13 +2694,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         pointer-events: none;
     }
 
-    /* Hover or keyboard focus on the LOGO ROW — not the whole rail — reveals
-       the toggle. It fades in on `--rail-peek-text-delay`, the same beat as the
-       labels and the conversation list: the collapse control is content too, and
-       revealing it at t=0 (as this did) put a chevron on screen before the panel
-       holding it had started to move. The orb no longer gives way to it — that
-       swap was for a 56px slot where the two overlapped, and the toggle now
-       spends the whole reveal at the right-hand end. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-row:hover .rail-toggle,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-row:focus-within .rail-toggle {
         opacity: 1;

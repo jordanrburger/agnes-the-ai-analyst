@@ -60,6 +60,7 @@ RAIL_HTML = Path("app/web/templates/_app_rail.html").read_text(encoding="utf-8")
 FILTER_TOOLBAR_CSS = Path("app/web/static/css/filter_toolbar.css").read_text(encoding="utf-8")
 ADMIN_NAV_JS = Path("app/web/static/js/admin/admin_nav.js").read_text(encoding="utf-8")
 RAIL_TOGGLE_JS = Path("app/web/static/js/rail_toggle.js").read_text(encoding="utf-8")
+RAIL_MENU_JS = Path("app/web/static/js/rail_menu.js").read_text(encoding="utf-8")
 ADMIN_NAV_HTML = Path("app/web/templates/_admin_nav.html").read_text(encoding="utf-8")
 
 # Routes deliberately outside the sidebar's scope — see admin_nav.py's module
@@ -1010,13 +1011,17 @@ class TestRailCollapseCss:
         chip = re.search(r"\.rail-i:hover \.rail-i-label,\s*[^{]*\.rail-i:focus-visible \.rail-i-label \{([^}]*)\}", css)
         assert chip, "no label chip for a hovered or focused row in the collapsed strip"
         body = chip.group(1)
-        assert "position: absolute;" in body
-        assert "left: calc(100% + 6px);" in body
+        assert "position: fixed;" in body, "the admin list scrolls, and a scroll clip would cut an absolute chip off"
+        assert "left: 62px;" in body
+        assert "top: var(--rail-chip-y" in body
         assert "pointer-events: none;" in body
         assert "z-index: var(--rail-z-chip);" in body
         selector = css[: chip.start(1)].rsplit("}", 1)[-1]
         assert ":not(.rail-menu-open)" in selector, "a chip must not paint over an open rail menu"
-        assert ":not(:has(.is-flyout))" in selector, "a chip must not paint over an open admin flyout"
+        assert ":not(:has(.is-flyout, .rail-getstarted.is-open))" in selector, "a chip must not paint over an open flyout"
+        focus = selector.split(",", 1)[1]
+        assert ":not(:hover) .rail-i:focus-visible" in focus, "a focused row and a hovered row would show two chips"
+        assert '"--rail-chip-y"' in RAIL_MENU_JS
         z = int(RAIL_CSS.split("--rail-z-chip:", 1)[1].split(";", 1)[0])
         dock = re.search(r"z-index:\s*(\d+)", FILTER_TOOLBAR_CSS.split(".fbar-dock {", 1)[1])
         assert dock
@@ -1031,13 +1036,17 @@ class TestRailCollapseCss:
         css = re.sub(r"/\*.*?\*/", "", self._desktop_block(), flags=re.S)
         flyout = css.split(".rail.rail-icon-mode .rail-admin-group.is-flyout > .rail-admin-group__body {", 1)[1].split("}", 1)[0]
         assert "display: flex;" in flyout
-        assert "position: absolute;" in flyout
-        assert "left: calc(100% + 14px);" in flyout
+        assert "position: fixed;" in flyout, "the admin list scrolls, and its clip would cut an absolute flyout off"
+        assert "left: 62px;" in flyout
+        assert "top: var(--rail-flyout-top" in flyout
+        assert "max-height: calc(100vh - 32px);" in flyout
         assert "z-index: var(--rail-z-popover);" in flyout
-        docs = css.split(".rail.rail-icon-mode .rail-admin-group--docs.is-flyout > .rail-admin-group__body {", 1)[1].split("}", 1)[0]
-        assert "bottom: -6px;" in docs, "API docs sits at the foot, so its flyout grows upward"
         sections = css.split(".rail.rail-icon-mode .rail-admin-nav__sections {", 1)[1].split("}", 1)[0]
-        assert "overflow: visible;" in sections, "the scroll clip would cut the flyout off at the strip's edge"
+        assert "overflow" not in sections, "the strip's admin list must keep scrolling on a short screen"
+        assert "function placeFlyout" in ADMIN_NAV_JS
+        assert "window.innerHeight - 16" in ADMIN_NAV_JS, "the flyout is clamped to the viewport"
+        assert "stripMode() !== wasStrip" in ADMIN_NAV_JS, "an unrelated rail class change must not close a flyout"
+        assert 'document.addEventListener("keydown"' in ADMIN_NAV_JS
         assert "is-flyout" in ADMIN_NAV_JS
         assert 'classList.contains("rail-icon-mode")' in ADMIN_NAV_JS
         assert '"Escape"' in ADMIN_NAV_JS

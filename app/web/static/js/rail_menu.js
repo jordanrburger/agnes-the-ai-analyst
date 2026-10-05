@@ -392,12 +392,21 @@
     });
   }
 
+  function placeChip(e) {
+    var row = e.target && e.target.closest && e.target.closest(".rail-i");
+    if (!row) return;
+    var box = row.getBoundingClientRect();
+    row.style.setProperty("--rail-chip-y", box.top + box.height / 2 + "px");
+  }
+
   function init() {
     var rail = document.querySelector("nav.rail");
     if (rail) {
       syncCollapsedNames(rail);
       new MutationObserver(function () { syncCollapsedNames(rail); })
         .observe(rail, { attributes: true, attributeFilter: ["class"] });
+      rail.addEventListener("pointerover", placeChip);
+      rail.addEventListener("focusin", placeChip);
     }
 
     /* ── The `?` help menu ── */
