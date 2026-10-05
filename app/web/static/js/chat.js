@@ -7929,23 +7929,33 @@ function renderMessage(m) {
       attachedItems = m.attached_artifacts;
     }
   }
+  let uploadFiles = [];
+  if (m.role === "user" && !parts) {
+    const uploads = ChatAttachments.splitUploadLines(attachedRest);
+    uploadFiles = uploads.files;
+    if (uploadFiles.length) attachedRest = uploads.rest;
+  }
   const grounded =
     m.role === "user" && !parts && window.GroundedSelection ? window.GroundedSelection.split(attachedRest) : null;
-  if (attachedItems && window.ChatArtifactPicker) {
+  if ((attachedItems && window.ChatArtifactPicker) || uploadFiles.length) {
     const article = createMessageShell({ role: m.role, createdAt: m.created_at });
     const body = article.querySelector(".msg-body");
-    body.appendChild(_artifactChipsNode(attachedItems));
+    if (attachedItems && window.ChatArtifactPicker) body.appendChild(_artifactChipsNode(attachedItems));
+    if (uploadFiles.length) body.appendChild(_uploadChipsNode(uploadFiles));
     if (grounded) {
       const quote = document.createElement("span");
       quote.className = "msg-selection-quote";
       quote.textContent = grounded.quote;
       body.appendChild(quote);
     }
-    const question = document.createElement("div");
-    question.className = "msg-selection-question";
-    question.textContent = grounded ? grounded.question : attachedRest;
-    body.appendChild(question);
-    if (attachedFromContent) body.appendChild(_originalTextDisclosure(m.content));
+    const questionText = grounded ? grounded.question : attachedRest;
+    if (questionText) {
+      const question = document.createElement("div");
+      question.className = "msg-selection-question";
+      question.textContent = questionText;
+      body.appendChild(question);
+    }
+    if (attachedFromContent || uploadFiles.length) body.appendChild(_originalTextDisclosure(m.content));
     primary = article;
     tailArticle = article;
     nodes.push(article);
@@ -12778,9 +12788,24 @@ function _artifactChipsNode(items) {
   return chips;
 }
 
+function _uploadChipsNode(files) {
+  const chips = document.createElement("div");
+  chips.className = "msg-artifact-chips msg-upload-chips";
+  for (const file of files) {
+    const chip = document.createElement("span");
+    chip.className = "msg-artifact-chip msg-upload-chip";
+    chip.appendChild(iconEl("file-text", "msg-artifact-chip-icon"));
+    const label = document.createElement("span");
+    label.textContent = file.name;
+    chip.appendChild(label);
+    chips.appendChild(chip);
+  }
+  return chips;
+}
+
 function _decorateArtifactChips(el, items) {
   if (!el || !window.ChatArtifactPicker || !Array.isArray(items) || !items.length) return;
-  if (el.querySelector(".msg-artifact-chips")) return;
+  if (el.querySelector(".msg-artifact-chips:not(.msg-upload-chips)")) return;
   const body = el.querySelector(".msg-body") || el;
   body.insertBefore(_artifactChipsNode(items), body.firstChild);
 }
@@ -13734,6 +13759,33 @@ const ChatAttachments = (() => {
       : `[Attached file: ${f.path} — read it from your working directory before answering.]`;
   }
 
+  const _UPLOAD_LINE =
+    /^\[Attached (image|file): (uploads\/[^\]\n]+?) — (?:open it with the Read tool|read it from your working directory) before answering\.\]$/;
+
+  function splitUploadLines(text) {
+    const files = [];
+    const kept = [];
+    let afterLine = false;
+    for (const line of String(text || "").split("\n")) {
+      const hit = _UPLOAD_LINE.exec(line.trim());
+      if (hit) {
+        files.push({ kind: hit[1], path: hit[2], name: hit[2].slice(hit[2].lastIndexOf("/") + 1) });
+        while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
+        afterLine = true;
+      } else if (afterLine && !line.trim()) {
+        continue;
+      } else {
+        afterLine = false;
+        kept.push(line);
+      }
+    }
+    return { files, rest: kept.join("\n").trim() };
+  }
+
+  function _announceUpload() {
+    document.dispatchEvent(new CustomEvent("agnes:upload-complete"));
+  }
+
   function composeText(text, files) {
     const given = String(text || "");
     // A Resend of a not-sent row whose text is already the composed one
@@ -13887,6 +13939,7 @@ const ChatAttachments = (() => {
         // surfaced next to the chip so the user learns it before sending,
         // not only from the agent's own note after the fact.
         item.deliveryWarning = data.delivery_warning || null;
+        _announceUpload();
       } else {
         let msg = "Upload failed.";
         if (res.status === 413) msg = "Too large — max 20 MB per attachment.";
@@ -13983,6 +14036,7 @@ const ChatAttachments = (() => {
       promise: null,
     });
     _render();
+    _announceUpload();
     return true;
   }
 
@@ -14379,11 +14433,12 @@ const ChatAttachments = (() => {
     refuseIfCoDrive,
     refuseIfFull,
     composeText,
+    splitUploadLines,
     uploadName,
     // Exposed for tests (tests/test_chat_paste_attachments_ui.py runs these
     // under node against the shipped source).
     _pure: {
-    safeUploadName, kindFor, composeText, stripLines, filesFromTransfer, stampFor,
+    safeUploadName, kindFor, composeText, splitUploadLines, stripLines, filesFromTransfer, stampFor,
     dragHasFiles: _dragHasFiles, urlFromTransfer,
   },
   };
@@ -16206,6 +16261,20 @@ if (_recoveredDraftAttachments.length) {
     _knownOutputs = knownFrom(files);
     _chatDecks = decksFrom(files);
     _baselineKnown = true;
+    updateFilesBadge(files.length);
+    if (drawerOpen()) renderFileList(chatId, files, truncated, supported);
+  });
+
+  let _uploadListSeq = 0;
+  let _uploadListApplied = 0;
+  document.addEventListener("agnes:upload-complete", async () => {
+    const chatId = currentChatId;
+    if (!chatId) return;
+    const mine = ++_uploadListSeq;
+    const owner = _filesSeq;
+    const { files, truncated, supported, ok } = await fetchSessionFiles(chatId, { quiet: true });
+    if (!ok || mine < _uploadListApplied || owner !== _filesSeq || currentChatId !== chatId) return;
+    _uploadListApplied = mine;
     updateFilesBadge(files.length);
     if (drawerOpen()) renderFileList(chatId, files, truncated, supported);
   });

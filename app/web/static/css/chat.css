@@ -836,6 +836,7 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   text-overflow: ellipsis; }
 .msg-artifact-chip > span { overflow: hidden; text-overflow: ellipsis; }
 .msg-artifact-chip-icon { flex: 0 0 auto; width: 12px; height: 12px; }
+.msg-upload-chip { max-width: 100%; }
 /* The raw persisted text behind a split row, closed by default. */
 .msg-artifact-original { margin-top: 6px; font-size: var(--ds-text-xs, 0.78rem); color: var(--ds-text-muted); }
 .msg-artifact-original summary { cursor: pointer; }

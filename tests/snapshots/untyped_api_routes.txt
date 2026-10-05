@@ -152,7 +152,6 @@ GET /api/graph/{subject_id}/claims
 GET /api/health
 GET /api/health/detailed
 GET /api/initial-workspace.zip
-GET /api/issues/{issue_id}
 GET /api/issues/{issue_id}/attachments/{attachment_id}
 GET /api/issues/{issue_id}/screenshot
 GET /api/issues/{issue_id}/uploads/{upload_id}
@@ -389,7 +388,6 @@ POST /api/graph/neighbors
 POST /api/graph/search
 POST /api/initial-workspace/applied
 POST /api/issues
-POST /api/issues/{issue_id}/comments
 POST /api/issues/{issue_id}/comments/{comment_id}/uploads
 POST /api/jobs
 POST /api/kai/mcp

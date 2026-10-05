@@ -436,6 +436,7 @@
           titleEl.value = "";
           bodyEl.value = "";
           _toast("ok", "Reported as #" + row.number + " — you'll hear back.");
+          window.dispatchEvent(new CustomEvent("agnes:issue-reported", { detail: { id: row.id, number: row.number } }));
         });
       })
       .catch(function () {
