@@ -249,5 +249,6 @@
 0193_wallet_finance_controls
 0194_wallet_scan_cursor_time
 0195_group_sync_state
-0196_facets_knowledge_signals
-0197_memory_signals
+0196_chat_user_memory
+0197_facets_knowledge_signals
+0198_memory_signals

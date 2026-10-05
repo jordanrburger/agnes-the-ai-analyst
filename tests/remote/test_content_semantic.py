@@ -30,8 +30,6 @@ class Created:
 @pytest.fixture(scope="module")
 def sample_s(admin, seeder, remote_config, personas, tmp_path_factory):
     loaded = data.load_sample(admin, seeder, remote_config, tmp_path_factory.mktemp("content_semantic_sample"), SIZE)
-    missing = sorted(k for k, t in loaded.tables.items() if t.status != "indexed" or not t.bucket)
-    assert not missing, f"sample {SIZE} tables not loaded: {missing}"
     data.repair_views(admin, remote_config, loaded)
     return loaded
 
@@ -48,8 +46,12 @@ def manual_models(admin, seeder, remote_config, sample_s) -> dict[str, Created]:
     prefix = data.name_prefix(remote_config)
     created: dict[str, Created] = {}
     for entry in MODELS:
-        table_ids, text = _render(entry, prefix, sample_s)
         slug = data.semantic_slug(entry, prefix)
+        missing = data.missing_tables(sample_s, data.semantic_tables(entry))
+        if missing:
+            created[entry["slug"]] = Created(entry, slug, "", 0, f"sample {SIZE} tables not loaded: {missing}", {})
+            continue
+        table_ids, text = _render(entry, prefix, sample_s)
         seeder.register_cleanup(
             f"semantic model {slug}", data.delete_action(admin, f"/api/admin/semantic-models/{slug}")
         )
@@ -98,7 +100,7 @@ def test_model_reads_back(slug, manual_models, admin):
 @pytest.mark.parametrize("slug", MODEL_IDS)
 def test_model_projects_metrics(slug, manual_models, admin, sample_s):
     item = _created(manual_models, slug)
-    names = sample_s.registry_names()
+    views = sample_s.table_ids()
     listed = {m.get("id") for m in (json_or_none(admin.get("/api/metrics")) or {}).get("metrics") or []}
     problems = []
     for metric in item.entry["metrics"]:
@@ -107,7 +109,7 @@ def test_model_projects_metrics(slug, manual_models, admin, sample_s):
         if response.status_code != 200:
             problems.append(f"{metric['name']}: {brief(response)}")
             continue
-        if row.get("table_name") != names[metric["table"]]:
+        if row.get("table_name") != views[metric["table"]]:
             problems.append(f"{metric['name']}: bound to {row.get('table_name')!r}")
         if metric_id not in listed:
             problems.append(f"{metric['name']}: not in GET /api/metrics")
@@ -185,7 +187,8 @@ def test_model_links_to_package_and_gates_readers(slug, manual_models, admin, se
 
 @pytest.fixture(scope="module")
 def upload_source(admin, seeder, remote_config, sample_s):
-    entry = next(e for e in MODELS if e["slug"] == UPLOAD_MODEL)
+    entry = data.first_loaded_model(MODELS, sample_s, UPLOAD_MODEL)
+    assert entry, f"no semantic model has all its sample {SIZE} tables loaded"
     prefix = f"{data.name_prefix(remote_config)}_up"
     _, text = _render(entry, prefix, sample_s)
     slug = data.semantic_slug(entry, prefix)
