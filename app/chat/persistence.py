@@ -1313,6 +1313,7 @@ class ChatRepository:
         invitee_user_id: str,
         seed_summary: Optional[str] = None,
         session_id: Optional[str] = None,
+        origin: str | None = None,
     ) -> ChatSession:
         """Create a fresh co-session (is_co_session=TRUE, ephemeral=TRUE) with
         the owner + invitee as participants. Never blind-clones the source
@@ -1332,6 +1333,7 @@ class ChatRepository:
                 invitee_user_id=invitee_user_id,
                 seed_summary=seed_summary,
                 session_id=session_id,
+                origin=origin,
             )
         chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
@@ -1370,6 +1372,7 @@ class ChatRepository:
         source_session_id: str,
         owner_email: str,
         session_id: Optional[str] = None,
+        origin: str | None = None,
     ) -> str:
         """Fork a co-session into a private non-ephemeral session for ``owner_email``.
 
@@ -1385,6 +1388,7 @@ class ChatRepository:
                 source_session_id=source_session_id,
                 owner_email=owner_email,
                 session_id=session_id,
+                origin=origin,
             )
         chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)

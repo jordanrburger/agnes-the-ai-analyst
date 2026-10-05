@@ -681,9 +681,9 @@ _MAX_DELEGATION_DEPTH = 1
 
 
 def _default_origin_for_surface(surface, agent_id: str | None = None) -> str | None:
-    if surface == Surface.SLACK_THREAD and agent_id:
-        return "slack_routed"
-    return "slack" if surface in (Surface.SLACK_DM, Surface.SLACK_THREAD) else None
+    if surface == Surface.SLACK_THREAD:
+        return "slack_routed" if agent_id else "slack_thread"
+    return "slack_dm" if surface == Surface.SLACK_DM else None
 
 
 #: Frame types that carry the turn's id to the client (spec 3.2). Only the

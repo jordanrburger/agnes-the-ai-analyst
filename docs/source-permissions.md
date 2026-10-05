@@ -679,17 +679,22 @@ session whose origin is refused answer `principal_unresolvable` with a
 
 | Origin | Passthrough reads |
 |---|---|
-| web chat (`session`), user PAT (`user_pat`), schedule (`schedule`), a Slack direct message or a person's own Slack thread (`slack`) | allowed, as the person |
+| web chat (`session`), user PAT (`user_pat`), schedule (`schedule`), a Slack direct message (`slack_dm`) | allowed, as the person |
 | started by an agent PAT (`agent_pat`) | refused |
 | routed or service Slack thread (`slack_routed`), which answers everyone in a channel as the agent's owner | refused; ask in a direct message |
+| a Slack channel thread (`slack_thread`), even one a person started: everyone in the channel reads it | refused; ask in a direct message |
 | driven by anyone other than the person who started it (`foreign_driver`) | refused from then on, including the starter's own later turns |
 | started by an agent webhook trigger (`webhook`) or an artifact watch (`artifact_watch`) | refused; nobody is asking in person. Ask the question yourself in a new conversation |
 | service credential (`service`) | refused |
-| sessions from before this release: agent-API sessions, and Slack threads | refused (unknown origin fails closed); other older sessions read as their owner |
+| sessions with no recorded origin | mapped by surface: web chat reads as `session`, a Slack direct message as `slack_dm`; agent-API and other API sessions, Teams and Slack threads are refused |
+| any other value (`unknown`), including an origin a background job carried that is not in this table | refused |
 
 The origin only moves toward refused: an agent PAT that posts a turn,
 approval or answer into a person's session marks it `agent_pat`, and it stays
-so. A delegated child session inherits its parent's origin.
+so. A delegated child session inherits its parent's origin, and so do a co-session forked from a conversation and a private copy forked from a co-session.
+The allowed origins are a fixed list; anything not on it is refused, so a
+new surface or a new way of starting a session reads nothing as a person
+until it is added.
 
 Related guards:
 

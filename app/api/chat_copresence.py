@@ -22,6 +22,7 @@ from app.chat.artifact_chat import is_artifact_bound
 from app.chat.session_principal_guard import deny_principal
 from app.resource_types import ResourceType
 from src.repositories import users_repo
+from src.source_access.session_origin import inherited_origin
 
 router = APIRouter(prefix="/api/chat", tags=["chat-copresence"])
 
@@ -162,6 +163,7 @@ async def invite(
         invitee_user_id=inv_user_id,
         seed_summary=seed,
         session_id=_engine_session_id(request),
+        origin=inherited_origin(session_id),
     )
 
     from app.chat.audit import write_audit
@@ -280,5 +282,6 @@ async def fork(
         source_session_id=session_id,
         owner_email=user["email"],
         session_id=_engine_session_id(request),
+        origin=inherited_origin(session_id),
     )
     return {"session_id": new_id}

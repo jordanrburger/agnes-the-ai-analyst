@@ -61,7 +61,7 @@ renews your access while the query runs.
   - a conversation started through an agent's API key;
   - a conversation an automation started, such as a webhook or an artifact
     watch;
-  - a Slack thread that answers a whole channel;
+  - a Slack channel thread, even one you started: everyone in the channel reads it;
   - a conversation someone else has taken over.
 
   Start a new conversation of your own, or ask in a direct message.

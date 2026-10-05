@@ -7,34 +7,34 @@ from src.source_access.refusals import SourceAccessRefusal
 
 logger = logging.getLogger(__name__)
 
-ORIGINS: frozenset[str] = frozenset(
-    {
-        "session",
-        "user_pat",
-        "agent_pat",
-        "service",
-        "schedule",
-        "slack",
-        "slack_routed",
-        "foreign_driver",
-        "webhook",
-        "artifact_watch",
-    }
-)
 UNKNOWN_AGENT_API = "unknown_agent_api"
 UNKNOWN_SLACK_THREAD = "unknown_slack_thread"
-REFUSED_ORIGINS: frozenset[str] = frozenset(
+UNKNOWN_ORIGIN = "unknown"
+ALLOWED_ORIGINS: frozenset[str] = frozenset({"session", "user_pat", "schedule", "slack_dm"})
+ORIGINS: frozenset[str] = frozenset(
     {
+        *ALLOWED_ORIGINS,
         "agent_pat",
         "service",
+        "slack_thread",
         "slack_routed",
         "foreign_driver",
         "webhook",
         "artifact_watch",
         UNKNOWN_AGENT_API,
         UNKNOWN_SLACK_THREAD,
+        UNKNOWN_ORIGIN,
     }
 )
+REFUSED_ORIGINS: frozenset[str] = ORIGINS - ALLOWED_ORIGINS
+LEGACY_SURFACE_ORIGINS: dict[str, str] = {
+    "web": "session",
+    "slack_dm": "slack_dm",
+    "slack_thread": UNKNOWN_SLACK_THREAD,
+    "teams_dm": UNKNOWN_ORIGIN,
+    "api": UNKNOWN_ORIGIN,
+}
+_LEGACY_SLACK = "slack"
 
 _REFUSAL_HINT = (
     "This conversation is driven by an agent API key or another service credential, not by "
@@ -50,6 +50,10 @@ _FOREIGN_DRIVER_HINT = (
     "person's own source identity are not available in it any more; start a new conversation "
     "of your own."
 )
+_SLACK_THREAD_HINT = (
+    "Everyone in this Slack channel reads this thread. Reads under a person's own source identity "
+    "are not available in it; ask in a direct message instead."
+)
 _TRIGGER_HINT = (
     "This conversation was started by a webhook or an artifact watch, not by a person asking. "
     "Reads under a person's own source identity are not available to it; ask the question "
@@ -60,6 +64,7 @@ _HINTS = {
     "artifact_watch": _TRIGGER_HINT,
     "slack_routed": _SLACK_ROUTED_HINT,
     UNKNOWN_SLACK_THREAD: _SLACK_ROUTED_HINT,
+    "slack_thread": _SLACK_THREAD_HINT,
     "foreign_driver": _FOREIGN_DRIVER_HINT,
 }
 
@@ -70,17 +75,32 @@ def _get_session(session_id: str):
     return chat_session_repo().get_session(session_id)
 
 
-def effective_origin(session) -> str | None:
-    origin = getattr(session, "origin", None)
-    if isinstance(origin, str) and origin:
-        return origin
+def _surface_value(session) -> str | None:
     surface = getattr(session, "surface", None)
-    surface_value = getattr(surface, "value", surface)
-    if surface_value == "api" and getattr(session, "agent_id", None):
+    value = getattr(surface, "value", surface)
+    return value if isinstance(value, str) else None
+
+
+def effective_origin(session) -> str:
+    origin = getattr(session, "origin", None)
+    surface = _surface_value(session)
+    if origin == _LEGACY_SLACK:
+        return "slack_dm" if surface == "slack_dm" else "slack_thread"
+    if isinstance(origin, str) and origin:
+        return origin if origin in ORIGINS else UNKNOWN_ORIGIN
+    if origin is not None:
+        return UNKNOWN_ORIGIN
+    if surface == "api" and getattr(session, "agent_id", None):
         return UNKNOWN_AGENT_API
-    if surface_value == "slack_thread":
-        return UNKNOWN_SLACK_THREAD
-    return None
+    return LEGACY_SURFACE_ORIGINS.get(surface or "", UNKNOWN_ORIGIN)
+
+
+def stored_origin(value: object) -> str | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, str) and value in ORIGINS:
+        return value
+    return UNKNOWN_ORIGIN
 
 
 def origin_for_credential(request, user) -> str:
@@ -107,7 +127,7 @@ def origin_for_request(request, user) -> str | None:
     return origin_for_credential(request, user)
 
 
-def inherited_origin(parent_session_id: str) -> str | None:
+def inherited_origin(parent_session_id: str) -> str:
     parent = _get_session(parent_session_id)
     if parent is None:
         return UNKNOWN_AGENT_API
@@ -123,7 +143,7 @@ def assert_session_id_reads_as_person(session_id: str | None, user) -> None:
         return
     session = _get_session(session_id)
     origin = UNKNOWN_AGENT_API if session is None else effective_origin(session)
-    if origin in REFUSED_ORIGINS:
+    if origin not in ALLOWED_ORIGINS:
         hint = _HINTS.get(origin, _REFUSAL_HINT)
         raise SourceAccessRefusal(
             "principal_unresolvable", hint=hint, user_id=acting_user_id(user), session_origin=origin

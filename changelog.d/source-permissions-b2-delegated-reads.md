@@ -68,7 +68,12 @@
   origin). Inside a session started by an agent API key, an agent webhook
   trigger or an artifact watch, a routed Slack thread, or a session driven by
   someone other than the person who started it, passthrough reads are
-  refused `principal_unresolvable` with a hint naming the cause.
+  refused `principal_unresolvable` with a hint naming the cause. The origins
+  that read as the person are a fixed list (web chat, user PAT, schedule,
+  Slack direct message); anything else, including a Slack channel thread a
+  person started, a Teams or other API session and an origin a job payload
+  carried that is not on the list, is refused. Forked co-sessions and their
+  private copies inherit the origin of the conversation they came from.
 
 ### Changed
 - **Connecting BigQuery is refused where nothing reads as the person.**
@@ -82,9 +87,9 @@
   part before `@` ignores letter case only when it is ASCII, so lookalike
   characters such as the Kelvin sign or a dotless `ı` no longer match.
 - **Sessions from before this release now count as unknown in passthrough.**
-  Agent-API sessions and Slack threads created before this release are
-  treated as unknown and refused passthrough reads. Other older sessions read
-  as their owner.
+  Agent-API and other API sessions, Teams sessions and Slack threads created
+  before this release are treated as unknown and refused passthrough reads.
+  Older web chats and Slack direct messages read as their owner.
 
 ### Internal
 - New Alembic revision `0202_source_cred_generation_seq`: the credential
