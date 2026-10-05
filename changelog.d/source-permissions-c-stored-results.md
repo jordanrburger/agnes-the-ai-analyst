@@ -33,6 +33,12 @@
 - **`agnes admin autodoc` skips a `materialized` BigQuery table that reads as
   passthrough**, since its stored profile was read under the service account.
 
+### Fixed
+- **The object-store distribution mirror no longer keeps withheld BigQuery
+  parquets.** A materialized parquet withheld from passthrough users is not
+  uploaded, its earlier object is deleted and it leaves the mirror index;
+  while the modes cannot be read, no BigQuery parquet is mirrored.
+
 ### Internal
 - Alembic revisions `0189_stored_result_bases` (adds
   `artifact_data_snapshots.source_bases` and the `materialized_result_bases`

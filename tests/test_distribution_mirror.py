@@ -560,3 +560,105 @@ class TestChainedEnqueueAfterDataRefresh:
 
         rows = jobs_repo().list(kind="distribution-mirror")
         assert rows == []
+
+
+SERVICE_BASE = ["data-prj", "ops", "svc_src"]
+PASSTHROUGH_BASE = ["data-prj", "fin", "ue_src"]
+_BQ_ROWS = (
+    {
+        "id": "ue",
+        "name": "ue",
+        "source_type": "bigquery",
+        "bucket": "fin",
+        "source_table": "ue_src",
+        "query_mode": "remote",
+        "enforcement_mode": "passthrough",
+    },
+    {
+        "id": "bq_mat",
+        "name": "bq_mat",
+        "source_type": "bigquery",
+        "bucket": "ops",
+        "source_table": "bq_mat",
+        "query_mode": "materialized",
+        "enforcement_mode": "service",
+    },
+)
+
+
+@pytest.fixture
+def bq_mirror_env(mirror_env, monkeypatch):
+    from src.repositories import sync_state_repo, table_registry_repo
+    from src.source_access import modes
+
+    data = mirror_env["data_dir"] / "extracts" / "bigquery" / "data"
+    data.mkdir(parents=True)
+    payload = b"bq-mat-parquet-v1"
+    (data / "bq_mat.parquet").write_bytes(payload)
+    table_registry_repo().register(
+        id="bq_mat", name="bq_mat", source_type="bigquery", bucket="ops", query_mode="materialized"
+    )
+    sync_state_repo().update_sync(table_id="bq_mat", rows=1, file_size_bytes=len(payload), hash=_md5(payload))
+    snapshot = modes.EnforcementSnapshot(
+        _BQ_ROWS, modes.ConnectionView(by_id={}, default=None), default_project="data-prj"
+    )
+    monkeypatch.setattr(modes, "current_snapshot", lambda: snapshot)
+    fake = FakeObjectStore()
+    fake.objects["bq_mat.parquet"] = b"bq-mat-parquet-v0"
+    fake.metadata["bq_mat.parquet"] = {"md5": "stale"}
+    monkeypatch.setattr("src.object_store.object_store", lambda: fake)
+    return fake
+
+
+def _set_lineage(monkeypatch, record):
+    from src.source_access import stored_results
+
+    monkeypatch.setattr(stored_results, "materialized_record", lambda table_id: record)
+
+
+def _index(fake):
+    from src.distribution import MIRROR_INDEX_KEY
+
+    return json.loads(fake.objects[MIRROR_INDEX_KEY])["tables"]
+
+
+class TestDistributionMirrorWithheldParquets:
+    @pytest.mark.parametrize("record", [[SERVICE_BASE, PASSTHROUGH_BASE], None], ids=["passthrough-base", "unrecorded"])
+    def test_a_withheld_parquet_is_not_mirrored_and_its_object_is_withdrawn(self, bq_mirror_env, monkeypatch, record):
+        _set_lineage(monkeypatch, record)
+        from app.worker.kinds import _run_distribution_mirror
+
+        _run_distribution_mirror({})
+
+        assert "bq_mat.parquet" not in {key for _, key, _ in bq_mirror_env.put_file_calls}
+        assert "bq_mat.parquet" not in bq_mirror_env.objects
+        assert bq_mirror_env.deleted_keys == ["bq_mat.parquet"]
+        assert "bq_mat" not in _index(bq_mirror_env)
+        assert "orders" in _index(bq_mirror_env)
+
+    def test_a_parquet_built_from_service_tables_is_mirrored(self, bq_mirror_env, monkeypatch):
+        _set_lineage(monkeypatch, [SERVICE_BASE])
+        from app.worker.kinds import _run_distribution_mirror
+
+        _run_distribution_mirror({})
+
+        assert bq_mirror_env.objects["bq_mat.parquet"] == b"bq-mat-parquet-v1"
+        assert "bq_mat" in _index(bq_mirror_env)
+        assert bq_mirror_env.deleted_keys == []
+
+    def test_undecidable_modes_mirror_no_bigquery_parquet_and_delete_nothing(self, bq_mirror_env, monkeypatch):
+        from src.source_access import modes
+        from src.source_access.refusals import EnforcementUnresolvable
+
+        def _unreadable():
+            raise EnforcementUnresolvable("registry_unreadable")
+
+        monkeypatch.setattr(modes, "current_snapshot", _unreadable)
+        from app.worker.kinds import _run_distribution_mirror
+
+        _run_distribution_mirror({})
+
+        assert "bq_mat" not in _index(bq_mirror_env)
+        assert bq_mirror_env.objects["bq_mat.parquet"] == b"bq-mat-parquet-v0"
+        assert bq_mirror_env.deleted_keys == []
+        assert "orders" in _index(bq_mirror_env)

@@ -197,6 +197,22 @@ def materialized_withheld(row: Mapping[str, Any] | None, *, resolver: Any = None
     return materialized_verdict(row, resolver=resolver) is not None
 
 
+def distribution_withheld_ids(rows: Iterable[Mapping[str, Any]]) -> set[str] | None:
+    from src.source_access.modes import ModeResolver, is_bigquery_row
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    bigquery = [r for r in rows if is_bigquery_row(r)]
+    if not bigquery:
+        return set()
+    try:
+        resolver = ModeResolver()
+    except EnforcementUnresolvable:
+        return None
+    return {
+        str(r.get("id")) for r in bigquery if resolver.is_protected(r) or materialized_withheld(r, resolver=resolver)
+    }
+
+
 def materialized_hint(table_id: str | None) -> str:
     if table_id and _use_pg() and parse_record(materialized_record(table_id)) is None:
         return STORED_MATERIALIZED_HINT
