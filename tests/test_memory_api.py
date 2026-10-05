@@ -818,6 +818,19 @@ class TestMemoryCreateContradictingFacts:
         assert second.json()["duplicate"] is False
         assert len(_contradictions(c, admin)) == 1
 
+    def test_long_paraphrase_with_unchanged_limits_still_dedups(self, seeded_app):
+        c = seeded_app["client"]
+        admin = seeded_app["admin_token"]
+        sentences = [
+            f"Rule {chr(97 + i % 26)}{chr(97 + i // 26)} keeps the archive tidy for every team" for i in range(40)
+        ]
+        policy = ". ".join([*sentences[:20], "Managers may approve up to 5000 EUR in invoice limits", *sentences[20:]])
+        first = _post_memory(c, admin, policy)
+        second = _post_memory(c, admin, policy.replace("invoice limits", "invoice caps"))
+        assert second.json()["id"] == first.json()["id"]
+        assert second.json()["duplicate"] is True
+        assert _contradictions(c, admin) == []
+
     def test_reordered_clauses_still_dedup(self, seeded_app):
         c = seeded_app["client"]
         admin = seeded_app["admin_token"]

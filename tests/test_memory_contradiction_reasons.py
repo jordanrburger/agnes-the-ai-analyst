@@ -119,6 +119,32 @@ def test_long_reworded_fact_without_signals_has_no_reasons():
     assert _contradiction_reasons(first.replace("limits", "caps"), first) == []
 
 
+def _long_policy(limit_sentence):
+    sentences = [
+        f"Rule {chr(97 + i % 26)}{chr(97 + i // 26)} keeps the archive tidy for every regional team" for i in range(40)
+    ]
+    return ". ".join(sentences[:20] + [limit_sentence] + sentences[20:]) + "."
+
+
+def test_long_paraphrase_of_one_sentence_keeps_unchanged_numbers_quiet():
+    first = _long_policy("Managers may approve up to 5000 EUR in invoice limits")
+    reworded = first.replace("invoice limits", "invoice caps")
+    assert len(_norm(first).split()) > 400
+    assert _contradiction_reasons(reworded, first) == []
+
+
+def test_long_policy_with_swapped_limits_in_one_sentence_is_flagged():
+    first = _long_policy("Managers 5000 EUR analysts 500 EUR")
+    swapped = _long_policy("Managers 500 EUR analysts 5000 EUR")
+    assert _contradiction_reasons(swapped, first) == ["numeric_change"]
+
+
+def test_long_policy_with_a_changed_limit_is_flagged():
+    first = _long_policy("Managers may approve up to 5000 EUR in invoice limits")
+    changed = first.replace("5000", "50000")
+    assert _contradiction_reasons(changed, first) == ["numeric_change"]
+
+
 def test_pure_clause_reorder_is_not_a_change():
     first = "Managers may approve up to 5000 EUR; analysts may approve up to 500 EUR."
     reordered = "Analysts may approve up to 500 EUR; managers may approve up to 5000 EUR."
@@ -153,6 +179,14 @@ def test_pure_clause_reorder_is_not_a_change():
             "The approval rate threshold is 5.50 percent of all invoices.",
             "The approval rate threshold is 5.5 percent of all invoices.",
         ),
+        (
+            "The approved invoice limit is 1.000,00 EUR per manager.",
+            "The approved invoice limit is 1,000.00 EUR per manager.",
+        ),
+        (
+            "The approved invoice limit is 1.000,00 EUR per manager.",
+            "The approved invoice limit is 1000 EUR per manager.",
+        ),
     ],
 )
 def test_equivalent_number_spellings_are_not_a_change(candidate, existing):
@@ -173,6 +207,14 @@ def test_equivalent_number_spellings_are_not_a_change(candidate, existing):
         (
             "The approval rate threshold is 5.5 percent of all invoices.",
             "The approval rate threshold is 5.6 percent of all invoices.",
+        ),
+        (
+            "The approved invoice limit is 1.000,00 EUR per manager.",
+            "The approved invoice limit is 1 EUR per manager.",
+        ),
+        (
+            "The approved invoice limit is 1,000.00 EUR per manager.",
+            "The approved invoice limit is 1 EUR per manager.",
         ),
     ],
 )

@@ -147,10 +147,12 @@ _MAX_DIFF_TOKENS = 400
 
 
 def _normalize_number(token: str) -> str:
-    if _DOT_THOUSANDS_PATTERN.fullmatch(token) or _COMMA_THOUSANDS_PATTERN.fullmatch(token):
+    if "." in token and "," in token:
+        decimal = "." if token.rfind(".") > token.rfind(",") else ","
+        grouping = "," if decimal == "." else "."
+        token = token.replace(grouping, "").replace(decimal, ".")
+    elif _DOT_THOUSANDS_PATTERN.fullmatch(token) or _COMMA_THOUSANDS_PATTERN.fullmatch(token):
         return token.replace(".", "").replace(",", "")
-    if "." in token:
-        token = token.replace(",", "")
     else:
         token = token.replace(",", ".")
     if "." in token:
@@ -180,11 +182,36 @@ def _changed_tokens(candidate: list[str], existing: list[str]) -> list[str]:
     return changed
 
 
-def _long_text_reasons(candidate: list[str], existing: list[str]) -> set[str]:
+def _unbounded_reasons(candidate: list[str], existing: list[str]) -> set[str]:
     if candidate == existing:
         return set()
     differing = (Counter(candidate) - Counter(existing)) + (Counter(existing) - Counter(candidate))
     return _signal_reasons(list(differing)) or _signal_reasons(candidate + existing)
+
+
+def _chunk_reasons(candidate: list[str], existing: list[str]) -> set[str]:
+    if len(candidate) > _MAX_DIFF_TOKENS or len(existing) > _MAX_DIFF_TOKENS:
+        return _unbounded_reasons(candidate, existing)
+    return _signal_reasons(_changed_tokens(candidate, existing))
+
+
+def _long_text_reasons(candidate_clauses: list[list[str]], existing_clauses: list[list[str]]) -> set[str]:
+    candidate_keys = [tuple(clause) for clause in candidate_clauses]
+    existing_keys = [tuple(clause) for clause in existing_clauses]
+    if len(candidate_keys) > _MAX_DIFF_TOKENS or len(existing_keys) > _MAX_DIFF_TOKENS:
+        return _unbounded_reasons(
+            [token for clause in candidate_keys for token in clause],
+            [token for clause in existing_keys for token in clause],
+        )
+    reasons: set[str] = set()
+    matcher = SequenceMatcher(None, candidate_keys, existing_keys, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag != "equal":
+            reasons |= _chunk_reasons(
+                [token for clause in candidate_keys[i1:i2] for token in clause],
+                [token for clause in existing_keys[j1:j2] for token in clause],
+            )
+    return reasons
 
 
 def _clause_tokens(normalized: str) -> list[list[str]]:
@@ -231,7 +258,7 @@ def _contradiction_reasons(candidate: str, existing: str) -> list[str]:
     candidate_tokens = _tokens(normalized_candidate)
     existing_tokens = _tokens(normalized_existing)
     if len(candidate_tokens) > _MAX_DIFF_TOKENS or len(existing_tokens) > _MAX_DIFF_TOKENS:
-        reasons = _long_text_reasons(candidate_tokens, existing_tokens)
+        reasons = _long_text_reasons(candidate_clauses, existing_clauses)
     else:
         reasons = _signal_reasons(_changed_tokens(candidate_tokens, existing_tokens))
     reasons |= _clause_signal_reasons(candidate_clauses, existing_clauses)
