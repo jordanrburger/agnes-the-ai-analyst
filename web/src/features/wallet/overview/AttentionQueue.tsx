@@ -8,6 +8,8 @@ import { overviewApi, overviewKeys, type NoticeItem, type WalletOverview } from 
 import { explainAttentionPrompt } from '../assist/askAgent'
 import { AskAgentLink } from '../assist/AskAgentLink'
 import { noticeKindText, RELATED_TEXT, SEVERITY_TEXT } from '../notices/kinds'
+import { MessageText } from '../notices/MessageText'
+import { merchantHref } from '../detail/hrefs'
 import { isWalletHref } from '../shell/network'
 import { liveConditions, type LiveCondition } from '../shell/WalletBanners'
 import { useWalletApi } from '../shell/useWalletOverview'
@@ -35,7 +37,7 @@ interface Group {
 }
 
 export function attentionGroups(overview: WalletOverview): Group[] {
-  const notices = overview.attention.filter(
+  const notices = overview.action_items.filter(
     (item): item is NoticeItem => item.source === 'notice' && item.status !== 'resolved',
   )
   const live = liveConditions(overview)
@@ -54,12 +56,62 @@ function timeText(at: string | null): string {
   return (at && utcText(at)) || 'a time that was not recorded'
 }
 
+const REVIEW_NOTE = 'Reviewed'
+
+function isActivity(notice: NoticeItem): boolean {
+  return notice.workflow === 'activity'
+}
+
 interface NoticeActions {
+  canManage: boolean
   canControl: boolean
+  network: string | null
   canChat: boolean
   busy: boolean
   onAcknowledge: (notice: NoticeItem) => void
   onResolve: (notice: NoticeItem) => void
+  onReview: (notice: NoticeItem) => void
+}
+
+function ResolvedBy({ notice }: { notice: NoticeItem }) {
+  return (
+    <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-1 tw:text-sm">
+      {notice.resolved_automatically ? 'Resolved by' : 'Reviewed by'}
+      <PersonName person={notice.resolved_by} automatic={notice.resolved_automatically} />
+      <span>{`on ${timeText(notice.resolved_at)}`}</span>
+    </span>
+  )
+}
+
+const MERCHANT_INCIDENT = /^notice:merchant\.new:merchant:(.+)$/
+
+function merchantBlockHref(notice: NoticeItem): string | null {
+  const id = MERCHANT_INCIDENT.exec(notice.incident_key)?.[1]
+  return id ? merchantHref(id) : null
+}
+
+function MerchantReview({ notice, actions }: { notice: NoticeItem; actions: NoticeActions }) {
+  const blockHref = merchantBlockHref(notice)
+  return (
+    <>
+      {actions.canManage && notice.status !== 'resolved' && (
+        <Button
+          type="button"
+          size="small"
+          variant="outline"
+          disabled={actions.busy}
+          onClick={() => actions.onReview(notice)}
+        >
+          Mark reviewed
+        </Button>
+      )}
+      {actions.canControl && blockHref && notice.status !== 'resolved' && (
+        <a href={blockHref} className="tw:text-sm">
+          Block future purchases
+        </a>
+      )}
+    </>
+  )
 }
 
 function NoticeRow({ notice, actions }: { notice: NoticeItem; actions: NoticeActions }) {
@@ -74,7 +126,14 @@ function NoticeRow({ notice, actions }: { notice: NoticeItem; actions: NoticeAct
           {`Notice, ${STATUS_TEXT[notice.status].toLowerCase()}, raised ${timeText(notice.created_at)}`}
         </span>
       </div>
-      <span className="tw:text-sm">{kind.description}</span>
+      <span className="tw:text-sm">
+        {notice.message ? (
+          <MessageText text={notice.message} network={actions.network} />
+        ) : (
+          kind.description
+        )}
+      </span>
+      {notice.status === 'resolved' && <ResolvedBy notice={notice} />}
       {notice.status === 'acknowledged' && (
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-1 tw:text-sm">
           Acknowledged by <PersonName person={notice.acknowledged_by} />
@@ -87,7 +146,8 @@ function NoticeRow({ notice, actions }: { notice: NoticeItem; actions: NoticeAct
             {`${RELATED_TEXT[related.type] ?? 'Related record'} ${related.id}`}
           </a>
         )}
-        {actions.canControl && notice.status === 'open' && (
+        {notice.kind === 'merchant.new' && <MerchantReview notice={notice} actions={actions} />}
+        {actions.canManage && !isActivity(notice) && notice.status === 'open' && (
           <Button
             type="button"
             size="small"
@@ -98,7 +158,7 @@ function NoticeRow({ notice, actions }: { notice: NoticeItem; actions: NoticeAct
             Acknowledge
           </Button>
         )}
-        {actions.canControl && (
+        {actions.canManage && !isActivity(notice) && (
           <Button
             type="button"
             size="small"
@@ -224,7 +284,7 @@ export interface AttentionQueueProps {
   canChat: boolean
 }
 
-export function AttentionQueue({ overview, canChat }: AttentionQueueProps) {
+function useNoticeActions(overview: WalletOverview, canChat: boolean) {
   const api = useWalletApi()
   const client = useMemo(() => overviewApi(api), [api])
   const queryClient = useQueryClient()
@@ -248,9 +308,10 @@ export function AttentionQueue({ overview, canChat }: AttentionQueueProps) {
     onSettled: refresh,
     onError: (e: Error) => setError(e.message),
   })
-  const groups = attentionGroups(overview)
   const actions: NoticeActions = {
+    canManage: overview.can_manage_notices,
     canControl: overview.can_control,
+    network: overview.network,
     canChat,
     busy: acknowledge.isPending || resolve.isPending,
     onAcknowledge: (notice) => acknowledge.mutate(notice),
@@ -259,14 +320,29 @@ export function AttentionQueue({ overview, canChat }: AttentionQueueProps) {
       resolve.reset()
       setResolving(notice)
     },
+    onReview: (notice) => resolve.mutate({ notice, note: REVIEW_NOTE }),
   }
+  return { actions, resolving, setResolving, resolve, error }
+}
+
+function TruncationNote({ shown, href, label }: { shown: number; href: string; label: string }) {
   return (
-    <SectionCard id="wallet-attention" title="Needs attention">
-      <section aria-label="Needs attention" className="tw:flex tw:flex-col tw:gap-3">
+    <Note tone="warn" action={{ label, href, variant: 'secondary' }}>
+      {`Showing the latest ${shown}. Older items are on the Notices page.`}
+    </Note>
+  )
+}
+
+export function AttentionQueue({ overview, canChat }: AttentionQueueProps) {
+  const { actions, resolving, setResolving, resolve, error } = useNoticeActions(overview, canChat)
+  const groups = attentionGroups(overview)
+  return (
+    <SectionCard id="wallet-attention" title="Needs action">
+      <section aria-label="Needs action" className="tw:flex tw:flex-col tw:gap-3">
         {error && !resolving && <span role="alert">{error}</span>}
         {groups.length === 0 ? (
           <p className="tw:m-0" style={MUTED}>
-            Nothing needs attention.
+            Nothing needs action.
           </p>
         ) : (
           <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-4 tw:p-0">
@@ -284,17 +360,12 @@ export function AttentionQueue({ overview, canChat }: AttentionQueueProps) {
             )}
           </ul>
         )}
-        {overview.attention_truncated && (
-          <Note
-            tone="warn"
-            action={{
-              label: 'View unresolved notices',
-              href: '/wallet/notices?status=unresolved',
-              variant: 'secondary',
-            }}
-          >
-            More unresolved notices need attention than this list shows.
-          </Note>
+        {overview.action_truncated && (
+          <TruncationNote
+            shown={overview.action_items.length}
+            href="/wallet/notices?status=unresolved"
+            label="View unresolved notices"
+          />
         )}
         <a href="/wallet/notices" className="tw:text-sm">
           All notices
@@ -307,6 +378,32 @@ export function AttentionQueue({ overview, canChat }: AttentionQueueProps) {
             onCancel={() => setResolving(null)}
             onConfirm={(note) => resolve.mutate({ notice: resolving, note })}
           />
+        )}
+      </section>
+    </SectionCard>
+  )
+}
+
+export function RecentActivity({ overview, canChat }: AttentionQueueProps) {
+  const { actions, error } = useNoticeActions(overview, canChat)
+  const items = overview.activity_items
+  return (
+    <SectionCard id="wallet-activity" title="Recent activity">
+      <section aria-label="Recent activity" className="tw:flex tw:flex-col tw:gap-3">
+        {error && <span role="alert">{error}</span>}
+        {items.length === 0 ? (
+          <p className="tw:m-0" style={MUTED}>
+            No recent activity.
+          </p>
+        ) : (
+          <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-3 tw:p-0">
+            {items.map((n) => (
+              <NoticeRow key={n.key} notice={n} actions={actions} />
+            ))}
+          </ul>
+        )}
+        {overview.activity_truncated && (
+          <TruncationNote shown={items.length} href="/wallet/notices" label="View all notices" />
         )}
       </section>
     </SectionCard>
