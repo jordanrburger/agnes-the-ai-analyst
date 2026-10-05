@@ -130,6 +130,19 @@ class SourceUserCredentialsPgRepository:
             result = conn.execute(sa.text(sql), params)
             return (result.rowcount or 0) > 0
 
+    def invalidate_access_token(self, connection_key: str, user_id: str, *, expected_generation: int) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    """UPDATE source_user_credentials
+                       SET expires_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+                       WHERE connection_key = :k AND user_id = :u
+                         AND status = 'active' AND generation = :g"""
+                ),
+                {"k": connection_key, "u": user_id, "g": expected_generation},
+            )
+            return (result.rowcount or 0) > 0
+
     def delete(self, connection_key: str, user_id: str) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(

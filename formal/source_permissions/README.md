@@ -49,3 +49,17 @@ Mutation sanity (2026-09-30): removing the mirror staleness check, or letting
 passthrough ignore the live verdict, both make the clean configs fail with
 `BoundedStaleness`. The first draft had `BoundedStaleness` vacuous in
 passthrough mode; the mutation run caught it.
+
+## Delegated credential lifecycle (`CredentialLifecycle.tla`)
+
+One person's Google credential across connect, disconnect, refresh, a token
+that lapses mid-query and BigQuery's 401. The header maps each action to the
+code.
+
+| Config | Verdict | What it pins |
+|---|---|---|
+| `CredentialLifecycle.cfg` | clean | the code: a sequence-backed generation, and a 401 only forces the next refresh (`ReconnectSurvives`, `NoStaleToken`, `NoInheritedCooldown`, `HealthyNeverExpired`) |
+| `CredentialLifecycle__gen_resets.cfg` | `EXPECT: violation ReconnectSurvives` | pre-fix: the generation restarted at 1 after disconnect + reconnect |
+| `CredentialLifecycle__cooldown.cfg` | `EXPECT: violation NoInheritedCooldown` | pre-fix: the cooldown of the old credential refused the new one |
+| `CredentialLifecycle__revoke_fails.cfg` | `EXPECT: violation NoStaleToken` | pre-fix, with a failed revoke: an in-flight refresh wrote the old grant's token over the new row |
+| `CredentialLifecycle__lapse.cfg` | `EXPECT: violation HealthyNeverExpired` | pre-fix: a token that lapsed mid-query expired a healthy credential |

@@ -518,8 +518,13 @@ and the callback on the canonical host does not see it.
 
 - For every request Agnes resolves the **person** behind it (see
   [Who counts as a person](#who-counts-as-a-person)), fetches that person's
-  own access token, refreshing it when it expires within 60 seconds, and
-  builds a fresh BigQuery client for that one request. Nothing person-scoped is
+  own access token and builds a fresh BigQuery client for that one request.
+  A token is handed out only with at least the read deadline
+  (`data_source.bigquery.query_timeout_ms`, 600 s when it is `0`) plus 60
+  seconds of life left, capped at 30 minutes; otherwise it is refreshed first.
+  A token that still lapses while the query runs is renewed in place: the
+  client refreshes it through Agnes's single-flight refresh and keeps polling
+  the same job. Nothing person-scoped is
   cached in a process-wide client, the BigQuery DuckDB session pool, the
   analytics connection or the DuckLake reader.
 - The statement runs through BigQuery `jobs.query`. The consent scope is
@@ -537,25 +542,25 @@ and the callback on the canonical host does not see it.
 - BigQuery withholds byte statistics for queries over tables with row access
   policies. Such a query charges nothing to the daily quota and is recorded
   with `bytes_scanned: null`, never `0`; the per-query cap still applies.
-- An expired credential or a revoked grant is `credential_expired`:
-  - when Google refuses a refresh as revoked (`invalid_grant`), Agnes marks
-    the stored credential expired and writes
-    `source_access.token_refresh_failed`;
-  - when BigQuery rejects the token during a read (401, invalid credentials,
-    or a refresh error from the Google client), Agnes marks the credential
-    expired and writes `source_access.credential_rejected`.
-
-  Both marks are a compare-and-set on the credential generation the read
-  used, so a credential the person reconnected in the meantime survives.
-  Every connect, sign-in capture and reconnect takes a new generation from a
-  database sequence, so a generation never repeats, not even after a
-  Disconnect deletes the row. Both
-  start a 60-second cooldown for that credential generation, kept in memory by
-  each server process (another process or replica does not see it), during
-  which that process refuses it `credential_expired` even if the mark could
-  not be written, and
-  an expired credential is refused without calling Google or BigQuery until
-  the person reconnects. A transient
+- Only Google decides that a credential is dead. When Google refuses a
+  refresh as revoked (`invalid_grant`), Agnes marks the stored credential
+  expired, writes `source_access.token_refresh_failed` and answers
+  `credential_expired`. The mark is a compare-and-set on the credential
+  generation the read used, so a credential the person reconnected in the
+  meantime survives: every connect, sign-in capture and reconnect takes a new
+  generation from a database sequence, so a generation never repeats, not
+  even after a Disconnect deletes the row. The mark starts a 60-second
+  cooldown for that generation, kept in memory by each server process
+  (another process or replica does not see it), during which that process
+  refuses it `credential_expired` even if the mark could not be written. An
+  expired credential is refused without calling Google or BigQuery until the
+  person reconnects.
+- A 401 from BigQuery never expires the credential. The client first renews
+  the token and retries; a 401 that survives the renewal moves the stored
+  token's expiry to now (compare-and-set on the generation), writes
+  `source_access.credential_rejected` and answers `source_unavailable`, so the
+  next request refreshes the token, and a revoked grant then shows up as
+  `invalid_grant`. A transient
   refresh failure (Google unreachable) writes `token_refresh_failed` without
   marking anything; the person gets `source_unavailable` or, while the old
   token is still valid, their answer.
@@ -677,7 +682,7 @@ query.
 | Reason | When | Next step |
 |---|---|---|
 | `credential_missing` | the person never connected | connect (`connect_url` in the body), then retry |
-| `credential_expired` | the grant was revoked or killed by session control, or BigQuery rejected the token during a read | reconnect (`connect_url`), then retry |
+| `credential_expired` | Google refused to refresh the grant (revoked, or killed by session control) | reconnect (`connect_url`), then retry |
 | `principal_unresolvable` | no single person behind the request (service credential, agent PAT, refused chat session, view-as) | make the request as a signed-in person, or start a new conversation of your own |
 | `identity_mismatch` | at connect: the Google account is not the Agnes account (shown on [My connections](/me/connections) as `connect_error=identity_mismatch`, not as a JSON body) | connect the Google account that matches your sign-in |
 | `cross_source_passthrough_unsupported` (400) | a passthrough table mixed with another source in one statement | query the BigQuery tables on their own |
@@ -686,7 +691,7 @@ query.
 | `local_copy_forbidden` | a snapshot, scan or estimate of passthrough data (409 when registering a `materialized` table that would read as passthrough) | use `agnes query`; results are not stored on your machine |
 | `passthrough_path_unsupported` | a path that would read a passthrough table as the service identity (per-table MCP lookup, hybrid registration, policy preview, shared artifact data, a `materialized` BigQuery table, a DuckLake file catalog, a statement the analytics reader would serve), or a service statement BigQuery reports reading one (`tables` names it) or cannot list the tables of | the hint names the supported path |
 | `protected_in_source` | BigQuery denied the read; `object` names the table, `columns` the policy-tagged columns, `required_role` a missing project role | drop the named columns (`SELECT * EXCEPT (…)`), or ask the data owner for access |
-| `source_unavailable` (502) | BigQuery or Google's token endpoint could not be reached, or another request's refresh of the same credential did not finish in time; or Google refused the read because the connection's scope does not cover it (`ACCESS_TOKEN_SCOPE_INSUFFICIENT`, hint says so) | retry later; for a scope refusal ask the administrator, reconnecting does not help |
+| `source_unavailable` (502) | BigQuery or Google's token endpoint could not be reached, or another request's refresh of the same credential did not finish in time, or BigQuery still rejected the token after renewing it (the next request refreshes it); or Google refused the read because the connection's scope does not cover it (`ACCESS_TOKEN_SCOPE_INSUFFICIENT`, hint says so) | retry later; for a scope refusal ask the administrator, reconnecting does not help |
 
 `protected_in_source` is what lets an agent recover from a `SELECT *` over a
 policy-tagged column: the body names the column, and the retry with
@@ -744,10 +749,6 @@ id.
     groups or a public link.
   - **Shared and co-driven conversations.** Tool results hold the rows the
     starter was shown; everyone the conversation is shared with sees them.
-- **Any rejected token forces a reconnect.** A 401 during a read expires the
-  credential even when the access token only lapsed mid-query and the refresh
-  token was still good; a refresh does not change the generation, so a fresh
-  token another request just obtained is expired with it.
 - **No pre-execution estimate.** The cost guard is BigQuery's own
   `maximumBytesBilled`. A sample bills a real query.
 - **No cross-source joins** with a passthrough table in one statement, and no
@@ -787,7 +788,7 @@ id.
 | `source_access.connect` / `source_access.connect_refused` | a person connected, or a connect callback or Google sign-in was refused for a security reason; `params.source` on `connect` is `connect` or `google_sign_in` |
 | `source_access.disconnect` | a person disconnected |
 | `source_access.token_refresh_failed` | a refresh failed: a revoked grant (the credential is marked expired) or a transient failure (nothing is marked) |
-| `source_access.credential_rejected` | BigQuery rejected the person's token during a read; `params.marked` says whether the credential was marked expired (false when a reconnect won the race or the write failed) |
+| `source_access.credential_rejected` | BigQuery rejected the person's token during a read even after renewing it; `params.invalidated` says whether the stored token's expiry was moved to now so the next request refreshes it (false when a reconnect won the race or the write failed). The credential is never marked expired by this |
 | `source_access.materialize_skipped` | the materialize pass skipped a `materialized` BigQuery table because it reads as passthrough |
 | `source_connection.create` / `.update` / `.delete` | a BigQuery connection change; `params.enforcement_mode` holds `{before, after}` when the mode changed, `params.tables_widened` how many tables moved from passthrough to service |
 | `instance_config.update` / `instance.configure` | a `/admin/server-config` save or a `/api/admin/configure` call that moved the BigQuery data project and tables from passthrough to service (confirmed with `confirm_widen`) also records `params.tables_widened` |

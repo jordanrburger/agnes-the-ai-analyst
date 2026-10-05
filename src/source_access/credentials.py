@@ -25,6 +25,8 @@ AUDIT_REFRESH_FAILED = "source_access.token_refresh_failed"
 AUDIT_CREDENTIAL_REJECTED = "source_access.credential_rejected"
 
 _REFRESH_SKEW_S = 60
+_UNBOUNDED_READ_S = 600
+_MAX_HANDOUT_LIFETIME_S = 1800
 _COOLDOWN_S = 60.0
 _FALLBACK_LIFETIME_S = 300
 _LEASE_POLL_ATTEMPTS = 10
@@ -86,14 +88,26 @@ def _as_utc(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-def _needs_refresh(row: dict) -> bool:
+def handout_lifetime_s() -> float:
+    from src.source_access.bigquery import query_timeout_s
+
+    deadline = query_timeout_s()
+    read_s = deadline if deadline is not None else _UNBOUNDED_READ_S
+    return min(read_s + _REFRESH_SKEW_S, _MAX_HANDOUT_LIFETIME_S)
+
+
+def _needs_refresh(row: dict, min_lifetime_s: float = _REFRESH_SKEW_S, stale_token: str | None = None) -> bool:
+    if stale_token is not None and row.get("access_token") == stale_token:
+        return True
     expires_at = row.get("expires_at")
     if expires_at is None:
         return True
-    return _as_utc(expires_at) - datetime.now(UTC) <= timedelta(seconds=_REFRESH_SKEW_S)
+    return _as_utc(expires_at) - datetime.now(UTC) <= timedelta(seconds=min_lifetime_s)
 
 
-def _still_valid(row: dict) -> bool:
+def _still_valid(row: dict, stale_token: str | None = None) -> bool:
+    if stale_token is not None and row.get("access_token") == stale_token:
+        return False
     expires_at = row.get("expires_at")
     return expires_at is not None and _as_utc(expires_at) > datetime.now(UTC)
 
@@ -115,36 +129,69 @@ def _unavailable(user_id: str, connection_key: str, hint: str | None = None) -> 
 
 
 def get_valid_access_token(user_id: str, connection_key: str = "bigquery") -> tuple[str, int]:
+    min_lifetime_s = handout_lifetime_s()
     row = _checked(_repo().get(connection_key, user_id), user_id, connection_key)
     if _cooldown((connection_key, user_id), int(row["generation"])):
         raise SourceAccessRefusal("credential_expired", connection=connection_key, user_id=user_id)
-    if not _needs_refresh(row):
+    if not _needs_refresh(row, min_lifetime_s):
         return _token(row)
-    return _refresh_single_flight(user_id, connection_key)
+    return _token(_refresh_single_flight(user_id, connection_key, _Want(min_lifetime_s)))
+
+
+def refreshed_access_token(
+    user_id: str, connection_key: str, *, generation: int, stale_token: str
+) -> tuple[str, datetime]:
+    row = _refresh_single_flight(
+        user_id, connection_key, _Want(_REFRESH_SKEW_S, stale_token=stale_token, generation=generation)
+    )
+    expires_at = row.get("expires_at")
+    if expires_at is None:
+        expires_at = datetime.now(UTC) + timedelta(seconds=_FALLBACK_LIFETIME_S)
+    return row["access_token"], _as_utc(expires_at)
+
+
+class _Want:
+    def __init__(self, min_lifetime_s: float, *, stale_token: str | None = None, generation: int | None = None):
+        self.min_lifetime_s = min_lifetime_s
+        self.stale_token = stale_token
+        self.generation = generation
+
+    def needs_refresh(self, row: dict) -> bool:
+        return _needs_refresh(row, self.min_lifetime_s, self.stale_token)
+
+    def still_valid(self, row: dict) -> bool:
+        return _still_valid(row, self.stale_token)
+
+
+def _same_credential(row: dict, want: _Want, user_id: str, connection_key: str) -> dict:
+    if want.generation is not None and int(row["generation"]) != want.generation:
+        raise _unavailable(user_id, connection_key, "Your connection was replaced while this query ran. Run it again.")
+    return row
 
 
 def _decide_without_refresh(
-    row: dict, key: tuple[str, str], user_id: str, connection_key: str
-) -> tuple[str, int] | None:
-    if not _needs_refresh(row):
-        return _token(row)
+    row: dict, key: tuple[str, str], user_id: str, connection_key: str, want: _Want
+) -> dict | None:
+    _same_credential(row, want, user_id, connection_key)
+    if not want.needs_refresh(row):
+        return row
     if not row.get("refresh_token"):
-        if _still_valid(row):
-            return _token(row)
+        if want.still_valid(row):
+            return row
         raise SourceAccessRefusal("credential_expired", connection=connection_key, user_id=user_id)
     revoked = _cooldown(key, int(row["generation"]))
     if revoked:
         raise SourceAccessRefusal("credential_expired", connection=connection_key, user_id=user_id)
     if revoked is not None:
-        if _still_valid(row):
-            return _token(row)
+        if want.still_valid(row):
+            return row
         raise _unavailable(
             user_id, connection_key, "A recent attempt to renew your connection failed. Retry in a minute."
         )
     return None
 
 
-def _refresh_single_flight(user_id: str, connection_key: str) -> tuple[str, int]:
+def _refresh_single_flight(user_id: str, connection_key: str, want: _Want) -> dict:
     key = (connection_key, user_id)
     repo = _repo()
     lock = _lock_for(key)
@@ -152,7 +199,7 @@ def _refresh_single_flight(user_id: str, connection_key: str) -> tuple[str, int]
         raise _unavailable(user_id, connection_key)
     try:
         row = _checked(repo.get(connection_key, user_id), user_id, connection_key)
-        decided = _decide_without_refresh(row, key, user_id, connection_key)
+        decided = _decide_without_refresh(row, key, user_id, connection_key, want)
         if decided is not None:
             return decided
 
@@ -164,14 +211,14 @@ def _refresh_single_flight(user_id: str, connection_key: str) -> tuple[str, int]
             acquired = True
 
         if not acquired:
-            return _await_other_refresh(repo, user_id, connection_key)
+            return _await_other_refresh(repo, user_id, connection_key, want)
 
         try:
             row = _checked(repo.get(connection_key, user_id), user_id, connection_key)
-            decided = _decide_without_refresh(row, key, user_id, connection_key)
+            decided = _decide_without_refresh(row, key, user_id, connection_key, want)
             if decided is not None:
                 return decided
-            return _refresh(repo, row, key, user_id, connection_key)
+            return _refresh(repo, row, key, user_id, connection_key, want)
         finally:
             try:
                 coordination().lease_release(lease_name, holder_id)
@@ -181,15 +228,17 @@ def _refresh_single_flight(user_id: str, connection_key: str) -> tuple[str, int]
         lock.release()
 
 
-def _await_other_refresh(repo: Any, user_id: str, connection_key: str) -> tuple[str, int]:
+def _await_other_refresh(repo: Any, user_id: str, connection_key: str, want: _Want) -> dict:
     row: dict = {}
     for _ in range(_LEASE_POLL_ATTEMPTS):
         time.sleep(_LEASE_POLL_INTERVAL_S)
-        row = _checked(repo.get(connection_key, user_id), user_id, connection_key)
-        if not _needs_refresh(row):
-            return _token(row)
-    if _still_valid(row):
-        return _token(row)
+        row = _same_credential(
+            _checked(repo.get(connection_key, user_id), user_id, connection_key), want, user_id, connection_key
+        )
+        if not want.needs_refresh(row):
+            return row
+    if want.still_valid(row):
+        return row
     raise _unavailable(user_id, connection_key, "Your connection is being renewed. Retry in a moment.")
 
 
@@ -203,29 +252,28 @@ def _audit_failure(user_id: str, connection_key: str, generation: int, error: st
     )
 
 
-def reject_credential(user_id: str, connection_key: str, *, generation: int, error: str) -> None:
-    _start_cooldown((connection_key, user_id), generation, revoked=True)
+def invalidate_access_token(user_id: str, connection_key: str, *, generation: int, error: str) -> None:
     logger.warning(
-        "source rejected the delegated credential for connection=%s user=%s (%s); marking expired",
+        "source rejected the delegated access token for connection=%s user=%s (%s); renewing it on next use",
         connection_key,
         user_id,
         error,
     )
     try:
-        marked = bool(_repo().mark_expired(connection_key, user_id, expected_generation=generation))
+        invalidated = bool(_repo().invalidate_access_token(connection_key, user_id, expected_generation=generation))
     except Exception:
-        logger.exception("could not mark source credential expired for connection=%s user=%s", connection_key, user_id)
-        marked = False
+        logger.exception("could not invalidate source access token for connection=%s user=%s", connection_key, user_id)
+        invalidated = False
     log_safe(
         user_id=user_id,
         action=AUDIT_CREDENTIAL_REJECTED,
         resource=f"source_credential:{connection_key}",
-        params={"connection": connection_key, "error": error, "generation": generation, "marked": marked},
+        params={"connection": connection_key, "error": error, "generation": generation, "invalidated": invalidated},
         result="error",
     )
 
 
-def _refresh(repo: Any, row: dict, key: tuple[str, str], user_id: str, connection_key: str) -> tuple[str, int]:
+def _refresh(repo: Any, row: dict, key: tuple[str, str], user_id: str, connection_key: str, want: _Want) -> dict:
     generation = int(row["generation"])
     try:
         token_set = google_oauth.refresh(row["refresh_token"])
@@ -252,12 +300,12 @@ def _refresh(repo: Any, row: dict, key: tuple[str, str], user_id: str, connectio
                 marked = True
             if marked:
                 raise SourceAccessRefusal("credential_expired", connection=connection_key, user_id=user_id) from exc
-            return _after_lost_race(repo, user_id, connection_key)
+            return _after_lost_race(repo, user_id, connection_key, want)
         kind = "transport" if isinstance(exc, OAuthTransportError) else "token_error"
-        return _after_transient_failure(row, user_id, connection_key, generation, kind, exc)
+        return _after_transient_failure(row, user_id, connection_key, generation, kind, exc, want)
     except Exception as exc:  # noqa: BLE001
         _start_cooldown(key, generation)
-        return _after_transient_failure(row, user_id, connection_key, generation, "error", exc)
+        return _after_transient_failure(row, user_id, connection_key, generation, "error", exc, want)
 
     lifetime = token_set.expires_in if token_set.expires_in is not None else _FALLBACK_LIFETIME_S
     expires_at = datetime.now(UTC) + timedelta(seconds=lifetime)
@@ -269,13 +317,13 @@ def _refresh(repo: Any, row: dict, key: tuple[str, str], user_id: str, connectio
         expected_generation=generation,
         refresh_token=token_set.refresh_token,
     ):
-        return token_set.access_token, generation
-    return _after_lost_race(repo, user_id, connection_key)
+        return {**row, "access_token": token_set.access_token, "expires_at": expires_at}
+    return _after_lost_race(repo, user_id, connection_key, want)
 
 
 def _after_transient_failure(
-    row: dict, user_id: str, connection_key: str, generation: int, kind: str, exc: BaseException
-) -> tuple[str, int]:
+    row: dict, user_id: str, connection_key: str, generation: int, kind: str, exc: BaseException, want: _Want
+) -> dict:
     _audit_failure(user_id, connection_key, generation, kind)
     logger.warning(
         "source credential refresh failed for connection=%s user=%s (%s: %s); backing off %.0fs",
@@ -285,13 +333,15 @@ def _after_transient_failure(
         type(exc).__name__,
         _COOLDOWN_S,
     )
-    if _still_valid(row):
-        return _token(row)
+    if want.still_valid(row):
+        return row
     raise _unavailable(user_id, connection_key) from exc
 
 
-def _after_lost_race(repo: Any, user_id: str, connection_key: str) -> tuple[str, int]:
-    row = _checked(repo.get(connection_key, user_id), user_id, connection_key)
-    if not _needs_refresh(row) or _still_valid(row):
-        return _token(row)
+def _after_lost_race(repo: Any, user_id: str, connection_key: str, want: _Want) -> dict:
+    row = _same_credential(
+        _checked(repo.get(connection_key, user_id), user_id, connection_key), want, user_id, connection_key
+    )
+    if not want.needs_refresh(row) or want.still_valid(row):
+        return row
     raise _unavailable(user_id, connection_key, "Your connection changed while it was being renewed. Retry.")

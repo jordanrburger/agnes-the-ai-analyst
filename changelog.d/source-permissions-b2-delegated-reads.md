@@ -41,11 +41,13 @@
   refused `principal_unresolvable`. Audit actions: `source_access.connect`,
   `connect_refused`, `disconnect`, `token_refresh_failed` and
   `credential_rejected`.
-- **A credential BigQuery rejects during a read is marked expired.** A 401 or
-  invalid-credentials error marks it at once (compare-and-set on the
-  generation the read used), audits `source_access.credential_rejected` and
-  starts a 60-second cooldown. The person is asked to reconnect instead of
-  the dead token being replayed on every request.
+- **A query that outlives its access token keeps running.** A token is handed
+  out only with the read deadline plus 60 seconds of life left, and one that
+  lapses mid-query is renewed in place while BigQuery keeps polling the same
+  job. A 401 from BigQuery never expires the credential: only Google refusing
+  a refresh (`invalid_grant`) does. A 401 that survives the renewal audits
+  `source_access.credential_rejected`, makes the next request refresh, and
+  answers `source_unavailable`.
 - **Chat sessions record which credential started them** (their session
   origin). Inside a session started by an agent API key, an agent webhook
   trigger or an artifact watch, a routed Slack thread, or a session driven by

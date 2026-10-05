@@ -485,7 +485,7 @@ def test_a_stale_rejection_after_reconnect_leaves_the_new_credential_active(env)
     _save(repo)
     stale = repo.get(CONN, "u1")["generation"]
     _disconnect_and_reconnect(repo)
-    credentials.reject_credential("u1", CONN, generation=stale, error="unauthorized")
+    credentials.invalidate_access_token("u1", CONN, generation=stale, error="unauthorized")
     assert repo.get(CONN, "u1")["status"] == "active"
     assert credentials.get_valid_access_token("u1", CONN)[0] == "at-NEW"
 

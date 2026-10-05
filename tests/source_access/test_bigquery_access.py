@@ -582,7 +582,7 @@ def test_scope_insufficient_rest_maps_to_typed_refusal():
 
 def test_scope_insufficient_does_not_mark_the_credential_expired(wired, monkeypatch):
     rejected: list = []
-    monkeypatch.setattr("src.source_access.credentials.reject_credential", lambda *a, **k: rejected.append(a))
+    monkeypatch.setattr("src.source_access.credentials.invalidate_access_token", lambda *a, **k: rejected.append(a))
     access = sa_bq.user_bq_access(_user("u1"))
     refusal = sa_bq.map_user_bigquery_error(gexc.PermissionDenied(SCOPE_GRPC_MESSAGE), access)
     _assert_scope_refusal(refusal)

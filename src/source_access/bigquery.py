@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import UTC
 from typing import TYPE_CHECKING
 
 from connectors.bigquery.access import BqAccess, BqAccessError, BqProjects, BqQueryTimeout, get_bq_access
-from src.source_access.credentials import get_valid_access_token
+from src.source_access.credentials import get_valid_access_token, refreshed_access_token
 from src.source_access.principal import resolve_passthrough_human
 from src.source_access.refusals import SourceAccessRefusal
 
@@ -24,6 +25,25 @@ class UserBqAccess(BqAccess):
         self.credential_generation = credential_generation
 
 
+def _renewing_credentials(user_id: str, token: str, generation: int, quota_project_id: str):
+    from google.auth.exceptions import RefreshError
+    from google.oauth2.credentials import Credentials
+
+    held: dict[str, Credentials] = {}
+
+    def _renew(_request, scopes=None):
+        try:
+            fresh, expires_at = refreshed_access_token(
+                user_id, _CONNECTION, generation=generation, stale_token=held["credentials"].token
+            )
+        except SourceAccessRefusal as refusal:
+            raise RefreshError(refusal.reason) from refusal
+        return fresh, expires_at.astimezone(UTC).replace(tzinfo=None)
+
+    held["credentials"] = Credentials(token, refresh_handler=_renew, quota_project_id=quota_project_id)
+    return held["credentials"]
+
+
 def user_bq_access(user) -> BqAccess:
     human = resolve_passthrough_human(user)
     projects = get_bq_access().projects
@@ -31,19 +51,13 @@ def user_bq_access(user) -> BqAccess:
         raise BqAccessError("not_configured", "BigQuery project not configured")
     token, generation = get_valid_access_token(human.user_id, connection_key=_CONNECTION)
 
-    from google.api_core.client_options import ClientOptions
     from google.cloud import bigquery
-    from google.oauth2.credentials import Credentials
 
-    credentials = Credentials(token, quota_project_id=projects.billing)
     user_id = human.user_id
+    credentials = _renewing_credentials(user_id, token, generation, projects.billing)
 
     def _client_factory(p: BqProjects):
-        return bigquery.Client(
-            project=p.billing,
-            credentials=credentials,
-            client_options=ClientOptions(quota_project_id=p.billing),
-        )
+        return bigquery.Client(project=p.billing, credentials=credentials)
 
     def _forbidden_duckdb_session(_p: BqProjects):
         raise SourceAccessRefusal("passthrough_path_unsupported", connection=_CONNECTION, user_id=user_id)
@@ -315,15 +329,37 @@ def map_bigquery_error(
     return None
 
 
+_TOKEN_REJECTED_HINT = (
+    "BigQuery did not accept your access token. Agnes renews it before your next query; run it again."
+)
+
+
+def _own_refusal(exc: BaseException, user_id: str | None) -> SourceAccessRefusal | None:
+    for link in _chain(exc):
+        if isinstance(link, SourceAccessRefusal):
+            if link.user_id is None:
+                link.user_id = user_id
+            return link
+    return None
+
+
 def map_user_bigquery_error(
     exc: BaseException, bq: BqAccess, *, object_hint: str | None = None
 ) -> SourceAccessRefusal | None:
     user_id = getattr(bq, "user_id", None)
+    own = _own_refusal(exc, user_id)
+    if own is not None:
+        return own
     refusal = map_bigquery_error(exc, object_hint=object_hint, user_id=user_id)
     if refusal is not None and refusal.reason == "credential_expired" and isinstance(bq, UserBqAccess):
-        from src.source_access.credentials import reject_credential
+        from src.source_access.credentials import invalidate_access_token
 
-        reject_credential(bq.user_id, _CONNECTION, generation=bq.credential_generation, error=_rejection_kind(exc))
+        invalidate_access_token(
+            bq.user_id, _CONNECTION, generation=bq.credential_generation, error=_rejection_kind(exc)
+        )
+        return SourceAccessRefusal(
+            "source_unavailable", connection=_CONNECTION, hint=_TOKEN_REJECTED_HINT, user_id=user_id
+        )
     return refusal
 
 
