@@ -12,6 +12,7 @@ from tests.test_artifacts_web import (  # noqa: F401 — pytest fixtures
     chat_on,
     fake_comments_repo,
     fake_config,
+    fake_imports,
     fake_repo,
     fake_service,
     owner_headers,
