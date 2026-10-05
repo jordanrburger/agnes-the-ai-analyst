@@ -129,6 +129,10 @@ configuration as it was.
 
 ## Tips
 
+- If the first question fails with "model is not supported when using Codex
+  with a ChatGPT account", start Codex with a model your account offers, for
+  example `codex -m gpt-6-luna`, or set `model` in `~/.codex/config.toml`.
+  `codex debug models` lists them.
 - Run Codex from the workspace folder. A folder inside it is treated as its own
   project if it is a git repository.
 - If `agnes doctor` reports a problem, it names the fix. A `.agnes/workspace.json`
