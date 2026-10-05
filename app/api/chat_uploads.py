@@ -137,6 +137,7 @@ class UploadKind(str, Enum):
 
 class ChatUploadResponse(BaseModel):
     filename: str
+    upload_id: str | None = None
     workspace_path: str
     size_bytes: int
     kind: str
@@ -812,6 +813,7 @@ async def chat_upload(
 
         return ChatUploadResponse(
             filename=safe_name,
+            upload_id=row["id"] if row is not None else None,
             workspace_path=rel_path,
             size_bytes=size_bytes,
             kind=kind.value,

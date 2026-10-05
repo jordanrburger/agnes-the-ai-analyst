@@ -10880,6 +10880,17 @@
             ],
             "title": "Table Name"
           },
+          "upload_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload Id"
+          },
           "workspace_path": {
             "title": "Workspace Path",
             "type": "string"

@@ -6459,8 +6459,9 @@ tarball, so the preview cannot work on one provider and silently do nothing on
 the other.
 
 `POST /api/chat/sessions` accepts an optional `attach_upload_ids` (at most 8
-of the caller's own upload ids from `GET /api/chat/uploads`) and answers with
-`attached_upload_ids`. The uploads are made visible in the new conversation
+of the caller's own upload ids, as `POST /api/chat/uploads` returns them in
+`upload_id` or `GET /api/chat/uploads` lists them) and answers with
+`attached_upload_ids`, the ids it actually attached. The uploads are made visible in the new conversation
 before the response, so they are part of the workspace its sandbox is built
 from, whatever their size; attaching them after the conversation opened would
 limit them to the per-turn upload cap. Each id is checked like

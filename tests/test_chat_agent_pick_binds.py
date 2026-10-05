@@ -32,7 +32,7 @@ _SLICES = (
     "function _selectedAgent() {",
     "function _pendingPickChangesAgent() {",
     "async function _releaseSwappedEmptySession(confirmedEmpty) {",
-    "async function _uploadIdsToCarry(attachments, chatId = null) {",
+    "function _readyUploadIds(attachments) {",
     "async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachments = []) {",
 )
 

@@ -601,6 +601,10 @@ function _memoryOffForNewChat(agentSlug, artifactId) {
   return _isDefaultAgentSlug(agentSlug);
 }
 
+function _readyUploadIds(attachments) {
+  return attachments.filter((item) => item.status === "ready" && item.uploadId && item.uploadChatId);
+}
+
 async function _uploadIdsToCarry(attachments, chatId = null) {
   await Promise.all(attachments.map((item) => item.promise).filter(Boolean));
   const wanted = attachments.filter(
@@ -6166,7 +6170,7 @@ async function _releaseEmptyCurrentSession() {
   }
 }
 
-async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [] } = {}) {
+async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [], onAttached = null } = {}) {
   _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
   const body = { surface: "web" };
@@ -6184,6 +6188,7 @@ async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [
     body: JSON.stringify(body),
   });
   _pendingMemoryOff = false;
+  if (onAttached) onAttached(created.id, created.attached_upload_ids || []);
   // Reset the thread title — a brand-new session has no real title
   // yet, so the empty-state should show the capability panel and not
   // a stale label from the previous conversation.
@@ -12112,16 +12117,18 @@ async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachme
   // session against the cap, where the alternative is archiving a conversation
   // that may have turns nobody managed to load.
   if (swapAgent) {
-    const carried = await _uploadIdsToCarry(attachments);
+    const carried = _readyUploadIds(attachments);
     if (ws) { ws.close(); ws = null; }
     // Release the session we are leaving BEFORE creating its replacement —
     // `newChat` would try, but its own helper reads `_sessionHasTurns`,
     // which the caller has already set (see `_releaseSwappedEmptySession`).
     await _releaseSwappedEmptySession(releaseLeaving);
-    const chatId = await newChat(_pendingAgentSlug || undefined, undefined, {
-      attachUploadIds: carried.map(({ id }) => id),
+    await newChat(_pendingAgentSlug || undefined, undefined, {
+      attachUploadIds: carried.map((item) => item.uploadId),
+      onAttached: (chatId, attachedIds) => {
+        for (const item of carried) if (attachedIds.includes(item.uploadId)) item.uploadChatId = chatId;
+      },
     });
-    for (const { item } of carried) item.uploadChatId = chatId;
   } else if (ws && ws.readyState === 1) {
     return;
   } else if (currentChatId) {
@@ -13946,6 +13953,7 @@ const ChatAttachments = (() => {
         item.status = "ready";
         item.uploadChatId = chatId;
         item.path = data.workspace_path || `uploads/${item.uploadName}`;
+        item.uploadId = data.upload_id || null;
         // Set only when the server decided this file cannot reach an
         // already-running engine-backed sandbox mid-conversation (TEAG-95) —
         // surfaced next to the chip so the user learns it before sending,
