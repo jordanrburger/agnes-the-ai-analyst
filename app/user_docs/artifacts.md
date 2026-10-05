@@ -48,9 +48,9 @@ you publish the version that should differ.
 
 A **content system** says how the document is composed and written: which
 sections it has and in what order, the question each answers, how long each
-may be, the voice to use and a checklist. Five come with {{ brand }} — a
-design proposal, a data report, a findings report, a strategy brief and a
-living register — and colleagues can publish their own to the
+may be, the voice to use and a checklist. Six come with {{ brand }} — a
+design proposal, a data report, a findings report, a strategy brief, a
+living register and a runbook — and colleagues can publish their own to the
 [Library](/library). Ask for one by name in a chat ("write this as a findings
 report") or pick it under **Content system** when you choose **New artifact**.
 The artifact records which one it follows; a new version keeps it unless you

@@ -2302,9 +2302,12 @@ field.
 
 **Where they come from.**
 
-- **Built in.** Five starters ship in the image: `design-proposal`,
-  `data-report`, `findings-report`, `strategy-brief` and `living-register`,
-  referenced as `agnes/<slug>@<n>`. Their sources are
+- **Built in.** Six starters ship in the image: `design-proposal`,
+  `data-report`, `findings-report`, `strategy-brief`, `living-register` and
+  `runbook`, referenced as `agnes/<slug>@<n>` (five are at v2, `runbook` at
+  v1; every starter carries a worked example under
+  `src/content_systems/starters/examples/<slug>.md`, read through
+  `starters.example_markdown`). Their sources are
   `src/content_systems/starters/source/*.yaml` with shared fragments;
   `scripts/build_content_system_starters.py` expands them into append-only,
   digest-pinned `versions/<slug>/v<n>.json` files and the `artifact-content-systems`

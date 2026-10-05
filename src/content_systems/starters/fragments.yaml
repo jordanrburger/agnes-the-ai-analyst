@@ -28,6 +28,17 @@ no-filler:
     - leverage synergies
   checklist:
     - No section is empty and no sentence is filler.
+reader-contract:
+  voice_rules:
+    - Name the primary reader and what they already know; define terms they may not know.
+    - Title the document by its subject and its finding, choice or task, never a generic label such as "Overview".
+    - Show owner, status, updated date and evidence-as-of date near the top.
+    - Cite each consequential claim with the inspected source, its date or version and a precise locator.
+    - State confidence with its reason; never invent probabilities.
+    - Give each visual a takeaway caption and a text equivalent; never rely on colour alone.
+    - Every action names an owner, a due date and completion evidence; an unknown commitment is marked unassigned.
+  checklist:
+    - The reader can find the conclusion, its limits and their next action without reading the appendix.
 bilingual-on-request:
   voice_rules:
     - Write in one language. Add a second language only when the user asks for it.
