@@ -95,27 +95,21 @@ class TestThreeEntriesPresent:
         assert len(icons) == 3, "Marketplace / Data Packages / Memory must not share one icon"
 
     @pytest.mark.parametrize("nav_style", [None, "topbar"])
-    def test_grouped_beside_library_in_rail_nav_bottom(self, seeded_app, monkeypatch, nav_style):
-        """Same group as Library — `.rail-nav-bottom` — and positioned right
-        next to it, ahead of Agents, so the grouping itself reads as
-        "Library's siblings", not standalone destinations."""
+    def test_grouped_right_after_library_in_the_browse_zone(self, seeded_app, monkeypatch, nav_style):
         if nav_style:
             monkeypatch.setenv("AGNES_NAV_STYLE", nav_style)
         resp = _get_library(seeded_app, "/library")
         rail = _rail(resp.text)
-        bottom = rail.split('class="rail-nav rail-nav-bottom"', 1)[1]
-        bottom = bottom.split('class="rail-admin"', 1)[0]  # up to the Admin group
-
+        zone = rail.split('class="rail-nav rail-nav-browse"', 1)[1].split('class="rail-admin"', 1)[0]
         positions = [
-            bottom.index(f'id="{LIBRARY_ID}"'),
-            bottom.index('id="nav-marketplace"'),
-            bottom.index('id="nav-data-packages"'),
-            bottom.index('id="nav-memory"'),
+            zone.index(f'id="{LIBRARY_ID}"'),
+            zone.index('id="nav-marketplace"'),
+            zone.index('id="nav-data-packages"'),
+            zone.index('id="nav-memory"'),
         ]
-        if 'href="/agents"' in bottom:
-            positions.append(bottom.index('href="/agents"'))
         assert positions == sorted(positions), "Marketplace/Data Packages/Memory are not grouped beside Library"
-
+        if 'href="/agents"' in zone:
+            assert zone.index('href="/agents"') < positions[0], "Agents leads the browse zone, ahead of Library"
 
 class TestNoVocabularyBranchOnNavStyle:
     """Decision from the spec: one navigation model, not two — the three

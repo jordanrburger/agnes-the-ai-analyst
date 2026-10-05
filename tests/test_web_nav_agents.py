@@ -113,22 +113,12 @@ def test_news_link_in_user_dropdown_for_non_admin(seeded_app, monkeypatch):
     assert 'href="/news"' not in rail[rail.index('id="userMenuPanel"') :]
 
 
-def test_command_palette_is_admin_only_so_it_cannot_be_the_entry_point(seeded_app, monkeypatch):
-    """Pins WHY the dropdown entries above have to exist.
-
-    The palette is a convenience for admins, not a reachability guarantee: its
-    IIFE returns immediately when `#adminMenu` is absent. Asserting the palette
-    rows alone would pass for a non-admin — the `<script>` body is emitted for
-    everyone — while the surface never initializes, which is false assurance of
-    exactly the property these tests exist to defend."""
-    # Same reason as the test above — the /news row is behind `can_news`.
+def test_search_lists_these_pages_for_a_non_admin(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_NEWS_ENABLED", "1")
     c = seeded_app["client"]
     body = c.get("/dashboard", headers=_auth(seeded_app["analyst_token"])).text
-    # the rows ship to everyone …
-    assert "href: '/agents'" in body
-    assert "href: '/mcp-connect'" in body
-    assert "href: '/news'" in body
-    # … behind a gate a non-admin never passes.
-    assert "if (!document.getElementById('adminMenu')) return;" in body
-    assert 'id="adminMenu"' not in body, "non-admin page must not carry the admin menu"
+    index = body.split('id="agnes-search-pages">', 1)[1].split("</script>", 1)[0]
+    assert '"href": "/agents"' in index
+    assert '"href": "/mcp-connect"' in index
+    assert '"href": "/news"' in index
+    assert '"where": "Admin"' not in index, "a non-admin must not be offered admin pages"

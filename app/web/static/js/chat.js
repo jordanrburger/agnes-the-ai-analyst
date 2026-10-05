@@ -3708,8 +3708,6 @@ async function api(path, init = {}) {
   return r.json();
 }
 
-// In-memory cache of the last sidebar fetch so the Cmd+K palette can
-// filter without a round-trip and openSession can resolve titles.
 let _sessionsCache = [];
 
 /** How many recent conversations the RAIL shows under its pinned shelf. The
@@ -3721,7 +3719,7 @@ let _sessionsCache = [];
  *  rail whose recent list is five rows on /library and unbounded on /chat is
  *  one list with two contradictory contracts. Keep the two in step.
  *  Topnav is unaffected — its conversations column is full-height and uncapped. */
-const RAIL_RECENT_LIMIT = 5;
+const RAIL_RECENT_LIMIT = 8;
 
 /** A conversation the caller never started: a scheduled run, or one agent
  *  delegating a sub-request to another. Both create a REAL session owned by
@@ -3767,13 +3765,6 @@ async function loadSidebar() {
   const list = await api("/api/chat/sessions");
   _sessionsCache = list;
   const ul = $("chat-list");
-  // No list at all: the rail gates its whole chat chrome on `can_chat`
-  // (_app_rail.html), which reads has_explicit_grant — while this route and
-  // the chat API gate on can_access, where god-mode short-circuits. So an
-  // admin without an explicit chat grant gets a fully WORKING /chat with no
-  // sidebar to draw into; bail after caching the fetch (the Cmd+K palette
-  // and openSession's title lookup read _sessionsCache). rail_history.js
-  // guards its renderer on the same condition.
   if (!ul) return;
   // The rail gives pinned conversations a SECTION of their own above the feed
   // (<ul id="pinned-chat-list">, _app_rail.html) — so when that list is present
@@ -12736,160 +12727,12 @@ function setSidebarCollapsed(collapsed) {
   });
 })();
 
-// ---------- Cmd+K command palette ----------------------------------------
-// Fuzzy search over the in-memory sessions cache (_sessionsCache),
-// keyboard-driven. Cmd/Ctrl+K toggles open. Type to filter by title,
-// arrow keys move the selection, Enter opens, Esc closes. The input
-// is empty on each open so the user starts fresh.
-
-const _palette = {
-  open: false,
-  selected: 0,
-  filtered: [],
-};
-
-function _renderPaletteResults(q) {
-  const ul = $("chat-palette-results");
-  if (!ul) return;
-  ul.innerHTML = "";
-  const needle = q.trim().toLowerCase();
-  // Same rule as the history list (`_showsInRail`): an empty session has
-  // nothing to switch to, and offering it here as "Untitled chat" is the ghost
-  // row in another dress.
-  const matches = _sessionsCache.filter(_showsInRail).filter(s => {
-    if (!needle) return true;
-    const t = (s.title || "Untitled chat").toLowerCase();
-    return t.includes(needle) || s.id.toLowerCase().includes(needle);
-  });
-  _palette.filtered = matches;
-  if (matches.length === 0) {
-    const empty = document.createElement("li");
-    empty.className = "cloud-chat-palette-empty";
-    empty.textContent = needle
-      ? `No conversation matches "${q}"`
-      : "No conversations yet. Hit \"+ New chat\" to start.";
-    ul.appendChild(empty);
-    return;
-  }
-  if (_palette.selected >= matches.length) _palette.selected = 0;
-  for (let i = 0; i < matches.length; i++) {
-    const s = matches[i];
-    const li = document.createElement("li");
-    if (i === _palette.selected) li.classList.add("is-selected");
-    li.dataset.id = s.id;
-    li.setAttribute("role", "option");
-    li.setAttribute("aria-selected", i === _palette.selected ? "true" : "false");
-
-    const title = document.createElement("span");
-    title.className = "cloud-chat-palette-title";
-    title.textContent = s.title || "Untitled chat";
-    li.appendChild(title);
-
-    const meta = document.createElement("span");
-    meta.className = "cloud-chat-palette-meta";
-    meta.textContent = _palette_relativeTime(s.last_message_at || s.started_at);
-    li.appendChild(meta);
-
-    li.onmouseenter = () => {
-      _palette.selected = i;
-      _refreshPaletteSelection();
-    };
-    li.onclick = () => _palette_openCurrent();
-    ul.appendChild(li);
-  }
-}
-
-function _refreshPaletteSelection() {
-  const ul = $("chat-palette-results");
-  if (!ul) return;
-  const items = ul.querySelectorAll("li:not(.cloud-chat-palette-empty)");
-  items.forEach((li, i) => {
-    const on = i === _palette.selected;
-    li.classList.toggle("is-selected", on);
-    li.setAttribute("aria-selected", on ? "true" : "false");
-    if (on) li.scrollIntoView({ block: "nearest" });
-  });
-}
-
-function _palette_relativeTime(ts) {
-  if (!ts) return "";
-  const d = new Date(ts);
-  const diff = (Date.now() - d.getTime()) / 1000;
-  if (diff < 60) return "just now";
-  if (diff < 3600) return `${Math.round(diff / 60)} min ago`;
-  if (diff < 86400) return `${Math.round(diff / 3600)} h ago`;
-  if (diff < 7 * 86400) return `${Math.round(diff / 86400)} d ago`;
-  return d.toLocaleDateString();
-}
-
-function _palette_openCurrent() {
-  const s = _palette.filtered[_palette.selected];
-  closePalette();
-  if (s) openSession(s.id);
-}
-
-async function openPalette() {
-  if (_palette.open) return;
-  // Refresh the sidebar cache lazily — if the user opened Cmd+K very
-  // soon after the page loaded, the cache may still be []. We don't
-  // block the open, we just kick off a background refresh.
-  if (_sessionsCache.length === 0) loadSidebar().catch(() => {});
-  _palette.open = true;
-  _palette.selected = 0;
-  const wrap = $("chat-palette");
-  if (wrap) wrap.hidden = false;
-  const input = $("chat-palette-input");
-  if (input) { input.value = ""; input.focus(); }
-  _renderPaletteResults("");
-}
-
-function closePalette() {
-  if (!_palette.open) return;
-  _palette.open = false;
-  const wrap = $("chat-palette");
-  if (wrap) wrap.hidden = true;
-  // Return focus to the composer so the user lands somewhere
-  // expected after dismissing.
-  const ta = $("chat-input");
-  if (ta) ta.focus();
-}
-
-(function wirePalette() {
-  document.addEventListener("keydown", (e) => {
-    const isMod = e.metaKey || e.ctrlKey;
-    if (isMod && (e.key === "k" || e.key === "K")) {
-      e.preventDefault();
-      if (_palette.open) closePalette(); else openPalette();
-      return;
-    }
-    if (!_palette.open) return;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      closePalette();
-    } else if (e.key === "ArrowDown") {
-      e.preventDefault();
-      _palette.selected = Math.min(_palette.selected + 1, _palette.filtered.length - 1);
-      _refreshPaletteSelection();
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      _palette.selected = Math.max(_palette.selected - 1, 0);
-      _refreshPaletteSelection();
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      _palette_openCurrent();
-    }
-  });
-  const input = $("chat-palette-input");
-  if (input) {
-    input.addEventListener("input", () => {
-      _palette.selected = 0;
-      _renderPaletteResults(input.value);
-    });
-  }
-  document.querySelectorAll("[data-palette-close]").forEach(el => {
-    el.addEventListener("click", closePalette);
-  });
-})();
+document.addEventListener("agnes:open-chat", (e) => {
+  const id = e.detail && e.detail.id;
+  if (!id) return;
+  e.preventDefault();
+  openSession(id);
+});
 
 // ---------------------------------------------------------------------------
 // §5.3 Co-presence surface — pill and avatar cluster

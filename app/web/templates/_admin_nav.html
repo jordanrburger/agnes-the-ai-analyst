@@ -1,7 +1,7 @@
 {# Grouped left sidebar for the /admin section (issue #896 follow-up, then a
    height/grab-bag follow-up, then a layout/hierarchy pass).
 
-   Included by base_admin.html / base_admin_page.html only — every /admin/*
+   Every /admin/*
    HTML page is already gated server-side by `Depends(require_admin)`, so a
    non-admin never reaches a route that renders this partial. The
    `session.user.is_admin` check below is defence in depth (mirrors the same
@@ -39,28 +39,64 @@
 {% set _active_href = admin_nav_active_href(_admin_path) %}
 {% set _active_section_key = admin_nav_active_section_key(_admin_path) %}
 {% import "macros/_icon.html" as ico %}
-{# Flags addressable by an item's `when` key — each one a `get_*_enabled()`
-   put on every context by `_build_context` (and by `_chrome_ctx`, so the
-   palette agrees with this column). `default(false)` so a context that
-   somehow lacks one hides the row rather than raising.
-
-   All five surfaces here are hidden by DEFAULT since the admin cleanup and
-   their routes redirect home when the flag is off, so failing closed is also
-   the truthful direction: a row rendered past a missing flag would be a link
-   to a redirect. `can_report_issue` is the sixth — off by a different cause
-   (the A3 PG-first ratchet: issue reports are Postgres-only, `src.
-   repositories.use_pg()`) but the same consequence, so it reads the same
-   here: hidden until true, and `/admin/issues` redirects home when it is
-   not. #}
-{% set _nav_flags = {
-     'can_studio': can_studio | default(false),
-     'can_news': can_news | default(false),
-     'can_knowledge_digests': can_knowledge_digests | default(false),
-     'can_contribute_skill': can_contribute_skill | default(false),
-     'can_store_moderation': can_store_moderation | default(false),
-     'can_report_issue': can_report_issue | default(false),
-     'can_wallet': can_wallet | default(false),
-   } %}
+{% set _admin_sections = admin_nav_visible_sections() %}
+{% if admin_nav_placement == 'rail' %}
+<div class="rail-nav rail-admin-nav" data-admin-nav data-active-section="{{ _active_section_key or '' }}">
+    <div class="rail-admin-nav__sections" data-admin-nav-scroll>
+        {% set _home_on = admin_nav_home_active(_admin_path) %}
+        <a class="rail-i{% if _home_on %} on{% endif %}" href="{{ admin_nav_home['href'] }}"{% if _home_on %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13" y="4" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="4" y="13" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13" y="13" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.7"/></svg>
+            <span class="rail-i-label">{{ admin_nav_home['label'] }}</span>
+        </a>
+        {% for section in _admin_sections %}
+        {% if section.get('divider_before') %}
+        <div class="rail-admin-nav__label" aria-hidden="true"><span>{{ section['divider_before'] }}</span></div>
+        {% endif %}
+        {% set _sec_open = section['key'] == _active_section_key %}
+        {% if section.get('href') %}
+        <a class="rail-i{% if _sec_open %} on{% endif %}" href="{{ section['href'] }}"{% if _sec_open %} aria-current="page"{% endif %}>
+            {{ ico.icon(section['icon'], 16) }}
+            <span class="rail-i-label">{{ section['label'] }}</span>
+        </a>
+        {% else %}
+        <div class="rail-admin-group{% if _sec_open %} is-open is-current{% endif %}" data-admin-nav-group="{{ section['key'] }}">
+            <button type="button" class="rail-i rail-admin-group__hd" data-admin-nav-toggle
+                    aria-expanded="{{ 'true' if _sec_open else 'false' }}"
+                    aria-controls="admin-nav-body-{{ section['key'] }}">
+                {{ ico.icon(section['icon'], 16) }}
+                <span class="rail-i-label">{{ section['label'] }}</span>
+                {{ ico.icon('chevron', 14, 'rail-admin-group__chev') }}
+            </button>
+            <div class="rail-admin-group__body" data-admin-nav-body id="admin-nav-body-{{ section['key'] }}"{% if not _sec_open %} hidden{% endif %}>
+                {% for item in section['items'] %}
+                {% set _item_on = item['href'] == _active_href %}
+                <a class="rail-admin-group__link{% if _item_on %} on{% endif %}" href="{{ item['href'] }}"{% if _item_on %} aria-current="page"{% endif %}>
+                    <span class="rail-admin-group__label">{{ item['label'] }}</span>
+                    {% if item.get('gloss') %}<span class="rail-admin-group__gloss">{{ item['gloss'] }}</span>{% endif %}
+                </a>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+        {% endfor %}
+        <div class="rail-admin-group rail-admin-group--docs" data-admin-nav-group="docs">
+            <button type="button" class="rail-i rail-admin-group__hd" data-admin-nav-toggle
+                    aria-expanded="false" aria-controls="admin-nav-body-docs">
+                {{ ico.icon('doc', 16) }}
+                <span class="rail-i-label">API docs</span>
+                {{ ico.icon('chevron', 14, 'rail-admin-group__chev') }}
+            </button>
+            <div class="rail-admin-group__body" data-admin-nav-body id="admin-nav-body-docs" hidden>
+                {% for item in admin_nav_docs %}
+                <a class="rail-admin-group__link" href="{{ item['href'] }}">
+                    <span class="rail-admin-group__label">{{ item['label'] }}</span>
+                </a>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+{% else %}
 {# The head is a page-level heading that also answers "which instance am I
    changing": under the rail this column is the primary navigation of the page
    and the rail beside it is a glyph strip.
@@ -104,13 +140,13 @@
        halves are both already stated is chrome, and it cost the head a third
        stacked block above the first destination. #}
     <p class="admin-nav__sub">Changes here apply to the whole instance.</p>
-    <div class="admin-nav__sections">
+    <div class="admin-nav__sections" data-admin-nav-scroll>
         {# The hub, first and outside every section — see admin_nav.py's
            ADMIN_NAV_HOME. Active on `/admin` EXACTLY, so it never competes
            with the section row that owns an `/admin/*` page. #}
         <a class="admin-nav__link admin-nav__link--home{% if admin_nav_home_active(_admin_path) %} is-active{% endif %}"
            href="{{ admin_nav_home['href'] }}">{{ admin_nav_home['label'] }}</a>
-        {% for section in admin_nav_sections %}
+        {% for section in _admin_sections %}
         {% if section.get('divider_before') %}
         {# The manage/maintain split — part of the pinned IA (admin_nav.py),
            not styling: People + Data + Access are the daily jobs, everything
@@ -157,17 +193,7 @@
                 <span class="admin-nav__group-txt">{{ section['label'] }}</span>
                 {{ ico.icon('chevron', 13, 'admin-nav__group-chev') }}
             </button>
-            <div class="admin-nav__group-body" id="admin-nav-body-{{ section['key'] }}"{% if not _sec_open %} hidden{% endif %}>
-                {# `when` (optional) names a flag in `_nav_flags` that must be
-                   truthy for the row to render — see admin_nav.py. Studio, its
-                   suggestions queue, Knowledge digests, News, Contribute a
-                   skill and Store moderation use it. A row naming a flag that
-                   isn't in the map is
-                   DROPPED, not shown: `when` gates surfaces that can be
-                   disabled instance-wide, so failing closed is the safe
-                   direction. Add a supported flag by extending `_nav_flags`
-                   above — Jinja has no ambient `context` lookup, and an
-                   explicit map is what makes the supported set readable. #}
+            <div class="admin-nav__group-body" data-admin-nav-body id="admin-nav-body-{{ section['key'] }}"{% if not _sec_open %} hidden{% endif %}>
                 {# `gloss` (optional) is the one-line answer to "what is this?",
                    rendered UNDER the label. Only these disclosure rows carry
                    one: the tab strips tried captions and dropped them (see
@@ -179,7 +205,7 @@
                    the copy already existed one click away on the page itself.
                    Height stays bounded because the column expands one section
                    at a time. #}
-                {% for item in section['items'] if not item.get('when') or _nav_flags.get(item['when']) %}
+                {% for item in section['items'] %}
                 <a class="admin-nav__link{% if item.get('gloss') %} admin-nav__link--glossed{% endif %}{% if item['href'] == _active_href %} is-active{% endif %}"
                    href="{{ item['href'] }}">{% if item.get('gloss') %}<span class="admin-nav__label">{{ item['label'] }}</span><span class="admin-nav__gloss">{{ item['gloss'] }}</span>{% else %}{{ item['label'] }}{% endif %}</a>
                 {% endfor %}
@@ -210,7 +236,7 @@
                 <span class="admin-nav__group-txt">API docs</span>
                 {{ ico.icon('chevron', 13, 'admin-nav__group-chev') }}
             </button>
-            <div class="admin-nav__group-body" id="admin-nav-body-docs" hidden>
+            <div class="admin-nav__group-body" data-admin-nav-body id="admin-nav-body-docs" hidden>
                 {% for item in admin_nav_docs %}
                 <a class="admin-nav__link admin-nav__link--doc" href="{{ item['href'] }}">
                     <span>{{ item['label'] }}</span>
@@ -221,5 +247,6 @@
         </div>
     </div>
 </aside>
+{% endif %}
 <script src="{{ static_url('js/admin/admin_nav.js') }}" defer></script>
 {% endif %}

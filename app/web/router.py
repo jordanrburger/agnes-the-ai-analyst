@@ -775,6 +775,7 @@ from app.web.admin_nav import (
     resolve_active_section_key,
     resolve_home_active,
     resolve_section_tabs,
+    visible_sections,
 )
 from app.web.browse_destinations import DATA_PACKAGES, MARKETPLACE, MEMORY, Destination, section_owner
 
@@ -785,6 +786,14 @@ templates.env.globals["admin_nav_home"] = ADMIN_NAV_HOME
 templates.env.globals["admin_nav_active_href"] = resolve_active_href
 templates.env.globals["admin_nav_active_section_key"] = resolve_active_section_key
 templates.env.globals["admin_nav_home_active"] = resolve_home_active
+
+
+@jinja2.pass_context
+def _admin_nav_visible_sections(ctx) -> list[dict]:
+    return visible_sections(lambda flag: bool(ctx.get(flag)))
+
+
+templates.env.globals["admin_nav_visible_sections"] = _admin_nav_visible_sections
 # Tier two — the per-section tab strip (`_admin_tabs.html`). A global for the
 # same reason the rest are: the partial is included from a page's own content
 # block, so it must resolve regardless of which context builder that page uses.

@@ -3,30 +3,15 @@
    and `base.html` both include this partial unconditionally and there is no
    layout switch left to read.
 
-   IA: the rail is TWO fixed zones with the conversation list between them.
-   Top — New chat, then the caller's conversations in two sections
-   (Pinned · Recent), then a "View all chats" link closing the region. The
-   Chats destination row is the COLLAPSED form of that whole zone: it shows in
-   the 56px strip, where text cannot, and folds away when the rail is expanded
-   or peeked. Bottom — the browse destinations Library · Agents, then
-   Admin behind a divider, then the onboarding card, then the profile pinned to
-   the very bottom.
-
    EVERY ROW IN THIS COLUMN CARRIES AN ICON, and that is a contract, not a
    coincidence (`tests/test_ui_layout_theme.py::TestRailChatsDestination` pins
    it). The rail collapses to a 56px
-   glyph strip — by default on /admin — so a text-only row is a row that
-   DISAPPEARS when it collapses. That is exactly how the way to /chats went
-   missing: the whole conversation region is text, its only door out was a
-   "View all chats" link inside it, and on an admin page (collapsed rail, region
-   hidden) the product had no path to the chat list at all. Chats is now a
-   destination row with a glyph of its own, the lists live under it, and the
-   link is gone — so collapsing the rail hides a LIST you can still reach, never
-   a destination. The Studio dropdown and the Marketplace entry have both
+   glyph strip, so a text-only row is a row that
+   DISAPPEARS when it collapses. The Studio dropdown and the Marketplace entry have both
    been retired from the rail; /catalog and the Skill/Plugin builders remain
    live routes, reached from the Library header's "+ Add" menu (its "Browse"
-   entries, and the global search box at the top of this column, are the ways
-   in — a route missing from the rail, that menu AND search is unreachable;
+   entries are the ways
+   in — a route missing from the rail and that menu is unreachable;
    tests/test_web_nav_user_parity.py guards the set). Memory and Data apps
    fold into the Library outright: /corporate-memory and /apps 302 to its
    sections (REDIRECTED_UNDER_RAIL in the same guard).
@@ -49,20 +34,7 @@
      - same feature gates on shared destinations (can_agent_profiles,
        data_apps_enabled()) + is-active rules;
      - same element ids for the JS the two chromes shared (#userMenu*,
-       #themeToggle, and #global-search/#globalSearchResults) — app.js and
-       global_search.js work unchanged. The search box was the one piece
-       that did NOT carry over when the rail was first built; it is back
-       (above Zone 1), because with no second chrome there was nothing else
-       searching across tables, knowledge and documents.
-   A FOURTH presentation, `.rail-flat`, rides the `named_browse_destinations`
-   switch (app/switches.py, default off): search · New chat · Chats · one
-   divider · the browse destinations directly beneath · a second divider ·
-   Activity center · Admin, with the foot ("Take {brand} to your tools",
-   setup, profile) pinned to the bottom. No conversation list in the column (the `.rail-history`
-   region is not rendered), and the Chats row is an ordinary row rather than
-   the collapsed-only stand-in. Same DOM, same zones, one class on this <nav>
-   plus a `{% if %}` around the list — the topbar keeps its own placement
-   (the flat rules are scoped `:not(.rail-topbar)` in rail.css).
+       #themeToggle) — app.js works unchanged.
 
    Styles live in app/web/static/css/rail.css (.rail-* prefix),
    activated by html[data-ui-layout="rail"]. #}
@@ -70,18 +42,6 @@
 {% import "macros/_state.html" as state %}
 {% if session.user %}
 {% set _path = chrome_path(request.url.path) %}
-{# Collapsed vs. expanded rail width is a PERSISTED USER PREFERENCE
-   (localStorage `agnes.rail.collapsed`), honored on EVERY rail page —
-   admin included — not derived from the request path. `_admin_page` here
-   only supplies the STARTING class for a caller who has never toggled:
-   collapsed on /admin (430px of chrome measurably squeezes the content on
-   an 1100px viewport there), expanded everywhere else. The inline script
-   immediately inside <nav> below applies a stored preference, if one
-   exists, before the browser paints — same no-flash technique
-   _theme_resolve.html uses for the colour scheme, just scoped to this
-   element instead of <html>. Once a caller toggles anywhere (click or
-   Cmd/Ctrl+\, js/rail_toggle.js), the stored value wins on every page
-   after that, this default included. #}
 {# The three JS builders live under /admin/* for routing reasons, but they are
    authoring surfaces reached from the Library, not administration pages. Being
    treated as admin gave them the icon-only rail under a SEPARATE remembered
@@ -101,48 +61,14 @@
      or _path.startswith('/admin/data-packages'))
    ) or _path.startswith('/admin/linked-apps') %}
 {% set _admin_page = (_path == '/admin' or _path.startswith('/admin/')) and not _builder_page %}
-{# Does this page render the ADMIN SECONDARY NAV (`_admin_nav.html`, via
-   base_admin.html / base_admin_page.html)? If it does, the collapsed rail must
-   not PEEK OPEN AT ALL: the peek is a 240px overlay and that column is 200px
-   wide starting at the rail's own edge, so opening it erased the navigation the
-   caller was actually using (#1956 item 6). `.rail-strip-only` turns both
-   triggers off — hover AND focus. Focus was kept at first, on the reasoning
-   that it is deliberate where a pointer pass is not; the search box is focused
-   by CLICKING it, so that put the mouse straight back on the peek and the bug
-   returned by a second route. This rail does not widen in place; what needs
-   width flies out beside it — a hovered or focused row's label as a chip, the
-   onboarding panel, the search field (rail.css). The toggle still pins the
-   whole column open for anyone who wants it.
-
-   `_admin_page` is the same test, which is why it is reused rather than
-   restated: every /admin/* page renders that column EXCEPT the three Library
-   builders, and those are exactly what `_admin_page` already excludes (all
-   three extend `base_index.html`).
-
-   A PATH is only a guess at what a template will render, though — an /admin
-   route whose feature flag is off answers with the plain error page, which has
-   no second column. So the class is rendered here for FIRST PAINT (a hover
-   cannot be waiting on JS to know whether it may peek) and reconciled against
-   the DOM by js/rail_toggle.js the moment the document is parsed: `.admin-nav`
-   present adds it, absent removes it. Same division of labour as
-   `.rail-icon-mode` directly above — the server supplies the value that has to
-   be right before paint, and script owns the truth. #}
 {# A third PRESENTATION of this exact same DOM: `.rail-topbar` lays every zone
    out in a 56px horizontal bar across the top of the page instead of a 240px
-   (or icon-mode-collapsed) column down the left edge. Same precedent as
-   `.rail-icon-mode` right above — one class on this `<nav>`, the server
+   (or icon-mode-collapsed) column down the left edge. One class on this `<nav>`, the server
    supplies the value for first paint, no markup forks anywhere below. The
    value itself (`nav_style`) is not this file's concern: it is read here
    with a safe default (absent or anything other than the literal `"topbar"`
    leaves the rail exactly as it renders today), and whatever resolves it —
    instance config today — is free to change without touching this template.
-
-   Mutually exclusive with the admin icon-strip above, not layered on top of
-   it: `.rail-icon-mode` collapses a VERTICAL column to a narrower vertical
-   strip, which has no coherent combination with a HORIZONTAL bar that is
-   already 56px tall. An instance that chose the topbar presentation keeps it
-   on /admin too, rather than admin pages alone reverting to a squeezed
-   hybrid nobody asked for.
 
    Every zone this rail can render has an explicit rule for this mode in
    rail.css (`tests/test_rail_topbar_mode.py::TestTopbarZoneCoverage`,
@@ -151,7 +77,8 @@
    throwaway prototype: an unscoped `.rail.rail-topbar > *` rule turns the
    inline `<script>` tags below into flex items and prints their source as
    visible text in the bar. #}
-<nav class="rail{% if _admin_page and nav_style != 'topbar' %} rail-icon-mode rail-strip-only{% endif %}{% if nav_style == 'topbar' %} rail-topbar{% endif %}{% if named_browse_destinations %} rail-flat{% endif %}" aria-label="Primary"
+{% set _admin_mode = _admin_page and nav_style != 'topbar' and session.user.is_admin %}
+<nav class="rail{% if _admin_mode %} rail-admin-mode{% endif %}{% if nav_style == 'topbar' %} rail-topbar{% endif %}{% if named_browse_destinations %} rail-flat{% endif %}" aria-label="Primary"
      data-rail-context="{{ 'admin' if _admin_page else 'app' }}"
      {# What to call the DEFAULT agent in the conversation list. Its row is
         literally named "Default", so the instance's own short brand is the
@@ -160,13 +87,6 @@
      data-brand-short="{{ instance_brand_short or 'Agnes' }}">
     <script>
       (function () {
-        // Two remembered widths, not one: `admin` and `app`. A single global
-        // preference meant expanding the rail once on /chat also switched
-        // /admin to two permanent full-width nav columns — the exact density
-        // problem the admin default exists to avoid — and forced a re-collapse
-        // on every visit. Scoping the memory means "until the user changes it
-        // manually" is per context: collapsing or expanding on /chat says
-        // nothing about /admin, and vice versa.
         var nav = document.currentScript.parentNode;
         // The topbar has nothing to collapse: `rail-icon-mode` squeezes a
         // COLUMN to a strip, and layered on the bar it hid the labels and
@@ -174,7 +94,7 @@
         // the column presentation must not leak into this one, so it is
         // neither restored here nor left behind from the server class.
         if (nav.classList.contains('rail-topbar')) {
-          nav.classList.remove('rail-icon-mode', 'rail-strip-only', 'rail-no-peek');
+          nav.classList.remove('rail-icon-mode', 'rail-no-peek');
           return;
         }
         var KEY = 'agnes.rail.collapsed.' + (nav.getAttribute('data-rail-context') || 'app');
@@ -245,10 +165,15 @@
                the block falls back to the single-line lockup it has always
                been. Nothing invented to fill the space. #}
             <span class="rail-logo-txt">
-                <span class="rail-logo-name">{{ instance_brand or config.INSTANCE_NAME or 'Agnes' }}</span>
                 {% set _brand = instance_brand or config.INSTANCE_NAME or 'Agnes' %}
+                {% if _admin_mode %}
+                <span class="rail-logo-name">Admin</span>
+                <span class="rail-logo-sub">{{ config.INSTANCE_NAME or _brand }}</span>
+                {% else %}
+                <span class="rail-logo-name">{{ _brand }}</span>
                 {% if config.INSTANCE_NAME and config.INSTANCE_NAME != _brand %}
                 <span class="rail-logo-sub">{{ config.INSTANCE_NAME }}</span>
+                {% endif %}
                 {% endif %}
             </span>
             {% endif %}
@@ -260,8 +185,8 @@
            label to "Pin navigation open" while the collapsed rail is merely
            PEEKING open on hover/focus rather than persisted that way. #}
         <button type="button" class="rail-toggle" id="rail-toggle"
-                aria-expanded="{{ 'false' if _admin_page else 'true' }}"
-                aria-label="{{ 'Expand navigation' if _admin_page else 'Collapse navigation' }}">
+                aria-expanded="true"
+                aria-label="Collapse navigation">
             {# The panel glyph — a rounded frame plus the divider that marks off
                the sidebar's own column — not a chevron. This control toggles a
                PANEL, and that is the conventional icon for it (VS Code,
@@ -417,54 +342,27 @@
     {% endset %}
     {% set _on_activity = _path.startswith('/me/activity') or _path == '/activity' %}
 
-    {# ── Global search — one box across tables, curated knowledge, and
-       uploaded documents (GET /api/knowledge/search; wiring in
-       app/web/static/js/global_search.js, which binds on the two ids below).
-
-       It shipped on the retired topnav chrome and was NOT carried over when
-       the rail was first built, on the reasoning that page-local search boxes
-       would cover it. With the rail the ONLY chrome (Wave 0, 2026-08), that
-       stopped being a trade-off and became a hole: a page-local box can only
-       search the page you already found, so nothing crossed the three content
-       kinds any more and /catalog's grid filter was the closest thing left.
-       Restored here with the SAME ids and the same endpoint — only the styling
-       is new (`.rail-search-*`, rail.css).
-
-       Above Zone 1 on purpose: it is the one control that is about the whole
-       instance rather than about a destination, and it must not sit inside
-       `.rail-history`, the one region collapse hides. Fixed height, so
-       neither zone moves when the conversation list grows.
-
-       Not a hotkey target — Cmd/Ctrl-K is the chat/admin command palette. #}
-    <div class="rail-search" id="globalSearchWrap">
-        <svg class="rail-search-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.7"/>
-            <path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-        </svg>
-        <input type="search"
-               id="global-search"
-               class="rail-search-input"
-               role="combobox"
-               aria-expanded="false"
-               aria-haspopup="listbox"
-               aria-controls="globalSearchResults"
-               aria-autocomplete="list"
-               autocomplete="off"
-               spellcheck="false"
-               placeholder="Search data, knowledge, documents…">
-        <div class="rail-search-panel"
-             id="globalSearchResults"
-             role="listbox"
-             aria-label="Search results"
-             hidden></div>
-    </div>
-
-    {# ── Zone 1 (top): New chat + the recent conversations under it ──────
-       The whole zone is chat-gated: without a grant there is no New chat row
-       and no list, so an empty top zone would just be dead space above the
-       bottom one. #}
-    {% if can_chat %}
+    {% set _search_row %}
+        <button type="button" class="rail-i rail-search-row" id="rail-search-trigger"
+                aria-haspopup="dialog" aria-controls="agnes-search" aria-keyshortcuts="Meta+K Control+K">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.7"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <span class="rail-i-label">Search</span>
+            <kbd class="rail-i-kbd" aria-hidden="true" data-search-shortcut>⌘K</kbd>
+        </button>
+    {% endset %}
+    {% if _admin_mode %}
     <div class="rail-nav rail-nav-top">
+        <a class="rail-i" id="rail-back" href="{{ _home }}" data-rail-back>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span class="rail-i-label">Back to {{ instance_brand_short or 'Agnes' }}</span>
+        </a>
+        {{ _search_row }}
+    </div>
+    {% set admin_nav_placement = 'rail' %}
+    {% include "_admin_nav.html" %}
+    {% else %}
+    <div class="rail-nav rail-nav-top">
+        {% if can_chat %}
         {# Chat is a surface only when it actually works: enabled + the caller
            holds a chat grant (`can_chat`). The retired /ask hero used to fill
            this slot for non-chat users (#896) — but it just forwarded to /chat
@@ -488,36 +386,21 @@
            conversation you're viewing is highlighted in the recent-chats list
            below instead. The rail logo above lands on the same surface (its
            href is home_route, which defaults to /dashboard → /chat). #}
-        {# An ORDINARY `.rail-i` row — same height, ink, weight and radius as
-           Library / Agents / Admin, with no treatment of its own.
-
-           It went through a `.rail-compose` control phase (a pale-blue
-           borderless block one step taller) to separate the verb from the
-           conversation nouns directly beneath it. That is deliberately retired:
-           a standing tint on one row consumed the rail's whole accent budget, so
-           the active row could not be tinted without the two colliding, and
-           `.on` needed an inset ring purely to tell two pale-blue things apart.
-
-           It loses nothing, because /chat IS the landing surface and New chat is
-           the active row there — so it renders with the accent
-           (`--rail-active-bg`) on the page where you see it most, without any
-           row carrying a resting tint. Elsewhere what distinguishes it is the
-           `+` glyph (no conversation row has an icon), its position at the top
-           of the column, and the 8px gap `.rail-nav-top` leaves above the
-           list. See the COLOUR RULE at the top of rail.css. #}
         <a class="rail-i {% if _path == '/chat' and not request.query_params.get('session') %}on{% endif %}"
            id="new-chat" href="/chat"{% if _path == '/chat' and not request.query_params.get('session') %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
             <span class="rail-i-label">New chat</span>
         </a>
+        {% endif %}
+        {{ _search_row }}
+        {% if can_chat %}
         {# Chats — the way to /chats while the rail is COLLAPSED, and only then.
 
            The conversation region below is text end to end (two labels plus
            titles), so it has no icon form and the 56px strip cannot show it.
            This row is that region's glyph: one speech bubble standing in for
            the whole zone while the rail is narrow, and folded away the moment
-           the rail is expanded or peeked, where the real lists and their own
-           "View all chats" link answer the same question better. So the zone
+           the rail is expanded or peeked, where the real lists answer the same question better. So the zone
            reads as ONE thing at both widths — never an icon row stacked above
            the lists that duplicate it.
 
@@ -526,13 +409,6 @@
            Agents at the same 1.7 stroke, so the collapsed strip reads as one
            set. Not a second plus (New chat owns that) and not two bubbles,
            which reads as "several people" rather than "your own history".
-
-           This holds on an ADMIN page too, now that the conversation region
-           renders there as well: the row stands in the 56px strip an admin page
-           starts in, and hands off to the real lists the moment that strip is
-           peeked or pinned open. The modifier used to be withheld there —
-           correctly, while the lists were absent, because folding the row away
-           on peek would have left an admin with no path to /chats at all.
 
            `.on` on /chats and nowhere else: /chat's pre-conversation state
            belongs to New chat above, and an open conversation is marked in the
@@ -561,112 +437,80 @@
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l.9-4.4A8 8 0 1 1 20 12Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
             <span class="rail-i-label">Chats</span>
         </a>
-        {# Flat layout: Agents sits with New chat and Chats — the things you
-           DO — ahead of the divider that opens the places you browse. The row
-           itself is `_agents_row`, captured once above zone 1, so the template
-           carries the Agents link and its element id exactly once whichever
-           zone emits it (tests/test_rail_topbar_overflow.py pins both). #}
+        {% endif %}
         {% if named_browse_destinations and can_agent_profiles %}{{ _agents_row }}{% endif %}
     </div>
-
-    {# Rendered on EVERY rail page, admin included (#1898 item 6). It used to be
-       withheld from /admin, and that is what made one region read as two
-       different sidebars: Library and Agents showed the conversation list, and
-       navigating to Admin replaced it with a single icon row.
-
-       The region is pure text — two lists of conversation titles — so it has no
-       icon form and cannot be drawn in the 56px strip an admin page starts
-       collapsed in. That is what the Chats row above is for, and it is the whole
-       answer at that width. The thing the omission also cost, and the reason it
-       is gone: peeking the rail open on an admin page then revealed a void where
-       the lists belong, so the one gesture for reaching back into your work
-       reached nothing. Peeked or pinned open, an admin page is now the standard
-       rail, conversations included.
-
-       Nothing shifts as a result. `.rail-history` is hidden by `visibility`
-       while collapsed (rail.css), not by `display`, so the region holds its box
-       at both widths and the bottom zone — Library, Agents, Admin, the setup
-       card, the profile — sits exactly where it sat before the pointer arrived.
-       The per-PAGE invariant it was written to protect therefore still holds,
-       and now it holds by the same mechanism on every page rather than by an
-       exception on one. #}
-    {# Conversations — the caller's chats in TWO sections, Pinned above Recent,
-       with the door to the rest at their foot. The rail is a WORKING SET, not
-       the whole history: what you have pinned, the handful you touched most
-       recently, and one quiet link to the surface that manages everything else
-       (/chats, templates/chats.html).
-
-       Neither section is collapsible. A disclosure on each was tried and
-       retired: it spent a caret, a persisted per-section flag and a
-       `is-collapsed` state on a region that is already only a handful of rows
-       tall and already scrolls in its own box — three moving parts to put away
-       something small enough to scroll past. Emptiness still hides a section
-       (see #rail-pinned below), which is the only conditional this region keeps.
-
-       Both lists keep the full column width: at 240px a nested indent would buy
-       a visual cue with the ~28px that conversation titles need, and those
-       titles already truncate.
-
-       Why the feed is capped again, having had its cap deliberately removed:
-       the cap that went away was a cap with nowhere to go — five rows and a
-       "Show more" toggle whose only job was to undo a limit we had imposed, on a
-       list that was already bounded by the column's own geometry. This one is a
-       cap with a DESTINATION. A 240px column can put you back into yesterday's
-       work; it cannot answer "which of these did the Finance agent run" or "get
-       rid of the twenty I abandoned", and a scroll box that fills with a hundred
-       titles reads as the only answer there is. Capped at
-       RAIL_RECENT_LIMIT rows (rail_history.js — chat.js keeps its own copy of the
-       constant for the /chat renderer), so the rail always fits its two fixed
-       zones and the page owns the long tail. Pinned is NOT capped: it is
-       hand-curated and small by construction, and silently hiding a pin would
-       break the one promise pinning makes.
-
-       Why two sections rather than the one list with a hoisted "Pinned" group
-       header it replaces: the two lists answer different questions. Pinned is a
-       small, hand-curated shelf you return to; Recent is a purely chronological
-       feed. As sibling groups inside one list they were told apart only by a
-       header that scrolled away.
-
-       Anatomy of a section header: the same quiet uppercase label the group
-       headers already used (10.5px/700, `--ds-text-muted`), and nothing else —
-       an <h2> with a <span> inside it. No fill, no border, no divider, no count
-       and no control: it is a LABEL, not a fourth row treatment competing with
-       the nav rows above and below. It is not focusable and takes no clicks, so
-       the region's whole tab order is New chat → the titles → View all chats.
-
-         • The <ul id="chat-list"> + #cloud-chat-empty-state ids are the same
-           the chat page used, so on /chat chat.js owns this list unchanged —
-           live inserts, active-row highlight, delete, and the Cmd+K palette all
-           keep working, now rendering into the rail. <ul id="pinned-chat-list">
-           is the new half of that contract: both renderers route pinned rows
-           there instead of emitting a "Pinned" group header.
-         • On every OTHER rail page chat.js isn't loaded, so js/rail_history.js
-           fetches /api/chat/sessions and renders the same rows, wiring each to
-           /chat?session=<id>. It bails on /chat for the ROWS (chat.js is
-           authoritative there) but owns which of the two sections renders at
-           all on every rail page, /chat included.
-         • #rail-pinned starts `hidden` and is unhidden by whichever renderer
-           runs, only once it has pinned rows to show — a "Pinned" header over
-           nothing is the dead chrome the single-list version was trying to
-           avoid. Recent stands down under the mirror-image condition (pins exist
-           and the feed is empty), where its header would stand over nothing and
-           its empty state would read "No conversations yet." untruthfully; with
-           nothing anywhere, Recent stays and shows exactly that.
-         • Both sections live inside the one scroll box (.rail-history-body) that
-           fills the space between the two zones, so the bottom zone (Library ·
-           Agents · Admin, the onboarding card, profile) never moves. Collapsing
-           is the user putting a section away; the cap on Recent is ours, and the
-           Chats row above is where it is honest about it — a destination that
-           navigates, never a "Show more" that expands in place. #}
-    {# `.rail-flat` (named_browse_destinations on): the conversation list does
-       not live in the rail at all. The people this layout serves asked for a
-       rail of named places, and two scrolling lists of conversation titles
-       between New chat and Marketplace were what made it read as "messy". The
-       Chats row above is the one door to the list, which /chats renders in
-       full. Every script that draws into `#chat-list` / `#pinned-chat-list`
-       already null-guards its absence (chat.js, rail_history.js) — the region
-       was already conditional on `can_chat`. #}
-    {% if not named_browse_destinations %}
+    <div class="rail-nav rail-nav-browse">
+        {# Artifacts — self-contained HTML/Markdown documents published at a
+           stable link on a dedicated host (plan 2026-09-15). Off by default
+           (`artifacts.enabled`); the three `/artifacts*` page routes
+           redirect to `/` on the same condition, so the row simply follows
+           that switch the same way `can_agent_profiles` gates Agents below. #}
+        {% if can_artifacts %}
+        <a class="rail-i {% if _on_artifacts %}on{% endif %}" href="/artifacts" id="nav-artifacts">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M8 9h8M8 13h8M8 17h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <span class="rail-i-label">Artifacts</span>
+        </a>
+        {% endif %}
+        {% if can_agent_profiles and not named_browse_destinations %}{{ _agents_row }}{% endif %}
+        {% if named_browse_destinations %}
+        <a class="rail-i {% if _on_marketplace %}on{% endif %}" href="/marketplace" id="nav-marketplace"{% if _on_marketplace %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 8h12l-1 12a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 8V6a3 3 0 0 1 6 0v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <span class="rail-i-label">Marketplace</span>
+        </a>
+        <a class="rail-i {% if _on_data_packages %}on{% endif %}" href="/data-packages" id="nav-data-packages"{% if _on_data_packages %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.3l7.5 4.3v8.8L12 20.7l-7.5-4.3V7.6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M4.5 7.6L12 12l7.5-4.4M12 12v8.7" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+            <span class="rail-i-label">Data packages</span>
+        </a>
+        <a class="rail-i {% if _on_memory %}on{% endif %}" href="/memory" id="nav-memory"{% if _on_memory %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8.7 3.6a2.6 2.6 0 0 0-2.6 2.6c0 .3 0 .5.1.8A2.6 2.6 0 0 0 4.5 9.3v.4a2.6 2.6 0 0 0 1.3 4.6c.1 1.4 1.3 2.5 2.7 2.5a2.5 2.5 0 0 0 2.5-2.5V6.1a2.5 2.5 0 0 0-2.3-2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><path d="M15.3 3.6a2.6 2.6 0 0 1 2.6 2.6c0 .3 0 .5-.1.8a2.6 2.6 0 0 1 1.7 2.3v.4a2.6 2.6 0 0 1-1.3 4.6c-.1 1.4-1.3 2.5-2.7 2.5a2.5 2.5 0 0 1-2.5-2.5V6.1a2.5 2.5 0 0 1 2.3-2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>
+            <span class="rail-i-label">Memory</span>
+        </a>
+        {% endif %}
+        {# Library — the umbrella for the things the caller has and creates:
+           their private collections of files (moved off My Stack), skills and
+           agents today and, soon, their data apps. #}
+        {# id="nav-artefacts" is the tour step-2 anchor (private uploads live
+           here now) — the id stays put so tour.js keeps resolving it across
+           the /artefacts → /library rename. #}
+        <a class="rail-i {% if _on_library %}on{% endif %}" href="/library" id="nav-artefacts"{% if _on_library %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3h8l4 4v14H6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M13 3v5h5" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+            <span class="rail-i-label">Library</span>
+        </a>
+        {% if rail_library_bands and not named_browse_destinations %}
+        <a class="rail-i {% if _on_marketplace %}on{% endif %}" href="/library?scope=available" id="nav-marketplace"{% if _on_marketplace %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 8h12l-1 12a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 8V6a3 3 0 0 1 6 0v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <span class="rail-i-label">Marketplace</span>
+        </a>
+        <a class="rail-i {% if _on_data_packages %}on{% endif %}" href="/library?section=data_package" id="nav-data-packages"{% if _on_data_packages %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.3l7.5 4.3v8.8L12 20.7l-7.5-4.3V7.6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M4.5 7.6L12 12l7.5-4.4M12 12v8.7" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+            <span class="rail-i-label">Data Packages</span>
+        </a>
+        <a class="rail-i {% if _on_memory %}on{% endif %}" href="/library?section=memory_domain" id="nav-memory"{% if _on_memory %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8.7 3.6a2.6 2.6 0 0 0-2.6 2.6c0 .3 0 .5.1.8A2.6 2.6 0 0 0 4.5 9.3v.4a2.6 2.6 0 0 0 1.3 4.6c.1 1.4 1.3 2.5 2.7 2.5a2.5 2.5 0 0 0 2.5-2.5V6.1a2.5 2.5 0 0 0-2.3-2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><path d="M15.3 3.6a2.6 2.6 0 0 1 2.6 2.6c0 .3 0 .5-.1.8a2.6 2.6 0 0 1 1.7 2.3v.4a2.6 2.6 0 0 1-1.3 4.6c-.1 1.4-1.3 2.5-2.7 2.5a2.5 2.5 0 0 1-2.5-2.5V6.1a2.5 2.5 0 0 1 2.3-2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>
+            <span class="rail-i-label">Memory</span>
+        </a>
+        {% endif %}
+        {% if can_wallet %}
+        <a class="rail-i {% if _on_wallet %}on{% endif %}" href="/wallet" id="nav-wallet"{% if _on_wallet %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v3" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><rect x="4" y="7.5" width="16" height="11.5" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M15.5 13.25h1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <span class="rail-i-label">Wallet</span>
+        </a>
+        {% endif %}
+        {% if named_browse_destinations %}
+        {# A divider ahead of Activity center: the rows above are PLACES to
+           browse, this one is a report about you — a different kind of
+           destination, the same distinction the Admin divider draws below.
+           Inside the zone (not a zone of its own), so the topbar's structural
+           coverage is untouched; rail.css hides it in the bar. #}
+        <div class="rail-divider" aria-hidden="true"></div>
+        <a class="rail-i {% if _on_activity %}on{% endif %}" href="/me/activity" id="nav-activity"{% if _on_activity %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 12h4l2.5 6L14 6l2 6h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span class="rail-i-label">Activity center</span>
+        </a>
+        {% endif %}
+    </div>
+    {% if can_chat and not named_browse_destinations %}
     <section class="rail-history" id="rail-history">
         {# The FLYOUT surface ────────────────────────────────────────────────
            Expanded, this element is nothing: a transparent flex column that
@@ -678,7 +522,7 @@
            section is what RESERVES the conversation region's height in the
            collapsed column (it is hidden by `visibility`, never by `display`,
            precisely so the bottom zone does not move — see the note above).
-           Taking it out of flow to position it would have slid Library, Agents,
+           Taking it out of flow to position it would have slid
            Admin and the account up the moment the flyout opened, which is the
            one thing this region has always been written not to do. The section
            stays exactly where it is and its contents leave instead.
@@ -708,23 +552,15 @@
                 <span>New chat</span>
             </a>
             <div class="rail-history-body" id="rail-history-body">
-                {# Pinned — hidden until there is something in it (see above). No
-                   label: the pin glyph on the row is what says a row is pinned, and
-                   these rows lead the same one list rather than opening a second. #}
                 <section class="rail-chatsec" id="rail-pinned" hidden>
+                    <h2 class="rail-chatsec-hd"><span class="rail-chatsec-title">Pinned</span></h2>
                     <div class="rail-chatsec-body" id="rail-pinned-body">
                         <ul id="pinned-chat-list" class="cloud-chat-list" role="list"></ul>
                     </div>
                 </section>
 
-                {# The feed. No label here either — "Recent" was there to say this
-                   list is a SLICE, and the "View all chats" row that closes the list
-                   now says the same thing in the place a caller looks for it: at the
-                   bottom, when they have run out of rows. Two <section>s remain
-                   because the two RENDER TARGETS remain (chat.js and rail_history.js
-                   both route pinned rows to their own <ul>), but with no labels and
-                   no gap between them they read as the single list they are. #}
                 <section class="rail-chatsec" id="rail-chats">
+                    <h2 class="rail-chatsec-hd"><span class="rail-chatsec-title">Recent chats</span><a class="rail-history-all" href="/chats">View all</a></h2>
                     <div class="rail-chatsec-body" id="rail-chats-body">
                         <ul id="chat-list" class="cloud-chat-list" role="list"></ul>
                         {# Starts hidden; chat.js (/chat) and rail_history.js
@@ -749,239 +585,10 @@
 
                 </section>
 
-                {# The LAST ROW of that list, not a footer under it: same height,
-                   same left edge and same hover as a conversation row, in muted ink
-                   so it reads as the end of the list rather than another entry in
-                   it. Where a caller runs out of rows is exactly where "there are
-                   more" belongs.
-
-                   OUTSIDE both <ul>s on purpose. Every renderer clears its list with
-                   `innerHTML = ""` before appending rows, so a static <li> in there
-                   would survive exactly until the first fetch resolved. A sibling
-                   element is the only version of "last row" that a re-render cannot
-                   delete.
-
-                   ALWAYS rendered — no reveal logic. It used to be unhidden by
-                   `railSectionsSync` only once the caller had a conversation, which
-                   meant /chats had no entry point at all on a first run: the page
-                   that explains an empty history was reachable only after you had
-                   one. An empty list plus this row is the honest first run.
-
-                   The other half of that old bug — a text row inside the region the
-                   collapsed rail hides — is answered by the Chats row up in the nav
-                   zone, which is exactly the state this row is not in
-                   (`.rail-i--collapsed-only`). Between the two, /chats is reachable
-                   at both rail widths and on every page, and never twice at once. #}
-            <a class="rail-history-all" href="/chats">View all chats</a>
             </div>
         </div>
     </section>
-    {% endif %}{# /not named_browse_destinations — the list itself #}
-    {% elif named_browse_destinations and can_agent_profiles %}
-    {# No chat grant, flat layout: zone 1 still has to hold Agents, which the
-       classic layout keeps in zone 2 ungated. Without this the row vanished
-       for every reader without chat access — an instance rolling chat out
-       group by group would lose Agents for everyone not yet granted. #}
-    <div class="rail-nav rail-nav-top">
-        {{ _agents_row }}
-    </div>
-    {% endif %}{# /can_chat — end of zone 1 #}
-
-    {# ── Zone 2 (bottom): browse destinations, then Admin behind a divider ──
-       Library and Agents are "go somewhere and look at things" surfaces, not
-       the thing you do on arrival — they sit at the foot of the rail so the
-       chat zone owns the top and the two zones stay put while the conversation
-       list between them scrolls. #}
-    {# `data-first-zone`: nothing rendered above this zone (no chat grant and
-       no agent profiles), so the flat layout's divider on top of it would be
-       a rule under nothing. An attribute rather than a class modifier so the
-       zone's class list stays the literal the topbar guard reads. #}
-    <div class="rail-nav rail-nav-bottom"{% if named_browse_destinations and not can_chat and not can_agent_profiles %} data-first-zone{% endif %}>
-        {# Marketplace, Data Packages and Memory — NAMED destinations, each
-           its own page, drawn AHEAD of Library (design doc §3.1) — the
-           opposite order from the `rail_library_bands` rows below, which sit
-           after it as Library's own siblings. `named_browse_destinations`
-           WINS over `rail_library_bands`: on, these render and the bands
-           below never do (see that block's own gate); off, this block
-           renders nothing and the rail is exactly what it always was. Same
-           `.rail-i` treatment, same `.rail-nav-bottom` zone, no new zone and
-           no `nav_style` branch — the rail's one navigation model, extended
-           by three more rows in it. #}
-        {% if named_browse_destinations %}
-        <a class="rail-i {% if _on_marketplace %}on{% endif %}" href="/marketplace" id="nav-marketplace"{% if _on_marketplace %} aria-current="page"{% endif %}>
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 8h12l-1 12a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 8V6a3 3 0 0 1 6 0v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-            <span class="rail-i-label">Marketplace</span>
-        </a>
-        <a class="rail-i {% if _on_data_packages %}on{% endif %}" href="/data-packages" id="nav-data-packages"{% if _on_data_packages %} aria-current="page"{% endif %}>
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.3l7.5 4.3v8.8L12 20.7l-7.5-4.3V7.6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M4.5 7.6L12 12l7.5-4.4M12 12v8.7" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
-            <span class="rail-i-label">Data packages</span>
-        </a>
-        <a class="rail-i {% if _on_memory %}on{% endif %}" href="/memory" id="nav-memory"{% if _on_memory %} aria-current="page"{% endif %}>
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8.7 3.6a2.6 2.6 0 0 0-2.6 2.6c0 .3 0 .5.1.8A2.6 2.6 0 0 0 4.5 9.3v.4a2.6 2.6 0 0 0 1.3 4.6c.1 1.4 1.3 2.5 2.7 2.5a2.5 2.5 0 0 0 2.5-2.5V6.1a2.5 2.5 0 0 0-2.3-2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><path d="M15.3 3.6a2.6 2.6 0 0 1 2.6 2.6c0 .3 0 .5-.1.8a2.6 2.6 0 0 1 1.7 2.3v.4a2.6 2.6 0 0 1-1.3 4.6c-.1 1.4-1.3 2.5-2.7 2.5a2.5 2.5 0 0 1-2.5-2.5V6.1a2.5 2.5 0 0 1 2.3-2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>
-            <span class="rail-i-label">Memory</span>
-        </a>
-        {% endif %}
-        {# Library — the umbrella for the things the caller has and creates:
-           their private collections of files (moved off My Stack), skills and
-           agents today and, soon, their data apps. #}
-        {# id="nav-artefacts" is the tour step-2 anchor (private uploads live
-           here now) — the id stays put so tour.js keeps resolving it across
-           the /artefacts → /library rename. #}
-        <a class="rail-i {% if _on_library %}on{% endif %}" href="/library" id="nav-artefacts"{% if _on_library %} aria-current="page"{% endif %}>
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3h8l4 4v14H6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M13 3v5h5" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
-            <span class="rail-i-label">Library</span>
-        </a>
-        {# Artifacts — self-contained HTML/Markdown documents published at a
-           stable link on a dedicated host (plan 2026-09-15). Off by default
-           (`artifacts.enabled`); the three `/artifacts*` page routes
-           redirect to `/` on the same condition, so the row simply follows
-           that switch the same way `can_agent_profiles` gates Agents below. #}
-        {% if can_artifacts %}
-        <a class="rail-i {% if _on_artifacts %}on{% endif %}" href="/artifacts" id="nav-artifacts">
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M8 9h8M8 13h8M8 17h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-            <span class="rail-i-label">Artifacts</span>
-        </a>
-        {% endif %}
-        {% if can_wallet %}
-        <a class="rail-i {% if _on_wallet %}on{% endif %}" href="/wallet" id="nav-wallet"{% if _on_wallet %} aria-current="page"{% endif %}>
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v3" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><rect x="4" y="7.5" width="16" height="11.5" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M15.5 13.25h1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-            <span class="rail-i-label">Wallet</span>
-        </a>
-        {% endif %}
-        {# Marketplace, Data Packages and Memory — siblings of Library, not
-           separate destinations: each opens the Library at the section that
-           used to be its own page (see the `_on_marketplace` /
-           `_on_data_packages` / `_on_memory` note above for why the query
-           string and not the path). Placed directly after Library, ahead of
-           Agents, so the grouping itself says these three are Library's, not
-           standalone surfaces.
-
-           Gated on `rail_library_bands` (default off — app/switches.py):
-           these three rendered unconditionally for every signed-in caller
-           on every instance, which is more chrome than most instances want
-           by default. Off hides the ROWS only — the routes stay reachable
-           at the same three URLs, and `_on_library` above stops excluding
-           them so the Library row lights up for a direct hit instead of
-           lighting nothing. Same gate for both `nav_style` presentations
-           (no branch here), consistent with the "one navigation model" rule
-           the note above already states.
-
-           `and not named_browse_destinations`: named wins (app/switches.py,
-           `_render_library`'s docstring) — these rows would otherwise
-           duplicate the named Marketplace/Data Packages/Memory rows drawn
-           above Library when both switches are on. #}
-        {% if rail_library_bands and not named_browse_destinations %}
-        <a class="rail-i {% if _on_marketplace %}on{% endif %}" href="/library?scope=available" id="nav-marketplace"{% if _on_marketplace %} aria-current="page"{% endif %}>
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 8h12l-1 12a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 8V6a3 3 0 0 1 6 0v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-            <span class="rail-i-label">Marketplace</span>
-        </a>
-        <a class="rail-i {% if _on_data_packages %}on{% endif %}" href="/library?section=data_package" id="nav-data-packages"{% if _on_data_packages %} aria-current="page"{% endif %}>
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.3l7.5 4.3v8.8L12 20.7l-7.5-4.3V7.6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M4.5 7.6L12 12l7.5-4.4M12 12v8.7" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
-            <span class="rail-i-label">Data Packages</span>
-        </a>
-        <a class="rail-i {% if _on_memory %}on{% endif %}" href="/library?section=memory_domain" id="nav-memory"{% if _on_memory %} aria-current="page"{% endif %}>
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8.7 3.6a2.6 2.6 0 0 0-2.6 2.6c0 .3 0 .5.1.8A2.6 2.6 0 0 0 4.5 9.3v.4a2.6 2.6 0 0 0 1.3 4.6c.1 1.4 1.3 2.5 2.7 2.5a2.5 2.5 0 0 0 2.5-2.5V6.1a2.5 2.5 0 0 0-2.3-2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><path d="M15.3 3.6a2.6 2.6 0 0 1 2.6 2.6c0 .3 0 .5-.1.8a2.6 2.6 0 0 1 1.7 2.3v.4a2.6 2.6 0 0 1-1.3 4.6c-.1 1.4-1.3 2.5-2.7 2.5a2.5 2.5 0 0 1-2.5-2.5V6.1a2.5 2.5 0 0 1 2.3-2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>
-            <span class="rail-i-label">Memory</span>
-        </a>
-        {% endif %}
-        {# Agents — a primary destination in its own right, directly under
-           Library: "what you have" then "what you build from it". It was
-           previously buried one hover deep inside a Studio dropdown, which also
-           held the Skill and Plugin builders and a non-interactive
-           "Corporate Memory builder" concept label. Studio is gone entirely —
-           the two real builders it fronted are reached from the Library
-           header's "+ Add" menu (Build a skill · Build a plugin), which is
-           where the create-a-thing paths now live. #}
-        {# Hidden when the instance-level agent-profiles toggle is off
-           (`can_agent_profiles` — same gate as the topnav dropdown entry and
-           the command-palette row; the hard gate lives on the routes). #}
-        {# Under the flat layout Agents moves UP beside Chats (below); here it
-           renders only for the classic rail. Same element id either way — the
-           topbar's overflow script moves `#nav-agents` by id and must find
-           exactly one. #}
-        {% if can_agent_profiles and not named_browse_destinations %}{{ _agents_row }}{% endif %}
-        {# Activity center — the promoted `/me/activity` page (design doc
-           §3.6). It existed before this switch, reachable only from the
-           profile menu; this is its first rail entry, so it is gated on
-           `named_browse_destinations` alone (no separate feature flag —
-           the page itself has always been `get_current_user`-gated, not
-           admin-only). Last in the bottom zone, ahead of the Admin divider,
-           same position the design doc's rail ordering gives it. #}
-        {% if named_browse_destinations %}
-        {# A divider ahead of Activity center: the rows above are PLACES to
-           browse, this one is a report about you — a different kind of
-           destination, the same distinction the Admin divider draws below.
-           Inside the zone (not a zone of its own), so the topbar's structural
-           coverage is untouched; rail.css hides it in the bar. #}
-        <div class="rail-divider" aria-hidden="true"></div>
-        <a class="rail-i {% if _on_activity %}on{% endif %}" href="/me/activity" id="nav-activity"{% if _on_activity %} aria-current="page"{% endif %}>
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 12h4l2.5 6L14 6l2 6h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span class="rail-i-label">Activity center</span>
-        </a>
-        {% endif %}
-        {# "Take {brand} to your tools" — straight to the section of How-it-works
-           that hands you the MCP endpoint and the CLI install, rather than to
-           the top of a long page you then have to scan.
-
-           A DESTINATION row in this zone, under Library and Agents, not a foot
-           row and not a `?`-menu item. It was in the foot until the sidebar IA
-           pass, on the reasoning that it is not a place inside the product but
-           the way out of it — true, and it cost the row its home: the foot had
-           become the shelf for everything that fitted nowhere (a duplicate
-           "Report a problem", an onboarding card, the account). The `?` menu now
-           owns orientation and support, and what is left in this zone is the
-           three or four things you GO to. This is one of them: it has a page, a
-           URL and an active state, which is more than the menu items it used to
-           sit beside ever had.
-
-           Ordered after Agents and BEFORE the Admin divider on purpose — it is
-           a place an analyst goes, where Admin is where an operator goes, and
-           the divider is what separates those two kinds. #}
-        {# Plain `rail-i`, not `--muted`: that modifier italicises the label
-           and exists for the "Admin paused" state, which is a condition being
-           reported rather than a place to go. This is a place to go. #}
-        {# One label, one destination. Every clickable route to
-           /how-it-works#connect says "take {brand} to your tools" — the chat
-           landing's door, the onboarding checklist's step, the tour's closing
-           button and this row — because they are one door, and a reader who
-           met three names for it had no way to know that. The phrasing is the
-           one that survived the hero: it names the DIRECTION ({brand} travels
-           out to your editor), where "connect your tools" read as sending data
-           the other way.
-
-           It is the longest label in the rail and it was measured, not
-           guessed: the label box is 169px (240 rail - 2x12 rail padding -
-           2x11 row padding - 16 icon - 9 gap) and "Take Agnes to your tools"
-           renders 152px at 13px/500, so the default brand clears it by 17px.
-           A brand short-name past ~7 characters does not - hence the ellipsis
-           the label already carries. #}
-        {# `.on`, not `.is-active`. This row carried `is-active` for as long as
-           it existed and it has never once highlighted: `.rail-i.on` is the
-           rail's active treatment (rail.css) and `.rail-i.is-active` is styled
-           nowhere. It went unnoticed while the row sat alone in the foot; in a
-           zone of four destinations where the other three light up and this one
-           does not, it reads as "this one is not really a page". #}
-        <a class="rail-i{% if _path == '/how-it-works' %} on{% endif %}"
-           id="nav-connect"
-           href="/how-it-works#connect"{% if _path == '/how-it-works' %} aria-current="page"{% endif %}
-           {# No `title`: the row's own label names it (screen-reader-only in the
-              collapsed strip, a chip on hover) and this repeated it as an
-              unthemed OS box over the top of that chip. #}>
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10 13.5a4 4 0 0 0 5.7.4l2.6-2.6a4 4 0 0 0-5.7-5.7l-1.5 1.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M14 10.5a4 4 0 0 0-5.7-.4l-2.6 2.6a4 4 0 0 0 5.7 5.7l1.5-1.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-            <span class="rail-i-label">Take {{ instance_brand_short }} to your tools</span>
-        </a>
-
-        {# Data apps are still not a row here: /apps 302s into the Library's
-           Files band (tests/test_web_nav_user_parity.py::REDIRECTED_UNDER_RAIL)
-           and there is no dedicated band the way Marketplace, Data Packages
-           and Memory each have — it shares the Files section with private
-           uploads, so a fourth sibling row here would point at the same
-           place Library's own row already does. Memory and Marketplace DO
-           have rows now (see above): both fold into the Library the same way,
-           but each opens a section of its own, which is exactly what a rail
-           row is for. #}
-    </div>
-
+    {% endif %}
     {# `'member' not in dev_preview_on` is the local-dev audience switch: previewing
        as a member has to take the Admin destination away, or the preview shows
        an admin rail beside a member page and answers the wrong question. It
@@ -1042,12 +649,8 @@
         </a>
     </div>
     {% endif %}{# /session.user.is_admin #}
+    {% endif %}
 
-    {# "How {brand} works" is not a row here. It has been a `.rail-i` destination,
-       a quieter `.rail-meta` foot row, a `?` glyph welded to the wordmark, and
-       an item in the account menu; it is now an item in the `?` menu below,
-       grouped with the other two things that answer "I do not understand this
-       yet". See the note on the `?` block for why that is the right shelf. #}
     {# ── Topbar-only overflow menu ("…") ──────────────────────────────────
        Presentational, and TOPBAR-ONLY: the column rail has vertical room
        for every destination — that is the whole point of a column — so
@@ -1082,15 +685,7 @@
        Reuses the rail's one shared popover implementation
        (`window.railPopover.wire`, js/rail_popover.js) — the same one the
        onboarding cards open through — rather than a second
-       open/close/Escape/outside-click copy.
-
-       NOT gated here any more: `#nav-connect` ("Take {brand} to your
-       tools") is unconditional, so the menu always has at least one row
-       even with `can_chat` and `can_agent_profiles` both false. The
-       empty case is enforced where it can actually be observed — the
-       module hides this trigger outright when it finds no rows, so a
-       later change that drops every item cannot leave a control that
-       opens onto nothing (the `rail-toggle` mistake, one zone over). #}
+       open/close/Escape/outside-click copy. #}
     <div class="rail-overflow" id="rail-overflow">
         {# `aria-haspopup` / `aria-controls` are set by
            js/rail_topbar_overflow.js at runtime, not hardcoded here
@@ -1098,7 +693,7 @@
            and this trigger renders in the DOM on every page regardless of
            `nav_style`, hidden by rail.css alone outside topbar mode). #}
         <button type="button"
-                class="rail-i rail-overflow-toggle{% if _path.startswith('/chats') or _on_agents or _path == '/how-it-works' %} on{% endif %}"
+                class="rail-i rail-overflow-toggle{% if _path.startswith('/chats') or _on_agents %} on{% endif %}"
                 id="rail-overflow-toggle"
                 aria-expanded="false"
                 aria-label="More navigation items">
@@ -1112,7 +707,7 @@
             </svg>
         </button>
         {# ONE panel, and the rows move INTO it — js/rail_topbar_overflow.js
-           appends the real `#nav-chats` / `#nav-agents` / `#nav-connect`
+           appends the real `#nav-chats` / `#nav-agents`
            elements here on init rather than cloning them, so there is still
            exactly one of each in the document and whatever else holds a
            reference to them keeps working. Empty in the markup for the same
@@ -1130,15 +725,7 @@
        `.rail-collapsible` so they stay reachable in the ≤1024px bar with the
        nav closed — a setup reminder you cannot act on, a support button you
        cannot find and an account you cannot sign out of are the same bug three
-       times.
-
-       The nav DESTINATIONS are deliberately not down here, the newest of them
-       included: "Take {brand} to your tools" moved up into `.rail-nav-bottom`
-       with Library and Agents in the sidebar IA pass. It does cost that row its
-       always-on reachability in the ≤1024px bar — it is inside
-       `.rail-collapsible` now, one toggle away like every other destination —
-       and that is the trade: it is a place you go, and places you go live
-       together. #}
+       times. #}
     <div class="rail-foot">
 
         {# ── Help ──────────────────────────────────────────────────────────
@@ -1214,6 +801,7 @@
                anyone, and it is what guarantees this menu is never empty. #}
             <a class="rail-help-item {% if _path == '/how-it-works' %}is-active{% endif %}"
                role="menuitem" href="/how-it-works">How {{ instance_brand_short }} works</a>
+            <a class="rail-help-item" role="menuitem" id="nav-connect" href="/how-it-works#connect">Take {{ instance_brand_short }} to your tools</a>
             {# The user guide shipped with the instance (app/user_docs/,
                /documentation). Same group, same job — getting your bearings —
                and the same no-gate rule: every signed-in caller can read it, and
@@ -1720,6 +1308,64 @@
         </div>
     </div>
 </nav>
+{% set _search_pages = [] %}
+{% macro _sp(label, href, where) %}{% set _ = _search_pages.append({'label': label, 'href': href, 'where': where}) %}{% endmacro %}
+{% if can_chat %}{{ _sp('New chat', '/chat', 'Page') }}{{ _sp('Chats', '/chats', 'Page') }}{% endif %}
+{% if can_artifacts %}{{ _sp('Artifacts', '/artifacts', 'Page') }}{{ _sp('Artifacts › Design systems', '/artifacts/design-systems', 'Page') }}{% endif %}
+{% if can_agent_profiles %}{{ _sp('Agents', '/agents', 'Page') }}{{ _sp('Agents › Schedules', '/agents/schedules', 'Page') }}{% endif %}
+{{ _sp('Library', '/library', 'Page') }}
+{% if named_browse_destinations %}
+{{ _sp('Marketplace', '/marketplace', 'Page') }}{{ _sp('Data packages', '/data-packages', 'Page') }}{{ _sp('Memory', '/memory', 'Page') }}
+{% else %}
+{{ _sp('Library › Data packages', '/library?section=data_package', 'Page') }}{{ _sp('Library › Memory', '/library?section=memory_domain', 'Page') }}{{ _sp('Library › Skills', '/library?section=skill', 'Page') }}{{ _sp('Library › Plugins', '/library?section=plugin', 'Page') }}{{ _sp('Library › Recipes', '/library?section=recipe', 'Page') }}{{ _sp('Library › Connections', '/library?section=mcp_source', 'Page') }}{{ _sp('Marketplace', '/library?scope=available', 'Page') }}
+{% endif %}
+{% if can_wallet %}{{ _sp('Wallet', '/wallet', 'Page') }}{% endif %}
+{{ _sp('Activity center', '/me/activity', 'Account') }}
+{{ _sp('Memory mining', '/me/memory-mining', 'Account') }}
+{{ _sp('Profile', '/me/profile', 'Account') }}
+{{ _sp('Change password', '/auth/password/change', 'Account') }}
+{{ _sp('API tokens', '/auth/tokens', 'Account') }}
+{{ _sp('My connections', '/me/connections', 'Account') }}
+{% if can_mcp_connector_ui %}{{ _sp('Connect editor', '/mcp-connect', 'Account') }}{% endif %}
+{% if can_artifacts %}{{ _sp('My watches', '/me/artifact-watches', 'Account') }}{% endif %}
+{{ _sp('Take ' ~ instance_brand_short ~ ' to your tools', '/how-it-works#connect', 'Account') }}
+{{ _sp('How ' ~ instance_brand_short ~ ' works', '/how-it-works', 'Help') }}
+{{ _sp('Documentation', '/documentation', 'Help') }}
+{{ _sp('API docs', '/documentation/api', 'Help') }}
+{{ _sp('What’s new', '/whats-new', 'Help') }}
+{% if can_news %}{{ _sp('News', '/news', 'Help') }}{% endif %}
+{% if can_report_issue %}{{ _sp('My reports', '/me/issues', 'Help') }}{% endif %}
+{% if session.user.is_admin and 'member' not in dev_preview_on %}
+{{ _sp(admin_nav_home['label'], admin_nav_home['href'], 'Admin') }}
+{% for section in admin_nav_visible_sections() %}
+{% if section.get('href') %}{{ _sp(section['label'], section['href'], 'Admin') }}{% endif %}
+{% for entry in (section.get('tabs') or section.get('items') or []) %}
+{% if entry['label'] != section['label'] or not section.get('href') %}{{ _sp(section['label'] ~ ' › ' ~ entry['label'], entry['href'], 'Admin') }}{% endif %}
+{% endfor %}
+{% endfor %}
+{% endif %}
+<dialog class="agnes-search" id="agnes-search" aria-label="Search"
+        data-can-chat="{{ '1' if can_chat else '0' }}"
+        data-can-artifacts="{{ '1' if can_artifacts else '0' }}"
+        data-can-agents="{{ '1' if can_agent_profiles else '0' }}"
+        data-ask-label="Ask {{ instance_brand_short or 'Agnes' }}">
+    <div class="agnes-search-head">
+        <svg class="agnes-search-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.7"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        <input type="text" id="global-search" class="agnes-search-input"
+               role="combobox" aria-expanded="true" aria-haspopup="listbox"
+               aria-controls="globalSearchResults" aria-autocomplete="list"
+               autocomplete="off" spellcheck="false"
+               placeholder="{% if can_chat %}Search anything, or ask {{ instance_brand_short or 'Agnes' }} a question…{% else %}Search anything…{% endif %}">
+        <kbd class="agnes-search-esc">Esc</kbd>
+    </div>
+    <div class="agnes-search-results" id="globalSearchResults" role="listbox" aria-label="Search results"></div>
+    <div class="agnes-search-foot" aria-hidden="true">
+        <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
+        <span><kbd>↵</kbd> open</span>
+        {% if can_chat %}<span>Type a question to ask {{ instance_brand_short or 'Agnes' }}</span>{% endif %}
+    </div>
+    <script type="application/json" id="agnes-search-pages">{{ _search_pages | tojson }}</script>
+</dialog>
 {# Same co-located JS as _app_header.html — id-driven, works for both
    chromes. Defer keeps it non-blocking. #}
 <script src="{{ static_url('app.js') }}" defer></script>

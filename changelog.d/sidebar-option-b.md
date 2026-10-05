@@ -1,0 +1,26 @@
+### Changed
+- **The sidebar is reorganized around what you do most.** New chat, Search,
+  Artifacts, Agents and Library now sit at the top, followed by your
+  conversations under **Pinned** and **Recent chats** (with a **View all**
+  link to the full list, and up to eight recent rows). Admin, Help, the
+  onboarding row and your account stay at the bottom. "Take Agnes to your
+  tools" moved from a sidebar row into the **Help** menu.
+- **Admin is now a mode of the sidebar instead of a second column.** Choosing
+  **Admin** swaps the sidebar's contents for the admin sections, with
+  **Back to Agnes** at the top to return to the page you came from, so admin
+  pages get their full width back. Instances using the top-bar layout keep the
+  admin column.
+
+### Added
+- **Search everything from one place.** The **Search** row in the sidebar, or
+  Ctrl+K (Cmd+K on a Mac) on any page, finds pages, conversations, artifacts,
+  agents, Library items, and tables, metrics and documents, and admins also
+  find every admin page. When the text reads like a question, the first result
+  asks Agnes in a new chat. It replaces the sidebar's inline search box and
+  the conversation-only Ctrl+K palette on the chat page.
+
+### Fixed
+- **Publish apps** shows in the admin menu again when hosted data apps are
+  enabled; the row's visibility flag was never passed to the menu.
+- **Memory mining** can be found again: its only link was an admin command
+  palette that no longer opened, and it is now in Search.

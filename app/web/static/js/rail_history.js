@@ -57,18 +57,11 @@
   // the rail's job narrows to "put me back into what I was doing", which is a
   // handful of rows and the pins — and an uncapped scroll box full of a hundred
   // titles actively works against it, because it reads as the only list there
-  // is. So: this many recent rows, under a Chats row that goes to all of them.
-  // (That row is why the cap needs no "View all chats" link at the foot of the
-  // list any more — see railSectionsSync below.)
   //
   // Pins are NOT capped. The shelf is hand-curated and small by construction,
   // and hiding a pin would break the one promise pinning makes.
   //
-  // Date group headers are gone with the long feed — "Older" over a five-row
-  // list bounded at the top by "Recent" was labelling a boundary the list is too
-  // short to have. chat.js keeps the full five-bucket set for the TOPNAV
-  // sidebar, which is a full-height column that genuinely needs them.
-  const RAIL_RECENT_LIMIT = 5;
+  const RAIL_RECENT_LIMIT = 8;
 
   // ---- Mobile/tablet nav collapse (row layout, ≤1024px) --------------
   // Below 1024px the rail becomes a wrapping top bar with nowhere to collapse
@@ -160,41 +153,11 @@
   // and the scroll fade: chat.js owns the ROWS on /chat, but the sections are
   // rail chrome and have exactly one owner on every rail page. chat.js reaches
   // this through `window.railChatSections.sync()` after it re-renders.
-  //
-  // Neither section collapses any more, so there is no per-section open/closed
-  // state and nothing in localStorage: the labels are inert <h2>s (see
-  // _app_rail.html), and the ONLY thing decided here is which of the two
-  // sections renders at all, from how many rows each holds. `body` is still
-  // addressed because the fade observer above watches it.
-  const SECTIONS = [
-    { key: "pinned", sec: "rail-pinned", body: "rail-pinned-body", list: "pinned-chat-list" },
-    { key: "chats", sec: "rail-chats", body: "rail-chats-body", list: "chat-list" },
-  ];
 
   function railSectionsSync() {
-    // Row counts first: whether a section renders at all depends on the OTHER
-    // one. A "Pinned" header over nothing is dead chrome, so Pinned appears only
-    // once it has rows; and Chats hides when its feed is empty but pins exist,
-    // because its header would then stand over nothing while its empty state
-    // ("No conversations yet.") would be plainly false. With nothing pinned and
-    // nothing in the feed, Chats stays and shows that empty state — the one
-    // thing a first-run rail should say.
-    const rowsIn = (id) => {
-      const el = document.getElementById(id);
-      return el ? el.querySelectorAll("li[data-id]").length : 0;
-    };
-    const pinnedRows = rowsIn("pinned-chat-list");
-    // The "View all chats" link at the foot of the region is NOT touched here.
-    // It used to be revealed only once the caller had a conversation to view —
-    // sound for a footer link, fatal for a way to a page: it meant /chats had no
-    // entry point at all on a first run. It is static markup now, so emptiness
-    // is the only thing this function still decides.
-    for (const s of SECTIONS) {
-      const sec = document.getElementById(s.sec);
-      if (!sec) continue;
-      const rows = rowsIn(s.list);
-      sec.hidden = s.key === "pinned" ? rows === 0 : rows === 0 && pinnedRows > 0;
-    }
+    const pinnedSec = document.getElementById("rail-pinned");
+    const pinnedList = document.getElementById("pinned-chat-list");
+    if (pinnedSec) pinnedSec.hidden = !(pinnedList && pinnedList.querySelector("li[data-id]"));
     syncHistoryFade();
   }
 

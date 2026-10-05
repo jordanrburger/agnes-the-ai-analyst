@@ -305,15 +305,11 @@ class TestRailOptIn:
             assert anchor in text, f"rail chrome is missing {anchor}"
         # Rail nav items carry no WIP badge.
         assert 'class="rail-badge"' not in text
-        # Library · Agents are the bottom zone, in that order, with no divider
-        # between them (Admin is the only divided group — see
-        # TestRailTwoZones). New chat renders only for chat-granted callers, so
-        # it's not pinned here.
         assert 'class="rail-nav-sep"' not in text
         positions = [
-            text.index('class="rail-nav rail-nav-bottom"'),
-            text.index('href="/library"'),
+            text.index('class="rail-nav rail-nav-browse"'),
             text.index('href="/agents"'),
+            text.index('href="/library"'),
         ]
         assert positions == sorted(positions), "rail nav items are out of order"
         # Catalog is a single flat destination — no nested subcategory tree.
@@ -942,99 +938,42 @@ class TestRailChatHistory:
         resp = web_client.get("/library", cookies=admin_cookie)
         assert 'id="rail-restart-onboarding"' not in resp.text
 
-    def test_the_conversation_zone_is_one_unlabelled_list(self, web_client, admin_cookie, monkeypatch):
-        """ONE list: pinned rows first, then the feed, then the row that closes
-        it. No section labels, no disclosures, no seam.
-
-        Two <section>s survive because there are two RENDER TARGETS — chat.js and
-        rail_history.js both route pinned rows to their own <ul> — but nothing may
-        make them read as two lists. "Pinned" and "Recent" were a <button> with a
-        caret, then an inert <h2>, and are now gone entirely: a pinned row is
-        marked by its pin glyph, and that the feed is a slice is said by the
-        "View all chats" row at the bottom, where a caller who has run out of rows
-        is already looking."""
+    def test_pinned_and_recent_are_labelled_and_recent_carries_view_all(self, web_client, admin_cookie, monkeypatch):
         self._enable_chat(web_client, monkeypatch)
         text = web_client.get("/library", cookies=admin_cookie).text
         rail = text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-
-        # Both render targets are present…
         for sec, body in (("rail-pinned", "rail-pinned-body"), ("rail-chats", "rail-chats-body")):
             assert f'id="{sec}"' in rail
             assert f'id="{body}"' in rail
-        assert 'id="pinned-chat-list"' in rail
-        assert 'id="chat-list"' in rail
-        # …and nothing labels or separates them.
-        for gone in (
-            "rail-chatsec-txt",
-            "rail-chatsec-hd",
-            ">Pinned<",
-            ">Recent<",
-            'id="rail-pinned-toggle"',
-            'id="rail-chats-toggle"',
-            "rail-chatsec-caret",
-            'aria-controls="rail-pinned-body"',
-            'aria-controls="rail-chats-body"',
-        ):
-            assert gone not in rail, f"the zone must read as one plain list ({gone})"
-        # No gap either — a margin between the two would seam one list in half.
-        css = web_client.get("/static/css/rail.css").text
-        gap = css.split('html[data-ui-layout="rail"] .rail-chatsec + .rail-chatsec {', 1)[1].split("}", 1)[0]
-        assert "margin-top: 0" in gap
-        # Pinned leads, the empty state lives in the feed (the section that
-        # survives a first run), and the "more" row closes the whole thing.
+        assert '<span class="rail-chatsec-title">Pinned</span>' in rail
+        assert '<span class="rail-chatsec-title">Recent chats</span>' in rail
+        recent = rail.split('id="rail-chats"', 1)[1].split("</section>", 1)[0]
+        assert '<a class="rail-history-all" href="/chats">View all</a>' in recent
+        for gone in ('id="rail-pinned-toggle"', 'id="rail-chats-toggle"', "rail-chatsec-caret"):
+            assert gone not in rail, gone
         assert (
             rail.find('id="rail-pinned"')
             < rail.find('id="rail-chats"')
-            < rail.find('id="cloud-chat-empty-state"')
             < rail.find('class="rail-history-all"')
+            < rail.find('id="cloud-chat-empty-state"')
         )
-        # Pinned starts hidden — with no label to head it, an empty section would
-        # still contribute stray padding. Emptiness is the ONLY conditional left.
         pinned_open = rail[rail.find('<section class="rail-chatsec" id="rail-pinned"') :][:120]
         assert " hidden" in pinned_open, "the Pinned section must start hidden"
 
-    def test_the_zone_has_no_section_headers_at_all(self, web_client, admin_cookie, monkeypatch):
-        """There is no section label left to style, so there must be no rules for
-        one — and the "more" row must be a ROW, sharing the conversation row's
-        box rather than sitting under the list as a footer.
-
-        This is the rail's colour rule doing the work (see
-        test_accent_marks_where_you_are_and_nothing_else): the accent marks the
-        active conversation, the neutral wash marks hovering a row. The closing
-        row takes the wash, because it IS a row you hover and click; what
-        separates it from a conversation is ink and weight, not a treatment of
-        its own."""
+    def test_the_zone_labels_pinned_and_recent(self, web_client, admin_cookie, monkeypatch):
         css = web_client.get("/static/css/rail.css").text
-        # Every trace of the retired labels and their disclosure.
+        assert 'html[data-ui-layout="rail"] .rail-chatsec-hd {' in css
         for gone in (
-            'html[data-ui-layout="rail"] .rail-chatsec-hd {',
-            'html[data-ui-layout="rail"] .rail-chatsec-hd:hover {',
-            'html[data-ui-layout="rail"] .rail-chatsec-hd:focus-visible {',
-            'html[data-ui-layout="rail"] .rail-chatsec-txt {',
             'html[data-ui-layout="rail"] .rail-chatsec-caret {',
             "rail-chatsec.is-collapsed",
             "rail-chatsec-hd-wrap",
             "rail-chatsec-count",
         ):
-            assert gone not in css, f"there are no section labels ({gone})"
-
-        row = css.split('html[data-ui-layout="rail"] .rail-history-all {', 1)[1].split("}", 1)[0]
-        # The conversation row's own metrics — same height ladder, left edge and
-        # radius, so the list has no seam before its last entry.
-        assert "min-height: var(--rail-row-h)" in row
-        # The grid-derived padding, not the old `4px 9px` literal: this row sits
-        # on the column's ONE left edge like every other label, and pays for it
-        # with `--rail-label-indent` because it has no glyph to hold the space.
-        # The grid-derived padding. This row starts on the column's CONTENT
-        # edge — where the glyphs are — because it has no glyph of its own and
-        # paying ~28px to fake one costs every title the words that identify it.
-        assert "padding: 4px var(--rail-row-pad-x) 4px calc(var(--rail-content-x) - 1px)" in row
-        assert "border-radius: 8px" in row
-        # Quieter than a conversation, which is the only thing marking it as the
-        # end of the list rather than another entry in it.
-        assert "color: var(--ds-text-muted)" in row
+            assert gone not in css, gone
+        link = css.split('html[data-ui-layout="rail"] .rail-history-all {', 1)[1].split("}", 1)[0]
+        assert "color: var(--ds-text-muted)" in link
         hover = css.split('html[data-ui-layout="rail"] .rail-history-all:hover {', 1)[1].split("}", 1)[0]
-        assert "background: var(--rail-hover-bg)" in hover, "it is a row, so it takes the row wash"
+        assert "background: var(--rail-hover-bg)" in hover
 
     def test_any_date_boundary_stays_quieter_than_a_conversation(self, web_client, admin_cookie, monkeypatch):
         """A date boundary ("Older") is the only label this zone can still grow,
@@ -1069,9 +1008,7 @@ class TestRailChatHistory:
         assert "window.railChatSections" in js, "chat.js needs a seam to re-sync after a render"
         chat_js = web_client.get("/static/js/chat.js").text
         assert "window.railChatSections" in chat_js, "/chat must re-sync the sections it re-renders"
-        # The emptiness rule is the survivor: Pinned only with rows, Recent
-        # standing down only when pins exist and the feed is empty.
-        assert "pinned-chat-list" in js and "sec.hidden" in js
+        assert "pinned-chat-list" in js and "pinnedSec.hidden" in js
         # No persisted open/closed state, and no disclosure wiring.
         assert "agnes.rail.chatsec." not in js, "there is no collapse state to persist"
         for gone in ("isSecOpen", "rail-pinned-toggle", "rail-chats-toggle", "is-collapsed"):
@@ -1128,38 +1065,22 @@ class TestRailTwoZones:
         self._enable_chat(web_client, monkeypatch)
         rail = self._rail(web_client, admin_cookie)
         sequence = [
-            'class="rail-nav rail-nav-top"',  # zone 1
+            'class="rail-nav rail-nav-top"',
             'id="new-chat"',
-            'id="nav-chats"',  # …the destination the lists belong to,
-            'class="rail-history"',  # the conversations region…
-            'id="rail-pinned"',  # …Pinned first,
-            'id="chat-list"',  # …then Chats
-            'class="rail-nav rail-nav-bottom"',  # zone 2 — the DESTINATIONS
-            'href="/library"',
+            'id="rail-search-trigger"',
+            'id="nav-chats"',
+            'class="rail-nav rail-nav-browse"',
             'href="/agents"',
-            # "Take Agnes to your tools" is a destination, and it sits with the
-            # other two rather than in the foot. It was a foot row until the
-            # sidebar IA pass, back when the foot was the shelf for everything
-            # that fitted nowhere (a second "Report a problem", the onboarding
-            # card, the account). The `?` menu owns support and orientation now;
-            # what is left in this zone is the things you GO to, and this has a
-            # page, a URL and an active state.
+            'href="/library"',
+            'class="rail-history"',
+            'id="rail-pinned"',
+            'id="chat-list"',
+            'class="rail-admin"',
+            'class="rail-foot"',
+            'id="railHelpMenu"',
             'href="/how-it-works#connect"',
-            'class="rail-admin"',  # ...Admin behind a divider
-            'class="rail-foot"',  # zone 3 — always reachable, never collapsed
-            'id="railHelpMenu"',  # …Help, a visible row with its own menu,
-            # …then the onboarding slot, directly above the account. It led the
-            # foot until it was pointed out that it sat against Admin — instance
-            # administration — and read as a notification wedged between two
-            # unrelated groups. It is the caller's own progress, so it belongs
-            # beside the other thing down here that is about them.
-            #
-            # Either row matches — the analyst journey or the admin setup chain,
-            # which share this slot and this class. Anchored without the closing
-            # quote so the chain's `class="rail-getstarted rail-setupchain"`
-            # matches too; the assertion is about WHERE the row sits.
             'class="rail-getstarted',
-            'id="userMenu"',  # …then the account, at the very bottom
+            'id="userMenu"',
         ]
         positions = [rail.find(anchor) for anchor in sequence]
         assert -1 not in positions, [a for a, p in zip(sequence, positions) if p == -1]
@@ -1183,11 +1104,8 @@ class TestRailTwoZones:
         # while that row was the only thing in the zone.
         assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-help {')
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
-        # The conversations region draws none — the Pinned/Chats section labels
-        # are separated by whitespace, not rules (see
-        # test_chat_section_headers_are_labels_not_rows).
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-history {')
-        assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-nav-bottom {')
+        assert 'html[data-ui-layout="rail"] .rail-nav-browse {' not in css
 
     def test_accent_marks_where_you_are_and_nothing_else(self, web_client, admin_cookie, monkeypatch):
         """The rail's colour rule: the accent tint marks the ACTIVE row, hover is
@@ -1530,8 +1448,8 @@ class TestRailHelpMenuAndAccountMenu:
         # expand in flow now, so their panel has none at all — which is the
         # point: a layer you do not have cannot be in the wrong order.
         for panel in (
-            'html[data-ui-layout="rail"] .rail-search-panel {',
             'html[data-ui-layout="rail"] .rail-help-panel {',
+            'html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-panel {',
         ):
             body = css.split(panel, 1)[1].split("}", 1)[0]
             assert "z-index: var(--rail-z-popover)" in body, panel
@@ -1740,28 +1658,23 @@ class TestRailHelpMenuAndAccountMenu:
         assert 'classList.toggle("rail-flyout-open", open)' in js
         assert 'classList.toggle("rail-no-peek"' not in js
 
-    def test_help_names_itself_in_the_collapsed_strip(self, web_client):
-        """At 56px Help is one glyph, and it names itself the way every other
-        glyph in the strip does — the shared `.rail-i` label chip, off the row's
-        own `.rail-i-label`. It needed a hand-written chip of its own only while
-        it was a circle rather than a row; being an ordinary row is what makes
-        that unnecessary."""
+    def test_help_names_itself_in_the_collapsed_strip(self, web_client, admin_cookie):
         css = web_client.get("/static/css/rail.css").text
-        assert ".rail-strip-only .rail-i:hover .rail-i-label" in css
-        assert ".rail-strip-only .rail-i:focus-visible .rail-i-label" in css
-        # No bespoke chip for this one control any more.
+        assert ":where(:not(.rail-flyout-open)):is(:hover, :focus-within) .rail-i-label" in css
         assert ".rail-help-btn:hover .rail-i-label" not in css
+        rail = self._rail(web_client, admin_cookie)
+        help_row = rail.split('id="railHelpTrigger"', 1)[1].split("</button>", 1)[0]
+        assert '<span class="rail-i-label">Help</span>' in help_row
 
-    def test_the_tools_row_uses_the_rails_active_class(self, web_client, admin_cookie, monkeypatch):
-        """`.rail-i.on` is the rail's active treatment; `.rail-i.is-active` is
-        styled nowhere. This row carried `is-active` for its whole life and never
-        once highlighted — invisible while it sat alone in the foot, and obvious
-        the moment it joined three destinations that do."""
+    def test_the_tools_link_lives_in_the_help_menu(self, web_client, admin_cookie, monkeypatch):
         self._enable_chat(web_client, monkeypatch)
-        rail = self._rail(web_client, admin_cookie, path="/how-it-works")
-        row = rail.split('href="/how-it-works#connect"', 1)[0]
-        anchor_start = row.rfind("<a class=")
-        assert ' on"' in row[anchor_start:] or " on " in row[anchor_start:], row[anchor_start:]
+        rail = self._rail(web_client, admin_cookie)
+        panel = rail.split('id="railHelpPanel"', 1)[1].split('id="userMenu"', 1)[0]
+        link = panel.split('href="/how-it-works#connect"', 1)[0].rsplit("<a ", 1)[1]
+        assert 'class="rail-help-item"' in link
+        assert 'id="nav-connect"' in link
+        nav = rail.split('class="rail-foot"', 1)[0]
+        assert 'href="/how-it-works#connect"' not in nav, "it is no longer a sidebar row"
         css = web_client.get("/static/css/rail.css").text
         assert 'html[data-ui-layout="rail"] .rail-i.on {' in css
         assert 'html[data-ui-layout="rail"] .rail-i.is-active {' not in css
@@ -1905,13 +1818,13 @@ class TestRailBrandMark:
         # show the lockup AND the mark at once.
         peek_sel = (
             'html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek)'
-            ":where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-mark {"
+            ":where(:not(.rail-flyout-open)):is(:hover, :focus-within) .rail-logo-mark {"
         )
         peek = css.split(peek_sel, 1)[1].split("}", 1)[0]
         assert "visibility: hidden" in peek
         assert (
             'html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek)'
-            ":where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-full," in css
+            ":where(:not(.rail-flyout-open)):is(:hover, :focus-within) .rail-logo-full," in css
         )
 
     def test_a_mark_given_as_an_img_is_sized_like_an_svg_one(self, web_client):
@@ -2033,7 +1946,7 @@ class TestRailChatsDestination:
         self._enable_chat(web_client, monkeypatch)
         rail = self._rail(web_client, admin_cookie)
         # Both forms are in the markup; CSS decides which one is on screen.
-        assert '<a class="rail-history-all" href="/chats">View all chats</a>' in rail
+        assert '<a class="rail-history-all" href="/chats">View all</a>' in rail
         assert 'id="nav-chats"' in rail
         assert "rail-i--collapsed-only" in rail
 
@@ -2056,40 +1969,26 @@ class TestRailChatsDestination:
         # A peeked rail is showing the lists, so the stand-in folds again.
         peek = css.split(
             'html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek)'
-            ":where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-i--collapsed-only {",
+            ":where(:not(.rail-flyout-open)):is(:hover, :focus-within) .rail-i--collapsed-only {",
             1,
         )[1].split("}", 1)[0]
         assert "height: 0" in peek
         assert "visibility: hidden" in peek
 
-    def test_an_admin_page_holds_the_same_conversation_zone_as_an_app_page(self, web_client, admin_cookie, monkeypatch):
-        """One region, one presentation, on every page (#1898 item 6).
-
-        The lists used to be withheld from /admin, which is what made the rail
-        read as two different sidebars: Library and Agents showed the
-        conversation list, and navigating to Admin replaced it with a single
-        icon row. It also cost the peek its point — hover-expanding the rail on
-        an admin page revealed a void where the lists belong.
-
-        Both forms are in the markup on both pages now; which one is on screen is
-        the rail's WIDTH, decided by CSS, not the section you are in. The Chats
-        row therefore carries the same fold modifier here as anywhere else."""
+    def test_an_admin_page_swaps_the_conversation_zone_for_the_admin_menu(self, web_client, admin_cookie, monkeypatch):
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
         self._enable_chat(web_client, monkeypatch)
         admin_rail = self._rail(web_client, admin_cookie, "/admin/users")
         app_rail = self._rail(web_client, admin_cookie, "/library")
-        for rail in (admin_rail, app_rail):
-            assert 'id="nav-chats"' in rail, "an admin must be able to reach their chats"
-            assert 'id="new-chat"' in rail
-            assert 'class="rail-history"' in rail
-            assert 'id="rail-pinned"' in rail
-            assert 'id="chat-list"' in rail
-            assert '<a class="rail-history-all" href="/chats">View all chats</a>' in rail
-            # The stand-in folds on peek HERE too, now that there is something
-            # for it to hand off to. Withholding the modifier on admin pages was
-            # correct only while the lists were absent.
-            row = rail.split('id="nav-chats"', 1)[0]
-            assert "rail-i--collapsed-only" in row.rsplit("<a ", 1)[1]
+        for gone in ('id="nav-chats"', 'id="new-chat"', 'class="rail-history"'):
+            assert gone not in admin_rail, gone
+        assert 'id="rail-back"' in admin_rail
+        assert 'class="rail-nav rail-admin-nav"' in admin_rail
+        for kept in ('id="nav-chats"', 'id="new-chat"', 'class="rail-history"', 'id="rail-pinned"', 'id="chat-list"'):
+            assert kept in app_rail, kept
+        assert '<a class="rail-history-all" href="/chats">View all</a>' in app_rail
+        row = app_rail.split('id="nav-chats"', 1)[0]
+        assert "rail-i--collapsed-only" in row.rsplit("<a ", 1)[1]
 
     def test_the_analyst_onboarding_card_is_not_on_admin_pages(self, web_client, admin_cookie, monkeypatch):
         """It measures the ANALYST's journey — take Agnes to your tools, ask your
@@ -2536,22 +2435,24 @@ class TestRailAdminIsOnePlainLink:
             assert gone not in rail, gone
 
     def test_admin_row_links_to_the_hub_and_is_active_across_the_subtree(self, web_client, admin_cookie, monkeypatch):
-        """Every /admin/* page IS this destination, so the row reads active
-        across the whole subtree — not only on the hub itself."""
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
+        resp = web_client.get("/library", cookies=admin_cookie)
+        rail = resp.text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
+        admin_row = rail.split('href="/admin"', 1)[0].rsplit("<a ", 1)[1]
+        assert "rail-i" in admin_row
+        assert " on" not in admin_row
         for path in ("/admin", "/admin/users"):
             resp = web_client.get(path, cookies=admin_cookie)
             assert resp.status_code == 200, path
             rail = resp.text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
+            assert 'class="rail-admin"' not in rail, path
+            assert 'id="rail-back"' in rail, path
+        monkeypatch.setenv("AGNES_NAV_STYLE", "topbar")
+        for path in ("/admin", "/admin/users"):
+            resp = web_client.get(path, cookies=admin_cookie)
+            rail = resp.text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
             admin_row = rail.split('href="/admin"', 1)[0].rsplit("<a ", 1)[1]
-            assert "rail-i" in admin_row, path
             assert "on" in admin_row, path
-
-        # ...and NOT active on a page outside it.
-        resp = web_client.get("/library", cookies=admin_cookie)
-        rail = resp.text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
-        admin_row = rail.split('href="/admin"', 1)[0].rsplit("<a ", 1)[1]
-        assert " on" not in admin_row
 
     def test_documentation_is_still_reachable_from_the_hub(self, web_client, admin_cookie, monkeypatch):
         """The flyout was the only rail path to the API Guide. Retiring it is

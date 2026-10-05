@@ -48,8 +48,8 @@
    toolbar placement. Same reason as admin-nav.css above for living here
    rather than in `head_extra`. #}
 <link rel="stylesheet" href="{{ static_url('css/admin_page.css') }}">
-<div class="admin-split">
-    {% include "_admin_nav.html" %}
+<div class="admin-split{% if nav_style != 'topbar' %} admin-split--single{% endif %}">
+    {% if nav_style == 'topbar' %}{% include "_admin_nav.html" %}{% endif %}
     <div class="admin-main">
         {% block admin_content %}{% endblock %}
         {# The footer belongs to the CONTENT COLUMN here, not to the page below

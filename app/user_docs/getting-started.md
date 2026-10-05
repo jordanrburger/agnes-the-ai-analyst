@@ -96,11 +96,30 @@ its address.
 |---|---|
 | [New chat](/chat) | Start a conversation with {{ brand }}. |
 | [Chats](/chats) | Every conversation you have had: search, pin, rename, archive or delete them. |
+| [Artifacts](/artifacts) | Pages, dashboards and documents published from {{ brand }} at a stable link you can share. Only shown when your instance has artifacts turned on. |
 | [Library](/library) | Everything you can use or already use — data packages, documents and files, knowledge, skills and plugins, and what others have shared with you — and the place to add more. Some instances split this into separate Marketplace, Data packages and Memory pages; the Library still links to them. |
 | [Definitions](/semantic-layer) | Your organization's official metric definitions and glossary of business terms. |
 | [Agents](/agents) | Build named, focused assistants over the data and knowledge you have. Only shown when your instance has agents turned on. |
 | [How {{ brand }} works](/how-it-works) | A tour of the product, plus step-by-step setup for connecting your own AI tools and the command-line tool. |
 | [What's new](/whats-new) | What changed in the version your instance runs. |
+
+### Search
+
+Choose **Search** in the navigation, or press **Ctrl+K** (**Cmd+K** on a
+Mac) anywhere, to find a page, a conversation, an artifact, an agent,
+something in your Library, or a table, metric or document. Use the arrow keys
+to pick a result and **Enter** to open it. When what you type reads like a
+question, the first result asks {{ brand }} in a new chat instead.
+
+Admins also find every admin page here, so you can jump straight to, say,
+**Tokens** without opening the admin menu first.
+
+### Admin
+
+If you are an admin, the **Admin** row in the navigation switches the
+navigation to the admin pages: an overview of what needs your attention, then
+people, data, access and the rest of the instance settings. **Back to
+{{ brand }}** at the top returns you to the page you came from.
 
 ### The Help menu
 
@@ -113,6 +132,8 @@ are typing):
   [Troubleshooting and getting help](/documentation/troubleshooting).
 - [How {{ brand }} works](/how-it-works) and [Documentation](/documentation)
   — the product tour and this user guide.
+- **Take {{ brand }} to your tools** — the steps for connecting an AI tool
+  you already use, in [How {{ brand }} works](/how-it-works#connect).
 - **What's new**, and **News** if your instance has news turned on.
 - **Start over onboarding** — or, for an admin whose instance is not set up
   yet, **Show setup steps**.

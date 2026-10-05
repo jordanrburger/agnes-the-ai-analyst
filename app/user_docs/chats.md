@@ -34,8 +34,9 @@ A few things on the new-chat page are worth knowing:
   [Agents](/documentation/agents).
 - **Skills and commands.** Type `/` at the start of the message box to see
   the skills and commands available to you, then keep typing to filter.
-- **Jumping between conversations.** On the chat page, press **Ctrl+K**
-  (**Cmd+K** on a Mac) to search your conversations and open one.
+- **Jumping between conversations.** Press **Ctrl+K** (**Cmd+K** on a Mac)
+  on any page, or choose **Search** in the navigation, and type part of a
+  conversation's title to open it.
 
 ### Commands {{ brand }} will not run
 

@@ -113,6 +113,7 @@ Deliberately out of scope:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from urllib.parse import parse_qs
 
 # The hub, as the sidebar's FIRST ROW — above the sections, in none of
@@ -821,3 +822,15 @@ def resolve_home_active(path: str) -> bool:
     row on all of them, giving the column two active rows at once.
     """
     return path.rstrip("/") == "/admin"
+
+
+def visible_sections(is_enabled: Callable[[str], bool]) -> list[dict]:
+    out: list[dict] = []
+    for section in ADMIN_NAV_SECTIONS:
+        key = "items" if section.get("items") else "tabs" if section.get("tabs") else None
+        if key is None:
+            out.append(section)
+            continue
+        entries = [entry for entry in section[key] if not entry.get("when") or is_enabled(entry["when"])]
+        out.append({**section, key: entries})
+    return out

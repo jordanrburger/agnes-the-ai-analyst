@@ -44,7 +44,7 @@
 
   function setGroupOpen(group, open) {
     const toggle = group.querySelector("[data-admin-nav-toggle]");
-    const body = group.querySelector(".admin-nav__group-body");
+    const body = group.querySelector("[data-admin-nav-body]");
     if (!toggle || !body) return;
     body.hidden = !open;
     group.classList.toggle("is-open", open);
@@ -70,7 +70,7 @@
     const toggle = group.querySelector("[data-admin-nav-toggle]");
     if (!toggle) return;
     toggle.addEventListener("click", () => {
-      const body = group.querySelector(".admin-nav__group-body");
+      const body = group.querySelector("[data-admin-nav-body]");
       const willOpen = !!(body && body.hidden);
       setGroupOpen(group, willOpen);
       const next = readSectionState();
@@ -97,7 +97,7 @@
   // Restored on `DOMContentLoaded` at the latest — this script is `defer`red,
   // so it runs after the document is parsed and the assignment lands in the
   // same frame the column first paints in, before the browser has shown it.
-  const scroller = nav.querySelector(".admin-nav__sections");
+  const scroller = nav.querySelector("[data-admin-nav-scroll]");
   if (scroller) {
     try {
       const saved = parseInt(sessionStorage.getItem(SCROLL_STORAGE_KEY) || "0", 10);

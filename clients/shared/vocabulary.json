@@ -39,8 +39,32 @@
         "selector": "#new-chat"
       }
     },
+    "rail.search": {
+      "text": "Search",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#rail-search-trigger .rail-i-label"
+      }
+    },
+    "rail.pinned": {
+      "text": "Pinned",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#rail-pinned .rail-chatsec-title"
+      }
+    },
+    "rail.recent_chats": {
+      "text": "Recent chats",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#rail-chats .rail-chatsec-title"
+      }
+    },
     "rail.view_all_chats": {
-      "text": "View all chats",
+      "text": "View all",
       "vars": [],
       "web": {
         "file": "app/web/templates/_app_rail.html",
@@ -72,8 +96,8 @@
       }
     },
     "rail.search_placeholder": {
-      "text": "Search data, knowledge, documents\u2026",
-      "vars": [],
+      "text": "Search anything, or ask {brand} a question\u2026",
+      "vars": ["brand"],
       "web": {
         "file": "app/web/templates/_app_rail.html",
         "selector": "#global-search"
@@ -102,7 +126,7 @@
       ],
       "web": {
         "file": "app/web/templates/_app_rail.html",
-        "selector": "a[href='/how-it-works#connect'] .rail-i-label"
+        "selector": "#railHelpPanel a[href='/how-it-works#connect']"
       }
     },
     "rail.getting_started": {
@@ -702,7 +726,7 @@
       }
     },
     "search.no_results": {
-      "text": "No results.",
+      "text": "No matches.",
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
@@ -711,7 +735,7 @@
       }
     },
     "search.failed": {
-      "text": "Search failed. Try again.",
+      "text": "Some results could not be loaded. Try again.",
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
@@ -927,8 +951,8 @@
         "selector": "#chat-data-submit"
       }
     },
-    "search.group_table": {
-      "text": "Tables",
+    "search.searching": {
+      "text": "Searching\u2026",
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
@@ -936,8 +960,16 @@
         "js": true
       }
     },
-    "search.group_metric": {
-      "text": "Metrics",
+    "search.ask": {
+      "text": "Ask {brand_short}",
+      "vars": ["brand_short"],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#agnes-search"
+      }
+    },
+    "search.group_go_to": {
+      "text": "Go to",
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
@@ -945,8 +977,8 @@
         "js": true
       }
     },
-    "search.group_glossary": {
-      "text": "Glossary",
+    "search.group_pages": {
+      "text": "Pages",
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
@@ -954,8 +986,8 @@
         "js": true
       }
     },
-    "search.group_plugin": {
-      "text": "Plugins",
+    "search.group_chats": {
+      "text": "Chats",
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
@@ -963,8 +995,8 @@
         "js": true
       }
     },
-    "search.group_knowledge": {
-      "text": "Knowledge",
+    "search.group_agents": {
+      "text": "Agents",
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
@@ -972,8 +1004,26 @@
         "js": true
       }
     },
-    "search.group_chunk": {
-      "text": "Documents",
+    "search.group_artifacts": {
+      "text": "Artifacts",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/global_search.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "search.group_library": {
+      "text": "Library",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/global_search.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "search.group_data": {
+      "text": "Data and knowledge",
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
@@ -1198,15 +1248,10 @@
       "vars": [],
       "rationale": "Generic in-flight state for a native list."
     },
-    "rail.pinned": {
-      "text": "Pinned",
-      "vars": [],
-      "rationale": "The web deliberately removed the literal \"Pinned\" section header as dead chrome (see app/web/templates/_app_rail.html comments: \"there instead of emitting a 'Pinned' group header\"); the desktop keeps a native list-section header for accessibility and clarity."
-    },
     "rail.recent": {
       "text": "Recent",
       "vars": [],
-      "rationale": "Same as rail.pinned: the web removed the literal \"Recent\" header (\"No label here either\"); the desktop keeps a native section header."
+      "rationale": "The web labels this section \"Recent chats\" (rail.recent_chats); the desktop keeps its shorter native section header."
     },
     "chat.files_uploaded": {
       "text": "Uploaded",

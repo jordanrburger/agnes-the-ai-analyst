@@ -173,38 +173,28 @@ class TestNavEntriesHiddenOnBothContextBuilders:
     chrome partials — a fix to only one is the dual-surface bug this repo has
     hit before (Studio's #1190 nav-hidden test uses the same two pages)."""
 
-    def test_build_context_page_hides_nav_and_palette(self, seeded_app, monkeypatch):
-        """The admin command palette (``_app_scripts.html``, rendered on
-        every page regardless of role — it self-gates at runtime on
-        ``#adminMenu`` presence) is the only nav surface left that names
-        these routes; the rail chrome's own nav never links to them directly
-        (see tests/test_web_nav_cowork.py — /me/ai-connector is reached only
-        via /how-it-works#connect)."""
+    def test_build_context_page_hides_nav_and_search(self, seeded_app, monkeypatch):
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
 
         # Sanity: present by default.
         body = c.get("/dashboard", headers=_auth(token)).text
-        assert "href: '/me/ai-connector'" in body
-        assert "href: '/mcp-connect'" in body
+        assert '"href": "/mcp-connect"' in body
 
         monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
         body = c.get("/dashboard", headers=_auth(token)).text
-        assert "href: '/me/ai-connector'" not in body
-        assert "href: '/mcp-connect'" not in body
+        assert '"href": "/mcp-connect"' not in body
 
-    def test_chrome_ctx_page_hides_palette(self, seeded_app, monkeypatch):
+    def test_chrome_ctx_page_hides_search_entry(self, seeded_app, monkeypatch):
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
 
         body = c.get("/me/memory-mining", headers=_auth(token)).text
-        assert "href: '/me/ai-connector'" in body
-        assert "href: '/mcp-connect'" in body
+        assert '"href": "/mcp-connect"' in body
 
         monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
         body = c.get("/me/memory-mining", headers=_auth(token)).text
-        assert "href: '/me/ai-connector'" not in body
-        assert "href: '/mcp-connect'" not in body
+        assert '"href": "/mcp-connect"' not in body
 
 
 class TestUserMenuKeepsAnOrientationEntry:

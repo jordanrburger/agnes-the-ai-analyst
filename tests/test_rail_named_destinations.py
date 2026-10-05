@@ -115,7 +115,7 @@ class TestRailRowsOn:
         if nav_style:
             monkeypatch.setenv("AGNES_NAV_STYLE", nav_style)
         rail = _rail(_get(seeded_app, "/library").text)
-        bottom = rail.split('class="rail-nav rail-nav-bottom"', 1)[1]
+        bottom = rail.split('class="rail-nav rail-nav-browse"', 1)[1]
         bottom = bottom.split('class="rail-admin"', 1)[0]
         positions = {
             "marketplace": bottom.index('id="nav-marketplace"'),
@@ -553,7 +553,7 @@ class TestFlatRailLayout:
         from pathlib import Path
 
         css = Path("app/web/static/css/rail.css").read_text()
-        flat_bottom = css.split(".rail.rail-flat .rail-nav-bottom {", 1)[1].split("}", 1)[0]
+        flat_bottom = css.split(".rail.rail-flat .rail-nav-browse {", 1)[1].split("}", 1)[0]
         assert "border-top: 1px solid var(--ds-border)" in flat_bottom
         # Admin follows Activity center as a row of the same group: no divider
         # of its own, no bottom pinning (the foot keeps that).
@@ -589,9 +589,8 @@ class TestFlatRailWithoutChat:
         monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
         text = _get(seeded_app, "/library").text
         assert 'id="nav-agents"' not in text
-        assert "data-first-zone" in text
-        css = Path("app/web/static/css/rail.css").read_text(encoding="utf-8")
-        assert ".rail.rail-flat .rail-nav-bottom[data-first-zone]" in css
+        assert text.index('id="rail-search-trigger"') < text.index('class="rail-nav rail-nav-browse"')
+        assert "data-first-zone" not in text
 
     def test_recipes_anchor_exists_for_the_section_redirect(self):
         # `/library?section=recipe` → `/data-packages#recipes`; the fragment needs a target.

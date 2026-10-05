@@ -2524,9 +2524,7 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
 
 /* ============================================================ slash menu
    Filterable "/" catalog (GET /api/chat/skills) — pops up above the
-   composer, anchored to .cloud-chat-form's position: relative. Visual
-   language mirrors .cloud-chat-palette-results (same surface / hover /
-   selected treatment) at composer scale rather than full-page-modal scale. */
+   composer, anchored to .cloud-chat-form's position: relative. */
 .cloud-chat-slash-menu[hidden] { display: none; }
 .cloud-chat-slash-menu {
   position: absolute;
@@ -2830,163 +2828,6 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .cloud-chat-toast,
   .cloud-chat-toast.is-leaving { animation: none; }
-}
-
-/* ============================================================ command palette
-   Cmd/Ctrl+K opens an overlay with a search input + filtered list of
-   the user's conversations. Type to filter by title, arrow keys to
-   move, Enter to open, Esc to close. Lives outside the chat shell
-   so it z-indexes over everything.
-
-   Backdrop is a faint scrim — never fully opaque so the page behind
-   stays visible for context. The panel itself is a card with a
-   shadow large enough to read as "lifted" without going to modal
-   weight. */
-
-.cloud-chat-palette[hidden] { display: none; }
-.cloud-chat-palette {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 12vh;
-  animation: cloudchat-palette-in 120ms ease-out;
-}
-.cloud-chat-palette-backdrop {
-  position: absolute;
-  inset: 0;
-  background: rgba(15, 27, 58, 0.32);
-}
-.cloud-chat-palette-panel {
-  position: relative;
-  width: 100%;
-  max-width: 560px;
-  margin: 0 var(--space-4);
-  background: var(--ds-surface);
-  border: 1px solid var(--ds-border);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-elevated);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  max-height: 70vh;
-}
-.cloud-chat-palette-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--ds-border);
-}
-.cloud-chat-palette-search-icon {
-  flex: 0 0 16px;
-  width: 16px;
-  height: 16px;
-  color: var(--ds-text-muted);
-}
-.cloud-chat-palette-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  font: inherit;
-  font-size: var(--text-md);
-  color: var(--ds-text-primary);
-}
-.cloud-chat-palette-input::placeholder { color: var(--ds-text-muted); }
-
-.cloud-chat-palette-hint,
-.cloud-chat-palette-foot kbd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  height: 20px;
-  padding: 0 5px;
-  border: 1px solid var(--ds-border);
-  background: var(--ds-surface-dim);
-  border-radius: var(--radius-sm);
-  font: inherit;
-  font-size: 10px;
-  font-family: var(--font-mono);
-  font-weight: var(--font-medium);
-  color: var(--ds-text-secondary);
-  text-transform: uppercase;
-}
-
-.cloud-chat-palette-results {
-  list-style: none;
-  padding: var(--space-2);
-  margin: 0;
-  overflow-y: auto;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-.cloud-chat-palette-results li {
-  padding: 9px var(--space-3);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  font-size: var(--text-sm);
-  color: var(--ds-text-primary);
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  border: 1px solid transparent;
-}
-.cloud-chat-palette-results li:hover,
-.cloud-chat-palette-results li.is-selected {
-  background: var(--ds-accent-info-bg);
-  border-color: var(--ds-accent-info-line);
-  color: var(--ds-accent-info-ink);
-}
-.cloud-chat-palette-results .cloud-chat-palette-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.cloud-chat-palette-results .cloud-chat-palette-meta {
-  flex: 0 0 auto;
-  font-size: var(--text-xs);
-  color: var(--ds-text-muted);
-}
-.cloud-chat-palette-results .cloud-chat-palette-empty {
-  padding: var(--space-4);
-  text-align: center;
-  color: var(--ds-text-muted);
-  font-size: var(--text-sm);
-}
-.cloud-chat-palette-results .cloud-chat-palette-empty:hover {
-  background: transparent;
-  border-color: transparent;
-  cursor: default;
-}
-
-.cloud-chat-palette-foot {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-2) var(--space-4);
-  border-top: 1px solid var(--ds-border);
-  font-size: var(--text-xs);
-  color: var(--ds-text-muted);
-}
-.cloud-chat-palette-foot span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-@keyframes cloudchat-palette-in {
-  from { opacity: 0; transform: translateY(-6px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cloud-chat-palette { animation: none; }
 }
 
 /* ---------- Touch-device hover fallback ----------
@@ -6006,9 +5847,6 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   bottom: calc(100% + 4px);
 }
 .cloud-chat-agent-select-menu[hidden] { display: none; }
-/* It opened with no animation at all, while both of its sibling popovers on
-   this page (`.cloud-chat-plus-menu`, `.cloud-chat-palette`) animate and both
-   carry a reduced-motion guard. Same treatment, same guard. */
 .cloud-chat-agent-select-menu:not([hidden]) {
   animation: cloudChatAgentSelectIn var(--ds-motion-fast, 120ms) var(--ds-ease-enter, ease-out);
 }

@@ -3,7 +3,7 @@
 
   Pages opt in with `{% extends 'base_ds.html' %}`. Until then, pages
   continue extending `base.html`, which carries the production global
-  JS (undo toast, modal Esc handler, command palette, admin keyboard
+  JS (undo toast, modal Esc handler, admin keyboard
   shortcuts). Migration prerequisite: factor that inline JS out of
   base.html into `_app_scripts.html` so both base layouts can include
   it. Do that before migrating any page that relies on those features.
@@ -234,10 +234,6 @@
        don't load on every page. #}
     {% block extra_scripts %}{% endblock %}
 
-    {# Global app helpers (undo toast, modal Esc, command palette, admin
-       keyboard shortcuts). Same partial that `base.html` includes — so
-       pages migrated from base.html → base_ds.html keep parity with
-       zero behaviour drift. #}
     {% include "_app_scripts.html" %}
     {# Tour engine boot — lazy: only import tour.js when a pending tour resume
        is possible for the current page (a cross-page hop always leaves a

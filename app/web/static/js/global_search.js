@@ -1,242 +1,490 @@
-/* Global search — combobox over GET /api/knowledge/search (K2, #797).
-   Wires the #global-search input + #globalSearchResults listbox in the rail
-   chrome (`_app_rail.html`). The markup shipped on the topnav chrome first;
-   when that was retired (Wave 0, 2026-08) the box moved into the rail with
-   the same two ids, so this module's binding is unchanged — only the result
-   rows' classes carry the rail's prefix now (`.rail-search-*`, rail.css).
-   The null-guard below stays: the rail is gated on `session.user`, so an
-   unauthenticated page loads this script with nothing to bind to.
-   Debounces input, groups results by type (Tables /
-   Knowledge / Documents), and links each hit to its detail page:
-     - table     -> /catalog/t/<table_id> (falls back to /catalog)
-     - metric    -> /semantic-layer?tab=all_metrics   (#1108, retargeted #1707)
-     - glossary  -> /semantic-layer?tab=all_glossary  (#1108, retargeted #1707)
-     - knowledge -> /corporate-memory
-     - chunk     -> /library
-     - plugin    -> /marketplace/curated/<marketplace_id>/<name>  (#1956 item 5)
-   All API-derived strings are set via textContent — never innerHTML — so a
-   malicious document title / table name can't inject markup.
-   No global hotkey: Cmd/Ctrl-K is already the admin/chat command palette. */
 (function () {
-    "use strict";
+  "use strict";
 
-    var input = document.getElementById("global-search");
-    var panel = document.getElementById("globalSearchResults");
-    if (!input || !panel) return;
+  const dialog = document.getElementById("agnes-search");
+  const input = document.getElementById("global-search");
+  const list = document.getElementById("globalSearchResults");
+  if (!dialog || !input || !list || typeof dialog.showModal !== "function") return;
 
-    var DEBOUNCE_MS = 250;
-    var MIN_CHARS = 2;
+  const askLabel = dialog.dataset.askLabel || "";
+  const canChat = dialog.dataset.canChat === "1";
+  const canArtifacts = dialog.dataset.canArtifacts === "1";
+  const canAgents = dialog.dataset.canAgents === "1";
+  const pages = readPages();
+  const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || "");
 
-    var GROUPS = [
-        { type: "table", heading: "Tables" },
-        { type: "metric", heading: "Metrics" },
-        { type: "glossary", heading: "Glossary" },
-        { type: "plugin", heading: "Plugins" },
-        { type: "knowledge", heading: "Knowledge" },
-        { type: "chunk", heading: "Documents" },
-    ];
-    var TYPE_LABELS = {
-        table: "Table",
-        metric: "Metric",
-        glossary: "Term",
-        plugin: "Plugin",
-        knowledge: "Knowledge",
-        chunk: "Document",
-    };
+  const DEBOUNCE_MS = 200;
+  const SERVER_MIN_CHARS = 2;
+  const KNOWLEDGE_LABELS = { table: "Table", metric: "Metric", glossary: "Term", knowledge: "Knowledge", chunk: "Document" };
+  const ICONS = {
+    ask: '<path d="M12 3.5 13.9 9 19.5 12 13.9 15 12 20.5 10.1 15 4.5 12 10.1 9z"/>',
+    page: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    chat: '<path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l.9-4.4A8 8 0 1 1 20 12Z"/>',
+    agent: '<rect x="4" y="8" width="16" height="12" rx="3.5"/><path d="M12 4.2v3.8M9.3 13.5h.01M14.7 13.5h.01"/>',
+    artifact: '<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M8 9h8M8 13h8M8 17h4"/>',
+    library: '<path d="M6 3h8l4 4v14H6z"/><path d="M13 3v5h5"/>',
+    data: '<ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6"/>',
+  };
 
-    var debounceTimer = null;
-    var activeController = null;
+  let chatsPromise = null;
+  let agentsPromise = null;
+  let suggestionsPromise = null;
+  let chats = [];
+  let agents = [];
+  let suggestions = [];
+  let server = emptyServer();
+  let controller = null;
+  let debounceTimer = null;
+  let generation = 0;
+  let rows = [];
+  let active = 0;
+  let moved = false;
+  let returnFocus = null;
 
-    function hrefFor(hit) {
-        if (hit.type === "table") {
-            return hit.table_id ? "/catalog/t/" + encodeURIComponent(hit.table_id) : "/catalog";
-        }
-        // The flat registries are tabs of the model list since #1707 N5. The
-        // TAB rides the query string, not a fragment: a fragment never reaches
-        // the server, so `#metrics` could only ever have been a client-side
-        // hint and the old /catalog/semantics 308 cannot read it.
-        if (hit.type === "metric") return "/semantic-layer?tab=all_metrics";
-        if (hit.type === "glossary") return "/semantic-layer?tab=all_glossary";
-        if (hit.type === "plugin") {
-            // The plugin's own page — the same href the Library's plugin band
-            // links to. Each half of the `<marketplace_id>/<name>` path is
-            // encoded separately so the separator survives; a plugin with no
-            // marketplace falls back to the band itself.
-            var mid = hit.marketplace_id;
-            var nm = hit.slug || hit.name;
-            if (mid && nm) {
-                return "/marketplace/curated/" + encodeURIComponent(mid) + "/" + encodeURIComponent(nm);
-            }
-            return "/library?section=plugin";
-        }
-        if (hit.type === "knowledge") return "/corporate-memory";
-        if (hit.type === "chunk") return "/library";
-        return "#";
+  document.querySelectorAll("[data-search-shortcut]").forEach((el) => {
+    el.textContent = isMac ? "⌘K" : "Ctrl K";
+  });
+
+  function readPages() {
+    const el = document.getElementById("agnes-search-pages");
+    try {
+      const parsed = JSON.parse(el ? el.textContent : "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+      return [];
     }
+  }
 
-    function titleFor(hit) {
-        if (hit.type === "table") return hit.name || "Untitled table";
-        if (hit.type === "metric") return hit.display_name || hit.name || "Metric";
-        if (hit.type === "glossary") return hit.term || "Term";
-        if (hit.type === "plugin") return hit.display_name || hit.name || "Plugin";
-        if (hit.type === "knowledge") return hit.title || "Untitled";
-        if (hit.type === "chunk") return hit.filename || "Document";
-        return "";
-    }
+  function emptyServer() {
+    return { query: "", pending: false, failed: false, knowledge: [], library: [], artifacts: [] };
+  }
 
-    /* Second line, for the two DEFINITION types only.
+  function getJSON(url, signal) {
+    return fetch(url, { credentials: "same-origin", signal: signal }).then((r) => {
+      if (!r.ok) throw new Error("http_" + r.status);
+      return r.json();
+    });
+  }
 
-       Looking a term up is a complete job in itself — "what do we mean by
-       active account?" — and it was the one job this panel could finish on the
-       spot but didn't: it showed the word you had just typed, as a link to a
-       page you then had to scan for it. The API has carried the answer the
-       whole time (`definition` on a glossary hit, `description` on a metric),
-       so rendering it here ends the lookup in the dropdown and leaves the
-       navigation for people who want the surrounding page.
-
-       Deliberately not extended to the other three types. A table, a knowledge
-       item and a document are things you go TO; a snippet under them would be a
-       preview of a destination, which is a different (and much longer) piece of
-       text. Definitions are short by construction — the server already caps a
-       glossary definition at 280 chars — so this line stays one line. */
-    function definitionFor(hit) {
-        var text = "";
-        if (hit.type === "glossary") text = hit.definition || "";
-        else if (hit.type === "metric") text = hit.description || "";
-        return text.replace(/\s+/g, " ").trim();
-    }
-
-    function setExpanded(open) {
-        input.setAttribute("aria-expanded", open ? "true" : "false");
-    }
-
-    function closePanel() {
-        panel.setAttribute("hidden", "");
-        panel.textContent = "";
-        setExpanded(false);
-    }
-
-    function openPanel() {
-        panel.removeAttribute("hidden");
-        setExpanded(true);
-    }
-
-    function renderMessage(message) {
-        panel.textContent = "";
-        var el = document.createElement("div");
-        el.className = "rail-search-empty";
-        el.textContent = message;
-        panel.appendChild(el);
-        openPanel();
-    }
-
-    function renderResults(results) {
-        panel.textContent = "";
-        if (!results || !results.length) {
-            renderMessage("No results.");
-            return;
-        }
-        /* Group order is fixed — structured things first, prose last — with
-           one exception: when the caller typed something's NAME, the server
-           marks that hit `exact` and pins it to the top of the ranking, and a
-           fixed group order would put it back under three tables it did not
-           ask for. The group holding an exact match leads instead. Only that
-           group moves; everything after it keeps the usual order, so the
-           panel is not re-shuffled per keystroke for an ordinary query. */
-        var lead = null;
-        results.some(function (r) { if (r.exact) { lead = r.type; return true; } return false; });
-        var ordered = lead
-            ? GROUPS.filter(function (g) { return g.type === lead; }).concat(
-                  GROUPS.filter(function (g) { return g.type !== lead; }))
-            : GROUPS;
-
-        ordered.forEach(function (group) {
-            var hits = results.filter(function (r) { return r.type === group.type; });
-            if (!hits.length) return;
-            var heading = document.createElement("div");
-            heading.className = "rail-search-group";
-            heading.textContent = group.heading;
-            panel.appendChild(heading);
-            hits.forEach(function (hit) {
-                var row = document.createElement("a");
-                row.className = "rail-search-result";
-                row.setAttribute("role", "option");
-                row.href = hrefFor(hit);
-
-                /* Title (+ definition) stack on the left, badge pinned right.
-                   The wrapper is what lets a hit be two lines tall without the
-                   badge dropping under the title — the row stays one flex line
-                   of two children whether or not the second line is there. */
-                var mainEl = document.createElement("div");
-                mainEl.className = "rail-search-result-main";
-
-                var titleEl = document.createElement("span");
-                titleEl.className = "rail-search-result-title";
-                titleEl.textContent = titleFor(hit);
-                mainEl.appendChild(titleEl);
-
-                var definition = definitionFor(hit);
-                if (definition) {
-                    var defEl = document.createElement("span");
-                    defEl.className = "rail-search-result-def";
-                    /* textContent, like every other API-derived string here —
-                       a definition is admin/sync-authored text, not markup. */
-                    defEl.textContent = definition;
-                    mainEl.appendChild(defEl);
-                }
-
-                var badgeEl = document.createElement("span");
-                badgeEl.className = "rail-search-result-badge";
-                badgeEl.textContent = TYPE_LABELS[hit.type] || hit.type;
-
-                row.appendChild(mainEl);
-                row.appendChild(badgeEl);
-                panel.appendChild(row);
-            });
-        });
-        openPanel();
-    }
-
-    function runSearch(query) {
-        if (activeController) activeController.abort();
-        activeController = ("AbortController" in window) ? new AbortController() : null;
-        var url = "/api/knowledge/search?q=" + encodeURIComponent(query) + "&k=8";
-        fetch(url, {
-            credentials: "same-origin",
-            signal: activeController ? activeController.signal : undefined,
+  function loadChats() {
+    if (!canChat) return Promise.resolve();
+    if (!chatsPromise) {
+      chatsPromise = getJSON("/api/chat/sessions")
+        .then((data) => {
+          const all = Array.isArray(data) ? data : (data && data.sessions) || [];
+          chats = all.filter((s) => s && s.message_count !== 0);
         })
-            .then(function (r) {
-                if (!r.ok) throw new Error("http_" + r.status);
-                return r.json();
-            })
-            .then(function (data) {
-                renderResults(data && data.results);
-            })
-            .catch(function (err) {
-                if (err && err.name === "AbortError") return;
-                renderMessage("Search failed. Try again.");
-            });
+        .catch(() => {
+          chatsPromise = null;
+        });
     }
+    return chatsPromise;
+  }
 
-    input.addEventListener("input", function () {
-        var q = input.value.trim();
-        if (debounceTimer) clearTimeout(debounceTimer);
-        if (q.length < MIN_CHARS) {
-            closePanel();
-            return;
+  function loadAgents() {
+    if (!canAgents) return Promise.resolve();
+    if (!agentsPromise) {
+      agentsPromise = getJSON("/api/v1/agents")
+        .then((data) => {
+          agents = Array.isArray(data) ? data : (data && data.data) || [];
+        })
+        .catch(() => {
+          agentsPromise = null;
+        });
+    }
+    return agentsPromise;
+  }
+
+  function loadSuggestions() {
+    if (!canChat) return Promise.resolve();
+    if (!suggestionsPromise) {
+      suggestionsPromise = getJSON("/api/chat/suggestions")
+        .then((data) => {
+          const items = (data && data.items) || [];
+          suggestions = items
+            .filter((i) => i && i.label && i.action && i.action.kind === "prompt" && i.action.text)
+            .slice(0, 3);
+        })
+        .catch(() => {
+          suggestionsPromise = null;
+        });
+    }
+    return suggestionsPromise;
+  }
+
+  function words(query) {
+    return query.toLowerCase().split(/\s+/).filter(Boolean);
+  }
+
+  function matches(text, terms) {
+    const hay = String(text || "").toLowerCase();
+    return terms.every((t) => hay.indexOf(t) !== -1);
+  }
+
+  function looksLikeQuestion(query) {
+    return /\?\s*$/.test(query) || words(query).length >= 3;
+  }
+
+  function knowledgeHref(hit) {
+    if (hit.type === "table") return hit.table_id ? "/catalog/t/" + encodeURIComponent(hit.table_id) : "/catalog";
+    if (hit.type === "metric") return "/semantic-layer?tab=all_metrics";
+    if (hit.type === "glossary") return "/semantic-layer?tab=all_glossary";
+    if (hit.type === "knowledge") return "/corporate-memory";
+    if (hit.type === "chunk") return "/library";
+    return null;
+  }
+
+  function knowledgeTitle(hit) {
+    if (hit.type === "table") return hit.name || "Untitled table";
+    if (hit.type === "metric") return hit.display_name || hit.name || "Metric";
+    if (hit.type === "glossary") return hit.term || "Term";
+    if (hit.type === "knowledge") return hit.title || "Untitled";
+    if (hit.type === "chunk") return hit.filename || "Document";
+    return "";
+  }
+
+  function knowledgeSub(hit) {
+    const text = hit.type === "glossary" ? hit.definition : hit.type === "metric" ? hit.description : "";
+    return String(text || "").replace(/\s+/g, " ").trim();
+  }
+
+  function runServerSearch(query) {
+    if (controller) controller.abort();
+    controller = "AbortController" in window ? new AbortController() : null;
+    const signal = controller ? controller.signal : undefined;
+    const mine = ++generation;
+    const q = encodeURIComponent(query);
+    server = emptyServer();
+    server.query = query;
+    server.pending = true;
+    const tasks = [
+      getJSON("/api/knowledge/search?q=" + q + "&k=8", signal).then((data) => {
+        server.knowledge = ((data && data.results) || []).filter((hit) => KNOWLEDGE_LABELS[hit.type] && knowledgeHref(hit));
+      }),
+      getJSON("/api/library?query=" + q + "&limit=5", signal).then((data) => {
+        const found = [];
+        ((data && data.tabs) || []).forEach((tab) => {
+          (tab.sections || []).forEach((section) => {
+            (section.rows || []).forEach((row) => {
+              if (row && row.name && row.detail_path) found.push({ row: row, section: section.label || "" });
+            });
+          });
+        });
+        server.library = found.slice(0, 6);
+      }),
+    ];
+    if (canArtifacts) {
+      tasks.push(
+        getJSON("/api/artifacts?q=" + q + "&limit=5&include_trashed=false", signal).then((data) => {
+          server.artifacts = ((data && data.data) || []).filter((a) => a && a.id);
+        })
+      );
+    }
+    Promise.allSettled(tasks).then((results) => {
+      if (mine !== generation) return;
+      server.pending = false;
+      server.failed = results.every((r) => r.status === "rejected");
+      render();
+    });
+  }
+
+  function chatRow(s) {
+    return {
+      key: "chat:" + s.id,
+      icon: "chat",
+      title: s.title || "Untitled chat",
+      where: "Chat",
+      href: "/chat?session=" + encodeURIComponent(s.id),
+      chatId: s.id,
+    };
+  }
+
+  function askRow(text, label) {
+    return {
+      key: "ask:" + text,
+      icon: "ask",
+      kicker: askLabel,
+      title: label || text,
+      where: "Chat",
+      href: "/chat?q=" + encodeURIComponent(text),
+      ask: true,
+    };
+  }
+
+  function pageRow(p) {
+    return { key: "page:" + p.href, icon: "page", title: p.label, where: p.where, href: p.href };
+  }
+
+  function buildGroups(query) {
+    const groups = [];
+    const terms = words(query);
+    if (!terms.length) {
+      if (canChat && suggestions.length) {
+        groups.push({ label: askLabel, rows: suggestions.map((s) => askRow(s.action.text, s.label)) });
+      }
+      const recent = chats.slice(0, 5).map(chatRow);
+      if (recent.length) groups.push({ label: "Recent chats", rows: recent });
+      const primary = pages.filter((p) => p.where === "Page" && p.label.indexOf("›") === -1).map(pageRow);
+      if (primary.length) groups.push({ label: "Go to", rows: primary });
+      return groups;
+    }
+    const question = canChat && looksLikeQuestion(query);
+    if (question) groups.push({ label: askLabel, rows: [askRow(query)] });
+    const pageHits = pages
+      .filter((p) => matches(p.label + " " + p.where, terms))
+      .sort((a, b) => {
+        const first = terms[0];
+        const aw = a.label.toLowerCase().indexOf(first) === 0 ? 0 : 1;
+        const bw = b.label.toLowerCase().indexOf(first) === 0 ? 0 : 1;
+        return aw - bw;
+      })
+      .slice(0, 6)
+      .map(pageRow);
+    if (pageHits.length) groups.push({ label: "Pages", rows: pageHits });
+    const chatHits = chats.filter((s) => matches(s.title, terms)).slice(0, 5).map(chatRow);
+    if (chatHits.length) groups.push({ label: "Chats", rows: chatHits });
+    const agentHits = agents
+      .filter((a) => matches((a.name || "") + " " + (a.description || ""), terms))
+      .slice(0, 5)
+      .map((a) => ({
+        key: "agent:" + a.id,
+        icon: "agent",
+        title: a.name || a.slug || "Agent",
+        sub: a.description || "",
+        where: "Agent",
+        href: "/agents?open=" + encodeURIComponent(a.id),
+      }));
+    if (agentHits.length) groups.push({ label: "Agents", rows: agentHits });
+    if (server.query === query) {
+      const artifactRows = server.artifacts.map((a) => ({
+        key: "artifact:" + a.id,
+        icon: "artifact",
+        title: a.title || "Untitled artifact",
+        sub: a.owner_name ? "By " + a.owner_name : "",
+        where: "Artifact",
+        href: "/artifacts/" + encodeURIComponent(a.id),
+      }));
+      if (artifactRows.length) groups.push({ label: "Artifacts", rows: artifactRows });
+      const libraryRows = server.library.map((item) => ({
+        key: "library:" + item.row.key,
+        icon: "library",
+        title: item.row.name,
+        sub: item.row.description || "",
+        where: item.section,
+        href: item.row.detail_path,
+      }));
+      if (libraryRows.length) groups.push({ label: "Library", rows: libraryRows });
+      const knowledgeRows = server.knowledge.map((hit, i) => ({
+        key: "knowledge:" + hit.type + ":" + i + ":" + knowledgeTitle(hit),
+        icon: "data",
+        title: knowledgeTitle(hit),
+        sub: knowledgeSub(hit),
+        where: KNOWLEDGE_LABELS[hit.type],
+        href: knowledgeHref(hit),
+      }));
+      if (knowledgeRows.length) groups.push({ label: "Data and knowledge", rows: knowledgeRows });
+    }
+    if (canChat && !question) groups.push({ label: askLabel, rows: [askRow(query)] });
+    return groups;
+  }
+
+  function icon(name) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "agnes-search-row-ico");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.7");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    svg.innerHTML = ICONS[name] || ICONS.page;
+    return svg;
+  }
+
+  function note(text) {
+    const el = document.createElement("div");
+    el.className = "agnes-search-note";
+    el.textContent = text;
+    return el;
+  }
+
+  function render() {
+    const query = input.value.trim();
+    const previous = moved && rows[active] ? rows[active].key : null;
+    const groups = buildGroups(query);
+    rows = [];
+    list.textContent = "";
+    groups.forEach((group, gi) => {
+      const wrap = document.createElement("div");
+      wrap.setAttribute("role", "group");
+      const heading = document.createElement("div");
+      heading.className = "agnes-search-group";
+      heading.id = "agnes-search-group-" + gi;
+      heading.textContent = group.label;
+      wrap.setAttribute("aria-labelledby", heading.id);
+      wrap.appendChild(heading);
+      group.rows.forEach((row) => {
+        const index = rows.length;
+        const el = document.createElement("a");
+        el.className = "agnes-search-row" + (row.ask ? " agnes-search-row--ask" : "");
+        el.id = "agnes-search-opt-" + index;
+        el.href = row.href;
+        el.setAttribute("role", "option");
+        el.setAttribute("aria-selected", "false");
+        el.tabIndex = -1;
+        el.appendChild(icon(row.icon));
+        const main = document.createElement("span");
+        main.className = "agnes-search-row-main";
+        if (row.kicker) {
+          const kicker = document.createElement("span");
+          kicker.className = "agnes-search-row-sub";
+          kicker.textContent = row.kicker;
+          main.appendChild(kicker);
         }
-        debounceTimer = setTimeout(function () { runSearch(q); }, DEBOUNCE_MS);
-    });
-
-    input.addEventListener("keydown", function (e) {
-        if (e.key === "Escape") {
-            closePanel();
-            input.blur();
+        const title = document.createElement("span");
+        title.className = "agnes-search-row-title";
+        title.textContent = row.title;
+        main.appendChild(title);
+        if (row.sub) {
+          const sub = document.createElement("span");
+          sub.className = "agnes-search-row-sub";
+          sub.textContent = row.sub;
+          main.appendChild(sub);
         }
+        el.appendChild(main);
+        if (row.where) {
+          const where = document.createElement("span");
+          where.className = "agnes-search-row-where";
+          where.textContent = row.where;
+          el.appendChild(where);
+        }
+        el.addEventListener("mousemove", () => {
+          if (active === index) return;
+          moved = true;
+          setActive(index, false);
+        });
+        el.addEventListener("click", (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+          e.preventDefault();
+          choose(index);
+        });
+        wrap.appendChild(el);
+        row.el = el;
+        rows.push(row);
+      });
+      list.appendChild(wrap);
     });
+    const terms = words(query);
+    const searching = query.length >= SERVER_MIN_CHARS && (server.query !== query || server.pending);
+    if (searching) list.appendChild(note("Searching…"));
+    else if (terms.length && server.failed && server.query === query) list.appendChild(note("Some results could not be loaded. Try again."));
+    if (!rows.length && !searching) list.appendChild(note(terms.length ? "No matches." : "Nothing to show yet."));
+    const keep = previous ? rows.findIndex((r) => r.key === previous) : -1;
+    setActive(keep >= 0 ? keep : 0, false);
+  }
 
-    document.addEventListener("click", function (e) {
-        if (panel.contains(e.target) || e.target === input) return;
-        closePanel();
+  function setActive(index, scroll) {
+    if (rows[active] && rows[active].el) rows[active].el.setAttribute("aria-selected", "false");
+    active = rows.length ? Math.max(0, Math.min(index, rows.length - 1)) : 0;
+    const row = rows[active];
+    if (row && row.el) {
+      row.el.setAttribute("aria-selected", "true");
+      input.setAttribute("aria-activedescendant", row.el.id);
+      if (scroll) row.el.scrollIntoView({ block: "nearest" });
+    } else {
+      input.removeAttribute("aria-activedescendant");
+    }
+  }
+
+  function choose(index) {
+    const row = rows[index];
+    if (!row) return;
+    if (row.chatId) {
+      const event = new CustomEvent("agnes:open-chat", { cancelable: true, detail: { id: row.chatId } });
+      if (!document.dispatchEvent(event)) {
+        close();
+        return;
+      }
+    }
+    close();
+    window.location.assign(row.href);
+  }
+
+  function scheduleServer() {
+    const query = input.value.trim();
+    if (debounceTimer) clearTimeout(debounceTimer);
+    if (query.length < SERVER_MIN_CHARS) {
+      if (controller) controller.abort();
+      generation++;
+      server = emptyServer();
+      return;
+    }
+    debounceTimer = setTimeout(() => runServerSearch(query), DEBOUNCE_MS);
+  }
+
+  function open() {
+    if (dialog.open) return;
+    returnFocus = document.activeElement;
+    input.value = "";
+    server = emptyServer();
+    rows = [];
+    active = 0;
+    moved = false;
+    dialog.showModal();
+    input.focus();
+    render();
+    Promise.all([loadChats(), loadAgents(), loadSuggestions()]).then(() => {
+      if (dialog.open) render();
     });
+  }
+
+  function close() {
+    if (dialog.open) dialog.close();
+  }
+
+  dialog.addEventListener("close", () => {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    if (controller) controller.abort();
+    generation++;
+    if (returnFocus && typeof returnFocus.focus === "function" && document.contains(returnFocus)) returnFocus.focus();
+    returnFocus = null;
+  });
+
+  dialog.addEventListener("click", (e) => {
+    if (e.target === dialog) close();
+  });
+
+  input.addEventListener("input", () => {
+    moved = false;
+    render();
+    scheduleServer();
+  });
+
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      moved = true;
+      setActive(active + 1, true);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      moved = true;
+      setActive(active - 1, true);
+    } else if (e.key === "Enter" && !e.isComposing) {
+      e.preventDefault();
+      choose(active);
+    }
+  });
+
+  document.querySelectorAll("#rail-search-trigger").forEach((trigger) => {
+    trigger.addEventListener("click", open);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+    if (e.key !== "k" && e.key !== "K") return;
+    e.preventDefault();
+    if (dialog.open) close();
+    else open();
+  });
 })();

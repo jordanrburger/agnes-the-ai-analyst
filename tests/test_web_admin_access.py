@@ -215,12 +215,9 @@ class TestAccessIsInTheNav:
     def test_the_page_renders_the_nav_row_as_active(self, seeded_app):
         c = seeded_app["client"]
         body = with_module(c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text)
-        nav = body.split('<aside class="admin-nav"', 1)[1].split("</aside>", 1)[0]
-        # The sidebar's active row is the Access DESTINATION, and only it — no
-        # item row anywhere else in the column is lit.
-        assert nav.count("is-active") == 1
-        assert 'class="admin-nav__link admin-nav__link--dest is-active"' in nav
-        assert 'href="/admin/access"' in nav
+        nav = body.split('class="rail-nav rail-admin-nav"', 1)[1].split('class="rail-overflow"', 1)[0]
+        assert re.findall(r'<a class="rail-i on" href="([^"]+)"', nav) == ["/admin/access"]
+        assert "rail-admin-group__link on" not in nav
         # No strip at all now: the page's three readings are one switch on
         # the list. The sidebar row is still the thing that says where you
         # are, and it lights off the section key rather than an entry href.

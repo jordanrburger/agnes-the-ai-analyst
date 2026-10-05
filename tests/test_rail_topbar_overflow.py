@@ -147,7 +147,7 @@ class TestOnlyTheOverflowSetIsHiddenInTopbar:
     the visible bar — has to be a deliberate edit to this list.
     """
 
-    OVERFLOW = {"nav-chats", "nav-agents", "nav-connect"}
+    OVERFLOW = {"nav-chats", "nav-agents"}
 
     def _hidden_ids_in_topbar(self) -> set[str]:
         block = _topbar_block(RAIL_CSS.read_text())
@@ -233,7 +233,7 @@ class TestActiveStateSurvivesHiding:
     the same `_path` / `_on_agents` checks those rows already use, pinned
     against the REAL template expression so the two cannot drift apart."""
 
-    EXPECTED_EXPR = "{% if _path.startswith('/chats') or _on_agents or _path == '/how-it-works' %} on{% endif %}"
+    EXPECTED_EXPR = "{% if _path.startswith('/chats') or _on_agents %} on{% endif %}"
 
     def test_template_uses_this_exact_expression(self):
         src = RAIL_TEMPLATE.read_text()
@@ -257,13 +257,6 @@ class TestActiveStateSurvivesHiding:
 
     def test_active_on_agents(self):
         cls = self._render_class(_path="/agents", _on_agents=True)
-        assert "on" in cls.split()
-
-    def test_active_on_connect(self):
-        """`#nav-connect` ("Take <brand> to your tools", /how-it-works) is the
-        third row in the menu; without this the page showed no current
-        destination anywhere in the bar (Devin Review on #2524)."""
-        cls = self._render_class(_path="/how-it-works", _on_agents=False)
         assert "on" in cls.split()
 
     def test_not_active_elsewhere(self):
@@ -328,7 +321,7 @@ class TestOverflowIsOnePanel:
         assert 'id="rail-overflow-panel"' in html, "no panel container in the template"
         panel = html[html.index('id="rail-overflow-panel"') :]
         panel = panel[: panel.index("</div>")]
-        for row_id in ("nav-chats", "nav-agents", "nav-connect"):
+        for row_id in ("nav-chats", "nav-agents"):
             assert row_id not in panel, (
                 f"#{row_id} is written inside the panel markup — the rows are MOVED "
                 "into it by the script, and a second copy here would render the "
