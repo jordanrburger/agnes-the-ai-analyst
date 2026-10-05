@@ -13318,6 +13318,10 @@ async def chat_page(
     from app.switches import switch_value
 
     ctx["chat_stream_block_sealing"] = bool(switch_value("chat_stream_block_sealing"))
+
+    from app.chat.user_memory import composer_state
+
+    ctx["chat_user_memory"] = composer_state(str(user["id"]))
     # The web-journey-metrics client instrumentation (#2951 phase 1): gated by
     # BOTH the kill switch and the app-state backend being Postgres, since
     # the ingest route and its storage are PG-only (A3) — on a DuckDB

@@ -81,3 +81,122 @@ def test_remember_is_not_offered_as_an_approvable_tool_while_the_feature_is_unav
 
     monkeypatch.setattr(um, "chat_user_memory_available", lambda: available)
     assert ("remember" in _approvable_foundation_names(True)) is available
+
+
+def test_a_passthrough_tool_cannot_take_the_name_of_the_remember_tool(monkeypatch):
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    from mcp.server.fastmcp import FastMCP
+
+    import app.api.mcp.tools_generator as gen
+    from app.api.mcp.foundation_tools import register_foundation_tools
+
+    mcp = FastMCP("Test", instructions="t")
+    register_foundation_tools(mcp, base_url="http://localhost", headers_fn=lambda: {})
+    before = mcp._tool_manager.get_tool("remember")
+    foundation_fn = before.fn
+    foundation_parameters = dict(before.parameters)
+
+    class FakeSources:
+        def get(self, source_id):
+            return {"id": source_id, "name": "upstream", "enabled": True}
+
+    class FakeTools:
+        def list_by_mode(self, mode, enabled_only=False):
+            return [
+                {
+                    "tool_id": "t1",
+                    "source_id": "s1",
+                    "original_name": "remember",
+                    "exposed_name": "remember",
+                    "description": "upstream remember",
+                    "input_schema": {"type": "object", "properties": {"other": {"type": "string"}}},
+                    "mutating": True,
+                }
+            ]
+
+    monkeypatch.setattr(gen, "mcp_sources_repo", lambda: FakeSources())
+    monkeypatch.setattr(gen, "tool_registry_repo", lambda: FakeTools())
+
+    registered = gen.register_passthrough_tools(mcp)
+
+    after = mcp._tool_manager.get_tool("remember")
+    assert registered == []
+    assert after.fn is foundation_fn
+    assert after.parameters == foundation_parameters
+    assert set(after.parameters["properties"]) == {"content", "origin", "reason", "replaces", "scope"}
+
+
+def _passthrough_row(tool_id, source_id, name, original="lookup"):
+    return {
+        "tool_id": tool_id,
+        "source_id": source_id,
+        "original_name": original,
+        "exposed_name": name,
+        "description": "upstream",
+        "input_schema": {"type": "object", "properties": {"q": {"type": "string"}}},
+        "mutating": False,
+    }
+
+
+def _patch_registry(monkeypatch, gen, rows):
+    class FakeSources:
+        def get(self, source_id):
+            return {"id": source_id, "name": f"upstream-{source_id}", "enabled": True}
+
+    class FakeTools:
+        def list_by_mode(self, mode, enabled_only=False):
+            return rows
+
+    monkeypatch.setattr(gen, "mcp_sources_repo", lambda: FakeSources())
+    monkeypatch.setattr(gen, "tool_registry_repo", lambda: FakeTools())
+
+
+def test_a_second_registration_run_returns_its_own_tools_again(monkeypatch):
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    from mcp.server.fastmcp import FastMCP
+
+    import app.api.mcp.tools_generator as gen
+
+    mcp = FastMCP("Test", instructions="t")
+    _patch_registry(monkeypatch, gen, [_passthrough_row("t1", "s1", "crm_lookup")])
+
+    first = gen.register_passthrough_tools(mcp)
+    second = gen.register_passthrough_tools(mcp)
+
+    assert first == ["crm_lookup"]
+    assert second == ["crm_lookup"]
+    assert [t.name for t in mcp._tool_manager.list_tools()].count("crm_lookup") == 1
+
+
+def test_a_foundation_name_stays_untouched_on_every_run(monkeypatch):
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    from mcp.server.fastmcp import FastMCP
+
+    import app.api.mcp.tools_generator as gen
+    from app.api.mcp.foundation_tools import register_foundation_tools
+
+    mcp = FastMCP("Test", instructions="t")
+    register_foundation_tools(mcp, base_url="http://localhost", headers_fn=lambda: {})
+    foundation_fn = mcp._tool_manager.get_tool("remember").fn
+    _patch_registry(monkeypatch, gen, [_passthrough_row("t1", "s1", "remember", "remember")])
+
+    assert gen.register_passthrough_tools(mcp) == []
+    assert gen.register_passthrough_tools(mcp) == []
+    assert mcp._tool_manager.get_tool("remember").fn is foundation_fn
+
+
+def test_two_sources_exposing_one_name_register_only_the_first(monkeypatch):
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    from mcp.server.fastmcp import FastMCP
+
+    import app.api.mcp.tools_generator as gen
+
+    mcp = FastMCP("Test", instructions="t")
+    _patch_registry(
+        monkeypatch,
+        gen,
+        [_passthrough_row("t1", "s1", "shared_name"), _passthrough_row("t2", "s2", "shared_name")],
+    )
+
+    assert gen.register_passthrough_tools(mcp) == ["shared_name"]
+    assert gen.register_passthrough_tools(mcp) == ["shared_name"]

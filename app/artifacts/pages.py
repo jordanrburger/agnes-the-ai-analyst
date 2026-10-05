@@ -1314,7 +1314,7 @@ older version may no longer match this text.</p>
 </div>
 </div>
 </div>
-<ul class="rv-chips" id="rv-chips" aria-label="Active people filters"></ul>
+<ul class="rv-chips" id="rv-chips" aria-label="Active filters"></ul>
 <p class="err" id="rv-error" hidden></p>
 <p class="empty" id="rv-empty" hidden>No comments yet.</p>
 <p class="empty" id="rv-nomatch" hidden>No threads match these filters.</p>

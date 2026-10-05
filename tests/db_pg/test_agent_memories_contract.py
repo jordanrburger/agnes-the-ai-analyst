@@ -103,6 +103,34 @@ def test_count_recent_excludes_older_rows(repo):
     assert repo.count_recent("a1", since) == 0
 
 
+def test_approve_with_content_replaces_the_text(repo):
+    repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="old", source_session_id="c1")
+    repo.approve("m1", content="New text")
+    row = repo.get("m1")
+    assert row["status"] == "active" and row["content"] == "New text"
+
+
+def test_approve_without_content_leaves_the_text(repo):
+    repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="old", source_session_id="c1")
+    repo.approve("m1")
+    assert repo.get("m1")["content"] == "old"
+
+
+def test_revert_returns_an_approved_note_to_pending(repo):
+    repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="old", source_session_id="c1")
+    repo.approve("m1")
+    repo.revert("m1")
+    row = repo.get("m1")
+    assert row["status"] == "pending" and row["activated_at"] is None
+    assert repo.list_active("a1") == []
+
+
+def test_revert_is_noop_if_not_active(repo):
+    repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="old", source_session_id="c1")
+    repo.revert("m1")
+    assert repo.get("m1")["status"] == "pending"
+
+
 def test_approve_is_noop_if_not_pending(repo):
     repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id="c1", status="active")
     row_before = repo.get("m1")
@@ -330,6 +358,22 @@ def test_pg_a_late_replacement_retires_the_whole_chain_that_replaced_its_target(
     assert active == ["late", "other"]
 
 
+def test_pg_reverting_a_late_replacement_restores_the_note_it_retired(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="first", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+    repo.create(id="second", agent_id="a1", owner_user_id="u1", content="kg", source_session_id="c2", replaces_id="old")
+    repo.approve("first")
+    repo.approve("second")
+
+    repo.revert("second")
+
+    assert repo.get("second")["status"] == "pending"
+    assert repo.get("first")["status"] == "active"
+    assert repo.get("old")["status"] == "archived"
+
+
 def test_pg_approve_waits_for_another_writer_holding_the_agents_memory_lock(repo):
     if not hasattr(repo, "_engine"):
         pytest.skip("PG side only")
@@ -370,6 +414,31 @@ def test_pg_an_auto_replacement_retires_the_whole_chain_that_replaced_its_target
         replaces_id="old",
     )
     assert [m["id"] for m in repo.list_for_agent("a1", status="active")] == ["auto"]
+
+
+def test_pg_revert_waits_for_another_writer_holding_the_agents_memory_lock(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    import threading
+
+    import sqlalchemy as sa
+
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="new", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+    repo.approve("new")
+
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext('agent-memories:' || :agent_id))"), {"agent_id": "a1"}
+        )
+        worker = threading.Thread(target=repo.revert, args=("new",))
+        worker.start()
+        worker.join(timeout=1.0)
+        assert worker.is_alive(), "revert ran while another writer held the agent's memory lock"
+        assert repo.get("new")["status"] == "active"
+    worker.join(timeout=10)
+    assert repo.get("new")["status"] == "pending"
+    assert repo.get("old")["status"] == "active"
 
 
 def test_pg_an_approval_that_waited_for_the_lock_is_stamped_after_the_wait(repo):
