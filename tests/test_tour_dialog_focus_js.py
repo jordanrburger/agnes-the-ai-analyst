@@ -89,10 +89,11 @@ TRAP_SOURCE = "\n".join(
         _const_source("FOCUSABLE_SELECTOR"),
         _fn_source("_isShown"),
         _fn_source("_tabbableWithin"),
+        _fn_source("_spotlightAnchors"),
         _fn_source("_trapTargets"),
         _const_source("NESTED_OVERLAY_SELECTOR"),
         _fn_source("_nestedOverlays"),
-        _fn_source("_inModalOverlay"),
+        _fn_source("_modalOverlayHolding"),
         _fn_source("_syncYield"),
         _fn_source("_trapTab"),
         _fn_source("_escapeBelongsToPage"),
@@ -381,18 +382,46 @@ console.log(JSON.stringify({ first, second }));
     assert r == {"first": True, "second": True}
 
 
-def test_tab_inside_a_dialog_opened_from_an_interactive_spotlight_is_left_to_the_dialog():
+def test_tab_inside_a_dialog_opened_from_an_interactive_spotlight_cycles_within_the_dialog():
     r = _trap(
         OPEN_OVERLAYS
         + """
 const s = makeActive(true); let _active = s.active;
 const d = openShareDialog();
 d.first.focus();
-const e = keyEvent('Tab'); _onKeyDown(e);
-console.log(JSON.stringify({ prevented: e.prevented, stayed: document.activeElement === d.first }));
+const forward = keyEvent('Tab'); _onKeyDown(forward);
+const toSecond = document.activeElement === d.second;
+d.save.focus();
+_onKeyDown(keyEvent('Tab'));
+const wrapped = document.activeElement === d.first;
+_onKeyDown(keyEvent('Tab', true));
+const reversed = document.activeElement === d.save;
+console.log(JSON.stringify({ prevented: forward.prevented, toSecond, wrapped, reversed }));
 """
     )
-    assert r == {"prevented": False, "stayed": True}
+    assert r == {"prevented": True, "toSecond": True, "wrapped": True, "reversed": True}
+
+
+def test_a_menu_inside_the_spotlight_is_visited_once_and_does_not_make_the_tour_step_aside():
+    r = _trap(
+        """
+const s = makeActive(true); let _active = s.active;
+body.appendChild(s.anchor);
+s.menu.hidden = false;
+s.plus.focus();
+_onKeyDown(keyEvent('Tab'));
+const toCard = document.activeElement === s.end;
+const visited = [];
+for (let i = 0; i < 5; i++) { _onKeyDown(keyEvent('Tab')); visited.push(document.activeElement); }
+_syncYield();
+console.log(JSON.stringify({
+  toCard,
+  menuItemVisits: visited.filter((el) => el === s.menuItem).length,
+  yielding: rootClasses.has('tour-yielding'),
+}));
+"""
+    )
+    assert r == {"toCard": True, "menuItemVisits": 1, "yielding": False}
 
 
 def test_a_dialog_does_not_open_the_trap_on_an_informational_step():

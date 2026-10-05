@@ -1480,35 +1480,36 @@ function _tabbableWithin(root) {
   return found.filter((el) => !el.disabled && el.getAttribute('tabindex') !== '-1' && _isShown(el));
 }
 
+function _spotlightAnchors() {
+  return [_active.spotlight, ...(_active.extraSpotlights || [])].filter(Boolean);
+}
+
 function _trapTargets() {
   const targets = _tabbableWithin(_active.popover);
   const step = _active.steps[_active.index];
   if (step && step.interactive) {
-    const anchors = [_active.spotlight, ...(_active.extraSpotlights || [])];
-    for (const anchor of anchors) {
-      if (anchor) targets.push(..._tabbableWithin(anchor));
-    }
-  }
-  if (step && step.interactive) {
+    for (const anchor of _spotlightAnchors()) targets.push(..._tabbableWithin(anchor));
     for (const overlay of _nestedOverlays()) targets.push(..._tabbableWithin(overlay));
   }
-  return targets;
+  return [...new Set(targets)];
 }
 
 const NESTED_OVERLAY_SELECTOR = '[role="menu"], [role="dialog"], [aria-modal="true"]';
 
 function _nestedOverlays() {
   const found = [];
+  const anchors = _spotlightAnchors();
   for (const el of document.querySelectorAll(NESTED_OVERLAY_SELECTOR)) {
     if (_active.popover && _active.popover.contains(el)) continue;
+    if (anchors.some((anchor) => anchor.contains(el))) continue;
     if (found.some((outer) => outer.contains(el))) continue;
     if (_isShown(el)) found.push(el);
   }
   return found;
 }
 
-function _inModalOverlay(el) {
-  return _nestedOverlays().some((overlay) => overlay.contains(el) && overlay.getAttribute('role') !== 'menu');
+function _modalOverlayHolding(el) {
+  return _nestedOverlays().find((overlay) => overlay.contains(el) && overlay.getAttribute('role') !== 'menu');
 }
 
 function _syncYield() {
@@ -1523,12 +1524,12 @@ function _syncYieldSoon() {
 
 function _trapTab(e) {
   const step = _active.steps[_active.index];
-  if (step && step.interactive && _inModalOverlay(document.activeElement)) return;
-  const targets = _trapTargets();
+  const modal = step && step.interactive ? _modalOverlayHolding(document.activeElement) : null;
+  const targets = modal ? _tabbableWithin(modal) : _trapTargets();
   e.preventDefault();
   const count = targets.length;
   if (!count) {
-    _active.popover.focus();
+    (modal || _active.popover).focus();
     return;
   }
   const direction = e.shiftKey ? -1 : 1;
