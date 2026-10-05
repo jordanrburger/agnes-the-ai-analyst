@@ -823,9 +823,7 @@ async def chat(request: Request, authorization: str | None = Header(default=None
         )
 
     async def _stream() -> AsyncIterator[bytes]:
-        # `start` then the scripted body: the provider ignores both `start`
-        # and `finish`, and emitting them anyway keeps the stub honest about
-        # what the real stream contains.
+        await asyncio.sleep(_STEP_DELAY_SECONDS)
         yield _record({"type": "start"})
         for event in events:
             if event.get("type") == "tool-approval-request":
@@ -844,6 +842,11 @@ async def chat(request: Request, authorization: str | None = Header(default=None
                     return
                 continue
             yield b": ping\n\n"
+            if event.get("type") == "tool-input-available":
+                yield _record(
+                    {"type": "tool-input-start", "toolCallId": event["toolCallId"], "toolName": event["toolName"]}
+                )
+                await asyncio.sleep(_STEP_DELAY_SECONDS)
             yield _record(event)
             await asyncio.sleep(_STEP_DELAY_SECONDS)
 

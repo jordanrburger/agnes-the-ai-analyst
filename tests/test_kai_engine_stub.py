@@ -158,6 +158,46 @@ def test_interleaved_scenario_keeps_text_and_tools_in_wire_order(stub_env):
     ], f"interleaving lost: {collapsed}"
 
 
+def _raw_events(stub_api, text: str) -> list[dict]:
+    import httpx
+
+    token, _ = _mint("u@example.com", "s")
+    body = {
+        "id": str(uuid.uuid4()),
+        "message": {"id": str(uuid.uuid4()), "role": "user", "parts": [{"type": "text", "text": text}]},
+    }
+    events: list[dict] = []
+    with httpx.stream(
+        "POST", f"{stub_api.base_url}/api/chat", json=body, headers={"Authorization": f"Bearer {token}"}, timeout=15.0
+    ) as response:
+        for line in response.iter_lines():
+            if line.startswith("data: "):
+                events.append(json.loads(line[len("data: ") :]))
+    return events
+
+
+def test_every_tool_call_is_announced_by_its_tool_input_start(stub_env):
+    events = _raw_events(stub_env, "show me the interleaved turn")
+    assert events[0] == {"type": "start"}
+    available = [i for i, e in enumerate(events) if e["type"] == "tool-input-available"]
+    assert len(available) == 2
+    for i in available:
+        assert events[i - 1] == {
+            "type": "tool-input-start",
+            "toolCallId": events[i]["toolCallId"],
+            "toolName": events[i]["toolName"],
+        }
+
+
+def test_a_stub_tool_turn_shows_each_phase_through_the_provider(stub_env):
+    frames = asyncio.run(_turn(stub_env, "show me the interleaved turn"))
+    statuses = [f for f in frames if f["type"] == "status"]
+    assert [f["kind"] for f in statuses[:2]] == ["starting", "thinking"]
+    for i, frame in enumerate(frames):
+        if frame["type"] == "tool_call":
+            assert frames[i - 1] == {"type": "status", "kind": "tool_input", "tool": frame["tool"]}
+
+
 def test_turn_ends_with_assistant_message_then_done(stub_env):
     frames = asyncio.run(_turn(stub_env, "interleaved"))
     assert [f["type"] for f in frames][-2:] == ["assistant_message", "done"]
