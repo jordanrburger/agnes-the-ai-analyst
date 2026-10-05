@@ -40,15 +40,8 @@ const api = async (path, init = {}) => {
     archived.push(path.split("/")[4]);
     return {};
   }
-  const attach = path.match(/^\/api\/chat\/uploads\/([^/]+)\/attach$/);
-  if (attach) {
-    if (stale.has(attach[1])) {
-      const err = new Error("404 upload not found");
-      err.status = 404;
-      throw err;
-    }
-    uploads[attach[1]].visible.push(body.chat_id);
-    return {};
+  if (path === "/api/chat/uploads") {
+    return Object.values(uploads).filter((u) => !stale.has(u.id)).map((u) => ({ id: u.id }));
   }
   if (path === "/api/chat/sessions") {
     const wanted = body.attach_upload_ids || [];
@@ -122,6 +115,7 @@ def _run(scenario: str, *, swap: bool = False) -> dict:
     functions = [
         _function(js, "async function _releaseEmptyCurrentSession("),
         _function(js, "function _chipsThatFollowANewChat("),
+        _function(js, "async function _followersStillUploaded("),
         _function(js, "async function newChat("),
     ]
     if swap:
@@ -232,7 +226,7 @@ out.visible = uploads.u1.visible;
 """
     )
     assert out["id"] == "s1"
-    assert out["attempts"] == [["u1", "u2"], None]
+    assert out["attempts"] == [["u1"]]
     assert out["chips"] == ["s1", "c1"]
     assert "s1" in out["visible"]
 

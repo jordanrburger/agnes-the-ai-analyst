@@ -6184,6 +6184,17 @@ function _chipsThatFollowANewChat() {
   return ChatAttachments.readyUploads().filter((item) => item.uploadChatId === currentChatId);
 }
 
+async function _followersStillUploaded(followerIds) {
+  if (!followerIds.length) return followerIds;
+  try {
+    const listed = await api("/api/chat/uploads");
+    const known = new Set((listed || []).map((row) => row.id));
+    return followerIds.filter((id) => known.has(id));
+  } catch (_err) {
+    return followerIds;
+  }
+}
+
 async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [], onAttached = null } = {}) {
   _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
@@ -6197,7 +6208,8 @@ async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [
     body.profile = "artifact-discuss";
     body.profile_context = ask ? { artifact_id: artifactId, ask: true } : { artifact_id: artifactId };
   }
-  let wantedIds = [...new Set([...attachUploadIds, ...following.map((item) => item.uploadId)])];
+  const followerIds = await _followersStillUploaded(following.map((item) => item.uploadId));
+  let wantedIds = [...new Set([...attachUploadIds, ...followerIds])];
   let created = null;
   while (!created) {
     try {
@@ -6212,19 +6224,7 @@ async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [
     }
   }
   _pendingMemoryOff = false;
-  const attachedIds = [...(created.attached_upload_ids || [])];
-  for (const item of following) {
-    if (attachedIds.includes(item.uploadId)) continue;
-    try {
-      await api(`/api/chat/uploads/${encodeURIComponent(item.uploadId)}/attach`, {
-        method: "POST",
-        body: JSON.stringify({ chat_id: created.id }),
-      });
-      attachedIds.push(item.uploadId);
-    } catch (_err) {
-      continue;
-    }
-  }
+  const attachedIds = created.attached_upload_ids || [];
   for (const item of following) if (attachedIds.includes(item.uploadId)) item.uploadChatId = created.id;
   if (onAttached) onAttached(created.id, attachedIds);
   // Reset the thread title — a brand-new session has no real title
