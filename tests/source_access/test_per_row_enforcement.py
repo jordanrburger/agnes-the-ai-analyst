@@ -253,3 +253,15 @@ def test_rebuild_withholds_every_bigquery_view_when_the_registry_is_unreadable(m
     assert _view_withheld_for_passthrough("bigquery", "svc", "remote", withheld)
     assert not _view_withheld_for_passthrough("keboola", "orders", "remote", withheld)
     assert not _view_withheld_for_passthrough("bigquery", "svc", "local", withheld)
+
+
+def test_attaching_views_requires_an_explicit_passthrough_set():
+    import inspect
+
+    from src.orchestrator import SyncOrchestrator
+
+    parameter = inspect.signature(SyncOrchestrator._attach_and_create_views).parameters["passthrough_views"]
+    assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
+    assert parameter.default is inspect.Parameter.empty
+    with pytest.raises(TypeError):
+        SyncOrchestrator()._attach_and_create_views(None, "bigquery", "unused.duckdb")

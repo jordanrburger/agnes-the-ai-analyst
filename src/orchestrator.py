@@ -1383,7 +1383,8 @@ class SyncOrchestrator:
         claimed_pairs: list[tuple] | None = None,
         view_repo=None,
         remote_gate: RemoteAttachGate | None = None,
-        passthrough_views: set[tuple[str, str]] | None = frozenset(),
+        *,
+        passthrough_views: set[tuple[str, str]] | None,
     ) -> list[str]:
         """ATTACH extract.duckdb, read _meta, create views in master.
 

@@ -122,3 +122,5 @@
 - `formal/source_permissions/ModeTornRead.tla` models the torn read the
   snapshot removes: the two pre-snapshot read orders are kept as expected
   violations, the snapshot configuration checks clean.
+- The orchestrator's view attach takes its set of withheld passthrough views
+  as a required keyword, so no caller can default to withholding nothing.
