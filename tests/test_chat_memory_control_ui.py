@@ -646,7 +646,7 @@ def _add_uploaded_source() -> str:
 def test_an_item_added_through_add_uploaded_knows_its_chat_and_is_carried():
     script = (
         "const MAX_ITEMS = 8; let _items = []; let _seq = 0; const _render = () => {};"
-        " const showToast = () => {};\n"
+        " const showToast = () => {}; const _announceUpload = () => {};\n"
         + _add_uploaded_source()
         + """
 addUploaded({ uploadName: "a.csv", path: "uploads/a.csv", kind: "data", uploadChatId: "A" });
