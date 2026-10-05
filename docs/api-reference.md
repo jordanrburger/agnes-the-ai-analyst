@@ -6322,10 +6322,22 @@ Postgres-only: supplying `follow_ups` on a DuckDB-backed instance is the typed
 
 A non-admin statement is refused `503 catalog_gate_unavailable` when Agnes
 cannot list the attached source catalogs. A refusal of a direct table path
-(`bq_path_*`, `sf_path_*`, `kbc_path_*`, `databricks_access_denied`,
-`dbx_path_policied`) names a registered table only when the caller is granted
-it; a policy that fails on a table the caller is not granted answers like any
-table they cannot read (`403 bq_path_access_denied` for a BigQuery path).
+names a registered table only when the caller is granted it:
+`bq_path_access_denied`, `sf_path_access_denied`, `kbc_path_access_denied`
+and `databricks_access_denied` carry no `registered_as`, and a path whose
+policied registered row the caller is not granted answers that
+`*_access_denied` reason rather than `bq_path_policied`, `sf_path_policied`,
+`kbc_path_policied` or `dbx_path_policied`. The `*_path_policied` answers,
+with `registered_as` and a hint, are for a policied row the caller is granted.
+A policy that fails on a table the caller is not granted answers like any
+table they cannot read (`403 bq_path_access_denied` for a BigQuery path);
+`500 policy_error` carries `table` only when the caller is granted it.
+
+`POST /api/query/hybrid` refuses a statement that calls `bigquery_query`,
+`bigquery_scan`, `bigquery_execute`, `bigquery_jobs`, `query_table` or
+`query` (`Blocked SQL pattern`, `details.blocked_keyword` names the
+function): each takes a SQL string or table name built at run time, which
+cannot be checked.
 
 - /api/query
 - /api/query/hybrid
@@ -6802,6 +6814,8 @@ A one-shot run can write deliverables under `outputs/` in its sandbox; the turn-
 ### `/api/v1/agents/{slug}/sessions` and `/api/v1/sessions/{id}` — Agent-as-API multi-turn sessions, SSE (V1b Task 4)
 
 Multi-turn counterpart to the one-shot runtime above: create a session bound to an agent, then stream one turn at a time as Server-Sent Events. Auth is owner/agent-PAT scoped exactly like `/responses` (`403 agent_pat_wrong_agent` on the create-session call; every `/api/v1/sessions/{id}/*` route instead collapses ANY mismatch — wrong owner, or an agent PAT bound to a different agent — to a uniform `404 session_not_found`, never leaking cross-owner existence). A SOLO session with `agent_id` null (e.g. a Slack DM, or a pre-2026-08-18 web conversation) is driveable the same way by its CREATOR on every one of these routes; a co-session and an agent PAT are both refused with that same `404`, and `POST /sessions/{id}/memories` answers `409 no_agent` there instead of running.
+
+A credential minted for one chat session (a chat-session token, an agent credential running in that session, or a data-app viewer token minted from it) that calls a session-driving route for a different session — `POST /api/v1/sessions/{id}/messages`, `/approvals/{request_id}`, `/questions/{request_id}`, a chat ticket reissue or a co-session join ticket — answers `403 {"code": "session_credential_mismatch", "hint": ...}` on every instance. Reads keep their own rules.
 
 `POST /api/v1/agents/{slug}/sessions` — `{}` → `201 {"session_id": "..."}`. Creates an API-surface (`Surface.API`) chat session bound to the agent; no prompt is sent yet. `429 {"code": "concurrency_cap"}` on the same per-user concurrency cap `/responses` and the web chat UI enforce.
 
