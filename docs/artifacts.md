@@ -1606,9 +1606,13 @@ never does.
 
 **The review page's thread list.** `GET /p/{share_id}/comments` returns every
 thread the caller may see; which of them the page shows is decided in the
-browser (`app/web/static/artifacts/review.js`). It opens on the `open` ones:
-an addressed or dismissed thread is hidden, card and in-document highlight
-alike, until the reader picks another status or *Clear filters*. Status,
+browser (`app/web/static/artifacts/review.js`). A reader with no remembered
+choice sees every status; a chosen status hides the others, card and
+in-document highlight alike, and is named by a removable `Status: …` chip in
+the `rv-chips` row under the button, beside the People chips. A thread the
+reader just posted is always revealed (the page load switches to *All
+statuses* without touching the remembered choice), so a remembered
+`addressed` filter can no longer swallow a new comment silently. Status,
 order, the People filter and *Clear filters* sit in one menu behind the
 *Filter and sort threads* icon button (`rv-filter-btn` → `rv-filter-pop`),
 which carries a dot while a filter hides a thread, so the only things above
