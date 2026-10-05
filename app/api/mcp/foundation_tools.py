@@ -980,6 +980,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "content_system_list",
     "content_system_get",
     "content_system_check",
+    "content_system_import_examples",
     "admin_artifacts_gc",
     "admin_artifacts_audience",
     # The viewer-data security review: status/re-run, and the admin override.
@@ -9668,6 +9669,21 @@ def register_foundation_tools(
             r = await c.post(f"{base_url}/api/content-systems/check", json=body, headers=headers_fn(), timeout=60)
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=False, idempotent=True, title="Add Content System Worked Examples")
+    async def content_system_import_examples() -> dict:
+        """Publish the worked examples Agnes ships for its document types and writing styles — admin only.
+
+        Each example becomes an artifact owned by the caller and visible to everyone on the instance.
+        Idempotent: an unchanged import is skipped, an artifact still at its imported version gets the
+        current shipped text as a new version, and an artifact that gained any later version is a
+        conflict and is never touched.
+
+        Returns ``{"imported": [slug, ...], "updated": [...], "skipped": [...], "conflicts": [...]}``.
+        Mirrors ``POST /api/admin/content-systems/import-examples`` and
+        ``agnes content-system import-examples``.
+        """
+        return await _artifact_call("post", "/api/admin/content-systems/import-examples")
 
     @tool(read_only=True)
     async def design_system_list() -> dict:

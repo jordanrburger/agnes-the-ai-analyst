@@ -1152,6 +1152,7 @@ _NEW_TOOLS = (
     "design_system_fork",
     "design_system_delete",
     "design_system_import_examples",
+    "content_system_import_examples",
     "admin_artifacts_usage",
     "admin_artifacts_transfer",
 )
@@ -1304,6 +1305,7 @@ _ROUTE_CASES = [
         {"slug": "acme-dark", "name": "Acme dark"},
     ),
     ("design_system_import_examples", (), {}, "post", "/api/admin/design-systems/import-examples", None),
+    ("content_system_import_examples", (), {}, "post", "/api/admin/content-systems/import-examples", None),
     ("admin_artifacts_usage", (), {}, "get", "/api/admin/artifacts/usage", None),
     (
         "admin_artifacts_transfer",

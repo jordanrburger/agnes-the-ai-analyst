@@ -4605,6 +4605,7 @@ owner). Requires Artifacts to be enabled and the Postgres app-state backend
 - /api/content-systems
 - /api/content-systems/{ref}
 - /api/content-systems/check
+- /api/admin/content-systems/import-examples
 
 `GET /api/content-systems?limit=&offset=` returns `{content_systems: [{ref,
 kind, title, purpose, when_to_use, publisher, provenance, digest,
@@ -4619,11 +4620,26 @@ partial, findings, truncated, checklist}`; a draft over 200,000 characters is
 `effective_language` and `skipped_checks`, and its findings carry `kind`,
 `observed`, `limit` and `suggestion`. Nothing about the draft is stored.
 
+`POST /api/admin/content-systems/import-examples` (Admin) publishes the worked
+examples Agnes ships (one per document type, plus the writing-style showcase)
+as artifacts owned by the calling admin, `visibility=instance`,
+`instance_audience=everyone`, each document type pinned to the starter version
+its example was written for. Identity lives in the Postgres-only
+`content_system_example_imports` table, never in keywords or titles. Imports
+are serialised. The response is `{imported, updated, skipped, conflicts}`: an
+example whose artifact still has the imported version as head is `skipped`, or
+`updated` with a new version when the shipped content changed; an artifact with
+any later version (by anyone), or one that is trashed or final, is a `conflict`
+and untouched; an artifact that no longer exists is imported again. Audit:
+`artifact.create` / `artifact.version.submit` per artifact plus
+`content_system.import_examples`.
+
 **CLI** `agnes content-system list | show REF [--raw] | check REF --markdown
 FILE [--variant V] [--earlier-version/--no-earlier-version] [--language L] | publish
---payload FILE [--private] | update ID --payload FILE`. **MCP** (read-only)
-`content_system_list`, `content_system_get`, `content_system_check`;
-publishing has no MCP tool.
+--payload FILE [--private] | update ID --payload FILE | import-examples`.
+**MCP** `content_system_list`, `content_system_get`, `content_system_check`
+(read-only) and `content_system_import_examples` (admin only); publishing has no
+MCP tool.
 
 **CLI** (`cli/commands/design_system.py`, plan Task 9): `agnes design-system
 list [--mine] | show REF | register FILE.json | version REF FILE.json |

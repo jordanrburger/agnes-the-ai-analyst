@@ -2953,6 +2953,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/content-systems/import-examples": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Content System Examples
+         * @description Publish the worked examples Agnes ships — one per document type plus the writing-style showcase.
+         *
+         *     Each becomes an artifact owned by the calling admin, visible to everyone on the instance. Idempotent:
+         *     an example whose artifact still has the imported version as head is skipped, or updated when the shipped
+         *     text changed. An artifact that gained any later version is a conflict and is never touched.
+         */
+        post: operations["import_content_system_examples_api_admin_content_systems_import_examples_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/contributed-skills": {
         parameters: {
             query?: never;
@@ -32397,6 +32421,29 @@ export interface components {
             /** When To Use */
             when_to_use?: string | null;
         };
+        /** ContentSystemImportExamplesResponse */
+        ContentSystemImportExamplesResponse: {
+            /**
+             * Conflicts
+             * @description Example slugs whose artifact has a later version or is trashed or final; left untouched.
+             */
+            conflicts?: string[];
+            /**
+             * Imported
+             * @description Example slugs published as new artifacts by this call.
+             */
+            imported: string[];
+            /**
+             * Skipped
+             * @description Example slugs already imported and unchanged.
+             */
+            skipped: string[];
+            /**
+             * Updated
+             * @description Example slugs whose artifact was still the imported version and got the shipped text as a new version.
+             */
+            updated?: string[];
+        };
         /** ContentSystemList */
         ContentSystemList: {
             /** Content Systems */
@@ -47974,6 +48021,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_content_system_examples_api_admin_content_systems_import_examples_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentSystemImportExamplesResponse"];
                 };
             };
             /** @description Not authenticated */

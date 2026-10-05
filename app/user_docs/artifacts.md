@@ -93,7 +93,11 @@ example, a fictional company written in that document type, which you can also
 copy as Markdown. A writing style's card shows what it is for, its languages and
 its limits; **Open guide** shows its rules, the words to avoid and what to use
 instead, before-and-after examples and its checklist, and for a built-in style
-the same article written in that style.
+the same article written in that style. When an administrator has imported the
+worked examples, a document type's card and page also link **Open the example
+artifact**, and a style's page links the showcase article opened on that style.
+Administrators see an **Import worked examples** button on this page until all
+of them are imported; importing never overwrites an example someone changed.
 
 To add your own, choose **Add content system**. A content system is best
 written with an AI agent (Claude Code, Codex or the {{ brand }} chat): describe

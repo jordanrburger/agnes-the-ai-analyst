@@ -16,6 +16,19 @@
 
 {% block page %}
 <div class="artifacts-content-systems-page">
+  {% if is_page_admin and missing_examples %}
+  <div class="csg-starter" id="cs-examples-callout">
+    <div>
+      <h2 class="csg-starter__title">Worked examples</h2>
+      <p>
+        Agnes ships {{ missing_examples | length }} worked example{{ 's' if missing_examples | length != 1 }}
+        you have not imported yet: one artifact per document type and a showcase of the writing styles.
+        Importing leaves any example you already changed untouched.
+      </p>
+    </div>
+    {{ ds.button('Import worked examples', variant='primary', id='cs-import-examples') }}
+  </div>
+  {% endif %}
   {% if not content_systems %}
   <div class="empty-state">
     <p>No content systems yet.</p>
@@ -43,7 +56,7 @@
           {% endfor %}
         </ol>
         {% if c.example_title %}<p class="csg-card__text"><span class="csg-card__label">Example:</span> {{ c.example_title }}</p>{% endif %}
-        <div class="csg-card__foot"><a href="/artifacts/content-systems/{{ c.link }}">Open guide and example</a></div>
+        <div class="csg-card__foot"><a href="/artifacts/content-systems/{{ c.link }}">Open guide and example</a>{% if c.example_url %} <a href="{{ c.example_url }}" class="csg-card__example-link">Open the example artifact</a>{% endif %}</div>
       </article>
     {% endfor %}
     </div>

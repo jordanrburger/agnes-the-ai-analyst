@@ -20,6 +20,7 @@ import pytest
 
 import cli.commands.admin_artifacts as admin_artifacts_mod
 import cli.commands.artifact as artifact_mod
+import cli.commands.content_system as content_system_mod
 import cli.commands.design_system as design_system_mod
 from cli.main import app
 from tests._cli import CliRunner
@@ -63,7 +64,7 @@ class FakeAPI:
 @pytest.fixture
 def api(monkeypatch) -> FakeAPI:
     fake = FakeAPI()
-    for mod in (artifact_mod, design_system_mod, admin_artifacts_mod):
+    for mod in (artifact_mod, design_system_mod, admin_artifacts_mod, content_system_mod):
         monkeypatch.setattr(mod, "api_get", fake.get, raising=False)
         monkeypatch.setattr(mod, "api_post", fake.post, raising=False)
         monkeypatch.setattr(mod, "api_put", fake.put, raising=False)
@@ -1555,6 +1556,23 @@ def test_design_system_import_examples(runner, api):
     assert "executive-report" in result.output and "tech-docs" in result.output
     assert "upgraded (new version added): board-deck" in result.output
     assert "conflicts (changed since shipped, untouched): data-dashboard" in result.output
+
+
+def test_content_system_import_examples(runner, api):
+    api.route(
+        "POST",
+        "/api/admin/content-systems/import-examples",
+        httpx.Response(
+            200,
+            json={"imported": ["runbook"], "updated": ["data-report"], "skipped": ["showcase"], "conflicts": ["findings-report"]},
+        ),
+    )
+    result = runner.invoke(app, ["content-system", "import-examples"])
+    assert result.exit_code == 0, result.output
+    assert "imported: runbook" in result.output
+    assert "updated (new version added): data-report" in result.output
+    assert "skipped (already current): showcase" in result.output
+    assert "conflicts (changed since imported, untouched): findings-report" in result.output
 
 
 def test_admin_audience_without_flags_reads(runner, api):
