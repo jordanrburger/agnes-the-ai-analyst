@@ -7,7 +7,7 @@
   tools" moved from a sidebar row into the **Help** menu.
 - **Admin is now a mode of the sidebar instead of a second column.** Choosing
   **Admin** swaps the sidebar's contents for the admin sections, with
-  **Back to Agnes** at the top to return to the page you came from, so admin
+  **Exit admin** at the top to return to the page you came from, so admin
   pages get their full width back. Instances using the top-bar layout keep the
   admin column.
 

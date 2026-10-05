@@ -641,7 +641,7 @@ class TestAdminNavHeadPerChrome:
         nav = resp.text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
         back = nav.split('id="rail-back"', 1)[1].split("</a>", 1)[0]
         assert "data-rail-back" in back
-        assert "Back to " in back
+        assert "Exit admin" in back
         assert 'class="rail-admin"' not in nav, "admin mode replaces the Admin row with the way back"
         assert '<aside class="admin-nav"' not in resp.text
 

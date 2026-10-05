@@ -118,8 +118,8 @@ Admins also find every admin page here, so you can jump straight to, say,
 
 If you are an admin, the **Admin** row in the navigation switches the
 navigation to the admin pages: an overview of what needs your attention, then
-people, data, access and the rest of the instance settings. **Back to
-{{ brand }}** at the top returns you to the page you came from.
+people, data, access and the rest of the instance settings. **Exit admin**
+at the top returns you to the page you came from.
 
 ### The Help menu
 

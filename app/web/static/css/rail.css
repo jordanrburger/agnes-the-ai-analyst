@@ -1338,6 +1338,16 @@ html[data-ui-layout="rail"] .rail:not(.rail-flat):has(.rail-admin) .rail-help {
     border-top: 0;
 }
 
+html[data-ui-layout="rail"] .rail-i.rail-exit {
+    margin-bottom: 6px;
+    border: 1px solid var(--ds-border);
+    background: var(--ds-surface);
+    color: var(--ds-text-primary);
+}
+html[data-ui-layout="rail"] .rail-i.rail-exit:hover {
+    background: var(--rail-hover-bg);
+}
+
 html[data-ui-layout="rail"] .rail-admin-nav {
     display: flex;
     flex-direction: column;
