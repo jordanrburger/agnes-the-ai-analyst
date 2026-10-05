@@ -25,16 +25,22 @@ class ArtifactError(Exception):
     and through the subclasses below for the cataloged codes.
     """
 
-    def __init__(self, code: str, status: int, message: str, hint: str | None = None) -> None:
+    def __init__(
+        self, code: str, status: int, message: str, hint: str | None = None, extra: dict[str, Any] | None = None
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.status = status
         self.message = message
         self.hint = hint
+        # Structured detail a client acts on (e.g. the groups an
+        # ``audience_exceeded`` names) — merged into the body, never over
+        # ``error``/``message``/``hint``.
+        self.extra = dict(extra or {})
 
     def as_dict(self) -> dict[str, Any]:
         """The response body — ``error`` is the key every Agnes surface uses."""
-        body: dict[str, Any] = {"error": self.code, "message": self.message}
+        body: dict[str, Any] = {**self.extra, "error": self.code, "message": self.message}
         if self.hint:
             body["hint"] = self.hint
         return body
@@ -62,6 +68,11 @@ class NotFound(_Coded):
 
     CODE = "not_found"
     STATUS = 404
+
+
+class StoreUnavailable(_Coded):
+    CODE = "storage_unavailable"
+    STATUS = 503
 
 
 class Finalized(_Coded):
@@ -150,6 +161,21 @@ class DesignSystemInvalid(_Coded):
     STATUS = 422
 
 
+class DesignSystemUnavailable(_Coded):
+    CODE = "design_system_unavailable"
+    STATUS = 409
+
+
+class ContentSystemInvalid(_Coded):
+    CODE = "content_system_invalid"
+    STATUS = 422
+
+
+class ContentSystemUnavailable(_Coded):
+    CODE = "content_system_unavailable"
+    STATUS = 409
+
+
 class InvalidContent(_Coded):
     """The submitted content or settings patch is not something we can act on.
 
@@ -184,6 +210,38 @@ class StorageFailed(_Coded):
     STATUS = 503
 
 
+class QueriesUnavailable(_Coded):
+    """The base version's ``queries.json`` exists on record but could not be
+    read from the object store, so the bundle a submit without ``queries``
+    would carry forward is unknown; nothing was published.
+
+    ``503``, not "no bundle": treating a failed read as an absence would
+    publish a version WITHOUT the queries — a loss the store recovering
+    later cannot undo. The same request is safe to retry, or the caller
+    sends a bundle with the version.
+    """
+
+    CODE = "queries_unavailable"
+    STATUS = 503
+
+
+class BaseNotHead(_Coded):
+    """``require_head`` refused a publish whose ``base_version`` is no longer
+    the latest version — someone published in between. ``head_version`` in
+    the body names the version to re-read and re-apply the edit on.
+
+    Opt-in only: a non-head base is legitimate elsewhere (republishing an
+    older version, a deliberate branch), so ``submit_version`` keeps
+    accepting it unless the caller asked for the check.
+    """
+
+    CODE = "base_not_head"
+    STATUS = 409
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
 class InsufficientLevel(_Coded):
     """The caller can see the artifact but not do this to it.
 
@@ -194,6 +252,17 @@ class InsufficientLevel(_Coded):
 
     CODE = "insufficient_level"
     STATUS = 403
+
+
+class MentionNotAllowed(_Coded):
+    """A mentioned person cannot read the thread, or is not a person who can
+    be mentioned. ``extra`` carries ``user_id`` and ``name``."""
+
+    CODE = "mention_not_allowed"
+    STATUS = 422
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
 
 
 #: ``code -> HTTP status`` for every cataloged failure, so a router can map a
@@ -214,9 +283,16 @@ CODE_STATUS: dict[str, int] = {
         PasswordWrong,
         PasswordRequiresPublicLink,
         DesignSystemInvalid,
+        DesignSystemUnavailable,
+        ContentSystemInvalid,
+        ContentSystemUnavailable,
         InvalidContent,
         BuildFailed,
         StorageFailed,
+        StoreUnavailable,
+        QueriesUnavailable,
+        BaseNotHead,
         InsufficientLevel,
+        MentionNotAllowed,
     )
 }

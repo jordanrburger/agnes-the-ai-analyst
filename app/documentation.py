@@ -1,0 +1,442 @@
+"""User documentation shipped inside every instance (``app/user_docs/``).
+
+The pages are Markdown files that live with the code, so a change that alters
+what a user sees updates its page in the same pull request, and the image
+carries the docs that describe exactly the build it runs. They are served
+four ways, all from this module:
+
+* the web pages ``/documentation`` (index) and ``/documentation/{slug}``;
+* ``GET /api/documentation`` (list / search) and
+  ``GET /api/documentation/{slug}`` (one page as Markdown);
+* ``agnes docs list [TERM]`` / ``agnes docs show <slug>``;
+* the MCP tools ``documentation_search`` / ``documentation_get`` — which is
+  how the chat agent answers "how do I …?" from the same text a person reads.
+
+Instances differ, and the pages are written so that does not make them wrong:
+
+* **Navigation.** Layouts differ per instance (a left rail, a top bar, custom
+  navigation), so a page never says "click X in the sidebar". It names the
+  page and links its path; ``tests/test_user_docs.py`` fails a link to a page
+  that does not exist.
+* **Branding.** ``{{ brand }}`` and ``{{ server_url }}`` are substituted at
+  render time — the only two placeholders; an unknown one fails the test.
+* **Optional features.** A page whose front matter says ``requires: <gate>``
+  is listed and served only while that feature is on. Each gate is the SAME
+  predicate that decides whether the feature's own navigation entry is drawn,
+  read live on every call, so a page appears exactly when its feature does
+  and an admin flipping the switch needs no restart.
+
+The files are part of the image and never change at runtime, so they are
+parsed once per process. Only the feature gates are read per call.
+"""
+
+from __future__ import annotations
+
+import functools
+import logging
+import math
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import nh3
+import yaml
+from markdown_it import MarkdownIt
+
+logger = logging.getLogger(__name__)
+
+DOCS_DIR = Path(__file__).resolve().parent / "user_docs"
+
+#: Index order. A page's ``section`` must be one of these.
+SECTIONS: tuple[str, ...] = (
+    "Getting started",
+    "Working with data",
+    "Using Agnes in your tools",
+    "Building with Agnes",
+    "Help and privacy",
+    "For admins",
+)
+
+#: The only placeholders a page may use.
+PLACEHOLDERS: tuple[str, ...] = ("brand", "server_url")
+
+#: Slugs taken by other ``/documentation/*`` routes.
+RESERVED_SLUGS: frozenset[str] = frozenset({"api"})
+
+_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_PLACEHOLDER_RE = re.compile(r"\{\{\s*([a-z_]+)\s*\}\}")
+_FRONT_MATTER_RE = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
+_FENCE_RE = re.compile(r"^(```|~~~).*?^\1[ \t]*$", re.MULTILINE | re.DOTALL)
+
+
+def _gate_artifacts() -> bool:
+    from app.web.router import _artifacts_nav_enabled
+
+    return _artifacts_nav_enabled()
+
+
+def _gate_data_apps() -> bool:
+    from app.web.router import _data_apps_nav_enabled
+
+    return _data_apps_nav_enabled()
+
+
+def _gate_issue_reports() -> bool:
+    from app.web.router import _issue_reporting_available
+
+    return _issue_reporting_available()
+
+
+def _gate_agent_profiles() -> bool:
+    from app.instance_config import get_agent_profiles_enabled
+
+    return bool(get_agent_profiles_enabled())
+
+
+def _gate_mcp_connector_ui() -> bool:
+    from app.instance_config import get_mcp_connector_ui_enabled
+
+    return bool(get_mcp_connector_ui_enabled())
+
+
+def _gate_wallet() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("wallet"))
+
+
+def _gate_artifacts_list_preview() -> bool:
+    from app.api.ui_previews import preview_enabled
+
+    return preview_enabled("artifacts-list")
+
+
+def _gate_news() -> bool:
+    from app.instance_config import get_news_enabled
+
+    return bool(get_news_enabled())
+
+
+#: ``requires:`` values → the predicate that draws that feature's nav entry
+#: (``app/web/router.py::_chrome_ctx``). A closed set: an unknown value in a
+#: page's front matter fails the load test rather than hiding the page.
+FEATURE_GATES: dict[str, Callable[[], bool]] = {
+    "artifacts": _gate_artifacts,
+    "artifacts_list_preview": _gate_artifacts_list_preview,
+    "data_apps": _gate_data_apps,
+    "agent_profiles": _gate_agent_profiles,
+    "issue_reports": _gate_issue_reports,
+    "mcp_connector_ui": _gate_mcp_connector_ui,
+    "news": _gate_news,
+    "wallet": _gate_wallet,
+}
+
+
+class DocumentationError(ValueError):
+    """A page in ``app/user_docs/`` is malformed."""
+
+
+@dataclass(frozen=True)
+class DocPage:
+    slug: str
+    title: str
+    summary: str
+    section: str
+    order: int
+    body: str
+    requires: str | None = None
+    audience: str = "everyone"
+
+    def prose(self) -> str:
+        """The body with fenced code blocks removed — a shell ``# comment``
+        is not a heading, and a command is not a link or a direction."""
+        return _FENCE_RE.sub("", self.body)
+
+    def headings(self) -> list[str]:
+        return [m.group(1).strip() for m in re.finditer(r"^#{2,3} +(.+)$", self.prose(), re.MULTILINE)]
+
+
+def _parse(path: Path) -> DocPage:
+    text = path.read_text(encoding="utf-8")
+    match = _FRONT_MATTER_RE.match(text)
+    if not match:
+        raise DocumentationError(f"{path.name}: missing front matter")
+    meta = yaml.safe_load(match.group(1)) or {}
+    if not isinstance(meta, dict):
+        raise DocumentationError(f"{path.name}: front matter is not a mapping")
+    slug = path.stem
+    if not _SLUG_RE.match(slug) or slug in RESERVED_SLUGS:
+        raise DocumentationError(f"{path.name}: invalid or reserved slug {slug!r}")
+    for key in ("title", "summary", "section"):
+        if not isinstance(meta.get(key), str) or not meta[key].strip():
+            raise DocumentationError(f"{path.name}: front matter needs a non-empty {key!r}")
+    if meta["section"] not in SECTIONS:
+        raise DocumentationError(f"{path.name}: unknown section {meta['section']!r}")
+    order = meta.get("order", 100)
+    if not isinstance(order, int):
+        raise DocumentationError(f"{path.name}: 'order' must be an integer")
+    requires = meta.get("requires")
+    if requires is not None and requires not in FEATURE_GATES:
+        raise DocumentationError(f"{path.name}: unknown 'requires' gate {requires!r}")
+    audience = meta.get("audience", "everyone")
+    if audience not in ("everyone", "admin"):
+        raise DocumentationError(f"{path.name}: 'audience' must be 'everyone' or 'admin'")
+    body = text[match.end() :].strip() + "\n"
+    for name in _PLACEHOLDER_RE.findall(body + meta["title"] + meta["summary"]):
+        if name not in PLACEHOLDERS:
+            raise DocumentationError(f"{path.name}: unknown placeholder {{{{ {name} }}}}")
+    return DocPage(
+        slug=slug,
+        title=meta["title"].strip(),
+        summary=meta["summary"].strip(),
+        section=meta["section"],
+        order=order,
+        body=body,
+        requires=requires,
+        audience=audience,
+    )
+
+
+@functools.cache
+def all_pages() -> tuple[DocPage, ...]:
+    """Every page on disk, in index order, regardless of feature gates."""
+    pages = [_parse(p) for p in sorted(DOCS_DIR.glob("*.md"))]
+    return tuple(sorted(pages, key=lambda p: (SECTIONS.index(p.section), p.order, p.slug)))
+
+
+def _feature_on(gate: str) -> bool:
+    try:
+        return bool(FEATURE_GATES[gate]())
+    except Exception:
+        # A gate that cannot be read hides its page, the same way the nav
+        # predicates it wraps fall back to "entry not drawn".
+        logger.warning("documentation: feature gate %r unreadable; hiding its pages", gate, exc_info=True)
+        return False
+
+
+def visible_pages() -> list[DocPage]:
+    """Pages whose feature is on for this instance right now."""
+    return [p for p in all_pages() if p.requires is None or _feature_on(p.requires)]
+
+
+def get_page(slug: str) -> DocPage | None:
+    """A visible page by slug, or ``None`` (unknown, or its feature is off)."""
+    return next((p for p in visible_pages() if p.slug == slug), None)
+
+
+def substitute(text: str, *, brand: str, server_url: str) -> str:
+    values = {"brand": brand, "server_url": server_url}
+    return _PLACEHOLDER_RE.sub(lambda m: values.get(m.group(1), m.group(0)), text)
+
+
+#: In-app pages that exist only while a feature is on — each redirects away
+#: (or its tab is not drawn) when it is off. A link to one from an ungated
+#: page is reduced to its text on an instance with that feature off, the same
+#: way a link to a hidden docs page is. Keyed by path, or by ``path#anchor``
+#: for a tab of an otherwise ungated page. ``tests/test_user_docs.py`` checks
+#: every key is a live route and every gate is in FEATURE_GATES.
+GATED_PATHS: dict[str, str] = {
+    "/agents": "agent_profiles",
+    "/artifacts": "artifacts",
+    "/artifacts-preview": "artifacts_list_preview",
+    "/artifacts/design-systems": "artifacts",
+    "/me/artifact-watches": "artifacts",
+    "/me/issues": "issue_reports",
+    "/mcp-connect": "mcp_connector_ui",
+    "/news": "news",
+}
+
+_LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)\)")
+
+
+def _link_is_live(target: str, visible_slugs: set[str]) -> bool:
+    path, _, anchor = target.partition("#")
+    path = path.split("?", 1)[0].rstrip("/") or "/"
+    if path.startswith("/documentation/"):
+        return path.removeprefix("/documentation/") in visible_slugs
+    gate = GATED_PATHS.get(f"{path}#{anchor}") if anchor else None
+    gate = gate or GATED_PATHS.get(path)
+    return gate is None or _feature_on(gate)
+
+
+def page_markdown(page: DocPage, *, brand: str, server_url: str) -> str:
+    """``page``'s body ready to show on this instance: placeholders
+    substituted, and a link whose destination is switched off here — a hidden
+    docs page, or an in-app page in :data:`GATED_PATHS` — reduced to its
+    text, so no page links into a 404 or a redirect home."""
+    visible = {p.slug for p in visible_pages()} | RESERVED_SLUGS
+
+    def _link(m: re.Match[str]) -> str:
+        return m.group(0) if _link_is_live(m.group(2), visible) else m.group(1)
+
+    return substitute(_LINK_RE.sub(_link, page.body), brand=brand, server_url=server_url)
+
+
+# ── Rendering ────────────────────────────────────────────────────────────
+
+
+def _anchor(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "section"
+
+
+def _heading_ids(state) -> None:  # markdown-it core rule
+    seen: dict[str, int] = {}
+    tokens = state.tokens
+    for i, tok in enumerate(tokens):
+        if tok.type == "heading_open" and i + 1 < len(tokens):
+            base = _anchor(tokens[i + 1].content)
+            n = seen.get(base, 0)
+            seen[base] = n + 1
+            tok.attrSet("id", base if n == 0 else f"{base}-{n}")
+
+
+_md = MarkdownIt("commonmark", {"html": False, "linkify": False}).enable("table").enable("strikethrough")
+_md.core.ruler.push("heading_ids", _heading_ids)
+
+_ALLOWED_TAGS = {
+    "p", "br", "h2", "h3", "h4", "ul", "ol", "li", "strong", "em", "s", "code",
+    "pre", "blockquote", "a", "table", "thead", "tbody", "tr", "th", "td", "hr",
+}  # fmt: skip
+_ALLOWED_ATTRIBUTES = {
+    "a": {"href", "title"},
+    "h2": {"id"},
+    "h3": {"id"},
+    "h4": {"id"},
+    "th": {"align"},
+    "td": {"align"},
+}
+
+
+def render_html(markdown_text: str) -> str:
+    """Markdown → sanitized HTML. The pages are our own, shipped in the image,
+    but they are rendered with the same allowlist discipline as any other
+    Markdown so a careless edit cannot put markup on the page."""
+    return nh3.clean(
+        _md.render(markdown_text),
+        tags=_ALLOWED_TAGS,
+        attributes=_ALLOWED_ATTRIBUTES,
+        url_schemes={"http", "https", "mailto"},
+        link_rel="noopener noreferrer",
+    )
+
+
+# ── Search ───────────────────────────────────────────────────────────────
+
+_WORD_RE = re.compile(r"[a-z0-9]+")
+
+
+_STOP_WORDS = frozenset(
+    [
+        "a",
+        "an",
+        "and",
+        "are",
+        "can",
+        "do",
+        "does",
+        "for",
+        "from",
+        "how",
+        "i",
+        "in",
+        "is",
+        "it",
+        "my",
+        "of",
+        "on",
+        "or",
+        "the",
+        "to",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "why",
+        "with",
+        "you",
+        "your",
+    ]
+)
+_MD_LINK_RE = re.compile(r"\[([^\[\]]*)\]\([^)]*\)")
+
+
+def _snippet(prose: str, terms: list[str], *, brand: str, width: int = 200) -> str:
+    """The prose line matching the most terms, with its Markdown stripped.
+
+    Lines are MATCHED as the instance shows them (brand substituted) but
+    CLEANED before substitution, so Markdown stripping never eats characters
+    that belong to the brand itself (an ``Acme_AI`` stays ``Acme_AI``)."""
+    best, best_hits = "", 0
+    for line in prose.splitlines():
+        text = line.strip()
+        if not text or text.startswith("#") or set(text) <= set("|-: "):
+            continue
+        hits = sum(t in substitute(text, brand=brand, server_url="").lower() for t in terms)
+        if hits > best_hits:
+            best, best_hits = text, hits
+    clean = re.sub(r"[`*_]", "", _MD_LINK_RE.sub(r"\1", best)).strip(" -|>")
+    clean = substitute(clean, brand=brand, server_url="")
+    return clean[:width] + ("…" if len(clean) > width else "")
+
+
+def search(query: str, *, brand: str, limit: int = 10) -> list[tuple[DocPage, int, str]]:
+    """Rank visible pages against ``query``: ``(page, score, snippet)``.
+
+    A plain weighted term count — title 5, summary 3, headings 2, body 1 per
+    term (capped at 5), scaled by the term's rarity across pages, plus 8 when
+    the whole phrase appears — over the words
+    that carry meaning ("how do I connect" searches for "connect"). That is
+    all sixteen hand-written pages need, and it is linear-time over untrusted
+    input. An empty query lists every visible page.
+
+    Scored against the text as this instance SHOWS it — ``{{ brand }}``
+    substituted with ``brand`` — so a rebranded instance's own name finds
+    the pages titled with it; the snippet is substituted the same way.
+    """
+    words = _WORD_RE.findall(query.lower())
+    terms = [w for w in words if w not in _STOP_WORDS] or words
+    pages = visible_pages()
+    if not terms:
+        return [(p, 0, "") for p in pages[:limit]]
+    phrase = " ".join(terms) if len(terms) > 1 else ""
+
+    # A word on every page ("access", "data") tells pages apart less than a
+    # rare one ("token"), so each term is weighted by how few pages carry it.
+    def _shown(text: str) -> str:
+        return substitute(text, brand=brand, server_url="")
+
+    shown = {
+        p.slug: (
+            _shown(p.title).lower(),
+            _shown(p.summary).lower(),
+            _shown(" ".join(p.headings())).lower(),
+            _shown(p.body),
+        )
+        for p in pages
+    }
+    texts = [f"{t} {su} {b.lower()}" for t, su, _h, b in shown.values()]
+    weight = {t: 1.0 + math.log(len(pages) / (1 + sum(t in text for text in texts))) for t in terms}
+    ranked = []
+    for page in pages:
+        title, summary, heads, shown_body = shown[page.slug]
+        body = shown_body.lower()
+        score = round(
+            sum(
+                weight[t] * (5 * (t in title) + 3 * (t in summary) + 2 * (t in heads) + min(body.count(t), 5))
+                for t in terms
+            )
+        )
+        if phrase and any(phrase in field for field in (title, summary, heads, body)):
+            score += 8
+        if score:
+            ranked.append((page, score, _snippet(page.prose(), terms, brand=brand)))
+    ranked.sort(key=lambda r: -r[1])
+    return ranked[:limit]
+
+
+def sections(pages: list[DocPage]) -> list[tuple[str, list[DocPage]]]:
+    """``pages`` grouped by section, in index order, empty sections dropped."""
+    grouped = [(s, [p for p in pages if p.section == s]) for s in SECTIONS]
+    return [(s, ps) for s, ps in grouped if ps]

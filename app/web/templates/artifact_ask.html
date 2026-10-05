@@ -1,0 +1,31 @@
+{% extends "base_ds.html" %}
+{% block title %}Ask {{ instance_brand_short or 'Agnes' }} — {{ title }} — {{ config.INSTANCE_NAME }}{% endblock %}
+{% block head_extra %}
+<style>
+  .ask-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .ask-head .page-title { margin: 0; }
+  .ask-head__doc { color: var(--ds-text-muted); font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
+  .ask-back { font-size: 13px; color: var(--ds-text-muted); text-decoration: none; }
+  .ask-back:hover { color: var(--ds-text-primary); text-decoration: underline; }
+  .ask-refusal { max-width: 560px; }
+  .ask-refusal__note { color: var(--ds-text-muted); font-size: 13.5px; line-height: 1.5; }
+  .ask-refusal__acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 12px; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="ask-head">
+  <a class="ask-back" href="{{ back_url }}">← Back to the artifact</a>
+  <h1 class="page-title">Ask {{ instance_brand_short or 'Agnes' }}</h1>
+  <span class="ask-head__doc">{{ title }}</span>
+</div>
+<div class="empty-state ask-refusal">
+  <p>Ask {{ instance_brand_short or 'Agnes' }} is not enabled for this artifact.</p>
+  <p class="ask-refusal__note">An Editor turns it on in the artifact's <em>Ask {{ instance_brand_short or 'Agnes' }}</em> panel once the instance offers it.</p>
+  <div class="ask-refusal__acts">
+    <a class="btn btn-secondary" href="{{ back_url }}">Back to the artifact</a>
+    {% if discuss_url %}
+    <a class="btn btn-secondary" href="{{ discuss_url }}">Discuss in {{ instance_brand_short or 'Agnes' }}</a>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

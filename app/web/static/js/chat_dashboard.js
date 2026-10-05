@@ -26,6 +26,13 @@
 // or an active conversation restored from a deep link) — chat.js calls
 // unconditionally.
 
+// The instance's configurable product brand — see chat_errors.js's own
+// `BRAND` for the mechanism (a window global chat.html sets before either
+// module's import graph runs). Reused here rather than re-read, so a
+// white-labeled deployment's own name shows up in the Dashboard's static
+// suggestion copy too, not just the transcript.
+import { BRAND } from "./chat_errors.js";
+
 const $ = (id) => document.getElementById(id);
 
 // Handler handed over by chat.js in initChatDashboard.
@@ -144,7 +151,7 @@ const ADMIN_ZERO_TASKS = [
   {
     id: "zero-how-to-connect",
     title: "How do I connect our data?",
-    description: "What Agnes needs, and in what order",
+    description: `What ${BRAND} needs, and in what order`,
     icon: ICONS.doc,
     available: true,
     opener: "How do I connect our data, and what happens after that before my team can ask anything?",
@@ -152,7 +159,7 @@ const ADMIN_ZERO_TASKS = [
   {
     id: "zero-what-possible",
     title: "What will people be able to ask?",
-    description: "What Agnes can answer once data is connected",
+    description: `What ${BRAND} can answer once data is connected`,
     icon: ICONS.chat,
     available: true,
     opener: "Once our data is connected, what will my team be able to ask you — and what will you still not be able to answer?",
@@ -466,9 +473,13 @@ function _renderSuggestionNote(list, state) {
  *  handled correctly.
  *
  *  `opts.items` are short strings listed under the sentence. The cap refusal
- *  uses them to NAME the conversations holding the slots: "delete one" is only
- *  actionable if the reader knows which ones are counted, and four answered
- *  conversations left open look identical to four that are not. */
+ *  uses them to NAME the conversations holding the slots: "wait for one, or
+ *  delete it" is only actionable if the reader knows which ones are counted
+ *  — and by the time this fires, every one named is genuinely running
+ *  (TEAG-214 / #2833 stopped a finished or awaiting-answer conversation from
+ *  holding a slot at all), so there is no "look the same but aren't" case
+ *  left, and deleting a named one no longer throws away an answer already
+ *  delivered. */
 export function showSuggestionFailure(message, onRetry, opts) {
   const section = $("rdb-actions");
   const list = $("rdb-actions-list");

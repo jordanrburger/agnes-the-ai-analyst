@@ -150,6 +150,7 @@ from app.worker import wakeup
 from app.worker.kinds import dispatch_job
 from app.worker.registry import EXTRACTION_LANE, HEAVY_LANE, JOB_KINDS, LIGHT_LANE, JobKind
 from src.db_transient import is_transient_db_error
+from src.wallet.access_network import install_log_containment
 
 #: Live finding (64-vCPU extraction-worker host, 2026-09): numpy's OpenBLAS
 #: backend sizes its per-thread scratch buffers by the HOST's CPU count at
@@ -783,6 +784,11 @@ async def _run_one(job: dict, kind: JobKind, worker_id: str, in_flight: dict[str
                 # stale-lease no-op) should close out its own run row — see
                 # `_finalize_extraction_run_for_job`'s docstring.
                 _finalize_extraction_run_for_job(job["id"], job["kind"], str(exc))
+                # An expiry reminder's webhook that finally failed is recorded
+                # on its notice (enqueueing is not delivering). Raise-free.
+                from app.worker.kinds_artifact_expiry import record_webhook_delivery_failed
+
+                record_webhook_delivery_failed(job)
         else:
             # Same ordering rationale as the failure branch above.
             # `handler_result` is the handler's return value — `None` for
@@ -1120,6 +1126,7 @@ async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
     Raises ``ValueError`` (from :func:`selected_lanes`) before spawning
     anything if ``AGNES_WORKER_LANES`` names an unknown lane.
     """
+    install_log_containment()
     lanes = selected_lanes()
     # EXTRACTION_LANE resolved fresh, not the static _EXTRACTION_CONCURRENCY
     # placeholder — see _extraction_concurrency()'s docstring. HEAVY/LIGHT

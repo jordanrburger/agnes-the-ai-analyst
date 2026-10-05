@@ -34,6 +34,7 @@ import re
 import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
@@ -41,11 +42,12 @@ from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
 from app.utils import get_data_dir
+from src import url_safety
 from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, ISSUE_STATUSES
 
 logger = logging.getLogger(__name__)
@@ -195,6 +197,98 @@ class IssueUnlinkExternal(BaseModel):
     reason: str = Field(max_length=500)
 
 
+class IssueQueueRow(BaseModel):
+    """One report, as both ``GET /api/admin/issues`` (every reporter) and
+    ``GET /api/issues/mine`` (the caller's own) return it."""
+
+    id: str
+    number: int
+    title: str
+    body: str | None = None
+    kind: str
+    status: str
+    created_by: str
+    created_by_email: str | None = None
+    source_surface: str
+    page_url: str | None = None
+    context_json: dict[str, Any] | None = None
+    screenshot_path: str | None = None
+    created_at: datetime
+    updated_at: datetime
+    last_activity_at: datetime
+    resolved_at: datetime | None = None
+    resolved_by: str | None = None
+    resolution_note: str | None = None
+    webhook_delivered_at: datetime | None = None
+    external_key: str | None = None
+    external_filed_at: datetime | None = None
+    external_error: str | None = None
+    external_category: str | None = None
+    external_updated_at: datetime | None = None
+    next_attempt_at: datetime
+    external_attempts: int
+    screenshot_expected: bool
+    removed_attachment_ids: list[str] | None = None
+    comment_count: int
+
+
+class IssueCommentUpload(BaseModel):
+    """A file attached to a comment; ``deletable`` says whether the caller may remove it."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    comment_id: str
+    filename: str
+    media_type: str
+    size_bytes: int
+    created_at: datetime
+    sent: bool
+    removed: bool
+    deletable: bool = False
+
+
+class IssueComment(BaseModel):
+    """One comment in a report's thread, with the files uploaded onto it."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    issue_id: str
+    author_id: str | None = None
+    author_email: str | None = None
+    author_display_name: str | None = None
+    author_kind: str
+    body: str
+    created_at: datetime
+    uploads: list[IssueCommentUpload] = []
+    removed_attachments: list[dict[str, Any]] = []
+
+
+class IssueDetail(IssueQueueRow):
+    """One report and its comment thread, as ``GET /api/issues/{id}`` returns it."""
+
+    model_config = ConfigDict(extra="allow")
+
+    comments: list[IssueComment]
+
+
+class IssueQueueTruncated(BaseModel):
+    limit: int
+    total: int
+
+
+class IssueQueueEnvelope(BaseModel):
+    """``_envelope``'s shape, shared by the admin queue and a caller's own
+    ``/api/issues/mine`` list. ``categorizes`` says whether the Category
+    column can ever fill on this instance; ``null`` means unknown."""
+
+    data: list[IssueQueueRow]
+    count: int
+    truncated: IssueQueueTruncated | None = None
+    categorizes: bool | None = None
+
+
 def _err(status: int, code: str, message: str, hint: str | None = None) -> HTTPException:
     detail: dict[str, Any] = {"error": code, "message": message}
     if hint:
@@ -229,25 +323,13 @@ def _clean(value: str | None) -> str | None:
 #: controls.
 #:
 #: Same answer as ``safeUrl``, deliberately: http, https, mailto, or no
-#: scheme at all, which is a path relative to this instance. See that
-#: function for why a protocol-relative ``//host`` and its backslash
-#: spellings are refused with the script schemes. The two cannot share a
-#: definition across the language boundary, so what they share instead is the
-#: corpus that judges them: ``tests/helpers/unsafe_urls.py`` drives both.
-_SAFE_URL_SCHEMES = frozenset({"http", "https", "mailto"})
-_URL_SCHEME = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.\-]*):")
-_PROTOCOL_RELATIVE = re.compile(r"^[/\\][/\\]")
-
-#: Everything a browser ignores while resolving a scheme. ``java\tscript:``
-#: navigates, so it has to be JUDGED as the ``javascript:`` it is rather than
-#: as the harmless-looking string a prefix test on the raw value sees. Wider
-#: than the JS probe's ``[\u0000-\u0020\u007f]`` by non-ASCII whitespace and
-#: the BOM, which ``safeUrl`` drops in its ``trim()`` instead — a character
-#: in neither set can be part of a scheme, so the server reads a scheme
-#: wherever the renderer does and sometimes where it does not. Strictly the
-#: safe direction: nothing stored here is a destination that renderer would
-#: then refuse to link.
-_SCHEME_NOISE = re.compile(r"[\s\x00-\x20\x7f\ufeff]")
+#: scheme at all, which is a path relative to this instance. See
+#: ``src.url_safety``'s module docstring for why a protocol-relative
+#: ``//host`` and its backslash spellings are refused with the script
+#: schemes. This module and ``safeUrl`` cannot share a definition across the
+#: language boundary, so what they share instead is the corpus that judges
+#: them: ``tests/helpers/unsafe_urls.py`` drives both (#2664).
+_PAGE_LINK = url_safety.PAGE_LINK
 
 
 def _page_url(value: str | None) -> str | None:
@@ -265,10 +347,7 @@ def _page_url(value: str | None) -> str | None:
     url = _clean(value)
     if url is None:
         return None
-    probe = _SCHEME_NOISE.sub("", url)
-    scheme = _URL_SCHEME.match(probe)
-    ok = scheme.group(1).lower() in _SAFE_URL_SCHEMES if scheme else not _PROTOCOL_RELATIVE.match(probe)
-    if not ok:
+    if not url_safety.classify(url, _PAGE_LINK).ok:
         raise _err(
             400,
             "invalid_page_url",
@@ -1244,7 +1323,7 @@ async def get_comment_upload(
     )
 
 
-@router.get("/api/issues/mine")
+@router.get("/api/issues/mine", response_model=IssueQueueEnvelope)
 async def list_my_issues(
     status: str | None = None,
     limit: int = 50,
@@ -1255,10 +1334,13 @@ async def list_my_issues(
     st, lim = _status_or_400(status), _clamp(limit)
     reporter_id, _ = _reporter(user)
     rows = repo.list_for_user(reporter_id, status=st, limit=lim)
-    return _envelope(rows, repo.count_for_user(reporter_id, status=st), lim)
+    from app.web.router import _support_tracker_categorizes
+
+    envelope = _envelope(rows, repo.count_for_user(reporter_id, status=st), lim)
+    return {**envelope, "categorizes": _support_tracker_categorizes()}
 
 
-@router.get("/api/issues/{issue_id}")
+@router.get("/api/issues/{issue_id}", response_model=IssueDetail)
 async def get_issue(
     issue_id: str,
     user: dict = Depends(get_current_user),
@@ -1282,7 +1364,7 @@ async def get_issue(
     return {**row, "comments": comments}
 
 
-@router.post("/api/issues/{issue_id}/comments", status_code=201)
+@router.post("/api/issues/{issue_id}/comments", status_code=201, response_model=IssueComment)
 async def add_comment(
     issue_id: str,
     body: CommentCreate,
@@ -1298,8 +1380,13 @@ async def add_comment(
     inbound push and is never one of these.
     """
     row = _owned_or_admin(repo, issue_id, user)
-    text = _clean(body.body)
-    if not text:
+    # **The text may be empty when files are announced.** A reply that is only
+    # a PDF is a message: the file is the answer. `attachment_count` is all
+    # this route sees of the files, since they arrive on later requests, and it
+    # is already what holds the send for them. Blank text is stored as `""`,
+    # never as the whitespace that arrived.
+    text = _clean(body.body) or ""
+    if not text and not body.attachment_count:
         raise _err(400, "missing_body", "comment body is required")
     author_id, author_email = _reporter(user)
     kind = "reporter" if row["created_by"] == author_id else "admin"
@@ -1345,7 +1432,7 @@ async def add_comment(
     return {**comment, "uploads": []}
 
 
-@router.get("/api/admin/issues")
+@router.get("/api/admin/issues", response_model=IssueQueueEnvelope)
 async def list_issue_queue(
     status: str | None = None,
     limit: int = 100,
@@ -1353,8 +1440,11 @@ async def list_issue_queue(
     repo: Any = Depends(_issues_repo),
 ):
     """The full queue across every reporter (admin only)."""
+    from app.web.router import _support_tracker_categorizes
+
     st, lim = _status_or_400(status), _clamp(limit)
-    return _envelope(repo.list_all(status=st, limit=lim), repo.count_all(status=st), lim)
+    envelope = _envelope(repo.list_all(status=st, limit=lim), repo.count_all(status=st), lim)
+    return {**envelope, "categorizes": _support_tracker_categorizes()}
 
 
 @router.post("/api/admin/issues/{issue_id}/resolve")

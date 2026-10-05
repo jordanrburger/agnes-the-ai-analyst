@@ -13,7 +13,7 @@ contract.
 
 from __future__ import annotations
 
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 from cli.commands.mark_private import mark_private_app
 from cli.commands.push import push_app

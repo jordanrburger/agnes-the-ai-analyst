@@ -96,6 +96,7 @@ default turn, which names the others.
 | `propose`          | the builder's PRIMARY channel: two `agent_builder_propose` tool calls (the second correcting the first) whose arguments the `/agents` page reads off the `tool_call` frames — the panel fills while the turn is still running |
 | `error`            | a mid-turn engine `error` event after partial text             |
 | `markdown`         | a tool returning a markdown table, rendered as a real table    |
+| `svgchart`         | a hand-written chart fenced as ` ```svg `, streamed in pieces — it must stay a code block while half-written and become the chart once its `</svg>` arrives, not stay markup |
 | `tabular`          | a table the MODEL writes, streamed a few characters per delta — the header row must not flash as raw pipes and the table must be styled while it grows (TCRD-288) |
 | `nextactions`      | the production tail: prose, then the `next_actions` and `sources` trailers — for the withheld-fence window, the mid-stream chips and the strip; its three `assumption:` lines cover a stated origin + rationale, an `origin: judgment`, and a legacy line with neither (the "origin not stated" badge) |
 | `console`          | a rich box-drawing table, the shape `agnes query`/`agnes catalog` actually print — for the `<pre>` route that keeps its column alignment |
@@ -119,6 +120,13 @@ documents must list (proxied from the stub's sandbox store, not from any host
 directory) and download with `Content-Disposition: attachment`. Restart the
 stub with `KAI_STUB_FILES_ROUTES=0` and the same overlay must degrade to the
 honest unsupported notice.
+
+## The real engine
+
+The stub cannot exercise the real round trip — tickets, the workspace fetch,
+the brokered LLM and MCP calls, a sandbox running tools. For that, run the
+engine itself from source against your local Agnes:
+[`kai-agent-real-engine-local.md`](kai-agent-real-engine-local.md).
 
 ## Automated coverage
 

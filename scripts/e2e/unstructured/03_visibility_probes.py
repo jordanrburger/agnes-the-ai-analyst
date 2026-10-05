@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """03 — visibility probes (S-probe style, over HTTP).
 
-Reuses the shapes of ``tests/db_pg/test_facts_read_pg.py`` (S1/S2/S3/S6) and
-the audience-tag machinery in ``tests/db_pg/test_facts_audience.py`` —
+Reuses the shapes of ``tests/db_pg/test_graph_read_pg.py`` (S1/S2/S3/S6) and
+the audience-tag machinery in ``tests/db_pg/test_graph_audience.py`` —
 proven at the repository layer there, proven here end-to-end against a live
 instance's actual REST surface with two real personas' bearer tokens.
 
@@ -16,7 +16,7 @@ Two tiers:
    the id of an Agnes group persona A belongs to and persona B does NOT
    (same "fixture uploader is never the probed caller" discipline the pytest
    suite enforces — see the module docstring of
-   ``tests/db_pg/test_facts_read_pg.py``). This script plants, with the
+   ``tests/db_pg/test_graph_read_pg.py``). This script plants, with the
    admin token:
 
    - two collections: ``col_a`` (granted to that group — A can read it, B
@@ -180,7 +180,7 @@ def _baseline_404_parity(report: Report, cfg: Config) -> None:
     for label, token in (("A", cfg.token_a), ("B", cfg.token_b)):
         with client_for(cfg, token=token) as client:
             try:
-                responses[label] = client.get(f"/api/facts/{ghost_id}/claims")
+                responses[label] = client.get(f"/api/graph/{ghost_id}/claims")
             except httpx.HTTPError as exc:
                 report.record(
                     f"baseline: {label} 404s on a nonexistent subject", False, f"transport error: {short(exc)}"
@@ -191,12 +191,12 @@ def _baseline_404_parity(report: Report, cfg: Config) -> None:
     report.record(
         "baseline: A 404s on a nonexistent subject",
         a_ok,
-        f"GET /api/facts/{ghost_id}/claims -> {responses['A'].status_code}",
+        f"GET /api/graph/{ghost_id}/claims -> {responses['A'].status_code}",
     )
     report.record(
         "baseline: B 404s on a nonexistent subject",
         b_ok,
-        f"GET /api/facts/{ghost_id}/claims -> {responses['B'].status_code}",
+        f"GET /api/graph/{ghost_id}/claims -> {responses['B'].status_code}",
     )
     report.record(
         "baseline: A and B get an identical 404 shape",
@@ -220,9 +220,9 @@ def main() -> int:
         return report.exit_code
 
     with client_for(cfg, token=cfg.admin_token) as admin_client:
-        probe = admin_client.get("/api/facts/facets")
+        probe = admin_client.get("/api/graph/facets")
         if probe.status_code == 404:
-            report.skip("all probes", "facts.enabled is off on this instance (GET /api/facts/facets -> 404)")
+            report.skip("all probes", "graph.enabled is off on this instance (GET /api/graph/facets -> 404)")
             report.print_table()
             return report.exit_code
 
@@ -313,7 +313,7 @@ def main() -> int:
                     }
                 ],
             }
-            ingest_resp = admin_client.post("/api/facts/ingest", json=ingest_body)
+            ingest_resp = admin_client.post("/api/graph/ingest", json=ingest_body)
             ingest_ok = ingest_resp.status_code == 200 and not ingest_resp.json().get("claims_rejected")
             if not report.record(
                 "setup: ingest wrote every planted claim",
@@ -326,7 +326,7 @@ def main() -> int:
 
             engagement_fact_id: str | None = None
             search_resp = admin_client.post(
-                "/api/facts/search", json={"type": "organization", "q": engagement_id.split(":", 1)[1]}
+                "/api/graph/search", json={"type": "organization", "q": engagement_id.split(":", 1)[1]}
             )
             subjects = search_resp.json().get("subjects", []) if search_resp.status_code == 200 else []
             if subjects:
@@ -342,7 +342,7 @@ def main() -> int:
 
             with client_for(cfg, token=cfg.token_b) as b_client:
                 b_search = b_client.post(
-                    "/api/facts/search", json={"type": "organization", "q": engagement_id.split(":", 1)[1]}
+                    "/api/graph/search", json={"type": "organization", "q": engagement_id.split(":", 1)[1]}
                 )
                 report.record(
                     "S1: B's search sees nothing of the ungranted engagement",
@@ -350,8 +350,8 @@ def main() -> int:
                     f"-> {b_search.status_code} subjects={short(b_search.text)}",
                 )
 
-                b_ghost = b_client.get(f"/api/facts/f_e2e_ghost_{unique_suffix()}/claims")
-                b_secret = b_client.get(f"/api/facts/{engagement_fact_id}/claims")
+                b_ghost = b_client.get(f"/api/graph/f_e2e_ghost_{unique_suffix()}/claims")
+                b_secret = b_client.get(f"/api/graph/{engagement_fact_id}/claims")
                 report.record(
                     "S6: B gets 404-parity between the ghost id and the real (ungranted) subject",
                     b_ghost.status_code == 404 and b_secret.status_code == 404 and b_ghost.text == b_secret.text,
@@ -361,7 +361,7 @@ def main() -> int:
 
             with client_for(cfg, token=cfg.token_a) as a_client:
                 a_search = a_client.post(
-                    "/api/facts/search", json={"type": "organization", "q": engagement_id.split(":", 1)[1]}
+                    "/api/graph/search", json={"type": "organization", "q": engagement_id.split(":", 1)[1]}
                 )
                 a_subjects = a_search.json().get("subjects", []) if a_search.status_code == 200 else []
                 a_sees_it = any(s["id"] == engagement_fact_id for s in a_subjects)
@@ -375,7 +375,7 @@ def main() -> int:
                 )
 
                 a_filtered = a_client.post(
-                    "/api/facts/search", json={"type": "organization", "filters": {"price": 999888}}
+                    "/api/graph/search", json={"type": "organization", "filters": {"price": 999888}}
                 )
                 report.record(
                     "S2: A's search filtered on the hidden `price` value returns no match",
@@ -383,7 +383,7 @@ def main() -> int:
                     f"-> {a_filtered.status_code} {short(a_filtered.text)}",
                 )
 
-                a_claims = a_client.get(f"/api/facts/{engagement_fact_id}/claims")
+                a_claims = a_client.get(f"/api/graph/{engagement_fact_id}/claims")
                 report.record(
                     "S2/audience: A's claims() response never contains the hidden price value",
                     a_claims.status_code == 200 and "999888" not in a_claims.text and "price" not in a_claims.text,
@@ -391,7 +391,7 @@ def main() -> int:
                 )
 
                 a_search_person = a_client.post(
-                    "/api/facts/search", json={"type": "person", "q": person_a_id.split(":", 1)[1]}
+                    "/api/graph/search", json={"type": "person", "q": person_a_id.split(":", 1)[1]}
                 )
                 a_person_subjects = (
                     a_search_person.json().get("subjects", []) if a_search_person.status_code == 200 else []
@@ -405,7 +405,7 @@ def main() -> int:
                     report.print_table()
                     return report.exit_code
 
-                a_neighbors = a_client.post("/api/facts/neighbors", json={"subject_id": person_a_fact_id})
+                a_neighbors = a_client.post("/api/graph/neighbors", json={"subject_id": person_a_fact_id})
                 neighbors_body = a_neighbors.json() if a_neighbors.status_code == 200 else {}
                 edges = neighbors_body.get("edges", [])
                 node_ids = {n["id"] for n in neighbors_body.get("nodes", [])}

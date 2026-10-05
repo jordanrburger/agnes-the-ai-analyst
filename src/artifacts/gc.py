@@ -1,6 +1,6 @@
 """Artifacts garbage collection (Task 8, spec §6 "Reconcile", §18).
 
-Three independent passes, each a plain, injectable, synchronous function so
+Four independent passes, each a plain, injectable, synchronous function so
 they are unit-testable against a real Postgres-backed
 :class:`~src.repositories.artifacts_pg.ArtifactsPgRepository` and a
 :class:`~tests.artifacts.fakes.FakeObjectStore` double without any worker
@@ -17,13 +17,16 @@ plumbing:
   upload grace window means the upload that was supposed to finalize it
   never landed (a crashed request, a client that gave up mid-upload). The
   version row and any blob it managed to write are both cleaned up.
+- :func:`prune_counters` — deletes quota-counter rows whose time bucket
+  closed long ago (``artifact_counters`` rolls a window over by writing a new
+  row, so the old ones otherwise accumulate forever).
 - :func:`reconcile` — the belt-and-braces sweep: list every object actually
   IN the bucket and diff it against what the metadata database says should
   be there. A key nothing references any more is deleted; a key the
   database references but the bucket doesn't have is a real problem
   (``artifact.blob_missing``), not something this pass can fix.
 
-None of the three call :mod:`app.worker.kinds` or FastAPI — that layer
+None of them call :mod:`app.worker.kinds` or FastAPI — that layer
 (Task 8's other half) just wraps each of these in a job handler, decides the
 grace/limit values from config, and records the summary.
 """
@@ -35,18 +38,13 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from src.artifacts.store_probe import WRITE_PROBE_PREFIX
 from src.audit_helpers import log_safe
 from src.object_store import ObjectStore
 
 logger = logging.getLogger(__name__)
 
-#: The two object-key namespaces GC ever touches (spec §"Object keys"):
-#: ``artifacts/{artifact_id}/v{n}/...`` and
-#: ``design-systems/{ds_id}/v{n}/bundle.json``. Anything outside these
-#: prefixes is none of this module's business, even if it lives in the same
-#: bucket (``artifacts.object_store.prefix`` is dedicated, but a future
-#: shared bucket is not something this sweep should assume away).
-_SWEPT_PREFIXES = ("artifacts/", "design-systems/", "artifacts/")
+_SWEPT_PREFIXES = ("artifacts/", "design-systems/", WRITE_PROBE_PREFIX)
 
 #: A wave-2 live-data snapshot object:
 #: ``artifacts/{id}/data/g{gen}.{start}.{nonce}/...`` where ``start`` is the
@@ -177,6 +175,33 @@ def expire_reserved(*, repo: Any, store: ObjectStore, grace_seconds: int) -> dic
     return {"expired": len(claimed)}
 
 
+#: How long a closed quota bucket in ``artifact_counters`` is kept. Every
+#: counter is keyed by its time bucket (``%Y-%m-%dT%H`` or ``%Y-%m-%d``, see
+#: ``src/artifacts/service.py::_utc_hour``/``_utc_day``), so a window rolls
+#: over by writing a NEW row and nothing ever deleted the old ones. No check
+#: reads a bucket once its window has passed, so these are safety margins
+#: against clock skew between processes, not a policy anyone tunes — which is
+#: why they are constants and not instance configuration.
+COUNTER_HOUR_BUCKET_RETENTION = timedelta(hours=48)
+COUNTER_DAY_BUCKET_RETENTION = timedelta(days=3)
+
+
+def prune_counters(*, repo: Any, now: datetime | None = None) -> dict:
+    """Delete ``artifact_counters`` rows whose bucket is past its margin —
+    hour buckets older than :data:`COUNTER_HOUR_BUCKET_RETENTION`, day
+    buckets older than :data:`COUNTER_DAY_BUCKET_RETENTION`. The current
+    window's rows are never touched, so a prune cannot reset a live quota.
+
+    Returns ``{"counters_deleted": n}``.
+    """
+    now = now or datetime.now(UTC)
+    deleted = repo.delete_expired_counters(
+        hour_before=(now - COUNTER_HOUR_BUCKET_RETENTION).strftime("%Y-%m-%dT%H"),
+        day_before=(now - COUNTER_DAY_BUCKET_RETENTION).strftime("%Y-%m-%d"),
+    )
+    return {"counters_deleted": deleted}
+
+
 def _design_system_referenced_keys(ds_repo: Any) -> set[str]:
     """Every ``bundle_key`` any design system's version still points at.
 
@@ -193,38 +218,13 @@ def _design_system_referenced_keys(ds_repo: Any) -> set[str]:
 
 
 def _object_age_seconds(store: ObjectStore, key: str) -> float | None:
-    """Best-effort object age in seconds, or ``None`` when it cannot be
-    determined.
-
-    The :class:`~src.object_store.ObjectStore` protocol exposes no
-    last-modified timestamp (``head_md5`` answers "is this the object I
-    uploaded", not "when"). For the real ``S3ObjectStore`` backend this
-    duck-types onto its private ``boto3`` client to read ``LastModified``
-    off a HEAD request — the same request shape ``head_md5`` itself makes,
-    hence "head_md5-style" — degrading to ``None`` for any other
-    ``ObjectStore`` implementation (including every test double), which is
-    exactly the "unknown" case :func:`reconcile` already treats
-    conservatively (see its docstring).
-
-    Monkeypatched directly in ``tests/artifacts/test_gc.py`` to exercise
-    the "provably old" branch without a real bucket.
-    """
-    client = getattr(store, "_client", None)
-    bucket = getattr(store, "bucket", None)
-    key_fn = getattr(store, "_key", None)
-    if client is None or bucket is None or key_fn is None:
-        return None
     try:
-        response = client.head_object(Bucket=bucket, Key=key_fn(key))
-    except Exception:  # noqa: BLE001 - any failure here just means "unknown"
+        modified = store.last_modified(key)
+    except Exception:  # noqa: BLE001
         return None
-    last_modified = response.get("LastModified")
-    if last_modified is None:
+    if modified is None:
         return None
-    try:
-        return (datetime.now(UTC) - last_modified).total_seconds()
-    except Exception:  # noqa: BLE001 - malformed/naive timestamp -> unknown
-        return None
+    return (datetime.now(UTC) - modified).total_seconds()
 
 
 def reconcile(
@@ -240,13 +240,13 @@ def reconcile(
     Every key under ``artifacts/`` or ``design-systems/`` that nothing
     references (not a live/reserved version, not a design-system
     bundle version, not already queued on the deletion outbox) is an
-    orphan. When its real age is known (see :func:`_object_age_seconds`)
-    it is only deleted once it is older than ``grace_seconds`` — an object
-    that just landed could still be mid-upload. When the age is UNKNOWN
-    (the common case — see that function's docstring), it is deleted only
-    because it is *provably* unreferenced everywhere this pass can check;
-    there is no grace period to fall back on, so "unreferenced" has to mean
-    it, not "unreferenced so far". A key the database references but the
+    orphan. It is deleted only once its real age (see
+    :func:`_object_age_seconds`) is known and older than ``grace_seconds`` —
+    an object that just landed could still be mid-upload, or belong to a
+    publish that committed after the referenced set was read. When the age
+    is UNKNOWN (a failed HEAD, or a store with no timestamps) the object is
+    kept: "unreferenced so far" is not proof, and the next pass retries. A
+    key the database references but the
     bucket does not have is returned under ``"missing"`` and logged as
     ``artifact.blob_missing`` — that is a real integrity problem, not
     something a GC pass fixes.
@@ -257,11 +257,8 @@ def reconcile(
     to outlast the longest refresh a manifest can legally run.
 
     Single-run guarded by the ``artifacts-reconcile`` coordination
-    lease: a second call while one is in flight returns immediately with
-    ``{"skipped": "lock_held", "unknown_deleted": 0, "missing": []}``
+    lease: a second call while one is in flight returns immediately
     instead of racing the same bucket listing.
-
-    Returns ``{"unknown_deleted": n, "missing": [keys]}``.
     """
     from app.coordination.base import CoordinationUnavailable
     from app.coordination.factory import coordination
@@ -277,7 +274,7 @@ def reconcile(
             held_by_us = this_holder
         else:
             logger.info("artifacts-reconcile: lease already held by another run — skipping")
-            return {"unknown_deleted": 0, "missing": [], "skipped": "lock_held"}
+            return {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": [], "skipped": "lock_held"}
     except CoordinationUnavailable:
         logger.warning("artifacts-reconcile: coordination backend unavailable; proceeding unserialized")
 
@@ -301,6 +298,19 @@ def reconcile(
                 pass
 
 
+_MIN_PART_AGE_SECONDS = 3600
+
+
+def _sweep_stale_parts(store: ObjectStore, older_than_seconds: float) -> None:
+    from src.artifacts.store_local import LocalDiskObjectStore
+
+    if not isinstance(store, LocalDiskObjectStore):
+        return
+    swept = store.sweep_stale_parts(older_than_seconds)
+    if swept:
+        logger.info("artifacts-reconcile: removed %d abandoned partial upload file(s)", swept)
+
+
 def _reconcile_locked(
     *, repo: Any, store: ObjectStore, grace_seconds: int, design_systems_repo: Any, data_grace_seconds: int
 ) -> dict:
@@ -319,6 +329,7 @@ def _reconcile_locked(
     pending = {row["object_key"] for row in repo.pending_blob_deletions(limit=_RECONCILE_OUTBOX_PAGE)}
 
     unknown_deleted = 0
+    skipped_unknown_age = 0
     seen: set[str] = set()
     for prefix in _SWEPT_PREFIXES:
         for key in store.list_keys(prefix):
@@ -328,9 +339,19 @@ def _reconcile_locked(
             if prefix == "artifacts/" and not data_key_sweepable(key, generations, grace_seconds=data_grace_seconds):
                 continue
             age = _object_age_seconds(store, key)
-            if age is None or age >= grace_seconds:
+            # An age that cannot be read (a transient HEAD failure, a store
+            # without timestamps) keeps the object: the referenced set above
+            # was read BEFORE this listing, so a version reserved since, a
+            # ``queries.json`` not yet committed or a design-system bundle
+            # uploaded ahead of its commit is legitimately unreferenced here.
+            # The next pass retries; deleting would orphan a live version.
+            if age is None:
+                skipped_unknown_age += 1
+            elif age >= grace_seconds:
                 store.delete_object(key)
                 unknown_deleted += 1
+
+    _sweep_stale_parts(store, max(grace_seconds, _MIN_PART_AGE_SECONDS))
 
     missing = sorted(key for key in referenced if key not in seen)
     for key in missing:
@@ -343,4 +364,9 @@ def _reconcile_locked(
             client_kind="system",
         )
 
-    return {"unknown_deleted": unknown_deleted, "missing": missing}
+    if skipped_unknown_age:
+        logger.warning(
+            "artifacts-reconcile: kept %d unreferenced object(s) whose age the store could not report",
+            skipped_unknown_age,
+        )
+    return {"unknown_deleted": unknown_deleted, "skipped_unknown_age": skipped_unknown_age, "missing": missing}

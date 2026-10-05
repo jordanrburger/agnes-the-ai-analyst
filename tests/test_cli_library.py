@@ -2,9 +2,8 @@
 
 import json
 
-from typer.testing import CliRunner
-
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -583,3 +582,54 @@ def test_remove_unsupported_action_prints_the_reason_not_the_code(monkeypatch):
     combined = result.stdout + result.stderr
     assert "required_by_admin" in combined
     assert "unsupported_action" not in combined
+
+
+_CONNECTION_SHOW_BODY = {
+    "row": {
+        "key": "mcp_source:src_tracker",
+        "kind": "mcp_source",
+        "id": "src_tracker",
+        "name": "Tracker",
+        "description": "2 tools · You sign in yourself",
+        "owner": {"kind": "workspace", "label": "Your workspace", "name": None, "is_me": False},
+        "sharing": {"kind": "shared_with_me", "label": "Shared with you"},
+        "connection": {"scope": "per_user", "state": "sign_in_needed", "connect_path": "/me/connections"},
+    },
+    "detail": {
+        "id": "src_tracker",
+        "name": "Tracker",
+        "scope": "per_user",
+        "auth_kind": "oauth",
+        "state": "sign_in_needed",
+        "tools": [
+            {"name": "tracker_create_task", "description": "Create a task.", "mutating": True, "allowed": True},
+            {"name": "tracker_delete_task", "description": "", "mutating": True, "allowed": False},
+            {"name": "tracker_list_tasks", "description": "", "mutating": False, "allowed": True},
+        ],
+    },
+    "access": {
+        "member": True,
+        "requirement": "required",
+        "label": "Agents can use this",
+        "actions": {
+            "add": {"available": False, "reason": "unsupported_kind", "label": None},
+            "remove": {"available": False, "reason": "unsupported_kind", "label": None},
+        },
+    },
+}
+
+
+def test_show_lists_a_connections_tools_and_the_sign_in_step(monkeypatch):
+    monkeypatch.setattr("cli.commands.library.api_get_json", lambda path, **p: _CONNECTION_SHOW_BODY)
+    result = runner.invoke(app, ["library", "show", "mcp_source", "src_tracker"])
+    assert result.exit_code == 0
+    assert "tracker_create_task  (changes data)  Create a task." in result.stdout
+    assert "tracker_delete_task  (changes data, not allowed for your groups)" in result.stdout
+    assert "tracker_list_tasks  (read-only)" in result.stdout
+    assert "Sign in at /me/connections" in result.stdout
+
+
+def test_show_help_names_the_connection_kind():
+    result = runner.invoke(app, ["library", "show", "--help"])
+    assert result.exit_code == 0
+    assert "mcp_source" in result.stdout

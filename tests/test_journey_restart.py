@@ -24,18 +24,32 @@ def _js() -> str:
 def test_complete_state_renders_a_restart_button():
     js = _js()
     assert 'complete ? "data-journey-restart" : "data-journey-finish-all"' in js
-    # The incomplete-state label reads "Skip onboarding" now: the action always
-    # ticks all six flags without doing any of them, and "Finish" on the
-    # panel's only button-shaped control invited exactly that click. The
-    # complete-state half — the reason this test exists — is unchanged.
+    # The incomplete-state label reads "Skip onboarding". It was "Finish", which
+    # on the panel's only button-shaped control invited the click it should have
+    # discouraged — back when the action really did tick every flag without
+    # doing any of the work. It no longer writes anything (see the test below),
+    # but the LABEL stays: from the reader's side the intent is still "skip
+    # this", and whether that is recorded as progress is ours to get right, not
+    # theirs to read about. The complete-state half is unchanged.
     assert '${complete ? "Start over" : "Skip onboarding"}' in js
 
 
-def test_skip_button_ticks_all_six_flags_to_true():
+def test_skip_writes_no_flags_at_all():
+    """Inverted, deliberately — this guard used to require the opposite.
+
+    "Skip" wrote every milestone `true`, which made a dismissal and a completion
+    the same record in `user_journey_state`. That table is the product's own
+    account of what each person has done — the journey API, the rail's first
+    paint and the connect page read it back — so once written, giving up and
+    finishing could never be told apart, by the product or by anyone measuring
+    it. The button now hides the card and leaves the record alone; the
+    dismissal is a per-browser preference.
+    """
     js = _js()
     handler = js.split('const finishAllBtn = el.querySelector("[data-journey-finish-all]");', 1)[1].split(
         "});\n  }", 1
     )[0]
+    assert "patchJourney" not in handler, "skipping must not write milestones"
     for field in (
         "first_asked",
         "stack_setup_done",
@@ -44,7 +58,9 @@ def test_skip_button_ticks_all_six_flags_to_true():
         "use_anywhere",
         "agent_created",
     ):
-        assert f"{field}: true" in handler
+        assert f"{field}: true" not in handler
+    # …and it does the one thing it should.
+    assert "SKIP_KEY" in handler
 
 
 def test_restart_button_resets_all_six_flags_to_false():
@@ -77,3 +93,18 @@ def test_restart_reuses_the_existing_patch_journey_helper():
     js = _js()
     handler = js.split('el.querySelector("[data-journey-restart]")', 1)[1].split("});\n  }", 1)[0]
     assert "patchJourney({" in handler
+
+
+def test_restart_never_promises_a_checklist_for_later():
+    """While setup holds the sidebar slot the Help menu offers "Show setup
+    steps" instead of "Start over onboarding" (rail_setupchain.js opens the
+    setup panel), so the restart handler is only ever wired with a Getting
+    started card on the page. It therefore has one receipt, and never the
+    "will appear once setup is finished" promise it carried for one build —
+    a verb attached to a thing that does not exist yet can only apologise
+    after the click."""
+    js = _js()
+    handler = js.split("function wireRestartOnboardingMenuItem()", 1)[1].split("\n}\n", 1)[0]
+    assert "restartJourney();" in handler
+    assert '"Onboarding restarted"' in handler
+    assert "once setup is finished" not in handler

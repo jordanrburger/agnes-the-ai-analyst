@@ -3,9 +3,9 @@
 import json
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -49,13 +49,13 @@ def test_whoami_json_is_the_server_body(monkeypatch):
     body = json.loads(result.stdout)
     # `source` is CLI-side enrichment (task-7-review C-1), not part of the
     # server body `_fetch_me` returned verbatim above.
-    assert body == {**_ME, "source": "server"}
+    assert body == {**_ME, "source": "server", "profile": "default"}
 
 
 def test_auth_whoami_is_the_same_command(monkeypatch):
     monkeypatch.setattr("cli.commands.auth._fetch_me", lambda: _ME)
     body = json.loads(runner.invoke(app, ["auth", "whoami", "--json"]).stdout)
-    assert body == {**_ME, "source": "server"}
+    assert body == {**_ME, "source": "server", "profile": "default"}
 
 
 def test_a_reachable_servers_401_is_the_typed_credential_expired_error(monkeypatch):

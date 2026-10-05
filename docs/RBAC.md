@@ -84,7 +84,7 @@ table for the visibility half, and forks in two for the row half:
   table has a per-row owner column. A crawl run is keyed on a data-source
   connection (an admin-managed entity with no per-user access model of its
   own); a fact-ingest run is keyed on a set of collections it touched, and
-  the route that creates the row (`POST /api/facts/ingest`) is itself
+  the route that creates the row (`POST /api/graph/ingest`) is itself
   admin-only. Inventing a per-user filter here would claim a scoping
   guarantee the columns cannot back up, so instead every non-admin caller
   gets an unconditional zero-row result — the query still succeeds (the
@@ -470,7 +470,7 @@ whether it is **honored** (mirrored into an Agnes group) or **unhonored**
 | Entra security/M365 group | yes | Transitive membership (`transitiveMembers`), keyed `entra:<object-id>` — the SAME key the Microsoft login-time group sync uses for the same group (`src.entra_identity.entra_group_name`), so the two writers converge on one row. |
 | Direct user role assignment | yes | Resolvable `email`/`mail`/`userPrincipalName`, matched case-insensitively. |
 | `siteUser` | yes, if resolvable | `email`/`mail`, or the claims `loginName`'s trailing segment (`i:0#.f\|membership\|user@example.com`) when they're absent. A Windows-claims login name (`i:0#.w\|domain\user`) has no email and stays unhonored (`kind: "site_user_no_email"`). |
-| SharePoint site group (Owners/Members/Visitors, custom) | only if mapped | Not enumerable through the app-only Graph surface the connector uses. `config.acl_site_group_map` (`{"<displayName>": [agnes_group_id, ...]}`) grants the mapped Agnes group(s) directly — their OWN membership is never read from Graph, so keeping it in sync with the real site group stays the admin's job. `PATCH …/connections/{id}/acl-site-group-map` (`agnes admin sharepoint acl map-site-group <id> --site-group "<name>" --group <agnes_group_id> [--unmap]`, read-modify-write so mapping a second site group never clobbers the first), or the source card's Access panel → **Map site groups…** form. An unmapped one is `kind: "site_group"` in the run's `unhonored` list. |
+| SharePoint site group (Owners/Members/Visitors, custom) | only if mapped | Not enumerable through the app-only Graph surface the connector uses. `config.acl_site_group_map` (`{"<displayName>": [agnes_group_id, ...]}`) grants the mapped Agnes group(s) directly — their OWN membership is never read from Graph, so keeping it in sync with the real site group stays the admin's job. `PATCH …/connections/{id}/acl-site-group-map` (`agnes admin sharepoint acl map-site-group <id> --site-group "<name>" --group <agnes_group_id> [--unmap]`, read-modify-write so mapping a second site group never clobbers the first), or the source card's Access panel → **Map site groups…** form. An unmapped one is `kind: "site_group"` in the run's `unhonored` list. Deleting an Agnes group removes its id from every connection's map (audited as `sharepoint_connection.acl_site_group_map_scrubbed`); should a stale id survive, the sync skips it with a warning and `--unmap` drops the entry. |
 | Sharing link ("specific people" / "people in your org"), anonymous link, external/guest (`#EXT#`), application principal, email-less user | no | Always fail-closed, no mapping mechanism. |
 
 **Roles are not read.** Every honored principal gets read access
@@ -548,6 +548,7 @@ The one editor rule has two deliberate exceptions, both *transposes* rather than
 ```bash
 agnes admin add-user alice@example.com --name "Alice" --invite
 agnes admin reset-password alice@example.com   # setup link for an existing account
+agnes admin set-name alice@example.com "Alice Novak"   # change the display name; `agnes auth set-name` renames yourself
 
 agnes admin group list
 agnes admin group create Engineering --description "Eng team"
@@ -573,7 +574,7 @@ All subcommands authenticate via PAT and exit non-zero on API errors.
 | `/api/admin/groups/{id}` | PATCH / DELETE | rename / delete (system groups read-only) |
 | `/api/admin/groups/{id}/members` | GET / POST | list / add member |
 | `/api/admin/groups/{id}/members/{user_id}` | DELETE | remove (admin-source rows only) |
-| `/api/admin/grants` | GET / POST | list (with `?resource_type=` / `?group_id=`) / create |
+| `/api/admin/grants` | GET / POST | list (with `?resource_type=` / `?group_id=`) / create — `resource_type=artifact` is refused (`422 use_artifact_sharing`): artifacts are shared through `PUT /api/sharing/artifact/{id}` / `agnes artifact share` only ([artifacts.md](artifacts.md)); existing artifact rows still list and delete here |
 | `/api/admin/grants/{id}` | DELETE | delete |
 | `/api/admin/resource-types` | GET | enumerate the StrEnum |
 

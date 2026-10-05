@@ -248,3 +248,131 @@ def picker_hint(*kinds: str) -> str:
         for ct in ALLOWED_CONTENT_TYPES[kind]:
             labels.add(_CONTENT_TYPE_LABELS.get(ct, ct))
     return " · ".join(sorted(x.upper() for x in labels))
+
+
+# ---------------------------------------------------------------------------
+# Plain-language labels for a rejection (TEAG-213)
+# ---------------------------------------------------------------------------
+
+#: Extension -> a plain-English name for the rejection message, replacing a
+#: raw extension or the internal ``kind=`` wording. Only the shapes actually
+#: seen in the wild (TEAG-213: an iPhone HEIC photo, Outlook's ``.msg``,
+#: Keynote, a zip) get a specific name; anything else falls back to a
+#: generic "this file type" phrase — this is a readability aid, not an
+#: attempt to name every format that has ever existed.
+UNSUPPORTED_LABELS: dict[str, str] = {
+    "heic": "HEIC photos",
+    "heif": "HEIC photos",
+    "msg": "Outlook .msg files",
+    "key": "Keynote files",
+    "zip": "zip archives",
+}
+
+
+def describe_unsupported(filename: str | None) -> str | None:
+    """A plain-English name for ``filename``'s extension, or ``None`` if it
+    isn't one of the common shapes ``UNSUPPORTED_LABELS`` names."""
+    return UNSUPPORTED_LABELS.get(extension_of(filename))
+
+
+# ---------------------------------------------------------------------------
+# Content sniffing — images and PDF only (TEAG-213)
+# ---------------------------------------------------------------------------
+
+#: Extensions this module can verify from the file's own bytes rather than
+#: trusting the name. Deliberately narrow: PNG/JPEG/GIF/WEBP/SVG and PDF each
+#: have one cheap, reliable leading-bytes signature. Office formats (DOCX,
+#: PPTX, RTF, DOC) do not — DOCX and PPTX are both plain ZIP containers, so a
+#: magic-byte check alone cannot tell one from a renamed ``.zip`` without
+#: unzipping and inspecting ``[Content_Types].xml``, which is real but
+#: heavier work than this ticket's scope.
+SNIFFABLE_EXTENSIONS: frozenset[str] = frozenset({"png", "jpg", "jpeg", "gif", "webp", "svg", "pdf"})
+
+#: A signature detected in the file's leading bytes -> a plain-English name,
+#: for the two impostors worth calling out specifically (TEAG-213: a HEIC
+#: photo renamed to ``.jpg``, a Windows executable renamed to ``.pdf``).
+#: Anything else unrecognized falls back to a generic mismatch message.
+_SNIFF_LABELS: dict[str, str] = {
+    "heic": "HEIC photos",
+    "exe": "a Windows program",
+}
+
+#: ISO-BMFF ``ftyp`` brand codes that identify a HEIC/HEIF photo (the
+#: container format the iPhone camera writes).
+_HEIC_BRANDS: frozenset[bytes] = frozenset(
+    {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevm", b"hevs", b"mif1", b"msf1"}
+)
+
+
+def sniff_signature(head: bytes) -> str | None:
+    """Identify a file's real format from its leading bytes, or ``None`` when
+    nothing recognized matches.
+
+    Returns one of ``png``, ``jpg``, ``gif``, ``webp``, ``pdf``, ``svg`` (the
+    formats this module accepts), or ``heic`` / ``exe`` (the two impostors
+    worth naming specifically in a rejection) — never raises, and never reads
+    more than ``head`` gives it.
+    """
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    if head.startswith(b"%PDF-"):
+        return "pdf"
+    if head[4:8] == b"ftyp" and head[8:12] in _HEIC_BRANDS:
+        return "heic"
+    if head.startswith(b"MZ"):
+        return "exe"
+    # SVG is XML text, not a binary signature — a UTF-8 BOM or leading
+    # whitespace may precede either an ``<?xml …?>`` prolog or the ``<svg``
+    # tag itself, so this looks for either within the sniffed window rather
+    # than requiring one at byte 0.
+    stripped = head.lstrip(b"\xef\xbb\xbf").lstrip()
+    if stripped[:5].lower() == b"<?xml" or stripped[:4].lower() == b"<svg":
+        return "svg" if b"<svg" in head.lower() else None
+    return None
+
+
+#: Which sniffed signature(s) satisfy a claimed extension. ``jpg`` and
+#: ``jpeg`` are the same format under two spellings; every other sniffable
+#: extension maps to exactly one signature.
+_SIGNATURE_FOR_EXTENSION: dict[str, str] = {
+    "png": "png",
+    "jpg": "jpg",
+    "jpeg": "jpg",
+    "gif": "gif",
+    "webp": "webp",
+    "svg": "svg",
+    "pdf": "pdf",
+}
+
+
+def content_signature_ok(filename: str | None, head: bytes) -> bool:
+    """Do ``head``'s magic bytes back up what ``filename``'s extension claims?
+
+    ``True`` when the extension isn't one this module sniffs (nothing to
+    check — an Office format is validated by extension/content-type alone, as
+    before) or when the sniffed signature matches the claim. ``False`` is the
+    "rename the file" bypass this closes: a HEIC renamed to ``.jpg``, or an
+    executable renamed to ``.pdf``, sniffs to a signature that does not match
+    the extension it was given.
+    """
+    ext = extension_of(filename)
+    wanted = _SIGNATURE_FOR_EXTENSION.get(ext)
+    if wanted is None:
+        return True
+    return sniff_signature(head) == wanted
+
+
+def describe_sniffed_mismatch(head: bytes) -> str | None:
+    """A plain-English name for what ``head`` actually looks like, for a
+    rejection message — ``None`` when the real format isn't one of the named
+    impostors (the caller then uses a generic "doesn't match" message)."""
+    signature = sniff_signature(head)
+    if signature is None:
+        return None
+    return _SNIFF_LABELS.get(signature)

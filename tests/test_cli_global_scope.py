@@ -8,9 +8,10 @@ import time
 
 import pytest
 import yaml
-from typer.testing import CliRunner
 
 import cli.commands.global_scope as gs_module
+from tests._cli import CliRunner
+from tests._marketplace_clone import use_clone
 
 
 class _Recorder:
@@ -52,7 +53,7 @@ def env(tmp_path, monkeypatch):
     )
     import cli.commands.refresh_marketplace as rm_module
 
-    monkeypatch.setattr(rm_module, "CLONE_DIR", clone)
+    use_clone(monkeypatch, clone)
 
     agnes_bin = tmp_path / "bin" / "agnes"
     agnes_bin.parent.mkdir(parents=True, exist_ok=True)
@@ -87,6 +88,8 @@ def env(tmp_path, monkeypatch):
         )
     )
     monkeypatch.setattr(gs_module, "_verify_credentials", lambda: True)
+    monkeypatch.setattr("cli.lib.server_features.fetch_server_features", lambda: None)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     return {
         "rec": rec,
         "claude_md": claude_md,
@@ -106,7 +109,11 @@ def test_enable_converges_all_artifacts(env):
     assert mcp_adds and "--scope" in mcp_adds[0] and "user" in mcp_adds[0] and mcp_adds[0][-1] == "mcp"
     assert env["claude_md"].exists()
     cfg = json.loads(env["settings"].read_text(encoding="utf-8"))
-    assert cfg["hooks"]["SessionStart"], "hook installed by default (spec §13.2)"
+    cmds = [h["command"] for entry in cfg["hooks"]["SessionStart"] for h in entry["hooks"]]
+    assert cmds == [
+        gs_module.GLOBAL_UPDATE_HOOK_CMD,
+        gs_module.GLOBAL_CONTEXT_HOOK_CMD,
+    ], "update + context hooks installed by default (spec §13.2)"
     conf = yaml.safe_load((env["cfg_dir"] / "config.yaml").read_text(encoding="utf-8"))
     assert conf["global_scope"] is True and conf["global_hook"] is True
 
@@ -117,6 +124,10 @@ def test_enable_no_hook(env):
     assert not env["settings"].exists() or "hooks" not in json.loads(env["settings"].read_text(encoding="utf-8"))
     conf = yaml.safe_load((env["cfg_dir"] / "config.yaml").read_text(encoding="utf-8"))
     assert conf["global_hook"] is False
+
+    status = CliRunner().invoke(gs_module.global_app, ["status", "--json"])
+    rows = {row["artifact"]: row["state"] for row in json.loads(status.output)["artifacts"]}
+    assert rows["hook"] == "disabled" and rows["context"] == "disabled"
 
 
 def test_enable_twice_idempotent(env):
@@ -144,7 +155,10 @@ def test_disable_reverts_exactly(env):
         (
             ("claude", "mcp", "get"),
             subprocess.CompletedProcess(
-                args=[], returncode=0, stdout=f"agnes:\n  Scope: User config (available in all your projects)\n  Command: {env['agnes_bin']}\n  Args: mcp\n", stderr=""
+                args=[],
+                returncode=0,
+                stdout=f"agnes:\n  Scope: User config (available in all your projects)\n  Command: {env['agnes_bin']}\n  Args: mcp\n",
+                stderr="",
             ),
         ),
     )
@@ -180,7 +194,10 @@ def test_disable_leaves_foreign_mcp_entry(env):
         (
             ("claude", "mcp", "get"),
             subprocess.CompletedProcess(
-                args=[], returncode=0, stdout="agnes:\n  Scope: User config (available in all your projects)\n  Command: /usr/bin/somethingelse\n  Args: serve\n", stderr=""
+                args=[],
+                returncode=0,
+                stdout="agnes:\n  Scope: User config (available in all your projects)\n  Command: /usr/bin/somethingelse\n  Args: serve\n",
+                stderr="",
             ),
         ),
     )
@@ -196,7 +213,10 @@ def test_status_reports_each_artifact(env):
         (
             ("claude", "mcp", "get"),
             subprocess.CompletedProcess(
-                args=[], returncode=0, stdout=f"agnes:\n  Scope: User config (available in all your projects)\n  Command: {env['agnes_bin']}\n  Args: mcp\n", stderr=""
+                args=[],
+                returncode=0,
+                stdout=f"agnes:\n  Scope: User config (available in all your projects)\n  Command: {env['agnes_bin']}\n  Args: mcp\n",
+                stderr="",
             ),
         ),
     )
@@ -206,6 +226,7 @@ def test_status_reports_each_artifact(env):
     rows = {row["artifact"]: row["state"] for row in doc["artifacts"]}
     assert rows["rails"] == "ok"
     assert rows["hook"] == "ok"
+    assert rows["context"] == "ok"
     assert rows["flag"] == "ok"
     assert rows["mcp"] == "ok"
     assert "plugins" in rows
@@ -219,7 +240,10 @@ def test_same_name_foreign_mcp_with_mcp_args_is_not_ours(env):
         (
             ("claude", "mcp", "get"),
             subprocess.CompletedProcess(
-                args=[], returncode=0, stdout="agnes:\n  Scope: User config (available in all your projects)\n  Command: /usr/bin/other-tool\n  Args: mcp\n", stderr=""
+                args=[],
+                returncode=0,
+                stdout="agnes:\n  Scope: User config (available in all your projects)\n  Command: /usr/bin/other-tool\n  Args: mcp\n",
+                stderr="",
             ),
         ),
     )
@@ -237,7 +261,10 @@ def test_status_drifted_when_registered_binary_missing(env):
         (
             ("claude", "mcp", "get"),
             subprocess.CompletedProcess(
-                args=[], returncode=0, stdout="agnes:\n  Scope: User config (available in all your projects)\n  Command: /gone/away/agnes\n  Args: mcp\n", stderr=""
+                args=[],
+                returncode=0,
+                stdout="agnes:\n  Scope: User config (available in all your projects)\n  Command: /gone/away/agnes\n  Args: mcp\n",
+                stderr="",
             ),
         ),
     )
@@ -254,7 +281,10 @@ def test_convergence_repairs_dead_binary_path(env):
         (
             ("claude", "mcp", "get"),
             subprocess.CompletedProcess(
-                args=[], returncode=0, stdout="agnes:\n  Scope: User config (available in all your projects)\n  Command: /gone/away/agnes\n  Args: mcp\n", stderr=""
+                args=[],
+                returncode=0,
+                stdout="agnes:\n  Scope: User config (available in all your projects)\n  Command: /gone/away/agnes\n  Args: mcp\n",
+                stderr="",
             ),
         ),
     )
@@ -802,7 +832,7 @@ def test_a_drift_check_marks_the_clone_fresh(env):
     """
     import cli.commands.refresh_marketplace as rm_module
 
-    clone = rm_module.CLONE_DIR
+    clone = rm_module.clone_dir()
     marker = clone / ".git" / gs_module._FRESHNESS_MARKER
     # Age the clone past the interval so the check is reached.
     old = time.time() - (gs_module._CLONE_FRESH_SECONDS + 60)
@@ -817,8 +847,7 @@ def test_a_drift_check_marks_the_clone_fresh(env):
 
     assert marker.exists(), "the drift check must stamp a freshness marker"
     assert gs_module._clone_is_stale(clone) is False, (
-        "a clone checked seconds ago must not read as stale — otherwise every "
-        "convergence re-probes the remote"
+        "a clone checked seconds ago must not read as stale — otherwise every convergence re-probes the remote"
     )
 
 
@@ -859,3 +888,476 @@ def test_force_repairs_an_entry_whose_probe_never_answered(monkeypatch, env):
     CliRunner().invoke(gs_module.global_app, ["enable", "--force"])
     adds = [c for c in rec.calls[before:] if c[1:3] == ["mcp", "add"]]
     assert adds, "--force must be able to repair an entry the probe could not read"
+
+
+def _http_get_stdout(scope: str, url: str) -> str:
+    return f"agnes_server:\n  Scope: {scope}\n  Status: connected\n  Type: http\n  URL: {url}\n"
+
+
+def _http_feature(env, on: bool = True) -> None:
+    from cli.lib.server_features import store_server_features
+
+    store_server_features({"claude-http-mcp"} if on else set())
+
+
+def _script_http_get(env, stdout: str, returncode: int = 0) -> None:
+    _http_feature(env)
+    scripts = env["rec"].scripts
+    scripts[:] = [entry for entry in scripts if entry[0] != ("claude", "mcp", "get", "agnes_server")]
+    scripts.append(
+        (
+            ("claude", "mcp", "get", "agnes_server"),
+            subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=""),
+        )
+    )
+
+
+def _record_our_http_entry(tmp_path, env, url: str) -> None:
+    (tmp_path / "home").mkdir(exist_ok=True)
+    (tmp_path / "home" / ".claude.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "agnes_server": {"type": "http", "url": url, "headersHelper": f"{env['agnes_bin']} mcp headers"}
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_enable_registers_the_hosted_http_mcp_without_a_secret_on_argv(env):
+    _script_http_get(env, 'No MCP server named "agnes_server". Configured servers: other\n', returncode=1)
+    result = CliRunner().invoke(gs_module.global_app, ["enable"])
+    assert result.exit_code == 0, result.output
+    adds = [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "add-json"]]
+    assert len(adds) == 1
+    argv = adds[0]
+    assert argv[3:5] == ["--scope", "user"] and argv[5] == "agnes_server"
+    payload = json.loads(argv[6])
+    assert payload == {
+        "type": "http",
+        "url": "http://localhost:9/api/mcp/http",
+        "headersHelper": f"{env['agnes_bin']} mcp headers",
+    }
+    assert not any("pat" == part or "Bearer" in part for call in env["rec"].calls for part in call)
+    assert any(c[:3] == ["claude", "mcp", "add"] and c[-1] == "mcp" for c in env["rec"].calls)
+
+
+def test_enable_leaves_a_current_http_entry_alone(env):
+    _script_http_get(
+        env, _http_get_stdout("User config (available in all your projects)", "http://localhost:9/api/mcp/http")
+    )
+    CliRunner().invoke(gs_module.global_app, ["enable"])
+    assert not [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "add-json"]]
+    assert not [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "remove"] and "agnes_server" in c]
+
+
+def test_enable_replaces_our_http_entry_pointing_at_another_server(env, tmp_path):
+    _record_our_http_entry(tmp_path, env, "https://old.example/api/mcp/http")
+    _script_http_get(
+        env, _http_get_stdout("User config (available in all your projects)", "https://old.example/api/mcp/http")
+    )
+    CliRunner().invoke(gs_module.global_app, ["enable"])
+    calls = env["rec"].calls
+    assert ["claude", "mcp", "remove", "agnes_server", "-s", "user"] in calls
+    assert [c for c in calls if c[:3] == ["claude", "mcp", "add-json"]]
+
+
+def test_a_project_scope_http_hit_is_not_ours(env):
+    _script_http_get(env, _http_get_stdout("Project config (shared via .mcp.json)", "http://localhost:9/api/mcp/http"))
+    assert gs_module._http_mcp_info() == ("absent", None)
+
+
+def test_a_foreign_user_scope_http_entry_is_skipped_unless_forced(env):
+    _script_http_get(env, _http_get_stdout("User config (available in all your projects)", "https://other.example/mcp"))
+    CliRunner().invoke(gs_module.global_app, ["enable"])
+    assert not [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "add-json"]]
+    CliRunner().invoke(gs_module.global_app, ["enable", "--force"])
+    assert [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "add-json"]]
+
+
+def test_someone_elses_http_entry_on_the_same_path_is_not_ours(env):
+    _script_http_get(
+        env, _http_get_stdout("User config (available in all your projects)", "https://other.example/api/mcp/http")
+    )
+    CliRunner().invoke(gs_module.global_app, ["enable"])
+    calls = env["rec"].calls
+    assert not [c for c in calls if c[:3] == ["claude", "mcp", "add-json"]]
+    assert not [c for c in calls if c[:3] == ["claude", "mcp", "remove"] and "agnes_server" in c]
+    CliRunner().invoke(gs_module.global_app, ["disable"])
+    assert not [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "remove"] and "agnes_server" in c]
+
+
+def test_a_hung_claude_mcp_command_is_an_error_row_not_a_hang(env, monkeypatch):
+    _script_http_get(env, 'No MCP server named "agnes_server". Configured servers: other\n', returncode=1)
+    real = env["rec"].run
+
+    def run(cmd, *args, **kwargs):
+        if list(cmd[:3]) == ["claude", "mcp", "add-json"]:
+            assert kwargs.get("timeout"), "the registration call must carry a timeout"
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+        return real(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(gs_module.subprocess, "run", run)
+    report: list[dict] = []
+    gs_module._converge_http_mcp(force=False, report=report)
+    assert report[-1]["stage"] == "mcp_server" and report[-1]["status"] == "error"
+    assert "timed out" in report[-1]["detail"]
+
+
+def test_disable_removes_our_http_entry_and_status_reports_it(env, tmp_path):
+    _record_our_http_entry(tmp_path, env, "http://localhost:9/api/mcp/http")
+    _script_http_get(
+        env, _http_get_stdout("User config (available in all your projects)", "http://localhost:9/api/mcp/http")
+    )
+    status = CliRunner().invoke(gs_module.global_app, ["status", "--json"])
+    rows = {row["artifact"]: row["state"] for row in json.loads(status.output)["artifacts"]}
+    assert rows["mcp_server"] == "ok"
+    CliRunner().invoke(gs_module.global_app, ["disable"])
+    assert ["claude", "mcp", "remove", "agnes_server", "-s", "user"] in env["rec"].calls
+
+
+def test_no_server_configured_registers_no_http_entry(env, monkeypatch):
+    _http_feature(env)
+    monkeypatch.setattr("cli.config.resolve_server_url", lambda explicit=None: None)
+    report: list[dict] = []
+    gs_module._converge_http_mcp(force=False, report=report)
+    assert report[0]["status"] == "missing" and "agnes auth login" in report[0]["detail"]
+    assert not [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "add-json"]]
+
+
+def test_switch_off_registers_no_http_entry_and_makes_no_http_call(env):
+    result = CliRunner().invoke(gs_module.global_app, ["enable", "--json"])
+    assert result.exit_code == 0, result.output
+    calls = env["rec"].calls
+    assert not [c for c in calls if "agnes_server" in c]
+    rows = {row["stage"]: row for row in json.loads(result.output)["report"]}
+    assert rows["mcp_server"]["status"] == "disabled"
+    assert rows["mcp_server"]["detail"] == "features.claude_http_mcp is off on this instance"
+
+
+def test_switch_off_removes_an_entry_of_ours(env, tmp_path):
+    (tmp_path / "home").mkdir(exist_ok=True)
+    _record_our_http_entry(tmp_path, env, "http://localhost:9/api/mcp/http")
+    CliRunner().invoke(gs_module.global_app, ["enable"])
+    calls = env["rec"].calls
+    assert ["claude", "mcp", "remove", "agnes_server", "-s", "user"] in calls
+    assert not [c for c in calls if c[:3] == ["claude", "mcp", "add-json"]]
+
+
+def test_switch_off_leaves_a_foreign_entry_alone(env, tmp_path):
+    (tmp_path / "home").mkdir(exist_ok=True)
+    (tmp_path / "home" / ".claude.json").write_text(
+        json.dumps({"mcpServers": {"agnes_server": {"type": "http", "url": "https://other.example/mcp"}}}),
+        encoding="utf-8",
+    )
+    CliRunner().invoke(gs_module.global_app, ["enable"])
+    assert not [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "remove"] and "agnes_server" in c]
+
+
+def test_enable_refreshes_the_server_features_once(env, monkeypatch):
+    calls: list[int] = []
+
+    def fetched():
+        calls.append(1)
+        return {"session-gzip", "claude-http-mcp"}
+
+    monkeypatch.setattr("cli.lib.server_features.fetch_server_features", fetched)
+    _script_http_get(env, 'No MCP server named "agnes_server". Configured servers: other\n', returncode=1)
+    CliRunner().invoke(gs_module.global_app, ["enable"])
+    assert len(calls) == 1
+    assert [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "add-json"]]
+    from cli.lib.server_features import cached_server_features
+
+    assert cached_server_features() == {"session-gzip", "claude-http-mcp"}
+
+
+class _FakeAdapter:
+    def __init__(self):
+        self.converged = 0
+
+    def converge_global(self, **_kw):
+        from cli.clients.base import ArtifactState, Report
+
+        self.converged += 1
+        return Report(rows=[ArtifactState("codex", "plugins", "ok", "1 served")])
+
+    def remove_global(self):
+        from cli.clients.base import Report
+
+        return Report(rows=[])
+
+
+def _codex_only(env, monkeypatch):
+    fake = _FakeAdapter()
+    monkeypatch.setattr("cli.clients.get", lambda cid: fake)
+    monkeypatch.setattr(gs_module, "_claude_cmd", lambda: None)
+    return fake
+
+
+def test_a_codex_only_machine_gets_the_marketplace_clone(env, monkeypatch):
+    import shutil
+
+    import cli.commands.refresh_marketplace as rm_module
+
+    fake = _codex_only(env, monkeypatch)
+    shutil.rmtree(env["clone"])
+    cloned: list[str] = []
+
+    def bootstrap(token):
+        cloned.append(token)
+        (env["clone"] / ".git").mkdir(parents=True)
+        return True
+
+    monkeypatch.setattr(rm_module, "_bootstrap_clone", bootstrap)
+    result = CliRunner().invoke(gs_module.global_app, ["enable", "--client", "codex", "--json"])
+    assert result.exit_code == 0, result.output
+    assert cloned == ["pat"] and fake.converged == 1
+    rows = {row["stage"]: row["status"] for row in json.loads(result.output)["report"]}
+    assert rows["marketplace"] == "bootstrapped"
+    assert not [c for c in env["rec"].calls if c and c[0] == "claude"]
+
+
+def test_a_failed_clone_on_a_codex_only_machine_fails_enable(env, monkeypatch):
+    import shutil
+
+    import cli.commands.refresh_marketplace as rm_module
+
+    _codex_only(env, monkeypatch)
+    shutil.rmtree(env["clone"])
+    monkeypatch.setattr(rm_module, "_bootstrap_clone", lambda token: False)
+    result = CliRunner().invoke(gs_module.global_app, ["enable", "--client", "codex", "--json"])
+    assert result.exit_code != 0
+    rows = {row["stage"]: row for row in json.loads(result.output)["report"]}
+    assert rows["marketplace"]["status"] == "error" and "could not clone" in rows["marketplace"]["detail"]
+
+
+def test_disabling_the_last_client_resets_the_list_to_the_default(env, monkeypatch):
+    from cli import clients as client_registry
+    from cli.config import load_config, save_config
+
+    _codex_only(env, monkeypatch)
+    save_config({"clients": ["codex"], "global_scope": True})
+    result = CliRunner().invoke(gs_module.global_app, ["disable"])
+    assert result.exit_code == 0, result.output
+    assert load_config().get("global_scope") is False
+    assert client_registry.enabled_clients() == ["claude-code"]
+
+
+@pytest.mark.parametrize(
+    ("args_line", "profile_name", "expected"),
+    [
+        ("--profile acme mcp", "acme", True),
+        ('["--profile","acme","mcp"]', "acme", True),
+        ("--profile=acme mcp", "acme", True),
+        ("mcp", "acme", False),
+        ("--profile other mcp", "acme", False),
+        ("mcp", "default", True),
+        ("--profile default mcp", "default", False),
+        ("--profile acme mcp serve", "acme", False),
+    ],
+)
+def test_args_are_mcp_per_profile(args_line, profile_name, expected):
+    assert gs_module._args_are_mcp(args_line, profile_name) is expected
+
+
+@pytest.fixture
+def acme_env(env, monkeypatch):
+    from cli import profile
+
+    acme_dir = env["cfg_dir"] / "profiles" / "acme"
+    acme_dir.mkdir(parents=True)
+    (acme_dir / "token.json").write_text(
+        json.dumps({"access_token": "pat2", "email": "t@example.com"}), encoding="utf-8"
+    )
+    (acme_dir / "config.yaml").write_text("server: https://agnes.acme.example.com\n", encoding="utf-8")
+    clone = env["clone"].parent / "profiles" / "acme" / "marketplace"
+    (clone / ".git").mkdir(parents=True)
+    (clone / ".claude-plugin").mkdir(parents=True)
+    (clone / ".claude-plugin" / "marketplace.json").write_text(
+        json.dumps(
+            {"name": "agnes-acme", "plugins": [{"name": "alpha", "source": "./plugins/alpha", "version": "1.0.0"}]}
+        ),
+        encoding="utf-8",
+    )
+    env["rec"].scripts.append(
+        (
+            ("claude", "plugin", "marketplace", "list", "--json"),
+            subprocess.CompletedProcess(
+                args=[], returncode=0, stdout=json.dumps([{"name": "agnes-acme", "path": str(clone)}]), stderr=""
+            ),
+        )
+    )
+    for name in ("agnes-acme", "agnes_server-acme"):
+        env["rec"].scripts.append(
+            (
+                ("claude", "mcp", "get", name),
+                subprocess.CompletedProcess(
+                    args=[],
+                    returncode=1,
+                    stdout=f'No MCP server named "{name}". Configured servers: agnes\n',
+                    stderr="",
+                ),
+            )
+        )
+    profile.set_explicit_profile("acme")
+    yield {**env, "acme_clone": clone}
+    profile.set_explicit_profile(None)
+
+
+def test_named_profile_registers_its_own_mcp_entries(acme_env, monkeypatch):
+    from cli.lib.server_features import CLAUDE_HTTP_MCP
+
+    monkeypatch.setattr("cli.lib.server_features.cached_server_features", lambda: {CLAUDE_HTTP_MCP})
+    monkeypatch.setattr("cli.lib.server_features.refresh_server_features", lambda: None)
+    result = CliRunner().invoke(gs_module.global_app, ["enable"])
+    assert result.exit_code == 0, result.output
+    rec = acme_env["rec"]
+    adds = [c for c in rec.calls if c[:3] == ["claude", "mcp", "add"]]
+    assert adds == [
+        [
+            "claude",
+            "mcp",
+            "add",
+            "--scope",
+            "user",
+            "agnes-acme",
+            "--",
+            str(acme_env["agnes_bin"]),
+            "--profile",
+            "acme",
+            "mcp",
+        ]
+    ]
+    add_json = [c for c in rec.calls if c[:3] == ["claude", "mcp", "add-json"]]
+    assert add_json and add_json[0][5] == "agnes_server-acme"
+    payload = json.loads(add_json[0][6])
+    assert payload["url"] == "https://agnes.acme.example.com/api/mcp/http"
+    assert payload["headersHelper"].endswith(" --profile acme mcp headers")
+    assert ["claude", "plugin", "install", "alpha@agnes-acme", "--scope", "user"] in rec.calls
+    cfg = json.loads(acme_env["settings"].read_text(encoding="utf-8"))
+    cmds = [h["command"] for entry in cfg["hooks"]["SessionStart"] for h in entry["hooks"]]
+    assert all("agnes --profile acme " in c for c in cmds)
+
+
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        (
+            "agnes-acme:\n  Scope: User config (available in all your projects)\n  Command: {bin}\n  Args: --profile acme mcp\n",
+            "ours",
+        ),
+        (
+            "agnes-acme:\n  Scope: User config (available in all your projects)\n  Command: {bin}\n  Args: mcp\n",
+            "foreign",
+        ),
+        (
+            "agnes-acme:\n  Scope: User config (available in all your projects)\n  Command: /usr/bin/x\n  Args: --profile acme mcp\n",
+            "foreign",
+        ),
+    ],
+)
+def test_named_mcp_entry_classification(acme_env, stdout, expected):
+    acme_env["rec"].scripts.insert(
+        0,
+        (
+            ("claude", "mcp", "get", "agnes-acme"),
+            subprocess.CompletedProcess(
+                args=[], returncode=0, stdout=stdout.format(bin=acme_env["agnes_bin"]), stderr=""
+            ),
+        ),
+    )
+    assert gs_module._mcp_entry_info()[0] == expected
+    assert gs_module.mcp_server_name() == "agnes-acme"
+    assert gs_module.http_mcp_server_name() == "agnes_server-acme"
+
+
+def _user_plugins(rec, ids):
+    rec.scripts.insert(
+        0,
+        (
+            ("claude", "plugin", "list", "--json"),
+            subprocess.CompletedProcess(
+                args=[],
+                returncode=0,
+                stdout=json.dumps([{"id": i, "version": "1.0.0", "scope": "user"} for i in ids]),
+                stderr="",
+            ),
+        ),
+    )
+
+
+def test_second_profile_does_not_take_over_user_scope_plugins(acme_env):
+    _user_plugins(acme_env["rec"], ["foo@agnes"])
+    result = CliRunner().invoke(gs_module.global_app, ["enable", "--json"])
+    assert result.exit_code == 0, result.output
+    rows = {r["stage"]: r for r in json.loads(result.stdout)["report"]}
+    assert rows["plugins"]["status"] == "skipped"
+    assert "already come from profile 'default'" in rows["plugins"]["detail"]
+    rec = acme_env["rec"]
+    assert not [c for c in rec.calls if c[:3] in (["claude", "plugin", "install"], ["claude", "plugin", "uninstall"])]
+    assert [c for c in rec.calls if c[:3] == ["claude", "mcp", "add"]]
+    assert acme_env["settings"].exists()
+
+
+def test_first_profile_owns_user_scope_plugins(acme_env):
+    result = CliRunner().invoke(gs_module.global_app, ["enable"])
+    assert result.exit_code == 0, result.output
+    assert ["claude", "plugin", "install", "alpha@agnes-acme", "--scope", "user"] in acme_env["rec"].calls
+
+
+def test_rails_content_is_the_template_without_named_profiles(env):
+    from cli.lib.user_scope import load_global_rails
+
+    assert gs_module.rails_content() == load_global_rails()
+
+
+def test_rails_content_lists_enabled_instances(acme_env):
+    from cli.lib.user_scope import load_global_rails
+
+    (acme_env["cfg_dir"] / "config.yaml").write_text(
+        "server: https://agnes.example.com\nglobal_scope: true\n", encoding="utf-8"
+    )
+    (acme_env["cfg_dir"] / "profiles" / "acme" / "config.yaml").write_text(
+        "server: https://agnes.acme.example.com\nglobal_scope: true\n", encoding="utf-8"
+    )
+    content = gs_module.rails_content()
+    assert content.startswith(load_global_rails().rstrip("\n"))
+    assert "## Instances on this machine" in content
+    assert "| default | agnes.example.com | `agnes` | `agnes …` |" in content
+    assert "| acme | agnes.acme.example.com | `agnes-acme` | `agnes --profile acme …` |" in content
+    without_acme = gs_module.rails_content(exclude="acme")
+    assert without_acme == load_global_rails()
+
+
+def test_disable_one_profile_regenerates_rails(acme_env):
+    from cli.lib.user_scope import RAILS_BEGIN
+
+    (acme_env["cfg_dir"] / "config.yaml").write_text(
+        "server: https://agnes.example.com\nglobal_scope: true\n", encoding="utf-8"
+    )
+    assert CliRunner().invoke(gs_module.global_app, ["enable"]).exit_code == 0
+    text = acme_env["claude_md"].read_text(encoding="utf-8")
+    assert "| acme |" in text
+    result = CliRunner().invoke(gs_module.global_app, ["disable"])
+    assert result.exit_code == 0, result.output
+    text = acme_env["claude_md"].read_text(encoding="utf-8")
+    assert RAILS_BEGIN in text
+    assert "| acme |" not in text
+
+
+def test_remove_uninstalls_only_own_suffix(acme_env):
+    _user_plugins(acme_env["rec"], ["foo@agnes", "bar@agnes-acme"])
+    report: list[dict] = []
+    gs_module._remove_claude_code(report)
+    uninstalls = [c for c in acme_env["rec"].calls if c[:3] == ["claude", "plugin", "uninstall"]]
+    assert uninstalls == [["claude", "plugin", "uninstall", "bar@agnes-acme", "--scope", "user"]]
+
+
+def test_status_reports_plugin_owner(acme_env):
+    _user_plugins(acme_env["rec"], ["foo@agnes"])
+    result = CliRunner().invoke(gs_module.global_app, ["status", "--json"])
+    rows = {r["artifact"]: r for r in json.loads(result.stdout)["artifacts"]}
+    assert rows["plugins-owner"]["detail"] == "user-scope plugins come from profile 'default'"
+    assert rows["plugins"]["state"] == "disabled"

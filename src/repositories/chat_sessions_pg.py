@@ -13,15 +13,16 @@ partial unique indexes created in migration 0015 (not by application code).
 
 from __future__ import annotations
 
+import json
 import secrets
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, Surface
+from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, Surface, validate_chat_session_id
 
 
 def _gen_id(prefix: str) -> str:
@@ -55,7 +56,43 @@ def _row_to_session(row) -> ChatSession:
         # "not a builder session", not raise.
         profile=row.get("profile"),
         profile_subject_id=row.get("profile_subject_id"),
+        # Delegation-depth migration; `.get` for the same one-revision-behind reason.
+        # NULL / absent = unknown depth, which the delegation guard refuses.
+        delegation_depth=row.get("delegation_depth"),
+        memory_off=row.get("memory_off"),
+        # 0171, same posture: absent on a database one revision behind.
+        profile_context=_binding_or_none(row.get("profile_context")),
     )
+
+
+#: What a stored ``profile_context`` that is not a JSON object reads back as:
+#: never ``None`` — on an ``artifact-discuss`` row ``None`` means UNBOUND, so
+#: a ``'[]'::jsonb`` there would spawn without its artifact's gates. Every
+#: binding parser refuses this dict as malformed (it has none of their keys).
+MALFORMED_BINDING: dict = {"kind": "__malformed__"}
+
+
+def _binding_or_none(raw: Any) -> dict | None:
+    """The stored binding as a dict, ``None`` for SQL NULL, or
+    :data:`MALFORMED_BINDING` for anything else.
+
+    psycopg decodes ``jsonb`` to a Python value already; a value that is
+    not an object (a row hand-written wrong, a driver that hands the text
+    back undecodable) reads as a malformed binding, so the validator refuses
+    it rather than the row mapping raising on every listing of the user's
+    sessions — and rather than a bound row reading as an unbound one.
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, (str, bytes)):
+        try:
+            decoded = json.loads(raw)
+        except ValueError:
+            return dict(MALFORMED_BINDING)
+        return decoded if isinstance(decoded, dict) else dict(MALFORMED_BINDING)
+    return dict(MALFORMED_BINDING)
 
 
 #: See ``app.chat.persistence._NULL_TS_SENTINEL`` — the same "below every
@@ -80,6 +117,9 @@ class ChatSessionPgRepository:
         session_id: Optional[str] = None,
         profile: Optional[str] = None,
         profile_subject_id: Optional[str] = None,
+        delegation_depth: int = 0,
+        profile_context: Optional[dict] = None,
+        memory_off: bool = False,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id — see the DuckDB sibling's
         docstring for why an external turn engine needs it. Omitted ⇒
@@ -87,8 +127,17 @@ class ChatSessionPgRepository:
 
         ``profile``/``profile_subject_id`` (0145) mark a builder conversation
         and what it is building, so the rail can leave it out and the builder
-        can find it again. The DuckDB sibling accepts and drops them."""
-        chat_id = session_id or _gen_id("chat")
+        can find it again. The DuckDB sibling accepts and drops them.
+
+        ``delegation_depth`` (delegation-depth migration) is the depth-1 delegation guard's durable
+        input: 1 for a delegate-target session, 0 otherwise. Written here, at
+        creation, so every later rebuild of the session reads it back.
+
+        ``profile_context`` (0171) is the companion binding — stored verbatim
+        as JSON, never interpreted here. The DuckDB sibling REFUSES it
+        (``RequiresPostgresBackend``) rather than dropping it: a companion
+        without its binding would spawn as a plain chat."""
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             conn.execute(
@@ -96,10 +145,10 @@ class ChatSessionPgRepository:
                     "INSERT INTO chat_sessions "
                     "(id, user_email, surface, slack_channel_id, slack_thread_ts, "
                     "title, started_at, last_message_at, message_count, archived, agent_id, "
-                    "profile, profile_subject_id) "
+                    "profile, profile_subject_id, delegation_depth, profile_context, memory_off) "
                     "VALUES (:id, :user_email, :surface, :slack_channel_id, "
                     ":slack_thread_ts, :title, :started_at, NULL, 0, FALSE, :agent_id, "
-                    ":profile, :profile_subject_id)"
+                    ":profile, :profile_subject_id, :delegation_depth, CAST(:profile_context AS jsonb), :memory_off)"
                 ),
                 {
                     "id": chat_id,
@@ -112,6 +161,9 @@ class ChatSessionPgRepository:
                     "agent_id": agent_id,
                     "profile": profile,
                     "profile_subject_id": profile_subject_id,
+                    "delegation_depth": delegation_depth,
+                    "profile_context": None if profile_context is None else json.dumps(profile_context),
+                    "memory_off": bool(memory_off),
                 },
             )
         fetched = self.get_session(chat_id)
@@ -183,9 +235,21 @@ class ChatSessionPgRepository:
         return [_row_to_session(r) for r in rows]
 
     def find_profile_session(
-        self, user_email: str, profile: str, profile_subject_id: str
+        self,
+        user_email: str,
+        profile: str,
+        profile_subject_id: str,
+        *,
+        version: Optional[int] = None,
+        subject_aliases: Sequence[str] = (),
+        artifact_bound: bool = False,
     ) -> Optional[ChatSession]:
         """The caller's live builder conversation for this subject, if any.
+
+        ``version`` (an ``artifact-companion`` lookup) keeps only the row
+        whose stored binding names that artifact version — a companion is
+        bound to ONE version, so a page showing an older version asks for
+        that version's conversation, not the newest one on the subject.
 
         Live, so an archived one is not resurrected under the reader — that is
         what archiving a builder conversation means here: start over.
@@ -196,17 +260,45 @@ class ChatSessionPgRepository:
         behind this query. The ordering is the belt under that — a row
         predating that rule, or written by another writer, still resolves to
         the most recent rather than an arbitrary one.
+
+        A row WITH a message outranks a newer EMPTY one: "New conversation"
+        on the companion page drops the adoption and the next Send creates
+        a fresh session, and a fresh session the server refused before its
+        first message is empty and newer — on reload the reader must get the
+        conversation they were having back, not an empty row hiding it. An
+        only-empty row is still found (there is nothing else to continue).
+
+        ``artifact_bound`` (an artifact-bound ``artifact-discuss`` lookup,
+        #2983) keeps only rows carrying the ``artifact_chat`` binding and
+        answers the NEWEST of them by start — "New conversation" creates a
+        fresh bound row, and adopting it (empty or not) is the point.
+        ``subject_aliases`` are further identifiers of the same subject (an
+        artifact's internal id and current share id — the row stores the
+        reference it was opened by), matched like ``profile_subject_id``.
         """
+        subjects = [profile_subject_id, *[str(a) for a in subject_aliases if a]]
+        params: dict = {"user_email": user_email, "profile": profile, "subjects": subjects}
+        version_clause = ""
+        if version is not None:
+            version_clause = " AND (profile_context ->> 'version') = :version"
+            params["version"] = str(int(version))
+        order = (
+            "ORDER BY EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = chat_sessions.id) DESC, "
+            "started_at DESC, id DESC LIMIT 1"
+        )
+        if artifact_bound:
+            version_clause += " AND (profile_context ->> 'kind') = :bound_kind"
+            params["bound_kind"] = "artifact_chat"
+            order = "ORDER BY started_at DESC, id DESC LIMIT 1"
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
                     sa.text(
                         "SELECT * FROM chat_sessions "
                         "WHERE user_email = :user_email AND profile = :profile "
-                        "AND profile_subject_id = :subject AND archived = FALSE "
-                        "ORDER BY started_at DESC, id DESC LIMIT 1"
+                        "AND profile_subject_id = ANY(:subjects) AND archived = FALSE" + version_clause + " " + order
                     ),
-                    {"user_email": user_email, "profile": profile, "subject": profile_subject_id},
+                    params,
                 )
                 .mappings()
                 .first()

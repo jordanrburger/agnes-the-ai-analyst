@@ -244,9 +244,13 @@ def _mermaid_script(bundle: dict, base: TokenSet, dark: TokenSet | None, url: st
 
     light_json = json.dumps(theme(base), indent=2)
     dark_json = json.dumps(theme(dark) if dark is not None else theme(base), indent=2)
+    # Classic script, not `type="module"`: the vendored build is an IIFE with
+    # no default export, and a module script from an opaque-origin sandbox
+    # needs CORS anyway (see src/artifacts/builder.py's PAGE_TEMPLATE, which
+    # loads the same file the same way).
     return (
-        '<script type="module">\n'
-        f'import mermaid from "{html.escape(url, quote=True)}";\n'
+        f'<script src="{html.escape(url, quote=True)}"></script>\n'
+        "<script>\n"
         'const dark = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches;\n'
         f"const themeVariables = dark ? {dark_json} : {light_json};\n"
         'mermaid.initialize({ startOnLoad: true, theme: "base", themeVariables });\n'

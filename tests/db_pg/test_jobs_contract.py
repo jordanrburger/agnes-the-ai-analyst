@@ -18,6 +18,8 @@ from typing import Any
 
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -53,13 +55,12 @@ def _make_duckdb_repo(tmp_path):
 
 def _make_pg_repo(pg_engine, monkeypatch):
     """Run migrations on the per-test PG engine, then return a PG repo."""
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     import src.db_pg as db_pg
@@ -205,6 +206,65 @@ def test_distinct_idempotency_keys_do_not_collide(repo):
     a = repo.enqueue("send_email", {}, idempotency_key="key-a")
     b = repo.enqueue("send_email", {}, idempotency_key="key-b")
     assert a["id"] != b["id"]
+
+
+def test_enqueue_require_sql_guard_gates_insert_on_both_backends(repo):
+    """``require_sql``/``require_params`` (the fence a stale claim holder
+    uses to check, atomically with its own INSERT, that it still owns
+    whatever it is fencing against — see the agent-trigger dispatch fix)
+    is a ``JobsRepository``/``JobsPgRepository`` contract, not just a PG
+    feature: a guard that is true inserts normally, one that is false
+    inserts nothing and reports ``None``, on EITHER backend. The fragment
+    uses the shared ``:name`` placeholder convention both backends accept
+    (DuckDB's implementation rewrites it to its own positional ``?``
+    style internally) so one fragment works unchanged against both."""
+    inserted = repo.enqueue(
+        "send_email",
+        {},
+        idempotency_key="guard-true-key",
+        require_sql=":flag",
+        require_params={"flag": True},
+    )
+    assert inserted is not None
+    assert inserted["deduped"] is False
+    assert len(repo.list_by_idempotency_prefix("guard-true-key")) == 1
+
+    refused = repo.enqueue(
+        "send_email",
+        {},
+        idempotency_key="guard-false-key",
+        require_sql=":flag",
+        require_params={"flag": False},
+    )
+    assert refused is None
+    # Nothing was inserted for the refused call's idempotency key.
+    assert repo.list_by_idempotency_prefix("guard-false-key") == []
+
+
+def test_enqueue_require_sql_false_wins_over_a_live_dedup_match_on_both_backends(repo):
+    """A false guard must return ``None`` even when a live (queued or
+    running) job with the SAME ``idempotency_key`` already exists -- the
+    guard's precedence over dedup must match on both backends. Reusing the
+    live job instead would tell a caller whose fence just failed "your
+    enqueue succeeded" for work it does not actually own; the caller's own
+    post-``None`` fallback (looking up any persisted job for the key,
+    regardless of status) is the correct way to find and reuse it."""
+    first = repo.enqueue("send_email", {}, idempotency_key="guard-vs-dedup-key")
+    assert first["deduped"] is False
+    assert first["status"] == "queued"
+
+    refused = repo.enqueue(
+        "send_email",
+        {},
+        idempotency_key="guard-vs-dedup-key",
+        require_sql=":flag",
+        require_params={"flag": False},
+    )
+    assert refused is None
+    # Still exactly the one, original row -- no second insert either.
+    matches = repo.list_by_idempotency_prefix("guard-vs-dedup-key")
+    assert len(matches) == 1
+    assert matches[0]["id"] == first["id"]
 
 
 def test_list_filters_by_status(repo):
@@ -1047,13 +1107,12 @@ def test_pg_enqueue_retries_insert_when_fallback_select_misses(pg_engine, monkey
     READ COMMITTED that SELECT then deterministically observes the
     post-flip state and misses too, forcing the retry path.
     """
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     import src.db_pg as db_pg

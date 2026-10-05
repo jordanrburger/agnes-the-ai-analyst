@@ -26,6 +26,7 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.resource_types import ResourceType, list_resource_types
+from connectors.sharepoint import site_group_map
 from src.audit_helpers import log_safe
 from src.grant_scopes import (
     EVERYONE_TARGET_ID,
@@ -95,6 +96,7 @@ _SYNC_MANAGED_SENTINELS: dict = {
         "Microsoft Entra ID group sync",
         "the Entra admin center",
     ),
+    "system:okta-sync": ("okta_managed_readonly", "Okta group sync", "the Okta admin console"),
 }
 
 
@@ -1068,6 +1070,10 @@ async def delete_group(
         f"group:{group_id}",
         {"name": g["name"]},
     )
+    try:
+        site_group_map.scrub_group_from_connections(group_id, actor_id=user["id"])
+    except Exception:
+        logger.exception("could not scrub deleted group %s from SharePoint site-group maps", group_id)
 
 
 # ---------------------------------------------------------------------------
@@ -1333,6 +1339,14 @@ async def reconcile_everyone_scope(
     return report
 
 
+def _refuse_purchased_grant(grant: dict, user: dict, surface: str) -> None:
+    if grant.get("resource_type") != "mcp_source":
+        return
+    from app.api.mcp_policy import refuse_purchased_access_source
+
+    refuse_purchased_access_source(grant.get("resource_id"), user_id=user.get("id"), surface=surface)
+
+
 @router.post("/grants", response_model=GrantResponse, status_code=201)
 async def create_grant(
     payload: CreateGrantRequest,
@@ -1340,6 +1354,23 @@ async def create_grant(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     rt = _validate_resource_type(payload.resource_type)
+    if rt.value == "artifact":
+        # Artifact sharing has ONE writer, the sharing API: it takes the
+        # artifact's reach lock, checks the live-data audience and bumps
+        # `share_generation` so data tokens minted under the old reach die.
+        # A grant minted here did none of that (formal/artifact_sharing,
+        # PR #2969 decision 3). Existing rows keep working and stay
+        # listable/deletable here.
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "use_artifact_sharing",
+                "message": (
+                    "Artifacts are shared through the sharing API, not the generic grant API: "
+                    "PUT /api/sharing/artifact/{id} or `agnes artifact share ARTIFACT --group G --level reader`."
+                ),
+            },
+        )
     # Feature gate: refuse to mint grants for a resource type disabled by
     # `is_resource_type_enabled` (all types are enabled unconditionally as of
     # v19 — this exists for a future type whose runtime enforcement isn't
@@ -1354,6 +1385,10 @@ async def create_grant(
         )
     if not payload.resource_id.strip():
         raise HTTPException(status_code=400, detail="resource_id is required")
+    if rt.value == "mcp_source":
+        from app.api.mcp_policy import refuse_purchased_access_source
+
+        refuse_purchased_access_source(payload.resource_id.strip(), user_id=user.get("id"), surface="grant_create")
     if not user_groups_repo().get(payload.group_id):
         raise HTTPException(status_code=404, detail="Group not found")
     grants = resource_grants_repo()
@@ -1540,6 +1575,7 @@ async def update_grant_requirement(
     existing = grants.get(grant_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Grant not found")
+    _refuse_purchased_grant(existing, user, "grant_update")
     if payload.requirement == "required":
         _reject_required_on_user_published(
             _validate_resource_type(existing["resource_type"]),
@@ -1624,6 +1660,7 @@ async def delete_grant(
     existing = grants.get(grant_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Grant not found")
+    _refuse_purchased_grant(existing, user, "grant_delete")
 
     # The v39 guard that refused this delete for an Automatic-for-everyone
     # plugin is gone, with the fanout that made it necessary. Marking a plugin
@@ -2163,14 +2200,14 @@ def _count_through_relation(relation) -> int:
     own SELECT in an outer COUNT, bound with its own params, against the
     analytics connection every registered table's master view lives on.
     """
-    from src.access_policy import PolicyError
+    from src.access_policy import PolicyError, catalog_relation_sql
     from src.db import get_analytics_db_readonly
 
     conn = get_analytics_db_readonly()
     try:
         try:
             return conn.execute(
-                f"SELECT COUNT(*) FROM ({relation.relation_sql}) AS __agnes_effective_access_count__",
+                f"SELECT COUNT(*) FROM ({catalog_relation_sql(relation)}) AS __agnes_effective_access_count__",
                 relation.params,
             ).fetchone()[0]
         except Exception as exc:

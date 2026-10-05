@@ -35,11 +35,11 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.agent_runs import ATTENTION_STATUSES, TERMINAL_STATUSES
+from src.agent_runs import ATTENTION_STATUSES, ATTENTION_TRIGGER_KINDS, SUPERSEDED_BY, TERMINAL_STATUSES
 
 _COLS = (
     "id, agent_id, owner_user_id, trigger_kind, trigger_ref, triggered_by_user_id, "
-    "prompt, job_id, session_id, status, summary, outcome_json, attention_reason, "
+    "prompt, job_id, session_id, status, summary, outcome_json, attention_reason, attention_tool, "
     "acknowledged_at, acknowledged_by, error_code, error_message, "
     "tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, cost_usd, "
     "started_at, finished_at, duration_ms"
@@ -51,8 +51,42 @@ _COLS = (
 #: without touching this file again.
 _ATTENTION_STATUSES_SQL = ", ".join(f"'{s}'" for s in sorted(ATTENTION_STATUSES))
 
+_SCRUBBED_CONTENT_SQL = (
+    "prompt = '', summary = NULL, outcome_json = NULL, attention_reason = NULL, error_message = NULL"
+)
+
 #: Bound on one PAGE of runs a caller may ask for.
 MAX_LIMIT = 200
+
+#: Owner-level attention (the rail badge, `/agent-runs/attention`) counts only
+#: runs the activity page can show a row for — see `ATTENTION_TRIGGER_KINDS`.
+#: Rendered once as SQL from the one definition, so the count and the list
+#: can never filter differently. A schedule run whose schedule has since been
+#: DELETED has no row either, so it stops asking the moment the schedule goes:
+#: there is nothing left to pause, edit or open, and Dismiss alone is not a
+#: reason to interrupt anyone.
+_ATTENTION_KINDS_SQL = ", ".join(f"'{k}'" for k in sorted(ATTENTION_TRIGGER_KINDS))
+#: A schedule-triggered run asks for attention only while its schedule is
+#: still something the owner can see: the schedule row exists AND its agent
+#: is live. The Schedules page lists exactly that set (`list_for_owner` joins
+#: agents with `deleted_at IS NULL`), so the badge and the table count the
+#: same things — a run whose agent was soft-deleted but whose schedule row
+#: outlived the cascade would otherwise be a "1" nobody can find.
+#:
+#: A schedule run a PERSON started (Run now, `triggered_by_user_id` set) is
+#: left out: whoever clicked it is watching the result, so its failure is not
+#: news to anyone (decision D5 of the scheduled-agents UX plan). Scoped to
+#: `schedule` runs on purpose — the sweep opens its runs with NO
+#: `triggered_by_user_id`, which is what this rule rests on, while
+#: artifact-watch webhook runs DO set it with nobody watching, and a blanket
+#: "person-triggered" exclusion would mute them the day `webhook` joins
+#: `ATTENTION_TRIGGER_KINDS`.
+_ATTENTION_SQL = (
+    f"trigger_kind IN ({_ATTENTION_KINDS_SQL}) "
+    "AND (trigger_kind <> 'schedule' OR (triggered_by_user_id IS NULL AND EXISTS "
+    "(SELECT 1 FROM agent_schedules s JOIN agents a ON a.id = s.agent_id "
+    "WHERE s.id = agent_runs.trigger_ref AND a.deleted_at IS NULL)))"
+)
 
 #: Bound on what this repo will actually fetch. Deliberately one more than
 #: `MAX_LIMIT`: the endpoint proves `has_more` by asking for one row beyond
@@ -60,6 +94,39 @@ MAX_LIMIT = 200
 #: sentinel unrequestable at `limit=MAX_LIMIT` — so a caller on the largest
 #: page always saw `has_more: false` and could never reach run 201.
 MAX_FETCH = MAX_LIMIT + 1
+
+
+def _supersede_attention(conn: Any, trigger_kind: str, trigger_ref: str | None, started_at: Any, now: datetime) -> int:
+    """A schedule's run succeeded: its EARLIER unseen attention runs stop asking.
+
+    Decision D1 of the scheduled-agents UX plan. The problem answered itself,
+    so the owner no longer needs to be told — but what happened is not
+    rewritten: the runs stay ``failed``/``needs_attention`` in the history,
+    stamped ``acknowledged_by = SUPERSEDED_BY`` so a reader can say "cleared by
+    a later run". Written to the column a person's dismissal uses, which is
+    what keeps every attention reader in agreement without a second rule.
+
+    Scoped to the owner-level attention kinds: a chat or API run never asked,
+    and its ``trigger_ref`` lives in another id namespace. "Earlier" is by
+    ``started_at``, strictly: a failure that STARTED after this success is news
+    the success does not answer. A person's own dismissal is never
+    overwritten (``acknowledged_at IS NULL``). Takes the caller's connection
+    so it commits with the close or not at all.
+    """
+    if trigger_kind not in ATTENTION_TRIGGER_KINDS or not trigger_ref:
+        return 0
+    res = conn.execute(
+        sa.text(
+            "UPDATE agent_runs SET acknowledged_at = :now, acknowledged_by = :by "
+            "WHERE trigger_kind = :kind AND trigger_ref = :ref AND started_at < :started "
+            f"AND status IN ({_ATTENTION_STATUSES_SQL}) AND acknowledged_at IS NULL "
+            # A Run now someone watched never asked (D5), so it was never
+            # "cleared" either — stamping it would label it as if it had.
+            "AND triggered_by_user_id IS NULL"
+        ),
+        {"now": now, "by": SUPERSEDED_BY, "kind": trigger_kind, "ref": trigger_ref, "started": started_at},
+    )
+    return int(res.rowcount or 0)
 
 
 def _decode(row: Any | None) -> dict[str, Any] | None:
@@ -180,6 +247,7 @@ class AgentRunsPgRepository:
         session_id: str | None = None,
         outcome: Any = None,
         attention_reason: str | None = None,
+        attention_tool: str | None = None,
         error_code: str | None = None,
         error_message: str | None = None,
         tokens_input: int | None = None,
@@ -232,6 +300,7 @@ class AgentRunsPgRepository:
                         ELSE CAST(:outcome AS JSON)
                       END,
                       attention_reason = COALESCE(:attention_reason, attention_reason),
+                      attention_tool = COALESCE(:attention_tool, attention_tool),
                       error_code = :error_code,
                       error_message = :error_message,
                       tokens_input = COALESCE(:tokens_input, tokens_input),
@@ -243,6 +312,7 @@ class AgentRunsPgRepository:
                       duration_ms = CAST(
                           EXTRACT(EPOCH FROM (:finished_at - started_at)) * 1000 AS BIGINT)
                     WHERE id = :id AND status NOT IN ({terminal})
+                    RETURNING trigger_kind, trigger_ref, started_at
                     """
                 ),
                 {
@@ -252,6 +322,7 @@ class AgentRunsPgRepository:
                     "session_id": session_id,
                     "outcome": json.dumps(outcome) if outcome is not None else None,
                     "attention_reason": attention_reason,
+                    "attention_tool": attention_tool,
                     "error_code": error_code,
                     "error_message": error_message,
                     "tokens_input": tokens_input,
@@ -262,7 +333,12 @@ class AgentRunsPgRepository:
                     "finished_at": done,
                 },
             )
-        return bool(res.rowcount)
+            closed = res.first()
+            if closed is not None and status == "succeeded":
+                # Same transaction as the close, so a success is never
+                # recorded without its clearing — see `_supersede_attention`.
+                _supersede_attention(conn, closed.trigger_kind, closed.trigger_ref, closed.started_at, done)
+        return closed is not None
 
     def close_by_job_id(self, job_id: str, status: str, **kwargs: Any) -> bool:
         """``close_run`` addressed by job id — what the worker actually holds.
@@ -322,12 +398,70 @@ class AgentRunsPgRepository:
             )
         return bool(res.rowcount)
 
+    def acknowledge_attention_for_owner(self, owner_user_id: str, user_id: str, *, trigger_ref: str | None = None) -> int:
+        """Dismiss every run currently asking this owner — or one schedule's.
+
+        "Dismiss all" in one statement, not one request per run: a row that
+        half-dismissed after a dropped connection used to leave the badge and
+        the row disagreeing. The WHERE clause is the owner-level attention
+        predicate verbatim (`_ATTENTION_STATUSES_SQL` + `_ATTENTION_SQL`), so
+        it can only clear what the badge is counting — never a chat turn's
+        failure or a deleted schedule's run nobody can see. Returns how many
+        runs stopped asking.
+        """
+        where = (
+            f"owner_user_id = :o AND status IN ({_ATTENTION_STATUSES_SQL}) "
+            f"AND acknowledged_at IS NULL AND {_ATTENTION_SQL}"
+        )
+        params: dict[str, Any] = {"o": owner_user_id, "now": datetime.now(UTC), "by": user_id}
+        if trigger_ref is not None:
+            where += " AND trigger_ref = :ref"
+            params["ref"] = trigger_ref
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text(f"UPDATE agent_runs SET acknowledged_at = :now, acknowledged_by = :by WHERE {where}"),
+                params,
+            )
+        return int(res.rowcount or 0)
+
     def delete_for_agent(self, agent_id: str) -> int:
         """Drop an agent's runs — called from the agent-delete cascade, the
         same way ``agent_schedules``/``agent_webhooks`` are cleaned up."""
         with self._engine.begin() as conn:
             res = conn.execute(sa.text("DELETE FROM agent_runs WHERE agent_id = :a"), {"a": agent_id})
         return int(res.rowcount or 0)
+
+    def scrub_sessions(self, session_ids: list[str]) -> int:
+        wanted = [s for s in dict.fromkeys(session_ids) if s]
+        if not wanted:
+            return 0
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text(
+                    f"UPDATE agent_runs SET {_SCRUBBED_CONTENT_SQL}, session_id = NULL, "
+                    "acknowledged_at = COALESCE(acknowledged_at, :now) WHERE session_id = ANY(:ids)"
+                ),
+                {"ids": wanted, "now": datetime.now(UTC)},
+            )
+        return int(res.rowcount or 0)
+
+    def purge_user(self, user_id: str) -> int:
+        if not user_id:
+            return 0
+        with self._engine.begin() as conn:
+            deleted = conn.execute(sa.text("DELETE FROM agent_runs WHERE owner_user_id = :u"), {"u": user_id})
+            scrubbed = conn.execute(
+                sa.text(
+                    f"UPDATE agent_runs SET {_SCRUBBED_CONTENT_SQL}, session_id = NULL, "
+                    "triggered_by_user_id = NULL, acknowledged_at = COALESCE(acknowledged_at, :now) "
+                    "WHERE triggered_by_user_id = :u"
+                ),
+                {"u": user_id, "now": datetime.now(UTC)},
+            )
+            conn.execute(
+                sa.text("UPDATE agent_runs SET acknowledged_by = NULL WHERE acknowledged_by = :u"), {"u": user_id}
+            )
+        return int(deleted.rowcount or 0) + int(scrubbed.rowcount or 0)
 
     # ── read ────────────────────────────────────────────────────────────
     def get(self, id: str) -> dict[str, Any] | None:
@@ -358,6 +492,7 @@ class AgentRunsPgRepository:
         *,
         status: str | None = None,
         trigger_kind: str | None = None,
+        trigger_ref: str | None = None,
         limit: int = 50,
         before_started_at: datetime | None = None,
         before_id: str | None = None,
@@ -380,6 +515,15 @@ class AgentRunsPgRepository:
         if trigger_kind:
             clauses.append("trigger_kind = :trigger_kind")
             params["trigger_kind"] = trigger_kind
+        if trigger_ref:
+            # Narrows to one CAUSE — the runs a single schedule produced,
+            # which is what "how has this schedule been doing" means. Callers
+            # pair it with `trigger_kind` because the ref's namespace is the
+            # kind (a schedule id for `schedule`, a session id for
+            # `delegation`); matching on the ref alone would be trusting two
+            # id spaces never to collide.
+            clauses.append("trigger_ref = :trigger_ref")
+            params["trigger_ref"] = trigger_ref
         if before_started_at is not None and before_id is not None:
             clauses.append("(started_at, id) < (:before_started_at, :before_id)")
             params["before_started_at"] = before_started_at
@@ -398,14 +542,105 @@ class AgentRunsPgRepository:
             )
         return [d for d in (_decode(r) for r in rows) if d is not None]
 
+    def session_ids_for_trigger_kinds(self, session_ids: list[str], trigger_kinds: tuple[str, ...]) -> set[str]:
+        """Which of these conversations were produced by an UNATTENDED run.
+
+        The conversation list needs to tell "a schedule did this while you
+        slept" from "you are typing this right now in your terminal". Both are
+        `Surface.API` sessions owned by the same person, so the transport
+        cannot answer it — only the run's own `trigger_kind` can.
+
+        One query for the whole page rather than one per row, and an empty
+        `session_ids` short-circuits: this sits on a list endpoint that every
+        rail page fetches.
+        """
+        wanted = [s for s in session_ids if s]
+        if not wanted or not trigger_kinds:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT session_id FROM agent_runs WHERE session_id IN :ids AND trigger_kind IN :kinds"
+                ).bindparams(
+                    sa.bindparam("ids", expanding=True),
+                    sa.bindparam("kinds", expanding=True),
+                ),
+                {"ids": wanted, "kinds": list(trigger_kinds)},
+            ).all()
+        return {r[0] for r in rows if r[0]}
+
+    def latest_for_trigger(self, trigger_kind: str, trigger_ref: str) -> dict[str, Any] | None:
+        """The newest run a given trigger caused — for a schedule, "how did it
+        go last time".
+
+        Keyed on ``(trigger_kind, trigger_ref)`` rather than ``trigger_ref``
+        alone: the ref is a foreign id whose namespace is the KIND (a schedule
+        id for ``schedule``, a session id for ``delegation``), so matching on
+        it alone would be trusting two id spaces never to collide.
+
+        Ordered by the same ``(started_at, id)`` pair as every other read here,
+        so "newest" means the same thing on every surface — and the tiebreak
+        matters, because a sweep that dispatches two ticks inside one second
+        would otherwise return an arbitrary one of them.
+        """
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLS} FROM agent_runs "
+                        "WHERE trigger_kind = :trigger_kind AND trigger_ref = :trigger_ref "
+                        "ORDER BY started_at DESC, id DESC LIMIT 1"
+                    ),
+                    {"trigger_kind": trigger_kind, "trigger_ref": trigger_ref},
+                )
+                .mappings()
+                .first()
+            )
+        return _decode(row) if row else None
+
+    def newest_attention_by_schedule(self, owner_user_id: str) -> dict[str, dict[str, Any]]:
+        """The newest asking run of EVERY schedule that has one, keyed by
+        schedule id — the same predicate as :meth:`list_attention_for_owner`,
+        without its cap. The Schedules page's per-schedule summary (what went
+        wrong, and the one next step) reads from this: under the capped
+        owner-wide list, one schedule's burst of new failures pushed another
+        schedule's older problem off the page, and its line kept a count with
+        no message and no next step."""
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT DISTINCT ON (trigger_ref) {_COLS} FROM agent_runs "
+                        f"WHERE owner_user_id = :o AND status IN ({_ATTENTION_STATUSES_SQL}) "
+                        "AND acknowledged_at IS NULL "
+                        f"AND {_ATTENTION_SQL} "
+                        "ORDER BY trigger_ref, started_at DESC, id DESC"
+                    ),
+                    {"o": owner_user_id},
+                )
+                .mappings()
+                .all()
+            )
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            d = _decode(r)
+            if d is not None and d.get("trigger_ref"):
+                out[d["trigger_ref"]] = d
+        return out
+
     def list_attention_for_owner(self, owner_user_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
-        """Unacknowledged questions and failures across one owner's agents.
+        """Unacknowledged questions and failures across one owner's agents —
+        from runs the activity page can show.
 
         The status filter IS ``src.agent_runs.ATTENTION_STATUSES`` (built into
         the ``IN`` clause below, not hand-copied) so a status added to that
         set is picked up here automatically; the ``acknowledged_at IS NULL``
         half is the same predicate ``needs_attention`` applies per row,
-        pushed into SQL so the badge is one query rather than a scan.
+        pushed into SQL so the badge is one query rather than a scan. The
+        trigger filter is ``ATTENTION_TRIGGER_KINDS`` plus "its schedule still
+        exists": a chat turn that failed in front of the person typing it is
+        not news to them, and counting it lit the badge with a run the page
+        had no row to show.
         """
         with self._engine.connect() as conn:
             rows = (
@@ -414,6 +649,7 @@ class AgentRunsPgRepository:
                         f"SELECT {_COLS} FROM agent_runs "
                         f"WHERE owner_user_id = :o AND status IN ({_ATTENTION_STATUSES_SQL}) "
                         "AND acknowledged_at IS NULL "
+                        f"AND {_ATTENTION_SQL} "
                         "ORDER BY started_at DESC, id DESC LIMIT :limit"
                     ),
                     {"o": owner_user_id, "limit": max(1, min(int(limit), MAX_LIMIT))},
@@ -423,12 +659,76 @@ class AgentRunsPgRepository:
             )
         return [d for d in (_decode(r) for r in rows) if d is not None]
 
+    def count_runs_by_schedule(self, owner_user_id: str) -> dict[str, int]:
+        """``{schedule_id: runs recorded}`` for this owner, one query.
+
+        The Schedules page opens a row on its newest few runs and continues
+        on request; this is how it says how many are still behind that
+        ("Show 6 older runs"), which a `has_more` flag cannot."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT trigger_ref, COUNT(*) AS n FROM agent_runs "
+                    "WHERE owner_user_id = :o AND trigger_kind = 'schedule' GROUP BY trigger_ref"
+                ),
+                {"o": owner_user_id},
+            ).all()
+        return {str(r[0]): int(r[1]) for r in rows if r[0]}
+
+    def attention_span_by_schedule(self, owner_user_id: str) -> dict[str, tuple[datetime, datetime]]:
+        """``{schedule_id: (first, last)}`` — when each schedule's runs still
+        asking START and END, over the badge's predicate with no limit.
+
+        What lets the Needs-you panel say "failed 7 times since Monday" about
+        a schedule whose oldest unseen failure has scrolled out of the capped
+        run list. Same WHERE clause as `count_attention_by_schedule`, so the
+        two describe the same runs."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT trigger_ref, MIN(started_at), MAX(started_at) FROM agent_runs WHERE owner_user_id = :o "
+                    f"AND status IN ({_ATTENTION_STATUSES_SQL}) AND acknowledged_at IS NULL "
+                    f"AND {_ATTENTION_SQL} GROUP BY trigger_ref"
+                ),
+                {"o": owner_user_id},
+            ).all()
+        return {str(r[0]): (r[1], r[2]) for r in rows if r[0]}
+
+    def count_attention_by_schedule(self, owner_user_id: str) -> dict[str, int]:
+        """``{schedule_id: runs still asking}`` for this owner — the badge's
+        predicate, grouped, with no limit.
+
+        The Schedules page marks and counts rows from this, never from the
+        capped run LIST (`list_attention_for_owner`): that list is the newest
+        N runs across the whole owner, so one schedule failing every five
+        minutes could fill it and hide another schedule's week-old failures —
+        the tab would then say one thing and the rail another, and the hidden
+        row would have nothing to dismiss. Keys are `trigger_ref`; the sum of
+        keys equals `count_attention_for_owner` by construction."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT trigger_ref, COUNT(*) AS n FROM agent_runs WHERE owner_user_id = :o "
+                    f"AND status IN ({_ATTENTION_STATUSES_SQL}) AND acknowledged_at IS NULL "
+                    f"AND {_ATTENTION_SQL} GROUP BY trigger_ref"
+                ),
+                {"o": owner_user_id},
+            ).all()
+        return {str(r[0]): int(r[1]) for r in rows if r[0]}
+
     def count_attention_for_owner(self, owner_user_id: str) -> int:
+        """How many SCHEDULES have a run still asking for the owner — the
+        rail badge's number. Distinct causes, not runs: a schedule that fails
+        every night against one expired token is one problem, and a badge
+        that climbed to "9+" for it was counting the same broken thing seven
+        times. Dismissing a row clears all of its runs (`dismissRow`), so the
+        number moves by whole problems too."""
         with self._engine.connect() as conn:
             val = conn.execute(
                 sa.text(
-                    f"SELECT COUNT(*) FROM agent_runs WHERE owner_user_id = :o "
-                    f"AND status IN ({_ATTENTION_STATUSES_SQL}) AND acknowledged_at IS NULL"
+                    "SELECT COUNT(DISTINCT trigger_ref) FROM agent_runs WHERE owner_user_id = :o "
+                    f"AND status IN ({_ATTENTION_STATUSES_SQL}) AND acknowledged_at IS NULL "
+                    f"AND {_ATTENTION_SQL}"
                 ),
                 {"o": owner_user_id},
             ).scalar()

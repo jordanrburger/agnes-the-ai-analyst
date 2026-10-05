@@ -66,7 +66,11 @@ class FakeArtifactsRepo:
         self._versions: dict[tuple[str, int], dict] = {}
         self._counters: dict[tuple[str, str, str], int] = {}
         self._grants: dict[tuple[str, str], str] = {}
+        self._user_grants: dict[tuple[str, str], dict] = {}
         self._next_id = 0
+
+    def has_stale_index(self) -> bool:
+        return False
 
     def _new_id(self, prefix: str) -> str:
         self._next_id += 1
@@ -81,11 +85,13 @@ class FakeArtifactsRepo:
         visibility,
         instance_audience,
         reader_menu,
+        reader_menu_hidden=None,
         comments_open=True,
         comments_visible=True,
         created_by_agent_id=None,
         created_by_context=None,
         design_system_ref=None,
+        content_system_ref=None,
     ) -> dict:
         pub_id = self._new_id("pub_")
         row = {
@@ -101,13 +107,20 @@ class FakeArtifactsRepo:
             "password_epoch": 0,
             "status": "draft",
             "trashed_at": None,
+            "expires_at": None,
+            "presentation": "available",
+            "chat_enabled": False,
+            "chat_agent_id": None,
             "head_mode": "latest",
             "head_version": None,
             "next_version": 1,
             "comments_open": comments_open,
             "comments_visible": comments_visible,
+            "form_responses": False,
             "reader_menu": reader_menu,
+            "reader_menu_hidden": list(reader_menu_hidden or []),
             "design_system_ref": design_system_ref,
+            "content_system_ref": content_system_ref,
             "created_at": _now(),
             "updated_at": _now(),
         }
@@ -117,6 +130,12 @@ class FakeArtifactsRepo:
     def get(self, artifact_id: str) -> dict | None:
         row = self._pubs.get(artifact_id)
         return dict(row) if row else None
+
+    def get_by_share_id(self, share_id: str) -> dict | None:
+        for row in self._pubs.values():
+            if row.get("share_id") == share_id:
+                return dict(row)
+        return None
 
     def list_for_user(self, user_id, *, group_ids, status=None, q=None, limit=50) -> list[dict]:
         out = []
@@ -146,6 +165,9 @@ class FakeArtifactsRepo:
             rows = [r for r in rows if r["owner_user_id"] == user_id]
         elif view == "shared":
             rows = [r for r in rows if r["owner_user_id"] != user_id]
+        owner = filters.get("owner")
+        if owner:
+            rows = [r for r in rows if r["owner_user_id"] == owner]
         decorated = [
             {
                 "owner_name": None,
@@ -161,6 +183,25 @@ class FakeArtifactsRepo:
             for r in rows
         ]
         return decorated[offset : offset + limit], len(decorated)
+
+    def get_in(self, conn, artifact_id: str, *, for_update: bool = False) -> dict | None:
+        """:meth:`get`, in the caller's (fake) transaction — no real locking,
+        an in-memory stand-in has nothing else to race with."""
+        return self.get(artifact_id)
+
+    def list_view_owners(self, user_id, *, group_ids, view="all", limit=500, **filters) -> tuple[list[dict], bool]:
+        """The owner typeahead's scoped owner set: the owners of what
+        :meth:`list_view` would show, ignoring ``q``/``owner``/paging (the
+        caller never passes them)."""
+        rows, _ = self.list_view(user_id, group_ids=group_ids, view=view, limit=1000, **filters)
+        seen: dict[str, dict] = {}
+        for r in rows:
+            seen.setdefault(
+                r["owner_user_id"],
+                {"owner_user_id": r["owner_user_id"], "owner_name": r["owner_name"], "owner_email": r["owner_email"]},
+            )
+        owners = list(seen.values())
+        return owners[:limit], len(owners) > limit
 
     def update_settings(self, artifact_id: str, **fields) -> dict:
         row = self._pubs[artifact_id]
@@ -202,6 +243,10 @@ class FakeArtifactsRepo:
         row["next_version"] += 1
         return n
 
+    def newest_version_number(self, conn, artifact_id: str, *, states=("live",)) -> int | None:
+        numbers = [n for (pid, n), v in self._versions.items() if pid == artifact_id and v.get("state") in states]
+        return max(numbers) if numbers else None
+
     def reserve_version(
         self,
         conn,
@@ -221,6 +266,9 @@ class FakeArtifactsRepo:
         queries_hash=None,
         summary=None,
         keywords=None,
+        design_system_ref_state=None,
+        content_system_ref=None,
+        content_system_digest=None,
     ) -> None:
         self._versions[(artifact_id, number)] = {
             "summary": summary,
@@ -243,6 +291,9 @@ class FakeArtifactsRepo:
             "source_bytes": 0,
             "html_sha256": None,
             "design_system_ref": design_system_ref,
+            "design_system_ref_state": design_system_ref_state or ("resolved" if design_system_ref else None),
+            "content_system_ref": content_system_ref,
+            "content_system_digest": content_system_digest,
             "reserved_at": _now(),
             "finalized_at": None,
         }
@@ -285,6 +336,9 @@ class FakeArtifactsRepo:
             raise KeyError(f"{artifact_id}@v{number}")
         return dict(row)
 
+    def lock_design_system_version(self, conn, design_system_id: str, number: int) -> bool:
+        return True
+
     def recompute_head(self, conn, artifact_id: str) -> int | None:
         pub = self._pubs[artifact_id]
         live = [v["number"] for (pid, _n), v in self._versions.items() if pid == artifact_id and v["state"] == "live"]
@@ -295,6 +349,8 @@ class FakeArtifactsRepo:
             if head is None:
                 pub["head_mode"] = "latest"
         pub["head_version"] = head
+        pub["design_system_ref"] = self._versions[(artifact_id, head)].get("design_system_ref") if head else None
+        pub["content_system_ref"] = self._versions[(artifact_id, head)].get("content_system_ref") if head else None
         return head
 
     # -- quota counters -----------------------------------------------------
@@ -317,6 +373,18 @@ class FakeArtifactsRepo:
     def remove_grant(self, artifact_id: str, group_id: str) -> None:
         self._grants.pop((artifact_id, group_id), None)
 
+    # -- direct, per-user grants (migration 0167, Task 8's people panel) --
+    def user_grants_for(self, artifact_id: str) -> list[dict]:
+        return [
+            {"user_id": uid, "email": v["email"], "name": v["name"], "level": v["level"]}
+            for (pid, uid), v in self._user_grants.items()
+            if pid == artifact_id
+        ]
+
+    def set_user_grant(self, artifact_id: str, user_id: str, email: str, name: str | None, level: str) -> None:
+        """Test-only seeding helper — the fake has no `users` table to join."""
+        self._user_grants[(artifact_id, user_id)] = {"email": email, "name": name, "level": level}
+
     # -- blob-deletion outbox -------------------------------------------
     def enqueue_blob_deletions(self, conn, artifact_id, keys) -> None:
         pass  # nothing in these tests reads the outbox back
@@ -332,7 +400,18 @@ class FakeCommentsRepo:
         self._next_id += 1
         return f"{prefix}{self._next_id}"
 
-    def create_thread(self, *, artifact_id, version_number, selector, body, title=None, author_user_id=None) -> dict:
+    def create_thread(
+        self,
+        *,
+        artifact_id,
+        version_number,
+        selector,
+        body,
+        title=None,
+        author_user_id=None,
+        mention_user_ids=(),
+        origin="comment",
+    ) -> dict:
         thread_id = self._new_id("pct_")
         row = {
             "id": thread_id,
@@ -340,6 +419,7 @@ class FakeCommentsRepo:
             "version_number": version_number,
             "selector": selector,
             "kind": "passage" if selector else "document",
+            "origin": origin,
             "title": title,
             "body": body,
             "author_user_id": author_user_id,
@@ -350,6 +430,7 @@ class FakeCommentsRepo:
             "status_at": None,
             "created_at": _now(),
             "replies": [],
+            "mentions": [{"id": self._new_id("pcm_"), "user_id": u} for u in mention_user_ids],
         }
         self._threads[thread_id] = row
         return dict(row)
@@ -359,7 +440,7 @@ class FakeCommentsRepo:
         return dict(row) if row else None
 
     def list_threads(
-        self, artifact_id: str, *, version_number=None, status=None, kind=None, author_user_id=None
+        self, artifact_id: str, *, version_number=None, status=None, kind=None, author_user_id=None, origin=None
     ) -> list[dict]:
         return [
             dict(t)
@@ -368,6 +449,7 @@ class FakeCommentsRepo:
             and (version_number is None or t["version_number"] == version_number)
             and (status is None or t["status"] == status)
             and (kind is None or t["kind"] == kind)
+            and (origin is None or t["origin"] == origin)
             and (author_user_id is None or t["author_user_id"] == author_user_id)
         ]
 
@@ -405,13 +487,14 @@ class FakeCommentsRepo:
             and (not open_only or t["status"] == "open")
         )
 
-    def add_reply(self, thread_id: str, *, body, author_user_id=None) -> dict:
+    def add_reply(self, thread_id: str, *, body, author_user_id=None, mention_user_ids=()) -> dict:
         reply = {
             "id": self._new_id("pcr_"),
             "thread_id": thread_id,
             "body": body,
             "author_user_id": author_user_id,
             "created_at": _now(),
+            "mentions": [{"id": self._new_id("pcm_"), "user_id": u} for u in mention_user_ids],
         }
         self._threads[thread_id].setdefault("replies", []).append(reply)
         return dict(reply)
@@ -537,6 +620,82 @@ def test_create_and_read_roundtrip(client: TestClient, fake_service, auth_header
     assert r2.status_code == 200 and r2.json()["title"] == "Q3"
 
 
+def test_reader_menu_hidden_create_and_patch_round_trip(client: TestClient, auth_headers):
+    r = client.post(
+        "/api/artifacts",
+        json={"markdown": "# Q3", "reader_menu_hidden": ["markdown", "versions"]},
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    # Canonical order (``READER_MENU_ITEMS`` order), not input order.
+    assert r.json()["reader_menu_hidden"] == ["versions", "markdown"]
+    artifact_id = r.json()["id"]
+
+    r2 = client.patch(f"/api/artifacts/{artifact_id}", json={"reader_menu_hidden": ["chat"]}, headers=auth_headers)
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["reader_menu_hidden"] == ["chat"]
+
+    r3 = client.get(f"/api/artifacts/{artifact_id}", headers=auth_headers)
+    assert r3.status_code == 200 and r3.json()["reader_menu_hidden"] == ["chat"]
+
+    # Clearing back to the empty list (show everything) round-trips too.
+    r4 = client.patch(f"/api/artifacts/{artifact_id}", json={"reader_menu_hidden": []}, headers=auth_headers)
+    assert r4.status_code == 200, r4.text
+    assert r4.json()["reader_menu_hidden"] == []
+
+
+def test_reader_menu_hidden_unknown_item_is_422(client: TestClient, auth_headers, created_pub):
+    r = client.patch(
+        f"/api/artifacts/{created_pub['id']}", json={"reader_menu_hidden": ["bogus"]}, headers=auth_headers
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "invalid_reader_menu_item"
+
+
+def test_chat_settings_round_trip_over_the_api(client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch):
+    """Ask Agnes phase 2 (spec §5.2): ``PATCH`` accepts ``chat_enabled`` and
+    ``chat_agent_id`` (explicit ``null`` clears the pin, like the reminder
+    agent), and every artifact response carries ``chat_enabled`` plus the
+    computed ``chat_available`` (switch AND opt-in) for its readers, and the
+    pin (`chat_agent_id` / `chat_agent_name`) for its managers."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    assert created_pub["chat_enabled"] is False and created_pub["chat_available"] is False
+    assert created_pub["chat_agent_id"] is None and created_pub["chat_agent_name"] is None
+
+    fake_repo._pubs[created_pub["id"]]["chat_agent_id"] = "agt-1"
+    r = client.patch(f"/api/artifacts/{created_pub['id']}", json={"chat_enabled": True}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["chat_enabled"] is True and r.json()["chat_available"] is True
+    assert r.json()["chat_agent_id"] == "agt-1"  # untouched: the key was not sent
+
+    r = client.patch(f"/api/artifacts/{created_pub['id']}", json={"chat_agent_id": None}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["chat_agent_id"] is None and r.json()["chat_agent_name"] is None
+    assert fake_repo._pubs[created_pub["id"]]["chat_agent_id"] is None
+    for body in (
+        client.get(f"/api/artifacts/{created_pub['id']}", headers=auth_headers).json(),
+        *client.get("/api/artifacts", headers=auth_headers).json()["data"],
+    ):
+        assert body["chat_enabled"] is True and body["chat_available"] is True
+
+
+def test_chat_settings_are_refused_over_the_api_while_the_switch_is_off(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    r = client.patch(
+        f"/api/artifacts/{created_pub['id']}", json={"title": "Renamed", "chat_enabled": True}, headers=auth_headers
+    )
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error"] == "artifact_chat_disabled"
+    row = fake_repo._pubs[created_pub["id"]]
+    assert row["chat_enabled"] is False and row["title"] != "Renamed"
+    # Stored on, the switch still decides what is usable right now.
+    row["chat_enabled"] = True
+    body = client.get(f"/api/artifacts/{created_pub['id']}", headers=auth_headers).json()
+    assert body["chat_enabled"] is True and body["chat_available"] is False
+
+
 def test_non_visible_artifact_is_404_not_403(client: TestClient, other_user_headers, created_pub):
     r = client.get(f"/api/artifacts/{created_pub['id']}", headers=other_user_headers)
     assert r.status_code == 404 and r.json()["detail"]["error"] == "artifact_not_found"
@@ -590,6 +749,24 @@ def test_list_artifacts_mine(client: TestClient, auth_headers, created_pub):
     assert created_pub["id"] in ids
 
 
+def test_list_artifacts_owner_query_param_is_forwarded(client: TestClient, auth_headers, created_pub, fake_repo):
+    # `owner` reaches `list_view` as its own keyword, not folded into `q` —
+    # a second artifact owned by someone else is excluded even though the
+    # caller (owner of `created_pub`) could otherwise see it.
+    other = fake_repo.create(
+        owner_user_id="someone-else",
+        title="Someone else's",
+        visibility="instance",
+        instance_audience="everyone",
+        reader_menu=True,
+    )
+    r = client.get("/api/artifacts", params={"owner": created_pub["owner_user_id"]}, headers=auth_headers)
+    assert r.status_code == 200
+    ids = {p["id"] for p in r.json()["data"]}
+    assert ids == {created_pub["id"]}
+    assert other["id"] not in ids
+
+
 def test_submit_version_is_live_and_promote_is_gone(client: TestClient, auth_headers, created_pub):
     r = client.post(
         f"/api/artifacts/{created_pub['id']}/versions",
@@ -604,6 +781,30 @@ def test_submit_version_is_live_and_promote_is_gone(client: TestClient, auth_hea
         f"/api/artifacts/{created_pub['id']}/versions/{v['number']}/promote", json={}, headers=auth_headers
     )
     assert promote.status_code in (404, 405), "proposed versions and their promotion are gone"
+
+
+def test_require_head_answers_409_base_not_head_with_the_current_head(client: TestClient, auth_headers, created_pub):
+    first = client.post(
+        f"/api/artifacts/{created_pub['id']}/versions",
+        json={"markdown": "# v2", "base_version": 1, "require_head": True},
+        headers=auth_headers,
+    )
+    assert first.status_code == 201, first.text
+    stale = client.post(
+        f"/api/artifacts/{created_pub['id']}/versions",
+        json={"markdown": "# from v1 again", "base_version": 1, "require_head": True},
+        headers=auth_headers,
+    )
+    assert stale.status_code == 409, stale.text
+    body = stale.json()["detail"]
+    assert body["error"] == "base_not_head" and body["head_version"] == 2
+    # Without the opt-in a non-head base is still accepted (unchanged semantics).
+    ok = client.post(
+        f"/api/artifacts/{created_pub['id']}/versions",
+        json={"markdown": "# from v1", "base_version": 1},
+        headers=auth_headers,
+    )
+    assert ok.status_code == 201, ok.text
 
 
 def test_comment_thread_roundtrip(client: TestClient, auth_headers, created_pub):
@@ -763,8 +964,238 @@ def test_admin_usage_is_typed_501_on_duckdb_backend(seeded_app):
     assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
 
 
-def test_design_systems_list_is_typed_501_on_duckdb_backend(seeded_app):
+def test_design_systems_list_is_typed_501_on_duckdb_backend(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     r = seeded_app["client"].get(
         "/api/design-systems", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"}
     )
     assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
+
+
+def test_reply_length_limit_is_the_services_own():
+    """The REST reply model and the service validator (which the reader
+    host's reply path also uses) share ONE limit."""
+    from app.api.artifact_comments import ReplyCreate
+    from src.artifacts.selectors import MAX_BODY_CHARS
+
+    ReplyCreate(body="x" * MAX_BODY_CHARS)
+    with pytest.raises(ValueError):
+        ReplyCreate(body="x" * (MAX_BODY_CHARS + 1))
+
+
+# ---------------------------------------------------------------------------
+# a write's result says WHICH document it landed on, with a link (#2983)
+# ---------------------------------------------------------------------------
+def test_a_new_comment_names_its_artifact_and_links_to_the_thread(client: TestClient, auth_headers, created_pub):
+    """The chat agent confirmed "Posted as one document comment on version 1
+    — thread pct_…" and the reader looked for it on the wrong document. The
+    created thread now carries the artifact's title (author data) and the
+    most direct link that resolves: the review page — the HEAD's, never
+    `?v=<older>`: the page's composer posts to the head whatever version its
+    frame shows, so a link opening an older version would have readers
+    comment on a version they were not looking at — focused on the thread."""
+    pid = created_pub["id"]
+    made = client.post(
+        f"/api/artifacts/{pid}/comments",
+        json={"body": "## Summary\n\nRewrite section 2.", "title": "Round 1"},
+        headers=auth_headers,
+    )
+    assert made.status_code == 201, made.text
+    thread = made.json()
+    assert thread["artifact_title"] == created_pub["title"]
+    assert thread["url"] == f"{created_pub['url']}/review#rv-thread-{thread['id']}"
+
+    reply = client.post(
+        f"/api/artifacts/{pid}/comments/{thread['id']}/replies", json={"body": "here"}, headers=auth_headers
+    )
+    assert reply.status_code == 201, reply.text
+    assert reply.json()["artifact_title"] == created_pub["title"]
+    assert reply.json()["url"] == f"{created_pub['url']}/review#rv-reply-{reply.json()['id']}"
+
+    one = client.get(f"/api/artifacts/{pid}/comments/{thread['id']}", headers=auth_headers).json()
+    assert "artifact_title" not in one
+    assert one["url"] == thread["url"]
+    assert one["replies"][0]["url"] == reply.json()["url"]
+    listed = client.get(f"/api/artifacts/{pid}/comments", headers=auth_headers).json()["data"][0]
+    assert listed["url"] == thread["url"]
+    assert listed["replies"][0]["url"] == reply.json()["url"]
+
+
+def test_a_published_version_already_names_its_artifact(client: TestClient, auth_headers, created_pub):
+    r = client.post(
+        f"/api/artifacts/{created_pub['id']}/versions",
+        json={"markdown": "# Q3 v2", "base_version": 1, "title": "Q3 v2"},
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["url"] == created_pub["url"] and r.json()["title"] == "Q3 v2"
+
+
+def test_comment_url_for_needs_a_reader_host():
+    from src.artifacts.service import comment_url_for
+
+    artifact = {"share_id": "ShareTok_1"}
+    assert comment_url_for(artifact, {"host": "hub.example.com"}, "pct_1") == (
+        "https://hub.example.com/p/ShareTok_1/review#rv-thread-pct_1"
+    )
+    assert comment_url_for(artifact, {}, "pct_1") is None
+    assert comment_url_for({"share_id": ""}, {"host": "h"}, "pct_1") is None
+    assert comment_url_for(artifact, {"host": "hub.example.com"}, "") is None
+
+
+def test_chat_suggested_questions_follow_the_instance_switch_over_the_api(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    """Review round: with ``artifacts.chat.enabled`` off, every read answers
+    an empty list (the stored list is kept), a non-empty write is still
+    ``409 artifact_chat_disabled``, and clearing is allowed."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    url = f"/api/artifacts/{created_pub['id']}"
+    r = client.patch(url, json={"chat_suggested_questions": ["Why?"]}, headers=auth_headers)
+    assert r.status_code == 200 and r.json()["chat_suggested_questions"] == ["Why?"]
+
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    body = client.get(url, headers=auth_headers).json()
+    assert body["chat_suggested_questions"] == [] and body["chat_available"] is False
+    rows = client.get("/api/artifacts", headers=auth_headers).json()["data"]
+    assert next(r for r in rows if r["id"] == created_pub["id"])["chat_suggested_questions"] == []
+    assert fake_repo._pubs[created_pub["id"]]["chat_suggested_questions"] == ["Why?"]
+    r = client.patch(url, json={"chat_suggested_questions": ["Again?"]}, headers=auth_headers)
+    assert r.status_code == 409 and r.json()["detail"]["error"] == "artifact_chat_disabled"
+    r = client.patch(url, json={"chat_suggested_questions": []}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert fake_repo._pubs[created_pub["id"]]["chat_suggested_questions"] is None
+
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    assert client.get(url, headers=auth_headers).json()["chat_suggested_questions"] == []
+
+
+def test_chat_suggested_questions_round_trip_over_the_api(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    """Issue #2983: ``PATCH`` accepts ``chat_suggested_questions`` (a list;
+    ``[]`` or an explicit ``null`` clears, an omitted key leaves it), the
+    service normalises it, and every artifact response carries the list —
+    empty when none are set — for its readers."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    assert created_pub["chat_suggested_questions"] == []
+    url = f"/api/artifacts/{created_pub['id']}"
+
+    r = client.patch(url, json={"chat_suggested_questions": [" Why? ", "", "why?", "How?"]}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["chat_suggested_questions"] == ["Why?", "How?"]
+    assert fake_repo._pubs[created_pub["id"]]["chat_suggested_questions"] == ["Why?", "How?"]
+
+    r = client.patch(url, json={"chat_enabled": True}, headers=auth_headers)  # untouched: the key was not sent
+    assert r.status_code == 200 and r.json()["chat_suggested_questions"] == ["Why?", "How?"]
+    assert client.get(url, headers=auth_headers).json()["chat_suggested_questions"] == ["Why?", "How?"]
+
+    r = client.patch(url, json={"chat_suggested_questions": ["a\nb"]}, headers=auth_headers)
+    assert r.status_code == 422 and r.json()["detail"]["error"] == "invalid_chat_questions"
+    # Review round: a wrong SHAPE is the service's typed 422 too, not
+    # FastAPI's generic one — the caller gets the documented error code.
+    for bad in ("Why?", [3], ["Why?", None], [{"q": "x"}]):
+        r = client.patch(url, json={"chat_suggested_questions": bad}, headers=auth_headers)
+        assert r.status_code == 422, (bad, r.text)
+        assert r.json()["detail"]["error"] == "invalid_chat_questions", (bad, r.text)
+
+    r = client.patch(url, json={"chat_suggested_questions": []}, headers=auth_headers)
+    assert r.status_code == 200 and r.json()["chat_suggested_questions"] == []
+    assert fake_repo._pubs[created_pub["id"]]["chat_suggested_questions"] is None
+    client.patch(url, json={"chat_suggested_questions": ["Again?"]}, headers=auth_headers)
+    r = client.patch(url, json={"chat_suggested_questions": None}, headers=auth_headers)
+    assert r.status_code == 200 and r.json()["chat_suggested_questions"] == []
+
+
+def test_chat_suggested_questions_are_refused_while_the_switch_is_off(
+    client: TestClient, auth_headers, created_pub, monkeypatch
+):
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    r = client.patch(
+        f"/api/artifacts/{created_pub['id']}", json={"chat_suggested_questions": ["Why?"]}, headers=auth_headers
+    )
+    assert r.status_code == 409 and r.json()["detail"]["error"] == "artifact_chat_disabled"
+
+
+# -- request-body cap (ArtifactsBodyLimitMiddleware) -------------------------
+
+_BODY_CAP_HTML = 200_000
+_BODY_CAP = 6 * _BODY_CAP_HTML + 1024 * 1024
+
+
+@pytest.fixture
+def _small_limits(monkeypatch):
+    import app.instance_config as ic
+
+    real = ic.artifacts_limits
+
+    def limited():
+        out = real()
+        out["max_html_bytes"] = _BODY_CAP_HTML
+        return out
+
+    monkeypatch.setattr(ic, "artifacts_limits", limited)
+
+
+def _assert_too_large(r):
+    assert r.status_code == 413, r.text
+    assert r.json()["detail"]["error"] == "too_large"
+
+
+def test_content_length_over_cap_is_413(_small_limits, client: TestClient, auth_headers):
+    r = client.post(
+        "/api/artifacts",
+        content=b"x" * (_BODY_CAP + 1),
+        headers={**auth_headers, "Content-Type": "application/json"},
+    )
+    _assert_too_large(r)
+
+
+def test_streamed_body_over_cap_is_413(_small_limits, client: TestClient, auth_headers):
+    def chunks():
+        for _ in range(4):
+            yield b"x" * (_BODY_CAP // 2)
+
+    r = client.post(
+        "/api/artifacts",
+        content=chunks(),  # generator -> chunked, no Content-Length
+        headers={**auth_headers, "Content-Type": "application/json"},
+    )
+    _assert_too_large(r)
+
+
+def test_under_cap_publish_still_works(_small_limits, client: TestClient, auth_headers):
+    r = client.post("/api/artifacts", json={"markdown": "# ok"}, headers=auth_headers)
+    assert r.status_code == 201, r.text
+
+
+def test_escaped_non_ascii_at_the_html_limit_is_not_refused(
+    monkeypatch, client: TestClient, auth_headers, fake_service
+):
+    import json
+
+    import app.instance_config as ic
+
+    # Big enough that the 1 MiB overhead cannot hide the escaping growth.
+    limit = 2_000_000
+    real = ic.artifacts_limits
+    monkeypatch.setattr(ic, "artifacts_limits", lambda: {**real(), "max_html_bytes": limit})
+    # The service captured its limits at construction; raise it too (with room
+    # for the wrapper the build adds) so the publish itself must succeed, not
+    # merely get past the middleware.
+    monkeypatch.setitem(fake_service.limits, "max_html_bytes", limit + 100_000)
+    # A 2-byte UTF-8 char sent as \u00e9 (6 bytes); html AND source at the limit.
+    text = "\u00e9" * (limit // 2)
+    body = json.dumps({"html": text, "markdown_source": text}, ensure_ascii=True).encode()
+    assert len(body) > 2 * limit + 1024 * 1024  # what a UTF-8-sized cap would refuse
+    r = client.post("/api/artifacts", content=body, headers={**auth_headers, "Content-Type": "application/json"})
+    assert r.status_code == 201, r.text
+
+
+def test_other_paths_are_not_limited(_small_limits, client: TestClient, auth_headers):
+    r = client.post(
+        "/api/not-artifacts",
+        content=b"x" * (_BODY_CAP + 1),
+        headers={**auth_headers, "Content-Type": "application/json"},
+    )
+    assert r.status_code != 413

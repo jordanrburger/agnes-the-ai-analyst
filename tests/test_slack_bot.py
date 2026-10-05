@@ -8,7 +8,6 @@ exist in src/db.py.  The real equivalents are:
 
 from datetime import UTC
 
-import duckdb
 import pytest
 
 from services.slack_bot.binding import (
@@ -17,6 +16,7 @@ from services.slack_bot.binding import (
     redeem_verification_code,
 )
 from src.db import _ensure_schema, get_system_db
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture(autouse=True)
@@ -26,8 +26,7 @@ def _shared_slack_db(monkeypatch):
     Point both the test module's ``get_system_db`` and the factory's at one
     shared in-memory DuckDB so a user seeded in a test is visible to the
     binding lookup/redeem on the (default DuckDB) backend."""
-    shared = duckdb.connect(":memory:")
-    _ensure_schema(shared)
+    shared = migrated_system_db()
     monkeypatch.setattr("tests.test_slack_bot.get_system_db", lambda: shared, raising=False)
     monkeypatch.setattr("src.repositories.get_system_db", lambda: shared)
     yield shared

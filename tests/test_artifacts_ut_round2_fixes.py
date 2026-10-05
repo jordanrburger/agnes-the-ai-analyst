@@ -24,6 +24,12 @@ from app.artifacts.reader_auth import HANDOFF_NONCE_COOKIE, HANDOFF_RETURN_COOKI
 from src.artifacts.secrets import mint_viewer_cookie, nonce_hash
 from tests.artifacts import reader_fixtures as _fx
 
+# The reader host is served over https in these tests, where every reader-host
+# cookie travels under its `__Host-` name (see reader_auth.cookie_name).
+HANDOFF_NONCE_COOKIE = "__Host-" + HANDOFF_NONCE_COOKIE
+HANDOFF_RETURN_COOKIE = "__Host-" + HANDOFF_RETURN_COOKIE
+VIEWER_COOKIE = "__Host-" + VIEWER_COOKIE
+
 HOST = _fx.HOST
 BASE_URL = _fx.BASE_URL
 MAIN_URL = _fx.MAIN_URL
@@ -99,10 +105,19 @@ def test_a_view_as_session_is_not(reader, reader_state):
 
 
 def test_the_menu_script_gates_the_comment_row_on_may_comment():
+    """Redesign (spec §8.5 v2): "Comment" is now a primary-actions button,
+    not the old "Comment on this document" row -- still gated on
+    `mayComment`, and it renders before the "Read" group's rows (which now
+    say "Version history", not "Versions and history")."""
     js = (STATIC / "artifacts" / "reader-menu.js").read_text()
     assert 'var mayComment = script.getAttribute("data-may-comment") === "1";' in js
-    gate = js.index("if (mayComment) {")
-    assert gate < js.index('"Comment on this document"') < js.index("Versions and history")
+    gate = js.index('if (mayComment && !isHidden("comment")) {')
+    comment_row = js.index('el("a", "pubmenu-action", "Comment")')
+    # `js.index("Version history", gate)`: the header comment names "Version
+    # history" too (as part of describing the "Read" group), well before the
+    # code that builds the row -- only the CODE occurrence matters here.
+    version_row = js.index('el("a", "pubmenu-row-title", "Version history")', gate)
+    assert gate < comment_row < version_row
 
 
 # -- 2. sign-in returns to the path the reader opened -------------------------

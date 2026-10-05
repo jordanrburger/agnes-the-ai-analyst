@@ -36,6 +36,7 @@ import pytest
 import sqlalchemy as sa
 
 from app.chat.types import Surface
+from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -51,14 +52,13 @@ def _make_duckdb_repo(tmp_path):
 
 
 def _make_pg_repo(pg_engine):
-    from alembic import command
     from alembic.config import Config
     from src.repositories.chat_sessions_pg import ChatSessionPgRepository
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
     return ChatSessionPgRepository(pg_engine)
 
 
@@ -841,3 +841,145 @@ def _message_count(repo, session_id: str, on_postgres: bool) -> int:
             ).scalar()
             or 0
         )
+
+
+# ---------------------------------------------------------------------------
+# find_profile_session — the artifact-bound Discuss lookup (#2983):
+# `subject_aliases` + `artifact_bound`. PG stores the binding; the frozen
+# DuckDB backend refuses it and answers None to the lookup.
+# ---------------------------------------------------------------------------
+
+_BOUND = {"kind": "artifact_chat", "artifact_id": "shr_abc", "agent_id": None, "pin_fingerprint": None}
+
+
+def _is_duckdb(repo) -> bool:
+    from app.chat.persistence import ChatRepository
+
+    return isinstance(repo, ChatRepository)
+
+
+def _create_bound(repo, *, subject="shr_abc", user="reader@x.com"):
+    return repo.create_session(
+        user_email=user,
+        surface=Surface.WEB,
+        profile="artifact-discuss",
+        profile_subject_id=subject,
+        profile_context={**_BOUND, "artifact_id": subject},
+    )
+
+
+def test_a_bound_discuss_binding_is_stored_on_pg_and_refused_on_duckdb(repo):
+    from src.repositories import RequiresPostgresBackend
+
+    if _is_duckdb(repo):
+        with pytest.raises(RequiresPostgresBackend):
+            _create_bound(repo)
+        assert repo.list_sessions("reader@x.com", include_profiled=True) == []
+        return
+    s = _create_bound(repo)
+    assert repo.get_session(s.id).profile_context == _BOUND
+
+
+def test_the_bound_lookup_matches_aliases_and_answers_the_newest(repo):
+    if _is_duckdb(repo):
+        assert (
+            repo.find_profile_session(
+                "reader@x.com", "artifact-discuss", "shr_abc", subject_aliases=["art-1"], artifact_bound=True
+            )
+            is None
+        )
+        return
+    older = _create_bound(repo, subject="shr_abc")
+    newer = _create_bound(repo, subject="art-1")
+    for subject, aliases in (("shr_abc", ["art-1"]), ("art-1", ["shr_abc"])):
+        found = repo.find_profile_session(
+            "reader@x.com", "artifact-discuss", subject, subject_aliases=aliases, artifact_bound=True
+        )
+        assert found is not None and found.id == newer.id
+    alone = repo.find_profile_session("reader@x.com", "artifact-discuss", "shr_abc", artifact_bound=True)
+    assert alone is not None and alone.id == older.id
+
+
+def test_the_bound_lookup_never_answers_an_unbound_or_foreign_row(repo):
+    # An unbound Discuss conversation (no binding) exists on both backends.
+    repo.create_session(
+        user_email="reader@x.com", surface=Surface.WEB, profile="artifact-discuss", profile_subject_id="shr_abc"
+    )
+    if not _is_duckdb(repo):
+        _create_bound(repo, user="someone.else@x.com")
+    assert repo.find_profile_session("reader@x.com", "artifact-discuss", "shr_abc", artifact_bound=True) is None
+
+
+_INVALID_SESSION_IDS = ["..", "a/b", "a\\b", ".hidden", "x" * 129, "chat\x00x", "chat_abc\n"]
+
+
+def _session_count(repo) -> int:
+    if hasattr(repo, "_conn") and repo._conn is not None:
+        return repo._conn.execute("SELECT COUNT(*) FROM chat_sessions").fetchone()[0]
+    with repo._engine.connect() as conn:
+        return conn.execute(sa.text("SELECT COUNT(*) FROM chat_sessions")).scalar_one()
+
+
+@pytest.fixture(params=["duckdb", "pg"])
+def fork_repo(request, tmp_path):
+    if request.param == "duckdb":
+        repo = _make_duckdb_repo(tmp_path)
+        return repo, repo
+    from src.repositories.chat_session_participants_pg import ChatSessionParticipantPgRepository
+
+    sessions = _make_pg_repo(request.getfixturevalue("pg_engine"))
+    return sessions, ChatSessionParticipantPgRepository(sessions._engine)
+
+
+@pytest.mark.parametrize("bad", _INVALID_SESSION_IDS)
+def test_create_session_refuses_an_unsafe_session_id(repo, bad):
+    with pytest.raises(ValueError):
+        repo.create_session(user_email="u@x.com", surface=Surface.WEB, session_id=bad)
+    assert _session_count(repo) == 0
+
+
+def test_create_session_accepts_both_minted_id_shapes(repo):
+    minted = f"chat_{uuid.uuid4().hex[:12]}"
+    engine = str(uuid.uuid4())
+    assert repo.create_session(user_email="u@x.com", surface=Surface.WEB, session_id=minted).id == minted
+    assert repo.create_session(user_email="u@x.com", surface=Surface.WEB, session_id=engine).id == engine
+
+
+@pytest.mark.parametrize("bad", _INVALID_SESSION_IDS)
+def test_fork_methods_refuse_an_unsafe_session_id(fork_repo, bad):
+    sessions, forks = fork_repo
+    s0 = sessions.create_session(user_email="o@x.com", surface=Surface.WEB)
+    with pytest.raises(ValueError):
+        forks.fork_session_as_co_session(
+            s0.id,
+            owner_email="o@x.com",
+            owner_user_id="o1",
+            invitee_email="i@x.com",
+            invitee_user_id="i1",
+            session_id=bad,
+        )
+    assert _session_count(sessions) == 1
+    co = forks.fork_session_as_co_session(
+        s0.id, owner_email="o@x.com", owner_user_id="o1", invitee_email="i@x.com", invitee_user_id="i1"
+    )
+    with pytest.raises(ValueError):
+        forks.fork_co_session_to_private(source_session_id=co.id, owner_email="i@x.com", session_id=bad)
+    assert _session_count(sessions) == 2
+
+
+def test_fork_methods_accept_a_minted_uuid(fork_repo):
+    sessions, forks = fork_repo
+    s0 = sessions.create_session(user_email="o@x.com", surface=Surface.WEB)
+    co_id, private_id = str(uuid.uuid4()), str(uuid.uuid4())
+    co = forks.fork_session_as_co_session(
+        s0.id,
+        owner_email="o@x.com",
+        owner_user_id="o1",
+        invitee_email="i@x.com",
+        invitee_user_id="i1",
+        session_id=co_id,
+    )
+    assert co.id == co_id
+    assert forks.fork_co_session_to_private(source_session_id=co.id, owner_email="i@x.com", session_id=private_id) == (
+        private_id
+    )

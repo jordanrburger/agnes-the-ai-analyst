@@ -20,7 +20,10 @@ from pydantic import BaseModel, Field
 from app.api.artifacts_models import (
     ArtifactCodeReview,
     ArtifactOut,
+    ArtifactStoreStatus,
     ArtifactUsageResponse,
+    CodeReviewModelsResponse,
+    CodeReviewModelTestResponse,
     SummariesSettingsResponse,
 )
 from app.artifacts.access import human_id
@@ -48,13 +51,34 @@ def artifacts_usage(user: Any = Depends(require_admin), repo: Any = Depends(_rep
     the whole read (the numbers still come from Postgres, independent of the
     bucket connecting)."""
     from src.artifacts.store import ArtifactsStoreUnavailable, artifacts_object_store
+    from src.artifacts.store_probe import cached_probe_store
 
     report = repo.usage()
     try:
         report["bucket"] = getattr(artifacts_object_store(), "bucket", None)
     except ArtifactsStoreUnavailable:
         report["bucket"] = None
+    report["store"] = cached_probe_store()
     return report
+
+
+@router.post("/store-probe", response_model=ArtifactStoreStatus)
+def artifacts_store_probe(user: Any = Depends(require_admin)) -> dict:
+    """Test the artifact object store now, write access included: list the
+    bucket, then put one small object under `_probe/`, read it back and
+    delete it. A read-only key passes the cached health check but fails
+    here (`error: auth`). Answers `200` whatever the store said; the
+    provider's own error text is never returned."""
+    from src.artifacts.store_probe import probe_store
+
+    result = probe_store(write=True)
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.store.probe",
+        resource="artifacts/object_store",
+        params={"ok": result["ok"], "error": result["error"]},
+    )
+    return result
 
 
 # The handler answers the raw repository row; ``ArtifactOut`` declares no
@@ -63,13 +87,50 @@ def artifacts_usage(user: Any = Depends(require_admin), repo: Any = Depends(_rep
 def transfer_ownership(
     artifact_id: str, body: TransferOwnershipBody, user: Any = Depends(require_admin), repo: Any = Depends(_repo)
 ) -> dict:
-    if repo.get(artifact_id) is None:
-        raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})
+    """Hand an artifact to another user (spec §1 API, Ownership transfer).
+
+    Serialised with sharing on the artifact's reach lock, and the row is
+    re-read under it — so a share that was authorised against the old owner
+    and a transfer can never interleave. Grants survive; the new owner's own
+    direct grant is dropped (ownership supersedes it), the live-data audience
+    is re-validated for the new owner, and ``share_generation`` moves in the
+    same transaction so no data token minted under the old owner outlives it.
+    """
+    from src.artifacts.audience import audience_covers
     from src.repositories import users_repo
 
-    if users_repo().get_by_id(body.new_owner_user_id) is None:
-        raise HTTPException(status_code=400, detail={"error": "invalid_content", "message": "no such user"})
-    updated = repo.update_settings(artifact_id, owner_user_id=body.new_owner_user_id)
+    new_owner = body.new_owner_user_id
+    with repo.reach_lock(artifact_id):
+        # `require_admin` answered before the lock: re-check Admin membership
+        # under it, so an Admin revoked while this request waited cannot
+        # still hand the artifact away (PR #2969 review, round 3).
+        from app.auth.access import is_user_admin
+
+        if not is_user_admin(human_id(user)):
+            raise HTTPException(status_code=403, detail={"error": "forbidden", "message": "admin access required"})
+        pub = repo.get(artifact_id)
+        if pub is None:
+            raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})
+        if users_repo().get_by_id(new_owner) is None:
+            raise HTTPException(status_code=400, detail={"error": "invalid_content", "message": "no such user"})
+        remaining = [uid for uid in repo.share_user_ids(artifact_id) if uid != new_owner]
+        if not audience_covers({**pub, "owner_user_id": new_owner}, grant_user_ids=remaining):
+            from src.artifacts.audience import audience_exceeded, audience_gap
+
+            gap = audience_gap(pub, grant_user_ids=remaining, owner_user_id=new_owner)
+            exc = audience_exceeded(
+                "the artifact's backing account does not cover everyone it would reach under the new owner",
+                gap,
+                first_option="pick a new owner the account covers, or remove the grants named here",
+            )
+            raise HTTPException(status_code=exc.status, detail=exc.as_dict())
+        with repo.engine.begin() as conn:
+            # The expiry-reminder agent runs AS the owner — the old owner's
+            # agent must never run for the new one, so the choice is cleared.
+            repo.update_settings_in(conn, artifact_id, owner_user_id=new_owner, expiry_reminder_agent_id=None)
+            repo.remove_user_grant(conn, artifact_id, new_owner)
+            repo.bump_share_generation(conn, artifact_id)
+    updated = repo.get(artifact_id)
     # `log()` has no dedicated "acting as admin" column, so the spec's
     # `actor_is_admin=true` lands in `params` instead — a kwarg `log()`
     # doesn't accept would silently vanish behind `log_safe`'s blanket
@@ -78,7 +139,7 @@ def transfer_ownership(
         user_id=human_id(user),
         action="artifact.ownership.transfer",
         resource=artifact_id,
-        params={"new_owner_user_id": body.new_owner_user_id, "actor_is_admin": True},
+        params={"new_owner_user_id": new_owner, "actor_is_admin": True},
     )
     return updated
 
@@ -133,6 +194,54 @@ def decide_code_review(
         },
     )
     return out
+
+
+# ---------------------------------------------------------------------------
+# choosing the security check's model (`artifacts.code_review.model`)
+# ---------------------------------------------------------------------------
+#
+# The picker on /admin/server-config. The value itself is saved through
+# `POST /api/admin/server-config`, whose guard runs the same probe and refuses
+# a model that fails it. Instance config only — no artifacts repo, so both
+# routes answer on either app-state backend.
+
+
+class CodeReviewModelTestBody(BaseModel):
+    model: str = Field(default="", max_length=200)
+
+
+@router.get("/code-review/models", response_model=CodeReviewModelsResponse)
+def code_review_models(user: Any = Depends(require_admin)) -> dict:
+    """``{provider, default_model, current_model, models: [{id, label}],
+    source}`` — live from the provider where it can list its models,
+    otherwise (Vertex, or a failed listing) ``source: "curated"``."""
+    from src.artifacts import code_review
+
+    return code_review.available_models()
+
+
+@router.post("/code-review/test", response_model=CodeReviewModelTestResponse)
+def test_code_review_model(body: CodeReviewModelTestBody, user: Any = Depends(require_admin)) -> dict:
+    """One tiny real call with ``model`` (empty = the AI settings' model)
+    through the review's own client path. Always ``200``; ``ok`` and a
+    plain-language ``detail`` say how it went."""
+    from src.artifacts import code_review
+
+    result = code_review.probe_model(body.model)
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.code_review.model_probe",
+        resource="artifacts.code_review.model",
+        params={
+            "trigger": "test",
+            "model": result.get("model"),
+            "provider": result.get("provider"),
+            "ok": bool(result.get("ok")),
+            "reason": result.get("reason"),
+            "latency_ms": result.get("latency_ms"),
+        },
+    )
+    return result
 
 
 # ---------------------------------------------------------------------------

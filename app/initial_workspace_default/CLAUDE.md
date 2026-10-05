@@ -155,10 +155,10 @@ LAST thing in the reply, after the `next_actions` block:
   reader's chip opens the glossary on that term. A term you looked up is
   evidence, like a table or a file: cite it here, never as an `assumption:`
   whose origin is a definition.
-- `document:` — every document or fact-graph subject the answer rests on, one
-  per line: the filename as the fact tools give it
+- `document:` — every document or graph subject the answer rests on, one
+  per line: the filename as the graph tools give it
   (`Q3_Board_Review.pdf`), or the subject id you passed to
-  `agnes facts claims` (`engagement:acme-rollout`). Use this for anything you
+  `agnes graph claims` (`engagement:acme-rollout`). Use this for anything you
   read rather than queried — a question answered entirely out of documents
   declares `document:` lines and no `table:` at all, which is a complete
   answer to "where did this come from", not a gap.
@@ -376,6 +376,16 @@ Two things that don't change: a **chart** still belongs inline in your reply
 as SVG, not in `outputs/` (see Charts above), and you still have to *say* what
 you produced — name the file in your answer rather than leaving the panel to
 speak for itself.
+
+**Photos, screenshots and other image files** (PNG, JPEG, WebP, GIF) are the
+other kind of picture: save them under `outputs/` and the web chat shows them
+to the user automatically as a gallery of thumbnails, so there is nothing more
+to do to show one. You do not need to open an image yourself to deliver it,
+and never claim the chat cannot show photos. Other surfaces (Slack, Telegram,
+the CLI) do not draw that gallery, so name the files you saved there. Charts
+stay inline SVG. Before you inspect many images yourself, downscale them first
+(for example with Pillow to at most 1024 px on the long side, or one contact
+sheet) and look at only a few at a time — the sandbox has limited memory.
 
 **Never disclaim the handover.** Writing the file to `outputs/` IS the
 delivery; it is settled the moment you write it, and nothing about this

@@ -18,12 +18,12 @@ import pytest
 from app.chat.runner import (
     MAX_CONSECUTIVE_HUMAN_TIMEOUTS,
     QUESTION_DISMISSED_MESSAGE,
-    TURN_STOPPED_NO_ANSWER,
     UNATTENDED,
     QuestionGate,
     TurnStopSignal,
     _question_outcome,
     question_timeout_message,
+    turn_stopped_no_answer_message,
 )
 
 _PROJECT_ROOT = str(Path(__file__).parent.parent)
@@ -161,8 +161,8 @@ def test_an_unanswered_question_tells_the_model_to_stop_not_to_guess():
     assert "best judgment" in QUESTION_DISMISSED_MESSAGE.lower()
     # And what the USER is shown when the turn is cut: their own ask —
     # "no answer provided, type continue for the agent to ask again".
-    assert "no answer provided" in TURN_STOPPED_NO_ANSWER.lower()
-    assert "continue" in TURN_STOPPED_NO_ANSWER.lower()
+    assert "no answer provided" in turn_stopped_no_answer_message().lower()
+    assert "continue" in turn_stopped_no_answer_message().lower()
 
 
 def test_an_unanswered_question_stops_the_turn_on_the_first_one():
@@ -437,7 +437,7 @@ def test_runner_subprocess_stops_the_turn_when_nobody_answers(tmp_path):
         by_type = {f["type"]: f for f in frames}
         assert by_type["question_resolved"]["decision"] == "timeout"
         assert by_type["error"]["kind"] == "human_input_timeout"
-        assert by_type["error"]["message"] == TURN_STOPPED_NO_ANSWER
+        assert by_type["error"]["message"] == turn_stopped_no_answer_message()
         # The stop landed, so the web client may offer to pick up from here
         # (its Continue button keys on this, not on the sentence).
         assert by_type["error"]["resumable"] is True

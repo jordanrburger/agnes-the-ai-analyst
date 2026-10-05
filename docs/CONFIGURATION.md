@@ -38,6 +38,61 @@ Most knobs resolve in this order — **first non-empty wins**:
 > shadows. Pin via env **or** manage via YAML, not both. (This is exactly why
 > the Terraform `home_route` knob below writes its env line *only* when set to a
 > non-empty value — see [Infra patterns](#infra-patterns-and-knob-reachability).)
+> The UI warns you only for the fields listed under
+> [Locked fields](#locked-fields). For every other env-pinned knob — the
+> feature switches included — the save succeeds and changes nothing; the
+> *Feature flags* table then shows the switch's source as `env`. The one
+> exception is `data_source.type`, where the saved value outranks `DATA_SOURCE`
+> (see the ownership map below), so the save does take effect.
+
+### Locked fields
+
+A locked field is rendered read-only with the name of the variable that pins
+it, and a save that touches it — even with the same value — is refused with
+`409 field_locked_by_deployment`. Only these fields
+are locked:
+
+| Field | Locked by | Notes |
+|---|---|---|
+| `auth.keboola.stack_url`, `auth.keboola.oauth_host`, `data_source.keboola.stack_url`, `data_source.databricks.host`, `support.intake_url`, `observability.otlp.endpoint` | `AGNES_CONFIG_ENDPOINT_LOCKS` | credential endpoints; see below |
+| `support.intake_url`, `support.cutover_at`, `support.retry_interval` | the matching `AGNES_SUPPORT_*` variable, when non-blank | |
+| `extraction.facts.cache_user_turn` | `AGNES_EXTRACTION_FACTS_CACHE_USER_TURN`, when set (blank included) | also overrides a per-connection value |
+| `artifacts.summaries.llm_enabled` (`PUT /api/admin/artifacts/summaries`) | `AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED`, when set (blank included) | |
+
+A field marked `editable: false` in the *Feature flags* table (a lock icon
+with a reason) is a different thing: the key is not offered by the UI at all,
+whatever the environment holds.
+
+**Credential-endpoint pins.** `AGNES_CONFIG_ENDPOINT_LOCKS` pins the host a
+server-held credential (Keboola Storage token, OAuth client secret, Databricks
+token, support intake secret, OTLP collector headers) is sent to, so an admin cannot redirect a
+credential they never see in clear. It is off by default. Format: a
+comma-separated list of `<dotted.key.path>=<value>`, for example
+`data_source.keboola.stack_url=https://connection.example.com`. A pinned value:
+
+- replaces whatever `instance.yaml` holds for that field, for every reader —
+  a stale overlay value is ignored with a one-time warning;
+- is enforced where the credential is used: the Keboola and Databricks
+  clients refuse any other host, including one stored in a
+  `source_connections` row written before the pin, and the connection
+  registry refuses to store an off-pin row;
+- is refused as a change by `/admin/server-config` and by the `/configure`
+  wizard;
+- for `observability.otlp.endpoint` only, may be a private network address
+  (RFC 1918 or IPv6 unique-local), and plain `http` to one — the trace
+  collector inside the VPC (`docs/observability.md` → "OpenTelemetry
+  export").
+
+Only the six paths above can be pinned; any other entry is dropped with a
+warning naming it. An entry given twice with **different** values is
+withdrawn, and the field becomes editable again with a warning — the values
+are compared as written, so `https://connection.example.com` and
+`https://connection.example.com/` count as different. On a
+Terraform-provisioned VM the variable is assembled from two module inputs:
+`pin_keboola_endpoints = true` pins the three Keboola paths to
+`keboola_stack_url`, and `config_endpoint_locks` appends free-form entries.
+Do not name a Keboola path in `config_endpoint_locks` while
+`pin_keboola_endpoints` is on.
 
 A few structural knobs (lists/objects that don't round-trip through env vars —
 `theme`, `custom_scripts`, …) are **YAML-only**; their rows show
@@ -188,7 +243,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Landing route after auth (`/home` vs `/dashboard`) | `AGNES_HOME_ROUTE` | `instance.home_route` | `/dashboard` | `get_home_route()` |
 | Offer the org-verification axis on the store/marketplace (Verify / Request changes / Request verification + the Verified marker). Off means the whole vocabulary is hidden — publisher attribution still carries accountability — and every user-authored item stays at Community with no admin action able to move it. | — | `store.verification_enabled` | `false` | `get_store_verification_enabled()` |
 | Require an MCP source's `url` to be https to a public, resolvable address. Off by default, which is **not** unguarded: link-local/metadata, multicast and reserved addresses, and cleartext http to a public address, are refused either way. What the default permits is a source on an internal address — an organization's own tool server, a developer's localhost — because those are ordinary deployments. Turn on for instances that only ever talk to third-party MCP services; it makes an intranet source unconfigurable. | `AGNES_MCP_SOURCE_URL_STRICT` | `mcp.source_url_strict` | `false` | `get_mcp_source_url_strict()` |
-| Enforce the DNS-free half of the MCP source url policy at the two credentialed forward seams too (#1216), not only when a source is configured. Off by default — an already-enabled legacy source keeps forwarding exactly as it does today. Before turning this on, review the `url_policy_verdict` column on the admin MCP source list for any `would_refuse` row and fix its url first — this switch converts each one into a refused call with no other warning. | `AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE` | `mcp.source_url_runtime_enforce` | `false` | `get_mcp_source_url_runtime_enforce()` |
+| Enforce the DNS-free half of the MCP source url policy every time an http/sse MCP source is dialed with a credential (tool calls, scheduled materialize, admin introspection, an analyst's connection test), not only when a source is configured (#1216). On by default. A source listed as `would_refuse` in the `url_policy_verdict` column of the admin MCP source list fails at call time and is logged as a WARNING at startup; fix its url. Private, loopback and hostname urls are not affected. Turning this off restores the unenforced behaviour. | `AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE` | `mcp.source_url_runtime_enforce` | `true` | `get_mcp_source_url_runtime_enforce()` |
 | Show the "turn on auto-accept mode" install block | `AGNES_HOME_SHOW_AUTOMODE` | `instance.home.show_automode` | `true` | `get_home_automode_visibility()` |
 | Show the homepage status frame (sync/sessions/tokens) | `AGNES_HOME_SHOW_STATUS_FRAME` | `instance.home.show_status_frame` | `true` | `get_home_status_frame_visibility()` |
 | Operator-authored Overview HTML on `/home` | `AGNES_INSTANCE_OVERVIEW` | `instance.overview` | `""` (hidden) | `get_instance_overview()` |
@@ -208,7 +263,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Knob | Env override | `instance.yaml` path | Default | Resolver |
 |------|--------------|----------------------|---------|----------|
 | Data source type (`keboola`/`bigquery`/`local`) — the one knob in this table where the overlay wins over env, not the reverse (D1 residual, 2026-08) | `DATA_SOURCE` (fallback only, consulted when `data_source.type` is unset) | `data_source.type` | `local` | `get_data_source_type()` |
-| Public base URL (used by Slack bot to mint **absolute** `/slack/bind` magic-link + `/chat` deep links — request-less code paths can't synthesize a base URL otherwise) | `PUBLIC_URL` | `server.public_url` | unset (links degrade to root-relative) | `get_public_url()` |
+| Public base URL (used by Slack bot to mint **absolute** `/slack/bind` magic-link + `/chat` deep links — request-less code paths can't synthesize a base URL otherwise) | `PUBLIC_URL` | `server.public_url` | `AGNES_BASE_URL`, then `SERVER_URL`, each only as an absolute `http(s)://` URL (a bare `host:port` is skipped); unset when none applies (links degrade to root-relative) | `get_public_url()` |
 | Inbound Slack transport (`http`/`socket`) | `SLACK_TRANSPORT` | `chat.slack.transport` | `http` | `get_slack_transport()` |
 | Chat LLM platform (`anthropic`/`vertex`) — vertex runs Claude through Google Vertex AI with Google ADC signing at the broker; see [`cloud-chat.md`](cloud-chat.md#llm-provider-google-vertex-ai) | — | `chat.llm.provider` | `anthropic` | `load_chat_config()` |
 | Vertex GCP project for chat (required when `chat.llm.provider: vertex`; pinned server-side by the broker) | — | `chat.llm.vertex.project_id` | unset | `load_chat_config()` |
@@ -294,7 +349,9 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | `agent_scope_snapshots` retention (days, `0` = keep forever) | `retention.agent_scope_snapshots_days` | `0` | `get_agent_scope_snapshots_retention_days()` |
 | `llm_calls` retention (days, `0` = keep forever) | `retention.llm_calls_days` | `0` | `get_llm_calls_retention_days()` |
 | `chat_message_feedback` retention (days, `0` = keep forever) | `retention.chat_feedback_days` | `0` | `get_chat_feedback_retention_days()` |
-| `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/telemetry/prune` job, not the sweep | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
+| `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/telemetry/prune` job, not the sweep (on the DuckDB app-state backend at most 50,000 rows per run) | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
+| `web_journey_samples` retention (days, `0` = keep forever) — the one trail here defaulting ON, since its rows carry no content and no user id (#2951) | `retention.web_journeys_days` | `90` | `get_web_journey_retention_days()` |
+| Session transcript retention (days since last activity, `0` = keep forever) — uploaded Claude Code sessions and exported chat transcripts, each removed with the rows derived from it; see `docs/observability.md` | `retention.session_transcripts_days` | `0` | `get_session_transcripts_retention_days()` |
 
 ### Conversation corpus export (push sink)
 
@@ -386,7 +443,7 @@ The main configuration file lives at `config/instance.yaml`. See
 
 ```yaml
 instance:
-  name: "AI Harness"        # UI title, email subjects (get_instance_name)
+  name: "Acme Analytics"     # UI title, email subjects (get_instance_name)
   subtitle: "Acme Corp"          # Header subtitle (get_instance_subtitle)
   copyright: "Acme Corp"         # Footer credit, "Deployed by …" (get_instance_copyright)
   brand: "Acme Analyst"          # Product brand string (get_instance_brand)
@@ -516,12 +573,15 @@ values. Never commit `.env`.
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to a GCP service-account JSON — one way to provide Application Default Credentials for the Vertex LLM provider (the others: gcloud user ADC, or a GCE/GKE attached service account) |
 | `ANTHROPIC_VERTEX_PROJECT_ID` | GCP project hosting Claude on Vertex AI — env fallback for `ai.vertex.project_id` (server-side utility calls). Chat uses `chat.llm.vertex.project_id` in `instance.yaml` |
 | `CLOUD_ML_REGION` | Vertex AI region (`global`, `us-east5`, `europe-west1`, …) — env fallback for `ai.vertex.region`; defaults to `global` |
-| `JIRA_DOMAIN` | Jira Cloud site domain (e.g. `acme.atlassian.net`) |
-| `JIRA_EMAIL` | Jira account email paired with `JIRA_API_TOKEN` |
-| `JIRA_WEBHOOK_SECRET` | For Jira webhook integration |
-| `JIRA_API_TOKEN` | For Jira REST API access |
-| `JIRA_REFRESH_FIELDS` | Custom fields to refresh onto tickets — `field_id` or `field_id:column`, comma-separated. Discover with `python -m connectors.jira.scripts.verify_sla_access --list-fields` |
-| `JIRA_CLOUD_ID` | Only for a scoped API token (gateway URL) |
+| `JIRA_DOMAIN` | Legacy fallback for `jira.domain` in `instance.yaml` (read only while that is empty) |
+| `JIRA_EMAIL` | Legacy fallback for `jira.email` |
+| `JIRA_WEBHOOK_SECRET` | Legacy fallback for the `jira/webhook_secret` vault secret (`agnes admin jira-secret set webhook_secret`) |
+| `JIRA_API_TOKEN` | Legacy fallback for the `jira/api_token` vault secret (`agnes admin jira-secret set api_token`) |
+| `JIRA_REFRESH_FIELDS` | Legacy fallback for `jira.refresh_fields` |
+| `JIRA_ORG_DETAIL_FIELDS` | Legacy fallback for `jira.org_detail_fields` |
+| `JIRA_PROJECT` | Legacy fallback for `jira.project` |
+| `JIRA_PARQUET_DIR` | Legacy override of where the SLA poll and the consistency check read and write Jira parquets; unset, they use the served `${DATA_DIR}/extracts/jira/data` |
+| `JIRA_CLOUD_ID` | Legacy fallback for `jira.cloud_id` |
 | `DESKTOP_JWT_SECRET` | HS256 secret the notifications WebSocket (`/api/notifications/ws`) validates client tokens against. Unset = every connection fails auth (fail-closed). No in-repo flow mints these tokens yet — see issue #412. |
 | `CONFIG_DIR` | Override config directory path |
 | `AGNES_BUILDER_STUB` | `1` makes the conversational builders (Library items, agents, data packages, MCP sources, linked apps) answer with a scripted stand-in instead of calling the model — for UI work with no credential configured. Every turn reports which engine answered it and the page shows a standing notice, so a stubbed builder never passes for a real one. `TESTING=1` forces it (a test must not reach the network); otherwise it is opt-in, and deliberately NOT implied by `LOCAL_DEV_MODE` — that would leave no way to run a local instance with auth AND a real turn |

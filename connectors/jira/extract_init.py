@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from src.duckdb_conn import _open_duckdb
-from src.sql_ident import quote_ident
+from src.sql_ident import quote_ident, quote_literal
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ def _view_sql(table_name: str, glob_path: str) -> str:
     hive = "" if _is_flat_table(table_name) else ", hive_partitioning=true"
     return (
         f"CREATE OR REPLACE VIEW {quote_ident(table_name)} AS "
-        f"SELECT * FROM read_parquet('{glob_path}', union_by_name=true{hive})"
+        f"SELECT * FROM read_parquet({quote_literal(glob_path)}, union_by_name=true{hive})"
     )
 
 

@@ -11,18 +11,18 @@ import logging
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import duckdb
 import pytest
 
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager, ChatShuttingDown, LiveSession, SinkEntry
 from app.chat.persistence import ChatRepository
+from app.chat.runner import turn_stopped_no_answer_message
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
-from src.db import _ensure_schema
 from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
 
 
@@ -54,8 +54,7 @@ def _make_workdir_mgr(tmp_path: Path, repo: ChatRepository) -> WorkdirManager:
 
 @pytest.fixture
 def manager(tmp_path: Path) -> ChatManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -126,7 +125,7 @@ def test_create_session_web_spares_an_empty_session_that_is_open(manager: ChatMa
     manager can see as live is excluded now.
     """
 
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.chat.manager import LiveSession
 
@@ -140,8 +139,8 @@ def test_create_session_web_spares_an_empty_session_that_is_open(manager: ChatMa
             user_email="u@x",
             state=SessionState.ACTIVE,
             handle=None,
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
         )
         b = await manager.create_session(user_email="u@x", surface=Surface.WEB)
 
@@ -160,7 +159,7 @@ def test_create_session_web_still_collects_an_empty_session_nobody_holds(
     gone, so its empty session is exactly the orphan this sweep was written
     for — the fix must not turn the GC off."""
 
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.chat.manager import LiveSession
 
@@ -171,8 +170,8 @@ def test_create_session_web_still_collects_an_empty_session_nobody_holds(
             user_email="u@x",
             state=SessionState.DEAD,
             handle=None,
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
         )
         await manager.create_session(user_email="u@x", surface=Surface.WEB)
 
@@ -201,15 +200,15 @@ def test_create_session_enforces_the_cap_an_admin_just_saved(manager: ChatManage
 
     def _hold(chat_id: str) -> None:
         """Make `chat_id` count against the cap, the way an attach does."""
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         manager._live[chat_id] = LiveSession(
             chat_id=chat_id,
             user_email="u@x",
             state=SessionState.ACTIVE,
             handle=None,
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
         )
 
     async def _run():
@@ -233,6 +232,421 @@ def test_create_session_enforces_the_cap_an_admin_just_saved(manager: ChatManage
         asyncio.run(_run())
     finally:
         ic.reset_cache()
+
+
+# ---------------------------------------------------------------------------
+# TEAG-214 / #2833: idle and awaiting-answer conversations do not hold a slot
+# ---------------------------------------------------------------------------
+
+
+def _hold_at(manager: ChatManager, chat_id: str, user_email: str, **live_kwargs) -> None:
+    """Like the `_hold` helpers above, but lets the caller set the
+    turn-lifecycle fields `session_counts_toward_cap` reads (`turn_id`,
+    `turn_in_flight`, `pending_questions`, `pending_approvals`) instead of
+    leaving them at their brand-new defaults — or override any other field
+    (e.g. `handle`, for a test that goes on to call `send_user_message`,
+    which refuses `SessionNotFound` for `handle=None`)."""
+    from datetime import datetime
+
+    from app.chat.manager import LiveSession
+    from app.chat.types import SessionState
+
+    defaults = {
+        "chat_id": chat_id,
+        "user_email": user_email,
+        "state": SessionState.ACTIVE,
+        "handle": None,
+        "started_at": datetime.now(UTC),
+        "last_activity": datetime.now(UTC),
+    }
+    defaults.update(live_kwargs)
+    manager._live[chat_id] = LiveSession(**defaults)
+
+
+def test_a_finished_conversation_does_not_count_toward_the_cap(manager: ChatManager):
+    """A conversation that completed its turn and has nothing pending is
+    `idle` by `derive_state()` — left open in a tab, it must not block a 4th
+    conversation the way it did before TEAG-214 / #2833."""
+
+    async def _run():
+        for _ in range(2):
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            # turn_id set + turn_in_flight False + nothing pending = a turn
+            # that ran and ended, not a session that never started one.
+            _hold_at(manager, s.id, "u@x", turn_id="t-1", turn_in_flight=False)
+        # Both cap slots are occupied by finished conversations — a 4th (here,
+        # a 3rd against a cap of 2) must still be allowed.
+        await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+    asyncio.run(_run())
+
+
+def test_a_conversation_awaiting_an_answer_does_not_count_toward_the_cap(manager: ChatManager):
+    """A question card can wait `chat.question_timeout_seconds` (30 min) for
+    an answer — it must not hold a slot for that whole span."""
+
+    async def _run():
+        for _ in range(2):
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            _hold_at(
+                manager,
+                s.id,
+                "u@x",
+                turn_id="t-1",
+                turn_in_flight=True,
+                pending_questions={"q1": {}},
+            )
+        await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+    asyncio.run(_run())
+
+
+def test_a_conversation_awaiting_approval_still_counts_toward_the_cap(manager: ChatManager):
+    """Deliberately out of scope (Monika, 2026-09-24, TEAG-214 plan doc): the
+    ticket names idle and awaiting-answer only — an approval card still holds
+    its slot."""
+
+    async def _run():
+        for _ in range(2):
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            _hold_at(
+                manager,
+                s.id,
+                "u@x",
+                turn_id="t-1",
+                turn_in_flight=True,
+                pending_approvals={"a1": {}},
+            )
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+    from app.chat.manager import ConcurrencyCapHit
+
+    asyncio.run(_run())
+
+
+def test_a_running_conversation_still_counts_toward_the_cap(manager: ChatManager):
+    """The fix narrows what counts — it must not also stop counting the one
+    thing the cap actually exists to bound: a turn genuinely in flight."""
+
+    async def _run():
+        for _ in range(2):
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            _hold_at(manager, s.id, "u@x", turn_id="t-1", turn_in_flight=True)
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+    from app.chat.manager import ConcurrencyCapHit
+
+    asyncio.run(_run())
+
+
+def test_a_conversation_that_never_started_a_turn_still_counts_toward_the_cap(manager: ChatManager):
+    """A brand-new, unattached-to-yet session is indistinguishable from
+    `idle` by `derive_state()` alone (turn_id is None either way) — but
+    excluding it would let unlimited empty tabs bypass the cap, a bigger
+    change than "a finished or waiting conversation should not". It must
+    keep counting exactly as it always has."""
+
+    async def _run():
+        for _ in range(2):
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            _hold_at(manager, s.id, "u@x")  # turn_id defaults to None
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+    from app.chat.manager import ConcurrencyCapHit
+
+    asyncio.run(_run())
+
+
+def test_a_foreign_session_with_no_published_status_still_counts(manager: ChatManager, monkeypatch):
+    """A session live on another gateway with no cross-replica status
+    snapshot (never published, expired, or an unreadable coordination read)
+    still counts — in practice indistinguishable from a never-turned local
+    session (any turn publishes a snapshot that outlives any live lease), so
+    it takes the same "never turned, always counts" rule rather than the
+    cap's usual fail-open-on-uncertainty direction. Pinned by
+    `test_concurrency_cap_counts_sessions_across_gateways`
+    (`tests/test_chat_inbound.py`): a gateway with no local sessions must
+    still enforce the cap from leases alone."""
+    import app.chat.manager as manager_mod
+    from app.chat.manager import ConcurrencyCapHit
+
+    monkeypatch.setattr(manager_mod, "foreign_lease_session_ids", lambda *_a, **_kw: {"foreign-1", "foreign-2"})
+
+    async def _run():
+        # Cap is 2 and both slots are, per the (mocked) foreign-lease term,
+        # held elsewhere. Neither has a published status, but that must not
+        # be read as "neither counts" — this create is still refused.
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+    asyncio.run(_run())
+
+
+def test_a_foreign_session_published_as_running_counts(manager: ChatManager, monkeypatch):
+    """The cross-replica half of the same fix: a session on another gateway
+    that published `running` still occupies its slot."""
+    import app.chat.manager as manager_mod
+    from app.chat.session_status import publish_session_status
+
+    monkeypatch.setattr(manager_mod, "foreign_lease_session_ids", lambda *_a, **_kw: {"foreign-1", "foreign-2"})
+    for chat_id in ("foreign-1", "foreign-2"):
+        publish_session_status(
+            "u@x",
+            {
+                "chat_id": chat_id,
+                "state": "running",
+                "outcome": None,
+                "turn_id": "t-1",
+                "at": "2026-09-24T00:00:00+00:00",
+            },
+        )
+
+    async def _run():
+        from app.chat.manager import ConcurrencyCapHit
+
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+    asyncio.run(_run())
+
+
+def test_last_turn_marker_is_none_for_a_session_with_no_messages(manager: ChatManager):
+    """The "never turned" reading (``turn_id is None`` counts unconditionally)
+    must stay reachable for a genuinely fresh session — `_last_turn_marker`
+    only seeds a value once there is real history to seed it from."""
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        assert manager._last_turn_marker(s.id) is None
+
+    asyncio.run(_run())
+
+
+def test_last_turn_marker_reuses_the_persisted_turn_id(manager: ChatManager, monkeypatch):
+    """Where a backend keeps the column (Postgres — this fixture's own
+    DuckDB repo has none, matching the frozen A3 backend's real behavior
+    below), the real ``turn_id`` wins over the message-id fallback."""
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        msg = SimpleNamespace(turn_id="t-abc", id="msg-should-not-be-used")
+        monkeypatch.setattr(manager._repo, "list_recent_messages", lambda *a, **kw: [msg])
+        assert manager._last_turn_marker(s.id) == "t-abc"
+
+    asyncio.run(_run())
+
+
+def test_last_turn_marker_falls_back_to_the_message_id_without_a_turn_id(manager: ChatManager):
+    """A legacy row (pre turn_id column) or any row on the frozen DuckDB
+    backend (which drops the column on write, A3) has `turn_id=None` despite
+    being real history — the marker must still be non-None."""
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        msg = manager._repo.append_message(session_id=s.id, role="user", content="hi")
+        assert msg.turn_id is None
+        assert manager._last_turn_marker(s.id) == msg.id
+
+    asyncio.run(_run())
+
+
+def test_resume_from_row_seeds_turn_id_so_a_reconnected_idle_session_does_not_count(manager: ChatManager, monkeypatch):
+    """Devin review on #2862 ("Reopened conversations reclaim cap slots"):
+    before this fix, `_resume_from_row` always built a `LiveSession` with
+    `turn_id=None`, which `session_counts_toward_cap` reads as "never
+    turned, so it always counts" — wrongly keeping an ALREADY-ANSWERED
+    conversation counted forever across a crash respawn or a post-restart
+    resume, the exact bug TEAG-214 was fixing for the create-time path."""
+    import app.chat.manager as manager_mod
+
+    monkeypatch.setattr(manager_mod, "ticket_repo", lambda: _FakeTicketRepo())
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        manager._repo.append_message(session_id=s.id, role="user", content="hi", turn_id="t-old")
+        manager._repo.append_message(session_id=s.id, role="assistant", content="hello", turn_id="t-old")
+        manager._repo.set_sandbox_ref(s.id, sandbox_id="sbx-reconnect", runner_pid=99)
+        row = manager._repo.get_session(s.id)
+        assert row is not None
+
+        manager._provider.resume = AsyncMock(return_value=FakeHandle())
+        live = await manager._resume_from_row(row)
+        assert live is not None
+        # Not asserted as the literal "t-old": this fixture's DuckDB repo has
+        # no turn_id column at all (A3 — see _last_turn_marker's docstring),
+        # so the real seeded value here is the assistant message's own id,
+        # exactly like test_last_turn_marker_falls_back_to_the_message_id_
+        # without_a_turn_id. What matters for THIS bug is that it is seeded
+        # at all — non-None is what stops the "never turned" misread.
+        assert live.turn_id is not None
+        # A resumed session that answered its last turn is idle by
+        # derive_state() (no pending, no turn in flight) — must not count.
+        from app.chat.session_status import session_counts_toward_cap
+
+        assert session_counts_toward_cap(s.id, live) is False
+        await manager.kill(s.id, reason="test_done")
+
+    asyncio.run(_run())
+
+
+def test_send_user_message_on_an_idle_session_enforces_the_cap(manager: ChatManager):
+    """Devin review on #2862 ("Idle turns bypass concurrency cap"): the cap
+    was only ever checked at create_session — a reader could always free a
+    slot by resuming an old, idle conversation into a running turn instead
+    of creating a new one. `send_user_message` must refuse that resume the
+    same way create_session refuses the equivalent create."""
+    from app.chat.manager import ConcurrencyCapHit
+
+    async def _run():
+        idle = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        # A non-None handle: send_user_message refuses SessionNotFound for
+        # handle=None before it ever reaches the cap check this test guards.
+        _hold_at(manager, idle.id, "u@x", turn_id="t-1", turn_in_flight=False, handle=MagicMock())
+        running_1 = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _hold_at(manager, running_1.id, "u@x", turn_id="t-2", turn_in_flight=True)
+        running_2 = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _hold_at(manager, running_2.id, "u@x", turn_id="t-3", turn_in_flight=True)
+        # Both cap slots (2) are held by the two running conversations —
+        # resuming the idle one into a turn must be refused exactly like a
+        # 3rd create_session would be.
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.send_user_message(idle.id, "continue?", sender_email="u@x")
+
+    asyncio.run(_run())
+
+
+def test_deliver_question_answer_on_an_awaiting_answer_session_enforces_the_cap(manager: ChatManager):
+    """The other resume path Devin's review named: answering a pending
+    question is the other place a session leaves `awaiting_answer` for
+    `running`, and it never went through send_user_message's checks."""
+    from app.chat.manager import LiveSession
+    from app.chat.types import SessionState
+
+    async def _run():
+        waiting = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        manager._live[waiting.id] = LiveSession(
+            chat_id=waiting.id,
+            user_email="u@x",
+            state=SessionState.ACTIVE,
+            handle=MagicMock(),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
+            turn_id="t-1",
+            turn_in_flight=True,
+            pending_questions={"q1": {}},
+        )
+        running_1 = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _hold_at(manager, running_1.id, "u@x", turn_id="t-2", turn_in_flight=True)
+        running_2 = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _hold_at(manager, running_2.id, "u@x", turn_id="t-3", turn_in_flight=True)
+
+        delivery = await manager.deliver_question_answer(waiting.id, "q1", answers={"answer": "42"}, sender_email="u@x")
+        assert delivery.reason == "concurrency_cap"
+        # The card stays open — nothing was delivered to the runner, so the
+        # reader can free a slot and try again rather than losing the answer.
+        assert "q1" in manager._live[waiting.id].pending_questions
+
+    asyncio.run(_run())
+
+
+def test_deliver_question_answer_dismissal_is_exempt_from_the_cap(manager: ChatManager):
+    """A dismissal ends the turn rather than resuming it — it can only FREE
+    a slot, never take one, so it must not be refused at the cap."""
+    from app.chat.manager import LiveSession
+    from app.chat.types import SessionState
+
+    async def _run():
+        waiting = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        manager._live[waiting.id] = LiveSession(
+            chat_id=waiting.id,
+            user_email="u@x",
+            state=SessionState.ACTIVE,
+            handle=MagicMock(),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
+            turn_id="t-1",
+            turn_in_flight=True,
+            pending_questions={"q1": {}},
+        )
+        running_1 = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _hold_at(manager, running_1.id, "u@x", turn_id="t-2", turn_in_flight=True)
+        running_2 = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _hold_at(manager, running_2.id, "u@x", turn_id="t-3", turn_in_flight=True)
+
+        delivery = await manager.deliver_question_answer(waiting.id, "q1", dismissed=True, sender_email="u@x")
+        assert delivery.reason != "concurrency_cap"
+
+    asyncio.run(_run())
+
+
+def test_concurrency_cap_reservation_closes_the_check_then_act_race(manager: ChatManager):
+    """Devin review on #2862 ("Concurrent resumes exceed conversation
+    cap"): checking the cap and then, several `await`s later, actually
+    starting the turn is a check-then-act race — two concurrent resumes for
+    two different idle sessions of the SAME user could each observe the
+    same "one slot free" snapshot and both proceed. Proven directly: a
+    SECOND idle session's resume is refused while the FIRST's reservation
+    is still outstanding, even though NEITHER has actually started running
+    yet (turn_in_flight is still False on both) — exactly the window the
+    old bare `session_counts_toward_cap` check got wrong."""
+    from app.chat.manager import ConcurrencyCapHit
+
+    manager._config = dataclasses.replace(manager._config, concurrency_per_user=1)
+
+    async def _run():
+        a = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _hold_at(manager, a.id, "u@x", turn_id="t-a", turn_in_flight=False)
+        b = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _hold_at(manager, b.id, "u@x", turn_id="t-b", turn_in_flight=False)
+        live_a = manager._live[a.id]
+        live_b = manager._live[b.id]
+
+        reserved_a = await manager._enforce_concurrency_cap_on_resume("u@x", a.id, live_a)
+        assert reserved_a is True
+        with pytest.raises(ConcurrencyCapHit):
+            await manager._enforce_concurrency_cap_on_resume("u@x", b.id, live_b)
+
+        # Releasing A's reservation (its resume failed, or its turn started
+        # and turn_in_flight now does the counting instead) frees the slot
+        # A was holding — B can take it.
+        manager._release_resume_reservation(a.id)
+        reserved_b = await manager._enforce_concurrency_cap_on_resume("u@x", b.id, live_b)
+        assert reserved_b is True
+        manager._release_resume_reservation(b.id)
+
+    asyncio.run(_run())
+
+
+def test_create_session_sees_a_pending_resume_reservation(manager: ChatManager):
+    """Devin review follow-up on #2862 ("New conversations bypass pending
+    resume slots"): a resume reservation (the fix directly above this test)
+    closed resume-vs-resume races, but create_session read only
+    `session_counts_toward_cap` — blind to `_resuming_chat_ids` — and used
+    no lock, so a create could still slip into the same window a pending
+    resume was holding open. A reservation must count as taken from
+    create_session's side too."""
+    from app.chat.manager import ConcurrencyCapHit
+
+    manager._config = dataclasses.replace(manager._config, concurrency_per_user=1)
+
+    async def _run():
+        idle = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _hold_at(manager, idle.id, "u@x", turn_id="t-1", turn_in_flight=False)
+        live = manager._live[idle.id]
+
+        reserved = await manager._enforce_concurrency_cap_on_resume("u@x", idle.id, live)
+        assert reserved is True
+        # The one slot (cap=1) is held by the pending reservation, not by
+        # any actually-running session — create_session must still refuse.
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+        manager._release_resume_reservation(idle.id)
+
+    asyncio.run(_run())
 
 
 def test_create_session_skips_the_gc_when_it_cannot_see_other_gateways(manager: ChatManager, monkeypatch):
@@ -334,6 +748,49 @@ def test_spawn_sets_agnes_server_not_agnes_api(manager: ChatManager, tmp_path, m
     # ticket_push stdin frame instead (see tests/test_chat_manager.py's
     # secret-broker section below).
     assert "AGNES_TOKEN" not in env
+
+
+def test_spawn_runner_env_forwards_configured_brand(manager: ChatManager, tmp_path, monkeypatch):
+    """The native runner executes standalone INSIDE the sandbox, with no
+    access to the host's instance.yaml — so a white-labeled instance's
+    configured brand must be resolved host-side and forwarded via
+    AGNES_INSTANCE_BRAND_SHORT (#2834 / TEAG-215), the same way
+    AGNES_QUESTION_TIMEOUT_SECONDS already is."""
+    monkeypatch.setenv("AGNES_INSTANCE_BRAND_SHORT", "Acme IQ")
+    monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+
+    captured = {}
+
+    async def fake_spawn(**kw):
+        captured.update(kw)
+        return FakeHandle()
+
+    manager._provider.spawn = fake_spawn
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = manager._repo.get_session(s.id)
+        await manager._spawn_runner(sess, tmp_path)
+
+    asyncio.run(_run())
+
+    env = captured["env"]
+    assert env["AGNES_INSTANCE_BRAND_SHORT"] == "Acme IQ"
+
+
+def test_provider_resume_env_forwards_configured_brand(manager: ChatManager, monkeypatch):
+    """Same forwarding for the resume env dict — a rebuilt handle must not
+    lose the configured brand either."""
+    monkeypatch.setenv("AGNES_INSTANCE_BRAND_SHORT", "Acme IQ")
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = manager._repo.get_session(s.id)
+        assert sess is not None
+        return manager._provider_resume_env(sess)
+
+    env = asyncio.run(_run())
+    assert env["AGNES_INSTANCE_BRAND_SHORT"] == "Acme IQ"
 
 
 def test_attach_pumps_tokens_to_ws(manager: ChatManager):
@@ -581,15 +1038,14 @@ def test_send_user_message_rejects_when_rate_limit_exceeded(tmp_path, monkeypatc
     That is a real property of a fixed-window limiter and is documented on
     `_msg_window_key`; it is simply not what this test is about.
     """
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
 
     monkeypatch.setattr(ChatManager, "_msg_window_key", staticmethod(lambda sender: f"chat-msgs:{sender}:test-window"))
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -617,8 +1073,8 @@ def test_send_user_message_rejects_when_rate_limit_exceeded(tmp_path, monkeypatc
             user_email="u@x",
             state=SessionState.ACTIVE,
             handle=FakeHandle(),
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
             sinks=[SinkEntry(participant_email="u@x", sink=ws)],
         )
         # 3 messages allowed
@@ -642,13 +1098,12 @@ def test_send_user_message_restores_a_session_that_was_archived_under_it(tmp_pat
     user-message path un-archives it — the self-heal for a race that would
     otherwise cost the conversation.
     """
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -674,8 +1129,8 @@ def test_send_user_message_restores_a_session_that_was_archived_under_it(tmp_pat
             user_email="u@x",
             state=SessionState.ACTIVE,
             handle=FakeHandle(),
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
             sinks=[SinkEntry(participant_email="u@x", sink=ws)],
         )
         # What losing the race looks like: the row is archived while the tab
@@ -700,13 +1155,12 @@ def test_send_user_message_rejects_when_session_tokens_exhausted(tmp_path):
 
     Before this knob was wired the value lived only in instance.yaml.
     """
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -743,8 +1197,8 @@ def test_send_user_message_rejects_when_session_tokens_exhausted(tmp_path):
             user_email="u@x",
             state=SessionState.ACTIVE,
             handle=FakeHandle(),
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
             sinks=[SinkEntry(participant_email="u@x", sink=ws)],
         )
         with pytest.raises(RuntimeError, match="max_session_tokens_exhausted"):
@@ -763,13 +1217,12 @@ def test_idle_reaper_kills_sessions_older_than_max_session_seconds(tmp_path):
     Before this knob was wired the value lived only in instance.yaml — operators
     set it and nothing happened.
     """
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -795,7 +1248,7 @@ def test_idle_reaper_kills_sessions_older_than_max_session_seconds(tmp_path):
 
     async def _run():
         s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         ws = MagicMock()
         ws.send_json = AsyncMock()
         # Inject an "old" live session — active_seconds_accum already past the cap.
@@ -915,14 +1368,13 @@ def test_daily_token_budget_uses_shared_coordination_counter(tmp_path):
     same running total once a turn's tokens are recorded, not an
     independent zero.
     """
-    from datetime import datetime, timezone
+    from datetime import datetime
     from unittest.mock import patch
 
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -950,8 +1402,8 @@ def test_daily_token_budget_uses_shared_coordination_counter(tmp_path):
             user_email="u@x",
             state=SessionState.ACTIVE,
             handle=FakeHandle(),
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
             sinks=[SinkEntry(participant_email="u@x", sink=ws)],
         )
         with patch.object(repo, "daily_anthropic_tokens", wraps=repo.daily_anthropic_tokens) as mock_fn:
@@ -989,13 +1441,12 @@ def test_daily_token_totals_seeds_from_db_after_restart(tmp_path):
     (``ChatRepository.daily_anthropic_tokens``) and still blocks an
     over-budget user instead of handing them a fresh, forgotten quota.
     """
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -1038,8 +1489,8 @@ def test_daily_token_totals_seeds_from_db_after_restart(tmp_path):
             user_email="u@x",
             state=SessionState.ACTIVE,
             handle=FakeHandle(),
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
             sinks=[SinkEntry(participant_email="u@x", sink=ws)],
         )
         with pytest.raises(RuntimeError, match="daily_budget_exhausted"):
@@ -1066,8 +1517,7 @@ def test_daily_token_totals_seed_race_has_single_winner(tmp_path):
 
     from app.coordination.factory import coordination
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -1170,11 +1620,17 @@ def test_active_count_for_user_matches_private(monkeypatch):
     from app.chat.types import SessionState
 
     mgr = ChatManager.__new__(ChatManager)  # bypass __init__; we set only _live
+    # turn_id=None on each: none of these has ever had a turn, so
+    # session_counts_toward_cap short-circuits to True regardless of state —
+    # this test is about the ACTIVE/IDLE/DEAD split, not the cap's newer
+    # idle-after-a-turn/awaiting-answer exclusion (see
+    # test_a_conversation_that_finished_a_turn_does_not_count_toward_the_cap
+    # below for that).
     mgr._live = {
-        "a": SimpleNamespace(user_email="x@e.com", state=SessionState.ACTIVE),
-        "b": SimpleNamespace(user_email="x@e.com", state=SessionState.IDLE),
-        "c": SimpleNamespace(user_email="y@e.com", state=SessionState.ACTIVE),
-        "d": SimpleNamespace(user_email="x@e.com", state=SessionState.DEAD),
+        "a": SimpleNamespace(user_email="x@e.com", state=SessionState.ACTIVE, turn_id=None),
+        "b": SimpleNamespace(user_email="x@e.com", state=SessionState.IDLE, turn_id=None),
+        "c": SimpleNamespace(user_email="y@e.com", state=SessionState.ACTIVE, turn_id=None),
+        "d": SimpleNamespace(user_email="x@e.com", state=SessionState.DEAD, turn_id=None),
     }
     assert mgr.active_count_for_user("x@e.com") == 2
     assert mgr.active_count_for_user("x@e.com") == mgr._active_count_for_user("x@e.com")
@@ -1189,7 +1645,7 @@ def _attach_fake_live_with_fake_handle(
     mgr: ChatManager, chat_id: str, user_email: str, sink, *, surface: str = Surface.WEB.value, extra_sinks=()
 ):
     """Insert a LiveSession with FakeHandle (has emit/readline) and one sink."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.chat.manager import LiveSession
 
@@ -1199,8 +1655,8 @@ def _attach_fake_live_with_fake_handle(
         user_email=user_email,
         state=SessionState.ACTIVE,
         handle=handle,
-        started_at=datetime.now(timezone.utc),
-        last_activity=datetime.now(timezone.utc),
+        started_at=datetime.now(UTC),
+        last_activity=datetime.now(UTC),
         surface=surface,
         sinks=[SinkEntry(participant_email=user_email, sink=s) for s in (sink, *extra_sinks)],
     )
@@ -1421,6 +1877,348 @@ def test_kill_midturn_persists_partial_assistant_message(manager: ChatManager):
     asyncio.run(_run())
 
 
+def test_human_timeout_error_frame_persists_notice(manager: ChatManager):
+    """A question/approval nobody answered ends the turn on a graceful
+    `human_input_timeout` `error` frame (QuestionGate/ApprovalGate's own
+    timeout) — with no `assistant_message` to follow it, that frame is the
+    only place the notice ever exists unless it is persisted the instant it
+    lands. Without this a user who actually stepped away for the whole
+    timeout reloads onto raw tool-call JSON with no explanation (#2834 /
+    TEAG-215)."""
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        await manager.send_user_message(s.id, "hello")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit(
+            {
+                "type": "error",
+                "kind": "human_input_timeout",
+                "message": turn_stopped_no_answer_message(),
+                "resumable": True,
+            }
+        )
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: not live.turn_in_flight)
+
+        pump_task.cancel()
+        try:
+            await pump_task
+        except asyncio.CancelledError:
+            pass
+
+        msgs = manager._repo.list_messages(s.id)
+        assistant_rows = [m for m in msgs if m.role == "assistant"]
+        assert assistant_rows, "expected a persisted notice for the graceful timeout"
+        notice = assistant_rows[-1]
+        assert notice.content == turn_stopped_no_answer_message(), f"expected the durable copy, got {notice.content!r}"
+        assert notice.tool_calls is not None, "expected tool_calls metadata"
+        interrupted = [tc for tc in notice.tool_calls if isinstance(tc, dict) and tc.get("interrupted") is True]
+        assert interrupted, f"expected interrupted=True in tool_calls, got {notice.tool_calls}"
+        assert interrupted[0].get("reason") == "human_input_timeout"
+
+    asyncio.run(_run())
+
+
+def test_kill_racing_human_timeout_notice_persists_only_once(manager: ChatManager):
+    """A `kill()` racing between the `human_input_timeout` `error` frame
+    (which persists the interrupted notice the instant it lands) and the
+    eventual `done` frame must NOT persist a second row for the same turn:
+    `turn_in_flight` is still `True` at that point (only `done`/
+    `assistant_message` clear it), so `_partial_save` used to re-persist the
+    same notice via `live.pending_questions`/`pending_approvals` bookkeeping
+    or the turn buffer, leaving two interrupted-answer rows for one turn."""
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        await manager.send_user_message(s.id, "hello")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit(
+            {
+                "type": "error",
+                "kind": "human_input_timeout",
+                "message": turn_stopped_no_answer_message(),
+                "resumable": True,
+            }
+        )
+        # No `done` frame yet — kill() races in right after the notice was
+        # persisted, before the turn is otherwise closed.
+        await _wait_until(lambda: live.turn_interrupted_notice_persisted)
+
+        await manager.kill(s.id, reason="idle_ttl")
+
+        pump_task.cancel()
+        try:
+            await pump_task
+        except asyncio.CancelledError:
+            pass
+
+        msgs = manager._repo.list_messages(s.id)
+        assistant_rows = [m for m in msgs if m.role == "assistant"]
+        interrupted_rows = [
+            m
+            for m in assistant_rows
+            if any(
+                isinstance(tc, dict) and tc.get("interrupted") is True and tc.get("reason") == "human_input_timeout"
+                for tc in (m.tool_calls or [])
+            )
+        ]
+        assert len(interrupted_rows) == 1, (
+            f"expected exactly one interrupted-notice row, got {len(interrupted_rows)}: {assistant_rows}"
+        )
+
+    asyncio.run(_run())
+
+
+def test_assistant_message_after_notice_skips_persist_but_still_drains_usage(manager: ChatManager):
+    """An engine turn that stopped for no answer still reaches
+    ``_finish_turn``'s unconditional ``assistant_message`` frame (reverted
+    from the provider-level suppression in 8f816c80b) — this frame must not
+    add a second persisted row next to the ``human_input_timeout`` notice,
+    but its usage draining/recording must still run exactly as it would for
+    any other ``assistant_message`` — suppressing the frame at the provider
+    silently dropped the turn's real spend, and left it to be misattributed
+    to whatever the user's next turn drains."""
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        await manager.send_user_message(s.id, "hello")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        with (
+            patch.object(manager, "_hydrate_frame_usage", wraps=manager._hydrate_frame_usage) as hydrate,
+            patch.object(manager, "_record_daily_tokens", wraps=manager._record_daily_tokens) as record_daily,
+            patch.object(manager, "_record_turn_usage", wraps=manager._record_turn_usage) as record_turn,
+        ):
+            live.handle.emit(
+                {
+                    "type": "error",
+                    "kind": "human_input_timeout",
+                    "message": turn_stopped_no_answer_message(),
+                    "resumable": True,
+                }
+            )
+            await _wait_until(lambda: live.turn_interrupted_notice_persisted)
+
+            # The reverted provider still emits this frame unconditionally —
+            # empty content, the question's tool card already accounted for
+            # by the notice above.
+            live.handle.emit({"type": "assistant_message", "content": ""})
+            live.handle.emit({"type": "done"})
+            await _wait_until(lambda: not live.turn_in_flight)
+
+            pump_task.cancel()
+            try:
+                await pump_task
+            except asyncio.CancelledError:
+                pass
+
+            hydrate.assert_called_once()
+            record_daily.assert_called_once()
+            record_turn.assert_called_once()
+
+        msgs = manager._repo.list_messages(s.id)
+        assistant_rows = [m for m in msgs if m.role == "assistant"]
+        assert len(assistant_rows) == 1, (
+            f"expected only the durable notice, no second row from assistant_message, got {assistant_rows}"
+        )
+        assert assistant_rows[0].content == turn_stopped_no_answer_message()
+
+    asyncio.run(_run())
+
+
+def test_a_completed_answer_after_a_failed_stop_still_persists(manager: ChatManager):
+    """`resumable: False` means the stop request itself failed — the engine
+    may keep working and still produce a real answer (`TURN_STOP_FAILED_
+    NO_ANSWER`'s own wording says so: "it may keep going ... reply and it
+    will be picked up"). The dedup flag must NOT be set for that case, or
+    the turn's later, genuine `assistant_message` gets silently dropped
+    behind the stop-failed notice — the reader loses the actual answer and
+    sees only "could not stop this turn" on reload."""
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        await manager.send_user_message(s.id, "hello")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        try:
+            live.handle.emit(
+                {
+                    "type": "error",
+                    "kind": "human_input_timeout",
+                    "message": "the stop failed",
+                    "resumable": False,
+                }
+            )
+            await _wait_until(lambda: manager._repo.list_messages(s.id))
+            assert not live.turn_interrupted_notice_persisted, (
+                "a failed stop must not set the dedup flag — the turn may still finish for real"
+            )
+
+            live.handle.emit({"type": "assistant_message", "content": "The answer is 42."})
+            live.handle.emit({"type": "done"})
+            await _wait_until(lambda: not live.turn_in_flight)
+        finally:
+            pump_task.cancel()
+            try:
+                await pump_task
+            except asyncio.CancelledError:
+                pass
+
+        msgs = manager._repo.list_messages(s.id)
+        assistant_rows = [m for m in msgs if m.role == "assistant"]
+        assert len(assistant_rows) == 2, (
+            f"expected the stop-failed notice AND the real completed answer, got {assistant_rows}"
+        )
+        assert any(m.content == "The answer is 42." for m in assistant_rows), (
+            "the real answer must survive, not be swallowed by the dedup flag"
+        )
+
+    asyncio.run(_run())
+
+
+def test_failed_notice_persist_does_not_set_the_dedup_flag(manager: ChatManager):
+    """`_persist_interrupted_message` is best-effort — it swallows its own
+    write failure — so the `human_input_timeout` `error`-frame handler must
+    only set `live.turn_interrupted_notice_persisted` when the write
+    actually landed. Setting it unconditionally (the pre-fix behavior) told
+    a `kill()` racing in right after that a durable row already exists, so
+    `_partial_save` trusted the flag and skipped its own persist — leaving
+    the turn with NO row at all."""
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        await manager.send_user_message(s.id, "hello")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+
+        real_append_message = manager._repo.append_message
+        calls = {"n": 0}
+
+        def _flaky_append_message(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("simulated DB failure on the notice's own write")
+            return real_append_message(*args, **kwargs)
+
+        with patch.object(manager._repo, "append_message", side_effect=_flaky_append_message):
+            live.handle.emit(
+                {
+                    "type": "error",
+                    "kind": "human_input_timeout",
+                    "message": turn_stopped_no_answer_message(),
+                    "resumable": True,
+                }
+            )
+            await _wait_until(lambda: calls["n"] >= 1)
+            # The failed write must not have set the flag.
+            assert not live.turn_interrupted_notice_persisted, (
+                "the dedup flag must stay False when the notice's own write failed"
+            )
+
+            # kill() races in right after — with the flag correctly False,
+            # `_partial_save` must still attempt its own persist rather than
+            # trusting a row that never landed.
+            await manager.kill(s.id, reason="idle_ttl")
+
+        pump_task.cancel()
+        try:
+            await pump_task
+        except asyncio.CancelledError:
+            pass
+
+        assert calls["n"] >= 2, "expected _partial_save to retry the persist after the flag stayed False"
+        msgs = manager._repo.list_messages(s.id)
+        assistant_rows = [m for m in msgs if m.role == "assistant"]
+        interrupted_rows = [
+            m
+            for m in assistant_rows
+            if any(isinstance(tc, dict) and tc.get("interrupted") is True for tc in (m.tool_calls or []))
+        ]
+        assert interrupted_rows, (
+            f"expected _partial_save to leave a durable row despite the earlier failed write, got {assistant_rows}"
+        )
+
+    asyncio.run(_run())
+
+
+def test_kill_midturn_with_pending_question_persists_timeout_notice(manager: ChatManager):
+    """kill() firing while a question card is still open (e.g. an idle-TTL
+    reap or an explicit session delete racing QuestionGate's own timeout)
+    must resolve it through the SAME durable notice a graceful timeout would
+    have left — not the generic "this answer was interrupted" marker, which
+    names no next step (#2834 / TEAG-215)."""
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        await manager.send_user_message(s.id, "hello")
+        _open_card(live, "question", "ques-1")
+
+        await manager.kill(s.id, reason="idle_ttl")
+
+        msgs = manager._repo.list_messages(s.id)
+        assistant_rows = [m for m in msgs if m.role == "assistant"]
+        assert assistant_rows, "expected a persisted notice after kill mid-question"
+        notice = assistant_rows[-1]
+        assert notice.content == turn_stopped_no_answer_message(), f"expected the durable copy, got {notice.content!r}"
+        interrupted = [tc for tc in (notice.tool_calls or []) if isinstance(tc, dict) and tc.get("interrupted") is True]
+        assert interrupted, f"expected interrupted=True in tool_calls, got {notice.tool_calls}"
+        assert interrupted[0].get("reason") == "human_input_timeout", (
+            f"expected the timeout reason, not the raw kill reason — got {interrupted[0].get('reason')!r}"
+        )
+
+    asyncio.run(_run())
+
+
+def test_kill_midturn_with_pending_approval_persists_timeout_notice(manager: ChatManager):
+    """Same as the question case above, for a pending approval card — the
+    two gates share one stop signal and one user-facing notice, so the
+    persisted marker must agree (#2834 / TEAG-215)."""
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        await manager.send_user_message(s.id, "hello")
+        _open_card(live, "approval", "appr-1")
+
+        await manager.kill(s.id, reason="ws_disconnect")
+
+        msgs = manager._repo.list_messages(s.id)
+        assistant_rows = [m for m in msgs if m.role == "assistant"]
+        assert assistant_rows, "expected a persisted notice after kill mid-approval"
+        notice = assistant_rows[-1]
+        assert notice.content == turn_stopped_no_answer_message(), f"expected the durable copy, got {notice.content!r}"
+        interrupted = [tc for tc in (notice.tool_calls or []) if isinstance(tc, dict) and tc.get("interrupted") is True]
+        assert interrupted, f"expected interrupted=True in tool_calls, got {notice.tool_calls}"
+        assert interrupted[0].get("reason") == "human_input_timeout", (
+            f"expected the timeout reason, not the raw kill reason — got {interrupted[0].get('reason')!r}"
+        )
+
+    asyncio.run(_run())
+
+
 def test_kill_between_turns_persists_nothing_extra(manager: ChatManager):
     """kill() after a completed turn must NOT add an extra interrupted row."""
 
@@ -1469,15 +2267,13 @@ def test_kill_between_turns_persists_nothing_extra(manager: ChatManager):
 # Task 8 tests: manager owns session lifecycle — detach/linger/pause/resume
 # ---------------------------------------------------------------------------
 
-from datetime import UTC
 
 from tests.chat_fakes import FakeProvider
 
 
 def _make_pause_manager(tmp_path, linger_seconds=0):
     """ChatManager with FakeProvider and on_detach='pause'."""
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = FakeProvider()
@@ -1498,8 +2294,7 @@ def _make_pause_manager(tmp_path, linger_seconds=0):
 
 
 def _make_kill_manager(tmp_path):
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = FakeProvider()
@@ -1991,6 +2786,61 @@ def test_idle_ttl_pauses_instead_of_kills(tmp_path):
     asyncio.run(_run())
 
 
+def test_idle_ttl_kill_mode_spares_in_flight_turn(tmp_path):
+    """on_detach='kill': the idle-TTL reaper must NOT kill a session with a
+    turn still in flight — including one parked on a pending question/
+    approval card. idle_ttl_seconds and question_timeout_seconds share the
+    same 1800s default (coincidence, not an enforced pairing), so without
+    this exemption an idle-TTL reap racing QuestionGate/ApprovalGate's own
+    graceful timeout wins and silently tears the session down first (#2834 /
+    TEAG-215) — the same exemption `on_detach='pause'` already has (#1973),
+    extended here to kill mode."""
+
+    async def _run():
+        mgr = _make_kill_manager(tmp_path)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: s.id in mgr._live)
+        live = mgr._live[s.id]
+
+        await mgr.send_user_message(s.id, "hello")
+        assert live.turn_in_flight, "the turn must be in flight for this exemption to matter"
+
+        # Force idle staleness.
+        from datetime import datetime as _dt
+        from datetime import timedelta
+
+        live.last_activity = _dt.now(UTC) - timedelta(seconds=1)
+
+        # Patch config to use idle_ttl=0 for fast reap, same trick as the
+        # pause-mode test above.
+        original_config = mgr._config
+
+        class _PatchedConfig:
+            def __getattr__(self, name):
+                if name == "idle_ttl_seconds":
+                    return 0
+                return getattr(original_config, name)
+
+        mgr._config = _PatchedConfig()
+        await mgr._reap_once()
+        mgr._config = original_config
+
+        live = mgr._live.get(s.id)
+        assert live is not None, "an in-flight turn must not be reaped by idle-TTL under on_detach='kill'"
+        assert live.state != SessionState.DEAD
+
+        attach_task.cancel()
+        try:
+            await attach_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    asyncio.run(_run())
+
+
 def test_paused_ttl_really_kills(tmp_path):
     """Repo row paused before cutoff → provider.destroy called + sandbox refs cleared."""
 
@@ -2304,6 +3154,7 @@ def test_resume_from_row_reconnects_after_restart(manager: ChatManager, monkeypa
                 "AGNES_USER_EMAIL": s.user_email,
                 "AGNES_APPROVAL_TIMEOUT_SECONDS": str(manager._config.approval_timeout_seconds),
                 "AGNES_QUESTION_TIMEOUT_SECONDS": str(manager._config.question_timeout_seconds),
+                "AGNES_INSTANCE_BRAND_SHORT": "Agnes",
                 "AGNES_APPROVALS": "on",
                 "AGNES_CO_SESSION": "",
             },
@@ -2682,8 +3533,7 @@ def test_spawn_env_vertex_carries_routing_hints_but_no_credentials(tmp_path: Pat
 
     monkeypatch.setattr(manager_mod, "ticket_repo", lambda: _FakeTicketRepo())
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     mgr = ChatManager(
         provider=MagicMock(),
@@ -2976,12 +3826,58 @@ def test_spawn_live_happy_path_does_not_kill_sandbox(manager: ChatManager):
     asyncio.run(_run())
 
 
+def test_spawn_live_passes_previously_profiled_when_row_profile_resolves_to_none(
+    manager: ChatManager,
+):
+    """A session whose ROW still names a profile (e.g. artifact-discuss) but
+    whose ``resolve_session_profile`` now returns ``None`` (access revoked
+    mid-conversation) must tell ``prepare_session_dir`` so it drops a stale
+    real CLAUDE.md left by an earlier profiled spawn that predates the
+    ownership marker."""
+
+    async def _run():
+        from unittest import mock
+
+        handle = FakeHandle()
+        manager._provider.spawn = AsyncMock(return_value=handle)
+        s = await manager.create_session(
+            user_email="u@x",
+            surface=Surface.WEB,
+            profile="artifact-discuss",
+            profile_subject_id="art_1",
+        )
+        # `profile` is Postgres-only (0145) and reads back None on the
+        # DuckDB app-state backend this test suite runs on — simulate the
+        # PG-backed row the finding is about.
+        s.profile = "artifact-discuss"
+
+        with mock.patch("app.chat.profile_context.resolve_session_profile", return_value=None):
+            captured = {}
+            real_prepare = manager._workdir_mgr.prepare_session_dir
+
+            def _spy(*args, **kwargs):
+                captured.update(kwargs)
+                return real_prepare(*args, **kwargs)
+
+            manager._workdir_mgr.prepare_session_dir = _spy
+            live = await manager._spawn_live(s)
+            try:
+                assert captured.get("profile") is None
+                assert captured.get("previously_profiled") is True
+            finally:
+                await manager.kill(s.id, reason="test_done")
+                handle.emit_eof()
+
+    asyncio.run(_run())
+
+
 # ---------------------------------------------------------------------------
 # Wave-2C task 3: paused-sandbox sweep leader lease
 # ---------------------------------------------------------------------------
 
 from app.chat.manager import _PAUSED_SWEEP_LEASE_NAME
 from app.coordination.factory import coordination
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture(autouse=True)
@@ -4642,7 +5538,15 @@ def _approval_decisions_written(handle) -> list[dict]:
 
 
 async def _pump_one_approval_request(mgr: ChatManager, live, *, request_id: str = "appr-1"):
-    """Run the pump over a single approval_request frame and stop."""
+    """Run the pump over a single approval_request frame and stop.
+
+    ``pending_approvals`` going non-empty is not "the frame is handled": the
+    pump registers the card BEFORE the fan-out it awaits, and only after that
+    does ``_resolve_if_unattended`` write the ``unattended`` decision. Cancelling
+    on the first flag cut that tail off on a loaded CI runner and flaked
+    ``test_agent_api_one_shot_denies_approval_immediately`` with ``[] == [...]``.
+    Wait for ``pump_parked`` too — the pump back at the top of its loop.
+    """
     pump = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
     live.handle.emit(
         {
@@ -4655,6 +5559,7 @@ async def _pump_one_approval_request(mgr: ChatManager, live, *, request_id: str 
         }
     )
     await _wait_until(lambda: bool(live.pending_approvals))
+    await _wait_until(lambda: pump.done() or live.handle.pump_parked)
     pump.cancel()
     try:
         await pump
@@ -5498,6 +6403,7 @@ async def _pump_one_question_request(mgr: ChatManager, live, *, request_id: str 
         }
     )
     await _wait_until(lambda: bool(live.pending_questions))
+    await _wait_until(lambda: pump.done() or live.handle.pump_parked)
     pump.cancel()
     try:
         await pump
@@ -6280,6 +7186,7 @@ def test_cancel_with_an_expected_turn_id_never_cancels_the_turn_that_replaced_it
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
         live.turn_id = "turn-a"
+        live.turns_undone.append("turn-a")  # delivered, its `done` not yet in
 
         # A replacement turn holds the stdin lock and installs its own id —
         # exactly what `_deliver_local_user_message` does — while the cancel
@@ -6290,7 +7197,10 @@ def test_cancel_with_an_expected_turn_id_never_cancels_the_turn_that_replaced_it
             if live._stdin_lock.locked() and not cancel_task.done():
                 break
             await asyncio.sleep(0.005)
+        # turn-a answered (its `done` popped it) and turn-b was delivered.
+        live.turns_undone.clear()
         live.turn_id = "turn-b"
+        live.turns_undone.append("turn-b")
         live._stdin_lock.release()
 
         assert await cancel_task == CANCEL_TURN_CHANGED
@@ -6444,3 +7354,24 @@ def test_unattended_resolution_still_works_when_delivery_reports(manager: ChatMa
         ]
 
     asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    ("reason", "exported"),
+    [("idle_ttl", True), ("user_archive", True), ("user_delete", False)],
+)
+def test_only_a_permanent_delete_tears_down_without_exporting_a_transcript(
+    manager: ChatManager, monkeypatch, reason, exported
+):
+    calls: list[str] = []
+    monkeypatch.setattr("app.chat.session_export.export_chat_session_jsonl", lambda chat_id: calls.append(chat_id))
+
+    async def _run() -> str:
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        await manager.kill(s.id, reason=reason)
+        return s.id
+
+    chat_id = asyncio.run(_run())
+
+    assert calls == ([chat_id] if exported else [])

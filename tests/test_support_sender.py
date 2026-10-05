@@ -689,6 +689,14 @@ class TestACommentWaitsForItsUploads:
         comment = self._aged(_comment(attachments_expected=1), seconds_old=5)
         assert sender._uploads_still_coming(comment, sender._repo()) is False
 
+    def test_an_unreadable_count_holds_a_comment_with_no_words(self, monkeypatch):
+        """The other direction, for the one comment it does not suit: with no
+        words, sending means being stamped as having nothing to send, so a
+        blip would cost the whole message. It waits, inside the window."""
+        self._repo(monkeypatch, landed=0, raises=True)
+        comment = self._aged(_comment(body="", attachments_expected=1), seconds_old=5)
+        assert sender._uploads_still_coming(comment, sender._repo()) is True
+
     def test_an_unreadable_timestamp_does_not_hold_the_comment_hostage(self, monkeypatch):
         self._repo(monkeypatch, landed=0)
         comment = _comment(attachments_expected=1, created_at="not a datetime")
@@ -830,6 +838,16 @@ class TestPhaseTwoNamesTheFiles:
         sender.post_comment(_comment(), attachment_ids=["26872", "26873"])
 
         assert sent["json"]["comment"]["attachment_ids"] == ["26872", "26873"]
+
+    def test_a_comment_with_no_words_sends_an_empty_body(self, monkeypatch):
+        """A reply that is only a file: the receiver accepts ``""`` when
+        ``attachment_ids`` names one, and nothing here pads it with words."""
+        sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_comment_id": "120388"}))
+
+        sender.post_comment(_comment(body=""), attachment_ids=["26872"])
+
+        assert sent["json"]["comment"]["body"] == ""
+        assert sent["json"]["comment"]["attachment_ids"] == ["26872"]
 
     def test_no_files_means_no_key(self, monkeypatch):
         """Absent means none on the receiver, and it is the shape every

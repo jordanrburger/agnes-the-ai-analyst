@@ -19,6 +19,7 @@
 {# The builder workspace's rules — package_drawer grows into it when
    opened from "+ New". Without the sheet the two panes stack. #}
 <link rel="stylesheet" href="{{ static_url('css/builder.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/markdown.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 {# `.cc-btn` / `.cc-btn--primary` — the shared button the Library's "+ Add"
    wears, taken rather than reimplemented, the way admin_data_packages,
@@ -2448,7 +2449,7 @@
                     </div>
                     <div class="modal-footer">
                         <div class="kbc-test-wrap" style="margin-right:auto; display:flex; align-items:center; gap:10px;">
-                            <button type="button" class="btn btn-secondary" onclick="onTestKeboola(this)">Test connection</button>
+                            <button type="button" class="btn btn-secondary" onclick="onTestKeboola(this, 'editKb')">Test connection</button>
                             <span class="kbc-test-result" hidden style="font-size:13px;"></span>
                         </div>
                         <button class="btn btn-secondary" onclick="closeEditKeboolaModal()">Cancel</button>
@@ -4192,6 +4193,8 @@
    auto-open on `?new_package=1` runs at DOMContentLoaded. #}
 {# package_drawer builds the shared builder workspace when opened
    from "+ New", so the shell has to be defined before it runs. #}
+<script src="{{ static_url('vendor/marked.min.js') }}"></script>
+<script src="{{ static_url('js/components/markdown_safe.js') }}"></script>
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 <script src="{{ static_url('js/components/package_drawer.js') }}"></script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
@@ -4584,31 +4587,48 @@
     //    on /admin/server-config. Self-contained: writes into the sibling
     //    `.kbc-test-result` span next to the clicked button. (D4 dropped
     //    the register-modal copy of this button along with the modal.)
-    async function onTestKeboola(btn) {
+    async function onTestKeboola(btn, prefix) {
         var resultEl = btn.parentElement.querySelector('.kbc-test-result');
         resultEl.hidden = false;
         resultEl.textContent = 'Testing…';
         resultEl.style.color = '';
         btn.disabled = true;
+        // Same routing as Discover: a project picked in the modal is probed
+        // through its own connection (vault token first); only the
+        // "Instance-level (legacy)" choice falls back to the instance probe.
+        try { if (_editKbPickerReady) await _editKbPickerReady; } catch (_) { /* picker stays hidden → legacy path */ }
+        var connId = _kbSelectedConnectionId(prefix || 'editKb');
+        var url = connId
+            ? '/api/admin/source-connections/' + encodeURIComponent(connId) + '/test'
+            : '/api/admin/keboola/test-connection';
         try {
-            var r = await fetch('/api/admin/keboola/test-connection', {
+            var r = await fetch(url, {
                 method: 'POST',
                 credentials: 'include',
             });
-            if (r.ok) {
-                var body = await r.json();
-                resultEl.textContent = '✓ ok (' + body.elapsed_ms + ' ms; ' + body.bucket_count
+            var body;
+            try { body = await r.json(); } catch (_) { body = null; }
+            var ok = false;
+            var text = '';
+            if (connId) {
+                // {ok, project_name} | {ok:false, error|detail} — failure is HTTP 200.
+                ok = r.ok && body && body.ok === true;
+                text = ok
+                    ? 'ok' + (body.project_name ? ' — ' + body.project_name : '')
+                    : ((body && (body.error || body.detail)) || ('HTTP ' + r.status));
+                if (typeof text !== 'string') text = 'HTTP ' + r.status;
+            } else if (r.ok && body) {
+                ok = true;
+                text = 'ok (' + body.elapsed_ms + ' ms; ' + body.bucket_count
                     + ' bucket' + (body.bucket_count !== 1 ? 's' : '') + ')';
-                resultEl.style.color = '#2a8c4a';
             } else {
-                var ebody;
-                try { ebody = await r.json(); } catch (_) { ebody = await r.text(); }
-                var detail = ebody && typeof ebody === 'object' ? ebody.detail : ebody;
+                var detail = body && typeof body === 'object' ? body.detail : body;
                 var kind = detail && typeof detail === 'object' ? (detail.kind || 'error') : 'error';
-                var hint = detail && typeof detail === 'object' ? (detail.hint || detail.message || '') : String(detail);
-                resultEl.textContent = '✗ ' + kind + (hint ? ' — ' + hint : '');
-                resultEl.style.color = 'var(--ds-accent-danger-ink)';
+                var hint = detail && typeof detail === 'object' ? (detail.hint || detail.message || '') : String(detail || '');
+                text = kind + (hint ? ' — ' + hint : '');
             }
+            resultEl.textContent = (ok ? '✓ ' : '✗ ') + text;
+            resultEl.style.color = ok ? '#2a8c4a' : 'var(--ds-accent-danger-ink)';
         } catch (e) {
             resultEl.textContent = '✗ network error — ' + e.message;
             resultEl.style.color = 'var(--ds-accent-danger-ink)';
@@ -4651,6 +4671,10 @@
     // call sites (`_populateKbProjectPicker('kb')` /
     // `_populateKbProjectPicker('editKb', preselectId)`) keep working
     // unchanged; other source types (e.g. 'snowflake') pass it explicitly.
+    // The Edit modal opens before this fetch resolves; Test connection awaits
+    // it so an early click reads the real selection, not the empty picker.
+    var _editKbPickerReady = null;
+
     async function _populateKbProjectPicker(prefix, preselectId, sourceType) {
         sourceType = sourceType || 'keboola';
         var group = document.getElementById(prefix + 'ProjectPickerGroup');
@@ -5263,7 +5287,7 @@
         // field (an admin can re-pin a row via `agnes admin update-table
         // --connection-id` or a direct PUT), but this Edit modal doesn't
         // wire the picker's selection into `_buildKeboolaEditPayload` yet.
-        _populateKbProjectPicker('editKb', table.connection_id || null);
+        _editKbPickerReady = _populateKbProjectPicker('editKb', table.connection_id || null);
         var bucket = table.bucket || '';
         var sourceTable = table.source_table || '';
         var sourceQuery = table.source_query || '';

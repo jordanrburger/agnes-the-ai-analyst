@@ -13,9 +13,9 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.commands.collections import collections_app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -31,7 +31,7 @@ FOUNDATION_TOOLS_SRC = ROOT / "app" / "api" / "mcp" / "foundation_tools.py"
 def test_collections_help_lists_subcommands():
     r = runner.invoke(collections_app, ["--help"])
     assert r.exit_code == 0, r.output
-    for cmd in ("create", "list", "show", "upload", "cat", "rm", "rm-file"):
+    for cmd in ("create", "list", "show", "upload", "cat", "download", "rm", "rm-file"):
         assert cmd in r.output, f"missing subcommand {cmd!r} in help"
 
 
@@ -739,6 +739,112 @@ def test_collections_reingest_server_error_exits_nonzero(monkeypatch):
     ):
         r = runner.invoke(collections_app, ["reingest", "col_1", "cf_1"])
     assert r.exit_code != 0
+
+
+def _fake_stream_writing(payload: bytes, calls: list):
+    def _stream(path, dest, /, **params):
+        calls.append((path, dest, params))
+        Path(dest).write_bytes(payload)
+        return len(payload)
+
+    return _stream
+
+
+def test_download_saves_the_original_bytes_under_its_own_name(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    calls: list = []
+    with (
+        patch("cli.commands.collections.api_get_json", return_value={"filename": "policy.docx"}),
+        patch("cli.commands.collections.api_get_stream", _fake_stream_writing(b"PK\x03\x04docx", calls)),
+    ):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1"])
+    assert r.exit_code == 0, r.output
+    assert (tmp_path / "policy.docx").read_bytes() == b"PK\x03\x04docx"
+    assert calls[0][0] == "/api/collections/col_1/files/cf_1/raw"
+    assert "policy.docx" in r.output
+
+
+def test_download_out_picks_the_destination_without_asking_the_server_for_a_name(tmp_path):
+    calls: list = []
+    target = tmp_path / "copy.bin"
+    with (
+        patch("cli.commands.collections.api_get_json", side_effect=AssertionError("no name lookup needed")),
+        patch("cli.commands.collections.api_get_stream", _fake_stream_writing(b"bytes", calls)),
+    ):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1", "--out", str(target)])
+    assert r.exit_code == 0, r.output
+    assert target.read_bytes() == b"bytes"
+
+
+def test_download_out_directory_receives_the_file_under_its_own_name(tmp_path):
+    calls: list = []
+    with (
+        patch("cli.commands.collections.api_get_json", return_value={"filename": "../../sneaky.csv"}),
+        patch("cli.commands.collections.api_get_stream", _fake_stream_writing(b"a,b", calls)),
+    ):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1", "--out", str(tmp_path)])
+    assert r.exit_code == 0, r.output
+    assert (tmp_path / "sneaky.csv").read_bytes() == b"a,b"
+
+
+def test_download_refuses_to_overwrite_without_force(tmp_path):
+    target = tmp_path / "keep.docx"
+    target.write_bytes(b"mine")
+    with patch("cli.commands.collections.api_get_stream") as stream:
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1", "--out", str(target)])
+    assert r.exit_code != 0
+    assert "--force" in r.output
+    assert target.read_bytes() == b"mine"
+    stream.assert_not_called()
+
+
+def test_download_force_overwrites(tmp_path):
+    target = tmp_path / "keep.docx"
+    target.write_bytes(b"mine")
+    calls: list = []
+    with patch("cli.commands.collections.api_get_stream", _fake_stream_writing(b"theirs", calls)):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1", "--out", str(target), "--force"])
+    assert r.exit_code == 0, r.output
+    assert calls[0][2]["overwrite"] is True
+    assert target.read_bytes() == b"theirs"
+
+
+def test_download_without_force_streams_in_no_clobber_mode(tmp_path):
+    target = tmp_path / "fresh.docx"
+    calls: list = []
+    with patch("cli.commands.collections.api_get_stream", _fake_stream_writing(b"bytes", calls)):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1", "--out", str(target)])
+    assert r.exit_code == 0, r.output
+    assert calls[0][2]["overwrite"] is False
+
+
+def test_download_refuses_a_file_that_appeared_while_streaming(tmp_path):
+    target = tmp_path / "fresh.docx"
+    with patch("cli.commands.collections.api_get_stream", side_effect=FileExistsError(str(target))):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1", "--out", str(target)])
+    assert r.exit_code == 1
+    assert "--force" in r.output
+
+
+def test_download_not_found_hints_the_next_step(tmp_path):
+    from cli.v2_client import V2ClientError
+
+    with patch(
+        "cli.commands.collections.api_get_stream",
+        side_effect=V2ClientError(status_code=404, body={"detail": "file_not_found"}),
+    ):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_missing", "--out", str(tmp_path / "x.bin")])
+    assert r.exit_code != 0
+    assert "agnes collections show col_1" in r.output
+    assert not (tmp_path / "x.bin").exists()
+
+
+def test_download_json_reports_path_and_size(tmp_path):
+    target = tmp_path / "out.csv"
+    with patch("cli.commands.collections.api_get_stream", _fake_stream_writing(b"a,b\n", [])):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1", "--out", str(target), "--json"])
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.output) == {"path": str(target), "size_bytes": 4}
 
 
 # ---------------------------------------------------------------------------

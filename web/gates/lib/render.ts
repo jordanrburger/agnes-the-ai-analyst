@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { GATE_CLOCK } from '../../playwright.config'
+import { matchesTemplate } from '../../src/routePattern'
 import type { Manifest, PageEntry } from './manifest'
 
 const DEFAULT_SETTLE_MS = 300
@@ -12,11 +13,12 @@ const clocked = new WeakSet<Page>()
 /** Pages already carrying the mask stylesheet hook — tracked apart from the clock so the a11y gate
  *  can take the clock without the masks. */
 const masked = new WeakSet<Page>()
-/** Pages whose seed has already run. Unlike the clock, a seed is not idempotent in general — a
- *  POST that inserts a row inserts it again — and both legacy comparisons audit two paths on ONE
- *  page. Seeding a second time would leave the twins looking at different data, and the comparison
- *  would then be about the seed rather than about the rewrite. */
-const seeded = new WeakSet<Page>()
+/** Pages whose seed has already run, mapped to the concrete path the seed produced (or, for an
+ *  unparameterized page, `entry.path` itself). Unlike the clock, a seed is not idempotent in
+ *  general — a POST that inserts a row inserts it again — and both legacy comparisons audit two
+ *  paths on ONE page. Seeding a second time would leave the twins looking at different data, and
+ *  the comparison would then be about the seed rather than about the rewrite. */
+const seededPath = new WeakMap<Page, string>()
 
 /** Install the fixed clock before the FIRST navigation on a page; a no-op on every later call. */
 export async function installClock(
@@ -120,30 +122,192 @@ export async function assertLanded(
   )
 }
 
-/** Wait for fonts, an optional page-specific selector, then a short settle for fetch-populated tables. */
+/** Wait for the page's own fetches to finish, fonts, an optional page-specific selector, then a
+ *  short settle for the DOM those fetches populate.
+ *
+ *  `networkidle` is what makes a fetch-populated page capture the same twice. A fixed delay alone
+ *  raced every page that renders its body from an API call after `load`: on a loaded CI runner
+ *  /admin/server-config's `GET /api/admin/server-config` sometimes answered after the settle, so one
+ *  capture had the ~40 rendered sections and the other only the static shell (40,995 vs 4,147 px
+ *  tall), and /admin/telemetry, /admin/users and the a11y audit of /admin/server-config flaked the
+ *  same way. Chained fetches (one issued from another's handler) keep the network busy without a
+ *  gap, so the whole chain is covered; the settle delay below then covers the synchronous render
+ *  that follows the last response. A request a page issues only after a TIMER (a gap of more than
+ *  networkidle's 500 ms) is not covered: such a page declares its own readiness through `waitFor`
+ *  in pages.json, as /admin/sync does (a 503 on its registry read defers the fill to the next 5 s
+ *  status tick). */
 export async function settle(page: Page, entry: PageEntry): Promise<void> {
   await page.waitForLoadState('load')
+  await page.waitForLoadState('networkidle')
   await page.evaluate(() => (document as Document & { fonts: FontFaceSet }).fonts.ready)
   if (entry.waitFor) await page.locator(entry.waitFor).first().waitFor({ state: 'visible' })
   await page.waitForTimeout(entry.settleMs ?? DEFAULT_SETTLE_MS)
 }
 
-export async function capture(page: Page): Promise<Buffer> {
-  return page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide', scale: 'css' })
+/** The tallest viewport `capture` will grow to. Above it the page is captured the old way: that is
+ *  `/documentation/api` (~120,000 px) and, until this fix, `/setup-advanced` (`skipParity` in
+ *  pages.json — see below). */
+const MAX_CAPTURE_VIEWPORT_HEIGHT = 16_384
+/** One resize to the measured height, and two more if the page answered the new viewport by growing —
+ *  a lazy image arriving, then a layout rule reacting to it. A layout that grows with the viewport
+ *  forever never settles, and chasing it would only move the goalposts. */
+const MAX_CAPTURE_RESIZES = 3
+
+/** The document's height, measured the way Playwright measures it for a `fullPage` screenshot. */
+async function documentHeight(page: Page): Promise<number> {
+  return page.evaluate(() =>
+    Math.max(
+      document.body?.scrollHeight ?? 0,
+      document.documentElement.scrollHeight,
+      document.body?.offsetHeight ?? 0,
+      document.documentElement.offsetHeight,
+      document.body?.clientHeight ?? 0,
+      document.documentElement.clientHeight,
+    ),
+  )
 }
 
-/** Run the page's optional seed module (web/gates/seed/<name>.ts) once, before the first capture.
+/** Wait for two rendering opportunities: the first applies whatever just changed, the second is proof
+ *  it was presented. The 1 s cap is for a page that is not being rendered at all, which would
+ *  otherwise never call back. */
+async function presentedFrames(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 1000)
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }),
+  )
+}
+
+/** Wait until nothing has been requested for `quietMs`, bounded by `timeoutMs`.
+ *
+ *  Not `page.waitForLoadState('networkidle')`: that primitive answers for activity since the last
+ *  *navigation*, and a resize is not one. Measured directly: a `loading="lazy"` image a resize just
+ *  brought into view fires its request 0-50 ms later, on no schedule `requestAnimationFrame` shares —
+ *  calling `networkidle` right after the resize (however many frames it has waited for first) sees
+ *  nothing in flight yet and an already-idle page, and returns before the request the resize itself
+ *  caused has even started. The listeners below are attached BEFORE the resize that is expected to
+ *  provoke one, so a request starting on its own schedule cannot be missed the way a one-shot check
+ *  can. The bound is what stops a page whose reaction never settles from wedging every capture behind
+ *  it forever — `capture` moves on with whatever state exists once it fires. */
+async function waitForNewRequestsToSettle(
+  page: Page,
+  quietMs = 500,
+  timeoutMs = 5000,
+): Promise<void> {
+  let pending = 0
+  let lastActivityAt = Date.now()
+  const onRequest = () => {
+    pending++
+    lastActivityAt = Date.now()
+  }
+  const onDone = () => {
+    pending = Math.max(0, pending - 1)
+    lastActivityAt = Date.now()
+  }
+  page.on('request', onRequest)
+  page.on('requestfinished', onDone)
+  page.on('requestfailed', onDone)
+  try {
+    const startedAt = Date.now()
+    for (;;) {
+      const now = Date.now()
+      if (pending === 0 && now - lastActivityAt >= quietMs) return
+      if (now - startedAt >= timeoutMs) return
+      await page.waitForTimeout(50)
+    }
+  } finally {
+    page.off('request', onRequest)
+    page.off('requestfinished', onDone)
+    page.off('requestfailed', onDone)
+  }
+}
+
+/** Photograph the whole page.
+ *
+ *  Not with `fullPage` alone. For a page taller than the viewport that asks Chromium to capture
+ *  "beyond the viewport": the layout stays 800 px tall, the rest of the document is rastered when
+ *  the screenshot asks for it, and the copy sometimes catches a raster whose pixel-snapped edges are
+ *  one row off. The clock, the masks and the settle cannot help — nothing on the page is different —
+ *  and it is not the layout either: two captures of ONE unchanged document differed. This is the
+ *  capture artifact `/setup-advanced`'s `skipParity` names: one `<pre>` block's bottom edge a row
+ *  taller or shorter, the same 914 pixels every time (ratio 0.00010), reproducing on CI and not
+ *  locally in the same Playwright image — consistent with a raster tile boundary that only a taller
+ *  viewport moves.
+ *
+ *  So grow the viewport to the document's height, wait for that to be presented, and take an ordinary
+ *  screenshot: everything is then inside the viewport and rastered as it would be for a reader.
+ *  What is photographed changes with it, uniformly — a `position: fixed` rail is as tall as the
+ *  viewport, so it now spans the capture instead of its first 800 px — which a comparison of a page
+ *  with itself, or with its twin, does not see. A page that is not taller than the viewport is not
+ *  resized and captures exactly as before, and one taller than the ceiling is captured the old way.
+ *  The viewport is put back afterwards: the next render of the same page starts from the configured one. */
+export async function capture(page: Page): Promise<Buffer> {
+  const original = page.viewportSize()
+  try {
+    if (original) {
+      for (let i = 0; i < MAX_CAPTURE_RESIZES; i++) {
+        const height = await documentHeight(page)
+        if (height <= (page.viewportSize()?.height ?? original.height)) break
+        if (height > MAX_CAPTURE_VIEWPORT_HEIGHT) break
+        // Listening starts before the resize that is expected to provoke a request, not after.
+        const settled = waitForNewRequestsToSettle(page)
+        await page.setViewportSize({ width: original.width, height })
+        // A bigger viewport is something the page reacts to: a `loading="lazy"` image below the
+        // fold starts loading, an IntersectionObserver fires. `settled` is already listening for
+        // that request; this is only for whatever the resize changes with no request behind it —
+        // a layout rule keyed on viewport size, say — which needs a render, not a network wait.
+        await presentedFrames(page)
+        await settled
+      }
+    }
+    return await page.screenshot({
+      fullPage: true,
+      animations: 'disabled',
+      caret: 'hide',
+      scale: 'css',
+    })
+  } finally {
+    if (original) await page.setViewportSize(original)
+  }
+}
+
+/** Run the page's optional seed module (web/gates/seed/<name>.ts) once, before the first capture,
+ *  and return the concrete path the comparison should render.
+ *
  *  The fixed clock is installed FIRST (idempotent, so renderOnce's later `preparePage` only adds the
  *  masks — the a11y gate, which never masks, installs the same clock and nothing more), which gives
  *  `seed(page)` a fixed, deterministic contract: it runs in the dev-mode session under the gate
  *  clock. Seed through `page.request` (API calls share the browser context's cookies) or `page.goto`
- *  (UI-driven seeding) — either way the later renderOnce sees the data. */
-export async function runSeed(page: Page, entry: PageEntry, manifest: Manifest): Promise<void> {
-  if (!entry.seed || seeded.has(page)) return
-  seeded.add(page)
+ *  (UI-driven seeding) — either way the later renderOnce sees the data.
+ *
+ *  A page with no seed answers with its own `entry.path` — unless that path is itself a template,
+ *  which no seed can mean anything but a bug: a template has no concrete path of its own, so with no
+ *  seed there is nothing to render. A seed's returned path must still match the template it was
+ *  named for, or the comparison would silently audit some other route under this one's name. */
+export async function runSeed(page: Page, entry: PageEntry, manifest: Manifest): Promise<string> {
+  const known = seededPath.get(page)
+  if (known !== undefined) return known
+  if (!entry.seed) {
+    if (entry.path.includes('{')) {
+      throw new Error(
+        `${entry.path} is a template and has no seed — see docs/frontend-gates.md → Parameterized routes`,
+      )
+    }
+    return entry.path
+  }
   await installClock(page, entry, manifest)
-  const mod = (await import(`../seed/${entry.seed}.ts`)) as { seed: (page: Page) => Promise<void> }
-  await mod.seed(page)
+  const mod = (await import(`../seed/${entry.seed}.ts`)) as {
+    seed: (page: Page) => Promise<void | { path: string }>
+  }
+  const out = await mod.seed(page)
+  const path = out?.path ?? entry.path
+  if (!matchesTemplate(entry.path, path)) {
+    throw new Error(`seed ${entry.seed} returned ${path}, which does not match ${entry.path}`)
+  }
+  seededPath.set(page, path)
+  return path
 }
 
 /** Navigate to `path` and prove the page under test is the real one: a response arrived, it is the
@@ -237,4 +401,40 @@ export async function renderOnce(
   await preparePage(page, entry, manifest)
   await gotoSettled(page, path, entry)
   return capture(page)
+}
+
+/** Paths already given a throwaway warm-up render on this page, so a caller comparing two renders of
+ *  the SAME path doesn't warm it twice, and one comparing two DIFFERENT paths (the legacy comparison)
+ *  warms each once. */
+const warmedPaths = new WeakMap<Page, Set<string>>()
+
+/** One throwaway render of `path`, before the first of two renders that will be compared pixel for
+ *  pixel. Its result is discarded; only its side effect on the browser matters.
+ *
+ *  `installReturningReader` above exists because a fresh context's first navigation differs from
+ *  every later one in a way that has nothing to do with the page — there, a JS flag this shim fakes
+ *  as already set. The same shape shows up one layer down, in the browser's own HTTP cache, and
+ *  nothing can fake that in advance: the first fetch of a resource IS what populates it. On /home,
+ *  one lazy-loaded `<img>` decoded from its first, network-fresh fetch differs by a handful of
+ *  anti-aliased pixels at a rounded corner from every later decode of the same bytes served out of
+ *  cache — measured directly: three renders of one page, `1↔2` and `1↔3` landed on the same 84 px
+ *  (ratio 0.00001), `2↔3` on zero. Nothing about the PAGE differs between the compared pair; only
+ *  which fetch is the first one does. A real reader's first visit is exactly render 1's state, so it
+ *  is not the one to make deterministic — every render the gates compare is made to start from
+ *  render 2's state instead, the same way `installReturningReader` starts every capture past the
+ *  tour a genuine first-time reader would still see. */
+export async function warmUp(
+  page: Page,
+  path: string,
+  entry: PageEntry,
+  manifest: Manifest,
+): Promise<void> {
+  let done = warmedPaths.get(page)
+  if (!done) {
+    done = new Set()
+    warmedPaths.set(page, done)
+  }
+  if (done.has(path)) return
+  done.add(path)
+  await renderOnce(page, path, entry, manifest)
 }

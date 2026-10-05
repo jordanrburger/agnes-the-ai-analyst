@@ -22,7 +22,6 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 
 from app.chat.config import ChatConfig
@@ -32,8 +31,8 @@ from app.chat.turn_usage import add_turn_usage, drain_turn_usage
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
-from src.db import _ensure_schema
 from src.repositories import RequiresPostgresBackend
+from tests._system_db import migrated_system_db
 from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
 
 
@@ -46,8 +45,7 @@ def _reset_coordination():
 
 @pytest.fixture
 def manager(tmp_path: Path) -> ChatManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir()
@@ -494,3 +492,23 @@ def test_turn_without_completions_records_no_timing(manager: ChatManager, monkey
         assert kwargs.get("llm_ttfb_ms") is None
 
     asyncio.run(_run())
+
+
+def test_a_turn_finishing_with_a_message_queued_behind_it_keeps_its_own_turn_uuid(manager: ChatManager, monkeypatch):
+    """The runner runs messages in order: while turn A is still executing, B's
+    message is delivered and waits. A's usage row must carry A's id - the one
+    its assistant row carries - not B's, which B's own row will use."""
+    turns = _RecordingTurnsRepo()
+    _use_postgres(monkeypatch, turns)
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_live(manager, s.id, "u@x", FakeWS())
+        await manager.send_user_message(s.id, "question A")
+        turn_a = manager.current_turn_id(s.id)
+        await manager.send_user_message(s.id, "question B")
+        await _pump_one_turn(manager, live, dict(_FULL_FRAME))
+        return turn_a, [r["turn_uuid"] for r in turns.rows]
+
+    turn_a, uuids = asyncio.run(_run())
+    assert uuids == [turn_a]

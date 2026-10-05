@@ -105,18 +105,8 @@
         "selector": "a[href='/how-it-works#connect'] .rail-i-label"
       }
     },
-    "rail.set_up": {
-      "text": "Set up {brand}",
-      "vars": [
-        "brand"
-      ],
-      "web": {
-        "file": "app/web/templates/_app_rail.html",
-        "selector": ".rail-getstarted-title"
-      }
-    },
-    "rail.continue_setup": {
-      "text": "Continue setup",
+    "rail.getting_started": {
+      "text": "Getting started",
       "vars": [],
       "web": {
         "file": "app/web/templates/_app_rail.html",
@@ -176,7 +166,7 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/news']"
+        "selector": "#railHelpPanel a[href='/news']"
       }
     },
     "menu.how_agnes_works": {
@@ -186,7 +176,7 @@
       ],
       "web": {
         "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/how-it-works']"
+        "selector": "#railHelpPanel a[href='/how-it-works']"
       }
     },
     "chat.greeting_morning": {
@@ -467,7 +457,7 @@
       }
     },
     "agents.lede": {
-      "text": "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable \u2014 and never more than you can reach yourself. Describe what you need and the builder configures it, grounded in anything you can access. Try it in Preview before you mark it ready.",
+      "text": "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable \u2014 and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready; Schedules shows what your agents have been doing on their own.",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
@@ -555,6 +545,15 @@
         "js": true
       }
     },
+    "agents.edit": {
+      "text": "Edit",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/agents.html",
+        "selector": null,
+        "js": true
+      }
+    },
     "agents.delete": {
       "text": "Delete",
       "vars": [],
@@ -565,7 +564,7 @@
       }
     },
     "agents.default": {
-      "text": "Default",
+      "text": "Default agent",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
@@ -853,8 +852,10 @@
       }
     },
     "chats.default_agent": {
-      "text": "Default agent",
-      "vars": [],
+      "text": "{brand_short}",
+      "vars": [
+        "brand_short"
+      ],
       "web": {
         "file": "app/web/templates/chats.html",
         "selector": ".ch-agent"
@@ -982,6 +983,11 @@
     }
   },
   "desktop_only": {
+    "desktop.agents_lede": {
+      "text": "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable \u2014 and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready.",
+      "vars": [],
+      "rationale": "The web's agents.lede closes by pointing at the Schedules page, which the desktop app has no screen for; this is the same sentence without that pointer."
+    },
     "desktop.settings": {
       "text": "Desktop settings\u2026",
       "vars": [],

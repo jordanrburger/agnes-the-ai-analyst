@@ -299,6 +299,45 @@ class TestGetItemByPath:
         assert exc_info.value.status_code == 404
 
 
+class TestGetItemRelPath:
+    def test_nested_folder_resolves_to_its_drive_relative_path(self, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            assert request.url.path == "/v1.0/drives/drv1/items/item1"
+            assert request.url.params["$select"] == "id,name,parentReference,root"
+            return httpx.Response(
+                200,
+                json={"id": "item1", "name": "Client", "parentReference": {"path": "/drives/drv1/root:/Acme"}},
+            )
+
+        _install_transport(monkeypatch, handler)
+        assert asyncio.run(gc.get_item_rel_path("tok", "drv1", "item1")) == "Acme/Client"
+
+    def test_top_level_folder_is_just_its_name(self, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200, json={"id": "i", "name": "Client", "parentReference": {"path": "/drives/drv1/root:"}}
+            )
+
+        _install_transport(monkeypatch, handler)
+        assert asyncio.run(gc.get_item_rel_path("tok", "drv1", "i")) == "Client"
+
+    def test_a_body_without_a_parent_path_raises_rather_than_guessing_a_root(self, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={"id": "i", "name": "Client"})
+
+        _install_transport(monkeypatch, handler)
+        with pytest.raises(gc.SharePointGraphError):
+            asyncio.run(gc.get_item_rel_path("tok", "drv1", "i"))
+
+    def test_failure_raises_rather_than_guessing_a_root(self, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
+
+        _install_transport(monkeypatch, handler)
+        with pytest.raises(gc.SharePointGraphError):
+            asyncio.run(gc.get_item_rel_path("tok", "drv1", "gone"))
+
+
 class TestGetSiteByPath:
     """`get_site_by_path` — the discovery-free, `Sites.Selected`-compatible
     way to reach one site: Graph's by-path addressing
@@ -1169,3 +1208,259 @@ class TestSearchDocumentCount:
         monkeypatch.setattr(gc, "_http_client", _client)
         total = asyncio.run(gc.search_document_count("tok", "https://example.sharepoint.com/sites/s/Docs/A"))
         assert total == 0
+
+
+def _tenant_token(tenant_id: str) -> str:
+    """An access-token-shaped JWT carrying ``tid`` — what Entra issues for an
+    app-only Graph token. The signature is irrelevant: the client only reads
+    ``tid`` as a cache key and never trusts the token for anything else."""
+    return pyjwt.encode({"tid": tenant_id, "aud": "https://graph.microsoft.com"}, "k" * 32, algorithm="HS256")
+
+
+def _region_rejection(valid: str) -> httpx.Response:
+    return httpx.Response(
+        400,
+        json={
+            "error": {
+                "code": "BadRequest",
+                "message": f"Requested region  not found. Only valid regions are {valid}.",
+            }
+        },
+    )
+
+
+class TestSearchDocumentCountRegion:
+    """Graph Search's app-only ``region`` must be the tenant's own data
+    location. Pinning ``NAM`` answered every non-NAM tenant with a 400, which
+    ``search_document_count`` swallowed into a silent ``0`` for the
+    completeness check and the site-split planner alike."""
+
+    @pytest.fixture(autouse=True)
+    def _fresh_region_cache(self, monkeypatch):
+        monkeypatch.setattr(gc, "_SEARCH_REGIONS_BY_TENANT", {})
+        monkeypatch.setattr(gc, "_REGION_DISCOVERIES", {})
+
+    def test_retries_with_the_region_graph_names(self, monkeypatch):
+        regions: List[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            region = json.loads(request.content)["requests"][0]["region"]
+            regions.append(region)
+            if region != "EUR":
+                return _region_rejection("EUR")
+            return httpx.Response(200, json={"value": [{"hitsContainers": [{"total": 17}]}]})
+
+        _install_transport(monkeypatch, handler)
+        total = asyncio.run(gc.search_document_count(_tenant_token("t-eu"), "https://example.sharepoint.com/sites/s"))
+        assert total == 17
+        assert regions == ["NAM", "EUR"]
+
+    def test_learned_region_is_reused_for_the_same_tenant(self, monkeypatch):
+        regions: List[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            region = json.loads(request.content)["requests"][0]["region"]
+            regions.append(region)
+            if region != "EUR":
+                return _region_rejection("EUR")
+            return httpx.Response(200, json={"value": [{"hitsContainers": [{"total": 1}]}]})
+
+        _install_transport(monkeypatch, handler)
+        token = _tenant_token("t-eu")
+        asyncio.run(gc.search_document_count(token, "https://example.sharepoint.com/sites/s/A"))
+        asyncio.run(gc.search_document_count(token, "https://example.sharepoint.com/sites/s/B"))
+        assert regions == ["NAM", "EUR", "EUR"]
+
+    def test_learned_region_does_not_leak_to_another_tenant(self, monkeypatch):
+        seen: List[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            region = json.loads(request.content)["requests"][0]["region"]
+            seen.append(region)
+            tid = pyjwt.decode(
+                request.headers["Authorization"].removeprefix("Bearer "), options={"verify_signature": False}
+            )["tid"]
+            valid = "EUR" if tid == "t-eu" else "NAM"
+            if region != valid:
+                return _region_rejection(valid)
+            return httpx.Response(200, json={"value": [{"hitsContainers": [{"total": 2}]}]})
+
+        _install_transport(monkeypatch, handler)
+        asyncio.run(gc.search_document_count(_tenant_token("t-eu"), "https://example.sharepoint.com/sites/s"))
+        seen.clear()
+        total = asyncio.run(gc.search_document_count(_tenant_token("t-us"), "https://example.sharepoint.com/sites/s"))
+        assert total == 2
+        assert seen == ["NAM"]
+
+    def test_opaque_token_still_retries_with_the_named_region(self, monkeypatch):
+        regions: List[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            region = json.loads(request.content)["requests"][0]["region"]
+            regions.append(region)
+            if region != "APC":
+                return _region_rejection("APC")
+            return httpx.Response(200, json={"value": [{"hitsContainers": [{"total": 4}]}]})
+
+        _install_transport(monkeypatch, handler)
+        total = asyncio.run(gc.search_document_count("tok", "https://example.sharepoint.com/sites/s"))
+        assert total == 4
+        assert regions == ["NAM", "APC"]
+
+    def test_a_400_naming_no_region_is_not_retried(self, monkeypatch):
+        calls: List[int] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(1)
+            return httpx.Response(400, json={"error": {"code": "BadRequest", "message": "Syntax error in query"}})
+
+        _install_transport(monkeypatch, handler)
+        total = asyncio.run(gc.search_document_count(_tenant_token("t-eu"), "https://example.sharepoint.com/sites/s"))
+        assert total == 0
+        assert len(calls) == 1
+
+    def test_retries_at_most_once_and_never_raises(self, monkeypatch):
+        regions: List[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            region = json.loads(request.content)["requests"][0]["region"]
+            regions.append(region)
+            # A (hypothetical) Graph that keeps naming a region it then rejects.
+            return _region_rejection("GBR" if region == "NAM" else "NAM")
+
+        _install_transport(monkeypatch, handler)
+        total = asyncio.run(gc.search_document_count(_tenant_token("t-x"), "https://example.sharepoint.com/sites/s"))
+        assert total == 0
+        assert regions == ["NAM", "GBR"]
+
+    def test_every_named_region_is_searched_and_summed(self, monkeypatch):
+        """A multi-geo tenant's rejection can list several regions, and a site
+        lives in exactly one of them. The ``path:`` filter pins the count to
+        one site, so searching every listed region and summing is exact —
+        picking one region would undercount every site in the others."""
+        site_region = {
+            "https://example.sharepoint.com/sites/eu": ("EUR", 5),
+            "https://example.sharepoint.com/sites/uk": ("GBR", 7),
+        }
+        regions: List[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            req = json.loads(request.content)["requests"][0]
+            region = req["region"]
+            regions.append(region)
+            if region not in ("EUR", "GBR"):
+                return _region_rejection("EUR, GBR")
+            url = re.search(r'path:"([^"]+)"', req["query"]["queryString"]).group(1)
+            home, count = site_region[url]
+            return httpx.Response(
+                200, json={"value": [{"hitsContainers": [{"total": count if home == region else 0}]}]}
+            )
+
+        _install_transport(monkeypatch, handler)
+        token = _tenant_token("t-multi-geo")
+        eu = asyncio.run(gc.search_document_count(token, "https://example.sharepoint.com/sites/eu"))
+        uk = asyncio.run(gc.search_document_count(token, "https://example.sharepoint.com/sites/uk"))
+        assert (eu, uk) == (5, 7)
+        assert regions == ["NAM", "EUR", "GBR", "EUR", "GBR"]
+
+    def test_a_failed_region_fails_the_whole_multi_region_count(self, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            region = json.loads(request.content)["requests"][0]["region"]
+            if region == "NAM":
+                return _region_rejection("EUR, GBR")
+            if region == "GBR":
+                return httpx.Response(503, text="unavailable")
+            return httpx.Response(200, json={"value": [{"hitsContainers": [{"total": 5}]}]})
+
+        _install_transport(monkeypatch, handler)
+        total = asyncio.run(gc.search_document_count(_tenant_token("t-mg"), "https://example.sharepoint.com/sites/s"))
+        assert total == 0
+
+    def test_concurrent_cold_counts_probe_the_wrong_region_once(self, monkeypatch):
+        """The completeness check and the planners count folders
+        concurrently. On a tenant whose region is not cached yet, only ONE of
+        them may spend a request learning it; the rest wait and go straight
+        to the learned region."""
+        regions: List[str] = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            region = json.loads(request.content)["requests"][0]["region"]
+            regions.append(region)
+            await asyncio.sleep(0.01)
+            if region != "EUR":
+                return _region_rejection("EUR")
+            return httpx.Response(200, json={"value": [{"hitsContainers": [{"total": 3}]}]})
+
+        _install_transport(monkeypatch, handler)
+        token = _tenant_token("t-cold")
+
+        async def _eight():
+            return await asyncio.gather(
+                *(gc.search_document_count(token, f"https://example.sharepoint.com/sites/s/F{i}") for i in range(8))
+            )
+
+        totals = asyncio.run(_eight())
+        assert totals == [3] * 8
+        assert regions.count("NAM") == 1
+        assert regions.count("EUR") == 8
+        assert gc._REGION_DISCOVERIES == {}
+
+    def test_a_failed_discovery_releases_its_waiters_to_run_concurrently(self, monkeypatch):
+        """While Graph is failing, the first cold count's failure must not be
+        replayed one waiter at a time (eight serial 20s timeouts would overrun
+        the planner's search budget): once discovery ends, learned or not,
+        the waiters proceed together."""
+        in_flight = 0
+        peak = 0
+        calls: List[str] = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal in_flight, peak
+            calls.append(json.loads(request.content)["requests"][0]["region"])
+            in_flight += 1
+            peak = max(peak, in_flight)
+            await asyncio.sleep(0.02)
+            in_flight -= 1
+            return httpx.Response(503, text="unavailable")
+
+        _install_transport(monkeypatch, handler)
+        token = _tenant_token("t-outage")
+
+        async def _eight():
+            return await asyncio.gather(
+                *(gc.search_document_count(token, f"https://example.sharepoint.com/sites/s/F{i}") for i in range(8))
+            )
+
+        assert asyncio.run(_eight()) == [0] * 8
+        assert len(calls) == 8
+        assert peak == 7  # the discoverer alone, then its seven waiters together
+        assert gc._REGION_DISCOVERIES == {}
+
+    def test_no_event_loop_outlives_its_discovery(self, monkeypatch):
+        """A worker runs every crawl in a fresh ``asyncio.run`` loop; the
+        discovery bookkeeping must not keep a closed loop reachable."""
+        import gc as garbage
+        import weakref as wr
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            region = json.loads(request.content)["requests"][0]["region"]
+            await asyncio.sleep(0.005)
+            if region != "EUR":
+                return _region_rejection("EUR")
+            return httpx.Response(200, json={"value": [{"hitsContainers": [{"total": 1}]}]})
+
+        _install_transport(monkeypatch, handler)
+        loops = []
+
+        async def _cold_counts(tenant: str):
+            loops.append(wr.ref(asyncio.get_running_loop()))
+            token = _tenant_token(tenant)
+            await asyncio.gather(
+                *(gc.search_document_count(token, f"https://example.sharepoint.com/sites/s/F{i}") for i in range(4))
+            )
+
+        asyncio.run(_cold_counts("t-a"))
+        asyncio.run(_cold_counts("t-b"))
+        garbage.collect()
+        assert gc._REGION_DISCOVERIES == {}
+        assert [ref() for ref in loops] == [None, None]

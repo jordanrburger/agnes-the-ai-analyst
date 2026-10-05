@@ -64,3 +64,23 @@ def test_ground_truth_and_sharing_files_are_skipped_like_the_planted_loader(corp
     names = {d.name for d in docs}
     assert "ground_truth.json" not in names
     assert "sharing.yaml" not in names
+
+
+def test_the_bench_s_own_files_are_not_ingested_as_documents(tmp_path):
+    """Devin review: placing --gold or --out inside --corpus made the loader
+    read them as documents, inflating the document count and the model-call
+    cost. A gold file with a text extension would be sent to the model as
+    document content, and `gold bootstrap` rewrites it, so the next run would
+    ingest its own last output."""
+    corpus = tmp_path / "corpus"
+    (corpus / "results").mkdir(parents=True)
+    (corpus / "real.md").write_text("Acme Corp is the client.", encoding="utf-8")
+    gold = corpus / "gold.json"
+    gold.write_text('{"nodes": [], "edges": []}', encoding="utf-8")
+    (corpus / "results" / "bench.md").write_text("# stale report", encoding="utf-8")
+
+    unfiltered, _ = load_document_corpus(corpus)
+    assert len(unfiltered) == 3, "precondition: without exclusion all three are ingested"
+
+    docs, _ = load_document_corpus(corpus, exclude=(gold, corpus / "results"))
+    assert [d.name for d in docs] == ["real.md"]

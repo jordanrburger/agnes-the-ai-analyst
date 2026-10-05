@@ -15,7 +15,7 @@ Chat transcripts used to have no admin viewer at all (a deliberate privacy
 decision). Since the audit-full-coverage plan's F4 bridge, a chat session is
 materialized into the SAME jsonl shape and `SESSION_DATA_DIR` layout a
 CLI/analyst session already uses (`app/chat/session_export.py`), on session
-end (archive/delete/idle-reaper kill) and via a bounded pipeline sweep for
+end (archive/idle-reaper kill — never a permanent delete) and via a bounded pipeline sweep for
 still-active sessions — so it becomes visible at `/admin/sessions` and feeds
 the usage rollups exactly like a CLI session. Controlled by
 `sessions.include_chat` (`config/instance.yaml.example`, env override
@@ -66,10 +66,10 @@ Retention, per trail:
 | `llm_usage` | `retention.llm_usage_days` | 0 = forever | daily `retention-prune` |
 | `llm_calls` | `retention.llm_calls_days` | 0 = forever | daily `retention-prune` |
 | `agent_scope_snapshots` | `retention.agent_scope_snapshots_days` | 0 = forever | daily `retention-prune` |
-| `usage_events` | `retention.usage_events_days` (or `USAGE_EVENTS_RETENTION_DAYS` env, which wins when set) | 0 = forever | own job, `POST /api/admin/telemetry/prune` (`agnes admin telemetry prune`) |
+| `usage_events` | `retention.usage_events_days` (or `USAGE_EVENTS_RETENTION_DAYS` env, which wins when set) | 0 = forever | own job, `POST /api/admin/telemetry/prune` (`agnes admin telemetry prune`); on the DuckDB app-state backend at most 50,000 rows per run |
 | `chat_messages` | — | no policy | — (privacy decision, deliberately out of scope) |
-| CLI session JSONLs | — | no policy | — (filesystem, out of scope for DB retention) |
-| Exported chat-session JSONLs | `sessions.include_chat` (default: on) | no policy, same as CLI session JSONLs above | — (filesystem, out of scope for DB retention; viewer: `/admin/sessions`) |
+| CLI session JSONLs | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
+| Exported chat-session JSONLs (`sessions.include_chat`, default: on; viewer: `/admin/sessions`) | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
 
 `sync_state` (current per-table sync status) and the live `agents` table are
 never touched by any prune above — only the trail tables themselves
@@ -78,6 +78,62 @@ window defaults to `0` = keep forever, so a freshly-installed instance prunes
 nothing until an admin opts in. See `src/audit_retention.py` for the
 dispatcher and `config/instance.yaml.example` for the full `retention:`
 block.
+
+### What deleting a chat, purging an account and transcript retention remove
+
+One rule decides every row below: a derived record follows its source, what
+was said and who said it are deleted, and what it cost is kept without the
+person or the conversation. All three paths run the same code
+(`src/session_purge.py`), so they cannot drift apart on what "deleted" means.
+
+| Record | Permanent chat delete (`DELETE /api/chat/sessions/{id}/permanent`) | Account purge (`DELETE /api/users/{id}?hard=true`) | Transcript retention (`retention.session_transcripts_days`) |
+|---|---|---|---|
+| `chat_sessions`, `chat_messages`, participants, `chat_message_feedback` | deleted | deleted | kept (the conversation stays in its owner's history) |
+| Exported chat transcript `chat-<id>.jsonl` and its `.watermark` | deleted | deleted | deleted once the last activity is older than the window |
+| Uploaded Claude Code transcripts | — | the account's whole directory deleted | deleted once older than the window |
+| `usage_events`, `usage_session_summary`, `session_processor_state`, `session_annotations`, `session_facets` with `source='analyst'` (and their embeddings and topic assignments) | deleted for that transcript | deleted | deleted with the file |
+| `usage_turns` written live by the chat, `session_facets` with `source='chat'` | deleted | deleted | kept (their source is `chat_messages`, which stays) |
+| `agent_runs` | prompt, summary, outcome and error text blanked; the run, its status, timing and cost stay | runs the account owned are deleted, including ones other people triggered on its agents; runs it triggered on someone else's agent are blanked | kept |
+| `llm_usage` | session and people removed; tokens and `agent_id` stay, so an agent's monthly budget does not change | the same, by account | own window, `retention.llm_usage_days` |
+| `llm_calls` | session, turn and person removed; the priced row stays | the same, by account | own window, `retention.llm_calls_days` |
+
+A permanent delete does not write a fresh transcript on its way out: the
+session teardown skips the export it performs for an archive or an idle
+session, and an export already in flight removes what it wrote once it sees
+the conversation is gone. Each store is purged independently; one that fails
+is named in the `failed` list of the audit record (`chat.session.delete`,
+`user.hard_delete_chat_data`) and does not stop the others.
+
+An account's legacy collector directory (named after the email's local part)
+is purged only when no account resolves to that name. Otherwise it is listed
+under `skipped_shared_dirs` and no file in it is deleted; usage rows that
+carry the purged account's id are still removed.
+
+A session's analysis row (`session_facets`, `source='analyst'`) is keyed by
+the session id written inside the transcript, so it is deleted only when no
+other transcript recorded in the store carries the same id — a resumed
+session split over two files keeps its analysis until the last file goes, and
+a transcript that names somebody else's session id cannot remove theirs.
+Deleting a chat never selects an analysis row by what its transcript says
+inside: that path purges by the chat's own id.
+
+The retention sweep removes a transcript only after the rows derived from it
+are gone. When a store fails, the files of that batch stay for the next run
+and the sweep result carries the store's name under `failed`.
+
+A transcript's age is its last activity: the file's modification time, and
+for an exported chat the last-message time recorded beside it when that is
+older — an old conversation exported yesterday is as old as its last message.
+The recorded time counts only while the sidecar's digest matches the
+transcript, so an export interrupted between the two writes ages by its file.
+With a retention window set, a chat whose last message is older than the
+window is no longer exported, so a removed copy does not come back; the
+transcript viewer answers `chat_transcript_expired` for it. A transcript the
+server removed is not uploaded again by `agnes push`, which skips files it
+already sent at the same size, and the legacy session collector does not copy
+a source file that is already past the window. Not covered by any of the three paths:
+`user_artifacts/`, an uploaded `CLAUDE.local.md`, and corporate-memory items
+already extracted from a session.
 
 ### Self-service usage data — the `agnes-usage` package
 
@@ -105,6 +161,86 @@ source tables have no DuckDB counterpart. On a DuckDB-backed instance none of
 the four ids is registered at all: they never appear in `agnes catalog`, and
 a `SELECT` against any of them says the table is unavailable here rather
 than pointing at a package grant that could not surface it.
+
+**A turn is one assistant API message, not one transcript line.** Claude Code
+writes a single assistant message as several JSONL lines — one per content
+block (thinking, text, each tool call) — and every one of those lines repeats
+the same `message.id` and the same `message.usage`. The usage processor counts
+that usage once per `message.id` (falling back to the line's own `uuid` when a
+line carries no id), through one helper
+(`services/session_processors/usage_lib.py::iter_message_usage`) that the
+session summary, the `usage_turns` rows and the transcript viewer's header all
+read, so the three cannot disagree. The summary's `assistant_messages` and
+`primary_model` follow the same rule: a message split over three lines is one
+assistant message, and the primary model is the one that wrote the most
+messages, not the most lines. The row's `turn_uuid` is the `uuid` of the
+message's **first** line: a transcript is append-only, so that line is already
+there when a session is uploaded mid-message and the key
+`(session_file, turn_uuid)` does not move when the rest of the message arrives.
+`parent_uuid` and `occurred_at` come from the same line. (A message whose first
+line carries no `uuid` is keyed by its first line that has one.) Each time a
+session is processed, the turn rows an **earlier processor version** wrote for
+it on the `claude_code` surface, and that the current version no longer yields,
+are deleted in the same transaction that inserts the new ones. Rows written by
+the current version are never deleted: two passes over one session can overlap
+(the upload's one-shot and the scheduled sweep), and a pass that read an older
+copy of the file must not remove what a newer pass just recorded. Chat-surface
+rows (written live, under a different key) are never touched. Processor versions
+before 12 counted every line; their rows and summaries are corrected as the
+version bump reprocesses each session, without an operator step. Rows whose
+session file is no longer on disk are not reprocessed and keep their old
+values.
+
+**A message copied into a second session file is counted in one of them.**
+Forking a Claude Code session (`--fork-session`, or the desktop app's fork)
+starts the new transcript with a copy of the earlier history. The copied
+lines keep their `uuid`, `parentUuid`, `timestamp`, `message.id`, `requestId`
+and `usage`; only `sessionId` is rewritten, and nothing in either file says
+which one is the original. The API was called once for those messages, so
+they were billed once. On Postgres the usage processor therefore records
+each message under one session file per user: a turn whose `turn_uuid`
+another session file of the same user already holds in `usage_turns` is left
+out of this file's turn rows and subtracted from its summary's four token
+counters. The result:
+
+- A forked session reports the tokens of the calls it made itself. Those
+  already include the history, re-read from the prompt cache on each call.
+- A fork that was never continued has all four counters at zero. The
+  transcript header shows 0 for it. The sessions browser cannot tell that
+  zero from a file whose usage was never summed, so it shows a dash and
+  counts the session as unmeasured in `session_coverage`.
+- A user's sessions add up to what the API billed, in every aggregate and in
+  an analyst's own `SUM` over `agnes_sessions` or `agnes_turns`, and a
+  session's turn rows still sum to its summary.
+- The session file recorded first keeps the message. In the normal flow that
+  is the original, uploaded when it ended, before the fork existed. When both
+  files arrive unprocessed, whichever is processed first keeps it. After
+  that, reprocessing either file in any order keeps the split, so a figure
+  already shown does not move.
+- Where two files both already hold a turn (rows written before processor
+  version 13), the file whose `session_file` sorts first in byte order keeps
+  it, and the other drops it when the version bump reprocesses it. This is
+  the one case in which a row the current version wrote can be deleted: a row
+  for a turn recorded under another session file is removed whatever version
+  wrote it.
+- The check and the write run in one transaction under a per-user advisory
+  lock, so two uploads processed at the same moment cannot both record a
+  message.
+- The transcript viewer's header and its per-turn costs leave out the same
+  turns, so they agree with the session's summary.
+
+What this does not cover:
+
+- A plain `--resume` appends to the same file (measured on Claude Code
+  2.1.280) and was never double-counted.
+- The summary's other columns (`assistant_messages`, `started_at`,
+  `active_seconds`, the tool counts) and the `usage_events` rows still
+  describe the whole file, copied history included.
+- The frozen DuckDB app-state backend has no `usage_turns` to consult, so
+  there both files keep counting the copied history.
+- A session whose file is no longer on disk is not reprocessed. If it holds a
+  duplicate written before version 13 and sorts after the other holder, both
+  rows stay.
 
 The first five tables are filtered to the caller's own rows (admins see
 everyone). `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
@@ -224,10 +360,15 @@ treat a gap between them as a gap in one of the two *recordings*, not as two
 prices for one thing; `chat-cost`'s `cache_accounting` marker is usually
 what explains it.
 
-Each session is priced on its own `primary_model`, and the window's cost is
-the sum of per-model groups (`sessions_token_totals_by_model`) — never the
-window's pooled tokens charged at one rate, which would misprice any window
-that mixes models. A session whose counters are all absent shows a dash, not
+On Postgres, a session whose recorded turns reconcile with its summary —
+the `usage_turns` rows for it sum to exactly the summary's four counters —
+is priced per `(session, model)` pair from those turns. Every other session,
+and every session on the frozen DuckDB app-state backend (which has no
+`usage_turns`), is priced on its own `primary_model`. The window's cost is
+the sum of those per-model groups (`sessions_priced_token_groups`), and each
+trend bucket is priced from the same groups, so the trend still sums to the
+headline — never the window's pooled tokens charged at one rate, which would
+misprice any window that mixes models. A session whose counters are all absent shows a dash, not
 `$0.00`: the processor may simply not have summed that file yet, and that is
 not a measurement of zero spend.
 
@@ -235,14 +376,19 @@ Honesty markers, all load-bearing, mirroring `chat-cost`'s. The first two
 are about the same field, `cost_basis`, from different angles: what a
 session's rate card IS, and which one was available.
 
-- **What `primary_model` means.** A summary row pools the whole
-  transcript's tokens into four counters and keeps one model — the one that
-  wrote the most assistant messages — so a session that switched models
-  mid-run is charged entirely at that model's rates. Exact for a
-  single-model session, an approximation for a mixed one, and the summary
-  carries nothing that would distinguish them. Pricing each `(session,
-  model)` pair exactly needs the per-turn `usage_turns` rows, which exist
-  only on Postgres.
+- **What `primary_model` means.** It is the fallback, used only for a
+  session with no reconciling `usage_turns` split: on DuckDB, before the
+  turns were recorded, or when they do not add up. A summary row pools the
+  whole transcript's tokens into four counters and keeps one model — the
+  one that wrote the most assistant messages — so such a session, if it
+  switched models mid-run, is charged entirely at that model's rates: exact
+  for a single-model session, an approximation for a mixed one, and the
+  summary alone carries nothing that would distinguish them. A split that
+  does not add up to the summary is ignored rather than trusted. A chat
+  session's live turns (keyed `chat-<id>.jsonl`) are matched to its export
+  by basename, and only when exactly one summary row has that basename;
+  two exports of the same chat both fall back, on every page and in every
+  window.
 - **`session_coverage`** is `complete`, `partial` or `none`, with
   `measured_sessions` / `unmeasured_sessions` beside it. `none` withholds
   `cost_usd_total` entirely (a window of freshly uploaded, not-yet-summed
@@ -251,15 +397,21 @@ session's rate card IS, and which one was available.
   is named for what it counts: every session was measured, never that each
   one's four counters are complete — that is the next marker's question.
 - **`cost_basis`** says which rate card produced the figure. On a ROW it is
-  `primary_model` when the price table recognized that session's model and
-  `default_rate` when it did not — a missing or unrecognized model is charged
-  at `DEFAULT_PRICE`, which is a spend-CAP guardrail (guess in the direction
-  that stops sooner), not a measured rate. On the KPI it summarises the
-  window's groups with the same vocabulary plus one more value: `mixed`, when
-  some of the window priced at the fallback and some did not. Rows also carry
-  **`priced_as`**, the price-table key the figure came from, `null` exactly in
-  the fallback case; the KPI carries **`default_priced_sessions`**, counted
-  over measured sessions only, which sizes the `mixed` case. The page marks
+  `per_model` when the session was priced from its reconciled turns,
+  `primary_model` when it was priced at its primary model and the price
+  table recognized that model, and `default_rate` when any model it was
+  charged at is missing or unrecognized — such a model is charged at
+  `DEFAULT_PRICE`, which is a spend-CAP guardrail (guess in the direction
+  that stops sooner), not a measured rate. A `per_model` row also carries
+  **`cost_models`**, one entry per model with its own `priced_as`, tokens and
+  cost. On the KPI it summarises the window: `per_model` only when every
+  measured session was priced from its turns, `primary_model` when at least
+  one was not, and `mixed` when some of the window priced at the fallback and
+  some did not. **`per_model_sessions`** counts the sessions priced from their
+  turns (always 0 on DuckDB). Rows also carry **`priced_as`**, the
+  price-table key(s) the figure came from, `null` exactly when a fallback
+  rate was used; the KPI carries **`default_priced_sessions`**, counted over
+  measured sessions only, which sizes the `mixed` case. The page marks
   such a row `~$0.42` and the CLI prefixes it the same way, so a guardrail
   guess is never read as spend.
 - **`cache_accounting`** is `unknown`, and it is why every figure here is a
@@ -459,7 +611,7 @@ Each row carries the call's **context**
 `chat`, `agent_api`, `builder`, `extraction`, `corporate_memory`,
 `knowledge`, `semantic_layer`, `anonymization`, `ocr`, `vision`,
 `auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`,
-`session_analysis`, `artifacts`),
+`session_analysis`, `artifacts`, `wallet`),
 `purpose` (a finer call-site label, e.g. `entity_builder_turn`,
 `facts_extraction`, `digest`), `session_id`/`turn_id` for a chat call,
 `user_id`/`agent_id` for identity, `job_id` when the call ran inside a
@@ -585,6 +737,50 @@ measurement must never cost the call it observes.
 
 `retention.llm_calls_days` (default `0` = forever), pruned by the same
 daily `retention-prune` job as the other trails above.
+
+## Web journey metrics — client-measured, no content, no user id
+
+Phase 1 of #2951: the browser measures four web-chat journeys and posts
+timings; the server stores them (Postgres-only, A3 ratchet) and an admin
+reads aggregated p50/p75/p95 next to the other telemetry endpoints above.
+
+The four journeys: `chat_load` (page load to interactive), `chat_new` (New
+chat click to ready), `chat_open` (opening a past session to ready) and
+`chat_first_token` (send to first streamed token). Each sample carries
+`duration_ms`, `long_tasks` (count of >50ms tasks observed in the window),
+`long_task_ms` (their summed duration) and `layout_shift` (summed
+layout-shift value of entries without recent input) — a timing and a label,
+nothing else. No message content, no user id, no session id.
+
+`POST /api/telemetry/web-journeys` accepts 1-20 samples per call, same auth
+as the chat API (a restricted/agent principal is refused), rate limited
+60/minute, `extra="forbid"` so an unknown key is a `422` rather than a
+silently-accepted smuggling channel. It returns `204` and stores nothing
+when `features.web_journey_metrics` is off, and a typed `501
+requires_postgres_backend` on the frozen DuckDB app-state backend — resolved
+as a dependency, before the body is even validated, same pattern as the
+next-actions/LLM-ledger routes above.
+
+The `/chat` page stamps `data-web-journey-metrics="1"` on `<body>` only when
+BOTH the switch is on AND the app-state backend is Postgres; the JS sends
+nothing otherwise, so a DuckDB-backed instance never fires a request that
+could only 501.
+
+`GET /api/admin/telemetry/web-journeys?window=1d|7d|30d` (default `7d`)
+reads the aggregate: `{window, journeys: [{journey, n, p50_ms, p75_ms,
+p95_ms, long_tasks_mean, long_task_ms_p95, layout_shift_p75}], notes}`. A
+journey with fewer than 5 samples in the window is still listed (its `n`)
+but its percentiles come back `null` rather than being computed on a
+handful of points, called out in `notes`. Admin-only, Postgres-backed only
+(typed `501` otherwise), mirrored by `agnes admin telemetry web-journeys`.
+
+### Retention
+
+`retention.web_journeys_days` (default **90** — unlike the opt-in-only
+knobs elsewhere in this document, these rows carry no content and no user
+id, so a bounded default window is the safer default without needing an
+admin to opt in first), pruned by the same daily `retention-prune` job as
+the other trails above.
 
 ## Knowledge packaging — worker job, single-run, checkpointed
 
@@ -855,35 +1051,96 @@ role's `/healthz`/`/readyz` already answer on, at a similar interval.
 
 ## OpenTelemetry export — opt-in, one span per LLM completion
 
-Agnes can ship traces to any OTLP/HTTP collector. It is off until the
-standard variables are set on the process (every process: the app, the
-scheduler, a collector — they share one logging entrypoint and that is where
-the exporter is installed):
+Agnes can ship traces to any OTLP/HTTP collector. It is off until an admin
+names the collector, and both halves live in the instance:
 
-```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=https://<collector>/<base-path>   # the SDK appends /v1/traces
-OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>    # whatever the collector wants
-# Prompt/completion TEXT export is a separate decision — see *Content policy*
-# below. It is governed by `observability.content_export` in instance.yaml,
-# never by an environment variable; AGNES_OTEL_CAPTURE_CONTENT is a
-# deprecated alias that no longer enables anything on its own.
+- **Endpoint:** `observability.otlp.endpoint` in `instance.yaml`, editable in
+  `/admin/server-config` → *Trace export (OTLP)*. The collector's base URL
+  (`https://<collector>/<base-path>`); `/v1/traces` is appended. It must be
+  https, with no credentials, query or fragment in the URL, and it is reached
+  only through the SSRF-safe client (`src/net/ssrf_safe_client.py`): public
+  addresses only, the connection pinned to the address it validated, no
+  redirects — the vault headers are sent there, and an admin chooses it. A
+  deployment can pin it with
+  `AGNES_CONFIG_ENDPOINT_LOCKS=observability.otlp.endpoint=<url>` (the
+  `customer-instance` module's `config_endpoint_locks`), like the other
+  endpoints a server-held credential is sent to; the pinned value is what
+  every process reads, and the field is read-only in `/admin/server-config`.
+- **A collector on a private network** (in the VPC, a sidecar) needs that
+  pin: the operator, not an admin, then chose where the headers go. A pinned
+  endpoint may resolve to an RFC 1918 or IPv6 unique-local address
+  (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`), and may be
+  plain `http` — then to such an address only, never to a public one.
+  Loopback, link-local (the cloud metadata address), multicast, reserved,
+  the AWS instance-service range `fd00:ec2::/32` (its IPv6 metadata address
+  among them) and IPv4-mapped forms of them stay refused, and the connection
+  is still pinned to the validated address with no redirects. An https collector with a
+  certificate from a private CA is not supported: the client verifies
+  against the image's system CA bundle.
+- **Headers:** the vault row `otlp/headers` (`k1=v1,k2=v2`, values
+  percent-encoded, e.g. `Authorization=Bearer%20<token>`), set with
+  the *Trace export* card in `/admin/server-config`, `agnes admin telemetry
+  otlp-headers set` (hidden prompt, or one line on stdin) or
+  `PUT /api/admin/observability/otlp-headers`. Write-only: nothing
+  returns it. Without a row the export is sent without headers; a row that
+  cannot be read or is not a valid header set pauses the export (and the
+  engine relay) with a one-time warning rather than sending it without the
+  credential.
+
+```yaml
+observability:
+  otlp:
+    endpoint: https://<collector>/<base-path>
 ```
 
-On a VM built by the `customer-instance` Terraform module the endpoint and
-headers come from the per-instance `otlp_endpoint` and `otlp_headers_secret`
-fields (a Secret Manager secret name — the value is fetched at boot, never
-stored in state); the module also writes `AGNES_DEPLOYMENT_ENV` for every VM
-(the VM's name unless `deployment_env` says otherwise). The module's
-`otlp_capture_content` boolean no longer enables content export on its own —
-carrying the `observability.content_export` policy record instead is a
-separate module change, out of scope here. Like everything the startup
-script renders, these reach a running VM only through a recreate.
+**Checking it from the admin UI.** The same card has **Send test**
+(`agnes admin telemetry otlp-test`, `POST /api/admin/observability/otlp-test`):
+one synthetic span named `agnes.otlp.connection_test` (attribute
+`agnes.test=true`, so a collector-side query can drop it) sent once, without
+retries, to the endpoint above with the vault headers, through the same
+egress guard and encoding as the exporter. The answer is the collector's
+status, an egress-guard reason or an exception class, never an exception
+message, which could quote a header value. Nothing is sent while the
+endpoint is unset or the headers row cannot be read. The test is
+limited to 20 an hour per client address. The card also shows the export
+posture (`agnes admin telemetry otlp-status`,
+`GET /api/admin/observability/otlp-status`): whether a collector is
+configured, its host, whether the endpoint is refused, whether the headers are
+set and readable, and the effective content-export policy below. The policy
+is shown, never edited there: consent to export content is recorded in
+`instance.yaml` only, and the recorded basis text is never returned, only
+whether one exists.
 
-An unset endpoint leaves the OpenTelemetry API's no-op tracer in place: no
-exporter, no background thread, a dictionary lookup per call. The log line
-`otel: OTLP trace export enabled` at startup says it is on; a collector
-that refuses the batches shows up as the SDK's own
+Prompt/completion TEXT export is a separate decision — see *Content policy*
+below. It is governed by `observability.content_export` in `instance.yaml`,
+never by an environment variable; the old `AGNES_OTEL_CAPTURE_CONTENT`
+switch is no longer read.
+
+**A change needs no restart.** Every process that carries the OpenTelemetry
+SDK (the app, the scheduler, a collector — they share one logging entrypoint)
+installs a tracer provider at start, whether or not a collector is
+configured. A sampler checks the endpoint per span and drops the span while
+there is none, so an instance that exports nothing pays for a non-recording
+span only. The exporter resolves the endpoint and the headers per batch and
+rebuilds its OTLP client when either changed, so setting, repointing or
+clearing the endpoint and rotating the headers all take effect within one
+batch (a few seconds) in every process. The log line
+`otel: OTLP trace export sends to <host>` marks each new target; a
+collector that refuses the batches shows up as the SDK's own
 `Failed to export span batch` warnings.
+
+**The instance is the only source.** The standard
+`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and
+`OTEL_EXPORTER_OTLP_HEADERS` variables are not read: an endpoint that is
+unset, refused or unreadable means trace export is off, whatever the
+environment holds. A deployment that still sets them can drop them; set the
+endpoint and the headers as above instead. The `customer-instance` Terraform
+module no longer writes them, and it writes `AGNES_DEPLOYMENT_ENV` for every
+VM (the VM's name unless `deployment_env` says otherwise). The collector is
+sent uncompressed protobuf with a 10-second export timeout, verified against
+the system CA bundle, and a transient failure (a transport error, 408, 429
+or 5xx) is retried with exponential backoff within that timeout, as the SDK
+does.
 
 ### What is exported
 
@@ -991,10 +1248,9 @@ Rules, enforced in `src/observability/otel.py` and
   `basis`, `approved_by`, `placement` are ALL non-empty; an unfinished
   record is logged at WARNING at startup ("content export requested
   without a recorded basis; exporting sizes only") and treated as `off`.
-- **`AGNES_OTEL_CAPTURE_CONTENT` is a deprecated alias.** It used to be the
-  whole switch. Set while no policy exists, it is now ignored with the
-  same warning. **BREAKING**: a deployment that relied on the variable
-  alone must add the policy record above to keep exporting content.
+- **`AGNES_OTEL_CAPTURE_CONTENT` is not read.** It used to be the whole
+  switch; a deployment that relied on it must add the policy record above
+  to export content.
 - **The effective policy is logged once at startup** (mode, placement,
   approved_by, workloads) and written to the audit log as
   `observability.content_export` (a system action, content-free — the
@@ -1065,17 +1321,17 @@ turn engine's sandbox traces that loop itself — one span per turn, per
 model step and per tool call, properly nested — and exports it through its
 in-sandbox relay's `otlp` scope to `POST /api/broker/otlp/v1/{signal}` on
 this instance, which swaps the per-turn `kai_otlp` ticket for the same
-collector credential the app's own export uses and forwards the batch. The
-scope is minted by `/api/kai/tickets` exactly when `OTEL_EXPORTER_OTLP_ENDPOINT`
-is set, so the sandbox's traces land wherever the broker's do, and nowhere
-when the instance exports nothing.
+collector credential the app's own export uses and forwards the batch.
+`/api/kai/tickets` mints the scope on every turn. With a collector
+configured the sandbox's traces land wherever the broker's do; without one
+the route accepts each batch and drops it with the signal's empty OTLP
+success response, so the engine neither retries nor fails the turn.
 
-Two halves, in this order: the app version carrying the route first, the
-engine's `HOST_BROKER_OTLP_URL` second. The URL is what makes the sandbox
-initialize OTel at all, and it also makes `otlp` an *active* relay scope
-that every turn needs a ticket for — set it against an app that does not
-mint one and every turn fails before the prompt is sent. Rolling back is
-the reverse: clear the URL, then the app.
+The engine's `HOST_BROKER_OTLP_URL` is what makes the sandbox initialize
+OTel at all, and it also makes `otlp` an *active* relay scope that every
+turn needs a ticket for. The ticket does not depend on the collector, so
+the URL and the collector are independent: either can be set or cleared
+first, and clearing the collector never takes chat down.
 
 Not exported by anything: HTTP request spans and database calls.
 

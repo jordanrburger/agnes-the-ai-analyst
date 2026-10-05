@@ -1,0 +1,38 @@
+{
+  "description": "Dispatch only. In a linked worktree Codex reads this file from the main checkout, so every command resolves its script from the session's git toplevel. Logic lives in scripts/codex_hook.py; see docs/codex-development.md.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel)/scripts/dev/worktree-link-shared.sh\" \"$(git rev-parse --show-toplevel)\" >/dev/null 2>&1; true"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/codex_hook.py\" pre-tool-use"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/codex_hook.py\" post-tool-use"
+          }
+        ]
+      }
+    ]
+  }
+}

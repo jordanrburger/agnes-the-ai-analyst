@@ -55,7 +55,9 @@ def _ready_case() -> str:
 
 
 def _load_and_render_body() -> str:
-    return _slice(_chat(), "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {", "\n}\n")
+    return _slice(
+        _chat(), "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {", "\n}\n"
+    )
 
 
 def _reconcile_block() -> str:
@@ -267,7 +269,7 @@ def test_chat_sidebar_draws_only_conversations_with_messages():
     # Every rendered path reads the filtered list: pins, the capped rail feed,
     # the topnav date groups and the empty state.
     assert "shown.filter(s => s.pinned)" in body
-    assert "shown.filter(s => !s.pinned).slice(0, RAIL_RECENT_LIMIT)" in body
+    assert "shown.filter(s => !s.pinned && !_isBackgroundRun(s)).slice(0, RAIL_RECENT_LIMIT)" in body
     assert "_groupSessionsByDate(shown)" in body
     assert "empty.hidden = shown.length > 0;" in body
     # The Cmd+K palette switches between the same conversations — same rule.
@@ -313,7 +315,7 @@ def test_the_new_chat_gesture_does_not_take_the_landing_down_first():
 
 
 def _new_chat_body() -> str:
-    return _slice(_chat(), "async function newChat(agentSlug) {", "\n}\n")
+    return _slice(_chat(), "async function newChat(agentSlug, artifactId", "\n}\n")
 
 
 def test_new_chat_draws_the_landing_as_soon_as_the_session_exists():
@@ -355,3 +357,59 @@ def test_new_chat_makes_the_created_session_current_before_any_further_wait():
     cache_row = body.index("_sessionsCache.unshift({")
     assert create_end < cache_row < opened
     assert "message_count: 0," in body[cache_row:opened]
+
+
+# --- `?agent=` and `?artifact=` deep links spawn ONE session, not two -----------
+
+
+def _deep_link_init_body() -> str:
+    return _slice(
+        _chat(),
+        "const _agentSlug = _takeAgentSlugFromUrl();",
+        "// Chat-driven onboarding",
+    )
+
+
+def test_combined_agent_and_artifact_deep_link_makes_a_single_new_chat_call():
+    """`?agent=<slug>&artifact=<id>` used to fire two separate `newChat` calls
+    — one per param — both racing to claim `currentChatId` before either
+    await landed, so an agent-scoped artifact discussion spawned two
+    competing sessions. There is exactly one `newChat(...)` call in this
+    block, carrying whichever of the two params is set."""
+    body = _deep_link_init_body()
+    assert body.count("newChat(") == 1
+    call = body.index("newChat(")
+    call_args = body[call : body.index(")", call)]
+    assert "_agentSlug" in call_args
+    assert "_artifactId" in call_args
+    # Guarded by the SAME condition, not two independent `if`s.
+    assert body.count("!currentChatId && !_hadInitialSession") == 1
+    assert body.count("_agentSlug || _artifactId") == 1
+
+
+def test_new_chat_sidebar_refresh_failure_does_not_reject():
+    """The session is already open (claimed by `openSession`, above) by the
+    time `loadSidebar()` runs here. If that refresh rejects and `newChat`
+    propagates it, the `/chat?artifact=` deep link's `.catch()` fires even
+    though the conversation is live — it skips `_prefillArtifactStarter` and
+    shows a failed-start toast for a session that actually opened. The
+    sidebar call is wrapped so a refresh failure is swallowed (logged), not
+    thrown."""
+    body = _new_chat_body()
+    opened = body.index("openSession(created.id, created.ws_url);")
+    tail = body[opened:]
+    assert "try {" in tail
+    try_start = tail.index("try {")
+    sidebar_call = tail.index("await loadSidebar();")
+    catch_clause = tail.index("} catch (err) {", sidebar_call)
+    assert try_start < sidebar_call < catch_clause
+    assert "await loadSidebar();" not in tail[:try_start]
+    assert "await loadSidebar();" not in tail[catch_clause:]
+
+
+def test_combined_deep_link_drops_the_agent_slug_in_favour_of_the_artifact():
+    """With both params, the artifact-discuss profile would replace the named
+    agent's persona while keeping its id and scope — an incoherent session.
+    The artifact wins and no agent slug is sent."""
+    body = _deep_link_init_body()
+    assert "newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)" in body

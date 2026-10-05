@@ -173,3 +173,39 @@ def test_download_success_bytes_and_etag_then_304(seeded_app):
         headers={**_auth(admin), "If-None-Match": etag},
     )
     assert resp2.status_code == 304
+
+
+def test_download_owner_without_grant_200(seeded_app):
+    c = seeded_app["client"]
+    analyst = seeded_app["analyst_token"]
+    col = c.post("/api/collections", json={"name": "KA Owned"}, headers=_auth(analyst)).json()
+    _seed_artifact(col["id"])
+
+    expected_bytes = (artifacts_dir() / f"{col['id']}.duckdb").read_bytes()
+
+    resp = c.get(f"/api/knowledge/artifacts/{col['id']}/download", headers=_auth(analyst))
+    assert resp.status_code == 200, resp.text
+    assert resp.content == expected_bytes
+
+
+def test_download_owner_matches_manifest_visibility(seeded_app):
+    c = seeded_app["client"]
+    analyst = seeded_app["analyst_token"]
+    col = c.post("/api/collections", json={"name": "KA Owned Manifest"}, headers=_auth(analyst)).json()
+    _seed_artifact(col["id"])
+
+    manifest = c.get("/api/sync/manifest", headers=_auth(analyst)).json()
+    entry = next(e for e in manifest["knowledge_artifacts"] if e["corpus_id"] == col["id"])
+
+    assert c.get(entry["url"], headers=_auth(analyst)).status_code == 200
+
+
+def test_download_other_users_collection_still_403(seeded_app):
+    c = seeded_app["client"]
+    analyst = seeded_app["analyst_token"]
+    viewer = seeded_app["viewer_token"]
+    col = c.post("/api/collections", json={"name": "KA Not Yours"}, headers=_auth(analyst)).json()
+    _seed_artifact(col["id"])
+
+    resp = c.get(f"/api/knowledge/artifacts/{col['id']}/download", headers=_auth(viewer))
+    assert resp.status_code == 403

@@ -25,7 +25,7 @@
 // only has to call window.railChatSections.sync() after it re-renders. See the
 // section block below and the markup notes in _app_rail.html.
 //
-// Row actions (Pin/Unpin · Rename · Delete) live behind one "⋮" menu owned by
+// Row actions (Pin/Unpin · Rename · Archive) live behind one "⋮" menu owned by
 // js/components/chat_row_menu.js, shared with chat.js so both renderers offer
 // the identical set. Rename goes through PUT /api/chat/sessions/{id}/title.
 //
@@ -264,10 +264,17 @@
       li.dataset.pinned = "1";
       li.classList.add("is-pinned");
     }
-    li.title = s.title || `Untitled · ${s.id}`;
+    // Both carry the agent as well: the mark appended below is aria-hidden,
+    // so this is where a monogram becomes a name — on hover, and for AT.
+    const describe =
+      (window.agentMark && window.agentMark.describe) || ((_s, t) => t);
+    li.title = describe(s, s.title || `Untitled · ${s.id}`);
     li.setAttribute("role", "button");
     li.tabIndex = 0;
-    li.setAttribute("aria-label", `Open ${s.title || "untitled conversation"}`);
+    li.setAttribute(
+      "aria-label",
+      `Open ${describe(s, s.title || "untitled conversation")}`,
+    );
     const go = () => {
       window.location.href = `/chat?session=${encodeURIComponent(s.id)}`;
     };
@@ -278,6 +285,13 @@
         go();
       }
     });
+
+    // WHO answered. Same component chat.js uses, so the row this file draws on
+    // /library and the row chat.js draws on /chat are the same row — which is
+    // the whole reason the mark is a shared component and the monogram is
+    // derived on the server (js/components/agent_mark.js).
+    const mark = window.agentMark && window.agentMark.el(s);
+    if (mark) li.appendChild(mark);
 
     const label = document.createElement("span");
     label.className = "cloud-chat-list-label";
@@ -297,6 +311,15 @@
       badge.textContent = "Slack";
       badge.setAttribute("aria-hidden", "true");
       li.appendChild(badge);
+    } else if (s.unattended) {
+      // "You didn't start this" — a scheduled run or a delegation. These are
+      // filtered out of the recent feed below; the pill is for the ones that
+      // reach the rail anyway, by being pinned.
+      const badge = document.createElement("span");
+      badge.className = "chat-origin-badge";
+      badge.textContent = "Automated";
+      badge.setAttribute("aria-hidden", "true");
+      li.appendChild(badge);
     }
 
     // Pinned-state indicator. NOT a control — the pin ACTION lives in the row
@@ -311,7 +334,7 @@
       li.appendChild(flag);
     }
 
-    // One "⋮" for all three row actions (Pin/Unpin · Rename · Delete). Inline
+    // One "⋮" for all three row actions (Pin/Unpin · Rename · Archive). Inline
     // icon buttons don't scale in a ~250px rail, and the shared component keeps
     // the menu identical to chat.js's copy. Absent if the component failed to
     // load — the row still opens the conversation, which is its main job.
@@ -321,7 +344,7 @@
           session: s,
           onPin: (pinned) => setPinned(s.id, pinned),
           onRename: () => renameSession(s),
-          onDelete: () => deleteSession(s, { confirm: true }),
+          onArchive: () => archiveSession(s, { confirm: true }),
         }),
       );
     }
@@ -345,7 +368,19 @@
     // the count) keeps the row.
     const shown = sessions.filter((s) => s.message_count !== 0);
     const pinned = pinnedList ? shown.filter((s) => s.pinned) : [];
-    const dated = pinnedList ? shown.filter((s) => !s.pinned) : shown;
+    const dated = (pinnedList ? shown.filter((s) => !s.pinned) : shown).filter(
+      // Conversations the caller never started — a scheduled run, or one agent
+      // delegating to another. Both create a real `Surface.API` session owned
+      // by the caller, so they have always appeared here looking exactly like
+      // work someone did. One agent on a daily schedule makes thirty a month
+      // against a five-row feed whose job is "put me back into what I was
+      // doing", so they are kept out of it and stay on /chats, which has a
+      // filter and a search box. A PIN still wins (it is handled above, and is
+      // an explicit "keep this in front of me"). chat.js mirrors this in
+      // `_isBackgroundRun`, which additionally exempts the OPEN conversation —
+      // a page this file draws has no open conversation to exempt.
+      (s) => !s.unattended,
+    );
     if (pinnedList) {
       pinnedList.innerHTML = "";
       for (const s of pinned) pinnedList.appendChild(makeRow(s));
@@ -396,17 +431,20 @@
     await load();
   }
 
-  async function deleteSession(s, opts) {
+  // Archive — the soft delete `DELETE /api/chat/sessions/{id}`, restorable from
+  // /chats → Archived. Permanent delete is offered only on /chats (see
+  // chat_row_menu.js's header); the copy must not promise one here.
+  async function archiveSession(s, opts) {
     // `s` may be a bare id (internal callers) or a session object (the menu,
     // which needs the title for the confirmation copy).
     const id = typeof s === "string" ? s : s.id;
     const name = typeof s === "string" ? "this conversation" : s.title || "this conversation";
     if (opts && opts.confirm && typeof window.confirmModal === "function") {
       const ok = await window.confirmModal({
-        title: "Delete conversation?",
-        message: `"${name}" will be permanently deleted.`,
-        confirmText: "Delete",
-        danger: true,
+        title: "Archive conversation?",
+        message: `"${name}" moves out of your conversation list. You can restore it from Chats → Archived.`,
+        confirmText: "Archive",
+        danger: false, // reversible — confirmModal is destructive by default
       });
       if (!ok) return;
     }

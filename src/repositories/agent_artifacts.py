@@ -7,8 +7,8 @@ lookups scoped to a chat session.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 import duckdb
 
@@ -17,13 +17,13 @@ class AgentArtifactsRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
 
-    def _row_to_dict(self, row) -> Optional[Dict[str, Any]]:
+    def _row_to_dict(self, row) -> dict[str, Any] | None:
         if not row:
             return None
         columns = [desc[0] for desc in self.conn.description]
         return dict(zip(columns, row))
 
-    def _rows_to_dicts(self, rows) -> List[Dict[str, Any]]:
+    def _rows_to_dicts(self, rows) -> list[dict[str, Any]]:
         if not rows:
             return []
         columns = [desc[0] for desc in self.conn.description]
@@ -33,14 +33,21 @@ class AgentArtifactsRepository:
         self,
         id: str,
         session_id: str,
-        agent_id: Optional[str],
+        agent_id: str | None,
         owner_user_id: str,
         filename: str,
         object_key: str,
         size_bytes: int,
-        content_type: Optional[str],
-        md5: Optional[str],
+        content_type: str | None,
+        md5: str | None,
+        turn_id: str | None = None,
     ) -> None:
+        """``turn_id`` has no column on this backend (``agent_artifacts.
+        turn_id`` is PG-only, migration ``0192_agent_artifacts_turn_id``) —
+        accepted and discarded so a caller shared across both backends does
+        not have to branch on which one is active. A harvest that runs on
+        the frozen DuckDB app-state backend still records the file; it just
+        cannot report which turn produced it."""
         self.conn.execute(
             """INSERT INTO agent_artifacts
             (id, session_id, agent_id, owner_user_id, filename, object_key,
@@ -56,15 +63,15 @@ class AgentArtifactsRepository:
                 size_bytes,
                 content_type,
                 md5,
-                datetime.now(timezone.utc),
+                datetime.now(UTC),
             ],
         )
 
-    def get(self, id: str) -> Optional[Dict[str, Any]]:
+    def get(self, id: str) -> dict[str, Any] | None:
         row = self.conn.execute("SELECT * FROM agent_artifacts WHERE id = ?", [id]).fetchone()
         return self._row_to_dict(row)
 
-    def list_for_session(self, session_id: str) -> List[Dict[str, Any]]:
+    def list_for_session(self, session_id: str) -> list[dict[str, Any]]:
         rows = self.conn.execute(
             # `id` breaks ties on `created_at`: one harvest writes several
             # rows with the same timestamp, and the listing route pages on
@@ -107,7 +114,7 @@ class AgentArtifactsRepository:
         has_more = len(page) > limit
         return page[:limit], has_more
 
-    def list_for_agent(self, agent_id: str) -> List[Dict[str, Any]]:
+    def list_for_agent(self, agent_id: str) -> list[dict[str, Any]]:
         """Every artifact row across every session of `agent_id` — used by
         the `DELETE /api/v1/agents/{id}` cascade (C14, V1b Task 8) to find
         the object-store blobs to delete before dropping the rows."""

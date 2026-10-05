@@ -12,6 +12,7 @@
 {# The builder workspace: two panes, the shell header, the full-bleed
    breakout, the section cards, the picker modal. #}
 <link rel="stylesheet" href="{{ static_url('css/builder.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/markdown.css') }}">
 {# `.cc-btn` — the shell's markup uses it for the primary action and it is
    defined here, not in builder.css (same reason admin_mcp_builder.html loads
    it). #}
@@ -29,6 +30,8 @@
 
 {% block scripts %}
 {# Not deferred: the page mounts on boot, so BuilderShell has to exist first. #}
+<script src="{{ static_url('vendor/marked.min.js') }}"></script>
+<script src="{{ static_url('js/components/markdown_safe.js') }}"></script>
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 <script src="{{ static_url('js/components/linked_apps_panel.js') }}"></script>
 <script src="{{ static_url('js/components/linked_apps_page.js') }}"></script>

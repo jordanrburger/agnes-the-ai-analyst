@@ -38,7 +38,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -104,7 +104,9 @@ class Artifact(Base):
     comments_open: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     comments_visible: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     reader_menu: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    form_responses: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     design_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    content_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     # -- wave 2: live data, readership (migration 0154_artifacts_live_data) --
     # ``data_mode`` is the switch the whole live-data feature hangs off; it
     # defaults to 'none' so every pre-existing artifact stays exactly as
@@ -129,6 +131,41 @@ class Artifact(Base):
     #: the snapshots servable — the audience rule guards who may read them.
     data_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     public_snapshot_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    # -- migration 0167 -- status-bar expiry: non-null only while status is
+    # 'final' (enforced by ArtifactService, not here); cleared on every
+    # transition away from 'final'.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # -- migration 0167 (fix round 2) -- per-artifact presentation-mode
+    # setting: 'off' (no reader-menu Present item; #present still works),
+    # 'available' (today's behaviour, the default), 'start' (the reader head
+    # opens straight into presentation mode).
+    presentation: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'available'"))
+    # -- migration 0168 -- expiry-reminder settings. ``expiry_reminder_days``
+    # NULL means the instance default applies, 0 turns the reminder off; ``expiry_revision`` is bumped by
+    # ArtifactService whenever ``expires_at`` or ``expiry_reminder_days``
+    # moves, which is what makes a stale ``artifact_expiry_notices`` row for
+    # the OLD revision moot rather than a duplicate to suppress.
+    expiry_reminder_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    expiry_remind_editors: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    expiry_reminder_agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    expiry_revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    # -- migration 0170 -- "Ask Agnes" companion chat settings (spec §5.2):
+    # ``chat_enabled`` is the per-artifact opt-in (behind the instance switch
+    # ``artifacts.chat.enabled``); ``chat_agent_id`` optionally pins an agent
+    # the SETTING user owns, FK-less like ``expiry_reminder_agent_id`` and
+    # cleared by the agent-delete cascade rather than a constraint.
+    chat_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    chat_agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # -- migration 0173 -- per-item reader-menu deny-list (``src/artifacts/
+    # reader_menu.py``): the item keys the author hides. Empty list (the
+    # default) is today's full menu. Hiding a shortcut is discoverability,
+    # never access control.
+    reader_menu_hidden: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    # -- migration 0176 -- an Editor's suggested questions for the companion
+    # chat (issue #2983): a JSON list of short strings, NULL when none.
+    # Validated by ``ArtifactsService.update_settings``, offered as one-click
+    # chips on the Ask page and in a Discuss conversation.
+    chat_suggested_questions: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -139,6 +176,11 @@ class Artifact(Base):
     __table_args__ = (
         Index("ix_artifacts_owner", "owner_user_id"),
         Index("ix_artifacts_status", "status"),
+        CheckConstraint("presentation IN ('off', 'available', 'start')", name="ck_artifacts_presentation"),
+        CheckConstraint(
+            "expiry_reminder_days IS NULL OR (expiry_reminder_days >= 0 AND expiry_reminder_days <= 365)",
+            name="ck_artifacts_expiry_reminder_days",
+        ),
     )
 
 
@@ -160,6 +202,9 @@ class ArtifactVersion(Base):
     source_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     html_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
     design_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    design_system_ref_state: Mapped[str | None] = mapped_column(String, nullable=True)
+    content_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    content_system_digest: Mapped[str | None] = mapped_column(String, nullable=True)
     # -- wave 2 -- the ``queries.json`` that travels with this version's
     # content. Queries are immutable with the version they were published
     # with; ``queries_hash`` is what a data token is bound to, so promoting
@@ -202,6 +247,14 @@ class ArtifactVersion(Base):
             "code_review_state IS NULL OR code_review_state IN ('pending', 'approved', 'flagged', 'needs_admin', 'error')",
             name="ck_artifact_versions_code_review_state",
         ),
+        CheckConstraint(
+            "design_system_ref_state IS NULL OR design_system_ref_state IN ('resolved', 'unresolved')",
+            name="ck_artifact_versions_design_system_ref_state",
+        ),
+        CheckConstraint(
+            "(content_system_ref IS NULL) = (content_system_digest IS NULL)",
+            name="ck_artifact_versions_content_system_pinned",
+        ),
     )
 
 
@@ -225,6 +278,39 @@ class ArtifactGrant(Base):
     )
 
 
+class ArtifactUserGrant(Base):
+    """A direct, per-user sharing grant (migration ``0167``, spec §1 Data).
+
+    Unlike :class:`ArtifactGrant`, which only carries the levels above plain
+    read for a GROUP (plain read is an ordinary ``resource_grants`` row so
+    ``/admin/access`` keeps working), a direct user grant needs no matching
+    ``resource_grants`` row: all three stored levels (``read`` /
+    ``contribute`` / ``manage``) live in this one table.
+
+    ``seen_at`` (fix round 1), not ``assigned_at``, drives the "New" badge:
+    it is NULL for a brand-new grant, set the first time the grantee opens
+    the artifact through a reader route (independent of the
+    ``readership_enabled`` switch — see ``app/api/artifacts_reader.py``'s
+    ``_record_read``), and left untouched by a level change.
+    """
+
+    __tablename__ = "artifact_user_grants"
+
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    level: Mapped[str] = mapped_column(String, nullable=False)
+    assigned_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    assigned_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_artifact_user_grants_user", "user_id"),
+        CheckConstraint("level IN ('read', 'contribute', 'manage')", name="ck_artifact_user_grants_level"),
+    )
+
+
 class ArtifactCommentThread(Base):
     """One comment thread — the only way someone else contributes.
 
@@ -243,6 +329,7 @@ class ArtifactCommentThread(Base):
     selector: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
     body: Mapped[str] = mapped_column(Text, nullable=False)
+    origin: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'comment'"))
     author_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'open'"))
     addressed_in_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -257,6 +344,7 @@ class ArtifactCommentThread(Base):
         Index("ix_pub_comment_threads_pub_version", "artifact_id", "version_number"),
         Index("ix_pub_comment_threads_pub_status", "artifact_id", "status", "created_at"),
         CheckConstraint("status IN ('open', 'addressed', 'dismissed')", name="ck_pub_comment_threads_status"),
+        CheckConstraint("origin IN ('comment', 'form')", name="ck_pub_comment_threads_origin"),
         CheckConstraint(
             "(status = 'addressed') = (addressed_in_version IS NOT NULL)", name="ck_pub_comment_threads_addressed"
         ),
@@ -277,6 +365,29 @@ class ArtifactCommentReply(Base):
     )
 
     __table_args__ = (Index("ix_pub_comment_replies_thread", "thread_id"),)
+
+
+class ArtifactCommentMention(Base):
+    __tablename__ = "artifact_comment_mentions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    thread_id: Mapped[str] = mapped_column(
+        String, ForeignKey("artifact_comment_threads.id", ondelete="CASCADE"), nullable=False
+    )
+    target_id: Mapped[str] = mapped_column(String, nullable=False)
+    mentioned_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    mentioned_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    email_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        UniqueConstraint("target_id", "mentioned_user_id", name="uq_artifact_comment_mentions_target_user"),
+        Index("ix_artifact_comment_mentions_thread", "thread_id"),
+    )
 
 
 class ArtifactCounter(Base):
@@ -539,4 +650,177 @@ class ArtifactWatch(Base):
         UniqueConstraint("artifact_id", "channel_id", name="uq_artifact_watches_pub_channel"),
         Index("ix_artifact_watches_pub", "artifact_id"),
         Index("ix_artifact_watches_user", "user_id"),
+    )
+
+
+DECISION_OUTCOMES: tuple[str, ...] = ("accepted", "rejected", "deferred")
+
+
+class ArtifactDecision(Base):
+    """One recorded decision about an artifact (migration ``0180``).
+
+    ``supersedes_id`` names the earlier decision this one replaces; the older
+    row is "superseded" by derivation, never by a stored flag.
+    """
+
+    __tablename__ = "artifact_decisions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    statement: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
+    rationale: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
+    outcome: Mapped[str] = mapped_column(String, nullable=False)
+    decided_by_user_id: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"))
+    decided_by_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    version_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_thread_ids: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    supersedes_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("artifact_decisions.id", ondelete="SET NULL"), nullable=True
+    )
+    recorded_by: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        CheckConstraint("outcome IN ('accepted', 'rejected', 'deferred')", name="ck_artifact_decisions_outcome"),
+        Index("ix_artifact_decisions_artifact", "artifact_id", "decided_at"),
+        Index(
+            "uq_artifact_decisions_supersedes",
+            "supersedes_id",
+            unique=True,
+            postgresql_where=text("supersedes_id IS NOT NULL"),
+        ),
+    )
+
+
+#: Phase of an expiry reminder (migration ``0168``): ``expiring`` fires
+#: ``expiry_reminder_days`` before ``expires_at``, ``expired`` fires once the
+#: artifact has actually expired.
+EXPIRY_NOTICE_PHASES: tuple[str, ...] = ("expiring", "expired")
+
+
+class ArtifactExpiryNotice(Base):
+    """One committed-to-send expiry reminder (migration ``0168``).
+
+    Keyed ``(artifact_id, expiry_revision, phase)`` — the UNIQUE constraint
+    is the idempotency gate a worker inserts through
+    (``ArtifactsPgRepository.insert_expiry_notice``): a conflict means this
+    exact reminder is already claimed, not an error. Cascades with its
+    artifact — a deleted artifact's reminder history is moot.
+    """
+
+    __tablename__ = "artifact_expiry_notices"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
+    expiry_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    phase: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "artifact_id", "expiry_revision", "phase", name="uq_artifact_expiry_notices_artifact_rev_phase"
+        ),
+        CheckConstraint("phase IN ('expiring', 'expired')", name="ck_artifact_expiry_notices_phase"),
+    )
+
+
+class ArtifactUsageEvent(Base):
+    """One workspace-usage telemetry event, durably queued (migration ``0168``).
+
+    ``artifact_id`` carries NO foreign key on purpose: an event must outlive
+    the artifact it names, so deleting an artifact never cascades into
+    erasing what its usage already showed. The delivery worker resolves it
+    best-effort against the live ``artifacts`` table when it exists.
+    """
+
+    __tablename__ = "artifact_usage_events"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    event_name: Mapped[str] = mapped_column(String, nullable=False)
+    artifact_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    data_mode: Mapped[str | None] = mapped_column(String, nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    attributes: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        Index("ix_artifact_usage_events_sent_next", "sent_at", "next_attempt_at"),
+        Index("ix_artifact_usage_events_artifact_occurred", "artifact_id", "occurred_at"),
+    )
+
+
+class ArtifactUsageTelemetryState(Base):
+    """Singleton delivery-health row for workspace usage telemetry
+    (migration ``0169``) — one row, ``id = 'default'``.
+
+    Read by ``GET /api/admin/artifacts/usage-telemetry/status`` (Task 4) and
+    written by the "Send test" endpoint and the
+    ``artifacts-usage-telemetry-flush`` worker (Task 5). See the migration's
+    docstring for why this is a dedicated table rather than an existing
+    key-value store.
+    """
+
+    __tablename__ = "artifact_usage_telemetry_state"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    paused: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    consecutive_exhausted_batches: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    rejected_records: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+
+ARTIFACT_LINK_KINDS: tuple[str, ...] = ("reference", "related")
+
+
+class ArtifactSearchIndex(Base):
+    __tablename__ = "artifact_search_index"
+
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    tsv: Mapped[Any] = mapped_column(TSVECTOR, nullable=False)
+    indexed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+    __table_args__ = (Index("ix_artifact_search_index_tsv", "tsv", postgresql_using="gin"),)
+
+
+class ArtifactLink(Base):
+    __tablename__ = "artifact_links"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    source_artifact_id: Mapped[str] = mapped_column(
+        String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False
+    )
+    target_artifact_id: Mapped[str] = mapped_column(
+        String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    source_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+    __table_args__ = (
+        CheckConstraint("kind IN ('reference', 'related')", name="ck_artifact_links_kind"),
+        CheckConstraint("source_artifact_id <> target_artifact_id", name="ck_artifact_links_not_self"),
+        UniqueConstraint("source_artifact_id", "target_artifact_id", "kind", name="uq_artifact_links_edge"),
+        Index("ix_artifact_links_source", "source_artifact_id"),
+        Index("ix_artifact_links_target", "target_artifact_id"),
     )

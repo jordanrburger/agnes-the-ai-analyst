@@ -165,11 +165,11 @@ _VERB_PATH_ALLOWLIST = frozenset(
         # Registry rebuild — fire-and-forget; rebuilds the extract + master
         # views once. Companion to register-table's defer_rebuild (bulk onboarding).
         "/api/admin/registry/rebuild",
-        # Fact-graph collection-stats summary rebuild (TCRD-296 synthesis
+        # Node-graph collection-stats summary rebuild (TCRD-296 synthesis
         # E.21) — same fire-and-forget recompute-in-place shape as the
         # registry rebuild directly above; "rebuild" isn't a state change on
         # a single addressable resource.
-        "/api/admin/facts/stats/rebuild",
+        "/api/admin/graph/stats/rebuild",
         # Store submission rescan — re-runs guardrail scan on an existing submission
         "/api/admin/store/submissions/{submission_id}/rescan",
         # Telemetry export — GET because it streams a report, not a resource collection
@@ -288,6 +288,12 @@ def test_delete_returns_204(spec):
 
 _CREATOR_POST_ALLOWLIST = frozenset(
     {
+        # Chat upload (TEAG-212): POST predates the sibling GET added for the
+        # cross-chat attach picker, and has shipped as 200 (the response
+        # names the on-disk path/table registration outcome, not a distinct
+        # resource id a client would GET back) since before this rule
+        # existed. GET on the same path lists the caller's own uploads.
+        "/api/chat/uploads",
         # Config upserts — update existing config, not create a new resource
         "/api/admin/server-config",
         "/api/sync/settings",
@@ -415,39 +421,13 @@ def test_protected_endpoints_declare_auth_errors(spec):
     )
 
 
-# ---------------------------------------------------------------------------
-# Rule 5 — Every mutating /api/admin/ endpoint must carry Depends(require_admin)
-#
-# Rationale: admin endpoints gate privileged operations (user management,
-# registry mutations, server config, marketplace ingestion). A future author
-# who forgets the decorator opens an unauthenticated write path. Static code
-# review misses this; runtime dependency introspection via FastAPI's
-# ``route.dependant`` tree catches it automatically on every test run.
-#
-# Whitelist: intentional public-admin paths (none today). Add here only if
-# an endpoint genuinely must be reachable without authentication, with a
-# comment explaining the rationale.
-# ---------------------------------------------------------------------------
-
 _PUBLIC_ADMIN_MUTATING: frozenset[str] = frozenset(
     # Example entry shape (none currently):
     # "/api/admin/some-public-endpoint",  # reason: liveness probe, no secrets
 )
 
 
-def test_admin_mutating_endpoints_all_require_admin():
-    """Phase 7.12 — every POST/PUT/PATCH/DELETE under /api/admin/
-    must carry Depends(require_admin) somewhere in its dependency
-    chain.
-
-    Catches a future endpoint authored without the auth decorator.
-    The static rule (manual code-review for the decorator) is
-    brittle; this runtime introspection is enforceable every CI run.
-
-    If this test fails with a non-empty offenders list, it means an
-    unguarded write path exists in the admin API — do NOT whitelist
-    it without explicit security sign-off.
-    """
+def test_admin_endpoints_all_require_admin():
     from fastapi.routing import APIRoute
 
     from app.auth.access import require_admin, require_admin_all_surface
@@ -478,16 +458,14 @@ def test_admin_mutating_endpoints_all_require_admin():
             continue
         if not route.path.startswith("/api/admin/"):
             continue
-        mutating = route.methods - {"GET", "HEAD", "OPTIONS"}
-        if not mutating:
-            continue  # read-only endpoint — separate concern
-        if route.path in _PUBLIC_ADMIN_MUTATING:
-            continue  # explicitly whitelisted
+        if route.path in _PUBLIC_ADMIN_MUTATING and route.methods.isdisjoint({"GET", "HEAD", "OPTIONS"}):
+            continue
         if not _has_require_admin(route.dependant):
-            offenders.append(f"{','.join(sorted(mutating))} {route.path}")
+            offenders.append(f"{','.join(sorted(route.methods))} {route.path}")
 
     assert not offenders, (
-        "These mutating /api/admin/ endpoints lack Depends(require_admin):\n  "
+        "These /api/admin/ endpoints lack Depends(require_admin):\n  "
         + "\n  ".join(offenders)
-        + "\n\nDo NOT add to _PUBLIC_ADMIN_MUTATING without explicit security sign-off."
+        + "\n\nEvery method under /api/admin/ is admin-gated, reads included. "
+        "Do NOT add an exception here, or to _PUBLIC_ADMIN_MUTATING, without explicit security sign-off."
     )

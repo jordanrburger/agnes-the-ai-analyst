@@ -143,9 +143,8 @@ def test_query_run_local_none_raises_missing(tmp_path, monkeypatch):
 
 def test_pull_refuses_to_scaffold_foreign_cwd(tmp_path, monkeypatch):
     """No workspace anywhere -> typed error, NOTHING written into cwd (§5.2 + §8 guard)."""
-    from typer.testing import CliRunner
-
     from cli.commands.pull import pull_app
+    from tests._cli import CliRunner
 
     monkeypatch.delenv("AGNES_LOCAL_DIR", raising=False)
     monkeypatch.setattr("cli.lib.workspace_resolve.get_workspace_root", lambda: None)
@@ -163,9 +162,8 @@ def test_pull_refuses_to_scaffold_foreign_cwd(tmp_path, monkeypatch):
 
 
 def test_pull_workspace_flag_wins(tmp_path, monkeypatch):
-    from typer.testing import CliRunner
-
     from cli.commands import pull as pull_module
+    from tests._cli import CliRunner
 
     target = tmp_path / "explicit-ws"
     target.mkdir()
@@ -233,3 +231,44 @@ def test_mcp_query_local_uses_anchor(tmp_path, monkeypatch):
     fn = getattr(mcp_server.query_local, "fn", mcp_server.query_local)
     out = fn("SELECT n FROM t")
     assert out["rows"] == [[7]]
+
+
+def test_a_manifest_in_the_home_directory_does_not_make_home_a_workspace(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    work = _make_shaped(home / "work")
+    (home / ".agnes").mkdir(parents=True)
+    (home / ".agnes" / "workspace.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.delenv("AGNES_LOCAL_DIR", raising=False)
+    monkeypatch.setattr("cli.lib.workspace_resolve.get_workspace_root", lambda: str(work))
+    monkeypatch.chdir(home)
+    assert is_workspace_shaped(home) is False
+    assert resolve_data_workspace() == work.resolve()
+
+
+def test_a_manifest_marks_any_other_directory_as_a_workspace(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    ws = tmp_path / "ws"
+    (ws / ".agnes").mkdir(parents=True)
+    (ws / ".agnes" / "workspace.json").write_text("{}", encoding="utf-8")
+    assert is_workspace_shaped(ws) is True
+
+
+def test_binding_guard_runs_on_every_branch(tmp_path, monkeypatch):
+    checked = []
+    monkeypatch.setattr("cli.profile.check_workspace_binding", lambda ws: checked.append(ws))
+    env_target = tmp_path / "env-target"
+    env_target.mkdir()
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(env_target))
+    resolve_data_workspace()
+    monkeypatch.delenv("AGNES_LOCAL_DIR")
+    cwd = _make_shaped(tmp_path / "cwd-ws")
+    monkeypatch.chdir(cwd)
+    resolve_data_workspace()
+    anchor = _make_shaped(tmp_path / "anchor")
+    monkeypatch.setattr("cli.lib.workspace_resolve.get_workspace_root", lambda: str(anchor))
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    monkeypatch.chdir(plain)
+    resolve_data_workspace()
+    assert checked == [env_target.resolve(), cwd.resolve(), anchor.resolve()]

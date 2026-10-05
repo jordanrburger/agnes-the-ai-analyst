@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import logging
+import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 if TYPE_CHECKING:
     from app.chat.profiles import ChatProfile
 
 from app.chat.persistence import ChatRepository
+from app.chat.types import validate_chat_session_id
 from src.initial_workspace import (
     TemplateStatus,
     initialize_default_workspace,
@@ -26,6 +30,20 @@ logger = logging.getLogger(__name__)
 #: ``app/api/chat_uploads.py`` imports the name so the writer and the linker
 #: can never drift onto two different directories.
 UPLOADS_DIRNAME = "uploads"
+
+#: Marker ``_sync_visible_uploads`` writes inside its own ``uploads/``, so a
+#: reader (``KaiEngineProvider._uploads_dir``) can tell "the server synced
+#: this directory just now" apart from "the agent's own writable session dir
+#: happens to have something called uploads/" — a plain ``.is_dir()`` alone
+#: would treat an agent's ordinary scratch directory of that name the same
+#: as a server-synced one, exactly the mixup a co-drive session's ephemeral
+#: workdir (agent-writable, no personal-workspace link at all) must never be
+#: mistaken for.
+UPLOADS_SYNC_MARKER = ".agnes-uploads-synced"
+
+UPLOADS_OBJECTS_DIRNAME = ".objects"
+UPLOAD_STORAGE_FLAT = "flat"
+UPLOAD_STORAGE_BY_ID = "by_id"
 
 #: Workspace entries ``prepare_session_dir`` symlinks into a session dir
 #: (``CLAUDE.local.md`` only when ``include_personal_override``). "scaffolds"
@@ -76,6 +94,10 @@ WORKSPACE_LINK_ENTRIES = (
 _FEATURE_GATED_SKILLS = {
     "agnes-data-apps-extras": ("data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
     "connect-this-tool": ("mcp", "connector_ui_enabled", "AGNES_MCP_CONNECTOR_UI_ENABLED", True),
+    "artifact-collaboration": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
+    "artifact-live-data": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
+    "artifact-content-systems": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
+    "artifact-publisher": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
 }
 
 
@@ -107,7 +129,7 @@ def _reconcile_feature_gated_skills(ws: Path, bundled_template_dir: Path, *, all
     runs on a reinit, and a feature flag is not something ``needs_reinit``
     compares). Restoring is the same shape as the prune — copy the directory
     back from the bundled tree, which is the source this only ever subtracted
-    from. (Devin Review on this PR.)
+    from. (#2869)
     """
     import shutil
 
@@ -119,7 +141,7 @@ def _reconcile_feature_gated_skills(ws: Path, bundled_template_dir: Path, *, all
     # tree, and copying a skill in from the SHIPPED default because a flag is
     # on would add something their template deliberately omits. Restore only
     # puts back what the default tree would have provided anyway.
-    # (Devin Review on this PR.)
+    # (#2869)
     if not allow_restore:
         return
 
@@ -264,6 +286,110 @@ def _prune_disabled_feature_skills(ws: Path) -> None:
             logger.warning("workdir: could not prune skill %s", skill_name, exc_info=True)
 
 
+#: Names a template uses to keep an empty directory in version control. A
+#: directory holding nothing else is scaffolding — a place to PUT something —
+#: so whatever a session has there came from the turn.
+_PLACEHOLDER_NAMES = frozenset({".gitkeep", ".keep"})
+
+#: Deliverables live in ``outputs/`` by convention — the workspace prompt says
+#: so and the agent-API harvest scans it — so it is never template, whatever a
+#: template puts there.
+_NEVER_TEMPLATE = frozenset({"outputs"})
+
+
+def _is_template_dir(path: Path) -> bool:
+    """Whether a workspace directory carries CONTENT the template provided.
+
+    A directory the template filled (a data reference tree, a docs tree) is
+    template: nothing in a session's copy of it came from the turn. A
+    directory the template only reserved — ``deliverables/`` holding one
+    ``.gitkeep`` — is the opposite: it exists precisely so a turn can write
+    there, and skipping it would hide the deliverable the listing is for.
+
+    Stops at the first real file rather than counting them, so an 800-file
+    reference tree costs one hit. Unreadable counts as template, which keeps
+    the previous behaviour rather than flooding the listing — and that needs
+    ``onerror``: ``os.walk`` swallows a directory it cannot list by default
+    and simply yields nothing for it, which would read here as "no content,
+    so reserved" and put the whole tree back into the drawer.
+    """
+
+    def _raise(exc: OSError) -> None:
+        raise exc
+
+    try:
+        for _root, _dirs, files in os.walk(path, onerror=_raise):
+            for name in files:
+                if name not in _PLACEHOLDER_NAMES:
+                    return True
+    except OSError:
+        return True
+    return False
+
+
+def template_workspace_entries(template_root: Path) -> frozenset[str]:
+    """Top-level names a session that holds the WHOLE template inherits
+    rather than produces.
+
+    The engine session-file listing skips these at the top level so the
+    template does not bury the deliverable the reader came for. The set used
+    to be ``WORKSPACE_LINK_ENTRIES`` alone — an inventory of the template THIS
+    repo ships — which silently assumed no operator adds to it. An
+    ``initial_workspace`` that ships its own trees (a data-package reference
+    tree, a docs tree) fell straight through and filled the drawer with files
+    no turn ever wrote.
+
+    ``template_root`` is the tree the engine actually packs into its sandbox
+    (``app.api.kai._workspace_template_root``: the admin's synced template
+    when one is registered, else the bundled default) — NOT the owner's
+    per-user workspace. The workspace is a copy that can lag the template
+    (``needs_reinit`` keys on the Agnes version, not the template SHA), and it
+    carries per-user files, so reading it would hide a ``docs/answer.md``
+    after an operator drops ``docs/`` from the template, and could mistake a
+    reserved directory for a filled one.
+
+    So the shipped inventory is the floor and the template on disk supplies
+    the rest — minus the directories it only RESERVED (see
+    :func:`_is_template_dir`), which are where a turn puts things.
+
+    Only a listing over a copy of the whole template wants this set. A host
+    session dir gets just ``WORKSPACE_LINK_ENTRIES`` linked in
+    (:meth:`WorkdirManager.prepare_session_dir`), so the host walk keeps
+    skipping exactly that — an operator's ``docs/`` never reaches a host
+    session, and a ``docs/`` that does appear there is the turn's own output.
+
+    Fails toward showing MORE: an unreadable or absent template yields just
+    the shipped set, so the worst case is the old behaviour, never a hidden
+    deliverable.
+    """
+    base = frozenset(WORKSPACE_LINK_ENTRIES)
+    try:
+        found = {p.name for p in template_root.iterdir() if not p.is_dir() or _is_template_dir(p)}
+    except (OSError, ValueError):
+        return base
+    return (base | found) - _NEVER_TEMPLATE
+
+
+def _ensure_workspace_provenance_rails(ws: Path) -> None:
+    """Append the ```sources contract to an operator-supplied workspace
+    ``CLAUDE.md`` that lacks it — best-effort, like every other step that
+    touches the template's files. A template with no ``CLAUDE.md`` at all is
+    left alone: that is the operator's choice, not a missing section."""
+    from app.chat.agent_profile import ensure_provenance_rails
+
+    claude_md = ws / "CLAUDE.md"
+    try:
+        if claude_md.is_symlink() or not claude_md.is_file():
+            return
+        text = claude_md.read_text(encoding="utf-8")
+        patched = ensure_provenance_rails(text)
+        if patched != text:
+            claude_md.write_text(patched, encoding="utf-8")
+            logger.info("workdir: appended provenance rails to the template CLAUDE.md")
+    except (OSError, UnicodeDecodeError):
+        logger.warning("workdir: could not append provenance rails to %s", claude_md, exc_info=True)
+
+
 def _safe_email_dir(email: str) -> str:
     """Email → directory-safe slug. Lowercase, replace non-[a-z0-9_-.@] with '_'."""
     return "".join(c if c.isalnum() or c in "._-@" else "_" for c in email.lower())
@@ -287,6 +413,96 @@ def user_uploads_dir(user_email: str) -> Path:
     from app.utils import get_data_dir
 
     return get_data_dir() / "users" / _safe_email_dir(user_email) / "workspace" / UPLOADS_DIRNAME
+
+
+def _contained_session_dir(root: Path, chat_id: str) -> Path:
+    validate_chat_session_id(chat_id)
+    resolved_root = root.resolve()
+    target = (resolved_root / chat_id).resolve()
+    if target.parent != resolved_root:
+        raise ValueError("chat id escapes the sessions root")
+    return target
+
+
+def session_dir_for(user_email: str, chat_id: str) -> Path:
+    from app.utils import get_data_dir
+
+    return _contained_session_dir(get_data_dir() / "users" / _safe_email_dir(user_email) / "sessions", chat_id)
+
+
+_PLAIN_UPLOAD_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
+_UPLOAD_ID_RE = re.compile(r"^cup_[0-9a-f]{16}$")
+
+
+def new_upload_id() -> str:
+    return f"cup_{uuid4().hex[:16]}"
+
+
+def upload_storage_path(user_email: str, upload_id: str, filename: str, storage: str = UPLOAD_STORAGE_BY_ID) -> Path:
+    if not isinstance(filename, str) or not _PLAIN_UPLOAD_NAME_RE.fullmatch(filename):
+        raise ValueError("invalid upload name")
+    uploads = user_uploads_dir(user_email)
+    if storage == UPLOAD_STORAGE_FLAT:
+        return uploads / filename
+    if storage != UPLOAD_STORAGE_BY_ID:
+        raise ValueError("unknown upload storage layout")
+    if not isinstance(upload_id, str) or not _UPLOAD_ID_RE.fullmatch(upload_id):
+        raise ValueError("invalid upload id")
+    return uploads / UPLOADS_OBJECTS_DIRNAME / upload_id / filename
+
+
+def contained_upload_path(user_email: str, row: dict) -> Path | None:
+    try:
+        path = upload_storage_path(
+            user_email, str(row["id"]), str(row["filename"]), str(row.get("storage") or UPLOAD_STORAGE_FLAT)
+        )
+        root = user_uploads_dir(user_email).resolve()
+        if path.is_symlink() or not path.resolve().is_relative_to(root):
+            return None
+    except (ValueError, KeyError, OSError, RuntimeError):
+        return None
+    return path
+
+
+def remove_upload_storage(user_email: str, row: dict) -> None:
+    import shutil
+
+    path = contained_upload_path(user_email, row)
+    if path is None:
+        return
+    if row.get("storage") == UPLOAD_STORAGE_BY_ID:
+        shutil.rmtree(path.parent, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
+
+
+SESSION_UPLOADS_LINKED = "linked"
+SESSION_UPLOADS_NO_SESSION = "no_session"
+
+
+def link_session_uploads(user_email: str, chat_id: str, names: list[str]) -> str:
+    for name in names:
+        if not isinstance(name, str) or not _PLAIN_UPLOAD_NAME_RE.match(name):
+            raise ValueError("invalid upload name")
+    sdir = session_dir_for(user_email, chat_id)
+    if sdir.is_symlink():
+        raise OSError("the session dir is a symlink")
+    if not sdir.exists():
+        return SESSION_UPLOADS_NO_SESSION
+    if not sdir.is_dir():
+        raise OSError("the session dir is not a directory")
+    target_dir = sdir / UPLOADS_DIRNAME
+    if target_dir.is_symlink() or not target_dir.is_dir():
+        raise OSError("the session uploads entry is not a directory")
+    if target_dir.resolve().parent != sdir:
+        raise OSError("the session uploads entry escapes the session dir")
+    src_dir = user_uploads_dir(user_email)
+    for name in names:
+        src = src_dir / name
+        if src.is_symlink() or not src.is_file():
+            raise OSError("the staged upload is not a regular file")
+        os.link(src, target_dir / name)
+    return SESSION_UPLOADS_LINKED
 
 
 class WorkdirManager:
@@ -424,7 +640,7 @@ class WorkdirManager:
             # flipping `data_apps.enabled` off on a live instance changed
             # nothing until an unrelated upgrade happened to force a reinit.
             # Cheap enough to run on every convergence: one `is_dir()` per
-            # gated skill on the common path. (Devin Review on this PR.)
+            # gated skill on the common path. (#2869)
             _reconcile_feature_gated_skills(
                 ws, self._bundled_template_dir, allow_restore=not self._template_override_active()
             )
@@ -516,6 +732,11 @@ class WorkdirManager:
                 template_sha=status.template_sha,
             )
             template_sha = status.template_sha
+            # The operator's CLAUDE.md is authoritative for everything except
+            # the one contract the chat renderer depends on: without the
+            # ```sources section every answer with a figure reads "Sources —
+            # none declared". Appended only when missing.
+            _ensure_workspace_provenance_rails(ws)
         else:
             initialize_default_workspace(
                 ws,
@@ -533,7 +754,11 @@ class WorkdirManager:
                 try:
                     rendered = self._render_workspace_prompt(user_email)
                     if rendered and rendered.strip():
-                        (ws / "CLAUDE.md").write_text(rendered, encoding="utf-8")
+                        # An admin's editor-mode prompt replaces the shipped
+                        # template, and with it the ```sources section.
+                        from app.chat.agent_profile import ensure_provenance_rails
+
+                        (ws / "CLAUDE.md").write_text(ensure_provenance_rails(rendered), encoding="utf-8")
                         logger.info("workdir CLAUDE.md rendered from workspace-prompt: user=%s", user_email)
                 except Exception:
                     logger.exception(
@@ -556,6 +781,7 @@ class WorkdirManager:
         *,
         include_personal_override: bool = True,
         profile: ChatProfile | None = None,
+        previously_profiled: bool = False,
     ) -> Path:
         """Prepare a regular per-user session directory.
 
@@ -575,6 +801,7 @@ class WorkdirManager:
         only — it is never persisted, so no schema migration is involved.
         """
         sessions_root = self.user_sessions_root(user_email)
+        _contained_session_dir(sessions_root, chat_id)
         sessions_root.mkdir(parents=True, exist_ok=True)
         sdir = sessions_root / chat_id
         sdir.mkdir(parents=True, exist_ok=True)
@@ -593,8 +820,28 @@ class WorkdirManager:
         # A profile owns .claude (copied, see below) and CLAUDE.md (persona) —
         # skip symlinking those two so we don't link-through to the workspace.
         profile_owned = {".claude", "CLAUDE.md"} if profile is not None else set()
+        if profile is None:
+            # The session dir is REUSED across respawns (resume, reconnect,
+            # or a Discuss session whose reader lost access mid-conversation
+            # so ``resolve_session_profile`` now returns None). A prior
+            # profiled call left ``.claude``/``CLAUDE.md`` as real files, not
+            # symlinks (see ``_materialize_profile``), and the symlink loop
+            # below only recreates a link when the path does not already
+            # exist — so without this the old persona and its knowledge
+            # skill would keep answering after access was revoked. No-op on
+            # a session that was never profiled (nothing to remove).
+            self._clear_profile_materialization(sdir, previously_profiled=previously_profiled)
         for entry in entries:
             if entry in profile_owned:
+                continue
+            if entry == UPLOADS_DIRNAME:
+                # Never a whole-directory symlink here (see
+                # _sync_visible_uploads): that exposed every upload the user
+                # has ever made, in EVERY one of their sessions, regardless
+                # of which chat it was attached in — the exact leak TEAG-212
+                # closed for the other two delivery paths but missed for this
+                # one (#2869).
+                self._sync_visible_uploads(sdir, ws, user_email, chat_id)
                 continue
             link = sdir / entry
             target = ws / entry
@@ -614,8 +861,136 @@ class WorkdirManager:
         (sdir / "work").mkdir(exist_ok=True)
         return sdir
 
+    #: Ownership marker ``_materialize_profile`` drops into the ``.claude``
+    #: copy it creates (content: the profile slug). A real ``.claude`` copy is
+    #: ALSO made by ``materialize_preview_skill`` and
+    #: ``override_session_memory_rules``; only a copy carrying this marker is
+    #: the profile's to undo.
+    PROFILE_MARKER = ".agnes-profile"
+
+    @classmethod
+    def _clear_profile_materialization(cls, sdir: Path, *, previously_profiled: bool = False) -> None:
+        """Undo ``_materialize_profile`` on a session that is now unprofiled.
+
+        With the ownership marker present, both profile-owned entries (the
+        ``.claude`` copy and the persona ``CLAUDE.md``) are removed so the
+        symlink loop re-links the shared defaults; the caller re-applies any
+        preview/scope overlay afterwards, as it does on every spawn. A
+        preview chat's draft skill and a scoped agent's NARROWED memory rules
+        also live in a real ``.claude`` copy, and a reconnect re-prepares
+        those sessions with ``profile=None`` too: removing their copy would
+        lose the draft and — worse — re-link a scoped agent to its caller's
+        full rules. That's what the marker guards against.
+
+        Sessions profiled BEFORE the marker existed have no marker to find,
+        but still left a real (non-symlink) ``CLAUDE.md`` carrying the stale
+        persona and any subject context (e.g. an artifact id/version) — the
+        session dir is reused, not recreated. ``previously_profiled`` (the
+        caller knows the session ROW still names a profile even though
+        resolution just returned ``None``) covers that legacy case: only the
+        real ``CLAUDE.md`` is dropped so the symlink loop re-links the
+        workspace default. ``.claude`` is left alone even then — it may hold
+        a scoped agent's narrowed rules or a preview skill's draft, and there
+        is no marker to tell that apart from a stale profile copy here.
+        """
+        import shutil
+
+        claude_dir = sdir / ".claude"
+        if not claude_dir.is_symlink() and (claude_dir / cls.PROFILE_MARKER).is_file():
+            shutil.rmtree(claude_dir)
+            claude_md = sdir / "CLAUDE.md"
+            if claude_md.exists() and not claude_md.is_symlink():
+                claude_md.unlink()
+            return
+        if previously_profiled:
+            claude_md = sdir / "CLAUDE.md"
+            if claude_md.exists() and not claude_md.is_symlink():
+                claude_md.unlink()
+
     @staticmethod
-    def _materialize_profile(sdir: Path, ws: Path, profile: ChatProfile) -> None:
+    def _sync_visible_uploads(sdir: Path, ws: Path, user_email: str, chat_id: str) -> None:
+        """Docker sessions mount ``uploads/`` as a real directory of per-file
+        HARD LINKS, filtered to what ``chat_id`` may see (TEAG-212) — never
+        the whole shared pool the old wholesale directory symlink exposed
+        (#2869: the engine-provider delivery paths were scoped, this one was
+        not, so a native Docker chat still saw every upload the user ever
+        made).
+
+        HARD links, not symlinks: the docker provider bind-mounts this
+        directory AT the workspace's own ``uploads`` path (the one thing that
+        makes an unfiltered whole-workspace mount safe to keep for
+        everything else it carries) — a symlink pointing at a path the mount
+        itself now occupies resolves to nothing, since the mount is what a
+        container sees AT that path, not the host directory tree behind it.
+        A hard link is a second directory entry for the SAME inode: no path
+        resolution involved, so it keeps working once the overlay covers the
+        very path its target used to name (#2869, round 2). Same filesystem
+        as the source by construction (both under DATA_DIR), so this cannot
+        cross a device boundary; ``os.link`` failing here would mean DATA_DIR
+        itself spans filesystems, which nothing else in this codebase
+        supports either.
+
+        Every visible name is unlinked and relinked on EVERY call, never
+        left alone because a same-named entry already exists: the session
+        dir is agent-writable, and leaving an existing entry untouched let an
+        agent substitute its own file or symlink under an allowed name once
+        and have THIS method preserve it as looking legitimate on every later
+        sync (#2869, round 2 — the forged-link finding). Re-syncing here also
+        means restarting or reconnecting a session picks up a file uploaded
+        after that session started, though a file pasted mid-turn into an
+        ALREADY-RUNNING container is not (yet) picked up without one of
+        those — the old wholesale symlink's one guarantee this design does
+        not fully restore, traded for the leak it closed.
+
+        A leftover DIRECTORY-level SYMLINK here (from a session prepared
+        under the pre-TEAG-212 code, never since resynced) would make
+        ``mkdir(exist_ok=True)`` below a silent no-op — it already resolves
+        to an existing directory — and every subsequent read/write in this
+        method would land on the LIVE SHARED workspace directory it points
+        at, so the cleanup loop deletes another chat's uploads outright
+        (#2869, round 2). Removed unconditionally before anything else runs.
+
+        Fails closed the same way ``visible_upload_names`` already does: an
+        unresolvable visibility table (e.g. a DuckDB-backed instance, where
+        it is Postgres-only) means an empty directory, never the whole pool.
+        """
+        import os
+        import shutil
+
+        from app.chat.sandbox_uploads import visible_upload_paths
+
+        uploads_dir = sdir / UPLOADS_DIRNAME
+        if uploads_dir.is_symlink():
+            uploads_dir.unlink()
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+        visible = visible_upload_paths(user_email, chat_id)
+        for existing in uploads_dir.iterdir():
+            if existing.name == UPLOADS_SYNC_MARKER or existing.name in visible:
+                continue
+            # Any type, not just a link this method itself planted: this
+            # directory is inside the agent-writable session dir, and the
+            # docker provider mounts it verbatim on the NEXT spawn — a
+            # regular file the agent left behind under a name that lost
+            # visibility (or never had it) must not survive to be mounted
+            # again.
+            if existing.is_dir() and not existing.is_symlink():
+                shutil.rmtree(existing, ignore_errors=True)
+            else:
+                existing.unlink(missing_ok=True)
+        for name, target in visible.items():
+            link = uploads_dir / name
+            if target.is_symlink() or not target.is_file():
+                continue
+            if link.exists() or link.is_symlink():
+                if link.is_dir() and not link.is_symlink():
+                    shutil.rmtree(link, ignore_errors=True)
+                else:
+                    link.unlink(missing_ok=True)
+            os.link(target, link)
+        (uploads_dir / UPLOADS_SYNC_MARKER).touch(exist_ok=True)
+
+    @classmethod
+    def _materialize_profile(cls, sdir: Path, ws: Path, profile: ChatProfile) -> None:
         """Copy the workspace ``.claude`` into ``sdir`` and overlay the profile
         persona + knowledge skill, without mutating the shared workspace.
 
@@ -654,6 +1029,9 @@ class WorkdirManager:
         skill_dir = claude_dst / "skills" / profile.skill_name
         skill_dir.mkdir(parents=True, exist_ok=True)
         (skill_dir / "SKILL.md").write_text(profile.skill_body, encoding="utf-8")
+        # Ownership marker: lets a later unprofiled prepare undo exactly this
+        # copy and nothing else (see ``_clear_profile_materialization``).
+        (claude_dst / cls.PROFILE_MARKER).write_text(profile.slug, encoding="utf-8")
 
     def override_session_memory_rules(self, sdir: Path, user_email: str, files: dict[str, str]) -> int:
         """Replace the `km_*.md` set inside ONE session's own ``.claude``.
@@ -778,6 +1156,7 @@ class WorkdirManager:
         Only intersection-filtered .claude/skills entries are copied in."""
         import shutil
 
+        _contained_session_dir(self._data_dir / "ephemeral_sessions", chat_id)
         root = self._data_dir / "ephemeral_sessions" / chat_id
         if root.exists():
             shutil.rmtree(root)

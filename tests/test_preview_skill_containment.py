@@ -225,6 +225,21 @@ class TestBothDeliveryPathsCarryIt:
 
         assert _preview_skill_dir(_S()) is None
 
+    def test_a_session_id_that_is_not_one_path_segment_finds_nothing(self, mgr, tmp_path, monkeypatch):
+        from app.api.kai import _preview_skill_dir
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        mgr.user_sessions_root("a@b.com").mkdir(parents=True)
+        outside = mgr.user_sessions_root("a@b.com").parent
+        (outside / ".claude" / "skills" / "planted").mkdir(parents=True)
+        (outside / ".claude" / "skills" / ".preview").write_text("planted")
+
+        class _S:
+            id = ".."
+            user_email = "a@b.com"
+
+        assert _preview_skill_dir(_S()) is None
+
     def test_it_survives_a_session_that_has_no_workspace(self, tmp_path, monkeypatch):
         from app.api.kai import _preview_skill_dir
 

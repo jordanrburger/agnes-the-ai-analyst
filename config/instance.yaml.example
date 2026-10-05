@@ -13,7 +13,7 @@ config_version: 1
 
 # --- Instance branding ---
 instance:
-  name: "AI Harness"
+  name: "Your Organization Analytics"
   subtitle: "Your Organization"
   copyright: "Your Organization"   # Footer credit, rendered "Deployed by <this>".
                                      # Leave unset and the footer shows only the
@@ -396,15 +396,21 @@ auth:
 #   sampling:
 #     chat.tool_call: 0.1   # keep 1 in 10 chat tool-call rows
 
-# --- Observability: content export policy (LLM observability design, 2026-09-08) ---
+# --- Observability: OTLP trace export and the content export policy (LLM observability design, 2026-09-08) ---
 # Prompt and completion TEXT leaves this instance (on OTLP spans, and through
 # the embedded engine's telemetry relay) only under a recorded decision. Sizes
 # and token counts are always exported; text never is unless `mode` is set AND
 # the consent fields below are filled in — a mode without a basis is treated as
-# `off` and logged at startup. `AGNES_OTEL_CAPTURE_CONTENT` is deprecated and
-# no longer enables content on its own. The effective policy is written to the
-# audit trail once per start (`observability.content_export`).
+# `off` and logged at startup. The effective policy is written to the audit
+# trail once per start (`observability.content_export`).
 # observability:
+#   otlp:
+#     endpoint: ""          # OTLP/HTTP trace collector base URL (/v1/traces is
+#                           # appended); blank = no trace export. Editable in
+#                           # /admin/server-config, read per span and per batch,
+#                           # so no restart. Its auth headers are the vault row
+#                           # `otlp/headers` (`agnes admin telemetry otlp-headers
+#                           # set`), never a key here.
 #   content_export:
 #     mode: off             # off | pseudonymized | full
 #                           # pseudonymized = every exported text goes through
@@ -537,8 +543,7 @@ auth:
 # key below defaults to 0 = keep forever = the daily retention-prune
 # scheduler job is a no-op for that trail — nothing is deleted unless you
 # set a window explicitly. See docs/observability.md for the full trail
-# inventory (chat transcripts and CLI session JSONLs still have no
-# retention policy — deliberately out of scope).
+# inventory and for what deleting a chat or purging an account removes.
 # retention:
 #   sync_history_days: 0              # sync_history rows, by synced_at. Never
 #                                      # touches sync_state (current per-table
@@ -547,6 +552,13 @@ auth:
 #   llm_calls_days: 0                 # llm_calls rows (the LLM observability ledger), by created_at.
 #   agent_scope_snapshots_days: 0     # agent_scope_snapshots rows, by created_at.
 #                                      # Never touches the live agents table.
+#   session_transcripts_days: 0       # Transcript files in the session store
+#                                      # (uploaded Claude Code sessions and the
+#                                      # exported copies of chat conversations),
+#                                      # by last activity. Each file goes together
+#                                      # with the usage, review and analysis rows
+#                                      # derived from it; the chat conversation
+#                                      # itself stays in its owner's history.
 #   usage_events_days: 0              # usage_events rows, by occurred_at. The
 #                                      # USAGE_EVENTS_RETENTION_DAYS env var wins
 #                                      # over this key when both are set
@@ -911,14 +923,24 @@ issues:
 #                                  # Env override: AGNES_SUPPORT_RETRY_INTERVAL.
 
 # --- Jira integration (optional) ---
-# NOT configured here. connectors/jira/service.py reads JIRA_* environment
-# variables directly (os.environ) — there is no instance.yaml wiring for this
-# connector at all. Set in .env: JIRA_DOMAIN, JIRA_EMAIL, JIRA_API_TOKEN,
-# JIRA_WEBHOOK_SECRET, JIRA_REFRESH_FIELDS (custom fields to refresh onto
-# tickets — field_id or field_id:column, comma-separated; discover with
-# `python -m connectors.jira.scripts.verify_sla_access --list-fields`),
-# JIRA_CLOUD_ID (only for a scoped API token / gateway URL). See
-# docs/CONFIGURATION.md's ".env infrastructure variables".
+# Non-secret settings, editable in /admin/server-config and read on every
+# call (no restart). The API token and the webhook secret are NOT set here:
+# they live in the server vault (`agnes admin jira-secret set api_token|
+# webhook_secret`, or the Jira secrets card in /admin/server-config).
+# While a key is empty here (or the vault holds nothing), the legacy JIRA_*
+# environment variable of the same meaning is read as a fallback; that
+# fallback is being retired.
+# jira:
+#   domain: your-org.atlassian.net   # Atlassian site host. Env fallback: JIRA_DOMAIN.
+#   email: integration@example.com   # Account the API token belongs to. Env fallback: JIRA_EMAIL.
+#   cloud_id: ""                     # Only for a scoped API token (api.atlassian.com
+#                                    # gateway). Env fallback: JIRA_CLOUD_ID.
+#   refresh_fields: ""               # Custom fields refreshed onto tickets: field_id or
+#                                    # field_id:column, comma-separated; discover with
+#                                    # `python -m connectors.jira.scripts.verify_sla_access --list-fields`.
+#                                    # Env fallback: JIRA_REFRESH_FIELDS.
+#   org_detail_fields: ""            # JSM organization details: detail_key or
+#                                    # detail_key:column. Env fallback: JIRA_ORG_DETAIL_FIELDS.
 
 # --- Corporate Memory AI (optional) ---
 # Extracts shared knowledge from team members' CLAUDE.local.md files.
@@ -1434,6 +1456,12 @@ chat:
   # the agent is never told to guess the answer it just said it needed — and
   # the user is shown "no answer provided; reply and it picks up from here".
   question_timeout_seconds: 1800
+  # Ask Agnes in artifacts, "Open in full chat": with no published session
+  # status for the companion conversation, an unanswered question younger
+  # than this counts as an answer still being written (the copy is refused
+  # with companion_busy); older, it is taken as abandoned. Editable in
+  # /admin/server-config, read per call.
+  # companion_copy_stale_after_seconds: 1800
   marketplace_sha_debounce_seconds: 300
   # How the chat broker authenticates to Anthropic:
   #   api_key           (default) — use the static ANTHROPIC_API_KEY.
@@ -1557,6 +1585,13 @@ data_apps:
   # Agnes, so it can't be scanned — `block` refuses those deploys too
   # rather than silently exempting them from the operator's own policy.
   deploy_checks: warn          # warn | block | off
+  # How long `POST .../deploy` waits for the new container's healthcheck
+  # before answering (seconds, clamped to 0-120; 0 = do not wait). Within the
+  # wait the deploy answers 200 `running` (serving) or 502 (the container
+  # exited); if the app is still starting when it runs out (a first deploy
+  # clones, installs and builds, ~90 s) it answers 202 `deploying` and the
+  # app becomes `running` once /readiness sees it healthy.
+  deploy_wait_seconds: 30
   # App-owned tables (data-apps write-back path) — flat integer caps read by
   # `src.data_apps.tables_service.TableLimits.from_config`. Postgres app-state
   # only (A3 PG-first ratchet); on a DuckDB-backed instance every table route
@@ -1590,14 +1625,19 @@ collections:
   search_max_chunks: 25000
 
 
-# --- Fact graph over Collections (optional) ---
-# `facts.enabled` / `facts.visibility_mode` are switches — set them via the
-# settings panel or AGNES_FACTS_ENABLED / AGNES_FACTS_VISIBILITY_MODE (see
+# --- Node graph over Collections (optional) ---
+# `graph.enabled` / `graph.visibility_mode` are switches — set them via the
+# settings panel or AGNES_GRAPH_ENABLED / AGNES_GRAPH_VISIBILITY_MODE (see
 # docs/feature-flags.md), not here. `single_valued_edges` below is plain
 # instance data (a list, not a bool/select toggle), read directly via
-# get_value — see docs/api-reference.md's `/api/facts` section.
-facts:
-  # Edge types where a src fact should carry exactly ONE live dst (spec
+# get_value — see docs/api-reference.md's `/api/graph` section.
+#
+# The retired `facts:` spelling of this whole section is still read for one
+# release (app/instance_config.py::LEGACY_CONFIG_KEYS) so an upgrade does not
+# need a config edit on the same day — but write new config here, under
+# `graph:`.
+graph:
+  # Edge types where a src node should carry exactly ONE live dst (spec
   # §7.3 of docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md).
   # A second distinct dst becomes a `single_valued_conflict` review item on
   # the collection detail page instead of silently picking one.
@@ -1641,7 +1681,7 @@ sharepoint:
 
 # --- Document extraction worker lane (optional, gated by sharepoint.enabled above) ---
 # Runs document extraction (crawl -> convert -> anonymize -> extract ->
-# ingest against POST /api/facts/ingest) as its OWN worker lane, driven by
+# ingest against POST /api/graph/ingest) as its OWN worker lane, driven by
 # the `corpus-extraction` job kind (app/worker/kinds.py) — its own process
 # when run via the `extraction-worker` compose service / the Dockerfile's
 # `worker` build target, so a corpus re-extraction never competes with, or
@@ -1731,9 +1771,7 @@ extraction:
   # `interrupted_reason: "timeout"` and fails the job. Nothing is lost: the
   # next run resumes from the persisted deltaLinks and cTags. (An exhausted
   # 429 budget stops a run the same way, as `"throttled"`.) The job's own
-  # lease is derived from this value plus a margin. 0 = unbounded (a
-  # deliberate choice for an operator who would rather a first full crawl
-  # of a large estate finish than restart).
+  # lease is derived from this value plus a margin.
   timeout_s: 3600
   # Built-in crawler tuning.
   crawler:
@@ -1883,7 +1921,7 @@ extraction:
     # converted markdown tables carry facts too) — see `max_doc_chars` /
     # `max_prompt_tokens` below for how a dense/tabular or oversized one is
     # bounded.
-    # Needs `facts.enabled` (the fact-graph surface) as well — with that
+    # Needs `graph.enabled` (the fact-graph surface) as well — with that
     # off, the pass is skipped rather than writing claims nothing can read.
     # AGNES_EXTRACTION_FACTS_ENABLED overrides this at the environment level.
     enabled: false
@@ -2527,9 +2565,9 @@ studio:
 # Self-contained HTML/Markdown documents published at a stable link on a
 # DEDICATED host (`artifacts.host`), with versions, comments (Reader /
 # Commenter / Editor roles), passwords and design systems. Blobs live in
-# an S3-compatible bucket (GCS through its S3-interop endpoint works);
+# an S3-compatible bucket (or on local disk for a single host);
 # metadata in Postgres (PG-only feature). Both `host` and
-# `object_store.bucket` are REQUIRED when `enabled: true` — the server
+# `object_store.bucket` (on the `s3` backend) are REQUIRED when `enabled: true` — the server
 # refuses to start otherwise. Full reference: docs/artifacts.md.
 #
 # artifacts:
@@ -2539,6 +2577,7 @@ studio:
 #   default_visibility: instance      # instance | public
 #   reader_menu_default: true
 #   upload_grace_seconds: 900
+#   download_mode: redirect           # redirect | stream
 #   summaries:
 #     # Ask the server-side LLM (`ai:` block) for a summary + keywords when a
 #     # version is published without an author summary. Sends the document's
@@ -2564,17 +2603,56 @@ studio:
 #     rerun_limit: 3                  # an Editor's re-runs of a failed check, per version per window
 #     rerun_window_seconds: 86400
 #     error_cooldown_seconds: 600     # no Editor re-run this soon after a failed check
+#   status_bars:
+#     # The reader-host status bars (design 2026-09-25 §2). Both keys are
+#     # also editable in /admin/server-config, read per request (no restart).
+#     expiry_warning_days: 14         # calendar days (UTC) before a final artifact's expiry
+#                                      # the muted "Expires on {date}" bar starts showing;
+#                                      # 0 disables the pre-expiry warning only (the Expired
+#                                      # bar still shows once the deadline is reached)
+#     draft: badge                    # badge (default, a small persistent toggle) | full
+#                                      # (the always-expanded bar)
+#   expiry_reminders:
+#     # Reminders to a final artifact's owner (and, when the owner asks, its
+#     # Editors, webhooks subscribed to `expiry` and one chosen agent) before
+#     # and at `expires_at` (docs/artifacts.md → "Expiry reminders"). Both
+#     # keys are also editable in /admin/server-config, read per run.
+#     default_days: 14                # lead time (1-365) for artifacts that keep the default
+#     enforce: false                  # true = every artifact uses default_days; owners
+#                                      # cannot change or turn off the lead time
+#   usage_telemetry:
+#     # Workspace usage telemetry: how artifacts are used, sent as OTLP/HTTP
+#     # JSON logs to one collector (docs/artifacts.md → "Workspace usage
+#     # telemetry"). Every key is also editable in /admin/server-config and
+#     # read per call (no restart). The collector's auth headers are a vault
+#     # secret (`agnes admin artifacts telemetry-headers set`), never a key here.
+#     enabled: false
+#     endpoint: https://collector.example.com/v1/logs   # https only
+#     scope: all                      # all | live (shared/viewer data) | static
+#     include_identity: false         # add user.id/email/full_name for signed-in people
+#     events: true                    # false = only the daily summary is sent
+#   chat:
+#     # "Ask Agnes" in artifacts: the instance switch for a companion chat a
+#     # reader opens from the reader menu (docs/artifacts.md → "Companion
+#     # chat"). Also editable in /admin/server-config, read per call (no
+#     # restart). Each artifact is then opted in by its Editors.
+#     enabled: false
 #   object_store:
+#     backend: s3                    # s3 | local | gcs
 #     bucket: my-agnes-artifacts
 #     prefix: agnes/artifacts
-#     endpoint_url: https://storage.googleapis.com   # GCS S3-interop; unset for AWS S3
-#     region: auto
-#     access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
-#     secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
+#     endpoint_url: https://s3.example.internal
+#     region: us-east-1
+#     # backend: local
+#     # root: /data/artifacts-store
+#     # backend: gcs
+#     # access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
+#     # secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
 #   limits:
 #     max_html_bytes: 31457280
 #     max_versions_per_day: 200
 #     max_comments_per_hour: 100
+#     form_response_max_bytes: 32768
 #     max_live_versions: 50
 #     max_concurrent_streams: 32
 #     max_exports_per_hour: 20
@@ -2670,3 +2748,38 @@ studio:
 # agents:
 #   inbound_triggers:
 #     enabled: false
+
+# ---------------------------------------------------------------------------
+# Agents pay x402 services from one company wallet within a Spending Mandate a
+# user gives them. The operating key and the chain RPC URL are never set here:
+# an admin stores them in the vault (`agnes admin wallet key|rpc`). Every key
+# below is editable in /admin/server-config and read on every call.
+#
+# wallet:
+#   enabled: false
+#   network: base-sepolia
+#   intent_check_enabled: true
+#   authorization_validity_seconds: 120
+#   reserved_lease_seconds: 60
+#   duplicate_window_seconds: 600
+#   max_purchase_usd: "5"
+#   request_timeout_seconds: 30
+#   low_balance_usd: "10"
+#   unresolved_alert_minutes: 15
+#   reconciliation_stale_minutes: 30
+#   attention_window_days: 7
+#   intent_check_timeout_seconds: 15
+#   discovery_url: https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources
+#   access_call_timeout_seconds: 60
+#   access_provision_timeout_seconds: 30
+#   access_max_result_bytes: 1048576
+#   access_max_receive_bytes: 4194304
+#   access_rate_limit_per_minute: 30
+#   access_expiry_notice_hours: 48
+#   access_low_balance_usd: "0.5"
+#   access_balance_poll_minutes: 60
+#   access_recovery_retention_days: 15
+#   access_usage_unknown_after_seconds: 300
+#   access_operation_lease_seconds: 120
+#   export_max_concurrent: 4
+#   export_timeout_seconds: 120

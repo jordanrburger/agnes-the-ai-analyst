@@ -220,7 +220,7 @@ class TestThePreviewVerb:
         pkg_id = _make_package(seeded_app, "seam-preview", granted=False)
         c = seeded_app["client"]
         html = c.get(
-            f"/admin/data-packages/{pkg_id}?from=simulate&user=admin1",
+            f"/_legacy/admin/data-packages/{pkg_id}?from=simulate&user=admin1",
             headers=_auth(seeded_app["admin_token"]),
         ).text
         assert "Fixing access for" in html
@@ -232,7 +232,7 @@ class TestThePreviewVerb:
         pkg_id = _make_package(seeded_app, "seam-preview", granted=False)
         c = seeded_app["client"]
         r = c.get(
-            f"/admin/data-packages/{pkg_id}?from=simulate&user=no-such-user",
+            f"/_legacy/admin/data-packages/{pkg_id}?from=simulate&user=no-such-user",
             headers=_auth(seeded_app["admin_token"]),
         )
         assert r.status_code == 200

@@ -18,6 +18,8 @@ import duckdb
 import pytest
 import sqlalchemy as sa
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
 # ---------------------------------------------------------------------------
@@ -43,14 +45,13 @@ def _make_duckdb_repos(tmp_path):
 
 
 def _make_pg_repos(pg_engine, monkeypatch):
-    from alembic import command
     from alembic.config import Config
 
     REPO_ROOT = Path(__file__).resolve().parents[2]
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     from src import db_pg
@@ -1346,3 +1347,176 @@ def test_update_status_expected_status_is_a_real_compare_and_set(store_repos):
     # Without the parameter the existing unconditional behaviour is unchanged.
     assert repos["submissions"].update_status(sub_id, status="approved") is True
     assert repos["submissions"].get(sub_id)["status"] == "approved"
+
+
+_SAFE_VERDICT = {
+    "risk_level": "safe",
+    "summary": "OK",
+    "findings": [],
+    "template_placeholders_found": 0,
+    "reviewed_by_model": "claude-haiku-4-5-20251001",
+    "error": None,
+}
+_BLOCKING_VERDICT = {
+    "risk_level": "high",
+    "summary": "bad",
+    "findings": [{"file": "SKILL.md", "explanation": "exfiltrates"}],
+    "template_placeholders_found": 0,
+    "reviewed_by_model": "claude-haiku-4-5-20251001",
+    "error": None,
+}
+
+
+def _run_review(repos, conn, backend, sub_id, plugin_dir, verdict):
+    from src.store_guardrails.runner import run_llm_review
+
+    reviewer = verdict if callable(verdict) else (lambda *a, **kw: verdict)
+    with patch("src.store_guardrails.runner.llm_review.review_bundle", side_effect=reviewer):
+        return run_llm_review(
+            sub_id,
+            plugin_dir=plugin_dir,
+            api_key_loader=lambda: "sk-test",
+            model_loader=lambda: "claude-haiku-4-5-20251001",
+            subs_repo=repos["submissions"],
+            ents_repo=repos["entities"],
+            audit=_audit_for_backend(repos, conn, backend),
+        )
+
+
+def _pending_submission(repos, tmp_path):
+    repos["users"].create(id="user-1", email="alice@x.com", name="Alice")
+    _make_entity(repos["entities"])
+    sub_id = repos["submissions"].create(
+        submitter_id="user-1",
+        submitter_email="alice@x.com",
+        type="skill",
+        name="raced-skill",
+        version="1.0.0",
+        status="pending_llm",
+        entity_id="entity-1",
+        inline_checks={"manifest": {"status": "pass"}},
+    )
+    plugin_dir = tmp_path / "bundle"
+    plugin_dir.mkdir()
+    (plugin_dir / "SKILL.md").write_text("# Test\nbody " * 30)
+    return sub_id, plugin_dir
+
+
+def test_a_stale_approving_review_cannot_overwrite_a_blocking_verdict(store_repos, tmp_path):
+    repos, conn, backend = store_repos
+    sub_id, plugin_dir = _pending_submission(repos, tmp_path)
+
+    _run_review(repos, conn, backend, sub_id, plugin_dir, _BLOCKING_VERDICT)
+    assert repos["submissions"].get(sub_id)["status"] == "blocked_llm"
+
+    _run_review(repos, conn, backend, sub_id, plugin_dir, _SAFE_VERDICT)
+
+    assert repos["submissions"].get(sub_id)["status"] == "blocked_llm"
+    assert repos["entities"].get("entity-1")["visibility_status"] != "approved"
+    audit = _audit_for_backend(repos, conn, backend)
+    timeline = audit.query_for_resources([f"store_submission:{sub_id}"])
+    actions = [row["action"] for row in timeline]
+    assert "store.submission.approved" not in actions
+    skipped = next(r for r in timeline if r["action"] == "store.submission.bg_verdict_skipped")
+    assert skipped["params"]["attempted_verdict"] == "approved"
+    assert not skipped["params"]["reason"].startswith("submission already at terminal status")
+
+
+def test_a_stale_blocking_review_cannot_overwrite_a_newer_verdict(store_repos, tmp_path):
+    repos, conn, backend = store_repos
+    sub_id, plugin_dir = _pending_submission(repos, tmp_path)
+
+    _run_review(repos, conn, backend, sub_id, plugin_dir, _BLOCKING_VERDICT)
+    assert repos["submissions"].update_status(sub_id, status="review_error") is True
+
+    _run_review(repos, conn, backend, sub_id, plugin_dir, _BLOCKING_VERDICT)
+
+    assert repos["submissions"].get(sub_id)["status"] == "review_error"
+
+
+def test_a_stale_review_error_cannot_overwrite_a_blocking_verdict(store_repos, tmp_path):
+    repos, conn, backend = store_repos
+    sub_id, plugin_dir = _pending_submission(repos, tmp_path)
+
+    _run_review(repos, conn, backend, sub_id, plugin_dir, _BLOCKING_VERDICT)
+    errored = dict(_SAFE_VERDICT, error="anthropic_timeout")
+    _run_review(repos, conn, backend, sub_id, plugin_dir, errored)
+
+    assert repos["submissions"].get(sub_id)["status"] == "blocked_llm"
+
+
+def test_a_review_still_lands_on_a_row_that_is_pending(store_repos, tmp_path):
+    repos, conn, backend = store_repos
+    sub_id, plugin_dir = _pending_submission(repos, tmp_path)
+
+    _run_review(repos, conn, backend, sub_id, plugin_dir, _SAFE_VERDICT)
+
+    assert repos["submissions"].get(sub_id)["status"] == "approved"
+
+
+def test_update_status_expected_updated_at_is_a_real_compare_and_set(store_repos):
+    repos, _, _ = store_repos
+    repos["users"].create(id="user-cas2", email="cas2@x.com", name="Cas")
+    _make_entity(repos["entities"])
+    sub_id = repos["submissions"].create(
+        submitter_id="user-cas2",
+        submitter_email="cas2@x.com",
+        type="skill",
+        name="cas-skill-2",
+        version="v1",
+        status="pending_llm",
+        entity_id="entity-1",
+    )
+    claimed_at = repos["submissions"].get(sub_id)["updated_at"]
+
+    assert repos["submissions"].update_status(sub_id, status="pending_llm") is True
+    assert repos["submissions"].get(sub_id)["updated_at"] != claimed_at
+
+    assert (
+        repos["submissions"].update_status(
+            sub_id, status="approved", expected_status="pending_llm", expected_updated_at=claimed_at
+        )
+        is False
+    )
+    assert repos["submissions"].get(sub_id)["status"] == "pending_llm"
+
+    fresh = repos["submissions"].get(sub_id)["updated_at"]
+    assert (
+        repos["submissions"].update_status(
+            sub_id, status="approved", expected_status="pending_llm", expected_updated_at=fresh
+        )
+        is True
+    )
+    assert repos["submissions"].get(sub_id)["status"] == "approved"
+
+
+def test_a_review_re_queued_mid_flight_drops_the_stale_verdict_without_coordination(store_repos, tmp_path, monkeypatch):
+    from app.coordination import CoordinationUnavailable
+    from src.store_guardrails import review_marker
+
+    repos, conn, backend = store_repos
+    sub_id, plugin_dir = _pending_submission(repos, tmp_path)
+
+    class _Down:
+        def lease_owner(self, *a, **kw):
+            raise CoordinationUnavailable("down")
+
+        def lease_release(self, *a, **kw):
+            raise CoordinationUnavailable("down")
+
+    monkeypatch.setattr(review_marker, "coordination", lambda: _Down())
+
+    def _retry_lands_while_reviewing(*args, **kwargs):
+        assert repos["submissions"].update_status(sub_id, status="pending_llm") is True
+        return _SAFE_VERDICT
+
+    _run_review(repos, conn, backend, sub_id, plugin_dir, _retry_lands_while_reviewing)
+
+    assert repos["submissions"].get(sub_id)["status"] == "pending_llm"
+    assert repos["entities"].get("entity-1")["visibility_status"] != "approved"
+    audit = _audit_for_backend(repos, conn, backend)
+    timeline = audit.query_for_resources([f"store_submission:{sub_id}"])
+    assert "store.submission.approved" not in [row["action"] for row in timeline]
+    skipped = next(r for r in timeline if r["action"] == "store.submission.bg_verdict_skipped")
+    assert skipped["params"]["attempted_verdict"] == "approved"
+    assert skipped["params"]["reason"].startswith("a newer review attempt re-queued")

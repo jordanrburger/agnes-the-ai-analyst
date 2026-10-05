@@ -325,6 +325,7 @@ def _table_binder():
     metric's ``resolve(table_id)`` call then costs at most one extra indexed
     ``table_registry`` point-lookup (name -> row) per attempted shape.
     """
+    from src.registry_view_name import view_name_for_registry_row
     from src.repositories import table_registry_repo
 
     kb_lookup = None
@@ -347,7 +348,7 @@ def _table_binder():
         row = _resolve_keboola_table_row(table_id, kb_lookup) if kb_lookup else None
         if row is None and generic_lookup:
             row = _resolve_generic_table_row(table_id, generic_lookup)
-        return row["name"] if row else None
+        return view_name_for_registry_row(row) if row else None
 
     return resolve
 
@@ -420,6 +421,8 @@ def _bind_metric(
         compose_sql,
         has_embedded_sql_comment,
         references_foreign_alias,
+        resolve_quoted_table_qualifiers,
+        rewrite_self_table_qualifiers,
         try_join_composition,
     )
 
@@ -436,6 +439,13 @@ def _bind_metric(
     table_name = binder(table_id)
     if not table_name:
         return None
+    if not resolve_quoted_table_qualifiers(fragment, table_id, table_name):
+        # A quoted table-name qualifier (e.g. "FCT_REVENUE".) naming some
+        # OTHER table than this metric's own — this importer has no
+        # relationship data to JOIN it (unlike the unquoted-alias path
+        # above), so skip rather than compose unrunnable SQL.
+        return None
+    fragment = rewrite_self_table_qualifiers(fragment, table_id, table_name)
     return compose_sql(fragment, table_name), table_name, None
 
 

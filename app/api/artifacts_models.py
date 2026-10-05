@@ -36,7 +36,7 @@ Design constraints:
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, WithJsonSchema
 
@@ -97,13 +97,44 @@ class ArtifactOut(ArtifactReaderUrls):
     has_password: bool | None = None
     status: str | None = None
     trashed_at: Stamp | None = None
+    expires_at: Stamp | None = None
+    presentation: str | None = None
+    # Expiry-reminder settings (migration 0168, spec §1 Settings).
+    # `expiry_reminder_days` NULL = the instance default, 0 = off, 1-365 an
+    # explicit lead time; `effective_expiry_reminder_days`/
+    # `expiry_reminder_enforced` are computed by `ArtifactsService._public`,
+    # never stored columns.
+    expiry_reminder_days: int | None = None
+    expiry_remind_editors: bool | None = None
+    expiry_reminder_agent_id: str | None = None
+    expiry_revision: int | None = None
+    effective_expiry_reminder_days: int | None = None
+    expiry_reminder_enforced: bool | None = None
+    # "Ask Agnes" (migration 0170, spec §5.2). `chat_enabled` is the
+    # artifact's own opt-in; `chat_available` is computed by
+    # `ArtifactsService._public` as the instance switch
+    # (`artifacts.chat.enabled`) AND that opt-in — the one flag a reader-side
+    # surface needs. `chat_agent_id` / `chat_agent_name` (the pinned agent,
+    # its name resolved server-side, null when unpinned or the agent is
+    # gone) are manager-only and omitted for a Reader.
+    chat_enabled: bool | None = None
+    chat_available: bool | None = None
+    chat_agent_id: str | None = None
+    chat_agent_name: str | None = None
+    # The Editor's suggested questions (migration 0176, issue #2983): a list
+    # (possibly empty) for every reader — the Ask page and a Discuss
+    # conversation offer them as one-click chips.
+    chat_suggested_questions: list[str] | None = None
     head_mode: str | None = None
     head_version: int | None = None
     next_version: int | None = None
     comments_open: bool | None = None
     comments_visible: bool | None = None
+    form_responses: bool | None = None
     reader_menu: bool | None = None
+    reader_menu_hidden: list[str] | None = None
     design_system_ref: str | None = None
+    content_system_ref: str | None = None
     data_mode: str | None = None
     data_identity_user_id: str | None = None
     refresh_min_interval_s: int | None = None
@@ -127,6 +158,12 @@ class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
     """``GET /api/artifacts/{id}`` — the artifact plus its head version's summary."""
 
 
+class ArtifactCapabilities(_Out):
+    edit: bool = Field(description="The caller may change the artifact's settings (Editor or better).")
+    share: bool = Field(description="The caller may change who can open it (owner or admin).")
+    ask_agnes: bool = Field(description="The instance allows Ask Agnes in artifacts, so the per-artifact switch works.")
+
+
 class ArtifactListItem(ArtifactDetail):
     """One row of ``GET /api/artifacts`` — the artifact plus the caller's
     per-row projections (``null``/empty where the caller may not see them)."""
@@ -139,7 +176,34 @@ class ArtifactListItem(ArtifactDetail):
     opens_unique: int | None = None
     my_tags: list[str] | None = None
     i_watch: bool | None = None
+    search_snippet: str | None = Field(
+        default=None,
+        description=(
+            "With a search term: a short excerpt of the document body around the match, HTML-escaped, "
+            "the matched words wrapped in <mark>. Null when the match was in the title or summary."
+        ),
+    )
     webhook_count: int | None = None
+    shared_directly: bool | None = None
+    new_for_me: bool | None = None
+    head_topics: list[str] | None = Field(
+        default=None, description="Up to two normalized topics of the head version's keywords."
+    )
+    all_topics: list[str] | None = Field(
+        default=None,
+        description="Every normalized topic of the head version's keywords, stoplist removed, no limit.",
+    )
+    access_label: Literal["only_owner", "selected", "everyone", "public"] | None = Field(
+        default=None,
+        description=(
+            "Who can reach the artifact, derived server-side: public link, everyone on the instance, "
+            "only the owner (no group, role or person grant), or selected people."
+        ),
+    )
+    created_by_agent_name: str | None = Field(default=None, description="Name of the agent that created it, if any.")
+    capabilities: ArtifactCapabilities | None = Field(
+        default=None, description="What the caller may do with this row, so a client never has to guess."
+    )
 
 
 class ArtifactListResponse(_Out):
@@ -148,6 +212,46 @@ class ArtifactListResponse(_Out):
     limit: int
     offset: int
     view: str
+
+
+class ArtifactFacetStatus(_Out):
+    draft: int
+    final: int
+    trashed: int
+
+
+class ArtifactFacetTopic(_Out):
+    topic: str
+    count: int
+
+
+class ArtifactFacetOwner(_Out):
+    user_id: str
+    name: str | None = None
+    count: int
+
+
+class ArtifactFacetAgent(_Out):
+    agent_id: str
+    name: str | None = None
+    count: int
+
+
+class ArtifactFacetLabel(_Out):
+    tag: str
+    count: int
+
+
+class ArtifactFacetsResponse(_Out):
+    status: ArtifactFacetStatus
+    topics: list[ArtifactFacetTopic]
+    owners: list[ArtifactFacetOwner]
+    agents: list[ArtifactFacetAgent]
+    made_by_my_agents: int
+    my_labels: list[ArtifactFacetLabel] | None = Field(
+        default=None, description="The caller's private labels over the filtered rows; null for an agent credential."
+    )
+    total: int
 
 
 class ArtifactTagCount(_Out):
@@ -162,6 +266,16 @@ class ArtifactTagsResponse(_Out):
 class ArtifactTagsUpdateResponse(_Out):
     artifact_id: str
     tags: list[str]
+
+
+class ArtifactPersonMatch(_Out):
+    user_id: str
+    email: str
+    name: str | None = None
+
+
+class ArtifactPeopleSearchResponse(_Out):
+    data: list[ArtifactPersonMatch]
 
 
 class ArtifactByShareResponse(_Out):
@@ -194,6 +308,8 @@ class ArtifactVersion(_Out):
     source_bytes: int | None = None
     html_sha256: str | None = None
     design_system_ref: str | None = None
+    content_system_ref: str | None = None
+    content_system_digest: str | None = None
     queries_key: str | None = None
     queries_hash: str | None = None
     summary: str | None = None
@@ -413,8 +529,64 @@ class ArtifactCodeReview(_Out):
 
 
 # ---------------------------------------------------------------------------
+# Ask Agnes in Artifacts, phase 1 — agent read surface
+# ---------------------------------------------------------------------------
+class ArtifactContentResponse(_Out):
+    artifact_id: str
+    title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")
+    share_id: str | None = None
+    url: str | None = Field(default=None, description="Reader link; null when no reader host is configured.")
+    version: int | None = None
+    representation: str
+    sha256: str
+    total_chars: int
+    offset: int
+    truncated: bool
+    next_offset: int | None = Field(
+        default=None,
+        description=(
+            "Where the next page starts, on the original text; null once the page reaches the end. "
+            "Page with this, never with offset + len(content)."
+        ),
+    )
+    content: str
+
+
+class ArtifactQueryResult(_Out):
+    artifact_id: str | None = None
+    title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")
+    share_id: str | None = None
+    url: str | None = Field(default=None, description="Reader link; null when no reader host is configured.")
+    name: str
+    mode: str
+    columns: list[Any]
+    rows: list[Any]
+    row_count: int
+    truncated: bool
+    refreshed_at: str | None = None
+    description: str | None = None
+    error: str | None = None
+    stale_seconds: int | None = None
+
+
+# ---------------------------------------------------------------------------
 # comments
 # ---------------------------------------------------------------------------
+class ArtifactCommentMention(_Out):
+    user_id: str
+    name: str | None = None
+
+
+class ArtifactMentionablePerson(_Out):
+    user_id: str
+    email: str | None = None
+    name: str | None = None
+
+
+class ArtifactMentionablePeopleResponse(_Out):
+    data: list[ArtifactMentionablePerson]
+
+
 class ArtifactCommentReply(_Out):
     id: str
     thread_id: str | None = None
@@ -422,6 +594,9 @@ class ArtifactCommentReply(_Out):
     author_user_id: str | None = None
     author_name: str | None = None
     created_at: Stamp | None = None
+    mentions: list[ArtifactCommentMention] | None = None
+    artifact_title: str | None = None
+    url: str | None = None
 
 
 class ArtifactCommentThread(_Out):
@@ -440,8 +615,12 @@ class ArtifactCommentThread(_Out):
     status_at: Stamp | None = None
     created_at: Stamp | None = None
     kind: str | None = None
+    origin: str | None = None
     replies: list[ArtifactCommentReply] | None = None
+    mentions: list[ArtifactCommentMention] | None = None
     mine: bool | None = None
+    artifact_title: str | None = None
+    url: str | None = None
 
 
 class ArtifactCommentCounts(_Out):
@@ -565,10 +744,24 @@ class ArtifactOwnerUsage(ArtifactUsageTotals):
     owner_user_id: str
 
 
+class ArtifactStoreStatus(_Out):
+    ok: bool
+    backend: str | None = None
+    endpoint: str | None = None
+    bucket: str | None = None
+    credential_source: str
+    error: Literal["auth", "not_found", "timeout", "unreachable", "misconfigured", "unknown"] | None = None
+    error_class: str | None = None
+    latency_ms: int
+    checked_at: datetime | None = None
+    write_checked: bool = False
+
+
 class ArtifactUsageResponse(_Out):
     owners: list[ArtifactOwnerUsage]
     instance: ArtifactUsageTotals
     bucket: str | None = None
+    store: ArtifactStoreStatus | None = None
 
 
 class SummariesModelInfo(_Out):
@@ -582,6 +775,28 @@ class SummariesSettingsResponse(_Out):
     llm_enabled: bool
     locked_by_env: str | None = None
     model: SummariesModelInfo
+
+
+class CodeReviewModelOption(_Out):
+    id: str
+    label: str
+
+
+class CodeReviewModelsResponse(_Out):
+    provider: str | None = Field(default=None, description="anthropic | openai_compat | vertex; null = none configured")
+    default_model: str | None = Field(default=None, description="the model in the AI settings (used when empty)")
+    current_model: str = Field(description="the saved artifacts.code_review.model; empty = the default")
+    models: list[CodeReviewModelOption]
+    source: str = Field(description="provider (listed live) | curated (derived from the code)")
+
+
+class CodeReviewModelTestResponse(_Out):
+    ok: bool
+    provider: str | None = None
+    model: str | None = None
+    latency_ms: int | None = None
+    reason: str | None = Field(default=None, description="short failure code; null when ok")
+    detail: str
 
 
 class ArtifactsGcResponse(_Out):
@@ -599,6 +814,10 @@ class DesignSystemOut(_Out):
     name: str | None = None
     description: str | None = None
     owner_user_id: str | None = None
+    owner_email: str | None = None
+    guide_url: str | None = Field(
+        default=None, description="Rendered style guide on the reader host; null when no reader host is configured."
+    )
     forked_from: dict[str, Any] | None = None
     next_version: int | None = None
     head_version: int | None = None
@@ -608,6 +827,19 @@ class DesignSystemOut(_Out):
 
 class DesignSystemsListResponse(_Out):
     data: list[DesignSystemOut]
+    reader_host_configured: bool = Field(
+        default=False, description="Whether artifacts.host is set — governs each row's guide_url."
+    )
+
+
+class DesignSystemExampleOut(_Out):
+    slug: str
+    name: str
+    description: str | None = None
+
+
+class DesignSystemExamplesResponse(_Out):
+    data: list[DesignSystemExampleOut]
 
 
 class DesignSystemVersionSummary(_Out):
@@ -630,3 +862,51 @@ class DesignSystemVersionCreated(_Out):
     author_user_id: str | None = None
     created_at: Stamp | None = None
     warnings: list[dict[str, str]]
+
+
+class ArtifactLinkItem(_Out):
+    id: str
+    title: str
+    status: str
+    kind: str = Field(description="reference (found in the document's own links) or related (added by hand).")
+    source_version: int | None = Field(
+        default=None, description="For a reference: the version of the linking artifact the link was found in."
+    )
+    created_at: Stamp | None = None
+
+
+class ArtifactLinksResponse(_Out):
+    related: list[ArtifactLinkItem]
+    references: list[ArtifactLinkItem]
+    referenced_by: list[ArtifactLinkItem]
+
+
+class ArtifactRelatedCreated(_Out):
+    id: str
+    title: str
+    status: str
+    created: bool
+
+
+class ArtifactContextNode(_Out):
+    id: str
+    type: str = Field(description="Node type: artifact or decision.")
+    title: str
+    status: str | None = None
+    outcome: str | None = Field(default=None, description="Decision nodes only: accepted, rejected or deferred.")
+    superseded: bool | None = Field(default=None, description="Decision nodes only: a newer decision replaces it.")
+    is_center: bool
+
+
+class ArtifactContextEdge(_Out):
+    source: str
+    target: str
+    kind: str = Field(
+        description="related or reference between artifacts; decision (artifact to decision); "
+        "supersedes (newer decision to older)."
+    )
+
+
+class ArtifactContextResponse(_Out):
+    nodes: list[ArtifactContextNode]
+    edges: list[ArtifactContextEdge]

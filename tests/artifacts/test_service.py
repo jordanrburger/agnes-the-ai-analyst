@@ -238,6 +238,28 @@ def test_a_passage_comment_requires_its_anchor_in_the_version_text(svc):
     assert thread["id"].startswith("pct_") and thread["kind"] == "passage" and thread["status"] == "open"
 
 
+def test_a_passage_comment_accepts_text_a_script_renders(svc):
+    html = (
+        "<table id=t></table><script>"
+        'const rows=[{cs:"Spou\\u0161t\\u011bče bez člověka",en:"Non-human triggers"}];'
+        "</script>"
+    )
+    pub = _create(svc, content={"html": html})
+    thread = svc.create_comment(
+        actor={"user_id": "u1"},
+        artifact_id=pub["id"],
+        version_number=1,
+        selector={"exact": "Spouštěče bez člověka"},
+        body="why?",
+    )
+    assert thread["kind"] == "passage"
+    with pytest.raises(ArtifactError) as exc:
+        svc.create_comment(
+            actor={"user_id": "u1"}, artifact_id=pub["id"], version_number=1, selector={"exact": "absent"}, body="?"
+        )
+    assert exc.value.code == "anchor_not_found"
+
+
 def test_final_freezes_versions_and_comments(svc):
     pub = _create(svc)
     svc.update_settings(actor=U1, artifact_id=pub["id"], status="final")
@@ -415,6 +437,14 @@ def test_oversized_html_is_refused_before_anything_is_stored(make_svc, store):
     assert store.objects == {}
 
 
+def test_oversized_markdown_source_is_refused_before_anything_is_stored(make_svc, store):
+    svc = make_svc(limits=_limits(max_html_bytes=200))
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, content={"html": "<p>hi</p>", "markdown_source": "x" * 500})
+    assert exc.value.code == "too_large" and exc.value.status == 413
+    assert store.objects == {}
+
+
 def test_the_hourly_comment_counter_is_enforced(make_svc):
     svc = make_svc(limits=_limits(max_comments_per_hour=1))
     pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
@@ -458,6 +488,55 @@ def test_html_without_a_markdown_source_stores_no_second_copy(svc, store):
 # -- settings, visibility, password, rotation ----------------------------
 
 
+@pytest.mark.parametrize("kind", ["agent", "co-session", "viewer"])
+def test_a_restricted_principal_never_chooses_the_reminder_agent_even_as_owner(svc, monkeypatch, kind):
+    """review 4113370452: the reminder agent later runs as the HUMAN owner, so
+    only that person (or an admin) may set or change it. A restricted
+    principal — even one at ``owner`` level on an artifact it published —
+    gets ``403 agent_owner_only``; re-sending the stored value stays open."""
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from src.artifacts.service import ArtifactsService
+
+    monkeypatch.setattr(ArtifactsService, "_resolve_reminder_agent", staticmethod(lambda owner, ref: f"agt-{ref}"))
+    pub = _create(svc)
+    principal = {
+        "agent": lambda: AgentPrincipal(
+            session_id="s1",
+            agent_id="a1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            intersection={},
+            caller_user_id="u1",
+            caller_email="u1@example.com",
+        ),
+        "co-session": lambda: SessionPrincipal(
+            session_id="s2", participant_user_ids=["u1"], participant_emails=["u1@example.com"], intersection={}
+        ),
+        "viewer": lambda: DataAppViewerPrincipal(
+            slug="app",
+            app_id="app-1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            viewer_user_id="u1",
+            viewer_email="u1@example.com",
+            intersection={},
+        ),
+    }[kind]()
+    actor = {"id": "u1", "agent_id": "a1", "principal": principal, "level": "owner"}
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=actor, artifact_id=pub["id"], expiry_reminder_agent_id="bot")
+    assert exc.value.code == "agent_owner_only" and exc.value.status == 403
+    # The human owner may; afterwards the principal may re-send, not clear.
+    assert (
+        svc.update_settings(actor=U1, artifact_id=pub["id"], expiry_reminder_agent_id="bot")["expiry_reminder_agent_id"]
+        == "agt-bot"
+    )
+    svc.update_settings(actor=actor, artifact_id=pub["id"], expiry_reminder_agent_id="bot")
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=actor, artifact_id=pub["id"], expiry_reminder_agent_id=None)
+    assert exc.value.code == "agent_owner_only"
+
+
 def test_update_settings_validates_and_refuses_unknown_fields(svc):
     pub = _create(svc)
     updated = svc.update_settings(
@@ -476,6 +555,248 @@ def test_update_settings_validates_and_refuses_unknown_fields(svc):
     with pytest.raises(ArtifactError) as exc:
         svc.update_settings(actor=U1, artifact_id=pub["id"], status="trashed")
     assert exc.value.code == "invalid_content"
+
+
+# -- reader-menu per-item deny-list (migration 0173) ----------------------
+
+
+def test_create_defaults_reader_menu_hidden_to_empty(svc):
+    pub = _create(svc)
+    assert pub["reader_menu_hidden"] == []
+
+
+def test_create_accepts_reader_menu_hidden(svc):
+    pub = _create(svc, reader_menu_hidden=["markdown", "versions"])
+    # Canonical order (``READER_MENU_ITEMS`` order), not input order.
+    assert pub["reader_menu_hidden"] == ["versions", "markdown"]
+
+
+def test_update_settings_round_trips_reader_menu_hidden_in_canonical_order(svc):
+    pub = _create(svc)
+    updated = svc.update_settings(actor=U1, artifact_id=pub["id"], reader_menu_hidden=["markdown", "versions"])
+    assert updated["reader_menu_hidden"] == ["versions", "markdown"]
+    fetched = svc.repo.get(pub["id"])
+    assert fetched["reader_menu_hidden"] == ["versions", "markdown"]
+    # Clearing back to the empty list (show everything) round-trips too.
+    cleared = svc.update_settings(actor=U1, artifact_id=pub["id"], reader_menu_hidden=[])
+    assert cleared["reader_menu_hidden"] == []
+
+
+def test_update_settings_refuses_an_unknown_reader_menu_item(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], reader_menu_hidden=["not_a_real_item"])
+    assert exc.value.code == "invalid_reader_menu_item"
+    assert exc.value.status == 422
+
+
+# -- "Ask Agnes" chat settings (migration 0170, spec §5.2) ----------------
+
+
+@pytest.fixture
+def agents(pg_engine, monkeypatch):
+    """Real agents on the test Postgres, reachable through the factory the
+    service resolves a ``chat_agent_id`` with."""
+    from src.repositories.agents_pg import AgentsPgRepository
+
+    repo = AgentsPgRepository(pg_engine)
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: repo, raising=False)
+    repo.create(id="agt-u1", owner_user_id="u1", name="Mine", slug="mine")
+    repo.create(id="agt-u2", owner_user_id="u2", name="Theirs", slug="theirs")
+    return repo
+
+
+@pytest.fixture
+def chat_switch_on(monkeypatch):
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+
+
+U2_EDITOR = {"id": "u2", "level": "manage"}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"chat_enabled": True}, {"chat_enabled": False}, {"chat_agent_id": "mine"}, {"chat_agent_id": None}],
+)
+def test_chat_settings_are_refused_while_the_instance_switch_is_off(svc, monkeypatch, fields):
+    """``artifacts.chat.enabled`` gates the whole feature, read on every call:
+    with it off, neither chat setting can be written — not even "off"/"clear",
+    so the stored row never moves while the feature is dark."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], **fields)
+    assert exc.value.code == "artifact_chat_disabled" and exc.value.status == 409
+    row = svc.repo.get(pub["id"])
+    assert row["chat_enabled"] is False and row["chat_agent_id"] is None
+
+
+def test_an_editor_may_turn_chat_on_and_off(svc, chat_switch_on):
+    pub = _create(svc)
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_enabled=True)
+    assert svc.repo.get(pub["id"])["chat_enabled"] is True
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_enabled=0)
+    assert svc.repo.get(pub["id"])["chat_enabled"] is False
+
+
+def test_chat_agent_id_pins_an_agent_the_setting_user_owns_by_slug_or_id(svc, chat_switch_on, agents):
+    pub = _create(svc)
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_agent_id="theirs")
+    assert svc.repo.get(pub["id"])["chat_agent_id"] == "agt-u2"
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id="agt-u1")
+    assert svc.repo.get(pub["id"])["chat_agent_id"] == "agt-u1"
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id=None)
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
+def test_chat_agent_id_refuses_an_agent_the_setting_user_does_not_own(svc, chat_switch_on, agents):
+    """Ownership, not runnability: an agent granted to the setter (or owned
+    by the artifact's owner) does not qualify — ``403 chat_agent_not_owned``."""
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_agent_id="agt-u1")
+    assert exc.value.code == "chat_agent_not_owned" and exc.value.status == 403
+    # The artifact's owner naming the Editor's agent by id is refused the same way.
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id="agt-u2")
+    assert exc.value.code == "chat_agent_not_owned" and exc.value.status == 403
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
+@pytest.mark.parametrize("ref", ["no-such-agent", "", "   ", 42])
+def test_chat_agent_id_refuses_an_agent_that_does_not_resolve(svc, chat_switch_on, agents, ref):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id=ref)
+    assert exc.value.code == "invalid_chat_agent" and exc.value.status == 422
+
+
+def test_chat_agent_id_refuses_a_soft_deleted_agent(svc, chat_switch_on, agents):
+    agents.soft_delete("agt-u1")
+    pub = _create(svc)
+    for ref in ("mine", "agt-u1"):
+        with pytest.raises(ArtifactError) as exc:
+            svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id=ref)
+        assert exc.value.code == "invalid_chat_agent" and exc.value.status == 422
+
+
+def test_chat_agent_id_refuses_the_scratch_preview_agent(svc, chat_switch_on, agents):
+    """The template builder's hidden ``status='scratch'`` agent is owned by the
+    person, but its instructions are rewritten on every preview — a pin to it
+    would silently change meaning, so it is not a pinnable agent."""
+    agents.create(id="agt-scratch", owner_user_id="u1", name="Preview", slug="preview", status="scratch")
+    pub = _create(svc)
+    for ref in ("preview", "agt-scratch"):
+        with pytest.raises(ArtifactError) as exc:
+            svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id=ref)
+        assert exc.value.code == "invalid_chat_agent" and exc.value.status == 422
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
+def test_an_agent_deleted_while_the_pin_is_written_leaves_no_stale_pin(svc, chat_switch_on, agents):
+    """The pin is resolved, then written in a separate statement. An agent
+    delete (and its cascade unpin) that commits in between must not leave the
+    row naming a deleted agent: the service re-checks after its write."""
+    pub = _create(svc)
+    write = svc._write_settings
+
+    def delete_then_write(*args, **kwargs):
+        agents.soft_delete("agt-u1")
+        assert svc.repo.clear_chat_agent("agt-u1") == 0  # the cascade ran before our write
+        return write(*args, **kwargs)
+
+    svc._write_settings = delete_then_write
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id="mine")
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
+@pytest.mark.parametrize("kind", ["agent", "co-session", "viewer"])
+def test_a_restricted_principal_never_pins_the_chat_agent(svc, chat_switch_on, agents, kind):
+    """Same rule as the reminder agent: an agent / co-session / data-app
+    viewer principal is not a person who owns agents, so it may neither set
+    nor clear the pin — even at ``owner`` level. ``chat_enabled`` stays open
+    to it like every other plain toggle."""
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+
+    pub = _create(svc)
+    principal = {
+        "agent": lambda: AgentPrincipal(
+            session_id="s1",
+            agent_id="agt-u1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            intersection={},
+            caller_user_id="u1",
+            caller_email="u1@example.com",
+        ),
+        "co-session": lambda: SessionPrincipal(
+            session_id="s2", participant_user_ids=["u1"], participant_emails=["u1@example.com"], intersection={}
+        ),
+        "viewer": lambda: DataAppViewerPrincipal(
+            slug="app",
+            app_id="app-1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            viewer_user_id="u1",
+            viewer_email="u1@example.com",
+            intersection={},
+        ),
+    }[kind]()
+    actor = {"id": "u1", "agent_id": "agt-u1", "principal": principal, "level": "owner"}
+    for ref in ("mine", None):
+        with pytest.raises(ArtifactError) as exc:
+            svc.update_settings(actor=actor, artifact_id=pub["id"], chat_agent_id=ref)
+        assert exc.value.code == "chat_agent_not_owned" and exc.value.status == 403
+    svc.update_settings(actor=actor, artifact_id=pub["id"], chat_enabled=True)
+    assert svc.repo.get(pub["id"])["chat_enabled"] is True
+
+
+def test_chat_settings_are_returned_with_availability_and_the_agent_name(svc, chat_switch_on, agents, monkeypatch):
+    """The surfaces release (spec §5.2): every returned artifact carries
+    ``chat_enabled`` and ``chat_agent_id`` as stored, ``chat_agent_name``
+    resolved server-side (an Editor who does not own the pinned agent
+    cannot look it up), and ``chat_available`` — the instance switch AND
+    the artifact's opt-in, so a reader-side surface needs one flag."""
+    pub = _create(svc)
+    fresh = svc._decorated(svc.repo.get(pub["id"]))
+    assert fresh["chat_enabled"] is False and fresh["chat_available"] is False
+    assert fresh["chat_agent_id"] is None and fresh["chat_agent_name"] is None
+
+    out = svc.update_settings(actor=U1, artifact_id=pub["id"], chat_enabled=True, chat_agent_id="mine")
+    assert out["chat_enabled"] is True and out["chat_available"] is True
+    assert out["chat_agent_id"] == "agt-u1" and out["chat_agent_name"] == "Mine"
+
+    # The switch is read per call: off, the row is unchanged but nothing is
+    # usable right now.
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    dark = svc._decorated(svc.repo.get(pub["id"]))
+    assert dark["chat_enabled"] is True and dark["chat_available"] is False
+
+
+def test_chat_agent_name_is_null_when_the_pinned_agent_is_gone(svc, chat_switch_on, agents):
+    """A stale pin (the agent was deleted and the cascade missed, or the
+    agents table is unreadable) shows no name rather than failing the
+    artifact read; the id stays so a manager can still clear it."""
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id="mine")
+    agents.soft_delete("agt-u1")
+    out = svc._decorated(svc.repo.get(pub["id"]))
+    assert out["chat_agent_id"] == "agt-u1" and out["chat_agent_name"] is None
+
+
+def test_clear_chat_agent_unpins_every_artifact_naming_that_agent(svc, chat_switch_on, agents):
+    """The repository half of the agent-delete cascade: the pin is FK-less,
+    so this is what clears it — only where it equals the id, and it says how
+    many rows moved."""
+    a, b, c = _create(svc), _create(svc), _create(svc)
+    svc.update_settings(actor=U1, artifact_id=a["id"], chat_agent_id="mine")
+    svc.update_settings(actor=U1, artifact_id=b["id"], chat_agent_id="mine")
+    svc.update_settings(actor=U2_EDITOR, artifact_id=c["id"], chat_agent_id="theirs")
+    assert svc.repo.clear_chat_agent("agt-u1") == 2
+    assert svc.repo.get(a["id"])["chat_agent_id"] is None
+    assert svc.repo.get(b["id"])["chat_agent_id"] is None
+    assert svc.repo.get(c["id"])["chat_agent_id"] == "agt-u2"
+    assert svc.repo.clear_chat_agent("agt-u1") == 0
 
 
 def test_final_can_be_reopened_and_then_accepts_versions_again(svc):
@@ -579,6 +900,106 @@ def test_trash_restore_round_trip(svc):
     with pytest.raises(ArtifactError) as exc:
         svc.restore(actor=U1, artifact_id=pub["id"])
     assert exc.value.code == "invalid_state"
+
+
+# -- expiry lifecycle (Task 10) ------------------------------------------
+
+
+def test_expiry_refused_on_draft(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], expires_at="2026-12-31")
+    assert exc.value.code == "expiry_requires_final" and exc.value.status == 422
+
+
+def test_final_and_expiry_in_one_request(svc):
+    from datetime import UTC
+
+    pub = _create(svc)
+    updated = svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    assert updated["status"] == "final"
+    assert updated["expires_at"].astimezone(UTC).isoformat() == "2027-01-01T00:00:00+00:00"
+
+
+def test_reopen_clears_expiry(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    reopened = svc.update_settings(actor=U1, artifact_id=pub["id"], status="draft")
+    assert reopened["status"] == "draft" and reopened["expires_at"] is None
+
+
+def test_trash_clears_expiry(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    trashed = svc.trash(actor=U1, artifact_id=pub["id"])
+    assert trashed["status"] == "trashed" and trashed["expires_at"] is None
+
+
+def test_restore_leaves_no_expiry(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    svc.trash(actor=U1, artifact_id=pub["id"])
+    restored = svc.restore(actor=U1, artifact_id=pub["id"])
+    assert restored["status"] == "draft" and restored["expires_at"] is None
+
+
+def test_parse_expiry_date_only_is_next_day_utc():
+    from src.artifacts.service import parse_expiry
+
+    assert parse_expiry("2026-12-31").isoformat() == "2027-01-01T00:00:00+00:00"
+
+
+def test_explicit_none_clears_omitted_keeps(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    kept = svc.update_settings(actor=U1, artifact_id=pub["id"], title="Still final")
+    assert kept["expires_at"] is not None
+    cleared = svc.update_settings(actor=U1, artifact_id=pub["id"], expires_at=None)
+    assert cleared["expires_at"] is None
+    assert cleared["status"] == "final"
+
+
+# -- presentation mode (fix round 2) -------------------------------------
+
+
+def test_presentation_defaults_to_available(svc):
+    pub = _create(svc)
+    assert pub["presentation"] == "available"
+
+
+def test_an_author_deck_opens_as_a_presentation_by_default(svc):
+    deck = '<section class="slide"><h1>A</h1></section><section class="slide"><h1>B</h1></section>'
+    pub = _create(svc, content={"html": deck})
+    assert pub["presentation"] == "start"
+
+
+def test_a_later_version_never_changes_the_presentation_setting(svc):
+    pub = _create(svc)
+    deck = '<section class="slide">A</section><section class="slide">B</section>'
+    svc.submit_version(
+        actor=U1,
+        artifact_id=pub["id"],
+        content={"html": deck},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+    )
+    assert svc.repo.get(pub["id"])["presentation"] == "available"
+
+
+@pytest.mark.parametrize("mode", ["off", "available", "start"])
+def test_presentation_set_each_value(svc, mode):
+    pub = _create(svc)
+    updated = svc.update_settings(actor=U1, artifact_id=pub["id"], presentation=mode)
+    assert updated["presentation"] == mode
+
+
+def test_presentation_invalid_value_is_422(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], presentation="weird")
+    assert exc.value.code == "invalid_presentation" and exc.value.status == 422
 
 
 def test_purge_deletes_the_rows_and_queues_every_blob_in_one_go(svc, store):
@@ -966,6 +1387,32 @@ def test_the_export_counter_is_charged_only_for_a_named_client(make_svc):
     svc.export_markdown(pub["id"])  # unmetered without a client key
 
 
+def test_charge_export_shares_the_export_counter(make_svc):
+    """``charge_export`` is the counter ``export_markdown`` charges — one
+    budget per artifact per client, whichever surface spends it."""
+    svc = make_svc(limits=_limits(max_exports_per_hour=1))
+    pub = _create(svc, content={"markdown": "# Hello\n"})
+    svc.charge_export(pub["id"], "u-9")
+    with pytest.raises(ArtifactError) as exc:
+        svc.export_markdown(pub["id"], client_key="u-9")
+    assert exc.value.code == "quota_exceeded"
+
+
+def test_charge_export_once_per_key_charges_one_unit_per_key_per_hour(make_svc):
+    svc = make_svc(limits=_limits(max_exports_per_hour=2))
+    pub = _create(svc, content={"markdown": "# Hello\n"})
+    svc.charge_export(pub["id"], "u-9", once_per="v1:agent")
+    svc.charge_export(pub["id"], "u-9", once_per="v1:agent")  # a second page: free
+    svc.charge_export(pub["id"], "u-9", once_per="v2:agent")  # another version: charged
+    with pytest.raises(ArtifactError) as exc:
+        svc.charge_export(pub["id"], "u-9", once_per="v1:source")
+    assert exc.value.code == "quota_exceeded"
+    # A refused charge leaves no dedup mark behind: the same read is refused
+    # again, never served free on the retry.
+    with pytest.raises(ArtifactError):
+        svc.charge_export(pub["id"], "u-9", once_per="v1:source")
+
+
 # -- design-system provenance -------------------------------------------
 
 
@@ -987,13 +1434,13 @@ def _design_system(svc, *, versions: int = 1) -> str:
     return design["id"]
 
 
-def test_a_design_system_ref_is_validated_once_at_submit_time(svc):
+def test_a_design_system_ref_is_stored_canonical_and_survives_deletion(svc):
     ds_id = _design_system(svc)
     pub = _create(svc, design_system_ref=f"{ds_id}@1")
     assert pub["design_system_ref"] == f"{ds_id}@1"
     assert svc.repo.get_version(pub["id"], 1)["design_system_ref"] == f"{ds_id}@1"
-    # a slug resolves too, and provenance survives the design system's deletion
-    assert _create(svc, design_system_ref="agnes-brand@1")["design_system_ref"] == "agnes-brand@1"
+    assert svc.repo.get_version(pub["id"], 1)["design_system_ref_state"] == "resolved"
+    assert _create(svc, design_system_ref="agnes-brand@1")["design_system_ref"] == f"{ds_id}@1"
     svc.design_systems.delete(ds_id)
     assert svc.repo.get(pub["id"])["design_system_ref"] == f"{ds_id}@1"
 
@@ -1006,14 +1453,151 @@ def test_a_bad_design_system_ref_is_refused(svc):
         assert exc.value.code == "design_system_invalid" and exc.value.status == 422
 
 
-def test_a_live_version_without_a_design_system_clears_the_artifacts_ref(svc):
-    ds_id = _design_system(svc)
-    pub = _create(svc, design_system_ref=f"{ds_id}@1")
-    _submit(svc, pub)
+def _named_design_system(svc, slug: str, *, versions: int = 1) -> str:
+    repo = svc.design_systems
+    design = repo.create(slug=slug, name=slug, description=None, owner_user_id="u1")
+    for _ in range(versions):
+        with repo.engine.begin() as conn:
+            number = repo.allocate_version_number(conn, design["id"])
+            repo.add_version(
+                conn,
+                design["id"],
+                number,
+                bundle_key=f"design-systems/{design['id']}/v{number}/bundle.json",
+                bundle_sha256="0" * 64,
+                bundle_bytes=2,
+                author_user_id="u1",
+            )
+    return design["id"]
+
+
+def test_an_omitted_design_system_is_inherited_from_the_base_version(svc):
+    a = _named_design_system(svc, "brand-a")
+    b = _named_design_system(svc, "brand-b")
+    pub = _create(svc, design_system_ref=f"{a}@1")
+    v2 = _submit(svc, pub)
+    assert v2["design_system_ref"] == f"{a}@1"
+    v3 = _submit(svc, pub, base_version=2, design_system_ref=f"{b}@1")
+    assert v3["design_system_ref"] == f"{b}@1"
+    v4 = _submit(svc, pub, base_version=1)
+    assert v4["design_system_ref"] == f"{a}@1"
+    assert svc.repo.get(pub["id"])["design_system_ref"] == f"{a}@1"
+
+
+def test_an_explicit_clear_removes_the_design_system_and_keeps_the_document(svc, store):
+    from src.artifacts.service import RefChange
+
+    a = _named_design_system(svc, "brand-a")
+    pub = _create(svc, design_system_ref=f"{a}@1")
+    v2 = _submit(svc, pub, content={"html": "<p>kept</p>"}, design_system_ref=RefChange("clear"))
+    assert v2["design_system_ref"] is None and v2["design_system_ref_state"] is None
     assert svc.repo.get(pub["id"])["design_system_ref"] is None
+    assert b"kept" in store.get_bytes(v2["html_key"])
+    assert _submit(svc, pub, base_version=2)["design_system_ref"] is None
 
 
-# -- reader urls and usage ----------------------------------------------
+def test_an_inherited_design_system_that_is_gone_refuses_the_publish_atomically(svc, store):
+    from src.artifacts.service import RefChange
+
+    a = _named_design_system(svc, "brand-a")
+    pub = _create(svc, design_system_ref=f"{a}@1")
+    svc.design_systems.delete(a)
+    blobs = dict(store.objects)
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "design_system_unavailable" and exc.value.status == 409
+    assert store.objects == blobs
+    assert [v["number"] for v in svc.repo.list_versions(pub["id"], states=("live", "reserved"))] == [1]
+    assert _submit(svc, pub, design_system_ref=RefChange("clear"))["design_system_ref"] is None
+
+
+def test_an_unresolved_inherited_design_system_refuses_the_publish(svc, pg_engine):
+    import sqlalchemy as sa
+
+    a = _named_design_system(svc, "brand-a")
+    pub = _create(svc, design_system_ref=f"{a}@1")
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_versions SET design_system_ref = 'brand-a@1', design_system_ref_state = 'unresolved' "
+                "WHERE artifact_id = :id"
+            ),
+            {"id": pub["id"]},
+        )
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "design_system_unavailable"
+    assert _submit(svc, pub, design_system_ref=f"{a}@1")["design_system_ref"] == f"{a}@1"
+
+
+def test_the_artifacts_design_system_ref_follows_the_served_head(svc):
+    a = _named_design_system(svc, "brand-a")
+    b = _named_design_system(svc, "brand-b")
+    c = _named_design_system(svc, "brand-c")
+    pub = _create(svc, design_system_ref=f"{a}@1")
+    _submit(svc, pub, design_system_ref=f"{b}@1")
+    assert svc.repo.get(pub["id"])["design_system_ref"] == f"{b}@1"
+    svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=1)
+    assert svc.repo.get(pub["id"])["design_system_ref"] == f"{a}@1"
+    _submit(svc, pub, base_version=2, design_system_ref=f"{c}@1")
+    assert svc.repo.get(pub["id"])["head_version"] == 1
+    assert svc.repo.get(pub["id"])["design_system_ref"] == f"{a}@1"
+    svc.set_head(actor=U1, artifact_id=pub["id"], mode="latest")
+    assert svc.repo.get(pub["id"])["design_system_ref"] == f"{c}@1"
+    svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=2)
+    assert svc.repo.get(pub["id"])["design_system_ref"] == f"{c}@1"
+
+
+def _during_upload_of(store, monkeypatch, version: int, action):
+    original = store.put_bytes
+    fired = {"done": False}
+
+    def put_bytes(key, data, md5):
+        if not fired["done"] and f"/v{version}/" in key:
+            fired["done"] = True
+            action()
+        return original(key, data, md5)
+
+    monkeypatch.setattr(store, "put_bytes", put_bytes)
+    return fired
+
+
+def test_a_late_finalize_through_the_service_never_relabels_the_head(svc, store, monkeypatch):
+    a = _named_design_system(svc, "brand-a")
+    b = _named_design_system(svc, "brand-b")
+    pub = _create(svc)
+    fired = _during_upload_of(
+        store, monkeypatch, 2, lambda: _submit(svc, pub, design_system_ref=f"{b}@1", content={"html": "<p>v3</p>"})
+    )
+    late = _submit(svc, pub, design_system_ref=f"{a}@1")
+    assert fired["done"] and late["number"] == 2
+    artifact = svc.repo.get(pub["id"])
+    assert artifact["head_version"] == 3
+    assert artifact["design_system_ref"] == f"{b}@1"
+
+
+def test_a_design_system_deleted_during_the_upload_refuses_the_publish(svc, store, monkeypatch):
+    a = _named_design_system(svc, "brand-a")
+    pub = _create(svc, design_system_ref=f"{a}@1")
+    _during_upload_of(store, monkeypatch, 2, lambda: svc.design_systems.delete(a))
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "design_system_unavailable"
+    assert [v["number"] for v in svc.repo.list_versions(pub["id"], states=("live", "reserved"))] == [1]
+    assert not [key for key in store.objects if "/v2/" in key]
+    assert svc.repo.get(pub["id"])["head_version"] == 1
+
+
+def test_overlapping_publishes_each_inherit_their_own_base(svc, store, monkeypatch):
+    a = _named_design_system(svc, "brand-a")
+    b = _named_design_system(svc, "brand-b")
+    pub = _create(svc, design_system_ref=f"{a}@1")
+    _submit(svc, pub, design_system_ref=f"{b}@1")
+    inner: dict = {}
+    _during_upload_of(store, monkeypatch, 3, lambda: inner.update(_submit(svc, pub, base_version=2)))
+    outer = _submit(svc, pub, base_version=1)
+    assert outer["number"] == 3 and outer["design_system_ref"] == f"{a}@1"
+    assert inner["number"] == 4 and inner["design_system_ref"] == f"{b}@1"
 
 
 def test_reader_urls_cover_the_five_reader_entry_points(svc):
@@ -1201,6 +1785,211 @@ def test_a_version_without_queries_carries_no_queries_object(svc, store, catalog
     version = svc.repo.get_version(pub["id"], 1)
     assert version["queries_key"] is None and version["queries_hash"] is None
     assert not [k for k in store.objects if k.endswith("queries.json")]
+
+
+def _submit(svc, pub, **over):
+    kwargs = {
+        "actor": U1,
+        "artifact_id": pub["id"],
+        "content": {"html": "<p>b</p>"},
+        "note": None,
+        "base_version": 1,
+        "title": None,
+        "design_system_ref": None,
+    }
+    kwargs.update(over)
+    return svc.submit_version(**kwargs)
+
+
+def test_a_version_published_without_queries_keeps_the_base_versions_bundle(svc, store, catalog):
+    """Omitting ``queries`` means "unchanged", not "none": the base version's
+    ``queries.json`` is carried forward unchanged (re-serialized canonically,
+    so a canonical original comes out identical). An Editor fixing a
+    typo — or an agent folding in a comment, which cannot even see the
+    bundle while ``data_mode`` is ``none`` — never erases the live data."""
+    pub = _create(svc, queries=_QUERIES)
+    v1 = svc.repo.get_version(pub["id"], 1)
+    v2 = _submit(svc, pub)
+    assert v2["queries_key"] and v2["queries_key"] != v1["queries_key"]
+    assert store.objects[v2["queries_key"]] == store.objects[v1["queries_key"]]
+    assert v2["queries_hash"] == v1["queries_hash"]
+    assert json.loads(store.objects[v2["queries_key"]])["queries"][0]["name"] == "revenue"
+
+
+def test_the_carry_forward_does_not_depend_on_the_data_mode(svc, store, catalog):
+    pub = _create(svc, queries=_QUERIES)
+    svc.repo.set_data_settings(pub["id"], data_mode="none")
+    v2 = _submit(svc, pub)
+    assert json.loads(store.objects[v2["queries_key"]])["queries"][0]["name"] == "revenue"
+
+
+def test_an_explicit_empty_bundle_still_removes_the_queries(svc, store, catalog):
+    """`[]` is the removal: no `queries.json` object for the new version."""
+    pub = _create(svc, queries=_QUERIES)
+    v2 = _submit(svc, pub, queries=[])
+    assert v2["queries_key"] is None
+    assert len([k for k in store.objects if k.endswith("queries.json")]) == 1  # v1's only
+
+
+def test_a_sent_bundle_replaces_the_base_versions(svc, store, catalog):
+    pub = _create(svc, queries=_QUERIES)
+    v2 = _submit(svc, pub, queries=[{"name": "other", "sql": "SELECT 2 AS n FROM orders"}])
+    assert [q["name"] for q in json.loads(store.objects[v2["queries_key"]])["queries"]] == ["other"]
+
+
+def test_a_base_version_without_queries_carries_none_forward(svc, store, catalog):
+    pub = _create(svc)
+    v2 = _submit(svc, pub)
+    assert v2["queries_key"] is None and v2["queries_hash"] is None
+    assert not [k for k in store.objects if k.endswith("queries.json")]
+
+
+def test_a_base_bundle_the_store_cannot_return_refuses_the_publish(svc, store, catalog):
+    """A key with no bytes behind it is a failed read, not "no bundle":
+    publishing would erase the queries for good, so the submit is refused
+    with a retryable 503 and nothing is written."""
+    pub = _create(svc, queries=_QUERIES)
+    v1 = svc.repo.get_version(pub["id"], 1)
+    del store.objects[v1["queries_key"]]
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "queries_unavailable" and exc.value.status == 503
+    assert svc.repo.get_version(pub["id"], 2) is None
+
+
+def test_a_store_that_raises_on_the_base_bundle_refuses_the_publish(svc, store, catalog, monkeypatch):
+    """A store outage is not an absence either: typed 503, nothing written."""
+    pub = _create(svc, queries=_QUERIES)
+
+    def _boom(key):
+        raise RuntimeError("object store down")
+
+    monkeypatch.setattr(store, "get_bytes", _boom)
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "queries_unavailable" and exc.value.status == 503
+    monkeypatch.undo()
+    assert svc.repo.get_version(pub["id"], 2) is None
+
+
+def test_an_unparseable_base_bundle_is_invalid_queries_not_silently_dropped(svc, store, catalog):
+    pub = _create(svc, queries=_QUERIES)
+    v1 = svc.repo.get_version(pub["id"], 1)
+    store.objects[v1["queries_key"]] = b"{not json"
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "invalid_queries" and exc.value.status == 422
+    assert svc.repo.get_version(pub["id"], 2) is None
+    # A bundle sent with the version replaces the broken one and publishes.
+    v2 = _submit(svc, pub, queries=[{"name": "other", "sql": "SELECT 2 AS n FROM orders"}])
+    assert v2["number"] == 2
+
+
+@pytest.mark.parametrize("stored", [b"null", b"[]", b"{}", b'{"schema": 1, "queries": []}'])
+def test_a_base_bundle_that_parses_to_nothing_is_invalid_queries_not_no_bundle(svc, store, catalog, stored):
+    """A base row WITH a `queries_key` inherits a NON-EMPTY manifest. Bytes
+    that decode to `null`, an empty list or an empty document are not "no
+    bundle" — a version was recorded as carrying queries — so the publish is
+    refused (422) rather than quietly published without them."""
+    pub = _create(svc, queries=_QUERIES)
+    v1 = svc.repo.get_version(pub["id"], 1)
+    store.objects[v1["queries_key"]] = stored
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "invalid_queries" and exc.value.status == 422
+    assert svc.repo.get_version(pub["id"], 2) is None
+
+
+def test_every_coded_error_is_in_the_code_status_catalog():
+    """`CODE_STATUS` is what the CLI and MCP map a code back to a status
+    with; a `_Coded` subclass missing from it answers with the wrong
+    status over those boundaries."""
+    from src.artifacts import errors
+
+    def subclasses(cls):
+        for sub in cls.__subclasses__():
+            yield sub
+            yield from subclasses(sub)
+
+    coded = {cls for cls in subclasses(errors._Coded) if cls.__module__ == errors.__name__}
+    assert coded, "no _Coded subclasses found"
+    for cls in coded:
+        assert errors.CODE_STATUS.get(cls.CODE) == cls.STATUS, f"{cls.__name__} ({cls.CODE}) is not in CODE_STATUS"
+    assert errors.CODE_STATUS["queries_unavailable"] == 503
+
+
+def test_the_base_row_is_read_once_so_a_deletion_in_between_cannot_drop_the_bundle(svc, store, catalog, monkeypatch):
+    """The row that passed `base_version` validation is the row whose bundle
+    is inherited. Read twice, a non-head base deleted between the reads
+    came back as "missing" and was taken for "no bundle" — the queries were
+    lost. Here v1 is deleted the moment it is first read: the submit still
+    carries v1's queries, and never reads the row again."""
+    pub = _create(svc, queries=_QUERIES)
+    _submit(svc, pub, queries=[{"name": "other", "sql": "SELECT 2 AS n FROM orders"}])  # v2 is the head
+    real = svc.repo.get_version
+    reads: list[int] = []
+
+    def read_then_delete(artifact_id, number):
+        row = real(artifact_id, number)
+        if number == 1:
+            reads.append(number)
+            svc._delete_version_rows(artifact_id, 1, recompute_head=False)
+        return row
+
+    monkeypatch.setattr(svc.repo, "get_version", read_then_delete)
+    v3 = _submit(svc, pub, base_version=1)
+    monkeypatch.undo()
+    assert reads == [1]
+    assert json.loads(store.objects[v3["queries_key"]])["queries"][0]["name"] == "revenue"
+
+
+def test_require_head_refuses_a_base_that_is_no_longer_the_latest(svc, store, catalog):
+    """Opt-in for a flow that must not publish over someone else's edit (an
+    agent folding in a comment while another Editor publishes): with
+    `require_head`, a base that is no longer the latest version is a typed
+    409 naming the current head, and nothing is written."""
+    pub = _create(svc)
+    _submit(svc, pub)  # v2 by another Editor, after the agent read v1
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, base_version=1, require_head=True)
+    assert exc.value.code == "base_not_head" and exc.value.status == 409
+    assert exc.value.as_dict()["head_version"] == 2
+    assert svc.repo.get_version(pub["id"], 3) is None
+
+
+def test_require_head_publishes_when_the_base_is_the_latest(svc, store, catalog):
+    pub = _create(svc)
+    _submit(svc, pub)
+    v3 = _submit(svc, pub, base_version=2, require_head=True)
+    assert v3["number"] == 3 and v3["state"] == "live"
+
+
+def test_require_head_means_the_latest_version_not_the_pinned_one(svc, store, catalog):
+    """A pinned head is what the link SHOWS; what an edit must not overwrite
+    is the latest published version."""
+    pub = _create(svc)
+    _submit(svc, pub)
+    svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=1)
+    v3 = _submit(svc, pub, base_version=2, require_head=True)
+    assert v3["number"] == 3
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, base_version=1, require_head=True)
+    assert exc.value.code == "base_not_head" and exc.value.as_dict()["head_version"] == 3
+
+
+def test_without_require_head_a_non_head_base_still_publishes(svc, store, catalog):
+    pub = _create(svc)
+    _submit(svc, pub)
+    assert _submit(svc, pub, base_version=1)["number"] == 3
+
+
+def test_the_carry_forward_follows_the_base_version_not_the_latest(svc, store, catalog):
+    """``base_version`` is what the edit was built against; its bundle is the
+    one that is "unchanged"."""
+    pub = _create(svc, queries=_QUERIES)
+    _submit(svc, pub, queries=[{"name": "other", "sql": "SELECT 2 AS n FROM orders"}])
+    v3 = _submit(svc, pub, base_version=1)
+    assert json.loads(store.objects[v3["queries_key"]])["queries"][0]["name"] == "revenue"
 
 
 def test_invalid_queries_leave_no_artifact_behind(svc, catalog):
@@ -1485,3 +2274,554 @@ def test_a_share_and_a_data_settings_change_cannot_both_pass_against_the_old_sta
     assert outcomes == {first: "ok", second: "audience_exceeded"}
     stored = svc.repo.get(pub["id"])
     assert audience_covers(stored, [r["group_id"] for r in grants.rows])
+
+
+# -- card ⟺ write parity (#3018, review rounds 5–8) --------------------------
+#
+# The approval card in chat previews an artifact write from the same dry run
+# the write itself runs first. This table pins the two together on the REAL
+# write path: for each payload, (a) the card lists refusals exactly when the
+# write raises, and (b) every value the card shows is the value the write
+# stored. Input-level cases only: what needs the artifact's own state (the
+# anchor's presence in the version text, quotas, authority) is the write's
+# alone, and the card cannot — and does not claim to — know it.
+
+_EMOJI = "\U0001f600"
+
+_COMMENT_CASES = {
+    "document-messy-title": ({"body": "Looks right.", "title": "  Round   1 "}, True),
+    "passage-with-context": (
+        {"body": "?", "quote": "Revenue grew", "version": 1, "prefix": "", "suffix": " 12%"},
+        True,
+    ),
+    "passage-context-too-long": ({"body": "?", "quote": "Revenue grew", "version": 1, "prefix": "p" * 513}, False),
+    "passage-without-version": ({"body": "?", "quote": "Revenue grew"}, False),
+    "passage-body-too-long": ({"body": "b" * 10_001, "quote": "Revenue grew", "version": 1}, False),
+    "document-over-byte-cap": ({"body": _EMOJI * 70_000}, False),
+    "document-nul": ({"body": "a\x00b"}, False),
+    "document-blank": ({"body": "   "}, False),
+    "document-title-too-long": ({"body": "b", "title": "t" * 201}, False),
+}
+
+_VERSION_CASES = {
+    "case-variant-keywords-whitespace-summary": (
+        {"markdown": "# v2", "summary": "  S  ", "keywords": ["Budget", "budget", " Q3 "]},
+        True,
+    ),
+    "valid-queries": ({"markdown": "# v2", "queries": [{"name": "a", "sql": " SELECT 1 ", "max_rows": 7}]}, True),
+    "too-many-queries": (
+        {"markdown": "# v2", "queries": [{"name": f"q{i}", "sql": "SELECT 1"} for i in range(51)]},
+        False,
+    ),
+    "disallowed-sql": ({"markdown": "# v2", "queries": [{"name": "f", "sql": "SELECT * FROM read_csv('x')"}]}, False),
+    "bad-query-name": ({"markdown": "# v2", "queries": [{"name": "Bad-Name", "sql": "SELECT 1"}]}, False),
+    "note-too-long": ({"markdown": "# v2", "note": "n" * 501}, False),
+    "summary-too-long": ({"markdown": "# v2", "summary": "s" * 2001}, False),
+    "too-many-keywords": ({"markdown": "# v2", "keywords": [f"k{i}" for i in range(21)]}, False),
+    "both-bodies": ({"markdown": "# v2", "html": "<p>x</p>"}, False),
+    "html-with-source": ({"html": "<p>x</p>", "markdown_source": "# src"}, True),
+}
+
+
+def _card(monkeypatch, svc, pub, tool, args):
+    from app.artifacts import access
+    from app.chat import approval_preview as ap
+
+    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: svc.repo.get(pub["id"]))
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: "manage")
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: _config())
+    monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: svc.repo)
+    monkeypatch.setattr("src.repositories.table_registry_repo", list)
+    return ap.build_artifact_preview(f"mcp__agnes__{tool}", {"artifact_id": pub["id"], **args}, {"id": "u1"})
+
+
+@pytest.mark.parametrize("case", sorted(_COMMENT_CASES), ids=sorted(_COMMENT_CASES))
+def test_the_approval_card_agrees_with_the_real_comment_write(svc, monkeypatch, case):
+    args, accepted = _COMMENT_CASES[case]
+    pub = _create(svc, content={"html": "<p>Revenue grew 12% in Q3</p>"})
+    card = _card(monkeypatch, svc, pub, "artifact_comment", args)
+
+    selector = (
+        {"exact": args["quote"], "prefix": args.get("prefix", ""), "suffix": args.get("suffix", "")}
+        if "quote" in args
+        else None
+    )
+    write = {
+        "actor": U1,
+        "artifact_id": pub["id"],
+        "body": args["body"],
+        "selector": selector,
+        "version_number": args.get("version"),
+        "title": args.get("title"),
+    }
+    if not accepted:
+        assert card["refusals"], f"{case}: the write refuses but the card shows nothing"
+        with pytest.raises(ArtifactError):
+            svc.create_comment(**write)
+        return
+    assert card["refusals"] == [], f"{case}: the card refuses what the write accepts"
+    thread = svc.create_comment(**write)
+    stored = svc.get_comment(actor=U1, artifact_id=pub["id"], thread_id=thread["id"])
+    assert card["body"] == stored["body"]
+    assert card["title"] == stored.get("title")
+    stored_selector = stored.get("selector") or {}
+    assert card["quote"] == (stored_selector.get("exact") or None)
+    assert card["quote_prefix"] == (stored_selector.get("prefix") or None)
+    assert card["quote_suffix"] == (stored_selector.get("suffix") or None)
+
+
+@pytest.mark.parametrize("case", sorted(_VERSION_CASES), ids=sorted(_VERSION_CASES))
+def test_the_approval_card_agrees_with_the_real_version_write(svc, monkeypatch, case):
+    args, accepted = _VERSION_CASES[case]
+    pub = _create(svc)
+    card = _card(monkeypatch, svc, pub, "artifact_update", {"base_version": 1, **args})
+
+    content = {k: args[k] for k in ("html", "markdown", "markdown_source") if k in args}
+    write = {
+        "actor": U1,
+        "artifact_id": pub["id"],
+        "content": content,
+        "note": args.get("note"),
+        "base_version": 1,
+        "title": None,
+        "design_system_ref": None,
+        "queries": args.get("queries"),
+        "summary": args.get("summary"),
+        "keywords": args.get("keywords"),
+    }
+    if not accepted:
+        assert card["refusals"], f"{case}: the write refuses but the card shows nothing"
+        with pytest.raises(ArtifactError):
+            svc.submit_version(**write)
+        return
+    assert card["refusals"] == [], f"{case}: the card refuses what the write accepts"
+    version = svc.submit_version(**write)
+    stored = svc.repo.get_version(pub["id"], version["number"])
+    assert card["summary"] == stored.get("summary")
+    assert card["keywords"] == (stored.get("keywords") or [])
+    stored_queries = (svc._stored_queries(stored) or {}).get("queries") if stored.get("queries_key") else None
+    shown = [
+        {"name": q["name"], "sql": q["sql"], "description": q["description"], "max_rows": q["max_rows"]}
+        for q in (card["live_data"] or {}).get("queries", [])
+    ]
+    assert shown == (stored_queries or [])
+    if "markdown_source" in args:
+        assert card["markdown_source"] == svc._source_markdown(stored)
+
+
+def test_the_approval_card_agrees_with_the_real_write_on_require_head_and_the_inherited_bundle(svc, monkeypatch):
+    """#3020 folded into the parity rule: a stale base under `require_head`
+    is refused on the card exactly as by the write, and a version submitted
+    without `queries` shows — and stores — the base version's bundle."""
+    pub = _create(svc, content={"html": "<p>a</p>"}, queries=[{"name": "a", "sql": "SELECT 1", "max_rows": 7}])
+    _submit(svc, pub, content={"html": "<p>b</p>"})  # v2: the head moves past v1
+    stale = _card(
+        monkeypatch, svc, pub, "artifact_update", {"base_version": 1, "markdown": "# x", "require_head": True}
+    )
+    assert stale["refusals"] == ["base_version v1 is no longer the latest: v2 was published meanwhile"]
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, content={"markdown": "# x"}, base_version=1, require_head=True)
+    assert exc.value.code == "base_not_head"
+
+    carried = _card(
+        monkeypatch, svc, pub, "artifact_update", {"base_version": 2, "markdown": "# y", "require_head": True}
+    )
+    assert carried["refusals"] == []
+    assert carried["live_data"]["inherited_from"] == 2
+    assert [q["name"] for q in carried["live_data"]["queries"]] == ["a"]
+    version = _submit(svc, pub, content={"markdown": "# y"}, base_version=2, require_head=True)
+    stored = svc.repo.get_version(pub["id"], version["number"])
+    stored_queries = (svc._stored_queries(stored) or {}).get("queries")
+    shown = [
+        {"name": q["name"], "sql": q["sql"], "description": q["description"], "max_rows": q["max_rows"]}
+        for q in carried["live_data"]["queries"]
+    ]
+    assert shown == stored_queries == [{"name": "a", "sql": "SELECT 1", "description": None, "max_rows": 7}]
+
+
+def test_the_approval_card_derives_nothing_the_write_does_not(svc, monkeypatch):
+    """Every DERIVED statement on the card comes from the function the write
+    uses (review round 9): the rename verdict from the write's `title.strip()`
+    rule and the builder's `_clean`, the sizes from the builder's output as
+    `_write_version` stores them, `require_head` from the service's own
+    newest-live-or-reserved number (a deleted newest version does not
+    count), and a carried-forward bundle's diff by name."""
+    pub = _create(
+        svc, title="Report", content={"markdown": "# one"}, queries=[{"name": "revenue", "sql": "SELECT 2024"}]
+    )
+
+    # A title that only has surrounding whitespace renames nothing; the
+    # version stores the builder's cleaned title.
+    card = _card(
+        monkeypatch, svc, pub, "artifact_update", {"base_version": 1, "markdown": "# two", "title": "  Report  "}
+    )
+    assert card["title"] == "Report" and card["title_changed"] is False
+    v2 = _submit(svc, pub, content={"markdown": "# two"}, title="  Report  ")
+    assert svc.repo.get(pub["id"])["title"] == "Report"
+    stored = svc.repo.get_version(pub["id"], v2["number"])
+    assert stored["title"] == "Report"
+    # Sizes: exactly the bytes the write recorded.
+    assert card["change"]["new_html_bytes"] == stored["html_bytes"]
+    assert card["change"]["new_source_bytes"] == stored["source_bytes"]
+    first = svc.repo.get_version(pub["id"], 1)
+    assert card["change"]["base_html_bytes"] == first["html_bytes"]
+    assert card["change"]["base_source_bytes"] == first["source_bytes"]
+
+    # A collapsed-whitespace title IS a rename (strip keeps inner spaces).
+    card = _card(
+        monkeypatch, svc, pub, "artifact_update", {"base_version": 2, "markdown": "# three", "title": "Report   Q3"}
+    )
+    assert card["title"] == "Report Q3" and card["title_changed"] is True
+    v3 = _submit(svc, pub, content={"markdown": "# three"}, base_version=2, title="Report   Q3")
+    assert svc.repo.get(pub["id"])["title"] == "Report   Q3"
+    assert svc.repo.get_version(pub["id"], v3["number"])["title"] == "Report Q3"
+
+    # A carried-forward bundle from an OLDER base that differs from the
+    # head's: v4 from base 1 with new SQL, then v5 from base 3 (queries
+    # omitted) carries v3's — which the card compares with the head by name.
+    _submit(
+        svc,
+        pub,
+        content={"markdown": "# four"},
+        base_version=3,
+        queries=[{"name": "revenue", "sql": "SELECT 2026"}, {"name": "new_q", "sql": "SELECT 1"}],
+    )
+    card = _card(monkeypatch, svc, pub, "artifact_update", {"base_version": 3, "markdown": "# five"})
+    assert card["live_data"]["inherited_from"] == 3
+    assert card["live_data"]["removed"] == ["new_q"]
+    assert card["live_data"]["changed"] == [{"name": "revenue", "sql": True, "description": False, "max_rows": None}]
+    v5 = _submit(svc, pub, content={"markdown": "# five"}, base_version=3)
+    stored_queries = (svc._stored_queries(svc.repo.get_version(pub["id"], v5["number"])) or {}).get("queries")
+    assert [q["sql"] for q in stored_queries] == ["SELECT 2024"] == [q["sql"] for q in card["live_data"]["queries"]]
+
+    # The newest version deleted: v5 gone, v4 the newest live row while
+    # next_version stays 6 — `require_head` from base 4 is accepted by
+    # both, and refused by both from base 3.
+    svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=4)
+    svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=5)
+    assert svc.repo.get(pub["id"])["next_version"] == 6
+    ok = _card(monkeypatch, svc, pub, "artifact_update", {"base_version": 4, "markdown": "# six", "require_head": True})
+    assert ok["refusals"] == []
+    stale = _card(
+        monkeypatch, svc, pub, "artifact_update", {"base_version": 3, "markdown": "# six", "require_head": True}
+    )
+    assert stale["refusals"] == ["base_version v3 is no longer the latest: v4 was published meanwhile"]
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, content={"markdown": "# six"}, base_version=3, require_head=True)
+    assert exc.value.code == "base_not_head"
+    _submit(svc, pub, content={"markdown": "# six"}, base_version=4, require_head=True)
+
+
+@pytest.mark.parametrize(
+    ("ref", "accepted"),
+    [("", False), ("  ", False), ("nope@1", False), ("valid-ds@7", False), (None, True)],
+    ids=["blank", "whitespace", "unknown", "unknown-version", "none"],
+)
+def test_the_approval_card_agrees_with_the_real_write_on_the_design_system(svc, monkeypatch, ref, accepted):
+    """The design-system reference is checked by the write's own rule against
+    the same repository, in the shared dry run — refused on the card exactly
+    when the write refuses it."""
+    pub = _create(svc)
+    args = {"base_version": 1, "markdown": "# x"}
+    if ref is not None:
+        args["design_system"] = ref
+    card = _card(monkeypatch, svc, pub, "artifact_update", args)
+    if not accepted:
+        assert card["refusals"], f"{ref!r}: the write refuses but the card shows nothing"
+        with pytest.raises(ArtifactError) as exc:
+            _submit(svc, pub, content={"markdown": "# x"}, design_system_ref=ref)
+        assert exc.value.code == "design_system_invalid"
+        return
+    assert card["refusals"] == []
+    _submit(svc, pub, content={"markdown": "# x"}, design_system_ref=ref)
+
+
+def test_the_approval_card_agrees_with_the_real_write_on_a_valid_design_system(svc, monkeypatch):
+    ds_repo = svc.design_systems
+    ds = ds_repo.create(slug="parity-ds", name="Parity", description=None, owner_user_id="u1")
+    with ds_repo._engine.begin() as conn:
+        ds_repo.add_version(
+            conn,
+            ds["id"],
+            1,
+            bundle_key="ds/parity/v1.zip",
+            bundle_sha256="0" * 64,
+            bundle_bytes=1,
+            author_user_id="u1",
+        )
+    ref = f"{ds['id']}@1"
+    pub = _create(svc)
+    card = _card(monkeypatch, svc, pub, "artifact_update", {"base_version": 1, "markdown": "# x", "design_system": ref})
+    assert card["refusals"] == [] and card["design_system"] == {
+        "change": "replaced",
+        "new": ref,
+        "base": None,
+        "current": None,
+        "changed": True,
+        "verified": True,
+    }
+    version = _submit(svc, pub, content={"markdown": "# x"}, design_system_ref=ref)
+    assert svc.repo.get_version(pub["id"], version["number"])["design_system_ref"] == ref
+
+
+# -- Suggested questions (migration 0176, issue #2983) ---------------------
+
+
+def test_chat_questions_normalise_trim_blank_and_duplicates():
+    """Trimmed, blank items dropped (a textarea produces them), duplicates
+    dropped case-insensitively with the first spelling kept, order kept."""
+    from src.artifacts.service import normalize_chat_questions
+
+    out = normalize_chat_questions(["  What changed? ", "", "   ", "what changed?", "Why?", "Why?"])
+    assert out == ["What changed?", "Why?"]
+
+
+@pytest.mark.parametrize("value", [None, [], ["", "  "]])
+def test_chat_questions_empty_clears(value):
+    from src.artifacts.service import normalize_chat_questions
+
+    assert normalize_chat_questions(value) is None
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "not a list",
+        {"q": "x"},
+        ["ok", 3],
+        ["ok", None],
+        ["one\ntwo"],
+        ["one\rtwo"],
+        ["x" * 201],
+        ["q1", "q2", "q3", "q4", "q5", "q6"],
+    ],
+)
+def test_chat_questions_refuse_bad_input(value):
+    from src.artifacts.service import normalize_chat_questions
+
+    with pytest.raises(ArtifactError) as exc:
+        normalize_chat_questions(value)
+    assert exc.value.code == "invalid_chat_questions" and exc.value.status == 422
+
+
+@pytest.mark.parametrize("sep", ["\n", "\r", "\r\n", "\x0b", "\x0c", "\x85", "\u2028", "\u2029"])
+def test_chat_questions_refuse_every_line_separator(sep):
+    """Review round: a chip is ONE line — not only \\n and \\r, but every
+    separator `str.splitlines` knows (U+2028/2029, NEL, VT, FF)."""
+    from src.artifacts.service import normalize_chat_questions
+
+    with pytest.raises(ArtifactError) as exc:
+        normalize_chat_questions([f"one{sep}two"])
+    assert exc.value.code == "invalid_chat_questions"
+
+
+@pytest.mark.parametrize("sep", ["\n", "\r", "\r\n", "\x0b", "\x0c", "\x85", "\u2028", "\u2029"])
+@pytest.mark.parametrize("shape", ["{sep}Why?", "Why?{sep}", "{sep}Why?{sep}"])
+def test_chat_questions_refuse_a_leading_or_trailing_line_separator(sep, shape):
+    """Review round: the check ran on the TRIMMED item, so ``"Why?\\n"`` was
+    accepted (``str.strip`` eats the separator). The original string is what
+    must be one line."""
+    from src.artifacts.service import normalize_chat_questions
+
+    with pytest.raises(ArtifactError) as exc:
+        normalize_chat_questions([shape.format(sep=sep)])
+    assert exc.value.code == "invalid_chat_questions"
+
+
+@pytest.mark.parametrize("sep", ["\n", "\r\n", "\u2028"])
+def test_chat_questions_blank_only_items_are_still_dropped_whatever_the_separator(sep):
+    from src.artifacts.service import normalize_chat_questions
+
+    assert normalize_chat_questions([sep, f" {sep} ", "Why?"]) == ["Why?"]
+
+
+def test_chat_questions_limits_are_inclusive():
+    from src.artifacts.service import CHAT_QUESTION_MAX_CHARS, CHAT_QUESTIONS_MAX, normalize_chat_questions
+
+    five = [f"q{i}" for i in range(CHAT_QUESTIONS_MAX)]
+    assert normalize_chat_questions(five) == five
+    longest = "x" * CHAT_QUESTION_MAX_CHARS
+    assert normalize_chat_questions([longest]) == [longest]
+    # Six after dedupe is refused, six before dedupe that collapse to five is not.
+    assert normalize_chat_questions([*five, "Q0"]) == five
+
+
+def test_chat_questions_are_refused_while_the_instance_switch_is_off(svc, monkeypatch):
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], chat_suggested_questions=["Why?"])
+    assert exc.value.code == "artifact_chat_disabled" and exc.value.status == 409
+    assert svc.repo.get(pub["id"])["chat_suggested_questions"] is None
+
+
+def test_chat_questions_can_be_cleared_while_the_instance_switch_is_off(svc, monkeypatch):
+    """Review round: with the switch off an Editor could neither see nor
+    clear a list written earlier. Clearing (``[]`` / ``None``) is allowed
+    while off; setting a non-empty list still is not."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    pub = _create(svc)
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_suggested_questions=["Why?"])
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_suggested_questions=["Again?"])
+    assert exc.value.code == "artifact_chat_disabled"
+    out = svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_suggested_questions=[])
+    assert out["chat_suggested_questions"] == [] and svc.repo.get(pub["id"])["chat_suggested_questions"] is None
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_suggested_questions=["Why?"])
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    out = svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_suggested_questions=None)
+    assert out["chat_suggested_questions"] == [] and svc.repo.get(pub["id"])["chat_suggested_questions"] is None
+
+
+def test_chat_questions_are_not_offered_while_the_instance_switch_is_off(svc, monkeypatch):
+    """Review round: the decorated row (every read, every reader) carries no
+    questions while the switch is off — nothing renders chat then — and the
+    stored list is untouched, back the moment the switch is on again."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    pub = _create(svc)
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_suggested_questions=["Why?"])
+    assert svc._decorated(svc.repo.get(pub["id"]))["chat_suggested_questions"] == ["Why?"]
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    assert svc._decorated(svc.repo.get(pub["id"]))["chat_suggested_questions"] == []
+    assert svc.repo.get(pub["id"])["chat_suggested_questions"] == ["Why?"]
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    assert svc._decorated(svc.repo.get(pub["id"]))["chat_suggested_questions"] == ["Why?"]
+
+
+def test_chat_questions_round_trip_on_postgres(svc, chat_switch_on):
+    """An Editor writes the list; it comes back as a list from the repo and as
+    a (possibly empty) list on every decorated row; `[]` and `null` clear."""
+    pub = _create(svc)
+    assert svc._decorated(svc.repo.get(pub["id"]))["chat_suggested_questions"] == []
+
+    out = svc.update_settings(
+        actor=U2_EDITOR,
+        artifact_id=pub["id"],
+        chat_suggested_questions=[" Which region drove the drop? ", "How is churn defined?", ""],
+    )
+    assert out["chat_suggested_questions"] == ["Which region drove the drop?", "How is churn defined?"]
+    stored = svc.repo.get(pub["id"])["chat_suggested_questions"]
+    assert stored == ["Which region drove the drop?", "How is churn defined?"]
+    assert isinstance(stored, list)
+
+    # Unicode and quotes survive the jsonb round trip untouched.
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_suggested_questions=['Proč "to" kleslo? <b>'])
+    assert svc.repo.get(pub["id"])["chat_suggested_questions"] == ['Proč "to" kleslo? <b>']
+
+    out = svc.update_settings(actor=U1, artifact_id=pub["id"], chat_suggested_questions=[])
+    assert out["chat_suggested_questions"] == [] and svc.repo.get(pub["id"])["chat_suggested_questions"] is None
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_suggested_questions=["Again?"])
+    out = svc.update_settings(actor=U1, artifact_id=pub["id"], chat_suggested_questions=None)
+    assert out["chat_suggested_questions"] == [] and svc.repo.get(pub["id"])["chat_suggested_questions"] is None
+
+
+def test_chat_questions_invalid_write_leaves_the_row_alone(svc, chat_switch_on):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_suggested_questions=["Kept?"])
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], chat_suggested_questions=["a\nb"])
+    assert exc.value.code == "invalid_chat_questions"
+    assert svc.repo.get(pub["id"])["chat_suggested_questions"] == ["Kept?"]
+
+
+def _starter_refs():
+    from src.content_systems import starters
+
+    latest = starters.latest_versions()
+    return latest[0], latest[1]
+
+
+def test_a_content_system_is_pinned_by_ref_and_digest(svc):
+    first, _ = _starter_refs()
+    pub = _create(svc, content_system_ref=first.ref)
+    version = svc.repo.get_version(pub["id"], 1)
+    assert version["content_system_ref"] == first.ref
+    assert version["content_system_digest"] == first.digest
+    assert svc.repo.get(pub["id"])["content_system_ref"] == first.ref
+
+
+def test_an_unknown_content_system_is_refused(svc):
+    for bad in ("agnes/no-such-thing@1", "agnes/data-report", "ds_x@1"):
+        with pytest.raises(ArtifactError) as exc:
+            _create(svc, content_system_ref=bad)
+        assert exc.value.code == "content_system_invalid" and exc.value.status == 422
+
+
+def test_an_omitted_content_system_is_inherited_and_a_clear_removes_it(svc):
+    from src.artifacts.service import RefChange
+
+    first, second = _starter_refs()
+    pub = _create(svc, content_system_ref=first.ref)
+    assert _submit(svc, pub)["content_system_ref"] == first.ref
+    replaced = _submit(svc, pub, base_version=2, content_system_ref=second.ref)
+    assert replaced["content_system_ref"] == second.ref
+    assert replaced["content_system_digest"] == second.digest
+    cleared = _submit(svc, pub, base_version=3, content_system_ref=RefChange("clear"))
+    assert cleared["content_system_ref"] is None and cleared["content_system_digest"] is None
+    assert svc.repo.get(pub["id"])["content_system_ref"] is None
+    assert _submit(svc, pub, base_version=1)["content_system_ref"] == first.ref
+
+
+def test_an_inherited_content_system_whose_digest_changed_refuses_the_publish(svc, store, pg_engine):
+    import sqlalchemy as sa
+
+    from src.artifacts.service import RefChange
+
+    first, _ = _starter_refs()
+    pub = _create(svc, content_system_ref=first.ref)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_versions SET content_system_digest = :d WHERE artifact_id = :id"),
+            {"d": "0" * 64, "id": pub["id"]},
+        )
+    blobs = dict(store.objects)
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "content_system_unavailable" and exc.value.status == 409
+    assert store.objects == blobs
+    assert [v["number"] for v in svc.repo.list_versions(pub["id"], states=("live", "reserved"))] == [1]
+    assert _submit(svc, pub, content_system_ref=RefChange("clear"))["content_system_ref"] is None
+
+
+def test_the_artifacts_content_system_ref_follows_the_served_head(svc):
+    first, second = _starter_refs()
+    pub = _create(svc, content_system_ref=first.ref)
+    _submit(svc, pub, content_system_ref=second.ref)
+    assert svc.repo.get(pub["id"])["content_system_ref"] == second.ref
+    svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=1)
+    assert svc.repo.get(pub["id"])["content_system_ref"] == first.ref
+
+
+def test_a_restricted_agent_resolves_content_systems_as_its_owner():
+    from app.auth.session_principal import AgentPrincipal
+    from src.artifacts.service import ArtifactsService
+
+    principal = AgentPrincipal(
+        session_id="s",
+        agent_id="a",
+        owner_user_id="owner",
+        owner_email="o@example.com",
+        intersection={},
+        caller_user_id="caller",
+    )
+    assert ArtifactsService.content_system_viewer({"id": "caller", "principal": principal}) == "owner"
+    assert ArtifactsService.content_system_viewer({"id": "person"}) == "person"
+
+
+def test_the_dry_run_refuses_an_unknown_content_system():
+    from src.artifacts.service import ArtifactsService
+
+    with pytest.raises(ArtifactError) as exc:
+        ArtifactsService.validate_version_input(
+            title=None,
+            note=None,
+            summary=None,
+            keywords=None,
+            content={"html": "<p>x</p>"},
+            content_system_ref="agnes/no-such-thing@1",
+            content_system_viewer="u1",
+        )
+    assert exc.value.code == "content_system_invalid"
