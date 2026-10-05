@@ -1226,8 +1226,6 @@ class TestDocumentsCollectionsInventory:
         assert "and through the fact graph" in on
 
 
-
-
 def _render(conn, **kw):
     return render_claude_md(conn, user=_user(), server_url="https://example.com", is_sandbox=True, **kw)
 
@@ -1257,5 +1255,4 @@ def test_metric_sql_from_the_overview_is_named_canonical_but_invention_stays_for
 
 
 def test_the_cli_branch_ignores_the_flag_entirely(conn):
-    """A laptop workspace is rendered once and goes stale; its rule stays."""
     assert _render(conn, has_cli=True, data_overview=True) == _render(conn, has_cli=True)

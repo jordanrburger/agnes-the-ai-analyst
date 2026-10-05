@@ -126,10 +126,6 @@ def render_sandbox_workspace_prompt(
     existed. The same tools are reachable there as MCP tools of the same name,
     which is what the template says instead when this is ``False``.
 
-    ``data_overview`` says the caller's archive carries
-    ``.claude/rules/agnes_data.md``; only then may the template tell the agent
-    to plan from it (``data_overview.shipped`` in the render context).
-
     ``now`` pins the rendered clock. Leave it unset for a document written once
     at workspace init. Pin it when the SAME bytes must come out for the same
     inputs: the shipped template ends with "generated {{ today }}", so an

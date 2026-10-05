@@ -1,6 +1,3 @@
-"""The data overview's place in the engine archive: only for a plain solo
-session, only with the switch on, and never able to fail the archive."""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -74,8 +71,6 @@ def test_anything_but_a_plain_solo_session_ships_nothing(overview_on, session):
 
 
 def test_an_agent_that_narrows_its_caller_ships_nothing(overview_on, monkeypatch):
-    """Fail closed: the overview is built for the caller's whole access, and a
-    scoped agent exists to withhold part of it."""
     import app.chat.session_identity as ident
 
     monkeypatch.setattr(ident, "content_principal", lambda session, owner: object())
@@ -115,8 +110,6 @@ def test_two_builds_for_one_session_are_byte_identical(overview_on):
 
 
 def test_the_prompt_is_told_only_when_the_file_really_shipped(monkeypatch):
-    """The rule text must never tell an agent to plan from an overview it was
-    not given."""
     seen = []
 
     def render(user_email, *, has_cli, now, data_overview=False, **kw):
@@ -215,7 +208,6 @@ def test_a_relpath_that_escapes_its_directory_is_dropped(overview_on, monkeypatc
 
 
 def test_the_real_cache_renderer_roots_every_path_at_the_slug_and_takes_the_stamp():
-    """The stubs above stand in for this call; pin the two things they assume."""
     rows = [
         {
             "slug": "finance",
@@ -228,3 +220,60 @@ def test_the_real_cache_renderer_roots_every_path_at_the_slug_and_takes_the_stam
     out = kai_mod._render_semantic_cache(rows, generated_at="2026-09-30T08:00:00Z")
     assert out and all(path.startswith("finance/") for path in out)
     assert all("generated_at: 2026-09-30T08:00:00Z" in text for text in out.values())
+
+
+def test_a_failing_semantic_render_drops_the_model_from_the_overview(overview_on, monkeypatch):
+    from app.chat.data_overview import OverviewModel
+
+    def gather(user, conn, *, as_of):
+        return OverviewInputs(
+            user_email=user["email"],
+            as_of=as_of,
+            ranking="user",
+            detailed=(OverviewTable("orders", "materialized", "duckdb", "Orders."),),
+            models=(OverviewModel("finance", "Finance"),),
+        )
+
+    def boom(rows, *, generated_at, **kw):
+        raise RuntimeError("render failed")
+
+    monkeypatch.setattr(kai_mod, "_gather_overview_inputs", gather)
+    monkeypatch.setattr(kai_mod, "_semantic_rows_for", lambda user, conn: [{"slug": "finance"}])
+    monkeypatch.setattr(kai_mod, "_render_semantic_cache", boom)
+    text = kai_mod._data_overview_members(_session())[ARCNAME].decode("utf-8")
+    assert "semantic/finance/" not in text
+
+
+def test_only_models_whose_files_were_packed_are_listed(overview_on, monkeypatch):
+    from app.chat.data_overview import OverviewModel
+
+    def gather(user, conn, *, as_of):
+        return OverviewInputs(
+            user_email=user["email"],
+            as_of=as_of,
+            ranking="user",
+            detailed=(OverviewTable("orders", "materialized", "duckdb", "Orders."),),
+            models=(OverviewModel("finance", "Finance"), OverviewModel("hr", "HR")),
+        )
+
+    monkeypatch.setattr(kai_mod, "_gather_overview_inputs", gather)
+    monkeypatch.setattr(kai_mod, "_semantic_rows_for", lambda user, conn: [{"slug": "finance"}])
+    monkeypatch.setattr(
+        kai_mod, "_render_semantic_cache", lambda rows, *, generated_at, **kw: {"finance/_brief.md": "x"}
+    )
+    text = kai_mod._data_overview_members(_session())[ARCNAME].decode("utf-8")
+    assert "semantic/finance/" in text
+    assert "semantic/hr/" not in text
+
+
+def test_the_overview_replaces_only_the_template_model_directories_it_packed():
+    from pathlib import Path
+
+    paths = {
+        "semantic/finance/_brief.md": Path("a"),
+        "semantic/internal-guide/_brief.md": Path("b"),
+        "CLAUDE.md": Path("c"),
+    }
+    members = {ARCNAME: b"x", "semantic/finance/_brief.md": b"y"}
+    kept = kai_mod._paths_without_replaced_semantic(paths, members)
+    assert sorted(kept) == ["CLAUDE.md", "semantic/internal-guide/_brief.md"]

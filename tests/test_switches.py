@@ -524,8 +524,6 @@ class TestChatDataOverviewSwitch:
         assert sw.editable is True
 
     def test_has_no_environment_override(self):
-        """A new knob is changed by an admin on the running instance; an env
-        var would let a fleet-wide export outrank that."""
         from app.switches import get_switch
 
         assert get_switch("chat_data_overview").env_var == ""

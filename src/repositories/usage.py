@@ -325,14 +325,6 @@ class UsageRepository:
         }
 
     def table_usage_ranking(self, *, since: datetime, until: datetime, user_id: str | None = None) -> list[dict]:
-        """Tables ranked by query volume inside ``[since, until)``, for one
-        caller or (``user_id=None``) for everyone.
-
-        The same fold onto registry ids as :meth:`summary_query_telemetry`,
-        over ``query.remote`` / ``query.local`` rows only — a snapshot is not
-        a query somebody asked. Unranked by ``limit``: the caller filters by
-        what the reader may access before it cuts.
-        """
         table_id_expr = "lower(split_part(substr(resource, 7), ':as:', 1))"
         failed_expr = "SUM(CASE WHEN result LIKE 'error%' THEN 1 ELSE 0 END)"
         identity_keys = _registry_identity_keys(
@@ -1816,7 +1808,9 @@ class UsageRepository:
         if not ids:
             return set()
         files = list(dict.fromkeys(session_files))
-        sql = f"SELECT DISTINCT session_id FROM usage_session_summary WHERE session_id IN ({','.join('?' for _ in ids)})"
+        sql = (
+            f"SELECT DISTINCT session_id FROM usage_session_summary WHERE session_id IN ({','.join('?' for _ in ids)})"
+        )
         if files:
             sql += f" AND session_file NOT IN ({','.join('?' for _ in files)})"
         return {r[0] for r in self.conn.execute(sql, [*ids, *files]).fetchall()}

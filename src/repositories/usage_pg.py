@@ -407,7 +407,6 @@ class UsagePgRepository:
         }
 
     def table_usage_ranking(self, *, since: datetime, until: datetime, user_id: str | None = None) -> list[dict]:
-        """PG mirror of ``UsageRepository.table_usage_ranking``."""
         table_id_expr = "lower(split_part(substring(resource from 7), ':as:', 1))"
         failed_expr = "SUM(CASE WHEN result LIKE 'error%' THEN 1 ELSE 0 END)"
         where = (

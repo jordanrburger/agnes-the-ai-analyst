@@ -699,9 +699,7 @@ EXEMPT: frozenset[str] = frozenset(
         # by the same stack check `app/api/metrics.py::list_metrics` already
         # covers as EXEMPT above -- never a metric's SQL, let alone a row.
         "src/claude_md.py::_metrics_summary",
-        # The chat data overview: the same stack gate and catalog-card metadata as `_list_tables` above; columns come only through `build_schema`, which applies the effective schema.
         "app/chat/data_overview_source.py::_accessible_table_ids",
-        # Metric definitions behind the gate `app/api/metrics.py` applies to `metric_get` -- text, never a row.
         "app/chat/data_overview_source.py::_metrics_for",
         # `get_ducklake_write`'s docstring PROSE describes the writer's
         # `CREATE OR REPLACE TABLE ... AS SELECT * FROM read_parquet(...)`

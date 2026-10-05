@@ -1,22 +1,8 @@
-"""The "Your data" overview a kai-agent chat starts with — the renderer.
-
-Pure over its inputs: no database, no clock, no cache. The archive it lands
-in promises stable bytes for the life of a conversation (the engine refetches
-on every SDK respawn and rewrites the sandbox tree when they differ), so the
-only time in here is the one the caller pinned to the session's start.
-
-The text it carries is DATA FROM SOMEONE ELSE — registry and column
-descriptions come from connectors and semantic sources — and it is written
-into `.claude/rules/`, where text is read as rules. Every description is
-therefore flattened to one line with its backticks neutralized, so it can
-open no heading, fence or list item of its own.
-
-Gathering the inputs lives in `app/chat/data_overview_source.py`.
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+from src.knowledge_directive_scan import scan_for_agent_directives
 
 DATA_OVERVIEW_FILENAME = "agnes_data.md"
 
@@ -82,11 +68,19 @@ class OverviewInputs:
 
 
 def _one_line(text: str, limit: int) -> str:
-    """`text` as a single line of plain data, at most `limit` characters."""
     flat = " ".join((text or "").replace("`", "'").split())
     if len(flat) > limit:
         return flat[: limit - 1].rstrip() + "…"
     return flat
+
+
+_WITHHELD = "(description withheld: it reads like an instruction)"
+
+
+def _description(text: str, limit: int) -> str:
+    if text and scan_for_agent_directives(text):
+        return _WITHHELD
+    return _one_line(text, limit)
 
 
 def _first_sentence(text: str, limit: int) -> str:
@@ -98,7 +92,6 @@ def _first_sentence(text: str, limit: int) -> str:
 
 
 def _code(text: str) -> str:
-    """`text` inside a code span it cannot close."""
     return "`" + " ".join((text or "").replace("`", "'").split()) + "`"
 
 
@@ -125,7 +118,7 @@ def _header(inputs: OverviewInputs) -> str:
 
 def _detailed_block(table: OverviewTable) -> str:
     lines = [f"### {_code(table.id)}", f"{table.query_mode}, {table.sql_flavor} SQL."]
-    description = _one_line(table.description, _TABLE_DESCRIPTION_CHARS)
+    description = _description(table.description, _TABLE_DESCRIPTION_CHARS)
     if description:
         lines.append(description)
     if table.columns is None:
@@ -133,14 +126,12 @@ def _detailed_block(table: OverviewTable) -> str:
     else:
         for column in table.columns:
             entry = f"- {_code(column.name)} {_code(column.type)}"
-            text = _one_line(column.description, _COLUMN_DESCRIPTION_CHARS)
+            text = _description(column.description, _COLUMN_DESCRIPTION_CHARS)
             lines.append(f"{entry} — {text}" if text else entry)
     return "\n".join(lines) + "\n"
 
 
 def _fit_columns(table: OverviewTable, room: int) -> str | None:
-    """The table's block trimmed to `room` characters by dropping columns
-    from the end, or None when even the head does not fit."""
     block = _detailed_block(table)
     if len(block) <= room:
         return block
@@ -160,13 +151,17 @@ def _fit_columns(table: OverviewTable, room: int) -> str | None:
 
 
 def _listed_line(table: OverviewTable) -> str:
-    text = _first_sentence(table.description, _LISTED_DESCRIPTION_CHARS)
+    text = (
+        _WITHHELD
+        if table.description and scan_for_agent_directives(table.description)
+        else _first_sentence(table.description, _LISTED_DESCRIPTION_CHARS)
+    )
     line = f"- {_code(table.id)} ({table.query_mode})"
     return f"{line} — {text}\n" if text else f"{line}\n"
 
 
 def _metric_lines(metric: OverviewMetric) -> str:
-    text = _one_line(metric.description, _METRIC_DESCRIPTION_CHARS)
+    text = _description(metric.description, _METRIC_DESCRIPTION_CHARS)
     head = f"- {_code(metric.id)}" + (f" — {text}" if text else "")
     sql = metric.sql
     if not sql or len(sql) > MAX_METRIC_SQL_CHARS or "```" in sql:
@@ -175,9 +170,7 @@ def _metric_lines(metric: OverviewMetric) -> str:
 
 
 def render_data_overview(inputs: OverviewInputs) -> str | None:
-    """The overview as Markdown, at most `MAX_CHARS` characters, or None when
-    the caller can reach no table."""
-    if not inputs.detailed and not inputs.listed:
+    if not inputs.detailed and not inputs.listed and not inputs.models:
         return None
 
     parts: list[str] = [_header(inputs)[:_HEADER_CHARS]]
@@ -233,7 +226,7 @@ def render_data_overview(inputs: OverviewInputs) -> str | None:
 
     models_text = ""
     for model in inputs.models:
-        text = _one_line(model.description, _MODEL_DESCRIPTION_CHARS).rstrip(".")
+        text = _description(model.description, _MODEL_DESCRIPTION_CHARS).rstrip(".")
         slug = " ".join((model.slug or "").replace("`", "'").split())
         line = f"- {_code(slug)}" + (f" — {text}." if text else "") + f" Files: `semantic/{slug}/`\n"
         if len(models_text) + len(line) > _MODELS_CHARS:

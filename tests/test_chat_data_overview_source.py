@@ -1,6 +1,3 @@
-"""Gathering the overview's inputs: only what this caller may see, ordered by
-what this caller used, and never failing as a whole."""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
@@ -42,7 +39,6 @@ REGISTRY = [
 
 @pytest.fixture
 def world(monkeypatch):
-    """A caller who can access everything but `secret`."""
     calls = SimpleNamespace(ranking=[], schema=[])
     state = SimpleNamespace(
         allowed=["orders", "customers", "events", "aaa"],
@@ -148,9 +144,19 @@ def test_admin_sees_every_table(world):
     assert "secret" in [t.id for t in (*out.detailed, *out.listed)]
 
 
-def test_no_accessible_table_means_no_overview(world):
+def test_no_accessible_table_and_no_model_means_no_overview(world):
     world.state.allowed = []
+    world.state.models = []
     assert src.gather_overview_inputs(USER, None, as_of=AS_OF) is None
+
+
+def test_a_caller_who_can_read_a_model_but_no_table_still_gets_the_model(world):
+    world.state.allowed = []
+    world.state.models = [{"slug": "finance", "description": "Finance model"}]
+    out = src.gather_overview_inputs(USER, None, as_of=AS_OF)
+    assert out is not None
+    assert (out.detailed, out.listed) == ((), ())
+    assert [m.slug for m in out.models] == ["finance"]
 
 
 def test_a_failing_schema_lookup_costs_that_table_its_columns_only(world, monkeypatch):
@@ -248,3 +254,24 @@ def test_the_real_registry_ranking_and_schema_feed_the_overview(tmp_path, monkey
     assert [(c.name, c.type) for c in out.detailed[0].columns] == [("order_id", "BIGINT"), ("amount", "DOUBLE")]
     assert out.detailed[0].description == "Orders."
     assert [t.id for t in out.listed] == ["customers"]
+
+
+def test_a_metric_with_notes_or_validation_sends_the_agent_to_metric_get(world):
+    base = {
+        "category": "revenue",
+        "description": "",
+        "sql": "SELECT 1",
+        "sql_variants": None,
+        "updated_at": "2026-09-02",
+    }
+    world.state.metrics = [
+        {**base, "name": "plain"},
+        {**base, "name": "noted", "notes": ["Excludes trial subscriptions"]},
+        {**base, "name": "checked", "validation": {"expected": 1}},
+    ]
+    out = src.gather_overview_inputs(USER, None, as_of=AS_OF)
+    assert {m.id: m.sql for m in out.metrics} == {
+        "revenue/plain": "SELECT 1",
+        "revenue/noted": None,
+        "revenue/checked": None,
+    }

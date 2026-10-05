@@ -1462,15 +1462,12 @@ def _memory_rule_members(
 
 
 def _data_overview_arcname() -> str:
-    """``.claude/rules/agnes_data.md`` — the rules directory, beside the
-    memory rules. Server-managed, like their ``km_*`` namespace."""
     from app.chat.data_overview import DATA_OVERVIEW_FILENAME
 
     return f"{RULES_SUBDIR}/{DATA_OVERVIEW_FILENAME}"
 
 
 def _data_overview_enabled() -> bool:
-    """Read on every call: the switch is live."""
     from app.switches import switch_value
 
     return bool(switch_value("chat_data_overview"))
@@ -1504,17 +1501,6 @@ _SEMANTIC_ARC_PREFIX = "semantic/"
 
 
 def _semantic_members(user: dict[str, Any], conn: Any, started_at: Any) -> dict[str, bytes]:
-    """``semantic/<slug>/…`` — the same files ``agnes pull`` writes on a
-    laptop, for the models this caller may read. The shipped prompt has long
-    told the engine's agent to read them; nothing shipped them.
-
-    Gated like ``get_semantic_context`` and the pull bundle: by the model,
-    not by the tables it describes.
-
-    Stamped with the session start so the bytes are stable across refetches.
-    A relpath that is absolute or climbs out of its directory is dropped
-    here: the engine rejects the whole payload on one.
-    """
     stamp = started_at.strftime("%Y-%m-%dT%H:%M:%SZ")
     out: dict[str, bytes] = {}
     for relpath, text in _render_semantic_cache(_semantic_rows_for(user, conn), generated_at=stamp).items():
@@ -1530,21 +1516,6 @@ def _data_overview_members(
     conn: Any = None,
     owner: dict[str, Any] | None = None,
 ) -> dict[str, bytes]:
-    """The caller's data overview for this session's tarball —
-    ``.claude/rules/agnes_data.md`` — or nothing.
-
-    Only a plain solo session gets one. The overview is built for the
-    caller's whole table access, so a session whose identity NARROWS the
-    caller (a scoped agent) or has no single caller (a co-session) ships
-    none rather than a wider picture than its tools would give — the same
-    fail-closed rule as :func:`_memory_rule_members`.
-
-    Pinned to the session's start like the prompt render and the memory
-    rules: the usage ranking and the "as of" line must not move while the
-    conversation runs, or every SDK respawn would rewrite the sandbox tree.
-
-    Best-effort: any failure ships nothing and is logged once.
-    """
     if not _data_overview_enabled():
         return {}
     if session is None or getattr(session, "is_co_session", False):
@@ -1568,20 +1539,38 @@ def _data_overview_members(
         inputs = _gather_overview_inputs(user, conn, as_of=started_at)
         if inputs is None:
             return {}
+    except Exception:
+        logger.exception("kai workspace: data overview failed")
+        return {}
+    try:
+        semantic = _semantic_members(user, conn, started_at)
+    except Exception:
+        logger.exception("kai workspace: semantic cache files failed")
+        semantic = {}
+    packed = {name.split("/", 2)[1] for name in semantic}
+    try:
+        import dataclasses
+
         from app.chat.data_overview import render_data_overview
 
-        text = render_data_overview(inputs)
+        text = render_data_overview(
+            dataclasses.replace(inputs, models=tuple(m for m in inputs.models if m.slug in packed))
+        )
     except Exception:
         logger.exception("kai workspace: data overview failed")
         return {}
     if not text:
         return {}
-    members = {_data_overview_arcname(): text.encode("utf-8")}
-    try:
-        members.update(_semantic_members(user, conn, started_at))
-    except Exception:
-        logger.exception("kai workspace: semantic cache files failed")
-    return members
+    return {_data_overview_arcname(): text.encode("utf-8"), **semantic}
+
+
+def _paths_without_replaced_semantic(paths: dict[str, Path], members: dict[str, bytes]) -> dict[str, Path]:
+    replaced = {name.split("/", 2)[1] for name in members if name.startswith(_SEMANTIC_ARC_PREFIX)}
+    return {
+        name: path
+        for name, path in paths.items()
+        if not (name.startswith(_SEMANTIC_ARC_PREFIX) and name.split("/", 2)[1] in replaced)
+    }
 
 
 def _user_memory_arcname() -> str:
@@ -2115,8 +2104,7 @@ def _build_workspace_archive_once(
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
     synthesized.update(_memory_rule_members(session, conn, owner))
     paths.pop(_data_overview_arcname(), None)
-    if overview_members:
-        paths = {k: v for k, v in paths.items() if not k.startswith(_SEMANTIC_ARC_PREFIX)}
+    paths = _paths_without_replaced_semantic(paths, overview_members)
     synthesized.update(overview_members)
     if _chat_user_memory_available():
         paths.pop(_user_memory_arcname(), None)

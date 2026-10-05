@@ -1,16 +1,3 @@
-"""Gather the data overview's inputs for one caller.
-
-Everything goes through the access functions the tools themselves use —
-never raw registry rows — so the tables, columns and metrics in the overview
-are what a call to `catalog`, `schema` or `metrics_list` would have shown
-this caller anyway. Semantic models are listed by the gate their own tool
-applies (may the caller read the model).
-
-Each part degrades on its own: a failed ranking falls back to alphabetical,
-a failed schema lookup costs one table its columns, failed metrics or models
-leave their section out. Nothing here may fail the workspace archive.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -36,7 +23,6 @@ _LOCAL_SCHEMA_MODES = frozenset({"local", "materialized"})
 
 
 def _accessible_table_ids(user: dict, conn: Any) -> list[str] | None:
-    """Ids the caller may query; None means every table (admin)."""
     from src.rbac import get_accessible_tables
 
     return get_accessible_tables(user, conn)
@@ -55,8 +41,6 @@ def _ranking(*, since: datetime, until: datetime, user_id: str | None = None) ->
 
 
 def _columns_for(conn: Any, user: dict, table_id: str) -> list[dict]:
-    """The caller-scoped schema, by the same path the `schema` tool takes
-    (access check, access policy, semantic-layer column descriptions)."""
     from app.api.v2_schema import build_schema
     from connectors.bigquery.access import get_bq_access
 
@@ -64,7 +48,6 @@ def _columns_for(conn: Any, user: dict, table_id: str) -> list[dict]:
 
 
 def _metrics_for(user: dict, conn: Any) -> list[dict]:
-    """Metrics the caller may see — the gate `GET /api/metrics` applies."""
     from app.api.metrics import _first_inaccessible_table
     from src.rbac import get_accessible_tables
     from src.repositories import metric_repo
@@ -87,8 +70,6 @@ def _flavor(row: dict) -> str:
 
 
 def _usable(ranked: list[dict], reachable: dict[str, dict]) -> list[str]:
-    """Ranked ids that are registered, reachable by this caller, and were
-    queried successfully at least once — in ranked order."""
     out: list[str] = []
     for row in ranked:
         table_id = row.get("table_id") or ""
@@ -144,7 +125,9 @@ def _metrics(user: dict, conn: Any) -> tuple[OverviewMetric, ...]:
                 id=f"{category}/{r.get('name')}",
                 category=category,
                 description=str(r.get("description") or ""),
-                sql=None if r.get("sql_variants") else (r.get("sql") or None),
+                sql=None
+                if (r.get("sql_variants") or r.get("notes") or r.get("validation"))
+                else (r.get("sql") or None),
             )
         )
     return tuple(out)
@@ -164,17 +147,20 @@ def _models(user: dict, conn: Any) -> tuple[OverviewModel, ...]:
 
 
 def gather_overview_inputs(user: dict, conn: Any, *, as_of: datetime) -> OverviewInputs | None:
-    """The renderer's inputs for `user` as of the session start, or None when
-    the caller can reach no table."""
     allowed = _accessible_table_ids(user, conn)
-    if allowed is not None and not allowed:
-        return None
     allowed_set = None if allowed is None else set(allowed)
-    reachable = {
-        str(r["id"]): r for r in _registry_rows() if r.get("id") and (allowed_set is None or r["id"] in allowed_set)
-    }
+    reachable = (
+        {}
+        if allowed_set == set()
+        else {
+            str(r["id"]): r for r in _registry_rows() if r.get("id") and (allowed_set is None or r["id"] in allowed_set)
+        }
+    )
+    models = _models(user, conn)
     if not reachable:
-        return None
+        if not models:
+            return None
+        return OverviewInputs(user_email=str(user.get("email") or ""), as_of=as_of, ranking="none", models=models)
 
     since = as_of - timedelta(days=USAGE_WINDOW_DAYS)
     ranking = "user"
@@ -204,5 +190,5 @@ def gather_overview_inputs(user: dict, conn: Any, *, as_of: datetime) -> Overvie
         detailed=detailed,
         listed=listed,
         metrics=_metrics(user, conn),
-        models=_models(user, conn),
+        models=models,
     )

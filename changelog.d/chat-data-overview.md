@@ -11,3 +11,9 @@
   gets the instance's most-used tables among those they can access. Built
   through the same access checks as the tools, capped at 24 000 characters,
   and only for a plain solo session. Off: nothing changes.
+  A caller who can read a semantic model but no table still gets that model.
+  A metric with notes or a validation rule is listed without SQL, so the
+  agent reads its full definition with `metric_get`. A table, column or
+  metric description that reads like an instruction to the agent is left
+  out and replaced with a short note. Explained for users in "What the chat
+  knows about your data".
