@@ -1,0 +1,84 @@
+include: [reader-contract, evidence-status, cite-inspected, conditional-sections, no-filler, bilingual-on-request]
+payload:
+  schema: 1
+  skill:
+    name: content-system-runbook
+    title: Runbook
+    description: Lets a qualified reader perform, verify and recover a bounded repeatable task.
+  purpose: Enable a qualified reader to perform a bounded, repeatable task, verify it and recover without guessing.
+  when_to_use: An operational procedure, maintenance task, incident response or release step a person repeats.
+  when_not_to_use: A one-off plan (use design-proposal) or an explanation of why a system behaves as it does.
+  method:
+    - step: Bound the task
+      instruction: State the trigger, the end state, the applicable version and who may run it.
+    - step: Order the steps
+      instruction: Write each step as one action with its expected result and what to do if it fails.
+    - step: Mark the dangerous
+      instruction: Flag every destructive or irreversible step with the approval it needs.
+    - step: State what was validated
+      instruction: Say whether the procedure was executed, by whom, on which version; never imply steps ran.
+  lead:
+    guidance: 'The task, trigger, end state and validation status. Bad: "How to fix dispatch." Good: "Switch dispatch to the fallback planner when the plan is stale; last tested 2 Oct on v3.4."'
+    max_words: 80
+  sections:
+    - id: "changes"
+      title: "What changed"
+      answers: "What is different from the previous version?"
+      presence: "when-earlier-version"
+      max_words: 150
+      guidance: "Changed steps, with the reason."
+    - id: "scope"
+      title: "Use and limits"
+      answers: "When does this apply, and when must it not be used?"
+      presence: "required"
+      max_words: 200
+      guidance: "Trigger, applicable versions, reader qualifications, and conditions that call for escalation instead."
+    - id: "prerequisites"
+      title: "Before starting"
+      answers: "What must be true or ready before step one?"
+      presence: "required"
+      max_words: 200
+      guidance: "Access, tools, approvals, backups and the starting state, with secrets as placeholders."
+    - id: "procedure"
+      title: "Procedure"
+      answers: "Which steps, in order, perform the task?"
+      presence: "required"
+      guidance: "Numbered steps: action, expected result, and the branch on failure. Flag destructive steps with the approval required."
+    - id: "verification"
+      title: "Verify completion"
+      answers: "How does the reader know the task worked?"
+      presence: "required"
+      max_words: 200
+      guidance: "Observable checks with expected values, and how long to wait."
+    - id: "recovery"
+      title: "Stop and recover"
+      answers: "How does the reader stop safely and return to a known state?"
+      presence: "required"
+      max_words: 250
+      guidance: "Stop conditions, the rollback steps, and how to confirm the original state."
+    - id: "escalation"
+      title: "Escalation and maintenance"
+      answers: "Who is called when this fails, and who keeps it current?"
+      presence: "required"
+      max_words: 200
+      guidance: "Contact roles, what to hand over, owner, review date and last-validated date."
+    - id: "appendix"
+      title: "Appendix"
+      answers: "What supports the main text without changing its conclusion?"
+      presence: "optional"
+      max_words: 1500
+      guidance: "Detailed method, sources, raw tables and history, referenced from the body; decisive caveats stay in the main text."
+  hierarchy: Scope, procedure and recovery carry the document. Background, long outputs and history go into the appendix or a collapsible block.
+  voice:
+    rules:
+      - Use imperative verbs and exact placeholders such as <depot-id>.
+      - Never invent commands, and never imply that steps were executed.
+      - Write secrets as placeholders, never as values.
+    banned_phrases:
+      - simply
+      - obviously
+  visuals: For branching, a decision tree plus the same logic as numbered text.
+  checklist:
+    - Each step has an expected result and a failure path.
+    - Validation status and applicable version are explicit.
+    - Recovery and escalation are actionable.

@@ -4,55 +4,86 @@
     {
       "slug": "data-report",
       "title": "Data report",
-      "latest": 1,
+      "latest": 2,
       "versions": [
         {
           "version": 1,
           "digest": "82c362bb33e4456bc5f88c37259eca4ba068bc06b37f41d1c2f90c913c571283"
+        },
+        {
+          "version": 2,
+          "digest": "fa32d3ed8b0a38239e068d01bb5ad087217837181559f9cbe5b44ad7a0b40b59"
         }
       ]
     },
     {
       "slug": "design-proposal",
       "title": "Design proposal",
-      "latest": 1,
+      "latest": 2,
       "versions": [
         {
           "version": 1,
           "digest": "524d22b0b0918f7817d5bb2062e665c2ca266b1ceda7abaa412091a3d56399d8"
+        },
+        {
+          "version": 2,
+          "digest": "ae56e0435623855e9738033d252c1438dce614555ec29a408e0220e14d4c44d0"
         }
       ]
     },
     {
       "slug": "findings-report",
       "title": "Findings report",
-      "latest": 1,
+      "latest": 2,
       "versions": [
         {
           "version": 1,
           "digest": "4fe9a9b655a0be59b5e2584a33c9af8535aa4b6d47b7cb76a4a91b1e5235e6f4"
+        },
+        {
+          "version": 2,
+          "digest": "173942dd9c18a386ca4be0687dd66ac506d2812686150a2ad4a517d5a14d1c03"
         }
       ]
     },
     {
       "slug": "living-register",
       "title": "Living register",
-      "latest": 1,
+      "latest": 2,
       "versions": [
         {
           "version": 1,
           "digest": "4f36adf3837d9063156e69da416d4f86f7ce34884e3f45f8c10c4f171aaabf41"
+        },
+        {
+          "version": 2,
+          "digest": "22f6697087dfe0a863dc0eaf6dcb278cb5a5ab2fa381d6f90d2b8bc1ae3f5ad1"
+        }
+      ]
+    },
+    {
+      "slug": "runbook",
+      "title": "Runbook",
+      "latest": 1,
+      "versions": [
+        {
+          "version": 1,
+          "digest": "4c0f024450380cf396d2a0ddaf19b306c5f31de8a25bf695e2239f6be4dd8f09"
         }
       ]
     },
     {
       "slug": "strategy-brief",
       "title": "Strategy brief",
-      "latest": 1,
+      "latest": 2,
       "versions": [
         {
           "version": 1,
           "digest": "4911ea13981865698f1ca9eda585a0e9ce75844777c5d680ad655a795e6d00f1"
+        },
+        {
+          "version": 2,
+          "digest": "8f0edb2d73be04bc97c6923d2af2801c53ec60aa7d24c27a911d70b4ac11092f"
         }
       ]
     }

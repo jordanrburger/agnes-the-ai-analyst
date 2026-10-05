@@ -1,4 +1,4 @@
-include: [evidence-status, cite-inspected, no-filler, bilingual-on-request]
+include: [reader-contract, evidence-status, cite-inspected, no-filler, bilingual-on-request]
 payload:
   schema: 1
   skill:
@@ -7,42 +7,57 @@ payload:
     description: Keeps the current state of a bounded set of tracked items.
   purpose: Keep the current state of a bounded set of tracked items (risks, decisions, vendors, incidents) so a reader can see what is open and what changed.
   when_to_use: A register, tracker or watch list that is updated over time.
-  when_not_to_use: An append-only log or daily brief (that needs application behaviour, not a document).
+  when_not_to_use: A narrative update or an append-only event log; this document records the current state of each item.
   method:
     - step: Define identity and status
       instruction: Decide what makes an item unique and which status transitions are allowed before the first entry.
     - step: Reconcile, never drop
       instruction: Reconcile new evidence against existing entries; never silently remove an item, close it with a reason.
+    - step: Check freshness
+      instruction: Compare each item's last-verified date with the stale threshold and flag what exceeds it.
     - step: Record the change
       instruction: Add every update and every unresolved contradiction to the changes section.
   lead:
-    guidance: How many items are open, how many changed since the last version, and the one that needs attention.
+    guidance: 'Open items, items changed since the last version, and the one needing attention. Bad: "Register updated." Good: "14 open, 3 changed; R-07 is overdue and unowned."'
     max_words: 80
   sections:
     - id: "guide"
       title: "How to use this register"
       answers: "What belongs here, and how is it maintained?"
       presence: "required"
-      max_words: 200
+      max_words: 300
+      guidance: "Inclusion rule, item identity, statuses and transitions, maintainer, review cadence and stale threshold."
     - id: "register"
       title: "Register"
       answers: "Which items are tracked, with id, status, owner and evidence?"
       presence: "required"
+      guidance: "Columns: ID, item, status, priority, owner, next action, due date, last verified, evidence. Actionable items first; closed items keep reason and date; merged IDs are linked."
     - id: "watch-points"
       title: "Watch points"
       answers: "What should the reader keep an eye on?"
       presence: "optional"
       max_words: 250
+      guidance: "Items to watch, with the trigger that would escalate each."
     - id: "changes"
       title: "Changes"
       answers: "What changed in this version, and what contradictions remain?"
       presence: "required"
-  hierarchy: The register table is the document. Item history and long evidence go into a collapsible block per item or into Changes.
+      max_words: 250
+      guidance: "Changed IDs, old to new, reason, date and open contradictions. The first publication says Initial baseline."
+    - id: "appendix"
+      title: "Appendix"
+      answers: "What supports the main text without changing its conclusion?"
+      presence: "optional"
+      max_words: 1500
+      guidance: "Detailed method, sources, raw tables and history, referenced from the body; decisive caveats stay in the main text."
+  hierarchy: The register table is the document. Item history and long evidence go into a collapsible block per item, into Changes or the appendix.
   voice:
     rules:
       - Every item has an id, a status, an owner and evidence.
-  visuals: The register is a table; add a status summary only when there are more than twenty items.
+  visuals: The register is a table. Whatever its size, summarise the urgent, overdue and stale items above it.
   checklist:
     - No item disappeared without a recorded closure.
     - Every item has an owner.
     - Changes lists every update in this version.
+    - Counts in the lead reconcile with the register.
+    - Stale and unassigned items are visible.
