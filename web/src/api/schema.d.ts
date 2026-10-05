@@ -31616,6 +31616,8 @@ export interface components {
             size_bytes: number;
             /** Table Name */
             table_name?: string | null;
+            /** Upload Id */
+            upload_id?: string | null;
             /** Workspace Path */
             workspace_path: string;
         };
@@ -32667,6 +32669,8 @@ export interface components {
         CreateSessionBody: {
             /** Agent Slug */
             agent_slug?: string | null;
+            /** Attach Upload Ids */
+            attach_upload_ids?: string[];
             /**
              * Memory Off
              * @default false
