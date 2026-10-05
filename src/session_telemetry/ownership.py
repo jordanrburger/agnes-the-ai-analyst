@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import Any
+
+from src.repositories.client_sessions_pg import Owner
+from src.service_accounts import is_service_account
+from src.session_telemetry.codex import is_codex
+from src.session_telemetry.events import as_id
+from src.session_telemetry.otlp import LogRecord, Span
+
+_CLAUDE = "claude-code"
+
+
+@dataclass(frozen=True)
+class ClientIdentity:
+    kind: str
+    value: str
+
+
+@dataclass(frozen=True)
+class SessionClaims:
+    client: str
+    client_session_id: str
+    identity: ClientIdentity | None
+    management_email: str | None
+    client_email: str | None
+
+
+def _email(value: Any) -> str | None:
+    text = as_id(value)
+    return text.strip().lower() if text and "@" in text else None
+
+
+def _identity(attrs: dict[str, Any]) -> ClientIdentity | None:
+    for kind, keys in (("account", ("user.account_uuid", "user.account_id")), ("email", ("user.email",)), ("install", ("user.id",))):
+        for key in keys:
+            value = as_id(attrs.get(key))
+            if value:
+                return ClientIdentity(kind, value.strip().lower() if kind == "email" else value)
+    return None
+
+
+def _claim(client: str, sid: str, attrs: dict[str, Any], resource: dict[str, Any]) -> SessionClaims:
+    return SessionClaims(client, sid, _identity(attrs), _email(resource.get("agnes.user")), _email(attrs.get("user.email")))
+
+
+def _merge(found: dict[tuple[str, str], SessionClaims], claim: SessionClaims) -> None:
+    key = (claim.client, claim.client_session_id)
+    current = found.get(key)
+    if current is None:
+        found[key] = claim
+        return
+    found[key] = SessionClaims(
+        claim.client,
+        claim.client_session_id,
+        current.identity or claim.identity,
+        current.management_email or claim.management_email,
+        current.client_email or claim.client_email,
+    )
+
+
+def claims_from_logs(records: Iterable[LogRecord]) -> dict[tuple[str, str], SessionClaims]:
+    found: dict[tuple[str, str], SessionClaims] = {}
+    for record in records:
+        if record.service == _CLAUDE:
+            sid, client = as_id(record.attrs.get("session.id")), "claude_code"
+        elif is_codex(record.service):
+            sid, client = as_id(record.attrs.get("conversation.id")), "codex"
+        else:
+            continue
+        if sid:
+            _merge(found, _claim(client, sid, record.attrs, record.resource))
+    return found
+
+
+def claims_from_spans(spans: Iterable[Span]) -> dict[tuple[str, str], SessionClaims]:
+    found: dict[tuple[str, str], SessionClaims] = {}
+    for span in spans:
+        sid = as_id(span.attrs.get("session.id"))
+        if span.service == _CLAUDE and sid:
+            _merge(found, _claim("claude_code", sid, span.attrs, span.resource))
+    return found
+
+
+def resolve_owner(
+    token_user: dict,
+    claims: SessionClaims,
+    *,
+    user_by_email: Callable[[str], dict | None],
+    assigned_user_id: str | None,
+) -> Owner:
+    if not is_service_account(token_user):
+        return Owner(token_user["id"], "token", None)
+    for source, email in (("management", claims.management_email), ("client", claims.client_email)):
+        user = user_by_email(email) if email else None
+        if user:
+            return Owner(user["id"], source, None)
+    if assigned_user_id:
+        return Owner(assigned_user_id, "admin", None)
+    return Owner(None, None, None)

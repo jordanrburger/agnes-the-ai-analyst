@@ -163,6 +163,18 @@ class ClientSessionsPgRepository:
                 conn, events, source=source, owner=owner, received_at=now, replace_source=replace_source
             )
 
+    def upsert_identity_in(self, conn: Connection, identity: Any, seen_at: datetime) -> tuple[str, str | None]:
+        row = conn.execute(
+            sa.text(
+                "insert into client_identities (id, kind, value, first_seen_at, last_seen_at) "
+                "values (:id, :kind, :value, :at, :at) "
+                "on conflict (kind, value) do update set last_seen_at = greatest(client_identities.last_seen_at, excluded.last_seen_at) "
+                "returning id, user_id"
+            ),
+            {"id": str(uuid.uuid4()), "kind": identity.kind, "value": identity.value, "at": _utc(seen_at)},
+        ).one()
+        return row.id, row.user_id
+
     def append_in(
         self,
         conn: Connection,

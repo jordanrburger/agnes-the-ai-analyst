@@ -584,3 +584,12 @@ def test_a_captured_session_through_the_store_keeps_the_files_summary(repo, name
         "cache_creation_tokens",
     )
     assert {k: stored[k] for k in fields} == {k: expected[k] for k in fields}
+
+
+def test_an_identity_is_stored_once_and_reports_its_assignment(repo, pg_engine_with_schema):
+    from src.session_telemetry.ownership import ClientIdentity
+
+    with pg_engine_with_schema.begin() as conn:
+        first = repo.upsert_identity_in(conn, ClientIdentity("email", "a@example.com"), T0)
+        second = repo.upsert_identity_in(conn, ClientIdentity("email", "a@example.com"), T0 + timedelta(hours=1))
+    assert first[0] == second[0] and first[1] is None
