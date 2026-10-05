@@ -73,7 +73,7 @@ ABBREVIATIONS: dict[str, frozenset[str]] = {
     ),
 }
 _ALL_ABBREVIATIONS = frozenset().union(*ABBREVIATIONS.values())
-_TERMINATORS = ".!?"
+_TERMINATORS = ".!?…"
 _OPENERS = "\"“„‘‚'(["
 _CLOSERS = "\"”“’‘')]"
 _CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.DOTALL)
@@ -153,7 +153,19 @@ def _is_abbreviation(text: str, end: int, start: int, abbreviations: frozenset[s
     token = text[begin:end].lower().lstrip(_OPENERS)
     if token in abbreviations:
         return True
-    return len(token) == 2 and token[0].isalpha() and token[1] == "."
+    if len(token) == 2:
+        return token[0].isalpha() and token[1] == "."
+    return _is_dotted_letters(token)
+
+
+def _is_dotted_letters(token: str) -> bool:
+    if len(token) < 4 or len(token) % 2:
+        return False
+    return all(ch.isalpha() if index % 2 == 0 else ch == "." for index, ch in enumerate(token))
+
+
+def _is_ellipsis(run: str) -> bool:
+    return "…" in run or (len(run) >= 3 and set(run) == {"."})
 
 
 def _segment(text: str, abbreviations: frozenset[str]) -> list[tuple[int, str]]:
@@ -181,7 +193,14 @@ def _segment(text: str, abbreviations: frozenset[str]) -> list[tuple[int, str]]:
         i = boundary
         if boundary >= size:
             continue
-        if text[run_start:run_end] == "." and _is_abbreviation(text, run_end, start, abbreviations):
+        run = text[run_start:run_end]
+        if _is_ellipsis(run):
+            probe = boundary
+            while probe < size and text[probe] in _OPENERS:
+                probe += 1
+            if probe < size and text[probe].islower():
+                continue
+        if run == "." and _is_abbreviation(text, run_end, start, abbreviations):
             continue
         sentences.append((start, text[start:boundary].strip()))
         start = boundary

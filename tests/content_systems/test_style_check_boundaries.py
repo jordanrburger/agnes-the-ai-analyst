@@ -29,5 +29,28 @@ def test_a_lowercase_start_still_begins_a_new_sentence():
     ],
 )
 def test_abbreviations_and_initials_stay_one_sentence(text, language):
+    check_one(text, language)
+
+
+@pytest.mark.parametrize(
+    ("text", "sentences"),
+    [
+        ("The U.S. economy grew.", 1),
+        ("We met at 3 p.m. and left.", 1),
+        ("The U.K. and the e.g. case.", 1),
+        ("Wait... then go.", 1),
+        ("Wait… then go.", 1),
+        ("It ended... The next day came.", 2),
+        ("It ended… The next day came.", 2),
+    ],
+)
+def test_dotted_abbreviations_and_ellipses(text, sentences):
+    exact = _run(text + "\n", paragraph={"max_sentences": sentences}, advisory=None)
+    fewer = _run(text + "\n", paragraph={"max_sentences": max(sentences - 1, 1)}, advisory=None)
+    assert exact["findings"] == []
+    assert bool(fewer["findings"]) == (sentences > 1)
+
+
+def check_one(text, language):
     result = _run(text + "\n", language=language, paragraph={"max_sentences": 1}, advisory=None)
     assert result["findings"] == []
