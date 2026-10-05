@@ -142,6 +142,32 @@
     syncFade();
   }
 
+  const RAIL_PIN_LIMIT = 5;
+
+  function capPins() {
+    const pinned = document.getElementById("pinned-chat-list");
+    if (!pinned) return;
+    let over = 0;
+    pinned.querySelectorAll(":scope > li[data-id]").forEach((li, i) => {
+      const hide = i >= RAIL_PIN_LIMIT && !li.classList.contains("is-active") && !li.classList.contains("active");
+      li.classList.toggle("is-over-limit", hide);
+      if (hide) over += 1;
+    });
+    let more = document.getElementById("rail-pins-more");
+    if (!over) {
+      if (more) more.remove();
+      return;
+    }
+    if (!more) {
+      more = document.createElement("a");
+      more.id = "rail-pins-more";
+      more.className = "rail-pins-more";
+      more.href = "/chats";
+      pinned.after(more);
+    }
+    more.textContent = `+${over} more pinned`;
+  }
+
   function railSectionsSync() {
     const rowsIn = (id) => {
       const el = document.getElementById(id);
@@ -149,6 +175,7 @@
     };
     const empty = document.getElementById("cloud-chat-empty-state");
     if (empty && rowsIn("pinned-chat-list") > 0) empty.hidden = true;
+    capPins();
     syncHistoryFade();
   }
 

@@ -311,7 +311,8 @@
         <a class="rail-i {% if _on_agents %}on{% endif %}" href="/agents" id="nav-agents"{% if _on_agents %} aria-current="page"{% endif %}
            {% if agent_attention_count %}aria-label="Agents — {{ agent_attention_count }} schedule{{ 's' if agent_attention_count != 1 }} need{{ '' if agent_attention_count != 1 else 's' }} you"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>
-            <span class="rail-i-label">Agents</span>
+            {% set _agents_hint = (agent_attention_count ~ ' schedule' ~ ('s' if agent_attention_count != 1 else '') ~ ' need' ~ ('' if agent_attention_count != 1 else 's') ~ ' you') if agent_attention_count else '' %}
+            <span class="rail-i-label"{% if _agents_hint %} data-hint="{{ _agents_hint }}"{% endif %}>Agents</span>
             {# A nightly run that failed has to FIND its owner — nobody was
                watching when it happened, and nothing else on the screen would
                ever mention it. Server-rendered so it is right in the first
@@ -324,7 +325,7 @@
                there, which is the only way the strip can carry the signal at
                all. #}
             {% if agent_attention_count %}
-            <span class="rail-i-attn" aria-hidden="true">{{ agent_attention_count if agent_attention_count < 10 else '9+' }}</span>
+            <span class="rail-i-attn" aria-hidden="true" title="{{ _agents_hint }}">{{ agent_attention_count if agent_attention_count < 10 else '9+' }}</span>
             {% endif %}
         </a>
     {% endset %}
@@ -978,10 +979,11 @@
            rows say "settings" twice. This one is a list of things still to do,
            and the ticked first line is what says so at 18px. #}
         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m3 6.5 1.8 1.8L8 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 7h10M3 12.5h5m3 0h10M3 18h5m3 0h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-        <span class="rail-i-label">Finish setup</span>
+        {% set _setup_hint = _setup_chain.remaining ~ ' step' ~ ('s' if _setup_chain.remaining != 1 else '') ~ ' left' %}
+        <span class="rail-i-label" data-hint="{{ _setup_hint }}">Finish setup</span>
         {# aria-hidden: the row's own label already speaks the number in a
            sentence, so announcing the bare digit again would just say "3" twice. #}
-        <span class="rail-i-count" aria-hidden="true">{{ _setup_chain.remaining }}</span>
+        <span class="rail-i-count" aria-hidden="true" title="{{ _setup_hint }}">{{ _setup_chain.remaining }}</span>
     </button>
     <div class="rail-getstarted-panel" id="rail-setupchain-panel" role="region" aria-label="Setup steps">
         <div class="rail-setupchain-head">

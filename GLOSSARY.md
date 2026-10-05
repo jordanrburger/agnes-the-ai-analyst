@@ -230,8 +230,8 @@ _Avoid_: Stuck review, paused review
 ## Artifacts
 
 **Artifact**:
-A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments.
-_Avoid_: Publication, page, report (as the name of the thing)
+A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
+_Avoid_: Publication, page, report (as the name of the thing); artifact (for an uploaded or generated file)
 
 **Artifact Object Store**:
 Where an instance keeps the files of every Artifact: an S3-compatible bucket, a Google Cloud Storage bucket or a directory on the server's disk. Its access keys, when it needs any, are its object store credentials: an admin sets them and Agnes never shows them again.

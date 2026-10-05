@@ -91,7 +91,7 @@ def _eyebrow(html: str) -> str:
         # drifted from the band it opens, before the name was resolved from
         # `_SECTION_LABELS`: these expectations are the BAND headings, so a
         # future edit to one without the other fails here.
-        ("files", "Artifacts"),
+        ("files", "Files"),
         ("data_app", "Apps"),
     ],
 )

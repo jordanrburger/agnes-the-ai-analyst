@@ -102,17 +102,15 @@
     if (open) placeFlyout(group);
   }
 
+  let oneOpen = Array.prototype.some.call(groups, (g) => g.dataset.adminNavGroup === ACTIVE_KEY);
+
   groups.forEach((group) => {
     const key = group.dataset.adminNavGroup;
 
-    // A stored preference wins over the server default — EXCEPT the active
-    // section, which must never end up hidden regardless of what a previous
-    // visit stored (the caller is standing in it right now).
-    if (
-      key !== ACTIVE_KEY &&
-      Object.prototype.hasOwnProperty.call(storedSections, key)
-    ) {
-      setGroupOpen(group, !!storedSections[key]);
+    if (key !== ACTIVE_KEY && Object.prototype.hasOwnProperty.call(storedSections, key)) {
+      const reopen = !oneOpen && !!storedSections[key];
+      if (reopen) oneOpen = true;
+      setGroupOpen(group, reopen);
     }
 
     const toggle = group.querySelector("[data-admin-nav-toggle]");
@@ -124,11 +122,14 @@
       }
       const body = group.querySelector("[data-admin-nav-body]");
       const willOpen = !!(body && body.hidden);
+      if (willOpen) {
+        groups.forEach((other) => {
+          if (other !== group) setGroupOpen(other, false);
+        });
+      }
       setGroupOpen(group, willOpen);
       if (willOpen) revealBody(group);
-      const next = readSectionState();
-      next[key] = willOpen;
-      writeSectionState(next);
+      writeSectionState({ [key]: willOpen });
     });
     group.addEventListener("focusout", (e) => {
       if (group.classList.contains("is-flyout") && e.relatedTarget && !group.contains(e.relatedTarget)) {

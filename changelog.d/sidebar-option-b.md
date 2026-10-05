@@ -1,20 +1,24 @@
 ### Changed
 - **The sidebar is reorganized around what you do most.** New chat, Search,
   Artifacts, Agents and Library now sit at the top, followed by one **Chats**
-  list: pinned conversations first, then up to eight recent ones, with a
-  **View all** link to the full list. Admin, Help, the
+  list: up to five pinned conversations (with a "+N more pinned" link when
+  there are more), then up to eight recent ones, with a **View all** link to
+  the full list. Admin, Help, the
   onboarding row and your account stay at the bottom. "Take Agnes to your
   tools" moved from a sidebar row into the **Help** menu.
 - **Admin is now a mode of the sidebar instead of a second column.** Choosing
   **Admin** swaps the sidebar's contents for the admin sections, with
   **Exit admin** at the top to return to the page you came from, so admin
-  pages get their full width back. **API docs** at the foot of the admin
+  pages get their full width back. Opening one admin section closes the
+  others, so the section you are in never scrolls out of view. **API docs** at the foot of the admin
   menu opens a small menu, and its guides open in a new tab so you stay in
   admin. Instances using the top-bar layout keep the admin column.
 - **The collapsed sidebar stays collapsed.** Pointing at it no longer slides
   the full sidebar out over the page. Pointing at an icon shows its name
   instead, and an admin section opens its pages in a small menu beside the
-  icons. The Chats icon shows a dot when a conversation is waiting for you. Collapsing is one choice for the whole product, so switching between
+  icons. The Chats icon shows a dot when a conversation is waiting for you,
+  and the counts on Agents and the setup row say what they count ("2
+  schedules need you", "2 steps left"). Collapsing is one choice for the whole product, so switching between
   the app and admin no longer changes the sidebar's width, and the shortcut
   (`Ctrl+\`, `Cmd+\` on a Mac) works while you are typing in a chat.
 
@@ -22,6 +26,8 @@
   New chat, Search and the menu button. Help, the setup checklist and your
   account moved into the menu, so the bar no longer takes a fifth of a phone
   screen.
+- The Library's **Artifacts** group is now called **Files**, so it is no
+  longer confused with published Artifacts.
 
 ### Added
 - **Search everything from one place.** The **Search** row in the sidebar, or

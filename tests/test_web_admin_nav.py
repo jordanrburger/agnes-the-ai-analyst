@@ -1049,8 +1049,9 @@ class TestRailCollapseCss:
         assert 'getElementById("rail-collapse-toggle")' in shortcut, "? must open the menu before opening Help in it"
 
     def test_an_opened_section_scrolls_its_pages_into_view(self) -> None:
-        handler = ADMIN_NAV_JS.split("const willOpen = !!(body && body.hidden);", 1)[1].split("});", 1)[0]
-        assert "if (willOpen) revealBody(group);" in handler, "API docs at the foot opened below the fold"
+        handler = ADMIN_NAV_JS.split("const willOpen = !!(body && body.hidden);", 1)[1].split("writeSectionState(", 1)[0]
+        assert "if (willOpen) revealBody(group);" in handler, "a section at the foot opened below the fold"
+        assert "if (other !== group) setGroupOpen(other, false);" in handler, "one admin section open at a time"
         reveal = ADMIN_NAV_JS.split("function revealBody(group) {", 1)[1].split("\n  }\n", 1)[0]
         assert "scrollBy" in reveal and "prefers-reduced-motion" in reveal
 

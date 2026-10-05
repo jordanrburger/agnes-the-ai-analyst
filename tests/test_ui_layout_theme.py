@@ -1012,6 +1012,15 @@ class TestRailChatHistory:
         css = web_client.get("/static/css/rail.css").text
         assert "rail-chatsec.is-collapsed" not in css
 
+    def test_the_sidebar_shows_five_pins_and_links_the_rest(self, web_client):
+        js = web_client.get("/static/js/rail_history.js").text
+        assert "const RAIL_PIN_LIMIT = 5;" in js
+        cap = js.split("function capPins() {", 1)[1].split("\n  }\n", 1)[0]
+        assert 'classList.contains("is-active")' in cap, "the conversation you are in never hides behind the cap"
+        assert "more pinned" in cap and 'more.href = "/chats"' in cap
+        css = web_client.get("/static/css/rail.css").text
+        assert ".cloud-chat-list li[data-id].is-over-limit {\n    display: none;" in css
+
     def test_rail_history_absent_without_chat_grant(self, web_client, admin_cookie, monkeypatch):
         """No chat reachability → no history section, no New chat item, no
         Finish setup row, no loader (matches the "Chat slot only when

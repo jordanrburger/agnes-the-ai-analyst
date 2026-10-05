@@ -1076,6 +1076,31 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] {
     border: 1px solid transparent;
 }
 
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id].is-over-limit {
+    display: none;
+}
+
+html[data-ui-layout="rail"] .rail-pins-more {
+    display: flex;
+    align-items: center;
+    min-height: 28px;
+    margin-top: 2px;
+    padding: 0 var(--rail-row-pad-x) 0 var(--rail-label-indent);
+    border-radius: 8px;
+    color: var(--ds-text-secondary);
+    font-size: 12px;
+    font-weight: 500;
+    text-decoration: none;
+}
+html[data-ui-layout="rail"] .rail-pins-more:hover {
+    background: var(--rail-hover-bg);
+    color: var(--ds-text-primary);
+}
+html[data-ui-layout="rail"] .rail-pins-more:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: -2px;
+}
+
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] + li[data-id],
 html[data-ui-layout="rail"] .rail-history #pinned-chat-list:has(li[data-id]) + #chat-list > li[data-id]:first-child {
     margin-top: 2px;
@@ -2443,6 +2468,11 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         background: var(--rail-hover-bg);
     }
 
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.is-flyout, .rail-getstarted.is-open)) .rail-i:hover .rail-i-label[data-hint]::after,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.is-flyout, .rail-getstarted.is-open)):not(:hover) .rail-i:focus-visible .rail-i-label[data-hint]::after {
+        content: " · " attr(data-hint);
+        font-weight: 400;
+    }
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.is-flyout, .rail-getstarted.is-open)) .rail-i:hover .rail-i-label,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.is-flyout, .rail-getstarted.is-open)):not(:hover) .rail-i:focus-visible .rail-i-label {
         position: fixed;
@@ -2452,7 +2482,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         z-index: var(--rail-z-chip);
         flex: 0 0 auto;
         width: max-content;
-        max-width: 180px;
+        max-width: 260px;
         overflow: hidden;
         text-overflow: ellipsis;
         padding: 5px 9px;
