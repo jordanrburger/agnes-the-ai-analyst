@@ -2338,6 +2338,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An artifact's owner or an Admin declined an access request.",
     ),
+    "artifact.access_request.decide": AuditEvent(
+        "artifact.access_request.decide",
+        "mutation",
+        "An attempt to answer an access request that wrote no approve/decline row (refused or failed); params: request_id only.",
+    ),
     "artifact.access_request.list": AuditEvent(
         "artifact.access_request.list",
         "read",
