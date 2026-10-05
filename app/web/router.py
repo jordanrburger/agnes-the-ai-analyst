@@ -6827,6 +6827,11 @@ async def me_artifact_watches_page(
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/me/issues",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/me/issues", response_class=HTMLResponse)
 async def me_issues_page(
     request: Request,
@@ -6843,7 +6848,8 @@ async def me_issues_page(
     "Report a problem" button and dialog are: issue reports are a
     Postgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed
     instance redirects home rather than rendering a page that fetches a
-    501 on load.
+    501 on load. Also answers at ``/_legacy/me/issues`` — same mirror
+    pattern as ``admin_issues_page`` below.
     """
     if not _issue_reporting_available():
         return RedirectResponse("/", status_code=302)

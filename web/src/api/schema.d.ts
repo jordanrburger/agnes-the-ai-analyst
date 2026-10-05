@@ -27659,7 +27659,8 @@ export interface paths {
          *     "Report a problem" button and dialog are: issue reports are a
          *     Postgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed
          *     instance redirects home rather than rendering a page that fetches a
-         *     501 on load.
+         *     501 on load. Also answers at ``/_legacy/me/issues`` — same mirror
+         *     pattern as ``admin_issues_page`` below.
          */
         get: operations["me_issues_page_me_issues_get"];
         put?: never;
@@ -35436,6 +35437,77 @@ export interface components {
             text: string;
         };
         /**
+         * IssueComment
+         * @description One comment in a report's thread, with the files uploaded onto it.
+         */
+        IssueComment: {
+            /** Author Display Name */
+            author_display_name?: string | null;
+            /** Author Email */
+            author_email?: string | null;
+            /** Author Id */
+            author_id?: string | null;
+            /** Author Kind */
+            author_kind: string;
+            /** Body */
+            body: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Issue Id */
+            issue_id: string;
+            /**
+             * Removed Attachments
+             * @default []
+             */
+            removed_attachments: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Uploads
+             * @default []
+             */
+            uploads: components["schemas"]["IssueCommentUpload"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * IssueCommentUpload
+         * @description A file attached to a comment; ``deletable`` says whether the caller may remove it.
+         */
+        IssueCommentUpload: {
+            /** Comment Id */
+            comment_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Deletable
+             * @default false
+             */
+            deletable: boolean;
+            /** Filename */
+            filename: string;
+            /** Id */
+            id: string;
+            /** Media Type */
+            media_type: string;
+            /** Removed */
+            removed: boolean;
+            /** Sent */
+            sent: boolean;
+            /** Size Bytes */
+            size_bytes: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * IssueCreate
          * @description One report. Only the title is required.
          *
@@ -35465,6 +35537,88 @@ export interface components {
             page_url?: string | null;
             /** Title */
             title: string;
+        };
+        /**
+         * IssueDetail
+         * @description One report and its comment thread, as ``GET /api/issues/{id}`` returns it.
+         */
+        IssueDetail: {
+            /** Body */
+            body?: string | null;
+            /** Comment Count */
+            comment_count: number;
+            /** Comments */
+            comments: components["schemas"]["IssueComment"][];
+            /** Context Json */
+            context_json?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Created By Email */
+            created_by_email?: string | null;
+            /** External Attempts */
+            external_attempts: number;
+            /** External Category */
+            external_category?: string | null;
+            /** External Error */
+            external_error?: string | null;
+            /** External Filed At */
+            external_filed_at?: string | null;
+            /** External Key */
+            external_key?: string | null;
+            /** External Updated At */
+            external_updated_at?: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Last Activity At
+             * Format: date-time
+             */
+            last_activity_at: string;
+            /**
+             * Next Attempt At
+             * Format: date-time
+             */
+            next_attempt_at: string;
+            /** Number */
+            number: number;
+            /** Page Url */
+            page_url?: string | null;
+            /** Removed Attachment Ids */
+            removed_attachment_ids?: string[] | null;
+            /** Resolution Note */
+            resolution_note?: string | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Resolved By */
+            resolved_by?: string | null;
+            /** Screenshot Expected */
+            screenshot_expected: boolean;
+            /** Screenshot Path */
+            screenshot_path?: string | null;
+            /** Source Surface */
+            source_surface: string;
+            /** Status */
+            status: string;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Webhook Delivered At */
+            webhook_delivered_at?: string | null;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * IssueQueueEnvelope
@@ -74718,7 +74872,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["IssueDetail"];
                 };
             };
             /** @description Not authenticated */
@@ -74817,7 +74971,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["IssueComment"];
                 };
             };
             /** @description Not authenticated */

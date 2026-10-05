@@ -22,6 +22,7 @@ import { Route as AdminSemanticSourcesRouteImport } from './routes/admin/semanti
 import { Route as AdminSyncRouteImport } from './routes/admin/sync'
 import { Route as AdminTokensRouteImport } from './routes/admin/tokens'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
+import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
 import { Route as WalletIndexRouteImport } from './routes/wallet/index'
 import { Route as WalletAccessRouteImport } from './routes/wallet/access'
@@ -110,6 +111,11 @@ const AdminTokensRoute = AdminTokensRouteImport.update({
 const ConnectionsSource_idRoute = ConnectionsSource_idRouteImport.update({
   id: '/connections/$source_id',
   path: '/connections/$source_id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MeIssuesRoute = MeIssuesRouteImport.update({
+  id: '/me/issues',
+  path: '/me/issues',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MeMemoryMiningRoute = MeMemoryMiningRouteImport.update({
@@ -254,6 +260,7 @@ export interface FileRoutesByFullPath {
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
+  '/me/issues': typeof MeIssuesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -293,6 +300,7 @@ export interface FileRoutesByTo {
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
+  '/me/issues': typeof MeIssuesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -333,6 +341,7 @@ export interface FileRoutesById {
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
+  '/me/issues': typeof MeIssuesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -374,6 +383,7 @@ export interface FileRouteTypes {
     | '/admin/sync'
     | '/admin/tokens'
     | '/connections/$source_id'
+    | '/me/issues'
     | '/me/memory-mining'
     | '/wallet/access'
     | '/wallet/notices'
@@ -413,6 +423,7 @@ export interface FileRouteTypes {
     | '/admin/sync'
     | '/admin/tokens'
     | '/connections/$source_id'
+    | '/me/issues'
     | '/me/memory-mining'
     | '/wallet/access'
     | '/wallet/notices'
@@ -452,6 +463,7 @@ export interface FileRouteTypes {
     | '/admin/sync'
     | '/admin/tokens'
     | '/connections/$source_id'
+    | '/me/issues'
     | '/me/memory-mining'
     | '/wallet/access'
     | '/wallet/notices'
@@ -492,6 +504,7 @@ export interface RootRouteChildren {
   AdminSyncRoute: typeof AdminSyncRoute
   AdminTokensRoute: typeof AdminTokensRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
+  MeIssuesRoute: typeof MeIssuesRoute
   MeMemoryMiningRoute: typeof MeMemoryMiningRoute
   WalletAccessRoute: typeof WalletAccessRoute
   WalletNoticesRoute: typeof WalletNoticesRoute
@@ -609,6 +622,13 @@ declare module '@tanstack/react-router' {
       path: '/connections/$source_id'
       fullPath: '/connections/$source_id'
       preLoaderRoute: typeof ConnectionsSource_idRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/me/issues': {
+      id: '/me/issues'
+      path: '/me/issues'
+      fullPath: '/me/issues'
+      preLoaderRoute: typeof MeIssuesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/me/memory-mining': {
@@ -796,6 +816,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminSyncRoute: AdminSyncRoute,
   AdminTokensRoute: AdminTokensRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
+  MeIssuesRoute: MeIssuesRoute,
   MeMemoryMiningRoute: MeMemoryMiningRoute,
   WalletAccessRoute: WalletAccessRoute,
   WalletNoticesRoute: WalletNoticesRoute,
