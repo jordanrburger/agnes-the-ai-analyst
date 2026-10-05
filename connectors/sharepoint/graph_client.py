@@ -31,7 +31,7 @@ import uuid
 from collections import deque
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 import jwt as pyjwt
@@ -1252,3 +1252,30 @@ async def delete_subscription(access_token: str, subscription_id: str) -> None:
     swallowed here — "already gone" is a decision the lifecycle module makes
     (it treats it as success), not a fact this transport should assume."""
     await _graph_write(access_token, "DELETE", f"/subscriptions/{subscription_id}", ok_statuses=(204, 200))
+
+
+_GRAPH_HOST = urlsplit(GRAPH_BASE).hostname
+_GRAPH_PATH_PREFIX = urlsplit(GRAPH_BASE).path
+
+
+def graph_path_from_link(link: str) -> Optional[str]:
+    try:
+        parts = urlsplit(link)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme != "https" or parts.hostname != _GRAPH_HOST or port not in (None, 443):
+        return None
+    if not parts.path.startswith(_GRAPH_PATH_PREFIX + "/"):
+        return None
+    path = parts.path[len(_GRAPH_PATH_PREFIX) :]
+    return f"{path}?{parts.query}" if parts.query else path
+
+
+async def get_drive_delta_page(access_token: str, drive_id: str, link: Optional[str] = None) -> Dict[str, Any]:
+    if link is None:
+        return await _graph_get(access_token, f"/drives/{drive_id}/root/delta", params={"token": "latest"})
+    path = graph_path_from_link(link)
+    if path is None:
+        raise SharePointGraphError("delta link does not point at Microsoft Graph")
+    return await _graph_get(access_token, path)

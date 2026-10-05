@@ -2481,14 +2481,22 @@ Two request shapes on the same route, matching Graph's own contract:
   webhook_secret` (minted by `POST /api/admin/sharepoint/connections/
   {connection_id}/webhook` above). The response is `202` regardless of
   whether the connection exists, a secret is configured, or any
-  notification verified — never an oracle. On at least one verified
-  notification, enqueues the SAME `corpus-extraction` job kind the manual
-  admin trigger uses, with the same idempotency key (so a burst of
-  notifications for one connection collapses onto a single run) and a
-  ~60s `run_after` debounce; skipped (still `202`) when the `sharepoint`
-  switch is off, so a webhook burst never
-  queues a job doomed to fail. Hard 1 MiB request-body cap, enforced by
-  streaming rather than buffering first (`413` on overflow).
+  notification verified — never an oracle. Verified notifications are
+  handled after the `202` is sent. A drive-level notification names no
+  changed item, so a delta read from a per-drive cursor decides whether the
+  change can touch one of the connection's scopes; only then is the SAME
+  `corpus-extraction` job kind the manual admin trigger uses enqueued, with
+  the same idempotency key (so a burst of notifications for one connection
+  collapses onto a single run), a ~60s `run_after` debounce and a minimum
+  spacing between webhook-triggered runs (`extraction.webhook_min_interval_s`,
+  default 300s, `0` keeps only the debounce). Anything that cannot be ruled
+  out of scope (a Graph failure, a missing cursor, a deletion) still enqueues.
+  A webhook enqueue never touches `config.extraction.last_run_at`. Skipped
+  (still `202`) when the `sharepoint` switch is off, so a webhook burst never
+  queues a job doomed to fail. The `webhook.sharepoint_received` audit row
+  records `subscription_ids`, `resources`, `change_types`, `decision` and
+  `reasons`. Hard 1 MiB request-body cap, enforced by streaming rather than
+  buffering first (`413` on overflow).
 
 Admin-only wizard/system-to-system bookkeeping with no analyst CLI/MCP
 analogue — Graph is the only caller.

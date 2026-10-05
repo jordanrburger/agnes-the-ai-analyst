@@ -368,6 +368,23 @@ spot-check shows pseudonyms, not names.
   Graph subscription lifecycle including renewals
   ([`api-reference.md`](api-reference.md) → *Graph subscription
   lifecycle*). Requires a public HTTPS origin (`AGNES_BASE_URL`).
+  A notification is answered `202` immediately and handled afterwards. A
+  drive-level notification does not name the changed item, so Agnes reads the
+  drive's delta from a per-drive cursor kept in `config.extraction.webhook_delta_cursors`
+  (separate from the crawler's own cursors) and starts a crawl only when the
+  changed items include a scope folder or a direct child of one. A whole-drive
+  scope, a site scope, a scope without a `drive_id`, a deletion, an empty delta,
+  an expired or missing cursor and any Graph failure cannot be ruled out, so
+  they start a crawl as before. An item moved out of a scope folder is not
+  recognised by the filter; the next crawl that does run (a later in-scope
+  change or the scheduled sweep) removes it.
+  Webhook-triggered crawls of one connection are spaced at least
+  `extraction.webhook_min_interval_s` seconds apart (default 300; `0` keeps only
+  the 60 s debounce). A crawl inside the interval is deferred to its end, not
+  dropped. A webhook dispatch does not touch `config.extraction.last_run_at`, so
+  it never pushes the scheduled sweep back. The `webhook.sharepoint_received`
+  audit row records `subscription_ids`, `resources`, `change_types`, the
+  `decision` (`in_scope`, `out_of_scope` or `unknown`) and its `reasons`.
 
 ### Keeping a site current
 

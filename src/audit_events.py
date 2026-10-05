@@ -1838,7 +1838,7 @@ CATALOG: dict[str, AuditEvent] = {
     "webhook.sharepoint_received": AuditEvent(
         "webhook.sharepoint_received",
         "system",
-        "A SharePoint Graph change notification passed clientState verification and enqueued a corpus-extraction run.",
+        "A SharePoint Graph change notification passed clientState verification; the row records what fired and whether a corpus-extraction run was enqueued.",
     ),
     "webhook.sharepoint_rejected": AuditEvent(
         "webhook.sharepoint_rejected",
