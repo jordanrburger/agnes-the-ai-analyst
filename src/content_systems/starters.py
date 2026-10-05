@@ -142,7 +142,7 @@ def render_plugin_skill(starters: list[StarterVersion]) -> dict[str, str]:
     )
     skill = f"""---
 name: artifact-content-systems
-description: "Write an Agnes Artifact by a content system — a versioned guide to the document's structure and wording (outline, method, voice, checklist). Use when the user names a content system, asks for a document of a kind listed here (design proposal, data report, findings report, strategy brief, living register, runbook), or the artifact already carries one."
+description: "Write an Agnes Artifact by a content system — a versioned guide to the document's structure and wording (outline, method, voice, checklist). Use when the user names a content system, asks for a document of a kind listed here (design proposal, data report, findings report, strategy brief, living register, runbook, company strategy, product feature, end-to-end test plan), or the artifact already carries one."
 ---
 
 # Content systems

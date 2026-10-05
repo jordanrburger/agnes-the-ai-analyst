@@ -28,7 +28,7 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 | `references/notifications.md` | readership, change webhooks, or watching an artifact for changes |
 | `references/errors-and-limits.md` | an error code you do not recognise, or a limit you hit |
 | skill `artifact-live-data` | the numbers must update after publishing (a dashboard, a per-reader view) |
-| skill `artifact-content-systems` | the user asks for a kind of document (design proposal, data report, findings report, strategy brief, living register, or a Store content system), or the artifact already carries one |
+| skill `artifact-content-systems` | the user asks for a kind of document (design proposal, data report, findings report, strategy brief, living register, runbook, company strategy, product feature, end-to-end test plan, or a Store content system), or the artifact already carries one |
 | skill `artifact-collaboration` | reviewing someone else's artifact, working through the comments on your own, mentioning a person, linking to a comment, recording decisions |
 
 ## Choose the surface

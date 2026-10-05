@@ -2302,9 +2302,10 @@ field.
 
 **Where they come from.**
 
-- **Built in.** Six starters ship in the image: `design-proposal`,
-  `data-report`, `findings-report`, `strategy-brief`, `living-register` and
-  `runbook`, referenced as `agnes/<slug>@<n>` (five are at v2, `runbook` at
+- **Built in.** Nine starters ship in the image: `design-proposal`,
+  `data-report`, `findings-report`, `strategy-brief`, `living-register`,
+  `runbook`, `company-strategy`, `product-feature` and `e2e-test-plan`,
+  referenced as `agnes/<slug>@<n>` (the first five are at v2, the rest at
   v1; every starter carries a worked example under
   `src/content_systems/starters/examples/<slug>.md`, read through
   `starters.example_markdown`). Their sources are

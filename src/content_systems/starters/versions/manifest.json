@@ -2,6 +2,17 @@
   "namespace": "agnes",
   "starters": [
     {
+      "slug": "company-strategy",
+      "title": "Company strategy",
+      "latest": 1,
+      "versions": [
+        {
+          "version": 1,
+          "digest": "4cf7f960c9d3257dd28330b8ea73738908d0e6c22cf4f5f92c0f82ee2dae25ab"
+        }
+      ]
+    },
+    {
       "slug": "data-report",
       "title": "Data report",
       "latest": 2,
@@ -32,6 +43,17 @@
       ]
     },
     {
+      "slug": "e2e-test-plan",
+      "title": "End-to-end test plan",
+      "latest": 1,
+      "versions": [
+        {
+          "version": 1,
+          "digest": "ca789700c6074d483add322b55f579fab126575572cb8e0e5cddd8d600980215"
+        }
+      ]
+    },
+    {
       "slug": "findings-report",
       "title": "Findings report",
       "latest": 2,
@@ -58,6 +80,17 @@
         {
           "version": 2,
           "digest": "cce6f76e0d93139449a82e747dfafee4723e714d7ce57e752657acec8e907486"
+        }
+      ]
+    },
+    {
+      "slug": "product-feature",
+      "title": "Product feature",
+      "latest": 1,
+      "versions": [
+        {
+          "version": 1,
+          "digest": "6efbc1cfb740b5c9338393a7f60cd633e54d1389a7a996b53c4408e69f0b19b0"
         }
       ]
     },
