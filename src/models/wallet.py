@@ -17,7 +17,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -306,6 +306,9 @@ class WalletNoticeSettings(Base):
 
     user_id: Mapped[str] = mapped_column(String, primary_key=True)
     email_mode: Mapped[str] = mapped_column(Text, nullable=False)
+    muted_kinds: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")
+    )
     updated_at: Mapped[datetime] = _ts()
 
     __table_args__ = (
