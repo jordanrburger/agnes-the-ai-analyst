@@ -4,15 +4,15 @@
 
 Reader: Head of Dispatch. Owner: Analytics. Status: final. Updated 6 Oct 2026; data as of 5 Oct 2026 06:00.
 
-On-time delivery in the two pilot depots rose from 86.5% to 90.3% (+3.8 points). Matched depots gained 2.3 points without the pilot, leaving +1.5 points: promising, not proven.
+During 24 Aug to 4 Oct 2026, pilot-depot on-time delivery rose from 86.5% to 90.3%, versus a 2.3-point improvement at comparison depots. Adjusted difference: +1.5 points (day-clustered 95% interval -0.9 to +3.9, includes zero).
 
 <!-- cs:frame -->
 ## Analysis frame
 
 - **Question:** did on-time delivery in the pilot depots (North, Harbor) change during the six-week pilot, and does the change survive comparison with similar depots?
 - **Population:** delivered orders in North and Harbor (pilot) and in Mill and Ridge (comparison: the other two of the four lowest-performing depots). Excluded: orders cancelled before dispatch and customer-requested reschedules (3.1% of orders).
-- **Period:** baseline Mon 13 Jul to Sun 23 Aug 2026; pilot Mon 24 Aug to Sun 4 Oct 2026. All depots share one timezone.
-- **Grain and denominator:** one delivered order; the denominator is delivered orders in scope. On time means delivered inside the promised two-hour window.
+- **Period:** baseline Mon 13 Jul to Sun 23 Aug 2026; pilot Mon 24 Aug to Sun 4 Oct 2026. All times are in the depots' shared local timezone, Europe/London.
+- **Grain and denominator:** one delivered order; the denominator is delivered orders in scope. On time means delivered from the start to the end of the promised two-hour window; early and late deliveries both count as not on time.
 - **Baseline:** each depot's own six weeks before the pilot.
 
 <!-- cs:results -->
@@ -31,7 +31,7 @@ On-time delivery in the two pilot depots rose from 86.5% to 90.3% (+3.8 points).
 
 Table 1. Takeaway: all four depots improved, and the pilot depots improved about 1.5 points more. Text equivalent: the rows above; no colour is used.
 
-**Finding 2: the pilot's own contribution is +1.5 points, with a wide interval.** The pilot depots' late rate fell from 13.5% to 9.7% (28% relative); the comparison depots' fell from 13.1% to 10.8% (18% relative). The difference between the two changes is +1.5 points. The order-level 95% interval is +0.6 to +2.4. The interval that respects day-to-day clustering (bootstrap over delivery days, 2,000 resamples) is -0.9 to +3.9, so zero is plausible. Confidence: low to moderate, because the sturdier interval spans zero.
+**Finding 2: the adjusted difference is +1.5 points, with a wide interval.** The pilot depots' late rate fell from 13.5% to 9.7% (28% relative); the comparison depots' fell from 13.1% to 10.8% (18% relative). The difference between the two changes is +1.5 points. The order-level 95% interval is +0.6 to +2.4. The interval that respects day-to-day clustering (bootstrap over delivery days, 2,000 resamples) is -0.9 to +3.9, so zero is plausible. Confidence: low to moderate, because the sturdier interval spans zero.
 
 **Finding 3: three stale-plan episodes cost the pilot depots part of its gain.** On 12 Sep, 28 Sep and 1 Oct the planner served an outdated plan: 212 orders, 163 of them late (E2). Without those orders the pilot depots reach 90.9% on time (+4.4 points), and the difference against the comparison depots becomes +2.1 points. Inferred: the episodes are a defect, not the idea.
 
@@ -42,7 +42,7 @@ Table 1. Takeaway: all four depots improved, and the pilot depots improved about
 
 This section is interpretation, not result.
 
-Four explanations compete. The pilot may have helped: hourly re-planning matches the pattern, since North gained most and its dispatchers used the re-plan most (E4). Regression to the mean is possible, since the pilot depots were picked for low scores, but Mill and Ridge were picked the same way and rose 2.3 points, so most of that effect is already netted out. Seasonality, the return of school terms in September, hit all four depots and is netted out too. Harbor's new loading bay is not netted out and probably explains part of its gain.
+Four explanations compete. The pilot may have helped: hourly re-planning matches the pattern, since North gained most and its dispatchers used the re-plan most (E4). Regression to the mean is possible, since the pilot depots were picked for low scores; Mill and Ridge were picked the same way, which helps but does not prove the effect is equal in both groups. The comparison adjusts for changes shared by both groups; it does not establish that seasonality (the return of school terms in September) or regression to the mean affected them equally. Harbor's new loading bay is not adjusted for and may explain part of its gain.
 
 The data favour a small positive effect of about 1.5 to 2 points. They do not exclude zero, and the depots were not assigned at random, so this is association with a plausible mechanism, not proven cause. What would settle it: eight more weeks with the stale-plan defect fixed and the comparison rule fixed in advance.
 
@@ -57,9 +57,9 @@ The data favour a small positive effect of about 1.5 to 2 points. They do not ex
 <!-- cs:method -->
 ## Method
 
-Sources, all inspected on 5 Oct 2026: E1, the `delivery_events` export (as of 5 Oct 06:00; columns `promised_window_end`, `delivered_at`, `status`); E2, the planner incident log (entries of 12 Sep, 28 Sep, 1 Oct); E3, depot notes from Harbor (entry of 7 Sep); E4, the dispatcher survey (14 of 18 responses).
+Sources, all inspected on 5 Oct 2026: E1, the `delivery_events` export (as of 5 Oct 06:00; columns `order_id` for deduplication, `depot_id` for grouping, `delivery_date` for day clustering, `promised_window_start`, `promised_window_end`, `delivered_at`, and `status` plus `reschedule_requested` for the exclusions); E2, the planner incident log (entries of 12 Sep, 28 Sep, 1 Oct); E3, depot notes from Harbor (entry of 7 Sep); E4, the dispatcher survey (14 of 18 responses).
 
-An order is on time when `delivered_at` is no later than `promised_window_end`. The change per group is pilot minus baseline; the pilot's contribution is the pilot group's change minus the comparison group's change. The day-clustered interval resamples whole delivery days, each with its orders, 2,000 times.
+An order is on time when `delivered_at` falls from `promised_window_start` to `promised_window_end`. The change per group is pilot minus baseline; the adjusted difference is the pilot group's change minus the comparison group's change. The day-clustered interval resamples whole delivery days, each with its orders, 2,000 times.
 
 Checks: order counts agree with the operations dashboard within 0.1%; 41 duplicate order records were removed before counting; no late-arriving events after 5 Oct 06:00 are included.
 
@@ -70,12 +70,12 @@ Checks: order counts agree with the operations dashboard within 0.1%; 41 duplica
 |---|---|---|---|
 | Confirm Harbor loading-bay throughput before and after 7 Sep | Depot manager, Harbor | 9 Oct 2026 | Throughput export attached to this report |
 | Rerun this analysis after eight more weeks with the stale-plan defect fixed | Data analyst | 11 Jan 2027 | Version 2 of this report published |
-| Fix the comparison rule (depots, period, metric) in advance | Unassigned | Unassigned | Rule recorded before the new period starts |
+| Fix the comparison rule (depots, period, metric) in advance | Data analyst | 13 Oct 2026 | Rule recorded in the register (P-05) |
 
 <!-- cs:appendix -->
 ## Appendix
 
-**Weekly on-time rate in the pilot period.** Takeaway: the pilot depots stay above the comparison depots in every week, by 0.8 to 1.7 points; no single week drives the result. Text equivalent: the table; no colour is used.
+**Weekly on-time rates.** Pilot depots exceeded comparison depots by 0.7 to 1.6 points each week. These are contemporaneous gaps, not baseline-adjusted effects. Text equivalent: the table; no colour is used.
 
 | Pilot week | Pilot depots | Comparison depots | Gap, points |
 |---|---|---|---|

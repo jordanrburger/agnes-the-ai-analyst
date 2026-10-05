@@ -60,7 +60,7 @@ The register table is the document. Item history and long evidence go into a col
 - Cite each consequential claim with the inspected source, its date or version and a precise locator.
 - State confidence with its reason; never invent probabilities.
 - Give each visual a takeaway caption and a text equivalent; never rely on colour alone.
-- Every action names an owner, a due date and completion evidence; an unknown commitment is marked unassigned.
+- Every commitment names an owner, a deadline and completion evidence; an unknown one is marked unassigned. An operational step uses timing relative to its trigger instead of a date.
 - Label the evidence status of a consequential claim (verified, inferred or unverified) and say what it rests on; ordinary statements need no label.
 - Cite what you actually inspected (a query, a file, a page, a person); never cite what you only expect to exist.
 - No empty sections and no filler. Every sentence must change what the reader knows or does.
@@ -77,7 +77,7 @@ The register is a table. Whatever its size, summarise the urgent, overdue and st
 ## Checklist before publishing
 
 - [ ] No item disappeared without a recorded closure.
-- [ ] Every item has an owner.
+- [ ] Every item names an owner or explicitly says Unassigned.
 - [ ] Changes lists every update in this version.
 - [ ] Counts in the lead reconcile with the register.
 - [ ] Stale and unassigned items are visible.
