@@ -1,0 +1,112 @@
+{
+ "analyst": {
+  "queries": {
+   "v_employees COUNT(*)": "1",
+   "v_employees id,name,dept": "Alice Analyst",
+   "v_employees salary (Finance)": "0",
+   "v_employees ssn (PII)": "RijqMUdD1aw3",
+   "v_employees SELECT *": "1",
+   "v_orders by region": "EU=3",
+   "dv_restricted.v_audit_log": "DENIED: dv_restricted.v_audit_log, or perhaps it does not exist.",
+   "dv_mixed.v_orders_mixed": "3",
+   "dv_mixed.v_salaries": "DENIED: dv_mixed.v_salaries, or perhaps it does not exist.",
+   "src_hr.employees (přímo)": "DENIED: src_hr.employees, or perhaps it does not exist."
+  },
+  "testIamPermissions(getData)": {
+   "dv_general/v_employees": "yes",
+   "dv_general/v_orders": "yes",
+   "dv_restricted/v_audit_log": "no",
+   "dv_mixed/v_orders_mixed": "yes",
+   "dv_mixed/v_salaries": "no",
+   "src_hr/employees": "no"
+  }
+ },
+ "hr": {
+  "queries": {
+   "v_employees COUNT(*)": "8",
+   "v_employees id,name,dept": "Alice Analyst, Hana HR, Filip Finance, Nora Nobody, Petr Payroll, Eva Engineer, Karel Kontrolor, Lenka Lead",
+   "v_employees salary (Finance)": "5200,6100,7300,3900,6800,8100,7700,9000",
+   "v_employees ssn (PII)": "111-11-1111,222-22-2222,333-33-3333,444-44-4444,555-55-5555,666-66-6666,777-77-7777,888-88-8888",
+   "v_employees SELECT *": "8",
+   "v_orders by region": "APAC=1,EU=3,US=2",
+   "dv_restricted.v_audit_log": "3",
+   "dv_mixed.v_orders_mixed": "DENIED: dv_mixed.v_orders_mixed, or perhaps it does not exist.",
+   "dv_mixed.v_salaries": "DENIED: dv_mixed.v_salaries, or perhaps it does not exist.",
+   "src_hr.employees (přímo)": "DENIED: src_hr.employees, or perhaps it does not exist."
+  },
+  "testIamPermissions(getData)": {
+   "dv_general/v_employees": "yes",
+   "dv_general/v_orders": "yes",
+   "dv_restricted/v_audit_log": "yes",
+   "dv_mixed/v_orders_mixed": "no",
+   "dv_mixed/v_salaries": "no",
+   "src_hr/employees": "no"
+  }
+ },
+ "finance": {
+  "queries": {
+   "v_employees COUNT(*)": "3",
+   "v_employees id,name,dept": "Filip Finance, Petr Payroll, Karel Kontrolor",
+   "v_employees salary (Finance)": "7300,6800,7700",
+   "v_employees ssn (PII)": "DENIED: PII\" on column zdenek-databricks.src_hr.employees.ssn.",
+   "v_employees SELECT *": "3",
+   "v_orders by region": "APAC=1,EU=3,US=2",
+   "dv_restricted.v_audit_log": "DENIED: dv_restricted.v_audit_log, or perhaps it does not exist.",
+   "dv_mixed.v_orders_mixed": "6",
+   "dv_mixed.v_salaries": "3",
+   "src_hr.employees (přímo)": "DENIED: src_hr.employees, or perhaps it does not exist."
+  },
+  "testIamPermissions(getData)": {
+   "dv_general/v_employees": "yes",
+   "dv_general/v_orders": "yes",
+   "dv_restricted/v_audit_log": "no",
+   "dv_mixed/v_orders_mixed": "yes",
+   "dv_mixed/v_salaries": "yes",
+   "src_hr/employees": "no"
+  }
+ },
+ "none": {
+  "queries": {
+   "v_employees COUNT(*)": "1",
+   "v_employees id,name,dept": "Nora Nobody",
+   "v_employees salary (Finance)": "DENIED: Finance\" on column zdenek-databricks.src_hr.employees.salary.",
+   "v_employees ssn (PII)": "DENIED: PII\" on column zdenek-databricks.src_hr.employees.ssn.",
+   "v_employees SELECT *": "1",
+   "v_orders by region": null,
+   "dv_restricted.v_audit_log": "DENIED: dv_restricted.v_audit_log, or perhaps it does not exist.",
+   "dv_mixed.v_orders_mixed": "DENIED: dv_mixed.v_orders_mixed, or perhaps it does not exist.",
+   "dv_mixed.v_salaries": "DENIED: dv_mixed.v_salaries, or perhaps it does not exist.",
+   "src_hr.employees (přímo)": "DENIED: src_hr.employees, or perhaps it does not exist."
+  },
+  "testIamPermissions(getData)": {
+   "dv_general/v_employees": "yes",
+   "dv_general/v_orders": "yes",
+   "dv_restricted/v_audit_log": "no",
+   "dv_mixed/v_orders_mixed": "no",
+   "dv_mixed/v_salaries": "no",
+   "src_hr/employees": "no"
+  }
+ },
+ "shared": {
+  "queries": {
+   "v_employees COUNT(*)": "8",
+   "v_employees id,name,dept": "Alice Analyst, Hana HR, Filip Finance, Nora Nobody, Petr Payroll, Eva Engineer, Karel Kontrolor, Lenka Lead",
+   "v_employees salary (Finance)": "5200,6100,7300,3900,6800,8100,7700,9000",
+   "v_employees ssn (PII)": "111-11-1111,222-22-2222,333-33-3333,444-44-4444,555-55-5555,666-66-6666,777-77-7777,888-88-8888",
+   "v_employees SELECT *": "8",
+   "v_orders by region": "APAC=1,EU=3,US=2",
+   "dv_restricted.v_audit_log": "3",
+   "dv_mixed.v_orders_mixed": "6",
+   "dv_mixed.v_salaries": "8",
+   "src_hr.employees (přímo)": "DENIED: src_hr.employees, or perhaps it does not exist."
+  },
+  "testIamPermissions(getData)": {
+   "dv_general/v_employees": "yes",
+   "dv_general/v_orders": "yes",
+   "dv_restricted/v_audit_log": "yes",
+   "dv_mixed/v_orders_mixed": "yes",
+   "dv_mixed/v_salaries": "yes",
+   "src_hr/employees": "no"
+  }
+ }
+}

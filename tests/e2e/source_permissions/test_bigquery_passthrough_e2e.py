@@ -17,15 +17,7 @@ from tests.helpers.bigquery_mode import set_bigquery_connection_mode
 PROJECT_ENV = "AGNES_E2E_BQ_SANDBOX_PROJECT"
 LOCATION_ENV = "AGNES_E2E_BQ_SANDBOX_LOCATION"
 DEFAULT_LOCATION = "us-central1"
-SANDBOX_DIR = (
-    Path(__file__).resolve().parents[3]
-    / "docs"
-    / "superpowers"
-    / "maps"
-    / "source-permissions"
-    / "sandbox"
-    / "bigquery"
-)
+SANDBOX_DIR = Path(__file__).resolve().parent
 EXPECTED = json.loads((SANDBOX_DIR / "expected-matrix.json").read_text(encoding="utf-8"))
 MEASURED = json.loads((SANDBOX_DIR / "measured-2026-09-30.json").read_text(encoding="utf-8"))
 PERSONAS = tuple(EXPECTED)
