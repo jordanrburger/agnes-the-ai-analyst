@@ -1901,7 +1901,9 @@ def test_sticky_bar_repeats_the_title_and_header_actions(web_client, owner_heade
     assert "data-pd-restore" not in bar  # only on a trashed artifact
 
 
-def test_sticky_bar_sits_above_the_header_so_it_pins_as_soon_as_the_title_leaves(web_client, owner_headers, fake_service):
+def test_sticky_bar_sits_above_the_header_so_it_pins_as_soon_as_the_title_leaves(
+    web_client, owner_headers, fake_service
+):
     pub = _make_pub(fake_service, "Pinned early")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert text.index('id="pd-stickybar"') < text.index('class="detail-hero')
@@ -1973,7 +1975,7 @@ def test_detail_page_has_people_section(web_client, owner_headers, viewer_header
     owner_text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-people-add-input"' in owner_text
     assert 'id="pd-people-list"' in owner_text
-    add_box = owner_text[owner_text.index('id="pd-people-add-input"'):]
+    add_box = owner_text[owner_text.index('id="pd-people-add-input"') :]
     assert add_box.index('id="pd-people-err"') < add_box.index('id="pd-access-err"')
     assert "Viewer One" in owner_text and "viewer@example.com" in owner_text
 
@@ -2447,8 +2449,7 @@ def test_banner_link_carries_label_topic_owner_and_watching(web_client, owner_he
         headers=owner_headers,
     ).text
     assert (
-        'href="/artifacts-preview?status=draft&amp;view=watching&amp;label=to-read'
-        '&amp;topic=pricing&amp;owner=u-1"'
+        'href="/artifacts-preview?status=draft&amp;view=watching&amp;label=to-read&amp;topic=pricing&amp;owner=u-1"'
     ) in text
     assert "live=1" not in text.split('id="preview-banner"', 1)[1].split("</", 1)[0]
 
@@ -2458,3 +2459,17 @@ def test_banner_carries_an_owner_filter_as_a_name_design_b_can_match(web_client,
     assert 'href="/artifacts-filters?owner=You"' in mine
     unknown = web_client.get("/artifacts?owner=nobody-here", headers=owner_headers).text
     assert 'href="/artifacts-filters"' in unknown
+
+
+def test_artifact_settings_return_to_the_design_b_list_only(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, title="Return doc")
+    back = "/artifacts-filters?view=mine&amp;sel=" + pub["id"]
+    r = web_client.get(
+        f"/artifacts/{pub['id']}?return=%2Fartifacts-filters%3Fview%3Dmine%26sel%3D{pub['id']}",
+        headers=owner_headers,
+    )
+    assert r.status_code == 200
+    assert f'href="{back}"' in r.text
+    for evil in ("https://evil.example/x", "//evil.example/x", "/artifacts-filters//evil.example"):
+        page = web_client.get(f"/artifacts/{pub['id']}", params={"return": evil}, headers=owner_headers).text
+        assert "evil.example" not in page

@@ -477,7 +477,7 @@
      type_label='Artifact', menu=_menu|trim,
      description='A self-contained document at a stable link, with numbered versions and comments.',
      meta=_meta, owner_name=owner_label,
-     crumbs=[{'href': '/artifacts', 'label': 'Artifacts', 'back': True}]) %}
+     crumbs=[{'href': list_href or '/artifacts', 'label': 'Artifacts', 'back': True}]) %}
   {# Open + Copy link: what every reader came for, in the header rather than
      below the fold. Plain elements so `pub.url` goes through autoescaped
      `{{ }}` interpolation (`ds.button`'s `attrs=` renders `| safe`). #}

@@ -15814,6 +15814,17 @@ def _reader_menu_items_context(pub: dict, brand: str) -> list[dict]:
     return items
 
 
+def _artifact_list_return(value: str | None) -> str:
+    if (
+        value
+        and (value == "/artifacts-filters" or value.startswith("/artifacts-filters?"))
+        and "\\" not in value
+        and "//" not in value
+    ):
+        return value
+    return "/artifacts"
+
+
 @router.get("/artifacts/{artifact_id}", response_class=HTMLResponse)
 async def artifact_detail_page(artifact_id: str, request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts/{id}` — link block, versions, people & access,
@@ -16053,6 +16064,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         "artifact_detail.html",
         {
             **_chrome_ctx(request, user),
+            "list_href": _artifact_list_return(request.query_params.get("return")),
             "pub": decorated,
             "decisions_card": decisions_card,
             "artifact_chat_switch": chat_switch,
