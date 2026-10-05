@@ -767,3 +767,46 @@ class TestPolicyUdfReservation:
 
     def test_plain_select_still_passes(self):
         _validate_sql("SELECT 1")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM bigquery_query('p', 'SELECT 1')",
+        "SELECT * FROM \"bigquery_query\"('p', 'SELECT 1')",
+        "SELECT * FROM bigquery_query/**/('p', 'SELECT 1')",
+        "SELECT * FROM bigquery_query -- x\n('p', 'SELECT 1')",
+        "SELECT * FROM \"main\".\"bigquery_query\"('p', 'SELECT 1')",
+        "SELECT * FROM BIGQUERY_SCAN ('p.d.t')",
+        "SELECT * FROM \"bigquery_scan\"('p.d.t')",
+        "SELECT * FROM query('SELECT * FROM w' || 'rap')",
+        "SELECT * FROM \"query\"('SELECT 1')",
+        "SELECT * FROM query/**/('SELECT 1')",
+        "SELECT * FROM query_table('w' || 'rap')",
+        "SELECT * FROM \"query_table\"/**/('wrap')",
+        "SELECT * FROM bigquery_execute('p', 'DROP TABLE d.t')",
+        "SELECT * FROM \"BIGQUERY_EXECUTE\" ('p', 'SELECT 1')",
+        "SELECT * FROM bigquery_jobs('p')",
+        "SELECT * FROM \"bigquery_jobs\"/**/('p')",
+    ],
+)
+def test_hybrid_blocklist_refuses_sql_string_table_functions(sql):
+    from src.remote_query import RemoteQueryError, _validate_sql
+
+    with pytest.raises(RemoteQueryError):
+        _validate_sql(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT query_id FROM t",
+        "SELECT * FROM saved_queries",
+        "SELECT 'bigquery_query(' AS s FROM t",
+        "SELECT q.query AS text FROM t AS q",
+    ],
+)
+def test_hybrid_blocklist_leaves_lookalikes_alone(sql):
+    from src.remote_query import _validate_sql
+
+    _validate_sql(sql)

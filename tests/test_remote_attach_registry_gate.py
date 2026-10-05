@@ -612,7 +612,9 @@ class TestRebuildFromRegistryDisarms:
         from connectors.bigquery import extractor
 
         _write_extract(tmp_path / "extract.duckdb", alias="bq", extension="bigquery", token_env="")
-        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("some-project", "some-project"))
+        monkeypatch.setattr(
+            "connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("some-project", "some-project")
+        )
         monkeypatch.setattr("src.repositories.table_registry_repo", self._EmptyRegistry)
 
         result = extractor.rebuild_from_registry(output_dir=str(tmp_path))
@@ -626,7 +628,9 @@ class TestRebuildFromRegistryDisarms:
         from connectors.bigquery import extractor
 
         _write_extract(tmp_path / "extract.duckdb", alias="bq", extension="bigquery", token_env="")
-        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("some-project", "some-project"))
+        monkeypatch.setattr(
+            "connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("some-project", "some-project")
+        )
 
         class _OneRow(self._EmptyRegistry):
             def list_by_source(self, source):
@@ -710,7 +714,9 @@ class TestDevinReviewFollowUps:
         discovered through it."""
         from connectors.bigquery import extractor
 
-        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("some-project", "some-project"))
+        monkeypatch.setattr(
+            "connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("some-project", "some-project")
+        )
 
         class _MaterializedOnly:
             def list_by_source(self, source):
@@ -742,7 +748,9 @@ class TestDevinReviewFollowUps:
         """Positive control for the two BigQuery cases above."""
         from connectors.bigquery import extractor
 
-        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("some-project", "some-project"))
+        monkeypatch.setattr(
+            "connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("some-project", "some-project")
+        )
 
         class _Mixed:
             def list_by_source(self, source):

@@ -199,21 +199,25 @@ def mint_viewer_assertion(row: Mapping[str, Any], user: Mapping[str, Any], via: 
     return jwt.encode(payload, derive_viewer_secret(slug, token_id), algorithm=ALGORITHM)
 
 
-def mint_viewer_data_token(row: Mapping[str, Any], user: Mapping[str, Any]) -> str:
+def mint_viewer_data_token(row: Mapping[str, Any], user: Mapping[str, Any], chat_session_id: str | None = None) -> str:
     """The server-signed viewer data token (viewer mode only — the caller
     checks ``viewer_mode(row)``). ``app_id`` pins it to THIS registry row so a
     token outlives neither a delete+recreate of the slug nor the mode flip
     (both re-checked live by :func:`resolve_viewer_principal`)."""
     from app.auth.jwt import create_access_token
     from app.auth.pat_resolver import DATA_APP_VIEWER_SCOPE_PREFIX
+    from app.auth.session_binding import CARRIED_SESSION_CLAIM
 
     slug = row["slug"]
+    claims: dict[str, Any] = {"scope": f"{DATA_APP_VIEWER_SCOPE_PREFIX}{slug}", "slug": slug, "app_id": row["id"]}
+    if chat_session_id:
+        claims[CARRIED_SESSION_CLAIM] = chat_session_id
     return create_access_token(
         user_id=user["id"],
         email=user.get("email") or "",
         expires_delta=timedelta(seconds=VIEWER_TOKEN_TTL_S),
         typ=VIEWER_TOKEN_TYP,
-        extra_claims={"scope": f"{DATA_APP_VIEWER_SCOPE_PREFIX}{slug}", "slug": slug, "app_id": row["id"]},
+        extra_claims=claims,
     )
 
 
@@ -257,7 +261,9 @@ def verify_viewer_assertion(row: Mapping[str, Any], token: str) -> Optional[dict
     return claims
 
 
-def build_viewer_headers(row: Mapping[str, Any], user: Mapping[str, Any], via: str) -> dict[str, str]:
+def build_viewer_headers(
+    row: Mapping[str, Any], user: Mapping[str, Any], via: str, chat_session_id: str | None = None
+) -> dict[str, str]:
     """The headers the proxy adds to one upstream request/handshake: the
     assertion always (when mintable), the data token only in viewer mode."""
     headers: dict[str, str] = {}
@@ -265,7 +271,7 @@ def build_viewer_headers(row: Mapping[str, Any], user: Mapping[str, Any], via: s
     if assertion:
         headers[VIEWER_HEADER] = assertion
     if viewer_mode(row):
-        headers[VIEWER_TOKEN_HEADER] = mint_viewer_data_token(row, user)
+        headers[VIEWER_TOKEN_HEADER] = mint_viewer_data_token(row, user, chat_session_id)
     return headers
 
 
@@ -276,6 +282,13 @@ def build_viewer_headers(row: Mapping[str, Any], user: Mapping[str, Any], via: s
 from src.audit_helpers import WindowedAuditGate  # noqa: E402  (after the constants it is sized by)
 
 _VIEWER_QUERY_GATE = WindowedAuditGate(window_s=_VIEWER_QUERY_WINDOW_MINUTES * 60)
+
+
+def _carried_session_id(payload: Mapping[str, Any]) -> str | None:
+    from app.auth.session_binding import CARRIED_SESSION_CLAIM
+
+    value = payload.get(CARRIED_SESSION_CLAIM)
+    return value if isinstance(value, str) and value else None
 
 
 def resolve_viewer_principal(
@@ -340,6 +353,7 @@ def resolve_viewer_principal(
         viewer_user_id=viewer["id"],
         viewer_email=viewer["email"],
         intersection=compute_viewer_intersection(owner["id"], viewer["id"]),
+        chat_session_id=_carried_session_id(payload),
     )
 
     if _VIEWER_QUERY_GATE.should_log((viewer["id"], slug)):
