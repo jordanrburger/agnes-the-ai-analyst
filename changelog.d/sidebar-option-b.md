@@ -17,6 +17,11 @@
   the app and admin no longer changes the sidebar's width, and the shortcut
   (`Ctrl+\`, `Cmd+\` on a Mac) works while you are typing in a chat.
 
+- **On phones and tablets the navigation bar is one slim row.** It shows
+  New chat, Search and the menu button. Help, the setup checklist and your
+  account moved into the menu, so the bar no longer takes a fifth of a phone
+  screen.
+
 ### Added
 - **Search everything from one place.** The **Search** row in the sidebar, or
   Ctrl+K (Cmd+K on a Mac) on any page, finds pages, conversations, artifacts,

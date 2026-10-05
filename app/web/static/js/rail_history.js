@@ -63,12 +63,6 @@
   //
   const RAIL_RECENT_LIMIT = 8;
 
-  // ---- Mobile/tablet nav collapse (row layout, ≤1024px) --------------
-  // Below 1024px the rail becomes a wrapping top bar with nowhere to collapse
-  // to — this toggle shows/hides both nav zones + recents + Admin
-  // (.rail-collapsible); the foot (the profile row) stays reachable
-  // regardless of its state. Inert above the breakpoint (the
-  // button is display:none there, rail.css) — no harm wiring it always.
   const navToggle = document.getElementById("rail-collapse-toggle");
   const railEl = document.querySelector("html[data-ui-layout='rail'] .rail");
   if (navToggle && railEl) {

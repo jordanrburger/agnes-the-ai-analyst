@@ -106,7 +106,9 @@ its address.
 You can shrink the navigation to a column of icons with the **Collapse
 navigation** button, or `Ctrl+\` (`Cmd+\` on a Mac), and bring it back the same
 way. Collapsed, it stays narrow: point at an icon to see its name, and click an
-admin section to open its pages in a small menu.
+admin section to open its pages in a small menu. On a phone or tablet the
+navigation is a bar with New chat, Search and a menu button; Help and your
+account are inside the menu.
 
 ### Search
 

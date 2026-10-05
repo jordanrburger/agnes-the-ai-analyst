@@ -531,8 +531,13 @@
       }
       if (!help) return;
       e.preventDefault();
-      if (help.isOpen()) help.close(true);
-      else help.open();
+      if (help.isOpen()) {
+        help.close(true);
+        return;
+      }
+      var navToggle = document.getElementById("rail-collapse-toggle");
+      if (navToggle && navToggle.offsetWidth > 0 && navToggle.getAttribute("aria-expanded") !== "true") navToggle.click();
+      help.open();
     });
   }
 

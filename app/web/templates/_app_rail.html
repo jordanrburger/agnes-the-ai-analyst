@@ -195,12 +195,6 @@
         </button>
     </div>
 
-    {# Below 1024px the rail becomes a wrapping top bar (rail.css) with nowhere
-       to collapse to — every nav item, the recent-chats list, and Admin stayed
-       permanently on screen, eating vertical space. This toggle is invisible
-       above 1024px (rail.css); below it, it shows/hides `.rail-collapsible`
-       (both nav groups + recents + the onboarding card + Admin) while the foot
-       (the profile row) stays reachable either way. #}
     <button type="button" class="rail-collapse-toggle" id="rail-collapse-toggle"
             aria-expanded="false" aria-controls="rail-collapsible" aria-label="Toggle navigation">
         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -717,12 +711,6 @@
 
     </div>{# /.rail-collapsible #}
 
-    {# The foot is three things, in this order: the onboarding card, the `?`
-       help button, and the account row. All three sit OUTSIDE
-       `.rail-collapsible` so they stay reachable in the ≤1024px bar with the
-       nav closed — a setup reminder you cannot act on, a support button you
-       cannot find and an account you cannot sign out of are the same bug three
-       times. #}
     <div class="rail-foot">
 
         {# ── Help ──────────────────────────────────────────────────────────
@@ -741,13 +729,6 @@
            directly above the account block, which is where the references this
            was measured against put it. Nothing about it is special except what
            it opens.
-
-           In the foot rather than the nav zone above because it is not a
-           DESTINATION: it opens a menu, it does not take you to a page. The
-           foot is also outside `.rail-collapsible`, so it survives the ≤1024px
-           bar with the nav closed — a support row you cannot reach while the
-           nav is collapsed is a support row that is missing exactly when
-           somebody is lost.
 
            Keyboard: `?` opens it from anywhere (js/rail_menu.js), suppressed
            while focus is in a text field or under a modal. Arrow keys walk the

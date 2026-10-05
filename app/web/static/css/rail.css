@@ -1523,11 +1523,6 @@ html[data-ui-layout="rail"] .rail.rail-flat .rail-divider {
 }
 
 
-/* Footer — the profile row alone (onboarding moved up to a card above the
-   bottom nav, "How {brand} works" up to an icon beside the wordmark). Outside
-   .rail-collapsible so the profile stays reachable in the ≤1024px bar with the
-   nav collapsed. margin-top:auto is belt-and-braces: the scroll column above
-   already grows into the slack. */
 html[data-ui-layout="rail"] .rail-foot {
     margin-top: auto;
     padding-top: 6px;
@@ -1537,30 +1532,6 @@ html[data-ui-layout="rail"] .rail-foot {
     flex-shrink: 0;
 }
 
-/* ── Help ─────────────────────────────────────────────────────────────────
-   A VISIBLE ROW, one click, always the same place — an ordinary `.rail-i` that
-   takes its height, icon column, label edge, hover and focus ring from that
-   class and needs none of its own. All the wrapper does is anchor the panel.
-
-   Two earlier shapes are worth recording, because they look like opposite
-   mistakes and were really the same one.
-
-   A 28px circle docked to the bottom-left corner (Linear's pattern): a
-   labelless icon button this column has no other example of, so no arrangement
-   of it — beside the account, above it, below it — read as deliberate. The
-   problem was never which arrangement.
-
-   An item inside the account menu (ChatGPT's pattern): tidy, and wrong here for
-   a different reason. It costs a click and files support behind an object that
-   is about WHO YOU ARE, when the entire point of this zone is that support is
-   the easiest thing in the product to find.
-
-   So: a row, in the foot, directly above the account block. In the foot rather
-   than the nav zone because it is not a DESTINATION — it opens a menu, it does
-   not take you to a page — and because the foot sits outside
-   `.rail-collapsible`, so it survives the ≤1024px bar with the nav closed. A
-   support row you cannot reach while the nav is collapsed is missing exactly
-   when somebody is lost. */
 html[data-ui-layout="rail"] .rail-help {
     position: relative;
     flex-shrink: 0;
@@ -3372,12 +3343,6 @@ html[data-ui-layout="rail"] .rail-overflow {
         max-height: 45vh;
     }
 
-    /* The row layout has nothing to collapse to — every nav item, the Chats
-       history, and Admin stayed permanently on screen, eating vertical
-       space, and at narrow widths flex-wrap grew the bar to several rows.
-       The toggle (hidden entirely above this breakpoint) shows/hides this
-       group; the foot below (the profile row) always stays reachable
-       regardless of its state. Collapsed by default. */
     html[data-ui-layout="rail"] .rail-collapse-toggle {
         display: inline-flex;
         align-items: center;
@@ -3410,20 +3375,53 @@ html[data-ui-layout="rail"] .rail-overflow {
         display: flex;
     }
 
-    /* The foot keeps the base rule's `flex-shrink: 0`, and a row that neither
-       shrinks nor wraps is as wide as its items laid end to end: "Take Agnes
-       to your tools", the setup chain and the profile came to ~495px, which
-       widened a 375px phone's layout viewport to 507 and scrolled every rail
-       page sideways (the fixed-position dev switch rode out with it). Its own
-       full-width line, wrapping, with items allowed below their content width
-       so the nowrap labels inside them ellipsize instead of pushing. */
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-collapsible {
+        display: contents;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-collapsible > :not(.rail-nav-top),
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-foot,
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top > :not(#new-chat, #rail-search-trigger, #rail-back) {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top {
+        order: 1;
+        flex: 0 0 auto;
+        flex-wrap: nowrap;
+        gap: 4px;
+        margin-left: auto;
+        overflow: visible;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top > .rail-i {
+        justify-content: center;
+        width: 40px;
+        height: 40px;
+        margin: 0;
+        padding: 0;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top .rail-i-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top .rail-i-kbd {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-collapse-toggle {
+        order: 2;
+        margin-left: 4px;
+    }
+
     html[data-ui-layout="rail"] .rail-foot {
         margin: 0;
         border: none;
         padding: 0;
-        flex-direction: row;
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--rail-nav-gap, 3px);
         flex: 1 1 100%;
-        flex-wrap: wrap;
         min-width: 0;
     }
 

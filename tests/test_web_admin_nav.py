@@ -1043,6 +1043,17 @@ class TestRailCollapseCss:
         handler = RAIL_TOGGLE_JS.split('document.addEventListener("keydown"', 1)[1]
         assert "TEXTAREA" not in handler and "isContentEditable" not in handler
 
+    def test_the_closed_phone_bar_holds_new_chat_and_search_only(self) -> None:
+        narrow = re.sub(r"/\*.*?\*/", "", RAIL_CSS[RAIL_CSS.index("@media (max-width: 1024px)") :], flags=re.S)
+        hidden = narrow.split(".rail:not(.is-nav-open) .rail-collapsible > :not(.rail-nav-top),", 1)[1].split("{", 1)[0]
+        assert ".rail:not(.is-nav-open) .rail-foot" in hidden, "Help, setup and the account belong in the open menu"
+        assert ".rail-nav-top > :not(#new-chat, #rail-search-trigger, #rail-back)" in hidden
+        assert ".rail:not(.is-nav-open) .rail-collapsible {\n        display: contents;" in narrow
+        label = narrow.split(".rail:not(.is-nav-open) .rail-nav-top .rail-i-label {", 1)[1].split("}", 1)[0]
+        assert "clip-path: inset(50%);" in label, "the bar's icons keep their accessible names"
+        shortcut = RAIL_MENU_JS.split('if (e.key !== "?"', 1)[1]
+        assert 'getElementById("rail-collapse-toggle")' in shortcut, "? must open the menu before opening Help in it"
+
     def test_admin_sections_open_as_a_flyout_in_the_strip(self) -> None:
         css = re.sub(r"/\*.*?\*/", "", self._desktop_block(), flags=re.S)
         flyout = css.split(".rail.rail-icon-mode .rail-admin-group.is-flyout > .rail-admin-group__body {", 1)[1].split("}", 1)[0]
