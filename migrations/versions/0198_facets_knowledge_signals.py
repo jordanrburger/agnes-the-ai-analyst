@@ -1,7 +1,7 @@
 """session_facets.knowledge_signals: where organisational knowledge moved in a conversation
 
-Revision ID: 0197_facets_knowledge_signals
-Revises: 0196_chat_user_memory
+Revision ID: 0198_facets_knowledge_signals
+Revises: 0197_client_sessions
 Create Date: 2026-10-02
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0197_facets_knowledge_signals"
-down_revision: str | None = "0196_chat_user_memory"
+revision: str = "0198_facets_knowledge_signals"
+down_revision: str | None = "0197_client_sessions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
