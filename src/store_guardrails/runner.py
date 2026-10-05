@@ -25,18 +25,45 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
+from app.coordination import CoordinationUnavailable
+from src.repositories.store_submissions import TERMINAL_STATUSES
+
 from . import (
     content_check,
+    content_system_check,
     llm_review,
     manifest_check,
     quality_check,
+    review_marker,
     static_scan,
 )
 
 logger = logging.getLogger(__name__)
+
+_AWAITING_VERDICT = "pending_llm"
+
+
+def _skip_reason(subs_repo: Any, submission_id: str, review_token: str | None = None) -> str:
+    if not _verdict_allowed(submission_id, review_token):
+        return "a newer review attempt owns this submission; stale verdict dropped (CAS no-op)"
+    current = (subs_repo.get(submission_id) or {}).get("status")
+    if current in TERMINAL_STATUSES:
+        return "submission already at terminal status (CAS no-op)"
+    if current == _AWAITING_VERDICT:
+        return "a newer review attempt re-queued this submission; stale verdict dropped (CAS no-op)"
+    return f"submission moved to {current} before this verdict landed (CAS no-op)"
+
+
+def _verdict_allowed(submission_id: str, review_token: str | None) -> bool:
+    try:
+        return review_marker.may_write_verdict(submission_id, review_token)
+    except CoordinationUnavailable:
+        logger.warning("store review %s: coordination unavailable, verdict written on the row's own CAS", submission_id)
+        return True
 
 
 @dataclass
@@ -129,6 +156,13 @@ def run_inline_checks(
             "issues": merged_issues,
         }
 
+    content_system = content_system_check.check(plugin_dir, type_)
+    if content_system["issues"]:
+        content = {
+            "status": "fail",
+            "issues": list(content.get("issues") or []) + content_system["issues"],
+        }
+
     return InlineResult(
         manifest=manifest_check.check(plugin_dir, type_),
         static_security=static_scan.scan_dir(plugin_dir),
@@ -153,6 +187,7 @@ def run_llm_review(
     ents_repo: Any = None,
     audit: Any = None,
     precheck_verdict: Optional[Dict[str, Any]] = None,
+    review_token: str | None = None,
 ) -> LlmResult:
     """Background-task entry point. Resolves the LLM verdict and persists it.
 
@@ -202,6 +237,7 @@ def run_llm_review(
         params: Dict[str, Any],
         llm_findings: Optional[Dict[str, Any]] = None,
         reviewed_by_model: Optional[str] = None,
+        expected_updated_at: datetime | None = None,
     ) -> None:
         """Persist a ``review_error`` verdict, honouring the CAS.
 
@@ -213,11 +249,13 @@ def run_llm_review(
         ``approved`` / ``blocked_llm`` branches below do on the same
         no-op: record the suppression instead.
         """
-        written = subs_repo.update_status(
+        written = _verdict_allowed(submission_id, review_token) and subs_repo.update_status(
             submission_id,
             status="review_error",
             llm_findings=llm_findings,
             reviewed_by_model=reviewed_by_model,
+            expected_status=_AWAITING_VERDICT,
+            expected_updated_at=expected_updated_at,
         )
         if written:
             audit.log(
@@ -234,7 +272,7 @@ def run_llm_review(
             resource=f"store_submission:{submission_id}",
             params={
                 "attempted_verdict": "review_error",
-                "reason": "submission already at terminal status (CAS no-op)",
+                "reason": _skip_reason(subs_repo, submission_id, review_token),
                 # What the review would have reported, kept under its own
                 # key so `reason` stays the suppression reason across all
                 # three bg_verdict_skipped branches.
@@ -254,6 +292,7 @@ def run_llm_review(
         name = sub["name"]
         version = sub.get("version") or ""
         submitter_id = sub.get("submitter_id")
+        claimed_at = sub.get("updated_at")
 
         if precheck_verdict is not None and not precheck_verdict.get("error"):
             # Reuse the synchronous pre-check verdict — skip the Anthropic call.
@@ -271,6 +310,7 @@ def run_llm_review(
                     submission_id,
                     submitter_id=submitter_id,
                     params={"reason": "plugin_dir_missing"},
+                    expected_updated_at=claimed_at,
                 )
                 return LlmResult(error="plugin_dir_missing")
 
@@ -283,6 +323,7 @@ def run_llm_review(
                     submission_id,
                     submitter_id=submitter_id,
                     params={"reason": "llm_config_unavailable", "error": str(e)},
+                    expected_updated_at=claimed_at,
                 )
                 return LlmResult(error=f"config:{e}")
 
@@ -303,16 +344,19 @@ def run_llm_review(
                 params={"verdict": verdict},
                 llm_findings=verdict,
                 reviewed_by_model=model,
+                expected_updated_at=claimed_at,
             )
             return LlmResult(verdict=verdict, reviewed_by_model=model, error=verdict["error"])
 
         passed = llm_review.is_safe(verdict)
         if passed:
-            written = subs_repo.update_status(
+            written = _verdict_allowed(submission_id, review_token) and subs_repo.update_status(
                 submission_id,
                 status="approved",
                 llm_findings=verdict,
                 reviewed_by_model=model,
+                expected_status=_AWAITING_VERDICT,
+                expected_updated_at=claimed_at,
             )
             if not written:
                 # The row hit a terminal status (approved / overridden /
@@ -329,7 +373,7 @@ def run_llm_review(
                     resource=f"store_submission:{submission_id}",
                     params={
                         "attempted_verdict": "approved",
-                        "reason": "submission already at terminal status (CAS no-op)",
+                        "reason": _skip_reason(subs_repo, submission_id, review_token),
                         "model": model,
                     },
                     result="skipped",
@@ -367,7 +411,10 @@ def run_llm_review(
                 # Only promote when the entity is actually in a
                 # serve-able state. Archive / hidden-by-admin paths
                 # leave alone.
-                if current_visibility == "approved":
+                from app.api.store import is_own_unflagged_private
+
+                owner_id = ent_row.get("owner_user_id") or ""
+                if current_visibility == "approved" or (bool(owner_id) and is_own_unflagged_private(ent_row, owner_id)):
                     # v48 (#329): attribution lookup is live — the next
                     # UsageProcessor tick preloads the approved entity by
                     # name against marketplace_plugins / store_entities;
@@ -444,11 +491,13 @@ def run_llm_review(
 
                 _notify_submitter(sub, decision="approved")
         else:
-            written = subs_repo.update_status(
+            written = _verdict_allowed(submission_id, review_token) and subs_repo.update_status(
                 submission_id,
                 status="blocked_llm",
                 llm_findings=verdict,
                 reviewed_by_model=model,
+                expected_status=_AWAITING_VERDICT,
+                expected_updated_at=claimed_at,
             )
             if not written:
                 # CAS no-op: row hit a terminal status before this
@@ -462,7 +511,7 @@ def run_llm_review(
                     resource=f"store_submission:{submission_id}",
                     params={
                         "attempted_verdict": "blocked_llm",
-                        "reason": "submission already at terminal status (CAS no-op)",
+                        "reason": _skip_reason(subs_repo, submission_id, review_token),
                         "model": model,
                     },
                     result="skipped",
@@ -496,10 +545,7 @@ def run_llm_review(
 
         return LlmResult(verdict=verdict, reviewed_by_model=model)
     finally:
-        # Repositories come from the factory — a process-wide DuckDB
-        # singleton or a pooled Postgres engine. Neither is owned by this
-        # call, so there is nothing instance-scoped to close here.
-        pass
+        review_marker.clear(submission_id, review_token)
 
 
 # Convenience: default factories the API layer wires up. Kept here so

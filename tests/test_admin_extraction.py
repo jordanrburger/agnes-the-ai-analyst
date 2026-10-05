@@ -322,7 +322,7 @@ class TestExtractionConfig:
         note = by_key["extraction.timeout_s"]["note"]
         assert "not a subprocess" not in note
         assert "resumes" in note
-        assert "0 = unbounded" in note
+        assert "0 = unbounded" not in note
 
     def test_a_code_constant_and_an_unset_env_knob_are_told_apart(self):
         """ "built in" means there is nothing to set; "default" means nobody
@@ -1367,6 +1367,10 @@ FLEET_URL = "/api/admin/sharepoint/extraction/runs"
 
 
 class TestFleetRoute:
+    @pytest.fixture(autouse=True)
+    def _sharepoint_enabled(self, monkeypatch):
+        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+
     def test_requires_auth(self, seeded_app):
         r = seeded_app["client"].get(FLEET_URL)
         assert r.status_code == 401

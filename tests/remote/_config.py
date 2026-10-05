@@ -11,6 +11,10 @@ ENV_EXPECTED_VERSION = "AGNES_RC_EXPECTED_VERSION"
 ENV_RUN_ID = "AGNES_RC_RUN_ID"
 ENV_LLM = "AGNES_RC_LLM"
 ENV_KEEP_SEED = "AGNES_RC_KEEP_SEED"
+ENV_VOLUME = "AGNES_RC_VOLUME"
+VOLUME_STANDARD = "standard"
+VOLUME_HEAVY = "heavy"
+VOLUMES = (VOLUME_STANDARD, VOLUME_HEAVY)
 
 NUMERIC_DEFAULTS: dict[str, float] = {
     "AGNES_RC_HTTP_TIMEOUT_S": 30.0,
@@ -22,6 +26,19 @@ NUMERIC_DEFAULTS: dict[str, float] = {
     "AGNES_RC_CONCURRENT_POSTS": 5,
     "AGNES_RC_JOB_ENQUEUES": 10,
     "AGNES_RC_TOKEN_TTL_DAYS": 1,
+    "AGNES_RC_CHAT_PURGE_PAGE_SIZE": 200,
+    "AGNES_RC_INGEST_TIMEOUT_S": 600.0,
+    "AGNES_RC_UPLOAD_TIMEOUT_S": 600.0,
+    "AGNES_RC_QUERY_TIMEOUT_S": 180.0,
+    "AGNES_RC_QUERY_WAIT_S": 330.0,
+    "AGNES_RC_VIEW_WAIT_S": 90.0,
+    "AGNES_RC_SEMANTIC_SYNC_TIMEOUT_S": 180.0,
+    "AGNES_RC_KNOWLEDGE_WAIT_S": 900.0,
+    "AGNES_RC_STORE_REVIEW_S": 240.0,
+    "AGNES_RC_SAMPLE_TIMEOUT_S": 1800.0,
+    "AGNES_RC_VISION_RETRIES": 3,
+    "AGNES_RC_VISION_BACKOFF_S": 30.0,
+    "AGNES_RC_VISION_BACKOFF_MAX_S": 120.0,
 }
 
 MISSING_ENV_REASON = f"remote regression suite needs {ENV_URL} and {ENV_TOKEN} (admin PAT); not set, skipping"
@@ -45,6 +62,20 @@ class RemoteConfig:
     concurrent_posts: int
     job_enqueues: int
     token_ttl_days: int
+    chat_purge_page_size: int
+    volume: str
+    ingest_timeout_s: float
+    upload_timeout_s: float
+    query_timeout_s: float
+    query_wait_s: float
+    view_wait_s: float
+    semantic_sync_timeout_s: float
+    knowledge_wait_s: float
+    store_review_s: float
+    sample_timeout_s: float
+    vision_retries: int
+    vision_backoff_s: float
+    vision_backoff_max_s: float
 
     @property
     def configured(self) -> bool:
@@ -82,6 +113,20 @@ def _number(name: str) -> float:
     return value
 
 
+def _count(name: str) -> int:
+    value = _number(name)
+    if not value.is_integer():
+        raise ValueError(f"{name} must be a whole number, got {value!r}")
+    return int(value)
+
+
+def _volume() -> str:
+    value = os.environ.get(ENV_VOLUME, "").strip() or VOLUME_STANDARD
+    if value not in VOLUMES:
+        raise ValueError(f"{ENV_VOLUME} must be one of {VOLUMES}, got {value!r}")
+    return value
+
+
 def _default_run_id() -> str:
     return "local-" + datetime.now(UTC).strftime("%Y%m%d%H%M%S")
 
@@ -106,6 +151,20 @@ def load_config() -> RemoteConfig:
         concurrent_posts=int(_number("AGNES_RC_CONCURRENT_POSTS")),
         job_enqueues=int(_number("AGNES_RC_JOB_ENQUEUES")),
         token_ttl_days=int(_number("AGNES_RC_TOKEN_TTL_DAYS")),
+        chat_purge_page_size=int(_number("AGNES_RC_CHAT_PURGE_PAGE_SIZE")),
+        volume=_volume(),
+        ingest_timeout_s=_number("AGNES_RC_INGEST_TIMEOUT_S"),
+        upload_timeout_s=_number("AGNES_RC_UPLOAD_TIMEOUT_S"),
+        query_timeout_s=_number("AGNES_RC_QUERY_TIMEOUT_S"),
+        query_wait_s=_number("AGNES_RC_QUERY_WAIT_S"),
+        view_wait_s=_number("AGNES_RC_VIEW_WAIT_S"),
+        semantic_sync_timeout_s=_number("AGNES_RC_SEMANTIC_SYNC_TIMEOUT_S"),
+        knowledge_wait_s=_number("AGNES_RC_KNOWLEDGE_WAIT_S"),
+        store_review_s=_number("AGNES_RC_STORE_REVIEW_S"),
+        sample_timeout_s=_number("AGNES_RC_SAMPLE_TIMEOUT_S"),
+        vision_retries=_count("AGNES_RC_VISION_RETRIES"),
+        vision_backoff_s=_number("AGNES_RC_VISION_BACKOFF_S"),
+        vision_backoff_max_s=_number("AGNES_RC_VISION_BACKOFF_MAX_S"),
     )
 
 

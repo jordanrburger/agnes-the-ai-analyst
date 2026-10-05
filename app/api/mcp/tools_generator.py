@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import time
+import weakref
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from mcp.server.fastmcp import FastMCP
@@ -282,6 +283,20 @@ def passthrough_annotations(mutating: Any) -> ToolAnnotations:
     return ToolAnnotations(readOnlyHint=not is_mutating, destructiveHint=is_mutating)
 
 
+_FALLBACK_OWNED: weakref.WeakKeyDictionary[Any, set[str]] = weakref.WeakKeyDictionary()
+
+
+def _owned_passthrough_names(mcp_instance: Any) -> set[str]:
+    owned = getattr(mcp_instance, "_agnes_passthrough_names", None)
+    if owned is None:
+        owned = set()
+        try:
+            mcp_instance._agnes_passthrough_names = owned
+        except (AttributeError, TypeError):
+            owned = _FALLBACK_OWNED.setdefault(mcp_instance, owned)
+    return owned
+
+
 def register_passthrough_tools(
     mcp_instance: FastMCP,
     caller_id_fn: Optional[Callable[[], Optional[str]]] = None,
@@ -312,13 +327,30 @@ def register_passthrough_tools(
     sources_repo = mcp_sources_repo()
     tools_repo = tool_registry_repo()
 
+    owned = _owned_passthrough_names(mcp_instance)
+    from src.wallet.access_classify import SourceClassificationUnavailable, without_purchased
+
+    from app.api.mcp.foundation_tools import is_reserved_tool_name
+
+    candidates = tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True)
+    try:
+        tools = without_purchased(candidates, key="source_id")
+    except SourceClassificationUnavailable:
+        logger.warning("passthrough registration: source classification unavailable; each call re-checks it")
+        tools = candidates
     registered: List[str] = []
-    for tool in tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True):
+    for tool in tools:
         source = sources_repo.get(tool["source_id"])
         if source is None or not source.get("enabled", True):
             logger.warning(
                 "passthrough %s skipped — source %s missing/disabled", tool["exposed_name"], tool["source_id"]
             )
+            continue
+
+        exposed = tool["exposed_name"]
+        taken = mcp_instance._tool_manager.get_tool(exposed) is not None
+        if is_reserved_tool_name(exposed) or (taken and (exposed in registered or exposed not in owned)):
+            logger.warning("passthrough %s skipped — the name is reserved for an Agnes tool; rename it", exposed)
             continue
 
         input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
@@ -355,6 +387,7 @@ def register_passthrough_tools(
                     logger.exception("could not patch parameters for %s", tool["exposed_name"])
 
         registered.append(tool["exposed_name"])
+        owned.add(tool["exposed_name"])
 
     if registered:
         logger.info("registered %d passthrough MCP tools: %s", len(registered), ", ".join(registered))
@@ -393,7 +426,9 @@ def _allowed_passthrough_names(caller_user_id: Optional[str], caller_agent_id: O
     authority = agent_call_authority(caller_user_id, caller_agent_id)
     repo = tool_registry_repo()
     if authority.is_admin:
-        rows = repo.list_by_mode(PASSTHROUGH, enabled_only=True)
+        from src.wallet.access_classify import without_purchased
+
+        rows = without_purchased(repo.list_by_mode(PASSTHROUGH, enabled_only=True), key="source_id")
     else:
         rows = repo.list_passthrough_for_groups(list(_user_group_ids(caller_user_id)))
         # TCRD-236: same ResourceType.MCP_SOURCE AND-gate _visible_passthrough_
@@ -457,11 +492,23 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     return set(ADMIN_TOOL_NAMES)
 
 
+def _chat_session_hidden_tool_names(caller_may_remember_fn: Optional[Callable[[], bool]]) -> set[str]:
+    from app.api.mcp.foundation_tools import CHAT_SESSION_TOOL_NAMES
+
+    try:
+        if caller_may_remember_fn is not None and caller_may_remember_fn():
+            return set()
+    except Exception:
+        logger.exception("chat-session tools/list filtering failed; hiding the chat-session tools")
+    return set(CHAT_SESSION_TOOL_NAMES)
+
+
 def install_grant_filtered_list_tools(
     mcp_instance: FastMCP,
     caller_id_fn: Optional[Callable[[], Optional[str]]] = None,
     passthrough_names: Optional[Iterable[str]] = None,
     caller_agent_fn: Optional[Callable[[], Optional[str]]] = None,
+    caller_may_remember_fn: Optional[Callable[[], bool]] = None,
 ) -> Callable[[], Any]:
     """Replace the FastMCP ``tools/list`` handler with one that hides
     passthrough tools the current caller has no grant on.
@@ -506,6 +553,10 @@ def install_grant_filtered_list_tools(
             logger.exception("could not snapshot passthrough universe; tools/list filter disabled")
             universe = set()
 
+    from app.api.mcp.foundation_tools import is_reserved_tool_name
+
+    universe = {name for name in universe if not is_reserved_tool_name(name)}
+
     async def _filtered_list_tools():
         all_tools = await base_list_tools()
         # Resolved once, up front: BOTH filters below key off the caller —
@@ -531,6 +582,7 @@ def install_grant_filtered_list_tools(
             logger.exception("feature-gated tools/list filtering failed; listing every foundation tool")
             hidden = set()
         hidden |= _admin_hidden_tool_names(caller_user_id)
+        hidden |= _chat_session_hidden_tool_names(caller_may_remember_fn)
         if hidden:
             all_tools = [t for t in all_tools if t.name not in hidden]
         if not universe:

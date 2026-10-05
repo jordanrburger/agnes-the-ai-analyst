@@ -17,6 +17,8 @@ for its `Depends(...)`-bound routes.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from app.api import artifacts
@@ -62,9 +64,8 @@ def fake_config() -> dict:
 @pytest.fixture
 def fake_service(fake_repo, fake_comments_repo, fake_config):
     from app.instance_config import artifacts_limits
-    from src.artifacts.service import ArtifactsService
-
     from src.artifacts.decisions import Decisions
+    from src.artifacts.service import ArtifactsService
 
     service = ArtifactsService(
         repo=fake_repo,
@@ -667,7 +668,7 @@ def test_list_page_columns_and_row_tags(web_client, owner_headers, fake_service,
     assert "Created " in text
     # Activity: the head version, with a zero comment part omitted.
     assert 'class="art-activity"' in text and ">v1<" in text
-    assert "0 comments" not in text and "proposal" not in text
+    assert "0 comments" not in text and not re.search(r"\d+ proposals?\b", text)
     # The title keeps its full text as a tooltip (it ellipsises on one line).
     assert 'title="Board pack"' in text
 
@@ -1240,6 +1241,13 @@ def test_watch_panel_is_not_drawn_on_a_trashed_artifact(web_client, owner_header
     fake_service.repo.update_settings(pub["id"], status="trashed")
     assert 'id="aw-panel"' not in web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="aw-panel"' not in web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+
+
+def test_my_watches_page_redirects_home_while_artifacts_are_off(web_client, viewer_headers, fake_config):
+    fake_config["enabled"] = False
+    r = web_client.get("/me/artifact-watches", headers=viewer_headers, follow_redirects=False)
+    assert r.status_code == 302
+    assert r.headers["location"] == "/"
 
 
 def test_my_watches_page_renders(web_client, viewer_headers):
@@ -1892,6 +1900,14 @@ def test_sticky_bar_repeats_the_title_and_header_actions(web_client, owner_heade
     assert "data-pd-restore" not in bar  # only on a trashed artifact
 
 
+def test_sticky_bar_sits_above_the_header_so_it_pins_as_soon_as_the_title_leaves(
+    web_client, owner_headers, fake_service
+):
+    pub = _make_pub(fake_service, "Pinned early")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert text.index('id="pd-stickybar"') < text.index('class="detail-hero')
+
+
 def test_for_readers_says_whether_the_author_built_the_slides(web_client, owner_headers, fake_service):
     doc = _make_pub(fake_service, "Plain doc")
     text = web_client.get(f"/artifacts/{doc['id']}", headers=owner_headers).text
@@ -1958,7 +1974,7 @@ def test_detail_page_has_people_section(web_client, owner_headers, viewer_header
     owner_text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-people-add-input"' in owner_text
     assert 'id="pd-people-list"' in owner_text
-    add_box = owner_text[owner_text.index('id="pd-people-add-input"'):]
+    add_box = owner_text[owner_text.index('id="pd-people-add-input"') :]
     assert add_box.index('id="pd-people-err"') < add_box.index('id="pd-access-err"')
     assert "Viewer One" in owner_text and "viewer@example.com" in owner_text
 
@@ -2380,3 +2396,174 @@ def test_search_page_offers_and_keeps_best_match_sort(web_client, owner_headers,
     assert 'value="relevance"' in explicit
     plain = web_client.get("/artifacts", headers=owner_headers).text
     assert 'value="relevance"' not in plain
+
+
+@pytest.fixture
+def preview_on(monkeypatch):
+    state = {"on": True}
+    monkeypatch.setattr("app.api.ui_previews.preview_enabled", lambda key: state["on"] and key == "artifacts-list")
+    return state
+
+
+def test_banner_shown_when_switch_on(web_client, owner_headers, preview_on):
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert "Try the new Artifacts page." in text
+    assert "Open the new page" in text and "Not now" in text
+
+
+def test_banner_absent_when_switch_off(web_client, owner_headers, preview_on):
+    preview_on["on"] = False
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert "Try the new Artifacts page." not in text
+    assert 'id="preview-banner"' not in text
+
+
+def test_banner_link_preserves_filters(web_client, owner_headers, preview_on):
+    text = web_client.get("/artifacts?q=pricing&status=final&view=all", headers=owner_headers).text
+    assert 'href="/artifacts-preview?q=pricing&amp;status=final&amp;view=all"' in text
+
+
+def test_banner_link_maps_trashed_status_to_the_trash_view(web_client, owner_headers, preview_on):
+    text = web_client.get("/artifacts?q=old&status=trashed", headers=owner_headers).text
+    assert 'href="/artifacts-preview?q=old&amp;view=trash"' in text
+
+
+def test_banner_link_carries_label_topic_owner_and_watching(web_client, owner_headers, preview_on):
+    text = web_client.get(
+        "/artifacts?tag=to-read&keyword=pricing&owner=u-1&watching=1&live=1&status=draft",
+        headers=owner_headers,
+    ).text
+    assert (
+        'href="/artifacts-preview?status=draft&amp;view=watching&amp;label=to-read&amp;topic=pricing&amp;owner=u-1"'
+    ) in text
+    assert "live=1" not in text.split('id="preview-banner"', 1)[1].split("</", 1)[0]
+
+
+def test_content_systems_tab_is_on_every_artifacts_page(web_client, owner_headers):
+    for path in ("/artifacts", "/artifacts/design-systems", "/artifacts/content-systems"):
+        text = web_client.get(path, headers=owner_headers).text
+        assert 'href="/artifacts/content-systems"' in text, path
+        assert "Content systems (" in text, path
+
+
+def test_content_systems_gallery_lists_the_built_ins(web_client, owner_headers):
+    r = web_client.get("/artifacts/content-systems", headers=owner_headers)
+    assert r.status_code == 200
+    assert 'id="content-systems-grid"' in r.text
+    assert "agnes/data-report@" in r.text
+    assert "Built in" in r.text
+    assert "Open guide and example" in r.text
+    assert "/artifacts/content-systems/data-report" in r.text
+
+
+def test_content_systems_gallery_redirects_when_disabled(web_client, owner_headers, fake_config):
+    fake_config["enabled"] = False
+    r = web_client.get("/artifacts/content-systems", headers=owner_headers, follow_redirects=False)
+    assert r.status_code == 302
+
+
+def test_content_systems_add_modal_markup(web_client, owner_headers):
+    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
+    for needle in (
+        'id="cs-add-btn"',
+        'id="cs-add-modal"',
+        'id="cs-add-prompt"',
+        'id="cs-add-copy"',
+        "artifact-content-systems",
+    ):
+        assert needle in text, needle
+
+
+def test_content_system_detail_renders_guide(web_client, owner_headers):
+    r = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers)
+    assert r.status_code == 200
+    assert "Guide" in r.text and "Sections" in r.text and "Checklist" in r.text
+    assert "--content-system agnes/data-report@" in r.text
+
+
+def test_content_system_detail_by_ref(web_client, owner_headers):
+    r = web_client.get("/artifacts/content-systems/agnes/data-report@1", headers=owner_headers)
+    assert r.status_code == 200
+
+
+def test_content_system_detail_shows_example_when_present(web_client, owner_headers, monkeypatch):
+    monkeypatch.setattr("src.content_systems.starters.example_markdown", lambda slug: "# Acme Q3\n\nText.")
+    text = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers).text
+    assert 'id="cs-example-doc"' in text and 'id="cs-example-src"' in text
+    assert "A worked example: a fictional company" in text
+    assert 'id="cs-example-copy"' in text
+
+
+def test_content_system_detail_without_example_shows_guide_only(web_client, owner_headers, monkeypatch):
+    monkeypatch.setattr("src.content_systems.starters.example_markdown", lambda slug: None)
+    r = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers)
+    assert r.status_code == 200
+    assert 'id="cs-example-doc"' not in r.text
+
+
+def test_content_system_detail_unknown_is_404(web_client, owner_headers):
+    assert web_client.get("/artifacts/content-systems/no-such-thing", headers=owner_headers).status_code == 404
+
+
+def test_design_system_modal_leads_with_ai_guidance_and_keeps_the_form(web_client, owner_headers):
+    text = web_client.get("/artifacts/design-systems", headers=owner_headers).text
+    for needle in (
+        'id="ds-new-ai-prompt"',
+        'id="ds-new-ai-copy"',
+        "agnes design-system version",
+        'id="ds-new-slug"',
+        'id="ds-new-name"',
+        'id="ds-new-submit"',
+        "Or create an empty one",
+    ):
+        assert needle in text, needle
+
+
+def test_content_system_detail_has_example_and_guide_tabs_and_structure_toggle(web_client, owner_headers, monkeypatch):
+    monkeypatch.setattr(
+        "src.content_systems.starters.example_markdown",
+        lambda slug: "# Acme\n\n<!-- cs:headline -->\n## Headline\n\nText.",
+    )
+    text = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers).text
+    assert 'data-tab="example"' in text and 'data-tab="guide"' in text
+    assert 'id="cs-struct-toggle"' in text
+    assert 'id="cs-use"' in text
+
+
+def test_content_system_detail_without_example_has_no_tabs(web_client, owner_headers, monkeypatch):
+    monkeypatch.setattr("src.content_systems.starters.example_markdown", lambda slug: None)
+    text = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers).text
+    assert 'data-tab="example"' not in text
+    assert 'id="cs-guide"' in text and "hidden>" not in text.split('id="cs-guide"')[1][:40]
+
+
+def test_older_built_in_version_has_no_example_and_links_to_latest(web_client, owner_headers, monkeypatch):
+    from src.content_systems import starters
+
+    latest = next(s for s in starters.latest_versions() if s.slug == "data-report")
+    assert latest.version > 1
+    monkeypatch.setattr("src.content_systems.starters.example_markdown", lambda slug: "# Acme\n\nText.")
+    text = web_client.get("/artifacts/content-systems/agnes/data-report@1", headers=owner_headers).text
+    assert 'id="cs-example-doc"' not in text
+    assert 'id="cs-older-version"' in text and latest.ref in text
+    current = web_client.get(f"/artifacts/content-systems/{latest.ref}", headers=owner_headers).text
+    assert 'id="cs-example-doc"' in current
+
+
+def test_content_system_gallery_and_tab_count_are_not_truncated(web_client, owner_headers, monkeypatch):
+    from src.content_systems import resolve, starters
+
+    ref = starters.latest_versions()[0].ref
+    summaries = [{"ref": ref} for _ in range(250)]
+    monkeypatch.setattr(
+        resolve, "list_available", lambda viewer, *, limit=50, offset=0: summaries[offset : offset + limit]
+    )
+    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
+    assert "Content systems (250)" in text
+    assert text.count('class="csg-card"') == 250
+
+
+def test_gallery_card_shows_example_title(web_client, owner_headers, monkeypatch):
+    monkeypatch.setattr("src.content_systems.starters.example_markdown", lambda slug: "# Zebra Quarterly\n\nbody")
+    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
+    assert "Example:" in text and "Zebra Quarterly" in text

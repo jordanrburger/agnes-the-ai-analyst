@@ -3253,3 +3253,69 @@ def test_table_usage_ranking_folds_spellings_onto_the_registry_id_inside_a_half_
         ("orders_eu", 5, True),
         ("elsewhere.orders", 1, False),
     ]
+
+
+def test_session_keys_for_user_matches_the_user_and_their_directories(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="u-1/a.jsonl", username="a@x", session_id="sid-a", user_id="u-1", started_at=now)
+    _seed_summary(repo, session_file="alice/old.jsonl", username="alice", session_id="sid-old", started_at=now)
+    _seed_summary(repo, session_file="alice_b/x.jsonl", username="alice_b", session_id="sid-x", started_at=now)
+    _seed_summary(repo, session_file="u-2/b.jsonl", username="b@x", session_id="sid-b", user_id="u-2", started_at=now)
+
+    _seed_summary(repo, session_file="u-1/B.jsonl", username="a@x", session_id="sid-B", user_id="u-1", started_at=now)
+
+    assert repo.session_keys_for_user("u-1") == [("u-1/B.jsonl", "sid-B"), ("u-1/a.jsonl", "sid-a")]
+    assert repo.session_keys_for_user("u-1", ["alice"]) == [
+        ("alice/old.jsonl", "sid-old"),
+        ("u-1/B.jsonl", "sid-B"),
+        ("u-1/a.jsonl", "sid-a"),
+    ]
+
+
+def test_session_ids_claimed_by_other_files_ignores_the_files_being_purged(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="u-1/a.jsonl", username="a@x", session_id="shared", started_at=now)
+    _seed_summary(repo, session_file="u-1/b.jsonl", username="a@x", session_id="shared", started_at=now)
+    _seed_summary(repo, session_file="u-1/c.jsonl", username="a@x", session_id="alone", started_at=now)
+
+    assert repo.session_ids_claimed_by_other_files(["shared", "alone", "unknown"], ["u-1/a.jsonl", "u-1/c.jsonl"]) == {
+        "shared"
+    }
+    assert repo.session_ids_claimed_by_other_files(["shared"], ["u-1/a.jsonl", "u-1/b.jsonl"]) == set()
+    assert repo.session_ids_claimed_by_other_files(["alone"], []) == {"alone"}
+    assert repo.session_ids_claimed_by_other_files([], ["u-1/a.jsonl"]) == set()
+
+
+def test_purge_for_user_removes_that_users_events_and_summaries_only(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="u-1/a.jsonl", username="a@x", user_id="u-1", started_at=now)
+    _seed_summary(repo, session_file="u-2/b.jsonl", username="b@x", user_id="u-2", started_at=now)
+    _seed_event(repo, event_id="e1", username="a@x", session_file="u-1/a.jsonl", occurred_at=now, user_id="u-1")
+    _seed_event(repo, event_id="e2", username="b@x", session_file="u-2/b.jsonl", occurred_at=now, user_id="u-2")
+    repo.emit_server_event(event_type="stack.subscribe", user_id="u-1", username="a@x")
+
+    assert repo.purge_for_user("u-1") == 2
+
+    assert repo.count_events() == 1
+    assert repo.get_session_summary("u-1/a.jsonl") is None
+    assert repo.get_session_summary("u-2/b.jsonl") is not None
+
+
+def test_purge_for_session_counts_the_events_it_removed(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="u-1/a.jsonl", username="a@x", user_id="u-1", started_at=now)
+    _seed_summary(repo, session_file="u-1/b.jsonl", username="a@x", user_id="u-1", started_at=now)
+    _seed_event(repo, event_id="e1", username="a@x", session_file="u-1/a.jsonl", occurred_at=now)
+    _seed_event(repo, event_id="e2", username="a@x", session_file="u-1/a.jsonl", occurred_at=now, tool_name="Edit")
+    _seed_event(repo, event_id="e3", username="a@x", session_file="u-1/b.jsonl", occurred_at=now)
+
+    assert repo.purge_for_session("u-1/a.jsonl") == 2
+    assert repo.purge_for_session("u-1/a.jsonl") == 0
+
+    assert repo.count_events() == 1
+    assert repo.get_session_summary("u-1/a.jsonl") is None
+    assert repo.get_session_summary("u-1/b.jsonl") is not None

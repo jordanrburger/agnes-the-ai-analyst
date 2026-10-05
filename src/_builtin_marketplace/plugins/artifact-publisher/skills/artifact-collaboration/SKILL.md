@@ -146,16 +146,19 @@ in the text too.
    `agnes artifact comments <id> --status open`. Passage comments carry the
    quote in `selector`; document comments the full `body`. Read one in full
    with `artifact_comment_get` / `agnes artifact comments <id> --thread T`.
+   Form answers (`origin=form`, from a feedback form or survey in the
+   document) are not in this list to act on: see *Form answers* below.
 2. **Discuss with your user.** Summarise each comment, flag conflicts
    between reviewers, agree what to take, adapt or decline. Your user
    decides.
 3. **Publish the next version** with the accepted changes, following the
    update recipe in `artifact-publisher` (Versions): re-read `artifact_get`
    first (`status`, `head_version`, `head_mode`), send `base_version`,
-   `markdown_source` with HTML, `summary`, `keywords`, and the artifact's
-   `design_system` and live-data `queries` if it has them — a version
-   inherits none of these. If `head_version` moved since you read it, fold
-   that version's changes in first.
+   `markdown_source` with HTML, `summary` and `keywords` — a version
+   inherits none of these. Omit `design_system` and `queries`: the base
+   version's design system and live-data bundle are carried forward. If
+   `head_version` moved since you read it, fold that version's changes in
+   first.
 4. **Close the loop on every comment you handled:**
    - taken in: `artifact_comment_status(<id>, <thread_id>, "addressed",
      addressed_in_version=<new version>)` /
@@ -190,6 +193,21 @@ in the text too.
    `409 nothing_to_suggest` means the version has no note, change or
    resolved comment; `409 llm_not_configured` means the instance has no
    model for it, so write the decision yourself from what the user says.
+
+**Form answers.** A comment with `origin=form` is a reader's answer to a
+form built into the document, so it is data to aggregate, not an edit
+request. If the user asks what the answers say:
+
+1. List them: `artifact_comments(<id>, origin="form")` /
+   `agnes artifact comments <id> --origin form`.
+2. Keep each person's latest non-withdrawn answer; earlier ones are history.
+3. Summarise: counts per question, and the themes in the free text. Quote
+   sparingly, and name nobody unless the user asks.
+4. Do not mark them addressed one by one unless the user asks.
+
+When you fold feedback into a new version, keep the form answers separate
+from ordinary comments (`origin=comment`, the default) and say which is
+which. To build the form itself, see `artifact-publisher` (*Feedback form*).
 
 **Answering "what did we decide?"**: read `artifact_decisions(<id>)` before
 the document text and comments, cite the decision and its version, and treat

@@ -169,6 +169,8 @@ let _turnInFlight = false;
 function loadFoldCommentPrefill() { return Promise.resolve(null); }
 function _syncFoldCommentNote() {}
 function _syncArtifactDock() {}
+function _syncAgentSelect() {}
+function _syncAgentIdentity() {}
 let _composerSeed = { text: "stale dashboard chip", turnId: "t1" };
 const fills = [];
 const sends = [];
@@ -267,6 +269,8 @@ def test_a_failed_first_send_hands_the_chips_back():
         function _syncComposerForRun() {{}}
         function setThreadTitle() {{}}
         function _syncSessionUrl() {{}}
+        function _settleMemoryChoice() {{}}
+        function _syncMemoryControl() {{}}
         let _sessionEmptyConfirmed = false;
         {_fn("_markConversationStarted")}
         }}
@@ -295,6 +299,8 @@ def test_no_chips_before_the_sessions_history_has_loaded():
         function _syncComposerForRun() {{}}
         function setThreadTitle() {{}}
         function _syncSessionUrl() {{}}
+        function _settleMemoryChoice() {{}}
+        function _syncMemoryControl() {{}}
         let _sessionEmptyConfirmed = false;
         {_fn("_resyncOpenSessionMeta")}
         }}

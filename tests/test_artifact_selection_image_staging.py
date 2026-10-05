@@ -33,8 +33,10 @@ class _Uploads:
     def delete_by_filename(self, owner_email, filename):
         self.rows.pop(filename, None)
 
-    def visible_filenames(self, owner_email, chat_id):
-        return {name for name, chats in self.rows.items() if chat_id in chats}
+    def visible_uploads(self, owner_email, chat_id):
+        return [
+            {"id": name, "filename": name, "storage": "flat"} for name, chats in self.rows.items() if chat_id in chats
+        ]
 
     def get_by_filename(self, owner_email, filename):
         return {"id": filename, "filename": filename} if filename in self.rows else None
@@ -141,7 +143,7 @@ def test_exposure_does_not_depend_on_reading_the_visibility_table(tmp_path, uplo
     def _unreadable(owner_email, chat_id):
         raise RuntimeError("visibility read timed out")
 
-    uploads.visible_filenames = _unreadable
+    uploads.visible_uploads = _unreadable
     paths = SelectionImageStaging(EMAIL, CHAT).stage([PNG])
     assert paths[0] and (sdir / "uploads" / paths[0].split("/", 1)[1]).read_bytes() == PNG
 

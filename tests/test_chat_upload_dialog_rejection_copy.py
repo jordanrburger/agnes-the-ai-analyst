@@ -72,6 +72,7 @@ const toasts = [];
 const requests = [];
 let _status = 415;
 let _warning = null;
+let _uploadId = null;
 let _detail = "";
 // The sliced dialog code reads this module-level variable (TEAG-213) to
 // decide whether to send chat_id — null here is the "brand-new chat" case.
@@ -159,7 +160,7 @@ class FormData {
 async function fetch(url, opts) {
   requests.push({ url, kind: opts.body.fields.kind, filename: opts.body.fields.file });
   const body = JSON.stringify(
-    _status === 200 ? { hint: "uploaded", delivery_warning: _warning } : { detail: _detail }
+    _status === 200 ? { hint: "uploaded", delivery_warning: _warning, upload_id: _uploadId } : { detail: _detail }
   );
   return new Response(body, { status: _status, headers: { "content-type": "application/json" } });
 }
@@ -375,7 +376,7 @@ def test_a_successful_media_upload_registers_an_attachment_chip():
       })();
     """)
     assert out["addUploadedCalls"] == [
-        {"uploadName": "notes.rtf", "path": "uploads/notes.rtf", "kind": "document", "deliveryWarning": None}
+        {"uploadName": "notes.rtf", "path": "uploads/notes.rtf", "kind": "document", "deliveryWarning": None, "uploadChatId": None, "uploadId": None}
     ]
 
 
@@ -419,7 +420,7 @@ def test_a_successful_data_upload_registers_an_attachment_chip_too():
       })();
     """)
     assert out["addUploadedCalls"] == [
-        {"uploadName": "q1.csv", "path": "uploads/q1.csv", "kind": "data", "deliveryWarning": None}
+        {"uploadName": "q1.csv", "path": "uploads/q1.csv", "kind": "data", "deliveryWarning": None, "uploadChatId": None, "uploadId": None}
     ]
 
 
@@ -494,3 +495,20 @@ def test_a_full_strip_data_dialog_never_uploads():
     assert out["requests"] == []
     assert out["addUploadedCalls"] == []
     assert any("8 attachments" in t for t, _ in out["toasts"])
+
+
+def test_both_dialogs_hand_the_server_upload_id_to_their_chip():
+    out = _run("""
+      (async () => {
+        _status = 200;
+        _warning = null;
+        _uploadId = "cup_media";
+        dropOnZone(rtf);
+        await pressUpload();
+        _uploadId = "cup_data";
+        dropOnDataZone(q1);
+        await pressDataUpload();
+        console.log(JSON.stringify({ addUploadedCalls }));
+      })();
+    """)
+    assert [call["uploadId"] for call in out["addUploadedCalls"]] == ["cup_media", "cup_data"]

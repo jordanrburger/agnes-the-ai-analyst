@@ -15,6 +15,7 @@ REMOTE_DIR = Path(__file__).resolve().parent
 KNOWN_ISSUES_PATH = REMOTE_DIR / "known_issues.yaml"
 _TEARDOWN_KEY = pytest.StashKey[list[str]]()
 _KEPT_KEY = pytest.StashKey[list[str]]()
+_SEEDER_KEY = pytest.StashKey[Seeder]()
 
 
 class RemoteSeedTeardownWarning(UserWarning):
@@ -101,20 +102,41 @@ def anonymous(remote_config: RemoteConfig) -> Iterator[RemoteClient]:
 @pytest.fixture(scope="session")
 def seeder(request: pytest.FixtureRequest, remote_config: RemoteConfig, admin: RemoteClient) -> Iterator[Seeder]:
     instance = Seeder(remote_config, admin)
+    if not remote_config.keep_seed:
+        request.config.stash[_SEEDER_KEY] = instance
     yield instance
+    if _SEEDER_KEY in request.config.stash:
+        del request.config.stash[_SEEDER_KEY]
     if remote_config.keep_seed:
         request.config.stash[_KEPT_KEY] = instance.kept_resources()
         instance.close()
         return
     failures = instance.teardown()
     if failures:
-        request.config.stash[_TEARDOWN_KEY] = failures
+        request.config.stash[_TEARDOWN_KEY] = request.config.stash.get(_TEARDOWN_KEY, []) + failures
         warnings.warn(
             RemoteSeedTeardownWarning(
                 f"{len(failures)} seeded resource(s) could not be removed: " + "; ".join(failures)
             ),
             stacklevel=1,
         )
+
+
+def last_in_module(item: pytest.Item, nextitem: pytest.Item | None) -> bool:
+    return nextitem is None or nextitem.path != item.path
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None):
+    yield
+    if not last_in_module(item, nextitem):
+        return
+    instance = item.config.stash.get(_SEEDER_KEY, None)
+    if instance is None or not instance.has_personas:
+        return
+    failures = instance.purge_persona_chats()
+    if failures:
+        item.config.stash[_TEARDOWN_KEY] = item.config.stash.get(_TEARDOWN_KEY, []) + failures
 
 
 def _seeded(action):

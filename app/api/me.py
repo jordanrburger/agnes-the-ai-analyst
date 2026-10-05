@@ -88,7 +88,11 @@ async def get_me(
     rail to learn whether Agents or News exist for this account.
     """
     from app.auth_context import build_auth_context
-    from app.instance_config import get_instance_brand, get_instance_id
+    from app.instance_config import (
+        get_instance_brand,
+        get_instance_brand_short,
+        get_instance_id,
+    )
     from app.services.journey import JOURNEY_STEP_KEYS
     from src.repositories import user_journey_repo
 
@@ -114,7 +118,7 @@ async def get_me(
         "admin_elevated": auth.admin_elevated,
         "credential": auth.credential,
         "features": auth.features,
-        "brand": {"name": get_instance_brand()},
+        "brand": {"name": get_instance_brand(), "short": get_instance_brand_short()},
         "instance": {"id": get_instance_id(), "web_url": _web_url(request)},
         "journey": {
             "started": completed > 0,

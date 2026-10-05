@@ -70,6 +70,11 @@ class NotFound(_Coded):
     STATUS = 404
 
 
+class StoreUnavailable(_Coded):
+    CODE = "storage_unavailable"
+    STATUS = 503
+
+
 class Finalized(_Coded):
     """The artifact is ``final``: versions, comments and content are frozen."""
 
@@ -154,6 +159,21 @@ class DesignSystemInvalid(_Coded):
 
     CODE = "design_system_invalid"
     STATUS = 422
+
+
+class DesignSystemUnavailable(_Coded):
+    CODE = "design_system_unavailable"
+    STATUS = 409
+
+
+class ContentSystemInvalid(_Coded):
+    CODE = "content_system_invalid"
+    STATUS = 422
+
+
+class ContentSystemUnavailable(_Coded):
+    CODE = "content_system_unavailable"
+    STATUS = 409
 
 
 class InvalidContent(_Coded):
@@ -263,9 +283,13 @@ CODE_STATUS: dict[str, int] = {
         PasswordWrong,
         PasswordRequiresPublicLink,
         DesignSystemInvalid,
+        DesignSystemUnavailable,
+        ContentSystemInvalid,
+        ContentSystemUnavailable,
         InvalidContent,
         BuildFailed,
         StorageFailed,
+        StoreUnavailable,
         QueriesUnavailable,
         BaseNotHead,
         InsufficientLevel,

@@ -551,7 +551,9 @@ def agent_runs(
     # never synced to a laptop), so there is no local/server fork to choose
     # — but silence would leave the reader to assume, which is the thing the
     # standard exists to prevent. stderr, so `--json` stays pipeable.
-    typer.echo("[scope] server — run history is server-side only", err=True)
+    from cli.query_hints import scope_line
+
+    typer.echo(scope_line("server — run history is server-side only"), err=True)
     if not rows:
         if attention:
             typer.echo("Nothing is waiting on you.")
@@ -614,7 +616,9 @@ def agent_run_show(
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    typer.echo("[scope] server — run history is server-side only", err=True)
+    from cli.query_hints import scope_line
+
+    typer.echo(scope_line("server — run history is server-side only"), err=True)
     typer.echo(f"id:          {body.get('id')}")
     typer.echo(f"status:      {body.get('status')}")
     typer.echo(
@@ -959,6 +963,7 @@ def memory_list(
 def memory_approve(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    content: str | None = typer.Option(None, "--content", help="Store this text instead of the proposed one"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Approve a pending memory, promoting it to active.
@@ -967,7 +972,10 @@ def memory_approve(
     the server's `agent_memories_repo().approve` semantics.
     """
     row = _resolve_agent(slug)
-    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "approve"})
+    payload: dict[str, str] = {"action": "approve"}
+    if content is not None:
+        payload["content"] = content
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json=payload)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -975,6 +983,27 @@ def memory_approve(
         typer.echo(json.dumps(body, indent=2))
         return
     typer.echo(f"Memory {memory_id} approved (status={body.get('status')})")
+
+
+@memory_app.command("revert")
+def memory_revert(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Return an approved (active) memory to a pending proposal.
+
+    A note it replaced when it was approved becomes active again.
+    """
+    row = _resolve_agent(slug)
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "revert"})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id} reverted (status={body.get('status')})")
 
 
 @memory_app.command("archive")

@@ -484,17 +484,24 @@
       sub: 'Every run of this agent, whatever started it — newest first.' }
   };
 
-  function sectionsHtml(a, firstNo) {
+  function sectionsHtml(a, firstNo, extra) {
     if (!S || !appliesTo(a) || S.agent.id !== a.id) return '';
     S.agent = a;   // the host may have refreshed the row (slug after a rename)
-    return KEYS.map(function (key, i) {
+    var no = firstNo;
+    return KEYS.map(function (key) {
       var d = DEFS[key];
-      return window.BuilderShell.section({
-        key: key, no: firstNo + i, title: d.title, note: d.note, sub: d.sub,
+      var html = window.BuilderShell.section({
+        key: key, no: no, title: d.title, note: d.note, sub: d.sub,
         summary: summaryOf(key),
         body: '<div data-aa-body="' + key + '">' + bodyOf(key) + '</div>',
         collapsed: !!hostCollapsed(key)
       });
+      no += 1;
+      if (extra && extra.after === key) {
+        var more = extra.render(no);
+        if (more) { html += more; no += 1; }
+      }
+      return html;
     }).join('');
   }
 
