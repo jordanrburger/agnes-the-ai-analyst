@@ -230,3 +230,19 @@ def test_agent_session_tool_calls_are_audited_under_the_agent_owner(seeded_app, 
 
     assert log_safe.call_args.kwargs["user_id"] == seed["owner_id"]
     assert log_safe.call_args.kwargs["result"] == "success"
+
+
+def test_a_deactivated_account_loses_passthrough_tools_despite_a_live_token(seeded_app):
+    from app.api.mcp.tools_generator import _allowed_passthrough_names
+
+    seed = _seed(uuid.uuid4().hex[:8])
+    assert seed["exposed"] in _allowed_passthrough_names(seed["owner_id"])
+
+    conn = get_system_db()
+    UserRepository(conn).update(seed["owner_id"], active=False)
+    conn.close()
+
+    assert seed["exposed"] not in _allowed_passthrough_names(seed["owner_id"])
+    with _upstream() as upstream, pytest.raises(RuntimeError):
+        _forward(seed, seed["owner_id"])
+    upstream.assert_not_awaited()

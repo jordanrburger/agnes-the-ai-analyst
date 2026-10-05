@@ -57,6 +57,15 @@ def _source_url_refused(exc: SourceUrlRefused, source: dict[str, Any]) -> Runtim
     return RuntimeError(f"{exc.source_name} is not configured correctly. Ask an admin to check it.")
 
 
+def _active_caller(caller: Any) -> Any:
+    if not isinstance(caller, str):
+        return caller
+    from src.repositories import users_repo
+
+    user = users_repo().get_by_id(caller)
+    return caller if user and bool(user.get("active", True)) else None
+
+
 async def _forward_with_gates(
     *,
     source: Dict[str, Any],
@@ -103,6 +112,7 @@ async def _forward_with_gates(
         fresh = tool_registry_repo().get(tool_id)
         if fresh is None or fresh.get("mode") != PASSTHROUGH or not fresh.get("enabled", True):
             raise RuntimeError(f"passthrough tool {tool_id!r} not found or disabled")
+        caller = _active_caller(caller)
         if caller_agent_id is None:
             caller_agent_id = credential_agent_id(caller)
         try:
@@ -401,6 +411,7 @@ def _allowed_passthrough_names(caller: Any, caller_agent_id: Optional[str] = Non
     from app.api.mcp_passthrough import _visible_passthrough_tools
     from app.api.mcp_policy import agent_call_authority, credential_agent_id
 
+    caller = _active_caller(caller)
     if caller_agent_id is None:
         caller_agent_id = credential_agent_id(caller)
     visible = _visible_passthrough_tools(agent_call_authority(caller, caller_agent_id))

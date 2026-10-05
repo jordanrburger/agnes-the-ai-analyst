@@ -12,3 +12,7 @@
   synthetic `agent-session:<id>` user that matches no account; they now carry
   the owner, as REST calls by the same agent already did. An MCP server an
   admin disables also disappears from that chat's tool list straight away.
+- **A deactivated account can no longer use MCP server tools with an MCP
+  token issued before the deactivation.** The tool list and every tool call
+  now check that the account is still active, rather than trusting the token
+  until it expires.

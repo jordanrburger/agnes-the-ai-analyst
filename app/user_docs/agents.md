@@ -170,6 +170,11 @@ admin's approval.
 everything under **Data & resources** as something the people you share it
 with may get answers from.
 
+The same goes for **Capabilities**: when someone chats with an agent you
+shared, its connections reach the tools you may use there. On a system you
+signed in to yourself, those tools act with your login, so a tool that changes
+data there changes it as you.
+
 ## Agent memory
 
 An agent can keep a private notebook of things it has learned, separate from
