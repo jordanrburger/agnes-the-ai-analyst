@@ -112,6 +112,12 @@ def _gate_artifacts_list_preview() -> bool:
     return preview_enabled("artifacts-list")
 
 
+def _gate_artifacts_filters_preview() -> bool:
+    from app.api.ui_previews import preview_enabled
+
+    return preview_enabled("artifacts-filters")
+
+
 def _gate_news() -> bool:
     from app.instance_config import get_news_enabled
 
@@ -124,6 +130,7 @@ def _gate_news() -> bool:
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "artifacts": _gate_artifacts,
     "artifacts_list_preview": _gate_artifacts_list_preview,
+    "artifacts_filters_preview": _gate_artifacts_filters_preview,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
     "issue_reports": _gate_issue_reports,
@@ -240,6 +247,7 @@ GATED_PATHS: dict[str, str] = {
     "/agents": "agent_profiles",
     "/artifacts": "artifacts",
     "/artifacts-preview": "artifacts_list_preview",
+    "/artifacts-filters": "artifacts_filters_preview",
     "/artifacts/design-systems": "artifacts",
     "/me/artifact-watches": "artifacts",
     "/me/issues": "issue_reports",

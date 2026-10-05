@@ -157,6 +157,36 @@ def test_artifacts_preview_guard_follows_the_preview_switch(
         assert r.status_code == 302 and r.headers["location"] == "/"
 
 
+def _filters_route() -> SpaRoute:
+    return next(r for r in load_spa_routes() if r.path == "/artifacts-filters")
+
+
+def test_artifacts_filters_route_is_a_guarded_app_page_without_a_twin() -> None:
+    route = _filters_route()
+    assert (route.spa, route.chrome, route.admin, route.legacy) == (True, "app", False, False)
+    assert route.guard == "artifacts_filters_preview"
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_artifacts_filters_guard_follows_its_own_preview_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    seen: list[str] = []
+
+    def fake(key: str) -> bool:
+        seen.append(key)
+        return enabled
+
+    client = _shell_client(tmp_path, monkeypatch, [_filters_route()])
+    monkeypatch.setattr(spa, "preview_enabled", fake)
+    r = client.get("/artifacts-filters", follow_redirects=False)
+    assert seen == ["artifacts-filters"]
+    if enabled:
+        assert r.status_code == 200 and r.text.startswith("APP|")
+    else:
+        assert r.status_code == 302 and r.headers["location"] == "/"
+
+
 def test_legacy_defaults_to_true_and_accepts_false(tmp_path: Path) -> None:
     p = tmp_path / "r.json"
     p.write_text(json.dumps({"routes": [{"path": "/a", "spa": True}, {"path": "/b", "spa": True, "legacy": False}]}))

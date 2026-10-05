@@ -139,6 +139,17 @@
       "legacy": false
     },
     {
+      "path": "/artifacts-filters",
+      "spa": true,
+      "title": "Artifacts (search and filters)",
+      "chrome": "app",
+      "guard": "artifacts_filters_preview",
+      "admin": false,
+      "legacy": false,
+      "stylesheets": ["css/filter_toolbar.css"],
+      "sheet": true
+    },
+    {
       "path": "/documentation",
       "spa": false,
       "title": "Documentation",

@@ -1,0 +1,208 @@
+import { describe, expect, it } from 'vitest'
+import { applyFacets } from '../../patterns/facets'
+import type { ArtifactRowData } from '../artifacts-preview/types'
+import { dateText } from './columns'
+import { editedBuckets, rowFacets } from './rowFacets'
+import {
+  clearFilters,
+  currentPageLink,
+  goToPlace,
+  goToTag,
+  isFiltered,
+  isSentToMe,
+  listQuery,
+  nextSearch,
+  placeOf,
+  searchHref,
+  selectionOf,
+  sortOf,
+  splitValues,
+  validateSearch,
+  withSelection,
+} from './state'
+
+describe('validateSearch', () => {
+  it('keeps known values and drops unknown ones', () => {
+    expect(
+      validateSearch({
+        view: 'shared',
+        status: 'final',
+        q: ' pricing ',
+        owner: 'Priya Raman, You',
+        sort: 'title',
+      }),
+    ).toEqual({
+      view: 'shared',
+      status: 'final',
+      q: 'pricing',
+      owner: 'Priya Raman,You',
+      sort: 'title',
+    })
+    expect(validateSearch({ view: 'all', status: 'archived', sort: 'random', x: 'y' })).toEqual({})
+  })
+
+  it('keeps values a link wrote as bare numbers, booleans or arrays', () => {
+    expect(validateSearch({ q: 2024, tag: true, topic: ['a', 'b', 'a'] })).toEqual({
+      q: '2024',
+      tag: 'true',
+      topic: 'a,b',
+    })
+  })
+
+  it('reads live=1 and the older data=Live data links as the Live data switch', () => {
+    expect(validateSearch({ live: '1' })).toEqual({ live: true })
+    expect(validateSearch({ data: 'Live data' })).toEqual({ live: true })
+    expect(nextSearch({ data: 'Static', live: true } as never)).toEqual({ live: true })
+  })
+
+  it('treats a tag as a place of its own', () => {
+    expect(placeOf({ tag: 'to-read' })).toBe('tag')
+    expect(validateSearch({ tag: 'a,b' })).toEqual({ tag: 'a' })
+    expect(validateSearch({ tag: 'a', view: 'mine' })).toEqual({ view: 'mine' })
+    expect(goToTag({ view: 'mine', topic: 'x', live: true }, 'to-read')).toEqual({
+      tag: 'to-read',
+      topic: 'x',
+      live: true,
+    })
+    expect(goToPlace({ tag: 'to-read', q: 'x' }, 'watching')).toEqual({ watching: true, q: 'x' })
+    expect(listQuery({ tag: 'to-read' }).tag).toBe('to-read')
+    expect(clearFilters({ tag: 'to-read', topic: 'x' })).toEqual({ tag: 'to-read' })
+  })
+
+  it('accepts best match only while searching, and view=trash as the trash', () => {
+    expect(validateSearch({ sort: 'relevance' })).toEqual({})
+    expect(validateSearch({ sort: 'relevance', q: 'x' })).toEqual({ q: 'x', sort: 'relevance' })
+    expect(validateSearch({ view: 'trash' })).toEqual({ status: 'trashed' })
+  })
+})
+
+describe('places', () => {
+  it('derives where you are from the URL', () => {
+    expect(placeOf({})).toBe('all')
+    expect(placeOf({ view: 'mine', status: 'draft' })).toBe('mine')
+    expect(placeOf({ view: 'shared' })).toBe('shared')
+    expect(placeOf({ watching: true })).toBe('watching')
+    expect(placeOf({ status: 'trashed' })).toBe('trash')
+  })
+
+  it('moving between places keeps your filters, except ones that cannot match there', () => {
+    expect(goToPlace({ q: 'x', topic: 'pricing', status: 'draft' }, 'mine')).toEqual({
+      view: 'mine',
+      q: 'x',
+      topic: 'pricing',
+      status: 'draft',
+    })
+    expect(goToPlace({ owner: 'You,Priya Raman' }, 'shared')).toEqual({
+      view: 'shared',
+      owner: 'Priya Raman',
+    })
+    expect(goToPlace({ owner: 'Priya Raman' }, 'mine')).toEqual({ view: 'mine' })
+    expect(goToPlace({ status: 'final' }, 'trash')).toEqual({ status: 'trashed' })
+    expect(goToPlace({ status: 'trashed' }, 'all')).toEqual({})
+  })
+})
+
+describe('sorting and loading', () => {
+  it('always honours the chosen sort; best match only while searching', () => {
+    expect(sortOf({})).toBe('updated')
+    expect(sortOf({ q: 'x' })).toBe('relevance')
+    expect(sortOf({ sort: 'title' })).toBe('title')
+  })
+
+  it('asks the server only for the place and the search, and filters the rest in the browser', () => {
+    expect(listQuery({ view: 'mine', topic: 'pricing', status: 'draft', q: 'x' })).toEqual({
+      view: 'mine',
+      include_trashed: false,
+      q: 'x',
+      limit: 200,
+      offset: 0,
+      sort: 'relevance',
+    })
+    expect(listQuery({ status: 'trashed' })).toMatchObject({
+      include_trashed: true,
+      status: 'trashed',
+    })
+    expect(listQuery({ watching: true }).watching).toBe(true)
+  })
+})
+
+describe('filters', () => {
+  it('maps the URL to a multi-value selection and back', () => {
+    const sel = selectionOf({ owner: 'You,Priya Raman', live: true })
+    expect(sel).toEqual({ owner: ['You', 'Priya Raman'] })
+    expect(withSelection({ view: 'mine' }, { topic: ['a', 'b'] })).toMatchObject({
+      view: 'mine',
+      topic: 'a,b',
+      owner: undefined,
+    })
+    expect(splitValues(' a , ,b ')).toEqual(['a', 'b'])
+    const comma = withSelection({}, { owner: ['Raman, Priya', 'You'] })
+    expect(comma.owner).toBe('Raman\\, Priya,You')
+    expect(selectionOf(comma)).toEqual({ owner: ['Raman, Priya', 'You'] })
+  })
+
+  it('clearing every filter keeps the place and the sort', () => {
+    expect(clearFilters({ view: 'mine', topic: 't', sort: 'title' })).toEqual({
+      view: 'mine',
+      sort: 'title',
+    })
+    expect(isFiltered({ status: 'trashed' })).toBe(false)
+    expect(isFiltered({ status: 'draft' })).toBe(true)
+    expect(isFiltered({ edited: 'Today' })).toBe(true)
+  })
+
+  it('treats artifacts for selected people, or shared with you directly, as sent to you', () => {
+    expect(isSentToMe({ access_label: 'selected', shared_directly: false })).toBe(true)
+    expect(isSentToMe({ access_label: 'everyone', shared_directly: true })).toBe(true)
+    expect(isSentToMe({ access_label: 'everyone', shared_directly: false })).toBe(false)
+  })
+
+  it('ORs values within a filter and ANDs across filters', () => {
+    const row = (id: string, extra: Partial<ArtifactRowData>) =>
+      ({ id, owner_user_id: 'u2', owner_name: 'Priya Raman', ...extra }) as ArtifactRowData
+    const rows = [
+      row('a', { owner_user_id: 'me', access_label: 'only_owner' }),
+      row('b', { access_label: 'everyone' }),
+      row('c', { owner_name: 'Jonas Weber', access_label: 'everyone' }),
+    ]
+    const facets = rowFacets('me', 'all')
+    const ids = (sel: Record<string, string[]>) => applyFacets(rows, facets, sel).map((r) => r.id)
+    expect(ids({ owner: ['You', 'Priya Raman'] })).toEqual(['a', 'b'])
+    expect(ids({ owner: ['You', 'Priya Raman'], access: ['Everyone'] })).toEqual(['b'])
+    expect(rowFacets('me', 'mine').map((f) => f.key)).not.toContain('owner')
+  })
+
+  it('puts an edit in every window it falls in', () => {
+    const now = new Date('2026-10-05T12:00:00')
+    expect(editedBuckets('2026-10-05T08:00:00', now)).toEqual([
+      'Today',
+      'Last 7 days',
+      'Last 30 days',
+    ])
+    expect(editedBuckets('2026-09-20T08:00:00', now)).toEqual(['Last 30 days'])
+    expect(editedBuckets('2026-01-01T08:00:00', now)).toEqual(['Older'])
+    expect(editedBuckets(null, now)).toEqual([])
+  })
+})
+
+describe('links', () => {
+  it('links back to the current page and builds shareable addresses', () => {
+    expect(currentPageLink({ view: 'mine', topic: 'pricing', watching: true })).toBe(
+      '/artifacts?view=mine&keyword=pricing&watching=1',
+    )
+    expect(currentPageLink({ topic: 'a,b', tag: 'x', live: true })).toBe('/artifacts?tag=x&live=1')
+    expect(searchHref({ watching: true })).toBe('/artifacts-filters?watching=true')
+    expect(searchHref({})).toBe('/artifacts-filters')
+  })
+})
+
+describe('dateText', () => {
+  it('uses one style: relative within a week, then a short date', () => {
+    const now = new Date('2026-10-05T12:00:00Z')
+    expect(dateText('2026-10-05T10:00:00Z', now).label).toBe('2 h ago')
+    expect(dateText('2026-10-02T12:00:00Z', now).label).toBe('3 d ago')
+    expect(dateText('2026-09-05T12:00:00Z', now).label).toMatch(/^5 Sept?$/)
+    expect(dateText('2025-09-05T12:00:00Z', now).label).toMatch(/^5 Sept? 2025$/)
+    expect(dateText(null, now).label).toBe('—')
+  })
+})

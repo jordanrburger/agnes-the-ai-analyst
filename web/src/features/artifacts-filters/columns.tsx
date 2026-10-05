@@ -1,0 +1,427 @@
+import { Badge, Button, DropdownMenu, StatusDot, Tooltip } from '@keboola/design'
+import {
+  Activity,
+  Bot,
+  Building2,
+  EllipsisIcon,
+  Globe,
+  Lock,
+  MessageSquare,
+  Users,
+} from '@keboola/design/icons'
+import type { ReactNode } from 'react'
+import type { Column } from '../../patterns'
+import { Snippet } from '../artifacts-preview/ArtifactRow'
+import { accessCopy } from '../artifacts-preview/format'
+import { T } from '../artifacts-preview/styles'
+import type { ArtifactRowData } from '../artifacts-preview/types'
+
+const EXPIRY_WARNING_DAYS = 14
+const DAY_MS = 86_400_000
+const ICON = 14
+
+export interface RowContext {
+  me: string | null
+  activeTag?: string
+  onWatch: (row: ArtifactRowData) => void
+  onCopyLink: (row: ArtifactRowData) => void
+  onSetStatus: (row: ArtifactRowData, status: 'final' | 'draft') => void
+  onTrash: (row: ArtifactRowData) => void
+  onRestore: (row: ArtifactRowData) => void
+}
+
+export function detailHref(row: ArtifactRowData): string {
+  return `/artifacts/${encodeURIComponent(row.id)}`
+}
+
+export function openHref(row: ArtifactRowData): string {
+  return row.status === 'trashed' ? detailHref(row) : row.url || detailHref(row)
+}
+
+export function isMine(row: ArtifactRowData, me: string | null): boolean {
+  return me !== null && row.owner_user_id === me
+}
+
+const SHORT_DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
+const LONG_DATE = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+})
+const FULL_DATE = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+
+export function dateText(iso: string | null | undefined, now = new Date()) {
+  if (!iso) return { label: '—', title: undefined }
+  const then = new Date(iso)
+  if (Number.isNaN(then.getTime())) return { label: '—', title: undefined }
+  const title = FULL_DATE.format(then)
+  const minutes = Math.round((now.getTime() - then.getTime()) / 60000)
+  if (minutes < 1) return { label: 'Just now', title }
+  if (minutes < 60) return { label: `${minutes} min ago`, title }
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return { label: `${hours} h ago`, title }
+  const days = Math.round(hours / 24)
+  if (days < 7) return { label: `${days} d ago`, title }
+  const sameYear = then.getFullYear() === now.getFullYear()
+  return { label: (sameYear ? SHORT_DATE : LONG_DATE).format(then), title }
+}
+
+function expiresInDays(row: ArtifactRowData, now: Date): number | null {
+  if (!row.expires_at) return null
+  const at = new Date(row.expires_at).getTime()
+  if (Number.isNaN(at)) return null
+  return Math.ceil((at - now.getTime()) / DAY_MS)
+}
+
+function IconFlag({ tooltip, children }: { tooltip: string; children: ReactNode }) {
+  return (
+    <Tooltip tooltip={tooltip} triggerAsChild>
+      <span
+        className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1 tw:text-xs"
+        style={{ color: T.textMuted }}
+        aria-label={tooltip}
+        role="img"
+      >
+        {children}
+      </span>
+    </Tooltip>
+  )
+}
+
+export function rowFlags(row: ArtifactRowData, me: string | null, now = new Date()): ReactNode[] {
+  const flags: ReactNode[] = []
+  const mine = isMine(row, me)
+  if (row.new_for_me)
+    flags.push(
+      <Badge key="new" color="blue-inverse">
+        New
+      </Badge>,
+    )
+  if (row.data_mode && row.data_mode !== 'none')
+    flags.push(
+      <IconFlag key="live" tooltip="Live data">
+        <Activity aria-hidden size={ICON} />
+      </IconFlag>,
+    )
+  const comments = row.open_comments ?? 0
+  if (comments > 0)
+    flags.push(
+      <IconFlag key="comments" tooltip={`${comments} open comment${comments === 1 ? '' : 's'}`}>
+        <MessageSquare aria-hidden size={ICON} />
+        {comments}
+      </IconFlag>,
+    )
+  if (mine && row.has_password)
+    flags.push(
+      <IconFlag key="password" tooltip="Password protected">
+        <Lock aria-hidden size={ICON} />
+      </IconFlag>,
+    )
+  const days = mine ? expiresInDays(row, now) : null
+  if (days !== null && days <= EXPIRY_WARNING_DAYS)
+    flags.push(
+      <Badge key="expiry" color="amber-inverse">
+        {days <= 0 ? 'Link expired' : `Link expires in ${days} d`}
+      </Badge>,
+    )
+  return flags
+}
+
+export function rowTags(row: ArtifactRowData, skip?: string): ReactNode[] {
+  const tags = (row.my_tags ?? []).filter((t) => t !== skip)
+  const out: ReactNode[] = tags.slice(0, 2).map((tag) => (
+    <Badge key={`tag:${tag}`} variant="tag" color="gray-inverse">
+      {tag}
+    </Badge>
+  ))
+  if (tags.length > 2)
+    out.push(
+      <span
+        key="tags-more"
+        className="tw:text-xs"
+        style={{ color: T.textMuted }}
+        title={tags.slice(2).join(', ')}
+      >
+        +{tags.length - 2}
+      </span>,
+    )
+  return out
+}
+
+const STATUS_DOT = {
+  final: { status: 'success', label: 'Final' },
+  draft: { status: 'neutral', label: 'Draft' },
+  trashed: { status: 'warning', label: 'In trash' },
+} as const
+
+function statusMark(row: ArtifactRowData) {
+  return STATUS_DOT[row.status as keyof typeof STATUS_DOT] ?? STATUS_DOT.draft
+}
+
+function StatusCell({ row }: { row: ArtifactRowData }) {
+  const mark = statusMark(row)
+  return (
+    <span
+      className="tw:flex tw:items-center tw:gap-2 tw:whitespace-nowrap tw:text-sm"
+      style={{ color: T.textSecondary }}
+    >
+      <StatusDot status={mark.status} size="large" />
+      {mark.label}
+    </span>
+  )
+}
+
+function TitleLine({
+  row,
+  me,
+  actions,
+  wrap = false,
+  showFlags = true,
+}: {
+  row: ArtifactRowData
+  me: string | null
+  actions?: ReactNode
+  wrap?: boolean
+  showFlags?: boolean
+}) {
+  const flags = showFlags ? rowFlags(row, me) : []
+  return (
+    <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
+      <a
+        href={openHref(row)}
+        className={`${wrap ? 'tw:line-clamp-2' : 'tw:max-w-full tw:shrink-0 tw:truncate'} tw:text-sm tw:font-semibold`}
+        style={{ color: T.text, textDecoration: 'none' }}
+        title={row.title || undefined}
+      >
+        {row.title || 'Untitled artifact'}
+      </a>
+      {flags.length > 0 && (
+        <span className="tw:flex tw:h-5 tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-2 tw:overflow-hidden">
+          <span aria-hidden className="tw:h-5 tw:w-0" />
+          {flags}
+        </span>
+      )}
+      {actions && <span className="tw:ml-auto tw:shrink-0">{actions}</span>}
+    </div>
+  )
+}
+
+function SummaryLine({ row }: { row: ArtifactRowData }) {
+  if (row.search_snippet)
+    return (
+      <span className="tw:line-clamp-1 tw:text-sm" style={{ color: T.textSecondary }}>
+        <Snippet html={row.search_snippet} />
+      </span>
+    )
+  if (!row.head_summary) return null
+  return (
+    <span className="tw:line-clamp-1 tw:text-sm" style={{ color: T.textSecondary }}>
+      {row.head_summary}
+    </span>
+  )
+}
+
+function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  const tags = rowTags(row, ctx.activeTag)
+  return (
+    <div className="tw:flex tw:w-0 tw:flex-col tw:gap-0.5" style={{ minWidth: '100%' }}>
+      <TitleLine row={row} me={ctx.me} />
+      <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
+        {tags.length > 0 && (
+          <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1.5">{tags}</span>
+        )}
+        <span className="tw:min-w-0">
+          <SummaryLine row={row} />
+        </span>
+      </div>
+    </div>
+  )
+}
+
+export function ownerName(row: ArtifactRowData, me: string | null): string {
+  return isMine(row, me) ? 'You' : row.owner_name || row.owner_email || 'Someone'
+}
+
+function MadeByCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
+  const owner = ownerName(row, me)
+  if (!row.created_by_agent_name) return <span className="tw:truncate tw:text-sm">{owner}</span>
+  return (
+    <div className="tw:flex tw:min-w-0 tw:flex-col">
+      <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-1.5 tw:text-sm">
+        <Bot aria-hidden size={ICON} style={{ color: T.agentInk, flexShrink: 0 }} />
+        <span className="tw:truncate">{row.created_by_agent_name}</span>
+      </span>
+      <span className="tw:truncate tw:text-xs" style={{ color: T.textMuted }}>
+        {owner === 'You' ? 'Your agent' : `${owner}’s agent`}
+      </span>
+    </div>
+  )
+}
+
+const ACCESS_ICON = {
+  only_owner: Lock,
+  selected: Users,
+  everyone: Building2,
+  public: Globe,
+} as const
+
+const ACCESS_SHORT = {
+  only_owner: 'Private',
+  selected: 'Selected',
+  everyone: 'Everyone',
+  public: 'Public link',
+} as const
+
+export function accessShort(row: Pick<ArtifactRowData, 'access_label'>): string | undefined {
+  return row.access_label ? ACCESS_SHORT[row.access_label] : undefined
+}
+
+function AccessCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
+  const label = accessCopy(row.access_label, isMine(row, me))
+  const Icon = row.access_label ? ACCESS_ICON[row.access_label] : undefined
+  const short = accessShort(row) ?? label
+  const isPublic = row.access_label === 'public'
+  return (
+    <Tooltip tooltip={label} triggerAsChild>
+      <span
+        className="tw:flex tw:items-center tw:gap-1.5 tw:whitespace-nowrap tw:text-sm"
+        style={isPublic ? { color: T.warnInk } : undefined}
+      >
+        {Icon && <Icon aria-hidden size={ICON} style={{ flexShrink: 0 }} />}
+        {short}
+      </span>
+    </Tooltip>
+  )
+}
+
+function EditedCell({ row }: { row: ArtifactRowData }) {
+  const { label, title } = dateText(row.updated_at)
+  return (
+    <span
+      className="tw:whitespace-nowrap tw:text-sm"
+      title={title}
+      style={{ color: T.textSecondary }}
+    >
+      {label}
+    </span>
+  )
+}
+
+export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  const title = row.title || 'Untitled artifact'
+  const canEdit = row.capabilities?.edit === true
+  const trashed = row.status === 'trashed'
+  return (
+    <DropdownMenu>
+      <DropdownMenu.Trigger asChild>
+        <Button type="button" variant="invisible" size="small" aria-label={`Actions for ${title}`}>
+          <EllipsisIcon aria-hidden size={16} />
+        </Button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content align="end" data-row-activate-ignore>
+        {row.url && !trashed && (
+          <DropdownMenu.Item asChild>
+            <a href={row.url}>Open</a>
+          </DropdownMenu.Item>
+        )}
+        <DropdownMenu.Item asChild>
+          <a href={detailHref(row)}>Details and sharing</a>
+        </DropdownMenu.Item>
+        {row.url && !trashed && (
+          <DropdownMenu.Item onSelect={() => ctx.onCopyLink(row)}>Copy link</DropdownMenu.Item>
+        )}
+        {!isMine(row, ctx.me) && !trashed && (
+          <DropdownMenu.Item onSelect={() => ctx.onWatch(row)}>
+            {row.i_watch ? 'Stop watching' : 'Watch'}
+          </DropdownMenu.Item>
+        )}
+        {canEdit && !trashed && (
+          <>
+            <DropdownMenu.Separator />
+            <DropdownMenu.Item
+              onSelect={() => ctx.onSetStatus(row, row.status === 'final' ? 'draft' : 'final')}
+            >
+              {row.status === 'final' ? 'Reopen as draft' : 'Mark as final'}
+            </DropdownMenu.Item>
+            <DropdownMenu.Item onSelect={() => ctx.onTrash(row)}>Move to trash</DropdownMenu.Item>
+          </>
+        )}
+        {canEdit && trashed && (
+          <DropdownMenu.Item onSelect={() => ctx.onRestore(row)}>Restore</DropdownMenu.Item>
+        )}
+      </DropdownMenu.Content>
+    </DropdownMenu>
+  )
+}
+
+export function columns(ctx: RowContext, compact = false): Column<ArtifactRowData>[] {
+  const all: Column<ArtifactRowData>[] = [
+    {
+      id: 'status',
+      header: 'Status',
+      cell: (row) => <StatusCell row={row} />,
+      col: { width: '92px' },
+    },
+    { id: 'name', header: 'Name', cell: (row) => <NameCell row={row} ctx={ctx} /> },
+    {
+      id: 'made_by',
+      header: 'Made by',
+      cell: (row) => <MadeByCell row={row} me={ctx.me} />,
+      col: { width: '164px' },
+    },
+    {
+      id: 'access',
+      header: 'Access',
+      cell: (row) => <AccessCell row={row} me={ctx.me} />,
+      col: { width: '112px' },
+    },
+    {
+      id: 'edited',
+      header: 'Edited',
+      cell: (row) => <EditedCell row={row} />,
+      col: { width: '96px' },
+    },
+    {
+      id: 'actions',
+      header: <span className="tw:sr-only">Actions</span>,
+      cell: (row) => <RowMenu row={row} ctx={ctx} />,
+      col: { width: '44px' },
+    },
+  ]
+  return compact ? all.filter((c) => c.id !== 'access') : all
+}
+
+export function ArtifactCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  const { label } = dateText(row.updated_at)
+  const agent = row.created_by_agent_name
+  return (
+    <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
+      <TitleLine
+        row={row}
+        me={ctx.me}
+        actions={<RowMenu row={row} ctx={ctx} />}
+        wrap
+        showFlags={false}
+      />
+      <SummaryLine row={row} />
+      {[...rowFlags(row, ctx.me), ...rowTags(row, ctx.activeTag)].length > 0 && (
+        <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+          {rowFlags(row, ctx.me)}
+          {rowTags(row, ctx.activeTag)}
+        </span>
+      )}
+      <span
+        className="tw:flex tw:items-center tw:gap-1.5 tw:text-xs"
+        style={{ color: T.textMuted }}
+      >
+        <StatusDot status={statusMark(row).status} />
+        {[
+          statusMark(row).label,
+          agent ? `${agent} (agent)` : ownerName(row, ctx.me),
+          accessCopy(row.access_label, isMine(row, ctx.me)),
+          label,
+        ].join(' · ')}
+      </span>
+    </div>
+  )
+}

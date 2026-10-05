@@ -89,6 +89,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "issue_reports": _issue_reporting_available,
     "store_moderation": get_store_moderation_enabled,
     "artifacts_list_preview": lambda: preview_enabled("artifacts-list"),
+    "artifacts_filters_preview": lambda: preview_enabled("artifacts-filters"),
 }
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,

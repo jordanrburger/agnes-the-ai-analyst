@@ -4147,7 +4147,9 @@ page.
 Postgres-only (typed `501 requires_postgres_backend` on DuckDB), person-only
 (`403 person_required` for an agent or co-session credential), gated by the
 `features.artifacts_list_preview` switch (`404 preview_disabled`; an unknown
-key is `404 unknown_preview` and wins). The only key today is `artifacts-list`.
+key is `404 unknown_preview` and wins). The keys are `artifacts-list` (the sidebar
+version at `/artifacts-preview`) and `artifacts-filters` (the search and filters
+version at `/artifacts-filters`); both follow the same switch and keep separate votes.
 
 `GET /api/ui-previews/{key}` is read-only and returns
 `{key, enabled, my_feedback}`. `POST /api/ui-previews/{key}/visit` records the

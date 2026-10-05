@@ -1,5 +1,6 @@
 {
   "routes": {
-    "artifacts-preview.tsx": "Three-pane library browser (sidebar, grouped list, inspector) that no IndexPage or DetailPage layout expresses"
+    "artifacts-preview.tsx": "Three-pane library browser (sidebar, grouped list, inspector) that no IndexPage or DetailPage layout expresses",
+    "artifacts-filters.tsx": "Artifacts list with a design-system SectionNav of places beside a PageToolbar query-builder and a server-searched, server-paged table, which IndexPage's toolbar, client-side search and facet model do not express"
   }
 }

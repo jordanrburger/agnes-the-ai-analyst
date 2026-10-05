@@ -1,0 +1,67 @@
+import type { Facet } from '../../patterns/facets'
+import type { ArtifactRowData } from '../artifacts-preview/types'
+import { accessShort, ownerName } from './columns'
+import { YOU, type FacetKey, type Place } from './state'
+
+const DAY_MS = 86_400_000
+
+export const EDITED = ['Today', 'Last 7 days', 'Last 30 days', 'Older'] as const
+
+function startOfDay(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+}
+
+export function editedBuckets(iso: string | null | undefined, now: Date): string[] {
+  if (!iso) return []
+  const at = new Date(iso).getTime()
+  if (Number.isNaN(at)) return []
+  const age = now.getTime() - at
+  const out: string[] = []
+  if (at >= startOfDay(now)) out.push('Today')
+  if (age <= 7 * DAY_MS) out.push('Last 7 days')
+  if (age <= 30 * DAY_MS) out.push('Last 30 days')
+  else out.push('Older')
+  return out
+}
+
+export type RowFacet = Facet<ArtifactRowData> & { key: FacetKey }
+
+export function rowFacets(me: string | null, place: Place, now = new Date()): RowFacet[] {
+  const facets: RowFacet[] = [
+    {
+      key: 'owner',
+      label: 'Owner',
+      values: (row) => [ownerName(row, me)],
+      order: [YOU],
+    },
+    {
+      key: 'agent',
+      label: 'Agent',
+      values: (row) => (row.created_by_agent_name ? [row.created_by_agent_name] : []),
+    },
+    { key: 'topic', label: 'Keyword', values: (row) => row.all_topics ?? [], multi: true },
+    {
+      key: 'access',
+      label: 'Access',
+      values: (row) => {
+        const label = accessShort(row)
+        return label ? [label] : []
+      },
+      order: ['Private', 'Selected', 'Everyone', 'Public link'],
+    },
+    {
+      key: 'edited',
+      label: 'Edited',
+      values: (row) => editedBuckets(row.updated_at, now),
+      multi: true,
+      order: EDITED,
+    },
+    {
+      key: 'comments',
+      label: 'Comments',
+      values: (row) => [(row.open_comments ?? 0) > 0 ? 'Has open comments' : 'No open comments'],
+      order: ['Has open comments', 'No open comments'],
+    },
+  ]
+  return facets.filter((f) => !(place === 'mine' && f.key === 'owner'))
+}
