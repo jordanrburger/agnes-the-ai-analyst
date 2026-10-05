@@ -157,3 +157,70 @@ def test_the_catalog_gate_enumerates_catalogs_through_the_guard(protection, tmp_
     assert _local_extract_catalogs(guarded) == {"jira"}
     with guarded.cursor() as cur:
         assert _local_extract_catalogs(cur) == {"jira"}
+
+
+COMMENT_SPLIT_PATHS = [
+    "bq.fin/**/.ue_src",
+    "bq.fin -- c\n.ue_src",
+    '"bq" -- c\n."fin" -- c\n."ue_src"',
+    '"bq".fin/**/.ue_src',
+    "bq.fin/* /* nested */ */.ue_src",
+    "bq/**/.fin -- c\n.ue_src",
+]
+UNSERIALIZABLE_SHAPES = [
+    "WITH p AS (PIVOT {path} ON x USING first(secret)) SELECT * FROM p",
+    "SELECT * FROM (PIVOT {path} ON x USING count(*))",
+]
+
+
+@pytest.mark.parametrize("shape", UNSERIALIZABLE_SHAPES)
+@pytest.mark.parametrize("path", COMMENT_SPLIT_PATHS)
+def test_a_comment_split_path_in_an_unserializable_statement_is_refused(protection, shape, path):
+    from src.source_access.read_guard import _serialize
+
+    sql = shape.format(path=path)
+    assert _serialize(sql) is None
+    assert protection.touches(sql), sql
+
+
+@pytest.mark.parametrize("shape", UNSERIALIZABLE_SHAPES)
+def test_a_comment_split_service_path_in_an_unserializable_statement_is_allowed(protection, shape):
+    assert not protection.touches(shape.format(path="bq.ops/**/.svc_src"))
+
+
+def test_a_comment_split_path_inside_a_bigquery_sql_string_is_refused(protection):
+    assert protection.touches("SELECT * FROM bigquery_query('p', 'SELECT * FROM fin/**/.ue_src')")
+    assert protection.touches("SELECT * FROM bigquery_query('p', 'SELECT * FROM fin # c\n.ue_src')")
+    assert not protection.touches("SELECT * FROM bigquery_query('p', 'SELECT * FROM ops/**/.svc_src')")
+
+
+def _bigquery_catalog(tmp_path):
+    path = tmp_path / "bq.duckdb"
+    source = duckdb.connect(str(path))
+    try:
+        source.execute("CREATE SCHEMA fin")
+        source.execute("CREATE SCHEMA ops")
+        source.execute("CREATE TABLE fin.ue_src AS SELECT 'SERVICE-SECRET' AS secret, 1 AS x")
+        source.execute("CREATE TABLE ops.svc_src AS SELECT 'svc-row' AS secret, 1 AS x")
+    finally:
+        source.close()
+    conn = duckdb.connect(":memory:")
+    conn.execute(f"ATTACH '{path}' AS bq (READ_ONLY)")
+    return conn
+
+
+@pytest.mark.parametrize("shape", UNSERIALIZABLE_SHAPES)
+@pytest.mark.parametrize("path", COMMENT_SPLIT_PATHS)
+def test_the_guard_never_returns_a_passthrough_row_through_a_comment_split_path(protection, tmp_path, shape, path):
+    with (
+        PassthroughReadGuard(_bigquery_catalog(tmp_path), protection) as guarded,
+        pytest.raises(SourceAccessRefusal) as exc,
+    ):
+        guarded.execute(shape.format(path=path)).fetchall()
+    assert exc.value.reason == "passthrough_path_unsupported"
+
+
+def test_the_guard_serves_a_comment_split_service_path(protection, tmp_path):
+    with PassthroughReadGuard(_bigquery_catalog(tmp_path), protection) as guarded:
+        rows = guarded.execute("SELECT * FROM (PIVOT bq.ops/**/.svc_src ON x USING first(secret))").fetchall()
+    assert rows == [("svc-row",)]

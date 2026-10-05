@@ -26,7 +26,7 @@ from connectors.bigquery.labels import job_labels_for
 from src.audit_helpers import client_kind_from_user
 from src.db import get_analytics_db_readonly
 from src.remote_query import RemoteQueryEngine, RemoteQueryError, load_config
-from src.source_access.refusals import refuse_passthrough_bigquery_sql
+from src.source_access.refusals import refuse_passthrough_bigquery_sql, refuse_passthrough_statement
 import duckdb
 
 from src.repositories import (
@@ -55,6 +55,7 @@ async def hybrid_query(
 ):
     if request.register_bq:
         refuse_passthrough_bigquery_sql(user, hint=HYBRID_PASSTHROUGH_HINT, statements=request.register_bq.values())
+    refuse_passthrough_statement(user, request.sql)
     t0 = time.monotonic()
     bq_table = next(iter(request.register_bq), None) if request.register_bq else None
     resource = (

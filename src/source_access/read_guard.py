@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import threading
@@ -47,7 +48,34 @@ def _unquote(part: str) -> list[str]:
     return [part.lower()]
 
 
+def _duckdb_comments_blanked(text: str) -> str:
+    from app.api.query import _scan_and_mask_sql
+
+    return _scan_and_mask_sql(text, mask_comments=True, strict=False, mask_literals=False)
+
+
+def _bigquery_comments_blanked(text: str) -> str:
+    from src.sql_masking import mask_engine_sql
+
+    return mask_engine_sql(text, dialect="bigquery", mask_literals=False, mask_identifiers=False)
+
+
+def _readings(text: str) -> Iterator[str]:
+    yield text
+    for blank in (_duckdb_comments_blanked, _bigquery_comments_blanked):
+        masked = text
+        with contextlib.suppress(ValueError):
+            masked = blank(text)
+        if masked != text:
+            yield masked
+
+
 def _chains(text: str) -> Iterator[list[str]]:
+    for reading in _readings(text):
+        yield from _reading_chains(reading)
+
+
+def _reading_chains(text: str) -> Iterator[list[str]]:
     for match in _CHAIN.finditer(text):
         parts: list[str] = []
         for raw in _SPLIT_PART.findall(match.group(0)):

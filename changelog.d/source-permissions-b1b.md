@@ -20,6 +20,15 @@
   with `FROM` inside a parenthesised call (`IN ((SELECT 1) UNION ALL FROM
   fin.ue)`) was skipped, so a non-admin's BigQuery path there passed the rule
   (the parser check still refused a passthrough table).
+- **A passthrough table can no longer be read under the service identity
+  through `/api/query/hybrid` by splitting its BigQuery path with comments.**
+  When DuckDB could not serialize a statement (a `PIVOT` inside a subquery or
+  common table expression), the analytics readers fell back to a name scan
+  that did not skip comments, so an admin's hybrid statement naming
+  `bq.<dataset>/**/.<table>` returned the table's rows. The scan now reads the
+  statement with comments blanked, and the hybrid endpoint refuses a main
+  statement that names a passthrough table `passthrough_path_unsupported`
+  before it opens the analytics database.
 
 ### Internal
 - A test fails when the installed `sqlglot` is outside the range

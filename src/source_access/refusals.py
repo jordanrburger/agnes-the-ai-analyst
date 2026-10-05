@@ -160,6 +160,19 @@ def refuse_passthrough_bigquery_sql(user: object, *, hint: str, statements: Iter
     raise SourceAccessRefusal("passthrough_path_unsupported", hint=hint, user_id=acting_user_id(user))
 
 
+def refuse_passthrough_statement(user: object, sql: str) -> None:
+    from src.source_access import modes
+
+    protection = modes.bigquery_read_posture().protection
+    if not protection.touches(sql):
+        return
+    from app.auth.session_binding import acting_user_id
+
+    refusal = protection.refusal(sql)
+    refusal.user_id = acting_user_id(user)
+    raise refusal
+
+
 def tables_visible_to(user: object, names: Iterable[str]) -> bool:
     wanted = {str(n) for n in names}
     if not wanted or user is None:
