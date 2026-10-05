@@ -4704,26 +4704,15 @@
             o.textContent = c.name || c.id;
             select.appendChild(o);
         });
-        // The legacy scalar's ONE surviving meaning outside "which register
-        // modal to open by default": the /api/admin/discover-tables legacy
-        // path routes by it, not by the registry, so it alone decides
-        // whether that fallback is actually reachable as an option here.
-        // Only Keboola has this legacy instance-level path.
-        var legacyOffered = sourceType === 'keboola' && DATA_SOURCE_TYPE === 'keboola';
-        if (legacyOffered) {
+        var unpinnedEdit = prefix === 'editKb' && !preselectId;
+        if (sourceType === 'keboola' && (DATA_SOURCE_TYPE === 'keboola' || unpinnedEdit)) {
             var legacy = document.createElement('option');
             legacy.value = '';
             legacy.textContent = 'Instance-level Keboola (legacy)';
             select.appendChild(legacy);
         }
-        if (preselectId) {
-            select.value = preselectId;
-        } else if (prefix === 'editKb') {
-            var defaultRow = rows.find(function(c) { return c.is_default; });
-            if (legacyOffered) select.value = '';
-            else if (defaultRow) select.value = defaultRow.id;
-            else select.selectedIndex = -1;
-        }
+        if (preselectId) select.value = preselectId;
+        else if (unpinnedEdit) select.value = '';
         _syncDropdownRebuild(select);
         group.style.display = '';
     }
@@ -4872,11 +4861,18 @@
         return 'Project "' + label + '": ' + msg;
     }
 
+    function _kbInstanceDiscoveryUnavailable(connId) {
+        if (connId || DATA_SOURCE_TYPE === 'keboola') return false;
+        showToast('Discover cannot browse the instance-level Keboola project on this instance. Pick a Keboola project to discover its tables.', 'error');
+        return true;
+    }
+
     function discoverKeboolaBuckets(btn, datalistId) {
-        var origText = btn ? btn.textContent : null;
-        if (btn) { btn.disabled = true; btn.textContent = 'Discovering...'; }
         var prefix = datalistId.indexOf('editKb') === 0 ? 'editKb' : 'kb';
         var connId = _kbSelectedConnectionId(prefix);
+        if (_kbInstanceDiscoveryUnavailable(connId)) return;
+        var origText = btn ? btn.textContent : null;
+        if (btn) { btn.disabled = true; btn.textContent = 'Discovering...'; }
         var url = connId
             ? '/api/admin/source-connections/' + encodeURIComponent(connId) + '/tables'
             : '/api/admin/discover-tables?source=keboola';
@@ -4927,10 +4923,11 @@
             showToast('Fill bucket first', 'error');
             return;
         }
-        var origText = btn ? btn.textContent : null;
-        if (btn) { btn.disabled = true; btn.textContent = 'Listing...'; }
         var prefix = tablesDatalistId.indexOf('editKb') === 0 ? 'editKb' : 'kb';
         var connId = _kbSelectedConnectionId(prefix);
+        if (_kbInstanceDiscoveryUnavailable(connId)) return;
+        var origText = btn ? btn.textContent : null;
+        if (btn) { btn.disabled = true; btn.textContent = 'Listing...'; }
         var url = connId
             ? '/api/admin/source-connections/' + encodeURIComponent(connId) + '/tables'
             : '/api/admin/discover-tables?source=keboola&bucket=' + encodeURIComponent(bucket);
