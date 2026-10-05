@@ -14,3 +14,9 @@
   seconds.** The service-statement check resolved each table name against
   every enclosing `WITH` clause again, so a 4,000-CTE statement took about
   7 s before any refusal or dry run; it now takes well under a second.
+- **The catalog-names rule for non-admins now sees a table inside a derived
+  table and after a parenthesised query.** `FROM (SELECT * FROM fin.ue)` was
+  read as one name `SELECT*`, and a set operation whose second operand starts
+  with `FROM` inside a parenthesised call (`IN ((SELECT 1) UNION ALL FROM
+  fin.ue)`) was skipped, so a non-admin's BigQuery path there passed the rule
+  (the parser check still refused a passthrough table).
