@@ -542,23 +542,6 @@
               if (stale()) return;
               var frame;
               try { frame = JSON.parse(ev.data); } catch (e) { return; }
-              /* `runner_ready` (the docker runner's boot) ends `starting`
-                 and NOTHING else; so do a `status` frame and the first
-                 output, below. `ready` is socket readiness, not a turn
-                 phase, and never ends `starting`: on kai-agent the turn's
-                 own `status starting` lands right after it. The manager
-                 broadcasts `ready` again after a mid-turn re-spawn, and that
-                 must not regress a running tool to "Thinking…" either.
-                 The seat's first `ready` also carries `turn_in_flight`, the
-                 server's authoritative "an answer is being written right
-                 now" — a page that reconnects to a session it adopted (a
-                 reload mid-answer) paints the working state from it on an
-                 idle pane, and the turn's own `assistant_message` / `done`
-                 then clear it. Either way the pane is repainted: an idle seat
-                 after a restore-only `connect()` is what re-enables the
-                 composer. The stream is KEPT — `_seat_sink` replays the
-                 turn's buffered tokens before this frame, and clearing it
-                 here threw that prefix away. */
               if (frame.type === 'ready' || frame.type === 'runner_ready') {
                 var pk = state.phase && state.phase.kind;
                 if ((pk === 'starting' && frame.type === 'runner_ready') || (!pk && frame.type === 'ready' && frame.turn_in_flight === true)) {
