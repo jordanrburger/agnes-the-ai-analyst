@@ -23,6 +23,7 @@ from scripts.release_cut import (
     bump_patch,
     bump_pyproject_version,
     bump_server_json_version,
+    bump_uv_lock_version,
     cut_changelog,
     has_unreleased_content,
     main,
@@ -125,6 +126,93 @@ def test_bump_server_json_version_touches_only_the_version_field():
 def test_bump_server_json_version_missing_field_raises():
     with pytest.raises(ChangelogFormatError):
         bump_server_json_version('{"name": "x"}', "0.89.0")
+
+
+_UV_LOCK = (
+    "version = 1\n"
+    "revision = 3\n"
+    "\n"
+    "[[package]]\n"
+    'name = "agnes-the-ai-analyst"\n'
+    'version = "0.88.0"\n'
+    'source = { editable = "." }\n'
+    "\n"
+    "[[package]]\n"
+    'name = "anyio"\n'
+    'version = "0.88.0"\n'
+)
+
+
+def test_bump_uv_lock_version_touches_only_the_project_entry():
+    updated = bump_uv_lock_version(_UV_LOCK, "0.89.0")
+    assert updated == _UV_LOCK.replace(
+        'agnes-the-ai-analyst"\nversion = "0.88.0"', 'agnes-the-ai-analyst"\nversion = "0.89.0"'
+    )
+    assert "revision = 3\n" in updated
+    assert 'name = "anyio"\nversion = "0.88.0"' in updated
+
+
+def test_bump_uv_lock_version_without_the_project_entry_raises():
+    with pytest.raises(ChangelogFormatError):
+        bump_uv_lock_version('version = 1\n\n[[package]]\nname = "anyio"\nversion = "1.0.0"\n', "0.89.0")
+
+
+def test_main_cut_bumps_the_uv_lock_next_to_pyproject_and_passes_the_cut_verifier(tmp_path):
+    from scripts.ci.verify_release_cut import verify
+
+    changelog = tmp_path / "CHANGELOG.md"
+    pyproject = tmp_path / "pyproject.toml"
+    uv_lock = tmp_path / "uv.lock"
+    changelog.write_text(_CL_WITH_BULLETS, encoding="utf-8")
+    pyproject.write_text(_PYPROJECT, encoding="utf-8")
+    uv_lock.write_text(_UV_LOCK, encoding="utf-8")
+
+    rc = main(
+        [
+            "--changelog",
+            str(changelog),
+            "--pyproject",
+            str(pyproject),
+            "--no-server-json",
+            "--date",
+            "2026-08-26",
+        ]
+    )
+    assert rc == 0
+
+    files = {
+        "base": {
+            "CHANGELOG.md": _CL_WITH_BULLETS,
+            "pyproject.toml": _PYPROJECT,
+            "uv.lock": _UV_LOCK,
+        },
+        "head": {
+            "CHANGELOG.md": changelog.read_text(encoding="utf-8"),
+            "pyproject.toml": pyproject.read_text(encoding="utf-8"),
+            "uv.lock": uv_lock.read_text(encoding="utf-8"),
+        },
+    }
+    assert 'agnes-the-ai-analyst"\nversion = "0.89.0"' in files["head"]["uv.lock"]
+    problems = verify(
+        "base",
+        "head",
+        ["CHANGELOG.md", "pyproject.toml", "uv.lock"],
+        lambda ref, path: files[ref].get(path),
+    )
+    assert [p for p in problems if "uv.lock" in p] == []
+
+
+def test_main_cut_with_no_uv_lock_leaves_the_lock_alone(tmp_path):
+    changelog = tmp_path / "CHANGELOG.md"
+    pyproject = tmp_path / "pyproject.toml"
+    uv_lock = tmp_path / "uv.lock"
+    changelog.write_text(_CL_WITH_BULLETS, encoding="utf-8")
+    pyproject.write_text(_PYPROJECT, encoding="utf-8")
+    uv_lock.write_text(_UV_LOCK, encoding="utf-8")
+
+    rc = main(["--changelog", str(changelog), "--pyproject", str(pyproject), "--no-server-json", "--no-uv-lock"])
+    assert rc == 0
+    assert uv_lock.read_text(encoding="utf-8") == _UV_LOCK
 
 
 # ---------------------------------------------------------------------------

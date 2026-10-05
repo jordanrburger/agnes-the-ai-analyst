@@ -75,6 +75,27 @@ ResolutionReason = Literal[
 # `agent_pat_wrong_surface` (401 — `get_current_user` maps every resolution
 # refusal to 401, never 403), same as any other unlisted route.
 _AGENT_PAT_ALLOWED_PREFIXES = ("/api/v1/agents/", "/api/v1/sessions/", "/api/v1/jobs/")
+_AGENT_PAT_ALLOWED_EXACT = frozenset(
+    {
+        ("POST", "/api/v1/wallet/purchases"),
+        ("GET", "/api/v1/wallet/status"),
+        ("GET", "/api/v1/wallet/services"),
+        ("POST", "/api/v1/wallet/access"),
+        ("GET", "/api/v1/wallet/access"),
+    }
+)
+_AGENT_PAT_ALLOWED_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("GET", re.compile(r"^/api/v1/wallet/access/[^/]+$")),
+    ("PUT", re.compile(r"^/api/v1/wallet/access/[^/]+/sharing$")),
+    ("GET", re.compile(r"^/api/v1/wallet/access/[^/]+/usage$")),
+    ("POST", re.compile(r"^/api/v1/wallet/access/tools/[^/]+/call$")),
+)
+
+
+def _agent_pat_path_allowed(method: str, path: str) -> bool:
+    if path.startswith(_AGENT_PAT_ALLOWED_PREFIXES) or (method, path) in _AGENT_PAT_ALLOWED_EXACT:
+        return True
+    return any(method == allowed and pattern.fullmatch(path) for allowed, pattern in _AGENT_PAT_ALLOWED_PATTERNS)
 
 # JWT `typ` values that live in `personal_access_tokens` and must run the
 # same DB-backed validity chain (revoked/expired/unknown/hash-mismatch +
@@ -203,6 +224,7 @@ def _stash_payload(request: Request | None, payload: dict) -> None:
 # the `scope` claim, so a sandboxed authoring agent holding it could call any
 # non-admin (or admin, if the owner is Admin) REST/MCP endpoint.
 DATA_APP_GIT_SCOPE_PREFIX = "data-app-git:"
+TELEMETRY_SCOPE = "telemetry"
 
 # Scope prefix minted by `app.api.data_apps._mint_preview_token` for the
 # short-TTL in-chat preview-iframe capability (wave 3C, spec §7 / Q4). Mirrors
@@ -351,6 +373,7 @@ def resolve_token_to_user(
     *,
     allow_data_app_git_scope: bool = False,
     allow_data_app_preview_scope: bool = False,
+    allow_telemetry_scope: bool = False,
 ) -> tuple[dict | None, ResolutionReason | None]:
     """Validate a bearer token and return (user_dict, None) on success.
 
@@ -397,6 +420,8 @@ def resolve_token_to_user(
         return None, "pat_scope_forbidden"
     if scope.startswith(DATA_APP_PREVIEW_SCOPE_PREFIX) and not allow_data_app_preview_scope:
         return None, "pat_scope_forbidden"
+    if scope == TELEMETRY_SCOPE and not allow_telemetry_scope:
+        return None, "pat_scope_forbidden"
 
     if scope.startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
         # Callers that omit `request` fall through to path="" — which matches
@@ -425,7 +450,8 @@ def resolve_token_to_user(
         # never matches `_AGENT_PAT_ALLOWED_PREFIXES` — an agent PAT is
         # fail-closed rejected on those surfaces by design, not by accident.
         path = request.url.path if request is not None else ""
-        if not path.startswith(_AGENT_PAT_ALLOWED_PREFIXES):
+        method = getattr(request, "method", "") if request is not None else ""
+        if not _agent_pat_path_allowed(method, path):
             return None, "agent_pat_wrong_surface"
 
     if payload.get("typ") == DATA_APP_VIEWER_TYP or scope.startswith(DATA_APP_VIEWER_SCOPE_PREFIX):

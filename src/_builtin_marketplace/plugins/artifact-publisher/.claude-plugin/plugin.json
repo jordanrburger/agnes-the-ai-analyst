@@ -1,5 +1,5 @@
 {
   "name": "artifact-publisher",
   "description": "Publish HTML/Markdown documents to Agnes Artifacts — self-hosted documents at a stable reader-host link with versions, Reader/Commenter/Editor roles for groups or named people, public links, comments, live data, readership, watches and design systems. Use when the user wants to share a report, diagram or dashboard as a link, publish a new version, change who can open it, invite comments, wire up live data, apply a design system, or add a chart, dashboard, map, 3D visual, data table or formula to one — and, through the artifact-collaboration skill, when they hand you someone else's artifact link to review and comment on, or ask you to incorporate and close the comments on their own.",
-  "version": "1.2.3"
+  "version": "1.6.0"
 }

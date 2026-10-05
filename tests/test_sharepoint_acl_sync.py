@@ -47,12 +47,12 @@ def acl_env(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _make_connection(connection_id: str = CONN_ID) -> str:
+def _make_connection(connection_id: str = CONN_ID, name: str = "Test SharePoint") -> str:
     from src.repositories import source_connections_repo
 
     source_connections_repo().create(
         id=connection_id,
-        name="Test SharePoint",
+        name=name,
         source_type="sharepoint",
         config={"tenant_id": "tenant-1", "client_id": "client-1", "scopes": []},
     )
@@ -842,6 +842,60 @@ class TestSiteGroupMapping:
         assert _grants_for_collection(col_id) == []
         unhonored = _last_run(conn_id)["unhonored"]
         assert unhonored == [{"kind": "site_group", "detail": "Members", "scope": "scope-1"}]
+
+
+class TestStaleGroupIdInSiteGroupMap:
+    def test_stale_id_is_skipped_with_a_warning_and_live_ids_are_granted(self, acl_env, monkeypatch, caplog):
+        import logging
+
+        from src.repositories import user_groups_repo
+
+        conn_id = _make_connection()
+        col_id = _make_collection("Stale Col")
+        _add_scope(conn_id, source_scope_id="scope-1", collection_id=col_id, access_mode="mirrored")
+        live = user_groups_repo().create(name="live-team", description=None, created_by="admin")
+        _set_acl_site_group_map(conn_id, {"Members": ["deleted-group-id", live["id"]]})
+
+        monkeypatch.setattr(graph_client, "get_app_token", _fake_get_app_token)
+        monkeypatch.setattr(
+            graph_client,
+            "list_item_permissions",
+            _perms_fake({("drive-1", "scope-1"): [_site_group_perm("Members")]}),
+        )
+
+        with caplog.at_level(logging.WARNING, logger=acl_sync.logger.name):
+            result = acl_sync.run_acl_sync({"connection_id": conn_id})
+
+        assert result["errors"] == []
+        assert {g["group_id"] for g in _grants_for_collection(col_id)} == {live["id"]}
+        assert any("deleted-group-id" in r.getMessage() for r in caplog.records if r.levelno == logging.WARNING)
+
+    def test_stale_id_does_not_skip_later_connections_in_the_sweep(self, acl_env, monkeypatch):
+        from src.repositories import user_groups_repo
+
+        conn_a = _make_connection("conn-acl-stale-a")
+        col_a = _make_collection("Stale Col A")
+        _add_scope(conn_a, source_scope_id="scope-1", collection_id=col_a, access_mode="mirrored")
+        _set_acl_site_group_map(conn_a, {"Members": ["deleted-group-id"]})
+
+        conn_b = _make_connection("conn-acl-stale-b", name="Stale B")
+        col_b = _make_collection("Stale Col B")
+        _add_scope(conn_b, source_scope_id="scope-1", collection_id=col_b, access_mode="mirrored")
+        live = user_groups_repo().create(name="live-team-b", description=None, created_by="admin")
+        _set_acl_site_group_map(conn_b, {"Members": [live["id"]]})
+
+        monkeypatch.setattr(graph_client, "get_app_token", _fake_get_app_token)
+        monkeypatch.setattr(
+            graph_client,
+            "list_item_permissions",
+            _perms_fake({("drive-1", "scope-1"): [_site_group_perm("Members")]}),
+        )
+
+        result = acl_sync.run_acl_sync({})
+
+        assert result["errors"] == []
+        assert _grants_for_collection(col_a) == []
+        assert {g["group_id"] for g in _grants_for_collection(col_b)} == {live["id"]}
 
 
 class TestSiteUserHonored:

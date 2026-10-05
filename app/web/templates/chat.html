@@ -16,7 +16,7 @@
 
 {% block title %}Chat — {{ config.INSTANCE_NAME or (instance_brand or 'Agnes') }}{% endblock %}
 
-{% block body_attrs %}class="chat-page-body" data-user-email="{{ current_user.email }}" data-initial-session="{{ initial_session_id or '' }}" data-stream-block-sealing="{{ '0' if chat_stream_block_sealing is defined and not chat_stream_block_sealing else '1' }}" data-web-journey-metrics="{{ '1' if web_journey_metrics is defined and web_journey_metrics else '0' }}" data-artifact-reader-origin="{{ artifact_reader_origin or '' }}"{% endblock %}
+{% block body_attrs %}class="chat-page-body" data-user-email="{{ current_user.email }}" data-initial-session="{{ initial_session_id or '' }}" data-stream-block-sealing="{{ '0' if chat_stream_block_sealing is defined and not chat_stream_block_sealing else '1' }}" data-web-journey-metrics="{{ '1' if web_journey_metrics is defined and web_journey_metrics else '0' }}" data-artifact-reader-origin="{{ artifact_reader_origin or '' }}" data-user-memory="{{ '1' if chat_user_memory is defined and chat_user_memory.on else '0' }}" data-user-memory-notes="{{ chat_user_memory.notes if chat_user_memory is defined else 0 }}"{% endblock %}
 
 {% block head_extra %}
   {# Shared markdown typography (.msg-body) — before chat.css, whose later
@@ -127,6 +127,7 @@
          Populated by chat.js (_syncAgentIdentity) from the agent bound at
          session creation; textContent, because the name is user-authored. #}
       <span id="chat-thread-agent" class="cloud-chat-thread-agent" hidden></span>
+      <span id="chat-thread-memory" class="cloud-chat-thread-memory" hidden>{{ ds.icon('notebook') }}Memory off</span>
       {# "Files" — the way OUT for files the agent generated in the session
          workspace (#1611): a skill renders a .docx/.pptx into the sandbox and
          without this the browser has no route to it. Opens an overlay listing
@@ -709,6 +710,7 @@
              the reader can read to their NEXT message. Staged as a chip
              (#chat-artifact-chips) and sent as `artifacts` on the user_msg
              frame; the server resolves it as the sender. #}
+          {% if can_artifacts %}
           <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
               data-upload-action="artifact">
             <span class="cloud-chat-plus-menu-item-text">
@@ -716,6 +718,7 @@
               <span class="cloud-chat-plus-menu-item-hint">Attach a document you can read &mdash; {{ instance_brand_short or 'Agnes' }} reads it with your next message</span>
             </span>
           </li>
+          {% endif %}
           <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
               data-upload-action="existing">
             <span class="cloud-chat-plus-menu-item-text">
@@ -725,6 +728,8 @@
           </li>
         </ul>
       </span>
+      <button type="button" id="chat-memory-toggle" class="cloud-chat-memory-toggle" aria-pressed="false" aria-label="Chat without memory" title="Start this chat without memory" hidden>{{ ds.icon('notebook') }}</button>
+      <span id="chat-memory-chip" class="cloud-chat-memory-chip" hidden>Memory off</span>
       {# The placeholder says what the FIELD is for, and nothing else.
 
          It read "Ask {brand} anything... (try: summarize revenue trends)" and
@@ -754,6 +759,7 @@
          general questions perfectly well; it just stops promising the company's
          numbers. #}
       <textarea id="chat-input" class="cloud-chat-input" rows="1"
+        aria-label="Message"
         data-placeholder-blocked="Ask a general question…"
         data-placeholder-default="{% if admin_notice %}Ask how to get {{ instance_brand_short or 'Agnes' }} set up…{% else %}Ask a question…{% endif %}"
         placeholder="{% if admin_notice %}Ask how to get {{ instance_brand_short or 'Agnes' }} set up…{% else %}Ask a question…{% endif %}"></textarea>
@@ -790,6 +796,7 @@
       </div>
       {# Closes .cloud-chat-composer, opened above. #}
       </div>
+      <p id="chat-memory-hint" class="cloud-chat-memory-hint" aria-live="polite" hidden></p>
 
       {# Composer footer — the strip UNDER the input, in both states.
 

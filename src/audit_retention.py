@@ -131,6 +131,39 @@ def _prune_web_journeys(days: int, repo: Optional[Any] = None) -> int:
     return repo.prune_older_than(days)
 
 
+def _client_sessions_repo() -> Any | None:
+    from src.repositories import RequiresPostgresBackend, client_sessions_repo
+
+    try:
+        return client_sessions_repo()
+    except RequiresPostgresBackend:
+        return None
+
+
+def _prune_client_sessions(days: int, repo: Any | None = None) -> int:
+    repo = repo or _client_sessions_repo()
+    return repo.prune_sessions(days) if repo is not None else 0
+
+
+TELEMETRY_BATCH_RETENTION_DAYS = 7
+
+
+def _prune_telemetry_batches(days: int, repo: Any | None = None) -> int:
+    from datetime import UTC, datetime, timedelta
+
+    repo = repo or _client_sessions_repo()
+    return repo.drop_batches_before((datetime.now(UTC) - timedelta(days=days)).date()) if repo is not None else 0
+
+
+def _prune_session_transcripts(days: int, repo: Optional[Any] = None) -> Any:
+    from src.session_purge import purge_expired_transcripts
+
+    report = purge_expired_transcripts(days)
+    if report.failed:
+        return {"pruned": report.transcript_files, "failed": report.failed}
+    return report.transcript_files
+
+
 # ``{trail: prune_fn(days, repo=None) -> deleted_count}``. ``audit_log`` is
 # deliberately NOT here — it keeps its own standalone job/endpoint
 # (``prune_audit_log`` above); folding it in would change nothing
@@ -144,6 +177,9 @@ _TRAIL_PRUNERS: Dict[str, Callable[..., int]] = {
     "llm_calls": _prune_llm_calls,
     "chat_feedback": _prune_chat_feedback,
     "web_journeys": _prune_web_journeys,
+    "session_transcripts": _prune_session_transcripts,
+    "telemetry_batches": _prune_telemetry_batches,
+    "client_sessions": _prune_client_sessions,
 }
 
 
@@ -152,8 +188,9 @@ def prune_trail(trail: str, *, retention_days: int, repo: Optional[Any] = None) 
 
     Mirrors :func:`prune_audit_log`'s contract: ``retention_days <= 0``
     short-circuits to a no-op — the registered prune callable (and any
-    injected ``repo``) is never touched — and the return shape is always
-    ``{"pruned": int, "skipped": bool}``.
+    injected ``repo``) is never touched — and the return shape is
+    ``{"pruned": int, "skipped": bool}``, plus ``"failed": [store, ...]``
+    from a trail that could not purge everything it found.
 
     Raises ``ValueError`` for a trail name not in :data:`_TRAIL_PRUNERS`
     (a programming error, not an operator-facing condition — callers pass
@@ -165,14 +202,15 @@ def prune_trail(trail: str, *, retention_days: int, repo: Optional[Any] = None) 
     if retention_days <= 0:
         return {"pruned": 0, "skipped": True}
 
-    pruned = _TRAIL_PRUNERS[trail](retention_days, repo)
+    outcome = _TRAIL_PRUNERS[trail](retention_days, repo)
+    result = dict(outcome) if isinstance(outcome, dict) else {"pruned": outcome}
     logger.info(
         "retention-prune: removed %d %s row(s) older than %d days",
-        pruned,
+        result["pruned"],
         trail,
         retention_days,
     )
-    return {"pruned": pruned, "skipped": False}
+    return {**result, "skipped": False}
 
 
 def run_retention_sweep(retention_days: Dict[str, int]) -> Dict[str, Dict[str, Any]]:

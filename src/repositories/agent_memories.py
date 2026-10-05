@@ -43,6 +43,9 @@ class AgentMemoriesRepository:
         status: str = "pending",
         source_turn_id: Optional[str] = None,
         source_message_id: Optional[str] = None,
+        origin: Optional[str] = None,
+        reason: Optional[str] = None,
+        replaces_id: Optional[str] = None,
     ) -> None:
         # `source_turn_id`/`source_message_id` (migration 0117, design
         # 2026-09-08 §3.5) are Postgres-only — the frozen DuckDB app-state
@@ -66,7 +69,7 @@ class AgentMemoriesRepository:
         rows = self.conn.execute(
             """SELECT * FROM agent_memories
             WHERE agent_id = ? AND status = 'active' AND archived_at IS NULL
-            ORDER BY created_at DESC""",
+            ORDER BY created_at DESC, id DESC""",
             [agent_id],
         ).fetchall()
         return self._rows_to_dicts(rows)
@@ -86,15 +89,23 @@ class AgentMemoriesRepository:
             ).fetchall()
         return self._rows_to_dicts(rows)
 
-    def approve(self, id: str) -> None:
+    def approve(self, id: str, content: Optional[str] = None) -> None:
         """Flip a ``pending`` memory to ``active`` and stamp ``activated_at``.
         No-op if the row isn't currently ``pending`` (already-active or
         archived rows are left alone)."""
         self.conn.execute(
             """UPDATE agent_memories
-            SET status = 'active', activated_at = ?
+            SET status = 'active', activated_at = ?, content = COALESCE(?, content)
             WHERE id = ? AND status = 'pending'""",
-            [datetime.now(timezone.utc), id],
+            [datetime.now(timezone.utc), content, id],
+        )
+
+    def revert(self, id: str) -> None:
+        self.conn.execute(
+            """UPDATE agent_memories
+            SET status = 'pending', activated_at = NULL
+            WHERE id = ? AND status = 'active'""",
+            [id],
         )
 
     def archive(self, id: str) -> None:

@@ -81,7 +81,7 @@ from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
 from app.api.artifacts_models import ArtifactOut
-from app.auth.access import require_resource_access
+from app.auth.access import require_chat_access
 from app.chat.artifact_harvest import sanitize_filename
 from app.chat.kai_engine_files import (
     ENGINE_SANDBOX_PROVIDERS,
@@ -91,12 +91,20 @@ from app.chat.kai_engine_files import (
     fetch_engine_listing,
     open_engine_download,
 )
-from app.chat.sandbox_uploads import visible_upload_names
-from app.chat.workdir import UPLOADS_DIRNAME, WORKSPACE_LINK_ENTRIES, _safe_email_dir, user_uploads_dir
-from app.resource_types import ResourceType
+from app.chat.sandbox_uploads import visible_upload_paths
+from app.chat.thumbnail_gate import GateSaturated, ThumbnailGate
+from app.chat.types import validate_chat_session_id
+from app.chat.workdir import (
+    UPLOADS_DIRNAME,
+    WORKSPACE_LINK_ENTRIES,
+    _safe_email_dir,
+    session_dir_for,
+    user_uploads_dir,
+)
 from app.utils import get_data_dir
 from src import deck_preview
 from src.audit_helpers import log_safe
+from src.images.thumbnail import AnimatedImage, ImageTooLarge, ThumbnailError, make_thumbnail
 from src.object_store import object_store
 from src.repositories import agent_artifacts_repo
 
@@ -174,10 +182,6 @@ def _first_engine_listing_failure(chat_id: str) -> bool:
         _ENGINE_LISTING_FAILURE_LOGGED.popitem(last=False)
     return first
 
-
-# Same resource gate as the rest of the chat API (app/api/chat.py): the caller
-# must have the "Cloud chat" feature grant (or be an Admin).
-require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -630,6 +634,10 @@ def _owned_session_and_row_or_404(request: Request, chat_id: str, user: object) 
 
     if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("email"):
         raise HTTPException(status_code=403, detail="co_session cannot browse session files")
+    try:
+        validate_chat_session_id(chat_id)
+    except ValueError:
+        raise HTTPException(status_code=404) from None
 
     repo = getattr(request.app.state, "chat_repo", None)
     if repo is None:
@@ -641,8 +649,10 @@ def _owned_session_and_row_or_404(request: Request, chat_id: str, user: object) 
 
 
 def _session_dir(email: str, chat_id: str) -> Path:
-    slug = _safe_email_dir(email)
-    return get_data_dir() / "users" / slug / "sessions" / chat_id
+    try:
+        return session_dir_for(email, chat_id)
+    except ValueError:
+        raise HTTPException(status_code=404) from None
 
 
 def _containment_bases(email: str, chat_id: str) -> tuple[Path, ...]:
@@ -650,10 +660,8 @@ def _containment_bases(email: str, chat_id: str) -> tuple[Path, ...]:
     the caller's own workspace (the session dir symlinks ``.claude``,
     ``snapshots`` etc. into it — deliverables written through those links
     physically live there)."""
-    slug = _safe_email_dir(email)
-    sdir = get_data_dir() / "users" / slug / "sessions" / chat_id
-    ws = get_data_dir() / "users" / slug / "workspace"
-    return (sdir.resolve(), ws.resolve())
+    ws = get_data_dir() / "users" / _safe_email_dir(email) / "workspace"
+    return (_session_dir(email, chat_id), ws.resolve())
 
 
 def _is_contained(resolved: Path, bases: tuple[Path, ...]) -> bool:
@@ -698,10 +706,7 @@ def _upload_pool(email: str) -> Path | None:
     return pool
 
 
-def _pooled_upload(pool: Path, name: str) -> Path | None:
-    if not name or "/" in name or name in (".", ".."):
-        return None
-    target = pool / name
+def _pooled_upload(target: Path) -> Path | None:
     try:
         if target.is_symlink() or not target.is_file():
             return None
@@ -714,22 +719,18 @@ def _chat_upload_file(email: str, chat_id: str, rel_path: str) -> Path | None:
     prefix, _, name = rel_path.partition("/")
     if prefix != UPLOADS_DIRNAME or not name or "/" in name:
         return None
-    pool = _upload_pool(email)
-    if pool is None or name not in visible_upload_names(email, chat_id):
+    if _upload_pool(email) is None:
         return None
-    return _pooled_upload(pool, name)
+    target = visible_upload_paths(email, chat_id).get(name)
+    return _pooled_upload(target) if target is not None else None
 
 
 def _chat_upload_entries(email: str, chat_id: str) -> list[dict]:
-    pool = _upload_pool(email)
-    try:
-        if pool is None or next(pool.iterdir(), None) is None:
-            return []
-    except OSError:
+    if _upload_pool(email) is None:
         return []
     stats: list[tuple[str, os.stat_result]] = []
-    for name in visible_upload_names(email, chat_id):
-        target = _pooled_upload(pool, name)
+    for name, path in visible_upload_paths(email, chat_id).items():
+        target = _pooled_upload(path)
         if target is None:
             continue
         try:
@@ -1043,9 +1044,27 @@ async def list_session_files(
     """
     user, session = _owned_session_and_row_or_404(request, chat_id, user)
     cfg = _chat_config(request)
-    stored = await asyncio.to_thread(_chat_upload_entries, user["email"], chat_id) + _harvested_entries(chat_id)
+    return await list_files_for_chat(user, chat_id, cfg, sandbox_id=getattr(session, "sandbox_id", None))
+
+
+async def list_files_for_chat(user: dict, chat_id: str, cfg: object, *, sandbox_id: str | None) -> SessionFilesResponse:
+    """Engine/host branch shared by the web chat file browser
+    (:func:`list_session_files`) and the agent-job files route
+    (``app.api.agent_runtime.list_agent_job_files``) — the two call sites
+    must never independently decide where a session's files live, which is
+    exactly the discrepancy Devin Review flagged on #3082: the job route
+    originally always walked the host dir, so a job running on the
+    ``kai-agent`` engine listed nothing while its run was still in flight.
+
+    ``sandbox_id`` is the caller's own lookup (a session row's field for the
+    web route, the job's session row for the job route) — this function does
+    no ownership check of its own.
+    """
+    harvested = _harvested_entries(chat_id)
+    uploads = await asyncio.to_thread(_chat_upload_entries, user["email"], chat_id)
+    stored = uploads + harvested
     if _files_source(cfg) == "engine":
-        if not getattr(session, "sandbox_id", None):
+        if not sandbox_id:
             # Still validate the engine URL: a provider misconfiguration
             # (kai-agent with no kai_agent_url) is a fixed fact about this
             # instance, not a capability guess, and must surface even before
@@ -1064,8 +1083,7 @@ async def list_session_files(
             # the log — see _first_engine_listing_failure.
             loud = _first_engine_listing_failure(chat_id)
             repeat_note = "" if loud else " (repeat poll, traceback suppressed — see the first occurrence)"
-            if not stored:
-                # Nothing of our own to serve — the outage IS the answer.
+            if not harvested:
                 logger.warning(
                     "chat_session_files: engine listing unavailable for session %s%s",
                     chat_id,
@@ -1153,6 +1171,16 @@ async def download_session_file(
             headers=_attachment_headers(upload.name),
         )
     cfg = _chat_config(request)
+    return await download_file_for_chat(user, chat_id, rel, cfg)
+
+
+async def download_file_for_chat(user: dict, chat_id: str, rel: str, cfg: object) -> Response:
+    """Engine/host branch shared by the web chat file browser
+    (:func:`download_session_file`) and the agent-job download route
+    (``app.api.agent_runtime.download_agent_job_file``) — see
+    :func:`list_files_for_chat`'s docstring for why the two must share one
+    definition of where a session's files live.
+    """
     if _files_source(cfg) == "engine":
         return await _download_engine_file(user, chat_id, rel, cfg)
     try:
@@ -1240,14 +1268,18 @@ class _TooLargeToPreview(Exception):
     an error: the row still downloads, and saying so is the useful answer."""
 
 
-async def _preview_bytes(user: dict, chat_id: str, rel: str, cfg: object) -> bytes | None:
+async def _preview_bytes(
+    user: dict, chat_id: str, rel: str, cfg: object, max_bytes: int | None = None
+) -> bytes | None:
     """The file's bytes for preview purposes, from whichever sandbox holds
     them — or from the harvested copy when neither does (#2268). ``None``
     when the path does not resolve to a readable file anywhere: the same
     non-leaking 404 shape the download route uses."""
+    if max_bytes is None:
+        max_bytes = _PREVIEW_MAX_BYTES
     upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
     if upload is not None:
-        if upload.stat().st_size > _PREVIEW_MAX_BYTES:
+        if upload.stat().st_size > max_bytes:
             raise _TooLargeToPreview
         return await asyncio.to_thread(upload.read_bytes)
     if _files_source(cfg) == "engine":
@@ -1258,7 +1290,7 @@ async def _preview_bytes(user: dict, chat_id: str, rel: str, cfg: object) -> byt
                 chat_id=chat_id,
                 path=rel,
                 token=token,
-                max_bytes=_PREVIEW_MAX_BYTES,
+                max_bytes=max_bytes,
                 transport=_ENGINE_TRANSPORT,
             )
         except EngineFileTooLarge:
@@ -1279,7 +1311,7 @@ async def _preview_bytes(user: dict, chat_id: str, rel: str, cfg: object) -> byt
         if harvested is None:
             raise
         return harvested
-    if resolved.stat().st_size > _PREVIEW_MAX_BYTES:
+    if resolved.stat().st_size > max_bytes:
         raise _TooLargeToPreview
     return await asyncio.to_thread(resolved.read_bytes)
 
@@ -1522,6 +1554,65 @@ async def raw_session_file(
     )
 
 
+_THUMBNAIL_EXTS: frozenset[str] = frozenset({"png", "jpg", "jpeg", "webp", "gif"})
+_THUMBNAIL_MAX_SOURCE_BYTES = 25 * 1024 * 1024
+_THUMBNAIL_GATE = ThumbnailGate()
+
+
+@router.get("/sessions/{chat_id}/files/thumb")
+async def thumbnail_session_file(
+    chat_id: str,
+    request: Request,
+    path: str = Query(..., description="Session-relative image path, as returned by the listing."),
+    user: dict = Depends(require_chat_access),
+) -> Response:
+    """A downscaled still WebP (at most 480 px a side) of one session image.
+
+    Serves PNG, JPEG, WebP and GIF sources only. A source that is animated is
+    415 (``animated``), one that cannot be decoded is 422, one over the byte
+    or pixel ceiling is 413, and a saturated thumbnail queue is 503. The
+    original is never returned in place of a thumbnail.
+    """
+    user = _owned_session_or_404(request, chat_id, user)
+    rel = _validate_rel_path(path)
+    name = rel.rsplit("/", 1)[-1]
+    if _preview_ext(name) not in _THUMBNAIL_EXTS:
+        raise HTTPException(status_code=415, detail=f"no thumbnail for '{name}' — only PNG, JPEG, WebP and GIF images")
+    cfg = _chat_config(request)
+
+    try:
+        await _THUMBNAIL_GATE.acquire()
+    except GateSaturated:
+        raise HTTPException(
+            status_code=503, detail="thumbnail service is busy, retry shortly", headers={"Retry-After": "5"}
+        ) from None
+
+    handed_over = False
+    try:
+        try:
+            data = await _preview_bytes(user, chat_id, rel, cfg, max_bytes=_THUMBNAIL_MAX_SOURCE_BYTES)
+        except _TooLargeToPreview:
+            raise HTTPException(status_code=413, detail="image is too large to thumbnail") from None
+        if data is None:
+            raise HTTPException(status_code=404, detail="file not found")
+        if len(data) > _THUMBNAIL_MAX_SOURCE_BYTES:
+            raise HTTPException(status_code=413, detail="image is too large to thumbnail")
+        handed_over = True
+        try:
+            webp = await _THUMBNAIL_GATE.run_held(lambda: make_thumbnail(data))
+        except AnimatedImage:
+            raise HTTPException(status_code=415, detail="animated") from None
+        except ImageTooLarge:
+            raise HTTPException(status_code=413, detail="image has too many pixels to thumbnail") from None
+        except ThumbnailError:
+            raise HTTPException(status_code=422, detail="image could not be decoded") from None
+    finally:
+        if not handed_over:
+            _THUMBNAIL_GATE.release()
+    stem = name.rsplit(".", 1)[0] or "image"
+    return Response(content=webp, media_type="image/webp", headers=_inline_headers(stem + ".webp"))
+
+
 @router.get("/sessions/{chat_id}/files/deck", response_model=DeckPreviewResponse)
 async def deck_preview_manifest(
     chat_id: str,
@@ -1715,6 +1806,7 @@ class PublishSessionFileBody(BaseModel):
     title: str | None = None
     visibility: str | None = None
     design_system: str | None = None
+    content_system: str | None = None
 
 
 _PUBLISHABLE_EXTS = ("html", "htm", "md", "markdown")
@@ -1812,6 +1904,7 @@ async def publish_session_file(
                 reader_menu=svc_cfg["reader_menu_default"],
                 password=None,
                 design_system_ref=body.design_system,
+                content_system_ref=body.content_system,
             )
         except ArtifactError as exc:
             raise _translate(exc) from exc

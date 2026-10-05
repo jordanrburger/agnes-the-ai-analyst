@@ -119,8 +119,9 @@ override `SCHEDULER_INITIAL_WORKSPACE_SCHEDULE` takes precedence.
 When configured, every nightly run clones/fast-forwards the repo, drops the
 connector-manifest cache, re-runs the render dry-run, probes prompt
 divergence, and writes one `initial_workspace.sync` audit row. The
-scheduler reads `sync_schedule` **once at container start** (`build_jobs()`),
-so a UI edit takes effect only on the next scheduler restart. On instances
+scheduler re-reads `sync_schedule` every minute (`reconcile_tick`), so an edit
+takes effect within about a minute; `SCHEDULER_INITIAL_WORKSPACE_SCHEDULE`, if
+set, wins and needs a restart. On instances
 with no IWT registered the nightly job is a silent no-op (the
 `/sync-if-configured` endpoint short-circuits with `{"skipped": true}`).
 
@@ -343,10 +344,12 @@ NOT need to ship these in your template (if you do, Agnes replaces its own
 entries; foreign hook entries and a custom statusLine are preserved):
 
 - **SessionStart** → one detached `agnes update --quiet` (the convergence:
-  self-upgrade + template + Agnes-owned hooks/commands + marketplace + session
-  push catch-up + pull), plus a synchronous `agnes statusline --session-start`
+  self-upgrade + template + Agnes-owned hooks/commands + marketplace +
+  content-export policy + pull; it never uploads session content), plus a synchronous `agnes statusline --session-start`
   that tells Claude when the previous update run failed, so it tells the user.
-- **SessionEnd** → detached `agnes push`.
+- **SessionEnd** → detached `agnes push --client claude-code` (only Claude Code
+  sessions; Codex runs these hooks too and uploads its own sessions from its
+  own SessionEnd hook).
 - **statusLine** → `agnes statusline` (the `🔒 agnes-private` indicator, or
   the last update's problems and news).
 - **Slash commands** → `/update-agnes-plugins`, `/agnes-private`.
@@ -389,7 +392,7 @@ you don't ship the Agnes entries:
         "hooks": [
           {
             "type": "command",
-            "command": "bash -c \"( nohup agnes push --quiet </dev/null >/dev/null 2>&1 & ) ; true\""
+            "command": "bash -c \"( nohup agnes push --quiet --client claude-code </dev/null >/dev/null 2>&1 & ) ; true\""
           }
         ]
       }
@@ -406,8 +409,8 @@ These hook/statusLine entries mirror what Agnes installs automatically, so you
 normally leave them OUT of your repo — Agnes re-asserts them on every
 `agnes update`. They are shown only so you can see what the converged
 workspace ends up with. The first SessionStart entry, `agnes update`, runs the
-whole convergence (self-upgrade, template, marketplace, session push catch-up,
-pull) in the background. The second runs synchronously, because its output is
+whole convergence (self-upgrade, template, marketplace, content-export policy,
+pull) in the background; it never uploads session content. The second runs synchronously, because its output is
 the point: when the previous update run reported a problem it hands it to
 Claude as `additionalContext`, and it prints nothing otherwise. The SessionEnd `agnes push` is detached so headless-mode
 SIGTERM can't truncate it.

@@ -12,6 +12,10 @@ from src.artifacts.selectors import text_of_html
 log = logging.getLogger(__name__)
 
 MAX_BODY_CHARS = 200_000
+MAX_DECISION_FIELD_CHARS = 2_000
+MAX_DECISIONS_INDEXED = 500
+MAX_DECISION_CHARS = 100_000
+MAX_INDEX_ATTEMPTS = 3
 MAX_REFERENCES = 50
 MAX_CANDIDATES = 200
 SWEEP_BATCH = 100
@@ -29,6 +33,26 @@ def snippet_html(snippet: str | None) -> str | None:
         return None
     escaped = html_lib.escape(snippet, quote=False)
     return escaped.replace(SNIPPET_START, "<mark>").replace(SNIPPET_STOP, "</mark>")
+
+
+def highlight_terms(text: str | None, query: str | None) -> str | None:
+    if not text:
+        return None
+    whole = (query or "").strip()
+    terms = {t for t in re.findall(r"[^\s\"'()]+", whole) if t}
+    if whole:
+        terms.add(whole)
+    if not terms:
+        return html_lib.escape(text, quote=False)
+    pattern = re.compile("|".join(re.escape(t) for t in sorted(terms, key=len, reverse=True)), re.IGNORECASE)
+    parts: list[str] = []
+    last = 0
+    for m in pattern.finditer(text):
+        parts.append(html_lib.escape(text[last : m.start()], quote=False))
+        parts.append("<mark>" + html_lib.escape(m.group(0), quote=False) + "</mark>")
+        last = m.end()
+    parts.append(html_lib.escape(text[last:], quote=False))
+    return "".join(parts)
 
 
 def referenced_artifact_ids(repo: Any, *texts: str | None) -> list[str]:
@@ -56,7 +80,7 @@ def referenced_artifact_ids(repo: Any, *texts: str | None) -> list[str]:
     return found
 
 
-def index_artifact(svc: Any, artifact_id: str) -> str:
+def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1) -> str:
     repo = svc.repo
     artifact = repo.get(artifact_id)
     if artifact is None:
@@ -76,15 +100,21 @@ def index_artifact(svc: Any, artifact_id: str) -> str:
     markdown = svc._source_markdown(version) if html_text else None
     authored = (html_text, markdown) if markdown and markdown.strip() else (html_text,)
     meta = " ".join([version.get("summary") or "", *[str(k) for k in (version.get("keywords") or [])]])
+    stamp = svc.decisions.repo.index_stamp(artifact_id)
+    decision_text = svc.decisions.repo.index_text(
+        artifact_id, field_chars=MAX_DECISION_FIELD_CHARS, limit=MAX_DECISIONS_INDEXED
+    )[:MAX_DECISION_CHARS]
     repo.upsert_search_index(
         artifact_id,
         number,
         title=artifact.get("title") or "",
         meta=meta,
-        body=text_of_html(html_text)[:MAX_BODY_CHARS],
+        body=(decision_text + " " + text_of_html(html_text)[:MAX_BODY_CHARS]).strip(),
     )
     targets = [t for t in referenced_artifact_ids(repo, *authored) if t != artifact_id]
     repo.replace_reference_links(artifact_id, number, targets)
+    if svc.decisions.repo.index_stamp(artifact_id) != stamp:
+        return index_artifact(svc, artifact_id, _attempt + 1) if _attempt < MAX_INDEX_ATTEMPTS else "indexed"
     return "indexed"
 
 

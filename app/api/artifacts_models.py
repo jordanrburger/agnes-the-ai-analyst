@@ -36,7 +36,7 @@ Design constraints:
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, WithJsonSchema
 
@@ -130,9 +130,11 @@ class ArtifactOut(ArtifactReaderUrls):
     next_version: int | None = None
     comments_open: bool | None = None
     comments_visible: bool | None = None
+    form_responses: bool | None = None
     reader_menu: bool | None = None
     reader_menu_hidden: list[str] | None = None
     design_system_ref: str | None = None
+    content_system_ref: str | None = None
     data_mode: str | None = None
     data_identity_user_id: str | None = None
     refresh_min_interval_s: int | None = None
@@ -154,6 +156,12 @@ class ArtifactHeadSummary(_Out):
 
 class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
     """``GET /api/artifacts/{id}`` — the artifact plus its head version's summary."""
+
+
+class ArtifactCapabilities(_Out):
+    edit: bool = Field(description="The caller may change the artifact's settings (Editor or better).")
+    share: bool = Field(description="The caller may change who can open it (owner or admin).")
+    ask_agnes: bool = Field(description="The instance allows Ask Agnes in artifacts, so the per-artifact switch works.")
 
 
 class ArtifactListItem(ArtifactDetail):
@@ -178,6 +186,24 @@ class ArtifactListItem(ArtifactDetail):
     webhook_count: int | None = None
     shared_directly: bool | None = None
     new_for_me: bool | None = None
+    head_topics: list[str] | None = Field(
+        default=None, description="Up to two normalized topics of the head version's keywords."
+    )
+    all_topics: list[str] | None = Field(
+        default=None,
+        description="Every normalized topic of the head version's keywords, stoplist removed, no limit.",
+    )
+    access_label: Literal["only_owner", "selected", "everyone", "public"] | None = Field(
+        default=None,
+        description=(
+            "Who can reach the artifact, derived server-side: public link, everyone on the instance, "
+            "only the owner (no group, role or person grant), or selected people."
+        ),
+    )
+    created_by_agent_name: str | None = Field(default=None, description="Name of the agent that created it, if any.")
+    capabilities: ArtifactCapabilities | None = Field(
+        default=None, description="What the caller may do with this row, so a client never has to guess."
+    )
 
 
 class ArtifactListResponse(_Out):
@@ -186,6 +212,46 @@ class ArtifactListResponse(_Out):
     limit: int
     offset: int
     view: str
+
+
+class ArtifactFacetStatus(_Out):
+    draft: int
+    final: int
+    trashed: int
+
+
+class ArtifactFacetTopic(_Out):
+    topic: str
+    count: int
+
+
+class ArtifactFacetOwner(_Out):
+    user_id: str
+    name: str | None = None
+    count: int
+
+
+class ArtifactFacetAgent(_Out):
+    agent_id: str
+    name: str | None = None
+    count: int
+
+
+class ArtifactFacetLabel(_Out):
+    tag: str
+    count: int
+
+
+class ArtifactFacetsResponse(_Out):
+    status: ArtifactFacetStatus
+    topics: list[ArtifactFacetTopic]
+    owners: list[ArtifactFacetOwner]
+    agents: list[ArtifactFacetAgent]
+    made_by_my_agents: int
+    my_labels: list[ArtifactFacetLabel] | None = Field(
+        default=None, description="The caller's private labels over the filtered rows; null for an agent credential."
+    )
+    total: int
 
 
 class ArtifactTagCount(_Out):
@@ -242,6 +308,8 @@ class ArtifactVersion(_Out):
     source_bytes: int | None = None
     html_sha256: str | None = None
     design_system_ref: str | None = None
+    content_system_ref: str | None = None
+    content_system_digest: str | None = None
     queries_key: str | None = None
     queries_hash: str | None = None
     summary: str | None = None
@@ -547,11 +615,10 @@ class ArtifactCommentThread(_Out):
     status_at: Stamp | None = None
     created_at: Stamp | None = None
     kind: str | None = None
+    origin: str | None = None
     replies: list[ArtifactCommentReply] | None = None
     mentions: list[ArtifactCommentMention] | None = None
     mine: bool | None = None
-    # On the CREATED thread only (``POST .../comments``) — see
-    # ``ArtifactCommentReply``.
     artifact_title: str | None = None
     url: str | None = None
 
@@ -677,10 +744,24 @@ class ArtifactOwnerUsage(ArtifactUsageTotals):
     owner_user_id: str
 
 
+class ArtifactStoreStatus(_Out):
+    ok: bool
+    backend: str | None = None
+    endpoint: str | None = None
+    bucket: str | None = None
+    credential_source: str
+    error: Literal["auth", "not_found", "timeout", "unreachable", "misconfigured", "unknown"] | None = None
+    error_class: str | None = None
+    latency_ms: int
+    checked_at: datetime | None = None
+    write_checked: bool = False
+
+
 class ArtifactUsageResponse(_Out):
     owners: list[ArtifactOwnerUsage]
     instance: ArtifactUsageTotals
     bucket: str | None = None
+    store: ArtifactStoreStatus | None = None
 
 
 class SummariesModelInfo(_Out):
@@ -733,6 +814,10 @@ class DesignSystemOut(_Out):
     name: str | None = None
     description: str | None = None
     owner_user_id: str | None = None
+    owner_email: str | None = None
+    guide_url: str | None = Field(
+        default=None, description="Rendered style guide on the reader host; null when no reader host is configured."
+    )
     forked_from: dict[str, Any] | None = None
     next_version: int | None = None
     head_version: int | None = None
@@ -742,6 +827,19 @@ class DesignSystemOut(_Out):
 
 class DesignSystemsListResponse(_Out):
     data: list[DesignSystemOut]
+    reader_host_configured: bool = Field(
+        default=False, description="Whether artifacts.host is set — governs each row's guide_url."
+    )
+
+
+class DesignSystemExampleOut(_Out):
+    slug: str
+    name: str
+    description: str | None = None
+
+
+class DesignSystemExamplesResponse(_Out):
+    data: list[DesignSystemExampleOut]
 
 
 class DesignSystemVersionSummary(_Out):
@@ -792,16 +890,21 @@ class ArtifactRelatedCreated(_Out):
 
 class ArtifactContextNode(_Out):
     id: str
-    type: str = Field(description="Node type; only artifact today.")
+    type: str = Field(description="Node type: artifact or decision.")
     title: str
     status: str | None = None
+    outcome: str | None = Field(default=None, description="Decision nodes only: accepted, rejected or deferred.")
+    superseded: bool | None = Field(default=None, description="Decision nodes only: a newer decision replaces it.")
     is_center: bool
 
 
 class ArtifactContextEdge(_Out):
     source: str
     target: str
-    kind: str
+    kind: str = Field(
+        description="related or reference between artifacts; decision (artifact to decision); "
+        "supersedes (newer decision to older)."
+    )
 
 
 class ArtifactContextResponse(_Out):

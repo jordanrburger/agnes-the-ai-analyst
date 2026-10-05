@@ -80,7 +80,7 @@ class _NoopChatUploadsRepo:
     own coverage below and in ``tests/test_sandbox_uploads_visibility.py``.
     """
 
-    def record_upload(self, *, owner_email, chat_id, filename):
+    def record_upload(self, *, owner_email, chat_id, filename, upload_id=None, storage="flat"):
         return None
 
 
@@ -117,6 +117,13 @@ def _reset_coordination():
     reset_coordination_for_tests()
 
 
+def _stored_files(data_dir: Path, name: str) -> list[Path]:
+    from app.chat.workdir import _safe_email_dir
+
+    uploads = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads"
+    return sorted(uploads.glob(f".objects/*/{name}"))
+
+
 # ---------------------------------------------------------------------------
 # Happy path — data file
 # ---------------------------------------------------------------------------
@@ -139,11 +146,8 @@ def test_upload_csv_data_file(client: TestClient, data_dir: Path) -> None:
     assert body.get("table_name") is None  # not registered
 
     # File actually exists on disk
-    from app.chat.workdir import _safe_email_dir
-
-    email_slug = _safe_email_dir(TEST_USER["email"])
-    dest = data_dir / "users" / email_slug / "workspace" / "uploads" / "test_data.csv"
-    assert dest.exists()
+    assert body["workspace_path"] == "uploads/test_data.csv"
+    [dest] = _stored_files(data_dir, "test_data.csv")
     assert dest.read_bytes() == csv_content
 
 
@@ -238,6 +242,7 @@ def test_register_as_table_csv(client: TestClient, data_dir: Path) -> None:
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["table_name"] == "my_upload"
+    assert body["registration_error"] is None
 
     from app.chat.workdir import _safe_email_dir
 
@@ -524,10 +529,7 @@ def test_upload_rtf_whose_type_the_machine_does_not_know(client: TestClient, dat
     assert resp.status_code == 200, resp.text
     assert resp.json()["filename"] == "notes.rtf"
     # Really on disk, not merely blessed by the validator.
-    from app.chat.workdir import _safe_email_dir
-
-    uploaded = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads" / "notes.rtf"
-    assert uploaded.exists()
+    assert len(_stored_files(data_dir, "notes.rtf")) == 1
 
 
 def test_typeless_upload_is_checked_by_extension_for_every_kind(client: TestClient) -> None:
@@ -798,7 +800,7 @@ def test_visibility_recording_failure_surfaces_as_a_delivery_warning(data_dir: P
     import src.repositories as repos_module
 
     class _RepoThatCannotRecord:
-        def record_upload(self, *, owner_email, chat_id, filename):
+        def record_upload(self, *, owner_email, chat_id, filename, upload_id=None, storage="flat"):
             raise RuntimeError("boom")
 
     monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: _RepoThatCannotRecord())
@@ -817,35 +819,25 @@ def test_visibility_recording_failure_surfaces_as_a_delivery_warning(data_dir: P
     assert "not reach any chat sandbox" in body["delivery_warning"]
 
 
-def test_a_stale_visibility_row_is_cleared_when_reupload_recording_fails(data_dir: Path, monkeypatch) -> None:
-    """The disk bytes are already replaced by the time `record_upload` is
-    called — a failure there must not leave a PRE-EXISTING row still
-    pointing at an earlier chat, which would keep authorizing delivery of
-    the NEW file's content to that earlier chat (#2869, round 2)."""
+def test_a_failed_visibility_record_leaves_no_orphan_bytes(data_dir: Path, monkeypatch) -> None:
     import src.repositories as repos_module
 
-    class _RepoThatFailsOnReupload:
-        def __init__(self):
-            self.deleted = []
-
-        def record_upload(self, *, owner_email, chat_id, filename):
+    class _RepoThatFailsToRecord:
+        def record_upload(self, *, owner_email, chat_id, filename, upload_id=None, storage="flat"):
             raise RuntimeError("boom")
 
-        def delete_by_filename(self, owner_email, filename):
-            self.deleted.append((owner_email, filename))
-
-    repo = _RepoThatFailsOnReupload()
-    monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: repo)
-    app = _make_app(data_dir=data_dir)
-    client = TestClient(app)
+    monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: _RepoThatFailsToRecord())
+    client = TestClient(_make_app(data_dir=data_dir))
 
     resp = client.post(
         "/api/chat/uploads",
         data={"kind": "data", "chat_id": "chat-new"},
         files={"file": ("report.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
     )
+
     assert resp.status_code == 200, resp.text
-    assert repo.deleted == [(TEST_USER["email"], "report.csv")]
+    assert resp.json()["delivery_warning"]
+    assert _stored_files(data_dir, "report.csv") == []
 
 
 def test_empty_filename_rejected(client: TestClient) -> None:
@@ -891,10 +883,7 @@ def test_heic_renamed_to_jpg_is_still_rejected(client: TestClient, data_dir: Pat
     detail = resp.json()["detail"]
     assert "HEIC" in detail
     # Never accepted onto disk.
-    from app.chat.workdir import _safe_email_dir
-
-    uploaded = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads" / "vacation.jpg"
-    assert not uploaded.exists()
+    assert _stored_files(data_dir, "vacation.jpg") == []
 
 
 def test_exe_renamed_to_pdf_is_still_rejected(client: TestClient) -> None:
@@ -971,3 +960,368 @@ def test_docx_content_is_not_sniffed(client: TestClient) -> None:
         },
     )
     assert resp.status_code == 200, resp.text
+
+
+def _apostrophe_uploads_dir(tmp_path: Path) -> Path:
+    d = tmp_path / "o'brien" / "uploads"
+    d.mkdir(parents=True)
+    return d
+
+
+def _registered_rows(uploads_dir: Path, table_name: str):
+    from src.duckdb_conn import _open_duckdb
+    from src.sql_ident import quote_ident
+
+    conn = _open_duckdb(str(uploads_dir / "extract.duckdb"))
+    try:
+        return conn.execute(f"SELECT COUNT(*) FROM {quote_ident(table_name)}").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def _table_exists(uploads_dir: Path, table_name: str) -> bool:
+    if not (uploads_dir / "extract.duckdb").exists():
+        return False
+    from src.duckdb_conn import _open_duckdb
+
+    conn = _open_duckdb(str(uploads_dir / "extract.duckdb"))
+    try:
+        return bool(
+            conn.execute("SELECT COUNT(*) FROM duckdb_tables() WHERE table_name = ?", [table_name]).fetchone()[0]
+        )
+    finally:
+        conn.close()
+
+
+def test_register_csv_under_a_path_with_an_apostrophe(tmp_path: Path) -> None:
+    from app.api.chat_uploads import _register_workspace_table
+
+    uploads = _apostrophe_uploads_dir(tmp_path)
+    f = uploads / "cities.csv"
+    f.write_text("city,pop\nPrague,1300000\nBrno,380000\n")
+    _register_workspace_table(uploads, f, "cities")
+    assert _registered_rows(uploads, "cities") == 2
+
+
+def test_register_parquet_under_a_path_with_an_apostrophe(tmp_path: Path) -> None:
+    from app.api.chat_uploads import _register_workspace_table
+    from src.duckdb_conn import _open_duckdb
+
+    uploads = _apostrophe_uploads_dir(tmp_path)
+    f = uploads / "nums.parquet"
+    conn = _open_duckdb(":memory:")
+    try:
+        conn.execute("COPY (SELECT range AS n FROM range(3)) TO ? (FORMAT parquet)", [str(f)])
+    finally:
+        conn.close()
+    _register_workspace_table(uploads, f, "nums")
+    assert _registered_rows(uploads, "nums") == 3
+
+
+def test_register_xlsx_under_a_path_with_an_apostrophe(tmp_path: Path) -> None:
+    from app.api.chat_uploads import _register_workspace_table
+    from src.duckdb_conn import _open_duckdb
+
+    uploads = _apostrophe_uploads_dir(tmp_path)
+    f = uploads / "sheet.xlsx"
+    conn = _open_duckdb(":memory:")
+    try:
+        try:
+            conn.execute("INSTALL excel; LOAD excel;")
+        except Exception:
+            pytest.skip("DuckDB excel extension unavailable")
+        conn.execute("COPY (SELECT 1 AS a UNION ALL SELECT 2) TO ? (FORMAT xlsx, HEADER true)", [str(f)])
+    finally:
+        conn.close()
+    _register_workspace_table(uploads, f, "sheet")
+    assert _registered_rows(uploads, "sheet") == 2
+
+
+def test_register_refuses_a_symlink_that_leaves_the_uploads_dir(tmp_path: Path) -> None:
+    from fastapi import HTTPException
+
+    from app.api.chat_uploads import _register_workspace_table
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    outside = tmp_path / "secret.csv"
+    outside.write_text("k,v\na,b\n")
+    link = uploads / "innocent.csv"
+    link.symlink_to(outside)
+    with pytest.raises(HTTPException) as exc:
+        _register_workspace_table(uploads, link, "innocent")
+    assert exc.value.status_code == 400
+    assert str(outside) not in str(exc.value.detail)
+    assert not _table_exists(uploads, "innocent")
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["outside", "s3://bucket/x.csv", "http://127.0.0.1/x.csv", "https://example.com/x.parquet"],
+)
+def test_register_refuses_anything_but_a_local_file_inside_the_uploads_dir(
+    tmp_path: Path, monkeypatch, target: str
+) -> None:
+    from fastapi import HTTPException
+
+    import app.api.chat_uploads as mod
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    if target == "outside":
+        path = tmp_path / "elsewhere.csv"
+        path.write_text("k\n1\n")
+    else:
+        path = Path(target)
+    opened = []
+
+    def _refuse_to_open(*args, **kwargs):
+        opened.append(args)
+        raise AssertionError("DuckDB was opened")
+
+    monkeypatch.setattr("src.duckdb_conn._open_duckdb", _refuse_to_open)
+    with pytest.raises(HTTPException) as exc:
+        mod._register_workspace_table(uploads, path, "t")
+    assert exc.value.status_code == 400
+    assert opened == []
+
+
+def test_registering_the_same_table_name_again_replaces_the_table(tmp_path: Path) -> None:
+    from app.api.chat_uploads import _register_workspace_table
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    f = uploads / "cities.csv"
+    f.write_text("city\nPrague\nBrno\n")
+    _register_workspace_table(uploads, f, "cities")
+    f.write_text("city\nPrague\nBrno\nOstrava\n")
+    _register_workspace_table(uploads, f, "cities")
+    assert _registered_rows(uploads, "cities") == 3
+
+
+def test_a_refused_registration_keeps_the_upload_and_reports_the_error(
+    client: TestClient, data_dir: Path, monkeypatch
+) -> None:
+    from fastapi import HTTPException
+
+    import app.api.chat_uploads as mod
+
+    def _refuse(uploads_dir, file_path):
+        raise HTTPException(status_code=400, detail="The uploaded file is not in this workspace's uploads folder.")
+
+    monkeypatch.setattr(mod, "_contained_upload_file", _refuse)
+    resp = client.post(
+        "/api/chat/uploads",
+        files={"file": ("cities.csv", io.BytesIO(b"city\nPrague\n"), "text/csv")},
+        data={"kind": "data", "register_as_table": "true", "table_name": "cities", "chat_id": "chat-test"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["table_name"] is None
+    assert "The uploaded file is not in this workspace's uploads folder." in body["hint"]
+    assert str(data_dir) not in body["hint"]
+    assert any(data_dir.rglob("cities.csv"))
+
+
+def test_a_failed_replacement_keeps_the_previous_table(tmp_path: Path) -> None:
+    from app.api.chat_uploads import _register_workspace_table
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    good = uploads / "cities.csv"
+    good.write_text("city\nPrague\nBrno\n")
+    _register_workspace_table(uploads, good, "cities")
+    broken = uploads / "cities.parquet"
+    broken.write_bytes(b"PAR1" + b"\x00" * 64)
+    with pytest.raises(Exception):
+        _register_workspace_table(uploads, broken, "cities")
+    assert _registered_rows(uploads, "cities") == 2
+    from src.duckdb_conn import _open_duckdb
+
+    conn = _open_duckdb(str(uploads / "extract.duckdb"))
+    try:
+        meta = conn.execute("SELECT rows, description FROM _meta WHERE table_name = 'cities'").fetchall()
+    finally:
+        conn.close()
+    assert meta == [(2, "Uploaded file: cities.csv")]
+
+
+def test_delivery_warning_for_a_big_document_says_its_text_will_be_passed(client: TestClient) -> None:
+    from app.chat import routing
+    from app.chat.config import ChatConfig
+    from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
+
+    client.app.state.chat_config = ChatConfig(provider="kai-agent")
+    chat_id = "chat-big-document-live"
+    assert routing.claim_session(chat_id, "gw-test", ttl_s=60) is True
+    big = b"%PDF-1.4\n" + b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "document", "chat_id": chat_id},
+        files={"file": ("cim.pdf", io.BytesIO(big), "application/pdf")},
+    )
+    assert resp.status_code == 200, resp.text
+    warning = resp.json().get("delivery_warning")
+    assert warning and "extracted text" in warning
+    assert "start a new conversation" not in warning
+
+
+XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _uploaded_files(data_dir: Path) -> list[str]:
+    from app.chat.workdir import _safe_email_dir
+
+    uploads = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads"
+    return sorted(p.name for p in uploads.rglob("*") if p.is_file()) if uploads.exists() else []
+
+
+def _post_register(client: TestClient, name: str, content: bytes, content_type: str):
+    return client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "register_as_table": "true", "chat_id": "chat-test"},
+        files={"file": (name, io.BytesIO(content), content_type)},
+    )
+
+
+def test_register_late_text_workbook_returns_a_table_with_every_row(
+    client: TestClient, data_dir: Path, tmp_path: Path
+) -> None:
+    import duckdb
+
+    from app.chat.workdir import _safe_email_dir
+    from tests.spreadsheet_fixtures import LATE_TEXT_ROWS, write_late_text_workbook
+
+    book = write_late_text_workbook(tmp_path / "operations.xlsx")
+    resp = _post_register(client, "operations.xlsx", book.read_bytes(), XLSX_TYPE)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["table_name"] == "operations"
+    assert "as text" in body["hint"]
+    extract = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads" / "extract.duckdb"
+    conn = duckdb.connect(str(extract), read_only=True)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM operations").fetchone()[0] == LATE_TEXT_ROWS
+    finally:
+        conn.close()
+
+
+def test_register_plain_workbook_has_no_text_note(client: TestClient, tmp_path: Path) -> None:
+    from tests.spreadsheet_fixtures import write_plain_workbook
+
+    book = write_plain_workbook(tmp_path / "plain.xlsx")
+    resp = _post_register(client, "plain.xlsx", book.read_bytes(), XLSX_TYPE)
+
+    assert resp.status_code == 200, resp.text
+    assert "as text" not in resp.json()["hint"]
+
+
+def test_register_legacy_xls_is_refused_with_a_plain_4xx(client: TestClient) -> None:
+    from src.ingest.spreadsheet import LEGACY_XLS_REFUSAL
+    from tests.spreadsheet_fixtures import LEGACY_XLS_MAGIC
+
+    resp = _post_register(client, "targets.xls", LEGACY_XLS_MAGIC + b"\x00" * 512, "application/vnd.ms-excel")
+
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == LEGACY_XLS_REFUSAL
+
+
+def test_legacy_xls_without_register_as_table_is_still_accepted(client: TestClient) -> None:
+    from tests.spreadsheet_fixtures import LEGACY_XLS_MAGIC
+
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "chat_id": "chat-test"},
+        files={"file": ("targets.xls", io.BytesIO(LEGACY_XLS_MAGIC + b"\x00" * 512), "application/vnd.ms-excel")},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["table_name"] is None
+
+
+def test_register_unreadable_xlsx_keeps_the_upload_and_names_the_failure(client: TestClient, data_dir: Path) -> None:
+    resp = _post_register(client, "broken.xlsx", b"this is not a zip archive at all", XLSX_TYPE)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["table_name"] is None
+    assert body["registration_error"]
+    assert body["workspace_path"].endswith("broken.xlsx")
+    assert "registering it as a table failed" in body["hint"]
+    assert "Failed to open zip" not in body["hint"]
+    assert ".xlsx" in body["hint"]
+    assert "broken.xlsx" in _uploaded_files(data_dir)
+
+
+def test_register_malformed_parquet_keeps_the_upload_and_names_the_failure(client: TestClient, data_dir: Path) -> None:
+    resp = _post_register(client, "broken.parquet", b"PAR1 definitely not parquet", "application/octet-stream")
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["table_name"] is None
+    assert "registering it as a table failed" in body["hint"]
+    assert "broken.parquet" in body["hint"]
+    assert "broken.parquet" in _uploaded_files(data_dir)
+
+
+def test_register_unreadable_keeps_the_previous_table(client: TestClient, data_dir: Path) -> None:
+    import duckdb
+
+    from app.chat.workdir import _safe_email_dir
+
+    first = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "register_as_table": "true", "table_name": "sheet", "chat_id": "chat-test"},
+        files={"file": ("first.csv", io.BytesIO(b"a\n1\n2\n"), "text/csv")},
+    )
+    assert first.status_code == 200, first.text
+    second = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "register_as_table": "true", "table_name": "sheet", "chat_id": "chat-test"},
+        files={"file": ("second.xlsx", io.BytesIO(b"not a zip"), XLSX_TYPE)},
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["table_name"] is None
+
+    extract = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads" / "extract.duckdb"
+    conn = duckdb.connect(str(extract), read_only=True)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM sheet").fetchone()[0] == 2
+    finally:
+        conn.close()
+
+
+def test_an_upload_answers_with_the_id_it_was_recorded_under(data_dir: Path, monkeypatch) -> None:
+    import src.repositories as repos_module
+
+    seen: dict = {}
+
+    class _RecordingRepo:
+        def record_upload(self, *, owner_email, chat_id, filename, upload_id=None, storage="flat"):
+            seen["id"] = upload_id
+            return {"id": upload_id, "filename": filename}
+
+    monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: _RecordingRepo())
+    client = TestClient(_make_app(data_dir=data_dir))
+
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "chat_id": "chat-test"},
+        files={"file": ("small.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert seen["id"]
+    assert resp.json()["upload_id"] == seen["id"]
+
+
+def test_an_upload_that_was_not_recorded_answers_without_an_id(client: TestClient) -> None:
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "chat_id": "chat-test"},
+        files={"file": ("small.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["upload_id"] is None

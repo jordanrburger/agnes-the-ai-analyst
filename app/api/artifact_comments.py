@@ -44,13 +44,13 @@ from app.api.artifacts_models import (
     ArtifactCommentThread,
     ArtifactMentionablePeopleResponse,
 )
-from app.artifacts.access import effective_level, human_id, require_artifact_level
+from app.artifacts.access import effective_level, human_id, require_artifact_level, require_artifacts_enabled
 from app.auth.dependencies import get_current_user
 from src.artifacts.errors import ArtifactError
 from src.artifacts.selectors import MAX_BODY_CHARS as _MAX_REPLY_CHARS
 from src.audit_helpers import log_safe
 
-router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
+router = APIRouter(prefix="/api/artifacts", tags=["artifacts"], dependencies=[Depends(require_artifacts_enabled)])
 
 _require_read = require_artifact_level("read")
 
@@ -99,6 +99,16 @@ def _with_mine(row: dict, user_id: str) -> dict:
     return {**row, "mine": row.get("author_user_id") == user_id}
 
 
+def _with_urls(row: dict, pub: dict, svc: Any) -> dict:
+    thread_id = row["id"]
+    out = {**row, "url": svc.comment_url(pub, thread_id)}
+    if row.get("replies") is not None:
+        out["replies"] = [
+            {**reply, "url": svc.comment_url(pub, thread_id, reply["id"])} for reply in row["replies"]
+        ]
+    return out
+
+
 @router.get("/by-share/{share_id}", response_model=ArtifactByShareResponse, response_model_exclude_unset=True)
 def resolve_share_id(share_id: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """``{id, share_id, title, status, head_version, url}`` for the artifact
@@ -121,6 +131,7 @@ def list_comments(
     version: int | None = None,
     status: Literal["open", "addressed", "dismissed"] | None = None,
     kind: Literal["passage", "document"] | None = None,
+    origin: Literal["comment", "form"] | None = None,
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
 ) -> dict:
@@ -130,12 +141,12 @@ def list_comments(
     user, pub, level = ctx
     try:
         out = svc.list_comments(
-            actor=_actor(user, level=level), artifact_id=pub["id"], version_number=version, status=status, kind=kind
+            actor=_actor(user, level=level), artifact_id=pub["id"], version_number=version, status=status, kind=kind, origin=origin
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
     uid = human_id(user)
-    out["data"] = [_with_mine(row, uid) for row in out["data"]]
+    out["data"] = [_with_urls(_with_mine(row, uid), pub, svc) for row in out["data"]]
     return out
 
 
@@ -211,7 +222,7 @@ def get_comment(thread_id: str, ctx: Any = Depends(_require_read), svc: Any = De
         thread = svc.get_comment(actor=_actor(user, level=level), artifact_id=pub["id"], thread_id=thread_id)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return _with_mine(thread, human_id(user))
+    return _with_urls(_with_mine(thread, human_id(user)), pub, svc)
 
 
 @router.post(

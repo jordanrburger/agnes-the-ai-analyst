@@ -42,7 +42,47 @@ There are three ways in:
 
 A **design system** gives an artifact your organization's colours, fonts and
 components. Browse the available ones at
-[Design systems](/artifacts/design-systems).
+[Design systems](/artifacts/design-systems). A new version keeps the design
+system of the version it was based on; change it, or remove it, only when
+you publish the version that should differ.
+
+A **content system** says how the document is composed and written: which
+sections it has and in what order, the question each answers, how long each
+may be, the voice to use and a checklist. Six come with {{ brand }} — a
+design proposal, a data report, a findings report, a strategy brief, a
+living register and a runbook — and colleagues can publish their own to the
+[Library](/library). Ask for one by name in a chat ("write this as a findings
+report") or pick it under **Content system** when you choose **New artifact**.
+The artifact records which one it follows; a new version keeps it unless you
+change or remove it. A content system only shapes the writing — it never
+lets {{ brand }} do anything else, such as share or publish on its own.
+
+Before publishing, {{ brand }} can check a draft against its content system:
+missing or empty sections, sections out of order, sections over their length
+and phrases the content system bans. From the command line:
+
+```bash
+agnes content-system list                        # what you can use
+agnes content-system show agnes/data-report@1    # read its outline and rules
+agnes content-system check agnes/data-report@1 --markdown report.md
+agnes artifact create --markdown report.md --content-system agnes/data-report@1
+```
+
+Browse them all at [Content systems](/artifacts/content-systems): each card
+shows what the content system is for, when to use it and when not to, and its
+outline, with optional sections marked. **Open guide and example** shows the
+full guide (method, sections with their length budgets, voice rules,
+checklist, variants) and a worked example, a fictional company written in that
+content system, which you can also copy as Markdown.
+
+To add your own, choose **Add content system**. A content system is best
+written with an AI agent (Claude Code, Codex or the {{ brand }} chat): describe
+the kind of document and who reads it, and the agent drafts it following the
+`artifact-content-systems` skill, checks it, and publishes it to the Store. The
+dialog has a ready prompt to copy. Likewise, **New design system** on
+[Design systems](/artifacts/design-systems) leads with a prompt for building one
+with an agent, and still offers an empty design system if you prefer to start
+from scratch.
 
 ## Sharing
 
@@ -85,6 +125,9 @@ comments.**
   a full suggested rewrite. This is also what a reader's own AI assistant
   posts.
 
+Comments and replies are written in Markdown — headings, lists, bold,
+`code`, quotes and links show formatted on the review page.
+
 When you ask {{ brand }} in a [chat](/documentation/chats) to comment,
 reply or publish a version for you, it first asks for your approval;
 nothing lands until you allow it. When it uses its built-in artifact tools,
@@ -98,11 +141,81 @@ On the review page, where you comment, links in the document open in a new
 tab so you keep your place and any comment you are writing. Links to a
 section of the same document still scroll to it.
 
+The side panel lists comments newest first, so a comment you just posted
+appears right below the box you wrote it in.
+
+The side panel shows comments of every status until you pick one. The
+**Filter and sort threads** button, marked with a dot while it hides
+something, opens a small menu: choose **Open**, **Addressed** or
+**Dismissed** under *Status* to see only those. While a status is chosen, the
+others are hidden along with their highlights in the document, the thread
+count reads "3 of 12 threads", and a **Status: …** label under the button
+names the choice; its × or **Clear filters** shows everything again. Your
+choice is remembered in this browser. A comment you post is always shown, even
+when the chosen status would hide it. The highlights in the document always match the threads the
+list shows. Under *Order*, switch to **Oldest first** to read the comments in
+the order they were written; a comment you post then lands at the end of the
+list and the panel scrolls to it. A link to one comment always shows that
+comment, whatever its status. Your status and order choices are remembered in
+your browser for every artifact you review.
+
+Click a passage comment in the side panel to scroll the document to the
+quoted passage; its highlight flashes briefly so you can spot it.
+
+When a thread list has comments from at least two people, the **Filter and
+sort threads** menu has a *People* field; click into it and the list of
+people drops down. Pick
+one or more people to see only the threads
+they wrote or replied to (a mention does not count), search the list by name,
+or choose **Me** for your own threads. You can combine it with the status
+filter. Clicking an author's name in a thread or reply filters to that person
+too. The threads that match stay whole, with the matching replies marked, and
+the highlights in the document follow the filter. Remove a person with the
+chip above the list, or use **Clear filters**.
+
+On a phone the document fills the screen with a bar at the bottom. Tap the
+thread count to read the comments full screen, and **Add comment** to write
+one on the whole document. Select text in the document and the action becomes
+**Comment on selection**. Tapping a comment that quotes a passage takes you
+back to the document at that passage, and **Back to thread** returns you to the
+comment. A comment you have not sent yet is kept when you close the dialog.
+
+If {{ brand }} is restarting for an update when you send a comment or reply,
+the review page says so, keeps your text and sends it on its own as soon as
+{{ brand }} is back (it keeps trying for about three minutes).
+
 As the author, read the open comments, publish a new version that takes
 them into account, and mark each comment **addressed** in that version (or
 dismiss it with a note). An Editor can **pin** a specific version as the one
 the link shows, go back to the latest, and **compare** any version with the
 current one.
+
+A comparison can show the two versions side by side, as they look: the
+blocks of text that changed are highlighted (green in the newer version, red
+in the older one) and a small counter steps between them. Both versions
+scroll together while **Scroll both versions together** is ticked; untick it
+to scroll each one on its own. This works the same in the compare dialog on
+the artifact's page and on the visual diff page of the artifact's link.
+
+### Collecting answers from a form in the document
+
+A document can contain its own form, for example a feedback form or a short
+questionnaire. The author turns on **Readers may send answers from the
+document** in the artifact's sharing settings; it is off until then.
+
+A reader fills in the form and presses its send button. A small
+{{ brand }} window opens showing who they are signed in as and exactly what
+will be sent. Nothing is saved until they press **Send** there, and closing
+the window sends nothing. A saved answer appears as a comment marked as a
+form answer, so the author reads it with the other comments. Someone who is
+not signed in yet is asked to sign in, and then presses the form's send
+button again.
+
+If the same person answers twice, their latest answer is the current one and
+the earlier ones stay as history. The form does not show a previous answer
+back. To keep answers private, turn off **Comments are visible to everyone who
+can open it**: each person then sees only their own answer, and Editors see
+all. Ask your assistant to build the form and to summarise the answers.
 
 ### Mentioning people and linking to a comment
 
@@ -111,7 +224,7 @@ Type `@` in a comment or reply on the review page and pick a name to
 link to your comment. You can only mention people who can read that comment:
 if comments are visible to everyone who can open the artifact, that is
 everyone with access; otherwise only Editors and the person who started the
-thread. To bring in someone else, share the artifact with them first.
+thread. The suggestions list offers an {{ brand }} administrator only when they have access of their own (owner, shared with them or one of their groups, and for a private thread, at Editor level); an administrator you type in by hand is still accepted. To bring in someone else, share the artifact with them first.
 
 Every comment and every reply has **Copy link**. The link opens the review
 page on that comment; it does not give anyone access they do not already have.
@@ -161,8 +274,10 @@ decision itself is still readable and that source shows as unavailable.
 
 **Suggest from a version** asks {{ brand }} to draft decisions from what
 changed in a version, its note and the comments resolved in it. The drafts are
-only suggestions: nothing is saved until an Editor chooses **Use this draft**,
-adjusts it and saves. The button is greyed out when the instance has no
+only suggestions: nothing is saved until an Editor chooses **Review and accept**,
+which opens the draft as an editable form, and then **Save decision**. A card's **Based on N
+comments** expands to the comments the draft came from, and the same comments
+can be read in the form's *Comments it came from* list. Decisions already recorded on the artifact are not proposed again. The button is greyed out when the instance has no
 server-side model configured.
 
 ## Live data
@@ -197,12 +312,15 @@ itself; a hand-drawn SVG needs the key on each bar's group.
 
 The search box at [Artifacts](/artifacts) looks inside the documents, not only
 at titles: it matches the text of the current version, the summary, the
-keywords, the owner and your own tags, puts the best match first and shows a
-short excerpt with your words highlighted. You only ever find artifacts you
+keywords, the decisions recorded on it, the owner and your own tags, puts the best match first (a new search starts on *Best match*; the sort menu
+still lets you pick another order) and shows a short excerpt, centred on your
+words and highlighted on its own line below the summary. When a result matches only part of a word, your words are highlighted in the title and summary instead. A match inside a decision shows that decision's text. You only ever find artifacts you
 can open.
 
-Artifacts can point at each other. The **Links** card on an artifact's page
-has three lists:
+Artifacts can point at each other. The **Knowledge map** card on an artifact's
+page shows those relations two ways, switched with the **Map | List** control
+(Map is the default, and your last choice is remembered in this browser). The
+List view has three lists:
 
 - **Related** — artifacts an Editor linked by hand. Editors can search for an
   artifact they can open and add it, or remove a link; it shows on both
@@ -213,6 +331,27 @@ has three lists:
 
 You only see links to artifacts you can open; the others are left out
 entirely.
+
+The Map view draws the same connections, plus the artifact's decisions. It shows this artifact in the middle with the artifacts it is connected to
+around it: thin solid lines are related links, solid arrows are references, dotted
+lines are decisions and dashed arrows mean one decision supersedes another. This artifact is the larger blue square, a final artifact a green circle and a draft an amber circle. A legend under the map names every colour and line style it uses. The side panel shows the selected node
+(this artifact at first) and its connections grouped by type. Each
+artifact in the panel is a link to that artifact's page, and a decision opens in
+the Decisions card; hover or focus a row to highlight its node, and use the
+coloured dot to select it instead. Click an artifact on the map to select it, which keeps its neighbours in
+focus and fades the rest, click the empty background to go back to this artifact,
+and double-click to open one. Zoom with the zoom buttons or Ctrl/Cmd and scroll, so
+the page keeps scrolling normally. *Force* and *Rings* switch between a free layout
+and rings around the centre; large maps start as rings until you choose, and your choice is remembered in this browser. Decisions recorded on the artifact
+appear as diamonds coloured by outcome (purple accepted, red rejected, orange deferred, grey once superseded), linked to the
+artifact; selecting one offers *Show in Decisions*; a selected artifact other than this one offers *Open artifact*. With no connections the
+card says so.
+
+The **Links to share** card lists where the artifact can be opened: the reader
+link, the review link, the presentation link and the raw link, each with a
+copy and an open button. The arrow beside **Copy link** in the page header
+copies any of the four. In the command line the Knowledge map is
+`agnes artifact connections`.
 
 ## Following and presenting
 
@@ -285,9 +424,10 @@ can read there instead. The pane has its own **Select** control:
   label and value). **Region** stages what you drag a box around: the text
   inside it and the data the charts and cards it covers are bound to.
   Nothing is staged unless you are clicking or dragging yourself — the
-  document's own code cannot stage or swap a chip for you.
+  document's own code cannot stage or swap a chip for you. A new selection
+  never replaces a chip you already staged: remove the chip first.
 - **What a chip shows** is exactly what will go with your question: the
-  text (an excerpt, with **Show all** when it is long), the chart's series
+  text (an excerpt; a long one has **Show all** and **Show less**), the chart's series
   and value when you picked one, and the name of each data query the
   element is bound to, plus a thumbnail of each chart picture that goes
   with it. The numbers
@@ -303,6 +443,9 @@ can read there instead. The pane has its own **Select** control:
   chip says the image is unavailable. A chart that cannot be copied (blank,
   or drawn from another site's images) is sent without a picture the same
   way. Your administrator can lower how many pictures a selection sends.
+- In a conversation about an artifact the agent picker is hidden, because the
+  artifact's own setup decides how {{ brand }} answers, and the header reads
+  **About this artifact**.
 - A question {{ brand }} refuses because of its selection (the version is
   gone, or you can no longer read that artifact) stays in the conversation
   marked **Not sent**, with the reason. **Restore** puts the question back

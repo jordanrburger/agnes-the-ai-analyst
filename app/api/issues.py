@@ -42,7 +42,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
@@ -198,7 +198,8 @@ class IssueUnlinkExternal(BaseModel):
 
 
 class IssueQueueRow(BaseModel):
-    """One report in the admin issue queue."""
+    """One report, as both ``GET /api/admin/issues`` (every reporter) and
+    ``GET /api/issues/mine`` (the caller's own) return it."""
 
     id: str
     number: int
@@ -231,13 +232,56 @@ class IssueQueueRow(BaseModel):
     comment_count: int
 
 
+class IssueCommentUpload(BaseModel):
+    """A file attached to a comment; ``deletable`` says whether the caller may remove it."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    comment_id: str
+    filename: str
+    media_type: str
+    size_bytes: int
+    created_at: datetime
+    sent: bool
+    removed: bool
+    deletable: bool = False
+
+
+class IssueComment(BaseModel):
+    """One comment in a report's thread, with the files uploaded onto it."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    issue_id: str
+    author_id: str | None = None
+    author_email: str | None = None
+    author_display_name: str | None = None
+    author_kind: str
+    body: str
+    created_at: datetime
+    uploads: list[IssueCommentUpload] = []
+    removed_attachments: list[dict[str, Any]] = []
+
+
+class IssueDetail(IssueQueueRow):
+    """One report and its comment thread, as ``GET /api/issues/{id}`` returns it."""
+
+    model_config = ConfigDict(extra="allow")
+
+    comments: list[IssueComment]
+
+
 class IssueQueueTruncated(BaseModel):
     limit: int
     total: int
 
 
 class IssueQueueEnvelope(BaseModel):
-    """One page of the admin issue queue."""
+    """``_envelope``'s shape, shared by the admin queue and a caller's own
+    ``/api/issues/mine`` list. ``categorizes`` says whether the Category
+    column can ever fill on this instance; ``null`` means unknown."""
 
     data: list[IssueQueueRow]
     count: int
@@ -1279,7 +1323,7 @@ async def get_comment_upload(
     )
 
 
-@router.get("/api/issues/mine")
+@router.get("/api/issues/mine", response_model=IssueQueueEnvelope)
 async def list_my_issues(
     status: str | None = None,
     limit: int = 50,
@@ -1290,10 +1334,13 @@ async def list_my_issues(
     st, lim = _status_or_400(status), _clamp(limit)
     reporter_id, _ = _reporter(user)
     rows = repo.list_for_user(reporter_id, status=st, limit=lim)
-    return _envelope(rows, repo.count_for_user(reporter_id, status=st), lim)
+    from app.web.router import _support_tracker_categorizes
+
+    envelope = _envelope(rows, repo.count_for_user(reporter_id, status=st), lim)
+    return {**envelope, "categorizes": _support_tracker_categorizes()}
 
 
-@router.get("/api/issues/{issue_id}")
+@router.get("/api/issues/{issue_id}", response_model=IssueDetail)
 async def get_issue(
     issue_id: str,
     user: dict = Depends(get_current_user),
@@ -1317,7 +1364,7 @@ async def get_issue(
     return {**row, "comments": comments}
 
 
-@router.post("/api/issues/{issue_id}/comments", status_code=201)
+@router.post("/api/issues/{issue_id}/comments", status_code=201, response_model=IssueComment)
 async def add_comment(
     issue_id: str,
     body: CommentCreate,

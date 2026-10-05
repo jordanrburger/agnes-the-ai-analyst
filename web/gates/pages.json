@@ -287,6 +287,18 @@
       "skip": "Behind a feature switch the gate server cannot turn on. validate_artifacts() (app/startup_guards.py) refuses startup unless `artifacts.host` and `artifacts.object_store.bucket` are configured AND the app-state backend is Postgres (artifacts is a PG-only feature under the A3 ratchet), so AGNES_ARTIFACTS_ENABLED=1 in web/gates/serve.sh would fail the DuckDB-backed gate server's own startup rather than render this page. With the switch off the route 302s to `/`, the redirect dispatcher, which lands on /how-it-works. Unblocked by a gate server on Postgres with a reader host and an object-store bucket configured."
     },
     {
+      "path": "/artifacts-preview",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Behind the artifacts_list_preview switch, which also needs artifacts enabled and the Postgres app-state backend; the DuckDB-backed gate server cannot satisfy either (see /artifacts above), so the route 302s to `/`. Unblocked together with /artifacts by a gate server on Postgres with a reader host and an object-store bucket."
+    },
+    {
+      "path": "/artifacts/content-systems",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Behind the same artifacts feature switch as /artifacts, which the gate server cannot enable: validate_artifacts() requires Postgres app-state plus `artifacts.host` and `artifacts.object_store.bucket`. Redirects with the switch off, and is unblocked together with /artifacts."
+    },
+    {
       "path": "/artifacts/design-systems",
       "maxDiffRatio": 0.001,
       "masks": [],
@@ -443,7 +455,8 @@
     {
       "path": "/me/artifact-watches",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [],
+      "skip": "Behind the same artifacts feature switch as /artifacts, which the gate server cannot enable: validate_artifacts() requires Postgres app-state plus `artifacts.host` and `artifacts.object_store.bucket`. With the switch off the page 302s home like the other artifact pages (before the gate it rendered a shell whose API calls answered 503). Unblocked together with /artifacts."
     },
     {
       "path": "/me/connections",
@@ -557,6 +570,60 @@
       "path": "/store/new",
       "maxDiffRatio": 0.001,
       "masks": []
+    },
+    {
+      "path": "/wallet",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Postgres-only page: the wallet's finance data lives in a Postgres-only repository, so on this DuckDB-backed gate server the page answers 403 for everyone (app/auth/access.py::wallet_page_visible). Covered by web/src/routes/wallet/ and tests/db_pg/test_wallet_finance.py."
+    },
+    {
+      "path": "/wallet/access",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Postgres-only page: the wallet's finance data lives in a Postgres-only repository, so on this DuckDB-backed gate server the page answers 403 for everyone (app/auth/access.py::wallet_page_visible). Covered by web/src/routes/wallet/ and tests/db_pg/test_wallet_finance.py."
+    },
+    {
+      "path": "/wallet/allowances",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Postgres-only page: the wallet's finance data lives in a Postgres-only repository, so on this DuckDB-backed gate server the page answers 403 for everyone (app/auth/access.py::wallet_page_visible). Covered by web/src/routes/wallet/ and tests/db_pg/test_wallet_finance.py."
+    },
+    {
+      "path": "/wallet/mandates",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Postgres-only page: the wallet's finance data lives in a Postgres-only repository, so on this DuckDB-backed gate server the page answers 403 for everyone (app/auth/access.py::wallet_page_visible). Covered by web/src/routes/wallet/ and tests/db_pg/test_wallet_finance.py."
+    },
+    {
+      "path": "/wallet/merchants",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Postgres-only page: the wallet's finance data lives in a Postgres-only repository, so on this DuckDB-backed gate server the page answers 403 for everyone (app/auth/access.py::wallet_page_visible). Covered by web/src/routes/wallet/ and tests/db_pg/test_wallet_finance.py."
+    },
+    {
+      "path": "/wallet/notices",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Postgres-only page: the wallet's finance data lives in a Postgres-only repository, so on this DuckDB-backed gate server the page answers 403 for everyone (app/auth/access.py::wallet_page_visible). Covered by web/src/routes/wallet/ and tests/db_pg/test_wallet_finance.py."
+    },
+    {
+      "path": "/wallet/purchases",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Postgres-only page: the wallet's finance data lives in a Postgres-only repository, so on this DuckDB-backed gate server the page answers 403 for everyone (app/auth/access.py::wallet_page_visible). Covered by web/src/routes/wallet/ and tests/db_pg/test_wallet_finance.py."
+    },
+    {
+      "path": "/wallet/reconciliation",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Postgres-only page: the wallet's finance data lives in a Postgres-only repository, so on this DuckDB-backed gate server the page answers 403 for everyone (app/auth/access.py::wallet_page_visible). Covered by web/src/routes/wallet/ and tests/db_pg/test_wallet_finance.py."
+    },
+    {
+      "path": "/wallet/settings",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Postgres-only page: the wallet's finance data lives in a Postgres-only repository, so on this DuckDB-backed gate server the page answers 403 for everyone (app/auth/access.py::wallet_page_visible). Covered by web/src/routes/wallet/ and tests/db_pg/test_wallet_finance.py."
     },
     {
       "path": "/whats-new",

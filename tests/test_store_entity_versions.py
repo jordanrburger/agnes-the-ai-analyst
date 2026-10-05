@@ -355,6 +355,12 @@ class TestRestoreVersion:
         # Phase 2: guardrails ON → v2 blocked, entity stays at v1.
         monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
         monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: True)
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setattr(
+            "app.api.store.run_llm_review",
+            lambda submission_id, **kw: review_marker.clear(submission_id, kw.get("review_token")),
+        )
         v2 = _make_skill_zip("blockrestore", body="V2 BODY " * 80)
         r = web_client.put(
             f"/api/store/entities/{eid}",
@@ -855,6 +861,12 @@ class TestEditPageBanner:
         eid = _upload_clean(web_client, owner_cookies, name="errbanner")
         monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
         monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: True)
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setattr(
+            "app.api.store.run_llm_review",
+            lambda submission_id, **kw: review_marker.clear(submission_id, kw.get("review_token")),
+        )
 
         v2 = _make_skill_zip("errbanner", body="V2 BODY " * 80)
         r = web_client.put(
@@ -1252,6 +1264,93 @@ class TestPRReviewFixes:
             f"archive-during-review must log bg_verdict_skipped; got {actions}"
         )
         assert "store.submission.approved" not in actions, f"archive-during-review must NOT log approved; got {actions}"
+
+
+class TestPrivateItemPromotion:
+    def _enable_guardrails(self, monkeypatch):
+        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: True)
+        monkeypatch.setattr("app.api.store._schedule_llm_review", lambda *a, **kw: None)
+        monkeypatch.setattr(
+            "src.store_guardrails.llm_review.review_bundle",
+            lambda *a, **kw: {
+                "risk_level": "safe",
+                "summary": "ok",
+                "findings": [],
+                "template_placeholders_found": 0,
+                "reviewed_by_model": "mock",
+                "error": None,
+            },
+        )
+
+    def _upload_private(self, web_client, cookies, name):
+        response = web_client.post(
+            "/api/store/entities",
+            files={"file": ("s.zip", _make_skill_zip(name), "application/zip")},
+            data={"type": "skill", "description": _OK_DESC, "access": "private"},
+            cookies=cookies,
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    def _submit_v2_and_review(self, web_client, cookies, eid, name):
+        from src.repositories import store_submissions_repo
+        from src.store_guardrails.runner import run_llm_review
+
+        response = web_client.put(
+            f"/api/store/entities/{eid}",
+            files={"file": ("v2.zip", _make_skill_zip(name, body="v2 " * 80), "application/zip")},
+            cookies=cookies,
+        )
+        assert response.status_code == 200, response.text
+        sub_id = store_submissions_repo().latest_for_entity(eid)["id"]
+        run_llm_review(
+            sub_id,
+            plugin_dir=Path(get_store_dir()) / eid / "versions" / "v2" / "plugin",
+            api_key_loader=lambda: "sk-test",
+            model_loader=lambda: "claude-haiku-4-5-20251001",
+        )
+
+    def _entity(self, eid):
+        from src.repositories import store_entities_repo
+
+        return store_entities_repo().get(eid)
+
+    def test_approved_new_version_of_private_item_goes_live_and_stays_private(self, web_client, monkeypatch):
+        self._enable_guardrails(monkeypatch)
+        _, cookies = _create_user(web_client, "privv2@x.com")
+        eid = self._upload_private(web_client, cookies, "privv2")
+        assert self._entity(eid)["visibility_status"] == "hidden"
+
+        self._submit_v2_and_review(web_client, cookies, eid, "privv2")
+
+        entity = self._entity(eid)
+        assert entity["version_no"] == 2
+        assert entity["visibility_status"] == "hidden"
+        live = web_client.get(f"/api/store/entities/{eid}/markdown", cookies=cookies)
+        assert live.status_code == 200, live.text
+        assert "v2 v2 v2" in live.json()["skill_md"]
+
+    def test_new_version_of_quarantined_private_item_is_not_promoted(self, web_client, monkeypatch):
+        from src.repositories import store_submissions_repo
+
+        self._enable_guardrails(monkeypatch)
+        _, cookies = _create_user(web_client, "privq@x.com")
+        eid = self._upload_private(web_client, cookies, "privq")
+        subs = store_submissions_repo()
+        assert subs.update_status(
+            subs.latest_for_entity(eid)["id"],
+            status="blocked_llm",
+            allow_terminal_overwrite=True,
+        )
+
+        self._submit_v2_and_review(web_client, cookies, eid, "privq")
+
+        entity = self._entity(eid)
+        assert entity["version_no"] == 1
+        assert entity["visibility_status"] == "hidden"
+        live = web_client.get(f"/api/store/entities/{eid}/markdown", cookies=cookies)
+        assert "v2 v2 v2" not in live.json()["skill_md"]
 
 
 class TestAdminQueueShowsVersion:

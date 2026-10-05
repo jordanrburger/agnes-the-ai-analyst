@@ -157,7 +157,7 @@ def test_a_secret_key_is_refused_and_points_at_the_vault(seeded_app, key):
 
 
 def test_an_unknown_key_is_refused(seeded_app):
-    r = _post_section(seeded_app, {"project": "SUP"})
+    r = _post_section(seeded_app, {"board": "SUP"})
     assert r.status_code == 422
     assert "unknown jira key" in r.text
 
@@ -169,6 +169,7 @@ def test_an_unknown_key_is_refused(seeded_app):
         ({"refresh_fields": {"customfield_1": "sla"}}, "jira.refresh_fields must be a string"),
         ({"domain": "https://example.atlassian.net/"}, "jira.domain must be a bare host name"),
         ({"cloud_id": "abc/../x"}, "jira.cloud_id must be a cloud id"),
+        ({"project": 'SUP" OR project = "X'}, "jira.project must be a Jira project key"),
     ],
 )
 def test_a_malformed_value_is_refused(seeded_app, patch, message):

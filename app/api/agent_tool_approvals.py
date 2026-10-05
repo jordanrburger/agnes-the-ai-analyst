@@ -128,7 +128,11 @@ def _approvable_foundation_names(engine: bool) -> list[str]:
 
 
 def _available(agent: dict[str, Any], engine: bool) -> list[dict[str, Any]]:
-    source_names = {s["id"]: s.get("name") or s["id"] for s in mcp_sources_repo().list_all(enabled_only=True)}
+    from src.wallet.access_classify import without_purchased
+
+    source_names = {
+        s["id"]: s.get("name") or s["id"] for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))
+    }
     out: list[dict[str, Any]] = []
     for tool in _reachable_passthrough_tools(agent):
         source_name = source_names.get(tool.get("source_id"))
@@ -161,14 +165,20 @@ def _validate_new_key(key: str, agent: dict[str, Any], reachable_ids: set[str] |
     if kind == "tool":
         from src.repositories.tool_registry import PASSTHROUGH
 
+        from src.wallet.access_classify import is_purchased_source
+
         tool = tool_registry_repo().get(ref)
         if tool is None or tool.get("mode") != PASSTHROUGH or not tool.get("enabled", True):
+            return "no such passthrough tool"
+        if is_purchased_source(tool.get("source_id")):
             return "no such passthrough tool"
         if reachable_ids is not None and ref not in reachable_ids:
             return "tool is not reachable by this agent"
         return None
     if kind == "source":
-        if mcp_sources_repo().get(ref) is None:
+        from src.wallet.access_classify import is_purchased_source
+
+        if mcp_sources_repo().get(ref) is None or is_purchased_source(ref):
             return "no such MCP source"
         return None
     # The same set `available` offers: never an admin-only tool, and never

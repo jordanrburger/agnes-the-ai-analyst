@@ -91,6 +91,7 @@ class FakeArtifactsRepo:
         created_by_agent_id=None,
         created_by_context=None,
         design_system_ref=None,
+        content_system_ref=None,
     ) -> dict:
         pub_id = self._new_id("pub_")
         row = {
@@ -115,9 +116,11 @@ class FakeArtifactsRepo:
             "next_version": 1,
             "comments_open": comments_open,
             "comments_visible": comments_visible,
+            "form_responses": False,
             "reader_menu": reader_menu,
             "reader_menu_hidden": list(reader_menu_hidden or []),
             "design_system_ref": design_system_ref,
+            "content_system_ref": content_system_ref,
             "created_at": _now(),
             "updated_at": _now(),
         }
@@ -263,6 +266,9 @@ class FakeArtifactsRepo:
         queries_hash=None,
         summary=None,
         keywords=None,
+        design_system_ref_state=None,
+        content_system_ref=None,
+        content_system_digest=None,
     ) -> None:
         self._versions[(artifact_id, number)] = {
             "summary": summary,
@@ -285,6 +291,9 @@ class FakeArtifactsRepo:
             "source_bytes": 0,
             "html_sha256": None,
             "design_system_ref": design_system_ref,
+            "design_system_ref_state": design_system_ref_state or ("resolved" if design_system_ref else None),
+            "content_system_ref": content_system_ref,
+            "content_system_digest": content_system_digest,
             "reserved_at": _now(),
             "finalized_at": None,
         }
@@ -327,6 +336,9 @@ class FakeArtifactsRepo:
             raise KeyError(f"{artifact_id}@v{number}")
         return dict(row)
 
+    def lock_design_system_version(self, conn, design_system_id: str, number: int) -> bool:
+        return True
+
     def recompute_head(self, conn, artifact_id: str) -> int | None:
         pub = self._pubs[artifact_id]
         live = [v["number"] for (pid, _n), v in self._versions.items() if pid == artifact_id and v["state"] == "live"]
@@ -337,6 +349,8 @@ class FakeArtifactsRepo:
             if head is None:
                 pub["head_mode"] = "latest"
         pub["head_version"] = head
+        pub["design_system_ref"] = self._versions[(artifact_id, head)].get("design_system_ref") if head else None
+        pub["content_system_ref"] = self._versions[(artifact_id, head)].get("content_system_ref") if head else None
         return head
 
     # -- quota counters -----------------------------------------------------
@@ -387,7 +401,16 @@ class FakeCommentsRepo:
         return f"{prefix}{self._next_id}"
 
     def create_thread(
-        self, *, artifact_id, version_number, selector, body, title=None, author_user_id=None, mention_user_ids=()
+        self,
+        *,
+        artifact_id,
+        version_number,
+        selector,
+        body,
+        title=None,
+        author_user_id=None,
+        mention_user_ids=(),
+        origin="comment",
     ) -> dict:
         thread_id = self._new_id("pct_")
         row = {
@@ -396,6 +419,7 @@ class FakeCommentsRepo:
             "version_number": version_number,
             "selector": selector,
             "kind": "passage" if selector else "document",
+            "origin": origin,
             "title": title,
             "body": body,
             "author_user_id": author_user_id,
@@ -416,7 +440,7 @@ class FakeCommentsRepo:
         return dict(row) if row else None
 
     def list_threads(
-        self, artifact_id: str, *, version_number=None, status=None, kind=None, author_user_id=None
+        self, artifact_id: str, *, version_number=None, status=None, kind=None, author_user_id=None, origin=None
     ) -> list[dict]:
         return [
             dict(t)
@@ -425,6 +449,7 @@ class FakeCommentsRepo:
             and (version_number is None or t["version_number"] == version_number)
             and (status is None or t["status"] == status)
             and (kind is None or t["kind"] == kind)
+            and (origin is None or t["origin"] == origin)
             and (author_user_id is None or t["author_user_id"] == author_user_id)
         ]
 
@@ -939,7 +964,8 @@ def test_admin_usage_is_typed_501_on_duckdb_backend(seeded_app):
     assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
 
 
-def test_design_systems_list_is_typed_501_on_duckdb_backend(seeded_app):
+def test_design_systems_list_is_typed_501_on_duckdb_backend(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     r = seeded_app["client"].get(
         "/api/design-systems", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"}
     )
@@ -986,10 +1012,13 @@ def test_a_new_comment_names_its_artifact_and_links_to_the_thread(client: TestCl
     assert reply.json()["artifact_title"] == created_pub["title"]
     assert reply.json()["url"] == f"{created_pub['url']}/review#rv-reply-{reply.json()['id']}"
 
-    # A listed or fetched thread is unchanged: the pointer is a creation-time
-    # convenience, not a new column.
     one = client.get(f"/api/artifacts/{pid}/comments/{thread['id']}", headers=auth_headers).json()
-    assert "url" not in one and "artifact_title" not in one
+    assert "artifact_title" not in one
+    assert one["url"] == thread["url"]
+    assert one["replies"][0]["url"] == reply.json()["url"]
+    listed = client.get(f"/api/artifacts/{pid}/comments", headers=auth_headers).json()["data"][0]
+    assert listed["url"] == thread["url"]
+    assert listed["replies"][0]["url"] == reply.json()["url"]
 
 
 def test_a_published_version_already_names_its_artifact(client: TestClient, auth_headers, created_pub):

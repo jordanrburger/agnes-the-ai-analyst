@@ -69,6 +69,7 @@ change the role. `level`: `reader`/`read` (default), `commenter`/`contribute`,
 | `instance_audience` | `--audience` | `shared` (default) \| `everyone` | For `instance` visibility: only shared groups and people, or every signed-in user. |
 | `comments_open` | `--comments-open` / `--comments-limited` | bool, default on | Off: only Commenters and Editors may comment. |
 | `comments_visible` | `--comments-visible` / `--comments-private` | bool, default on | Off: each person sees only their own comments; Editors see all. |
+| `form_responses` | `--form-responses` / `--no-form-responses` | bool, default off | On: the document's form can hand a reader's answer to a confirmation window (`Agnes.respond`); saved as a comment with `origin=form`. Independent of `comments_open` and `comments_visible`. |
 | `reader_menu` | `--reader-menu` / `--no-reader-menu` | bool | The reader page's corner menu. Default set by the instance. |
 | `readership_enabled` | `--readership` / `--no-readership` | bool | Record who opens it (`artifact_reads`); readers see a notice. |
 | `presentation` | `--presentation` | `off` \| `available` (default) \| `start` | `start` opens the link in presentation mode; `off` hides the Present menu item. |
@@ -84,12 +85,51 @@ change the role. `level`: `reader`/`read` (default), `commenter`/`contribute`,
 
 | MCP tool | CLI | REST |
 |---|---|---|
-| `artifact_comments` | `agnes artifact comments ID [--status S] [--kind K] [--version N]` | `GET /api/artifacts/{id}/comments` |
+| `artifact_comments` | `agnes artifact comments ID [--status S] [--kind K] [--version N] [--origin comment\|form]` | `GET /api/artifacts/{id}/comments` (`?origin=comment\|form`) |
 | `artifact_comment_get` | `agnes artifact comments ID --thread T` | `GET /api/artifacts/{id}/comments/{tid}` |
 | `artifact_comment` | `agnes artifact comment ID --file notes.md [--title T]` or `--body TEXT --quote Q --version N` | `POST /api/artifacts/{id}/comments` |
 | `artifact_comment_reply` | `agnes artifact comment ID --thread T --body TEXT` | `POST /api/artifacts/{id}/comments/{tid}/replies` |
 | `artifact_comment_status` | `agnes artifact comment-status ID T --addressed-in N \| --dismiss [--note] \| --reopen` | `PATCH /api/artifacts/{id}/comments/{tid}` |
 | `artifact_comment_delete` | `agnes artifact comment ID --thread T --delete` | `DELETE /api/artifacts/{id}/comments/{tid}` |
+
+`artifact_comment` and `artifact_comment_reply` also take `mentions`: a
+list of emails (REST: emails or user ids; CLI: `--mention EMAIL`,
+repeatable). Only a person who can read that thread can be mentioned
+(`422 mention_not_allowed` names the person and nothing is written); they
+get an email and a live hint with the link. Threads and replies carry a
+`url`: `…/review#rv-thread-<id>` and `…/review#rv-reply-<id>` (the reply
+link scrolls to and highlights it). A link grants no access.
+
+## Decisions
+
+| MCP tool | CLI | REST | Who |
+|---|---|---|---|
+| `artifact_decisions` | `agnes artifact decision list ID` | `GET /api/artifacts/{id}/decisions` | readers |
+| `artifact_decision_add` | `agnes artifact decision add ID TITLE [--statement ...]` | `POST /api/artifacts/{id}/decisions` | Editors |
+| `artifact_decision_update` | `agnes artifact decision update ID DECISION_ID ...` | `PATCH /api/artifacts/{id}/decisions/{did}` | Editors |
+| `artifact_decision_delete` | `agnes artifact decision delete ID DECISION_ID` | `DELETE /api/artifacts/{id}/decisions/{did}` | Editors |
+| `artifact_decision_suggest` | `agnes artifact decision suggest ID [--version N]` | `POST /api/artifacts/{id}/versions/{n}/decision-suggestions` | Editors |
+
+A decision: `title`, `statement`, `rationale`, `outcome` (`accepted`
+default, `rejected`, `deferred`), `decided_by_name` / `decided_by_user_id`,
+`decided_at`, `version_number`, `source_thread_ids`, `supersedes_id`.
+`suggest` (MCP `number=N`) returns drafts and saves nothing; save one with `add` only after
+the user approved it. Decisions can be written on a `final` artifact, not
+in the bin. Errors: `409 llm_not_configured`, `409 nothing_to_suggest`,
+`502 llm_failed`, `429 rate_limited`, `429 quota_exceeded`.
+
+## Links between artifacts
+
+| MCP tool | CLI | REST | Who |
+|---|---|---|---|
+| `artifact_links` | `agnes artifact connections ID` | `GET /api/artifacts/{id}/links` | readers |
+| `artifact_link_add` | `agnes artifact link add ID TARGET` | `POST /api/artifacts/{id}/related` | Editors of ID; TARGET must be readable |
+| `artifact_link_remove` | `agnes artifact link remove ID TARGET` | `DELETE /api/artifacts/{id}/related/{target_id}` | Editors |
+
+`artifact_list` with `q` also searches the text of the current version;
+each row may carry `search_snippet` and the default sort is `relevance`.
+A link to another artifact inside a document is recorded as a reference
+automatically.
 
 A passage comment is `{"body", "selector": {"exact", "prefix", "suffix"},
 "version"}` over REST; `quote`/`prefix`/`suffix`/`version` in MCP. Limits:
@@ -106,17 +146,6 @@ title 200 characters, note 500 characters.
 | `artifact_code_review` | `agnes artifact code-review ID [--version N] [--rerun]` | `GET /api/artifacts/{id}/code-review`, `POST .../code-review/rerun` | Editors, admins |
 
 How to use them: the `artifact-live-data` skill.
-
-## Links between artifacts
-
-| MCP tool | CLI | REST |
-|---|---|---|
-| `artifact_links` | `agnes artifact connections ID` | `GET /api/artifacts/{id}/links` |
-| `artifact_link_add` | `agnes artifact link add ID TARGET` | `POST /api/artifacts/{id}/related` |
-| `artifact_link_remove` | `agnes artifact link remove ID TARGET` | `DELETE /api/artifacts/{id}/related/{target}` |
-
-`artifact_list(q=...)` also searches the document text. A link to another
-artifact inside a document is recorded as a reference automatically.
 
 ## Readership, webhooks, watches
 

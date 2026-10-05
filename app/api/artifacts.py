@@ -44,12 +44,13 @@ from pydantic import BaseModel, Field, SkipValidation
 from app.api.artifacts_models import (
     ArtifactCodeReview,
     ArtifactContentResponse,
+    ArtifactContextResponse,
     ArtifactDataResponse,
     ArtifactDataSettings,
     ArtifactDetail,
     ArtifactDiffJson,
-    ArtifactContextResponse,
     ArtifactEmbedCodesResponse,
+    ArtifactFacetsResponse,
     ArtifactLinksResponse,
     ArtifactListResponse,
     ArtifactOut,
@@ -75,10 +76,14 @@ from app.auth.dependencies import get_current_user
 from app.instance_config import artifacts_config
 from src.artifacts.errors import ArtifactError
 from src.artifacts.links import enqueue_index, snippet_html
-from src.artifacts.service import public_webhook
+from src.artifacts.service import RefChange, public_webhook
+from src.artifacts.topics import row_topics
 from src.audit_helpers import log_safe
+from src.repositories import RequiresPostgresBackend
 
-router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
+router = APIRouter(
+    prefix="/api/artifacts", tags=["artifacts"], dependencies=[Depends(pub_access.require_artifacts_enabled)]
+)
 
 # Built once at import time (ruff B008: a `Depends(...)` default must not be
 # a function CALL) — same pattern as `require_chat_access` in
@@ -103,6 +108,7 @@ def _service() -> Any:
     from src.artifacts.service import service
     from src.artifacts.store import ArtifactsStoreUnavailable
 
+    pub_access.ensure_artifacts_enabled()
     try:
         return service()
     except ArtifactsStoreUnavailable as exc:
@@ -169,6 +175,13 @@ class ArtifactCreate(BaseModel):
     reader_menu_hidden: list[str] | None = None
     password: str | None = None
     design_system: str | None = None
+    content_system: str | None = Field(
+        default=None,
+        description=(
+            "The content system this document follows, as 'agnes/<slug>@<n>' (built in) or "
+            "'<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest."
+        ),
+    )
     queries: list[dict] | None = None
     # Wave 3: the version's summary and keywords (``src/artifacts/summaries.py``
     # enforces the bounds and normalization; the loose caps here only stop an
@@ -187,7 +200,21 @@ class VersionSubmit(BaseModel):
     title: str | None = Field(default=None, max_length=500)
     note: str | None = Field(default=None, max_length=500)
     base_version: int
-    design_system: str | None = None
+    design_system: str | None = Field(
+        default=None,
+        description=(
+            "The design system this version follows, as '<id-or-slug>@<n>' (stored as 'ds_<id>@<n>'). "
+            "Omitted keeps the base version's design system; null removes it; a value replaces it."
+        ),
+    )
+    content_system: str | None = Field(
+        default=None,
+        description=(
+            "The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. "
+            "Omitted keeps the base version's content system (re-verified against its pinned digest); "
+            "null removes it; a value replaces it."
+        ),
+    )
     queries: list[dict] | None = Field(
         default=None,
         description=(
@@ -237,6 +264,7 @@ class SettingsUpdate(BaseModel):
     instance_audience: Literal["everyone", "shared"] | None = None
     comments_open: bool | None = None
     comments_visible: bool | None = None
+    form_responses: bool | None = None
     readership_enabled: bool | None = None
     # Not a ``Literal`` (unlike ``status``/``instance_audience``): an invalid
     # value must reach the service so it comes back as the cataloged
@@ -327,14 +355,56 @@ def _normalized_tag_or_400(tag: str) -> str:
         raise HTTPException(status_code=400, detail={"error": "invalid_tag", "message": str(exc)}) from exc
 
 
-def _normalized_keyword_or_400(keyword: str) -> str | None:
+def _normalized_keyword_or_400(keyword: str) -> str:
     from src.artifacts.summaries import normalize_keywords
+    from src.artifacts.topics import normalize_topic
 
     try:
         normalized = normalize_keywords([keyword]) or []
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return normalized[0] if normalized else None
+    topic = normalize_topic(normalized[0]) if normalized else None
+    return topic or keyword
+
+
+def _list_filters(
+    user: Any,
+    *,
+    view: str,
+    tag: str | None,
+    keyword: str | None,
+    watching: bool,
+    made_by_agents: bool,
+) -> dict:
+    is_admin = pub_access._is_admin(user)
+    scope = pub_access.restricted_principal_scope(user)
+    if view == "instance" and not is_admin:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "admin_required", "message": "the instance-wide view is for admins"},
+        )
+    if scope is not None and (tag or watching or made_by_agents):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "person_only_filter",
+                "message": "labels, watching and made-by-my-agents are the person's own state, "
+                "not available to an agent or shared-session credential",
+            },
+        )
+    uid = human_id(user)
+    out: dict = {
+        "group_ids": pub_access._group_ids(uid),
+        "view": view,
+        "is_admin": is_admin,
+        "tag": _normalized_tag_or_400(tag) if tag else None,
+        "keyword": _normalized_keyword_or_400(keyword) if keyword else None,
+        "watching": watching,
+        "made_by_agents": made_by_agents,
+    }
+    if scope is not None:
+        out["principal_ids"], out["principal_agent_id"] = scope
+    return out
 
 
 #: Artifact fields only a manager (owner / Editor / admin) sees: who an expiry
@@ -364,6 +434,11 @@ def _principal_row(principal: Any, row: dict) -> dict:
     level = pub_access.effective_level(principal, out)
     if not pub_access.may_see_all_comments(level, out):
         out["open_comments"] = 0
+    out["capabilities"] = {
+        **out["capabilities"],
+        "edit": pub_access.at_least(level, "manage"),
+        "share": False,
+    }
     if not pub_access.at_least(level, "manage"):
         out["opens_total"] = out["opens_unique"] = None
         _drop_manager_only(out)
@@ -386,6 +461,10 @@ def list_artifacts(
     tag: str | None = Query(default=None, max_length=200),
     keyword: str | None = Query(default=None, max_length=200),
     owner: str | None = Query(default=None, max_length=200),
+    agent: str | None = Query(default=None, max_length=200),
+    id: str | None = Query(default=None, max_length=200),
+    made_by_agents: bool = False,
+    watching: bool = False,
     has_live_data: bool | None = None,
     include_trashed: bool = True,
     sort: ListSort | None = None,
@@ -411,41 +490,25 @@ def list_artifacts(
     Each row adds ``owner_name``, ``owner_email``, ``via_group_ids``,
     ``open_comments``, ``opens_total``/``opens_unique``
     (``null`` unless readership is on and the caller may see it),
-    ``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``.
+    ``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,
+    ``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and
+    ``created_by_agent_name``. ``keyword`` matches the normalized topic;
+    ``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the
+    caller's own artifacts made by an agent, ``watching`` the ones the
+    caller watches. ``id`` is an exact artifact id, still subject to the
+    caller's visibility. A restricted principal gets ``400 person_only_filter``
+    for ``tag``, ``watching`` and ``made_by_agents``.
     """
     uid = human_id(user)
-    is_admin = pub_access._is_admin(user)
     scope = pub_access.restricted_principal_scope(user)
-    narrowed = {} if scope is None else {"principal_ids": scope[0], "principal_agent_id": scope[1]}
     searching = bool(q and q.strip())
     sort = sort or ("relevance" if searching else "updated")
     if searching and svc.repo.has_stale_index():
         enqueue_index()
-    if view == "instance" and not is_admin:
-        raise HTTPException(
-            status_code=403,
-            detail={"error": "admin_required", "message": "the instance-wide view is for admins"},
-        )
-    if tag and scope is not None:
-        # Personal tags are the person's private state; a restricted
-        # principal never sees them (``my_tags`` is redacted), so it cannot
-        # filter by them either — a count would reveal the label. The
-        # repository also keeps them out of ``q`` for a principal.
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "error": "tag_filter_person_only",
-                "message": "filtering by personal tags is available to the person only",
-            },
-        )
+    filters = _list_filters(user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents)
     rows, total = svc.repo.list_view(
         uid,
-        group_ids=pub_access._group_ids(uid),
-        view=view,
-        is_admin=is_admin,
         q=q,
-        tag=_normalized_tag_or_400(tag) if tag else None,
-        keyword=_normalized_keyword_or_400(keyword) if keyword else None,
         status=status,
         include_trashed=include_trashed,
         has_live_data=has_live_data,
@@ -453,16 +516,30 @@ def list_artifacts(
         limit=limit,
         offset=offset,
         owner=owner,
-        **narrowed,
+        agent=agent,
+        artifact_id=id,
+        **filters,
     )
+    from app.instance_config import artifact_chat_enabled
+
+    is_admin = pub_access._is_admin(user)
+    ask_agnes = artifact_chat_enabled()
     for row in rows:
+        row["head_topics"] = row_topics(row.get("head_keywords"))
+        row["all_topics"] = row_topics(row.get("head_keywords"), limit=None)
         row["search_snippet"] = snippet_html(row.get("search_snippet"))
         # ``caller_edits`` is the PERSON's Editor-or-better on the row (the
         # repository's ``_EDITS``); a restricted principal is narrowed again
         # by its own level in ``_principal_row`` — the same manage-or-better
         # rule the detail applies to its ``effective_level``. A row that does
         # not say fails CLOSED: the fields are dropped, never shown by default.
-        if not row.pop("caller_edits", False):
+        edits = bool(row.pop("caller_edits", False))
+        row["capabilities"] = {
+            "edit": edits,
+            "share": is_admin or row.get("owner_user_id") == uid,
+            "ask_agnes": ask_agnes,
+        }
+        if not edits:
             _drop_manager_only(row)
     if scope is not None:
         rows = [_principal_row(user, row) for row in rows]
@@ -473,6 +550,45 @@ def list_artifacts(
         "offset": offset,
         "view": view,
     }
+
+
+@router.get("/facets", response_model=ArtifactFacetsResponse, response_model_exclude_unset=True)
+def list_facets(
+    view: ListView = "all",
+    status: Literal["draft", "final", "trashed"] | None = None,
+    q: str | None = Query(default=None, max_length=200),
+    tag: str | None = Query(default=None, max_length=200),
+    keyword: str | None = Query(default=None, max_length=200),
+    owner: str | None = Query(default=None, max_length=200),
+    agent: str | None = Query(default=None, max_length=200),
+    made_by_agents: bool = False,
+    watching: bool = False,
+    has_live_data: bool | None = None,
+    include_trashed: bool = True,
+    user: Any = Depends(get_current_user),
+    svc: Any = Depends(_service),
+) -> dict:
+    """Counts for the list's sidebar, over exactly the rows ``GET /api/artifacts`` would page.
+
+    Takes the same filters as the list. Every count (topics, owners, agents,
+    ``made_by_my_agents``, ``my_labels``, ``total``) honours all of them; the
+    ``status`` counts ignore ``status`` and ``include_trashed`` so every state
+    shows at once. Topics are the head version's keywords, normalized, top 20,
+    counted per distinct artifact. ``my_labels`` is the caller's private labels
+    and is ``null`` for an agent or shared-session credential.
+    """
+    uid = human_id(user)
+    filters = _list_filters(user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents)
+    return svc.repo.list_view_facets(
+        uid,
+        q=q,
+        status=status,
+        include_trashed=include_trashed,
+        has_live_data=has_live_data,
+        owner=owner,
+        agent=agent,
+        **filters,
+    )
 
 
 @router.get("/tags", response_model=ArtifactTagsResponse, response_model_exclude_unset=True)
@@ -583,6 +699,7 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
             reader_menu_hidden=body.reader_menu_hidden,
             password=body.password,
             design_system_ref=body.design_system,
+            content_system_ref=body.content_system,
             queries=body.queries,
             summary=body.summary,
             keywords=body.keywords,
@@ -724,7 +841,8 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
             note=body.note,
             base_version=body.base_version,
             title=body.title,
-            design_system_ref=body.design_system,
+            design_system_ref=RefChange.from_request(body.model_fields_set, "design_system", body.design_system),
+            content_system_ref=RefChange.from_request(body.model_fields_set, "content_system", body.content_system),
             queries=body.queries,
             summary=body.summary,
             keywords=body.keywords,
@@ -890,7 +1008,11 @@ def get_links(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -
 def get_context(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """One-hop graph around the artifact: nodes and edges over the links the caller may read."""
     user, pub, _level = ctx
-    return links_view.context_graph(svc.repo, user, pub)
+    try:
+        decisions = svc.decisions.repo.list_for_graph(pub["id"], links_view.MAX_CONTEXT_DECISIONS)
+    except RequiresPostgresBackend:
+        decisions = []
+    return links_view.context_graph(svc.repo, user, pub, decisions)
 
 
 @router.post(

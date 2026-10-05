@@ -15,7 +15,7 @@ the Hub's Keboola-Storage-backed ``DesignSystemStore``/``DesignSystemMeta``/
 ``DesignSystemVersion`` are out of scope for Task 4 (Artifacts' PG-only
 persistence for design systems is a later task). ``Settings`` is replaced by
 :class:`DesignLimits`, a pure dataclass with the fourteen
-``artifacts.limits.design_systems.*`` keys (see
+``artifacts.design_systems.*`` keys (see
 ``app.instance_config.artifacts_limits()``), and one new rule is added
 that the Hub never needed: component ``html``/``css`` must not carry
 executable content (``<script>``, an ``on*=`` handler, a ``javascript:``

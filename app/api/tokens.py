@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from app.auth.dependencies import require_session_token, get_current_user, _get_db
 from app.auth.jwt import create_access_token
+from app.auth.pat_resolver import TELEMETRY_SCOPE
 
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -123,14 +124,14 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
         raise HTTPException(status_code=400, detail="name is required")
     if payload.surface not in ("all", "stack"):
         raise HTTPException(status_code=400, detail="surface must be 'all' or 'stack'")
-    if payload.expires_in_days is None and payload.ttl_seconds is None:
+    if payload.expires_in_days is None and payload.ttl_seconds is None and payload.scope != TELEMETRY_SCOPE:
         raise HTTPException(
             status_code=400,
             detail=f"A token must expire: set expires_in_days (at most {_MAX_PAT_TTL_DAYS})",
         )
     if payload.expires_in_days is not None and payload.expires_in_days <= 0:
         raise HTTPException(status_code=400, detail="expires_in_days must be a positive integer")
-    if payload.ttl_seconds is None and payload.expires_in_days > _MAX_PAT_TTL_DAYS:
+    if payload.ttl_seconds is None and payload.expires_in_days is not None and payload.expires_in_days > _MAX_PAT_TTL_DAYS:
         raise HTTPException(status_code=400, detail=f"expires_in_days must not exceed {_MAX_PAT_TTL_DAYS} (1 year)")
     if payload.ttl_seconds is not None and payload.ttl_seconds <= 0:
         raise HTTPException(status_code=400, detail="ttl_seconds must be a positive integer")
@@ -140,7 +141,10 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
             detail=f"ttl_seconds must not exceed {_MAX_PAT_TTL_SECONDS} ({_MAX_PAT_TTL_DAYS} days)",
         )
 
-    if payload.ttl_seconds is not None:
+    never_expires = payload.scope == TELEMETRY_SCOPE and payload.expires_in_days is None and payload.ttl_seconds is None
+    if never_expires:
+        expires_delta = timedelta(0)
+    elif payload.ttl_seconds is not None:
         expires_delta = timedelta(seconds=payload.ttl_seconds)
     else:
         expires_delta = timedelta(days=payload.expires_in_days)
@@ -150,7 +154,7 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
     if payload.scope == "bootstrap-analyst":
         expires_delta = min(expires_delta, timedelta(hours=1))
 
-    expires_at = datetime.now(timezone.utc) + expires_delta
+    expires_at = None if never_expires else datetime.now(timezone.utc) + expires_delta
 
     repo = access_token_repo()
     token_id = str(uuid.uuid4())
@@ -161,6 +165,7 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
         token_id=token_id,
         typ="pat",
         expires_delta=expires_delta,
+        omit_exp=never_expires,
         extra_claims={"scope": payload.scope},
     )
     # Prefix: first 8 chars of the jti (UUID) — uniquely identifies the token in UI
@@ -183,7 +188,7 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
         name=payload.name.strip(),
         prefix=prefix,
         token=jwt_token,  # returned EXACTLY ONCE; never retrievable again
-        expires_at=str(expires_at),
+        expires_at=None if expires_at is None else str(expires_at),
         created_at=str(datetime.now(timezone.utc)),
     )
 

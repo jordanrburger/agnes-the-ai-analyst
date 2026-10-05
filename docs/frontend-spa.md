@@ -23,7 +23,7 @@ flip is what turns them on for a page.
 
 | Path | What lives there |
 |---|---|
-| `web/spa-routes.json` | The route list. One entry per SPA-capable path: `path`, `spa` (flag), `title`, `chrome`, `guard`, `admin`, `stylesheets`, `section_tabs` (opt-in bool; the server resolves the section's tab strip into the bootstrap for that entry's own path), `legacy` (default `true`; `false` for a page built in React that never had a Jinja rendering, so the gates skip its twin comparison and it needs no `web/mirrors.json` entry). Read by `app/web/spa.py` at import. |
+| `web/spa-routes.json` | The route list. One entry per SPA-capable path: `path`, `spa` (flag), `title`, `chrome`, `guard` (a zero-argument feature switch from `GUARDS`; off redirects to `/`), `access` (a per-user check from `ACCESS` in `app/web/spa.py`, e.g. `wallet` for Admins and Agent Wallet grant holders; a refused user gets `403`), `admin`, `stylesheets`, `section_tabs` (opt-in bool; the server resolves the section's tab strip into the bootstrap for that entry's own path), `detail_back` (a `detail_back()` kind such as `data_package`; the server resolves the detail page's back link, honouring `named_browse_destinations`, into the bootstrap — read it with `detailBackFor`), `legacy` (default `true`; `false` for a page built in React that never had a Jinja rendering, so the gates skip its twin comparison and it needs no `web/mirrors.json` entry). Read by `app/web/spa.py` at import. |
 | `app/web/spa.py` | Shell router: `/path` (when `spa: true`), bootstrap JSON, Vite manifest → `<script>`/`<link>` tags. |
 | `app/web/templates/spa_shell_admin.html`, `spa_shell.html` | The two shells. Never put page copy here. |
 | `web/src/routes/**` | TanStack file routes. `web/src/routeTree.gen.ts` is generated — commit it, never edit it. |
@@ -36,8 +36,7 @@ flip is what turns them on for a page.
 Steps 3, 5, 6 and 7 are the *migration* path: they exist because the page
 already renders from Jinja. **A brand-new page has no Jinja twin**, so it takes
 a shorter route: step 2 declares `"spa": true, "legacy": false` straight away,
-its CSS is written in the React feature instead of extracted from a template
-(step 3), nothing is registered under `/_legacy` and no page test is
+it has no template CSS to leave behind (step 3), nothing is registered under `/_legacy` and no page test is
 re-pointed at it (steps 5 and 6), and there is no second head to mirror
 (step 7). What remains is: type the API (1), add the route entry (2), write
 the page (4), add a shell test and run the gates (the tail of 6).
@@ -53,11 +52,22 @@ PR rather than letting it land ungated.
    `pnpm --dir web gen:api`; commit both generated files.
 2. **Add the route entry** to `web/spa-routes.json` with `"spa": false`, the
    page's `<title>` text, `chrome`, the flag-guard name (a key in
-   `app/web/spa.py`'s `GUARDS`) and the page stylesheets it needs.
-3. **Extract the page's `<style>` block** (if any) to
-   `app/web/static/css/<page>.css`, link it from the Jinja template and list
-   it in `stylesheets`. Run `tests/test_design_system_contract.py` — the
-   extracted CSS is now subject to the raw-hex guard.
+   `app/web/spa.py`'s `GUARDS`), and no `stylesheets`.
+3. **Leave the page's CSS with the Jinja template.** The React page is styled
+   by `@keboola/design` components and `web/src/patterns`, never by the
+   template's extracted `<style>` block: a card is DS `Card`, a select is
+   `field.SelectField`, a button is `Button`, a table is `Table` or the
+   `IndexBody` pattern. Two guards hold this, both fed by
+   `web/design-system-baseline.json`: ESLint refuses a native `<select>`,
+   `<input>`, `<button>`, `<table>` or `<textarea>` and any `.css` import in
+   `web/src/routes/` and `web/src/features/`, and
+   `web/src/design-system-baseline.test.ts` refuses a `stylesheets` entry the
+   baseline does not already hold and a native element beyond the count the
+   baseline records for its file. The baseline lists only the pages that
+   predate the guard and only shrinks; when you migrate one, lower or drop its
+   entries and the totals in the test. A look the DS and the patterns cannot
+   produce is a pattern change (`.claude/rules/frontend-patterns.md`) and is
+   reported to #3131, not hand-styled in the feature.
 4. **Compose the route from an archetype** in `web/src/patterns/`
    (`IndexPage`, `DetailPage`, `FormPage`) — a route file is data hooks plus
    one archetype, never hand-built layout (`.claude/rules/frontend-patterns.md`).
@@ -330,10 +340,13 @@ vocabulary itself:
   ~10 kB gzip in the shared `patterns-*.js` chunk (see budget below) for a
   single, conditionally-rendered banner — not worth the bundle cost for the
   lowest-traffic archetype part.
-- **`FacetFilter`**'s entire button/menu/chip vocabulary is untouched — it is
-  tightly coupled to `filter_toolbar.css`'s dense pill chrome and bespoke
-  submenu-positioning math; DS `Button` has no equivalent density token, so
-  swapping would fight the library rather than use it.
+- **`FacetFilter`**'s entire button/menu/chip vocabulary is untouched — it
+  keeps the dense pill chrome and bespoke submenu-positioning math of the
+  Jinja filter toolbar; DS `Button` has no equivalent density token, so
+  swapping would fight the library rather than use it. The pattern ships
+  those `.fbar-*` rules itself in `patterns.css`, so a flipped page renders
+  the toolbar, menu, category popovers and chips without a `stylesheets`
+  entry for `css/filter_toolbar.css`.
 - **`PageHeader`** is untouched — its breadcrumb/action-cap/overflow contract
   has no matching DS component.
 - **`Modal`** (the DS component, not `ConfirmAction`'s bespoke markup) was

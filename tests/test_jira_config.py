@@ -186,3 +186,69 @@ def test_scripts_refuse_when_unconfigured(instance_yaml):
 
     with pytest.raises(ValueError, match="jira.domain, jira.email, jira/api_token"):
         backfill_sla.load_config()
+
+
+def test_parquet_dir_defaults_to_the_served_extract_layout(monkeypatch, tmp_path):
+    monkeypatch.delenv("JIRA_PARQUET_DIR", raising=False)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    assert jira_config.parquet_dir() == tmp_path / "extracts" / "jira" / "data"
+
+
+def test_parquet_dir_keeps_an_explicit_override(monkeypatch, tmp_path):
+    monkeypatch.setenv("JIRA_PARQUET_DIR", str(tmp_path / "legacy"))
+    assert jira_config.parquet_dir() == tmp_path / "legacy"
+
+
+def test_project_reads_instance_yaml_before_env(instance_yaml, monkeypatch):
+    monkeypatch.setenv("JIRA_PROJECT", "ENVPROJ")
+    assert jira_config.resolve_setting("project") == ("ENVPROJ", "env")
+    instance_yaml["jira"] = {"project": "SUPPORT"}
+    assert jira_config.resolve_setting("project") == ("SUPPORT", "config")
+
+
+@pytest.mark.parametrize("source", ["yaml", "env"])
+def test_a_malformed_project_key_is_refused_from_any_source(instance_yaml, monkeypatch, source):
+    injected = 'SUP" OR project = "X'
+    if source == "yaml":
+        instance_yaml["jira"] = {"project": injected}
+    else:
+        monkeypatch.setenv("JIRA_PROJECT", injected)
+    with pytest.raises(ValueError, match="not a Jira project key"):
+        jira_config.project_key()
+
+
+def test_consistency_config_refuses_a_malformed_project(instance_yaml):
+    from connectors.jira.scripts import consistency_check
+
+    instance_yaml["jira"] = {"domain": "x.atlassian.net", "email": "bot@example.com", "project": "a b"}
+    _store("api_token", "vault-token")
+    with pytest.raises(ValueError, match="not a Jira project key"):
+        consistency_check.Config.from_env()
+
+
+def test_parquet_dir_follows_the_orchestrators_data_dir_and_is_absolute(monkeypatch, tmp_path):
+    from app.utils import get_data_dir
+
+    monkeypatch.delenv("JIRA_PARQUET_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.chdir(tmp_path)
+    resolved = jira_config.parquet_dir()
+    assert resolved.is_absolute()
+    assert resolved == (get_data_dir() / "extracts" / "jira" / "data").resolve()
+    monkeypatch.setenv("JIRA_PARQUET_DIR", "relative/parquet")
+    assert jira_config.parquet_dir() == tmp_path / "relative" / "parquet"
+
+
+def test_webhook_writer_and_poll_share_the_data_dir_default(monkeypatch):
+    import importlib
+
+    from connectors.jira import incremental_transform
+
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.delenv("JIRA_PARQUET_DIR", raising=False)
+    reloaded = importlib.reload(incremental_transform)
+    try:
+        assert reloaded.DEFAULT_OUTPUT_DIR.resolve() == jira_config.parquet_dir()
+    finally:
+        monkeypatch.undo()
+        importlib.reload(incremental_transform)
