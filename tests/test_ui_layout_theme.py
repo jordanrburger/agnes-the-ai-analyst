@@ -1628,39 +1628,16 @@ class TestRailHelpMenuAndAccountMenu:
         reveal = css.split('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open {', 1)[1]
         assert "opacity: 1;" in reveal.split("}", 1)[0]
 
-    def test_the_flyout_suppresses_the_hover_peek_with_a_gate_of_its_own(self, web_client):
-        """An open flyout and the hover peek cannot both happen.
-
-        The flyout is a DOM descendant of the <nav>, so `.rail:hover` matches
-        while the pointer is inside the panel — ungated, the column peeks open
-        to 240px underneath the thing it is displaying.
-
-        The gate has to be its own class. Reusing `.rail-no-peek` was tried and
-        is wrong: rail_toggle.js owns that one and REMOVES it on the next
-        pointermove outside the rail, and the flyout opens beside the rail, so
-        moving the pointer onto the panel is exactly such a move — the other
-        owner strips the suppression on the way to the thing it protects. Two
-        writers, one class, opposite lifetimes.
-
-        `:where()` keeps the added specificity at zero, which every peek rule
-        depends on: the `:focus-within`-only rule that follows the hover rules
-        is silently outranked the moment one of them gains a class."""
+    def test_an_open_flyout_needs_no_peek_gate(self, web_client):
         css = web_client.get("/static/css/rail.css").text
-        peek_rules = [
-            ln for ln in css.split("\n")
-            if "html[data-ui-layout=" in ln and ":not(.rail-no-peek)" in ln
-        ]
-        assert peek_rules, "no peek rules found — this guard has lost its subject"
-        ungated = [ln for ln in peek_rules if ":where(:not(.rail-flyout-open))" not in ln]
-        assert not ungated, f"peek rules missing the flyout gate: {ungated[:3]}"
-        # …and the module sets that class, not the toggle's.
         js = Path("app/web/static/js/rail_menu.js").read_text()
-        assert 'classList.toggle("rail-flyout-open", open)' in js
-        assert 'classList.toggle("rail-no-peek"' not in js
+        assert "rail-flyout-open" not in css
+        assert "rail-flyout-open" not in js
+        assert "rail-no-peek" not in css
 
     def test_help_names_itself_in_the_collapsed_strip(self, web_client, admin_cookie):
         css = web_client.get("/static/css/rail.css").text
-        assert ":where(:not(.rail-flyout-open)):is(:hover, :focus-within) .rail-i-label" in css
+        assert ".rail-i:hover .rail-i-label," in css
         assert ".rail-help-btn:hover .rail-i-label" not in css
         rail = self._rail(web_client, admin_cookie)
         help_row = rail.split('id="railHelpTrigger"', 1)[1].split("</button>", 1)[0]
@@ -1814,18 +1791,6 @@ class TestRailBrandMark:
         assert 'html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-full,' in css
         strip = css.split('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-mark {', 1)[1].split("}", 1)[0]
         assert "visibility: visible" in strip
-        # …and peeked open, back to the lockup. Both halves, or the strip would
-        # show the lockup AND the mark at once.
-        peek_sel = (
-            'html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek)'
-            ":where(:not(.rail-flyout-open)):is(:hover, :focus-within) .rail-logo-mark {"
-        )
-        peek = css.split(peek_sel, 1)[1].split("}", 1)[0]
-        assert "visibility: hidden" in peek
-        assert (
-            'html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek)'
-            ":where(:not(.rail-flyout-open)):is(:hover, :focus-within) .rail-logo-full," in css
-        )
 
     def test_a_mark_given_as_an_img_is_sized_like_an_svg_one(self, web_client):
         """`logo_mark_svg` is pasted HTML, and operators paste an
@@ -1851,7 +1816,7 @@ class TestRailBrandMark:
             "transition: none;", 1
         )[0]
         for half in ("rail-logo-full", "rail-logo-mark"):
-            assert block.count(half) == 2, f"{half} must be listed in both directions"
+            assert half in block, f"{half} must be listed"
 
 
 class TestRailChatsDestination:
@@ -1966,14 +1931,6 @@ class TestRailChatsDestination:
         )[0]
         assert "height: var(--rail-row-h)" in unfold
         assert "visibility: visible" in unfold
-        # A peeked rail is showing the lists, so the stand-in folds again.
-        peek = css.split(
-            'html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek)'
-            ":where(:not(.rail-flyout-open)):is(:hover, :focus-within) .rail-i--collapsed-only {",
-            1,
-        )[1].split("}", 1)[0]
-        assert "height: 0" in peek
-        assert "visibility: hidden" in peek
 
     def test_an_admin_page_swaps_the_conversation_zone_for_the_admin_menu(self, web_client, admin_cookie, monkeypatch):
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")

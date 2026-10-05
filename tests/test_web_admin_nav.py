@@ -60,12 +60,7 @@ RAIL_HTML = Path("app/web/templates/_app_rail.html").read_text(encoding="utf-8")
 FILTER_TOOLBAR_CSS = Path("app/web/static/css/filter_toolbar.css").read_text(encoding="utf-8")
 ADMIN_NAV_JS = Path("app/web/static/js/admin/admin_nav.js").read_text(encoding="utf-8")
 RAIL_TOGGLE_JS = Path("app/web/static/js/rail_toggle.js").read_text(encoding="utf-8")
-# The compound that fires the collapsed rail's peek, named once so the guards
-# below assert on the BEHAVIOUR rather than on a literal that has now been
-# rewritten three times (`.rail-no-peek` for the collapse that just happened,
-# then a hover-only gate for the pages carrying the admin secondary nav, then
-# `.rail-strip-only` when that gate proved reachable by clicking the search box).
-PEEK_TRIGGER = ":where(:not(.rail-flyout-open)):is(:hover, :focus-within)"
+ADMIN_NAV_HTML = Path("app/web/templates/_admin_nav.html").read_text(encoding="utf-8")
 
 # Routes deliberately outside the sidebar's scope — see admin_nav.py's module
 # docstring for why each is excluded.
@@ -949,9 +944,8 @@ class TestRailCollapsePreference:
 
 class TestRailCollapseCss:
     """CSS contract for the collapsed rail — everything the markup-level
-    tests above can't see (hover/focus peek expansion, the overlay-not-reflow
-    body clearance, the ≤1024px reflow staying untouched, reduced motion,
-    the hover-delay on open, and the hover-capable/touch split on the
+    tests above can't see (the body clearance, the ≤1024px reflow staying
+    untouched, reduced motion, and the hover-capable/touch split on the
     logo-row toggle)."""
 
     def _desktop_block(self) -> str:
@@ -998,60 +992,56 @@ class TestRailCollapseCss:
         # — it is switched off there rather than left to render inertly.
         assert 'html[data-ui-layout="rail"] .rail-toggle {\n        display: none;' in narrow
 
-    def test_collapsed_width_and_peek_triggers(self) -> None:
+    def test_collapsed_width_and_no_hover_expansion(self) -> None:
         block = self._desktop_block()
         assert 'html[data-ui-layout="rail"] .rail.rail-icon-mode {' in block
         assert "width: 56px;" in block
-        # Hover and keyboard :focus-within both peek it open — no separate
-        # "pinned open" class any more (clicking the toggle persists the
-        # preference instead, which removes .rail-icon-mode outright).
-        assert PEEK_TRIGGER + " {" in block
-        assert "rail-pinned-open" not in RAIL_CSS
-        assert "width: 240px;" in block
+        css = re.sub(r"/\*.*?\*/", "", RAIL_CSS, flags=re.S)
+        widening = re.findall(r"\.rail-icon-mode[^{,]*:(?:hover|focus-within)[^{,]*\{[^}]*\bwidth:\s*240px", css)
+        assert not widening, widening
+        for gone in ("rail-no-peek", "rail-flyout-open", "rail-pinned-open"):
+            assert gone not in RAIL_CSS, gone
+            assert gone not in RAIL_TOGGLE_JS, gone
+        assert "releasePeek" not in RAIL_TOGGLE_JS
+        assert "Pin navigation open" not in RAIL_TOGGLE_JS
 
-    def test_hover_open_delay_close_is_instant(self) -> None:
-        """~120ms delay on the way OPEN (an accidental pointer pass-through
-        shouldn't peek it); the collapsed rule carries no delay, so closing
-        on mouse-leave is instant."""
-        block = self._desktop_block()
-        collapsed = block.split('html[data-ui-layout="rail"] .rail.rail-icon-mode {', 1)[1].split("}", 1)[0]
-        assert "ease) 0s" in collapsed
-        # Matched by shape rather than by the literal selector: the peek rules
-        # also carry a `:not(.rail-no-peek)` gate (see the peek-suppression test
-        # below), and pinning the exact string made this fail for a change that
-        # left its actual invariant — delayed open, instant close — intact.
-        peek = re.search(
-            r'html\[data-ui-layout="rail"\] \.rail\.rail-icon-mode\S*:is\(:hover\S*, :focus-within\) \{([^}]*)\}',
-            block,
-        )
-        assert peek, "no rule peeks the collapsed rail open"
-        assert "width: 240px" in peek.group(1)
-        assert "ease) .12s" in peek.group(1)
-
-    def test_the_peek_outranks_the_bottom_docked_bars(self) -> None:
-        """A peeked rail floats 184px over the page without the page's
-        clearance changing — so it lands under `.fbar-dock` / `.ch-bulk`
-        (fixed, z-index 55, correctly above the rail's own 40 in the settled
-        states where the two never share a pixel). The toolbar card and its
-        frosted veil painted over the rail's rows. Raised for the peek only,
-        and it must outlast the collapse: dropping the z-index on mouse-leave
-        while the width is still animating replays the overlap for 160ms."""
-        block = self._desktop_block()
-        peek = re.search(
-            r'html\[data-ui-layout="rail"\] \.rail\.rail-icon-mode\S*:is\(:hover\S*, :focus-within\) \{([^}]*)\}',
-            block,
-        )
-        assert peek
-        z = re.search(r"z-index:\s*(\d+)", peek.group(1))
-        assert z, "the peek must raise the rail's stacking order"
+    def test_hovering_a_row_names_it_in_a_label_beside_the_strip(self) -> None:
+        css = re.sub(r"/\*.*?\*/", "", self._desktop_block(), flags=re.S)
+        chip = re.search(r"\.rail-i:hover \.rail-i-label,\s*[^{]*\.rail-i:focus-visible \.rail-i-label \{([^}]*)\}", css)
+        assert chip, "no label chip for a hovered or focused row in the collapsed strip"
+        body = chip.group(1)
+        assert "position: absolute;" in body
+        assert "left: calc(100% + 6px);" in body
+        assert "pointer-events: none;" in body
+        assert "z-index: var(--rail-z-chip);" in body
+        selector = css[: chip.start(1)].rsplit("}", 1)[-1]
+        assert ":not(.rail-menu-open)" in selector, "a chip must not paint over an open rail menu"
+        assert ":not(:has(.is-flyout))" in selector, "a chip must not paint over an open admin flyout"
+        z = int(RAIL_CSS.split("--rail-z-chip:", 1)[1].split(";", 1)[0])
         dock = re.search(r"z-index:\s*(\d+)", FILTER_TOOLBAR_CSS.split(".fbar-dock {", 1)[1])
-        assert dock, "the dock lost its z-index — this guard has nothing to compare against"
-        assert int(z.group(1)) > int(dock.group(1)), f"peek z-index {z.group(1)} must beat the dock's {dock.group(1)}"
-        collapsed = block.split('html[data-ui-layout="rail"] .rail.rail-icon-mode {', 1)[1].split("}", 1)[0]
-        assert "z-index 0s linear var(--ds-motion-fast" in collapsed, (
-            "the collapsed state must delay the z-index step-down until the width has finished"
-        )
+        assert dock
+        assert z > int(dock.group(1)), "the chip must float above the bottom-docked toolbar"
 
+    def test_conversations_reach_the_strip_through_the_chat_flyout(self) -> None:
+        icon_mode_section = RAIL_CSS.split("── Collapsed rail")[1].split("Small + tablet screens")[0]
+        assert ".rail-icon-mode .rail-history" in icon_mode_section
+        assert ".rail-icon-mode .rail-history.is-open .rail-history-panel" in icon_mode_section
+
+    def test_admin_sections_open_as_a_flyout_in_the_strip(self) -> None:
+        css = re.sub(r"/\*.*?\*/", "", self._desktop_block(), flags=re.S)
+        flyout = css.split(".rail.rail-icon-mode .rail-admin-group.is-flyout > .rail-admin-group__body {", 1)[1].split("}", 1)[0]
+        assert "display: flex;" in flyout
+        assert "position: absolute;" in flyout
+        assert "left: calc(100% + 14px);" in flyout
+        assert "z-index: var(--rail-z-popover);" in flyout
+        docs = css.split(".rail.rail-icon-mode .rail-admin-group--docs.is-flyout > .rail-admin-group__body {", 1)[1].split("}", 1)[0]
+        assert "bottom: -6px;" in docs, "API docs sits at the foot, so its flyout grows upward"
+        sections = css.split(".rail.rail-icon-mode .rail-admin-nav__sections {", 1)[1].split("}", 1)[0]
+        assert "overflow: visible;" in sections, "the scroll clip would cut the flyout off at the strip's edge"
+        assert "is-flyout" in ADMIN_NAV_JS
+        assert 'classList.contains("rail-icon-mode")' in ADMIN_NAV_JS
+        assert '"Escape"' in ADMIN_NAV_JS
+        assert ADMIN_NAV_HTML.count('class="rail-admin-group__title" aria-hidden="true"') == 2
     def test_both_widths_animate_and_the_page_moves_with_them(self) -> None:
         """The toggle animates in BOTH directions, and the page's clearance
         travels with the rail rather than snapping ahead of it.
@@ -1071,57 +1061,6 @@ class TestRailCollapseCss:
         # Same duration token on both, so the two edges can't drift apart.
         assert "--ds-motion-fast" in base and "--ds-motion-fast" in clearance
 
-    def test_peek_is_suppressed_for_the_collapse_that_just_happened(self) -> None:
-        """`#rail-toggle` lives inside the rail and Cmd+\\ can fire while the
-        pointer rests on it, so `:hover` / `:focus-within` kept the peek open
-        through a collapse: `body` reflowed to the 56px clearance while the rail
-        stayed 240px wide on top of it, and nothing looked collapsed until the
-        caller wandered off. Every peek rule is gated on `:not(.rail-no-peek)`,
-        which rail_toggle.js parks on the rail for exactly that window."""
-        peeks = re.findall(r"\.rail\.rail-icon-mode(:not\(\.rail-no-peek\))?\S*:is\(:hover, :focus-within\)", RAIL_CSS)
-        assert peeks, "no peek rules found"
-        assert all(peeks), "a peek rule is missing its :not(.rail-no-peek) gate — a collapse can stall open on it"
-        # The class is inert on its own: it must never carry declarations of
-        # its own, or it becomes a third rail state instead of a suppression.
-        assert not re.search(r"\.rail-no-peek\s*\{", RAIL_CSS)
-        # …and it has to be released, or the rail is left permanently un-peekable.
-        assert "rail-no-peek" in RAIL_TOGGLE_JS
-        assert "function releasePeek" in RAIL_TOGGLE_JS
-        assert "pointermove" in RAIL_TOGGLE_JS, "release must not rely on mouseleave alone (the rail shrinks away)"
-
-    def test_the_column_opens_before_anything_inside_it_appears(self) -> None:
-        """The sequence the whole peek depends on: width first, content second,
-        and the reverse on the way out.
-
-        The width carries a 120ms opening delay (anti pass-through); every reveal
-        trails it on one shared token, so the column is already moving before a
-        label, the conversation list or the collapse toggle starts to appear —
-        and none of them can out-run it. The close token is shorter and undelayed,
-        so content releases while the column is still wide."""
-        assert "--rail-peek-text-delay:" in RAIL_CSS
-        assert "--rail-peek-text-out:" in RAIL_CSS
-        reveal = float(RAIL_CSS.split("--rail-peek-text-delay:", 1)[1].split(";", 1)[0].strip().rstrip("s"))
-        out = float(RAIL_CSS.split("--rail-peek-text-out:", 1)[1].split(";", 1)[0].strip().rstrip("s"))
-        assert reveal > 0.12, "the reveal must trail the width's 120ms opening delay, not race it"
-        assert out <= reveal, "closing must not linger longer than opening — content leads on the way out"
-
-        # Every rule that reveals something uses the token, none a hardcoded
-        # delay: the labels, the conversation region AND the collapse toggle,
-        # which is content too and used to appear at t=0 on its own trigger.
-        block = self._desktop_block()
-        reveals = [
-            rule
-            for rule in re.findall(r"\.rail-icon-mode[^{]*(?::hover|:focus-within)[^{]*\{[^}]*\}", block)
-            if "opacity: 1;" in rule
-        ]
-        assert len(reveals) >= 3, reveals
-        for rule in reveals:
-            # The orb's restore is the one opacity flip with nothing to reveal —
-            # it is already on screen; the peek only undoes the touch swap.
-            if ".rail-logo-row .rail-logo" in rule:
-                continue
-            assert "var(--rail-peek-text-delay)" in rule, rule
-
     def test_body_clearance_is_the_icon_width_and_constant(self) -> None:
         """The 56px reservation must NOT change on hover/focus — the peeked
         rail is an overlay, so the page's own layout never moves."""
@@ -1131,20 +1070,6 @@ class TestRailCollapseCss:
         # No hover/focus-conditioned body rule anywhere in the file.
         assert re.search(r"body:has\(\.rail\.rail-icon-mode[^)]*\)\s*:is\(", RAIL_CSS) is None
         assert "hover, .rail-icon-mode" not in RAIL_CSS  # no accidental body-level hover selector
-
-    def test_css_gates_the_conversation_region_on_both_states(self) -> None:
-        """The conversation region is the one entry in the collapse hide-list
-        that is not merely a label: its rows are text end to end and have no
-        icon form. So it is hidden while COLLAPSED and restored when
-        PEEKED/EXPANDED, and both halves must exist — a hide with no matching
-        restore would leave the peeked rail without the conversations that
-        are the whole reason to peek it."""
-        icon_mode_section = RAIL_CSS.split("── Collapsed rail")[1].split("Small + tablet screens")[0]
-        assert ".rail-icon-mode .rail-history" in icon_mode_section
-        expanded = PEEK_TRIGGER + " .rail-history"
-        assert expanded in icon_mode_section
-        # The restore must come AFTER the hide, or the cascade drops it.
-        assert icon_mode_section.index(".rail-icon-mode .rail-history") < icon_mode_section.index(expanded)
 
     def test_onboarding_row_never_needs_a_height_override_in_icon_mode(self) -> None:
         """The onboarding row's icon IS the progress ring, a fixed size in
@@ -1188,33 +1113,6 @@ class TestRailCollapseCss:
         # guards (0s duration, delayed), or it flips at the wrong end and the
         # fade it is protecting never renders.
         assert re.search(r"visibility 0s[^;]*var\(--rail-peek-text-out\)", hide)
-
-    def test_nothing_discrete_flips_on_peek(self) -> None:
-        """The other half of the same bug. Every property the peek changes has
-        to be interpolatable, or it lands in full on the first frame — ahead of
-        the width, which is the one thing that should lead.
-
-        Two were: `justify-content` (centre -> flex-start), which snapped every
-        icon in the column sideways, and the toggle's `position` (absolute ->
-        static), which teleported it from the middle of the 56px strip to the
-        right end of a column that had not widened yet. Icons now travel by
-        padding and the toggle rides a `right` anchor."""
-        # Comments stripped first, same as the sibling guard above: these rules
-        # explain themselves by naming the properties they must NOT set (the
-        # peek's z-index note quotes the toolbar's `position: fixed`), and
-        # matching prose is not matching CSS.
-        block = re.sub(r"/\*.*?\*/", "", self._desktop_block(), flags=re.S)
-        peek_rules = re.findall(r":is\(:hover\S*, :focus-within\)([^{]*)\{([^}]*)\}", block)
-        assert peek_rules
-        exempt = {
-            ".rail-admin-group__body": "admin sub-items have no icon form; the strip drops them from the flow",
-            ".rail-admin-nav__label": "admin section labels have no icon form; the strip drops them from the flow",
-        }
-        for selector, body in peek_rules:
-            if any(target in selector for target in exempt):
-                continue
-            for prop in ("justify-content:", "position:", "display:", "inset:"):
-                assert prop not in body, f"discrete property {prop} flips on peek: {body!r}"
 
     def test_onboarding_row_uses_the_setup_rows_glyph_and_count(self) -> None:
         """One anatomy for both onboarding rows: the checklist glyph the

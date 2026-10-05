@@ -94,7 +94,7 @@
         // the column presentation must not leak into this one, so it is
         // neither restored here nor left behind from the server class.
         if (nav.classList.contains('rail-topbar')) {
-          nav.classList.remove('rail-icon-mode', 'rail-no-peek');
+          nav.classList.remove('rail-icon-mode');
           return;
         }
         var KEY = 'agnes.rail.collapsed.' + (nav.getAttribute('data-rail-context') || 'app');
@@ -181,9 +181,7 @@
         {# aria-expanded/aria-label start in sync with the server-rendered
            default above; js/rail_toggle.js re-syncs both to the ACTUAL class
            on load (a stored preference may have overridden the default
-           before this ever paints) and again on every click, and swaps the
-           label to "Pin navigation open" while the collapsed rail is merely
-           PEEKING open on hover/focus rather than persisted that way. #}
+           before this ever paints) and again on every click. #}
         <button type="button" class="rail-toggle" id="rail-toggle"
                 aria-expanded="true"
                 aria-label="Collapse navigation">
@@ -400,7 +398,7 @@
            titles), so it has no icon form and the 56px strip cannot show it.
            This row is that region's glyph: one speech bubble standing in for
            the whole zone while the rail is narrow, and folded away the moment
-           the rail is expanded or peeked, where the real lists answer the same question better. So the zone
+           the rail is expanded, where the real lists answer the same question better. So the zone
            reads as ONE thing at both widths — never an icon row stacked above
            the lists that duplicate it.
 
@@ -1390,13 +1388,6 @@
    chromes. Defer keeps it non-blocking. #}
 <script src="{{ static_url('app.js') }}" defer></script>
 <script src="{{ static_url('js/global_search.js') }}" defer></script>
-{# The collapsed/expanded preference: hover and `:focus-within` already peek
-   the collapsed rail open via CSS alone (rail.css) — this wires what CSS
-   can't do on its own: the `#rail-toggle` click (persists the preference to
-   localStorage and flips the class immediately), the Cmd/Ctrl+\ shortcut,
-   and the "Pin navigation open" label swap while merely peeking. Loaded on
-   EVERY rail page, not just /admin — the preference is honored everywhere.
-   See js/rail_toggle.js. #}
 <script src="{{ static_url('js/rail_toggle.js') }}" defer></script>
 {# The rail's two menus (`?` and the account) and the collapsed chat flyout.
    One module because they are one behaviour: open/close, roving arrow-key

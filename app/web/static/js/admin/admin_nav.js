@@ -9,11 +9,6 @@
 // This file's job is the one thing that HTML response could not have known: a
 // caller's own manually-opened/closed sections, which may disagree with the
 // server's "just the active one" default.
-//
-// The whole-sidebar collapse this file used to own (a 56px icon strip with
-// hover flyouts, the `agnes.adminNav.collapsed` key, and an inline
-// first-paint script inside the aside) is gone — the column does not collapse
-// any more. The primary rail beside it owns that behaviour for the window.
 (function () {
   "use strict";
 
@@ -53,6 +48,36 @@
 
   const groups = nav.querySelectorAll("[data-admin-nav-group]");
   const storedSections = readSectionState();
+  const rail = nav.closest(".rail");
+  const wide = window.matchMedia("(min-width: 1025px)");
+
+  function stripMode() {
+    return !!rail && rail.classList.contains("rail-icon-mode") && wide.matches;
+  }
+
+  function syncExpanded(group) {
+    const toggle = group.querySelector("[data-admin-nav-toggle]");
+    const body = group.querySelector("[data-admin-nav-body]");
+    if (!toggle || !body) return;
+    const flyout = group.classList.contains("is-flyout");
+    body.hidden = !(flyout || group.classList.contains("is-open"));
+    const open = stripMode() ? flyout : group.classList.contains("is-open");
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  function closeFlyouts(except) {
+    groups.forEach((g) => {
+      if (g === except || !g.classList.contains("is-flyout")) return;
+      g.classList.remove("is-flyout");
+      syncExpanded(g);
+    });
+  }
+
+  function setFlyout(group, open) {
+    closeFlyouts(group);
+    group.classList.toggle("is-flyout", open);
+    syncExpanded(group);
+  }
 
   groups.forEach((group) => {
     const key = group.dataset.adminNavGroup;
@@ -70,6 +95,10 @@
     const toggle = group.querySelector("[data-admin-nav-toggle]");
     if (!toggle) return;
     toggle.addEventListener("click", () => {
+      if (stripMode()) {
+        setFlyout(group, !group.classList.contains("is-flyout"));
+        return;
+      }
       const body = group.querySelector("[data-admin-nav-body]");
       const willOpen = !!(body && body.hidden);
       setGroupOpen(group, willOpen);
@@ -77,7 +106,30 @@
       next[key] = willOpen;
       writeSectionState(next);
     });
+    group.addEventListener("focusout", (e) => {
+      if (group.classList.contains("is-flyout") && e.relatedTarget && !group.contains(e.relatedTarget)) {
+        setFlyout(group, false);
+      }
+    });
+    group.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !group.classList.contains("is-flyout")) return;
+      e.stopPropagation();
+      setFlyout(group, false);
+      toggle.focus();
+    });
   });
+
+  function resync() {
+    closeFlyouts(null);
+    groups.forEach(syncExpanded);
+  }
+  resync();
+  document.addEventListener("click", (e) => {
+    const inside = e.target && e.target.closest && e.target.closest(".is-flyout");
+    if (!inside) closeFlyouts(null);
+  }, true);
+  if (rail) new MutationObserver(resync).observe(rail, { attributes: true, attributeFilter: ["class"] });
+  wide.addEventListener("change", resync);
 
   // ── The column keeps its scroll position across a navigation ──────────
   // `.admin-nav__sections` is its own scroll container (admin-nav.css: it

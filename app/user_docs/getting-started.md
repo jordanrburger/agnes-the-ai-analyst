@@ -103,6 +103,11 @@ its address.
 | [How {{ brand }} works](/how-it-works) | A tour of the product, plus step-by-step setup for connecting your own AI tools and the command-line tool. |
 | [What's new](/whats-new) | What changed in the version your instance runs. |
 
+You can shrink the navigation to a column of icons with the **Collapse
+navigation** button, or `Ctrl+\` (`Cmd+\` on a Mac), and bring it back the same
+way. Collapsed, it stays narrow: point at an icon to see its name, and click an
+admin section to open its pages in a small menu.
+
 ### Search
 
 Choose **Search** in the navigation, or press **Ctrl+K** (**Cmd+K** on a

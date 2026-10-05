@@ -549,7 +549,7 @@ class TestStoredCollapseCannotReachTheBar:
         src = RAIL_TEMPLATE.read_text()
         boot = src[src.index("var KEY = 'agnes.rail.collapsed.'") - 900 : src.index("var KEY = 'agnes.rail.collapsed.'")]
         assert "classList.contains('rail-topbar')" in boot, "bootstrap restores a stored collapse in topbar mode"
-        assert "classList.remove('rail-icon-mode', 'rail-no-peek')" in boot
+        assert "classList.remove('rail-icon-mode')" in boot
         assert boot.index("classList.contains('rail-topbar')") < len(boot), "guard must run before the stored read"
 
     def test_toggle_module_bails_in_topbar(self):

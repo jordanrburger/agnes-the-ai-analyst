@@ -337,8 +337,7 @@
 
   /* ── Accessible names for the 56px strip ────────────────────────────────
    * The collapsed rail hides every label with `visibility: hidden` — which is
-   * load-bearing for the choreography (the boxes stay in flow, so peeking the
-   * column open changes nothing but its width) and, as a side effect, removes
+   * load-bearing for the choreography and, as a side effect, removes
    * those labels from the accessibility tree along with the pixels. A row
    * whose only content is then an `aria-hidden` glyph has NO accessible name:
    * a screen reader reading the collapsed rail hears "link", "link", "link".
@@ -441,20 +440,7 @@
         // flyout is a CLASS on the region instead (`.is-open`, rail.css), which
         // the core already toggles for every surface.
         usesHidden: false,
-        // The hover peek and a pinned flyout are two answers to one question,
-        // and both at once is a 240px overlay sliding under an open panel —
-        // the flyout is a descendant of the <nav>, so `.rail:hover` matches
-        // while the pointer is inside it.
-        //
-        // `.rail-flyout-open` and NOT the existing `.rail-no-peek`, which was
-        // the first attempt: that class belongs to rail_toggle.js, which
-        // REMOVES it on the next pointermove outside the rail — and the flyout
-        // opens beside the rail, so moving onto the panel is exactly such a
-        // move. The suppression was stripped by the other owner on the way to
-        // the thing it existed to protect. Every peek rule in rail.css carries
-        // both gates; see the note there.
         onToggle: function (open) {
-          rail.classList.toggle("rail-flyout-open", open);
           if (!open) {
             chatsPanel.style.top = "";
             return;

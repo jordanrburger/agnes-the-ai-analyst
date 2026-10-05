@@ -10,6 +10,10 @@
   **Exit admin** at the top to return to the page you came from, so admin
   pages get their full width back. Instances using the top-bar layout keep the
   admin column.
+- **The collapsed sidebar stays collapsed.** Pointing at it no longer slides
+  the full sidebar out over the page. Pointing at an icon shows its name
+  instead, and an admin section opens its pages in a small menu beside the
+  icons.
 
 ### Added
 - **Search everything from one place.** The **Search** row in the sidebar, or

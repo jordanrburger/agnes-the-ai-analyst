@@ -68,6 +68,7 @@
                 {{ ico.icon('chevron', 14, 'rail-admin-group__chev') }}
             </button>
             <div class="rail-admin-group__body" data-admin-nav-body id="admin-nav-body-{{ section['key'] }}"{% if not _sec_open %} hidden{% endif %}>
+                <div class="rail-admin-group__title" aria-hidden="true">{{ section['label'] }}</div>
                 {% for item in section['items'] %}
                 {% set _item_on = item['href'] == _active_href %}
                 <a class="rail-admin-group__link{% if _item_on %} on{% endif %}" href="{{ item['href'] }}"{% if _item_on %} aria-current="page"{% endif %}>
@@ -86,6 +87,7 @@
                 {{ ico.icon('chevron', 14, 'rail-admin-group__chev') }}
             </button>
             <div class="rail-admin-group__body" data-admin-nav-body id="admin-nav-body-docs" hidden>
+                <div class="rail-admin-group__title" aria-hidden="true">API docs</div>
                 {% for item in admin_nav_docs %}
                 <a class="rail-admin-group__link" href="{{ item['href'] }}">
                     <span class="rail-admin-group__label">{{ item['label'] }}</span>
