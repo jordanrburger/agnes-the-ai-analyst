@@ -301,6 +301,26 @@ def _row_token_from_env(conn_id: str, token_env: str) -> str:
     return os.environ.get(token_env, "")
 
 
+def _skip_bigquery_materialize_in_passthrough(
+    ref_name: str, row: dict, sync_key: str, sync_kind: str | None, state, summary: dict
+) -> None:
+    from src import audit_helpers
+
+    logger.warning(
+        "materialize: skipping BigQuery table %s — BigQuery reads as each person (passthrough), "
+        "so no service-account copy is written; re-register it with query_mode='remote'",
+        ref_name,
+    )
+    summary["skipped"].append({"table": ref_name, "reason": "bigquery_passthrough"})
+    state.set_skipped(sync_key, "bigquery_passthrough", key_kind=sync_kind)
+    audit_helpers.log_safe(
+        user_id=None,
+        action="source_access.materialize_skipped",
+        resource=f"table:{row.get('id') or ref_name}"[:256],
+        params={"table": ref_name, "connection": "bigquery", "reason": "passthrough"},
+    )
+
+
 def _run_materialized_pass(
     conn: duckdb.DuckDBPyConnection,
     bq,
@@ -505,6 +525,9 @@ def _run_materialized_pass(
     # name) gets the same result. `None` means "no filter — process all
     # due materialized rows".
     target_set: set | None = set(tables) if tables is not None else None
+    from src.source_access.modes import ModeResolver
+
+    mode_resolver = ModeResolver()
 
     for row in registry.list_all():
         if row.get("query_mode") != "materialized":
@@ -587,6 +610,10 @@ def _run_materialized_pass(
         # window, no matter how many times an operator retriggered it.
         if not explicitly_targeted and not is_table_due(schedule, last_iso):
             summary["skipped"].append({"table": ref_name, "reason": "due_check"})
+            continue
+
+        if row_source_type == "bigquery" and mode_resolver.is_passthrough(row):
+            _skip_bigquery_materialize_in_passthrough(ref_name, row, sync_key, sync_kind, state, summary)
             continue
 
         # Dispatch by source_type. BQ rows keep using `_materialize_table`
@@ -2501,7 +2528,7 @@ def _compute_manifest_policy_fingerprint(reg: dict, principal) -> "str | None":
         return None
 
 
-def _table_manifest_entry(state: dict, reg: dict, *, principal=None) -> dict:
+def _table_manifest_entry(state: dict, reg: dict, *, principal=None, mode_resolver=None) -> dict:
     """Shape one ``sync_state`` row + registry metadata into the per-table
     manifest object used in ``data_packages[].tables`` and ``direct_tables``.
 
@@ -2527,6 +2554,7 @@ def _table_manifest_entry(state: dict, reg: dict, *, principal=None) -> dict:
     name from).
     """
     name = reg.get("name") or state.get("table_id") or reg.get("id") or ""
+    _, withheld = _bigquery_passthrough_marks(reg, mode_resolver)
     entry = {
         "id": reg.get("id") or name,
         "name": name,
@@ -2537,7 +2565,7 @@ def _table_manifest_entry(state: dict, reg: dict, *, principal=None) -> dict:
         "query_mode": reg.get("query_mode") or "local",
         # #607 — distribution flag. Listed in the manifest (catalog + RBAC)
         # but `agnes pull` skips its parquet download when true.
-        "server_only": bool(reg.get("server_only")),
+        "server_only": bool(reg.get("server_only")) or withheld,
         # Task 11 (§10 item 4) — disclosure marker, not an enforcement gate:
         # `agnes pull` reads this to name policied tables in a
         # `.claude/rules/` entry BEFORE an agent writes a query, the only
@@ -2559,7 +2587,23 @@ def _table_manifest_entry(state: dict, reg: dict, *, principal=None) -> dict:
     return entry
 
 
-def _build_data_packages_section(conn, user, registry_by_name: dict, states_by_table_id: dict) -> tuple[list, set, set]:
+def _bigquery_passthrough_marks(reg: dict, mode_resolver=None) -> tuple[bool, bool]:
+    if (reg.get("source_type") or "") != "bigquery":
+        return False, False
+    from src.source_access import modes
+    from src.source_access.refusals import is_materialized_bigquery
+    from src.source_access.stored_results import materialized_withheld
+
+    resolver = mode_resolver or modes.ModeResolver()
+    if not resolver.is_passthrough(reg):
+        withheld = materialized_withheld(reg, resolver=resolver)
+        return withheld, withheld
+    return True, is_materialized_bigquery(reg)
+
+
+def _build_data_packages_section(
+    conn, user, registry_by_name: dict, states_by_table_id: dict, mode_resolver=None
+) -> tuple[list, set, set]:
     """Build the ``data_packages`` array per Section 5.1 of the design.
 
     Returns ``(data_packages, packaged_table_ids, non_download_table_names)``:
@@ -2624,7 +2668,9 @@ def _build_data_packages_section(conn, user, registry_by_name: dict, states_by_t
             # table's row whose NAME happens to equal this table's id (#2606).
             reg = registry_by_name.get(t["name"]) or {}
             state = sync_state_row_for_registry_row(t, states_by_table_id) or {}
-            entry_obj = _table_manifest_entry(state, reg or {"id": t["id"]}, principal=user)
+            entry_obj = _table_manifest_entry(
+                state, reg or {"id": t["id"]}, principal=user, mode_resolver=mode_resolver
+            )
             if not entry.materialized:
                 # Auto-membership: authorized + listed, but not downloaded
                 # until the user subscribes (mirrors server_only semantics).
@@ -2992,12 +3038,16 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
     # the already-filtered `all_states`) rather than in its historical spot
     # after the flat loop, purely to make that OR possible in one pass.
     states_by_table_id = {s["table_id"]: s for s in all_states}
+    from src.source_access.modes import ModeResolver
+
+    mode_resolver = ModeResolver()
     try:
         data_packages, packaged_ids, non_download_table_names = _build_data_packages_section(
             conn,
             user,
             registry_by_name,
             states_by_table_id,
+            mode_resolver,
         )
     except Exception:
         logger.exception("manifest data_packages section build failed")
@@ -3027,7 +3077,8 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         # auto-membership flag: authorized+listed but not downloaded until
         # the user subscribes to a local copy of the owning data package.
         registry_server_only = bool(reg.get("server_only"))
-        server_only = registry_server_only or table_id in non_download_table_names
+        _, withheld = _bigquery_passthrough_marks(reg, mode_resolver)
+        server_only = registry_server_only or table_id in non_download_table_names or withheld
         entry = {
             "hash": state.get("hash", ""),
             "updated": state.get("last_sync").isoformat() if state.get("last_sync") else None,

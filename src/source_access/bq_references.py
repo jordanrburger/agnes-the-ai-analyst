@@ -1,0 +1,658 @@
+from __future__ import annotations
+
+import contextlib
+import fnmatch
+import hashlib
+import logging
+import re
+import threading
+import unicodedata
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from typing import Any
+
+from src.source_access.refusals import SourceAccessRefusal
+
+logger = logging.getLogger(__name__)
+
+INCOMPLETE_REFERENCE_COUNT = 50
+
+UNVERIFIED_HINT = (
+    "BigQuery did not report which tables this statement reads (a script, dynamic SQL, or more than "
+    f"{INCOMPLETE_REFERENCE_COUNT - 1} tables), so Agnes does not run it under the service identity while some "
+    "BigQuery tables read as each person. Rewrite it as a single SELECT over registered tables."
+)
+
+UNPARSED_HINT = (
+    "Agnes could not read which tables this statement names, so it does not run it under the service identity "
+    "while some BigQuery tables read as each person. Rewrite it as a single standard-SQL SELECT."
+)
+
+DRY_RUN_FAILED_HINT = (
+    "BigQuery could not check this statement, so Agnes does not run it under the service identity while some "
+    "BigQuery tables read as each person. Fix the statement and retry."
+)
+
+INFORMATION_SCHEMA_HINT = (
+    "BigQuery's INFORMATION_SCHEMA views show other people's statements and metadata, so Agnes does not read them "
+    "under the service identity while some BigQuery tables read as each person."
+)
+
+PASSTHROUGH_REFERENCE_HINT = (
+    "This statement reads a BigQuery table that reads as each person (passthrough) under a name Agnes did not "
+    "route to your own credential. Reference it by its registered name in a statement of its own."
+)
+
+Reference = tuple[str, str, str]
+NamedReference = tuple[str | None, str | None, str]
+
+_WILDCARD = re.compile(r"[*?\[]")
+_LEGACY_SQL_PREFIX = re.compile(r"#\s*legacysql", re.IGNORECASE)
+_SYNTHESIZED = re.compile(r"__tmp", re.IGNORECASE)
+
+_DRY_RUNS: ContextVar[dict[str, DryRun] | None] = ContextVar("service_bq_dry_runs", default=None)
+_BASES: ContextVar[SourceBases | None] = ContextVar("service_bq_source_bases", default=None)
+
+_OBJECT_TYPES: dict[Reference, str] = {}
+_OBJECT_TYPES_VERSION: list[str] = [""]
+_OBJECT_TYPES_LOCK = threading.Lock()
+
+
+class UnparseableStatement(ValueError):
+    pass
+
+
+class InformationSchemaReference(UnparseableStatement):
+    pass
+
+
+@dataclass(frozen=True)
+class DryRun:
+    bytes: int
+    referenced: tuple[Reference, ...] | None
+    statement_type: str | None
+
+
+@dataclass(frozen=True)
+class ReferenceVerdict:
+    service: tuple[str, ...] = ()
+    passthrough: tuple[str, ...] = ()
+    unregistered: tuple[str, ...] = ()
+    unverified: bool = False
+
+    def merged(self, other: ReferenceVerdict) -> ReferenceVerdict:
+        return ReferenceVerdict(
+            service=tuple(sorted(set(self.service) | set(other.service))),
+            passthrough=tuple(sorted(set(self.passthrough) | set(other.passthrough))),
+            unregistered=tuple(sorted(set(self.unregistered) | set(other.unregistered))),
+            unverified=self.unverified or other.unverified,
+        )
+
+
+@dataclass(frozen=True)
+class _Target:
+    label: str
+    project: str | None
+    dataset: str
+    table: str
+    passthrough: bool
+
+
+@dataclass
+class SourceBases:
+    references: set[NamedReference] = field(default_factory=set)
+    statements: set[str] = field(default_factory=set)
+    seen: bool = False
+    complete: bool = True
+
+    def record(self) -> list[list[str | None]] | None:
+        if not (self.seen and self.complete):
+            return None
+        return [list(ref) for ref in sorted(self.references, key=lambda ref: tuple(part or "" for part in ref))]
+
+
+def _reference_of(table: Any) -> Reference | None:
+    project = getattr(table, "project", None)
+    dataset = getattr(table, "dataset_id", None)
+    table_id = getattr(table, "table_id", None)
+    if not all(isinstance(v, str) and v for v in (project, dataset, table_id)):
+        return None
+    return (project, dataset, table_id)
+
+
+def dry_run_of(job: Any) -> DryRun:
+    raw = getattr(job, "referenced_tables", None)
+    referenced: tuple[Reference, ...] | None = None
+    if isinstance(raw, (list, tuple)):
+        refs = [_reference_of(t) for t in raw]
+        referenced = None if any(r is None for r in refs) else tuple(r for r in refs if r is not None)
+    statement_type = getattr(job, "statement_type", None)
+    total = getattr(job, "total_bytes_processed", None)
+    return DryRun(
+        bytes=int(total or 0) if isinstance(total, (int, float, str)) else 0,
+        referenced=referenced,
+        statement_type=statement_type if isinstance(statement_type, str) else None,
+    )
+
+
+def _is_service_access(bq: Any) -> bool:
+    return bq is not None
+
+
+def service_dry_run(
+    bq: Any,
+    sql: str,
+    *,
+    labels: dict[str, str] | None = None,
+    query_parameters: list | None = None,
+) -> DryRun:
+    from connectors.bigquery.access import dry_run_query_job
+
+    job = dry_run_query_job(bq, sql, labels=labels, query_parameters=query_parameters)
+    result = dry_run_of(job)
+    if not _is_service_access(bq):
+        return result
+    memo = _DRY_RUNS.get()
+    if memo is not None and not query_parameters:
+        memo[sql] = result
+    _note_source_bases(bq, sql, result)
+    return result
+
+
+@contextlib.contextmanager
+def statement_scope() -> Iterator[None]:
+    token = _DRY_RUNS.set({})
+    try:
+        yield
+    finally:
+        _DRY_RUNS.reset(token)
+
+
+@contextlib.contextmanager
+def collect_source_bases() -> Iterator[SourceBases]:
+    collector = SourceBases()
+    token = _BASES.set(collector)
+    try:
+        yield collector
+    finally:
+        _BASES.reset(token)
+
+
+def _note_source_bases(bq: Any, sql: str, result: DryRun) -> None:
+    collector = _BASES.get()
+    if collector is None:
+        return
+    collector.seen = True
+    collector.statements.add(sql)
+    referenced = result.referenced
+    if referenced is None or len(referenced) >= INCOMPLETE_REFERENCE_COUNT:
+        collector.complete = False
+    else:
+        collector.references.update(referenced)
+    try:
+        billing = getattr(getattr(bq, "projects", None), "billing", None)
+        collector.references.update(named_references(sql, job_project=str(billing or "") or None))
+    except UnparseableStatement:
+        collector.complete = False
+
+
+def _record_service_statement(
+    bq: Any, sql: str, *, labels: dict[str, str] | None, query_parameters: list | None
+) -> None:
+    collector = _BASES.get()
+    if collector is None or sql in collector.statements:
+        return
+    try:
+        service_dry_run(bq, sql, labels=labels, query_parameters=query_parameters)
+    except Exception:
+        logger.warning("service BigQuery statement: the dry run that records its tables failed", exc_info=True)
+        collector.seen = True
+        collector.complete = False
+
+
+def _visible_cte_names(table: Any) -> set[str]:
+    names: set[str] = set()
+    node = table.parent
+    while node is not None:
+        clause = node.args.get("with_") if hasattr(node, "args") else None
+        if clause is not None:
+            names.update(str(cte.alias_or_name).lower() for cte in clause.expressions if cte.alias_or_name)
+        node = node.parent
+    return names
+
+
+_SERVICE_DIALECT: list[Any] = []
+
+
+def _service_dialect() -> Any:
+    if not _SERVICE_DIALECT:
+        from sqlglot.dialects.bigquery import BigQuery
+        from sqlglot.parsers.bigquery import BigQueryParser
+
+        class _TablePathParser(BigQueryParser):
+            SUPPORTS_IMPLICIT_UNNEST = False
+
+        class AgnesServiceStatementBigQuery(BigQuery):
+            Parser = _TablePathParser
+
+        _SERVICE_DIALECT.append(AgnesServiceStatementBigQuery)
+    return _SERVICE_DIALECT[0]
+
+
+_TABLE_CHARACTER_CATEGORIES = frozenset(
+    {"Lu", "Ll", "Lt", "Lm", "Lo", "Mn", "Mc", "Me", "Nd", "Nl", "No", "Pc", "Pd", "Zs"}
+)
+_DATASET = re.compile(r"[A-Za-z0-9_]+")
+_PROJECT = re.compile(r"(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*:)?[A-Za-z][A-Za-z0-9-]*")
+_REGION_OR_PROJECT = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _plain_table_name(text: str) -> bool:
+    body = text.removesuffix("*")
+    if not body:
+        return text == "*"
+    if body != body.strip():
+        return False
+    return all(unicodedata.category(c) in _TABLE_CHARACTER_CATEGORIES for c in body)
+
+
+def _raw_parts(table: Any) -> list[str] | None:
+    from sqlglot import exp
+
+    if isinstance(table.this, exp.Func):
+        return None
+    parts: list[str] = []
+    for part in table.parts:
+        if not isinstance(part, exp.Identifier):
+            raise UnparseableStatement(f"table name part {type(part).__name__}")
+        text = str(part.this)
+        if "\\" in text:
+            raise UnparseableStatement("escaped identifier")
+        parts.extend(text.split(".") if part.quoted else [text])
+    return [p.strip() for p in parts]
+
+
+def _split_project(parts: list[str]) -> tuple[str | None, list[str]]:
+    scoped = [i for i, p in enumerate(parts) if ":" in p]
+    if not scoped:
+        return None, parts
+    index = scoped[0]
+    if len(scoped) > 1 or parts[index].count(":") != 1 or index >= len(parts) - 2:
+        raise UnparseableStatement("malformed domain-scoped project")
+    project = ".".join(parts[: index + 1])
+    if not _PROJECT.fullmatch(project):
+        raise UnparseableStatement("malformed domain-scoped project")
+    return project, parts[index + 1 :]
+
+
+def is_project_id(project: str | None) -> bool:
+    return bool(project) and bool(_PROJECT.fullmatch(str(project)))
+
+
+def _table_reference(table: Any, *, job_project: str | None, refuse_information_schema: bool) -> NamedReference | None:
+    raw = _raw_parts(table)
+    if raw is None:
+        return None
+    if not raw or any(not p for p in raw):
+        raise UnparseableStatement("empty table name part")
+    project, parts = _split_project(raw)
+    if any(p.upper() == "INFORMATION_SCHEMA" for p in parts[:-1]):
+        if refuse_information_schema:
+            raise InformationSchemaReference("INFORMATION_SCHEMA reference")
+        if not (_plain_table_name(parts[-1]) and all(_REGION_OR_PROJECT.fullmatch(p) for p in parts[:-1])):
+            raise UnparseableStatement("INFORMATION_SCHEMA name outside the identifier grammar")
+        return None
+    if project is not None:
+        if len(parts) != 2:
+            raise UnparseableStatement("domain-scoped project without dataset.table")
+        parts = [project, *parts]
+    if len(parts) > 3:
+        raise UnparseableStatement("more than three name parts")
+    if not _plain_table_name(parts[-1]):
+        raise UnparseableStatement("table name outside the identifier grammar")
+    if len(parts) >= 2 and not _DATASET.fullmatch(parts[-2]):
+        raise UnparseableStatement("dataset name outside the identifier grammar")
+    if len(parts) == 3 and not _PROJECT.fullmatch(parts[0]):
+        raise UnparseableStatement("project name outside the identifier grammar")
+    if len(parts) == 1:
+        if parts[0].lower() in _visible_cte_names(table):
+            return None
+        raise UnparseableStatement("a one-part table name that is not a common table expression in scope")
+    if len(parts) == 2:
+        return (job_project or None, parts[0], parts[1])
+    return (parts[0], parts[1], parts[2])
+
+
+def named_references(
+    sql: str, *, job_project: str | None, refuse_information_schema: bool = False
+) -> tuple[NamedReference, ...]:
+    import sqlglot
+    from sqlglot import exp
+
+    if _LEGACY_SQL_PREFIX.search(sql or ""):
+        raise UnparseableStatement("legacy SQL")
+    try:
+        statements = [s for s in sqlglot.parse(sql, read=_service_dialect()) if s is not None]
+    except Exception as exc:
+        raise UnparseableStatement(str(exc)) from exc
+    if len(statements) != 1 or not isinstance(statements[0], exp.Query):
+        raise UnparseableStatement("not a single query")
+    statement = statements[0]
+    _refuse_synthesized_names(statement, sql)
+    found: dict[NamedReference, None] = {}
+    parsed: set[tuple[str, ...]] = set()
+    for table in statement.find_all(exp.Table):
+        raw = _raw_parts(table)
+        if raw:
+            parsed.add(tuple(p.lower() for p in raw))
+        ref = _table_reference(table, job_project=job_project, refuse_information_schema=refuse_information_schema)
+        if ref is not None:
+            found[ref] = None
+    _refuse_dropped_tables(sql, parsed)
+    return tuple(found)
+
+
+def _refuse_synthesized_names(statement: Any, sql: str) -> None:
+    from sqlglot import exp
+
+    from src.sql_masking import mask_engine_sql
+
+    written = mask_engine_sql(sql or "", dialect="bigquery", mask_identifiers=False).lower()
+    for node in statement.find_all(exp.Table, exp.TableAlias):
+        name = str(node.name or "")
+        if _SYNTHESIZED.match(name) and name.lower() not in written:
+            raise UnparseableStatement("the parser rewrote the statement into names it does not contain")
+
+
+def _refuse_dropped_tables(sql: str, parsed: set[tuple[str, ...]]) -> None:
+    from src.source_access.catalog_names import table_position_names
+
+    try:
+        lexed = table_position_names(sql)
+    except ValueError as exc:
+        raise UnparseableStatement(str(exc)) from exc
+    for parts in lexed:
+        if len(parts) >= 2 and tuple(p.lower() for p in parts) not in parsed:
+            raise UnparseableStatement("a table the statement names is missing from its parse")
+
+
+def _same_project(a: str | None, b: str | None) -> bool:
+    return a is None or b is None or a.lower() == b.lower()
+
+
+def _table_matches(target_table: str, named_table: str, *, case_sensitive: bool) -> bool:
+    if _WILDCARD.search(named_table):
+        return fnmatch.fnmatchcase(target_table.lower(), named_table.lower())
+    if case_sensitive:
+        return target_table == named_table
+    return target_table.lower() == named_table.lower()
+
+
+class RegistryTargets:
+    def __init__(self, targets: Iterable[_Target]) -> None:
+        self._targets = tuple(targets)
+        digest = hashlib.sha256()
+        for t in sorted((t for t in self._targets if t.passthrough), key=lambda t: (t.label, str(t))):
+            digest.update(repr((t.label, t.project, t.dataset, t.table)).encode())
+        self.version = digest.hexdigest()
+
+    @classmethod
+    def from_rows(
+        cls, rows: Iterable[Mapping[str, Any]], *, resolver: Any, default_project: str | None
+    ) -> RegistryTargets:
+        from connectors.bigquery.access import bq_row_target
+        from src.source_access.modes import is_bigquery_row
+
+        targets: list[_Target] = []
+        for row in rows:
+            if not is_bigquery_row(row):
+                continue
+            is_passthrough = resolver.is_passthrough(row)
+            if (row.get("query_mode") or "") == "materialized" and not is_passthrough:
+                continue
+            label = str(row.get("name") or row.get("id") or "")
+            dataset, table, project = bq_row_target(dict(row))
+            if dataset and table:
+                resolved = project or default_project or None
+                if is_passthrough and not is_project_id(resolved):
+                    resolved = None
+                targets.append(_Target(label, resolved, str(dataset), str(table), is_passthrough))
+            if is_passthrough and row.get("bucket") and row.get("source_table"):
+                fallback = default_project if is_project_id(default_project) else None
+                targets.append(_Target(label, fallback, str(row["bucket"]), str(row["source_table"]), True))
+        return cls(targets)
+
+    @classmethod
+    def load(cls) -> RegistryTargets:
+        from src.repositories import table_registry_repo
+        from src.source_access.modes import ModeResolver, default_data_project
+
+        return cls.from_rows(
+            table_registry_repo().list_by_source("bigquery"),
+            resolver=ModeResolver(),
+            default_project=default_data_project(),
+        )
+
+    def passthrough_labels(self, refs: Iterable[NamedReference]) -> tuple[str, ...]:
+        return self.classify_named(refs).passthrough
+
+    def _passthrough_hits(self, ref: NamedReference) -> list[_Target]:
+        project, dataset, table = ref
+        return [
+            t
+            for t in self._targets
+            if t.passthrough
+            and _same_project(project, t.project)
+            and (dataset is None or dataset.lower() == t.dataset.lower())
+            and _table_matches(t.table, table, case_sensitive=False)
+        ]
+
+    def _service_labels(self, ref: NamedReference) -> set[str]:
+        project, dataset, table = ref
+        if dataset is None or _WILDCARD.search(table):
+            return set()
+        return {
+            t.label
+            for t in self._targets
+            if not t.passthrough
+            and _same_project(project, t.project)
+            and dataset == t.dataset
+            and _table_matches(t.table, table, case_sensitive=True)
+        }
+
+    def classify_named(self, refs: Iterable[NamedReference]) -> ReferenceVerdict:
+        service: set[str] = set()
+        passthrough: set[str] = set()
+        unregistered: set[str] = set()
+        for ref in refs:
+            hits = self._passthrough_hits(ref)
+            if hits:
+                passthrough.update(t.label for t in hits)
+                continue
+            labels = self._service_labels(ref)
+            if labels:
+                service.update(labels)
+            else:
+                unregistered.add(".".join(p for p in ref if p))
+        return ReferenceVerdict(
+            service=tuple(sorted(service)),
+            passthrough=tuple(sorted(passthrough)),
+            unregistered=tuple(sorted(unregistered)),
+        )
+
+    def classify_referenced(
+        self, dry_run: DryRun, *, object_type: Callable[[Reference], str | None]
+    ) -> ReferenceVerdict:
+        refs = dry_run.referenced
+        statement_type = (dry_run.statement_type or "").upper()
+        if not refs or len(refs) >= INCOMPLETE_REFERENCE_COUNT or statement_type != "SELECT":
+            return ReferenceVerdict(unverified=True)
+        service: set[str] = set()
+        passthrough: set[str] = set()
+        unregistered: set[str] = set()
+        for ref in refs:
+            project, dataset, table = ref
+            tables = [
+                t
+                for t in self._passthrough_hits(ref)
+                if not _is_view(object_type((t.project or project, t.dataset, t.table)))
+            ]
+            if tables:
+                passthrough.update(t.label for t in tables)
+                continue
+            labels = self._service_labels(ref)
+            if labels:
+                service.update(labels)
+            else:
+                unregistered.add(f"{project}.{dataset}.{table}")
+        return ReferenceVerdict(
+            service=tuple(sorted(service)),
+            passthrough=tuple(sorted(passthrough)),
+            unregistered=tuple(sorted(unregistered)),
+        )
+
+
+def _names_information_schema(refs: Iterable[Reference] | None) -> bool:
+    return any("INFORMATION_SCHEMA" in part.upper() for ref in refs or () for part in ref)
+
+
+def _is_view(object_type: str | None) -> bool:
+    return (object_type or "").strip().upper() == "VIEW"
+
+
+def object_type_lookup(bq: Any, version: str) -> Callable[[Reference], str | None]:
+    def _lookup(target: Reference) -> str | None:
+        key = (target[0].lower(), target[1], target[2])
+        with _OBJECT_TYPES_LOCK:
+            if _OBJECT_TYPES_VERSION[0] != version:
+                _OBJECT_TYPES.clear()
+                _OBJECT_TYPES_VERSION[0] = version
+            known = _OBJECT_TYPES.get(key)
+        if known is not None:
+            return known
+        from connectors.bigquery.access import bq_object_type
+
+        found = bq_object_type(bq, *target)
+        if found and not _is_view(found):
+            with _OBJECT_TYPES_LOCK:
+                if _OBJECT_TYPES_VERSION[0] == version:
+                    _OBJECT_TYPES[key] = found
+        return found
+
+    return _lookup
+
+
+def gate_active() -> bool:
+    from src.source_access.modes import any_bigquery_passthrough
+
+    return any_bigquery_passthrough()
+
+
+def _refuse(user: Any, verdict: ReferenceVerdict) -> None:
+    from app.auth.session_binding import acting_user_id
+    from src.source_access.refusals import mixed_enforcement_refusal
+
+    if verdict.passthrough:
+        if verdict.service:
+            raise mixed_enforcement_refusal(user, passthrough=verdict.passthrough, service=verdict.service)
+        from src.source_access.refusals import tables_visible_to
+
+        named = {"tables": list(verdict.passthrough)} if tables_visible_to(user, verdict.passthrough) else {}
+        raise SourceAccessRefusal(
+            "passthrough_path_unsupported",
+            hint=PASSTHROUGH_REFERENCE_HINT,
+            user_id=acting_user_id(user),
+            **named,
+        )
+    if verdict.unverified:
+        raise SourceAccessRefusal("passthrough_path_unsupported", hint=UNVERIFIED_HINT, user_id=acting_user_id(user))
+
+
+def classify_statement(
+    sql: str,
+    dry_run: Callable[[], DryRun],
+    *,
+    user: Any,
+    job_project: str | None,
+    targets: RegistryTargets,
+    object_type: Callable[[Reference], str | None],
+    refuse_information_schema: bool = False,
+) -> ReferenceVerdict:
+    from app.auth.session_binding import acting_user_id
+    from src.source_access.catalog_names import refuse_pipe_syntax
+
+    refuse_pipe_syntax(user, sql)
+    try:
+        named = named_references(sql, job_project=job_project, refuse_information_schema=refuse_information_schema)
+    except InformationSchemaReference:
+        logger.info("service BigQuery statement refused: names INFORMATION_SCHEMA")
+        raise SourceAccessRefusal(
+            "passthrough_path_unsupported", hint=INFORMATION_SCHEMA_HINT, user_id=acting_user_id(user)
+        )
+    except UnparseableStatement as exc:
+        logger.info("service BigQuery statement refused: unparseable (%s)", exc)
+        raise SourceAccessRefusal("passthrough_path_unsupported", hint=UNPARSED_HINT, user_id=acting_user_id(user))
+    first = targets.classify_named(named)
+    _refuse(user, first)
+    checked = dry_run()
+    if refuse_information_schema and _names_information_schema(checked.referenced):
+        logger.info("service BigQuery statement refused: reads INFORMATION_SCHEMA")
+        raise SourceAccessRefusal(
+            "passthrough_path_unsupported", hint=INFORMATION_SCHEMA_HINT, user_id=acting_user_id(user)
+        )
+    verdict = first.merged(targets.classify_referenced(checked, object_type=object_type))
+    _refuse(user, verdict)
+    return verdict
+
+
+def _dry_run_refusal(user: Any, exc: Exception) -> SourceAccessRefusal:
+    from app.auth.session_binding import acting_user_id
+    from connectors.bigquery.access import BqAccessError
+
+    logger.warning("service BigQuery statement refused: the dry run failed (%s)", type(exc).__name__)
+    if isinstance(exc, BqAccessError) and exc.kind == "bq_bad_request":
+        return SourceAccessRefusal(
+            "passthrough_path_unsupported",
+            hint=DRY_RUN_FAILED_HINT,
+            status_code=400,
+            user_id=acting_user_id(user),
+            bigquery_error=str(exc.message)[:1000],
+        )
+    return SourceAccessRefusal("passthrough_path_unsupported", hint=DRY_RUN_FAILED_HINT, user_id=acting_user_id(user))
+
+
+def assert_service_statement(
+    user: Any,
+    bq: Any,
+    sql: str,
+    *,
+    labels: dict[str, str] | None = None,
+    query_parameters: list | None = None,
+    refuse_information_schema: bool = False,
+) -> ReferenceVerdict | None:
+    if not gate_active():
+        _record_service_statement(bq, sql, labels=labels, query_parameters=query_parameters)
+        return None
+    targets = RegistryTargets.load()
+
+    def _dry_run() -> DryRun:
+        memo = _DRY_RUNS.get()
+        known = memo.get(sql) if memo is not None and not query_parameters else None
+        if known is not None:
+            _note_source_bases(bq, sql, known)
+            return known
+        try:
+            return service_dry_run(bq, sql, labels=labels, query_parameters=query_parameters)
+        except Exception as exc:
+            raise _dry_run_refusal(user, exc) from exc
+
+    return classify_statement(
+        sql,
+        _dry_run,
+        user=user,
+        job_project=str(bq.projects.billing or "") or None,
+        targets=targets,
+        object_type=object_type_lookup(bq, targets.version),
+        refuse_information_schema=refuse_information_schema,
+    )

@@ -97,6 +97,7 @@ Surface (all gated by ``Depends(require_admin)``):
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import re
@@ -228,6 +229,7 @@ class CreateConnectionBody(BaseModel):
     # registrations` override contract as `UpdateConnectionBody`'s field of
     # the same name. See `_guard_default_repoint`.
     confirm_connection_change: bool = False
+    confirm_widen: bool = False
 
 
 class UpdateConnectionBody(BaseModel):
@@ -244,6 +246,8 @@ class UpdateConnectionBody(BaseModel):
     # `app.api.admin.ServerConfigUpdateRequest.confirm_connection_change`,
     # just re-keyed to the row. See `_guard_row_repoint`.
     confirm_connection_change: bool = False
+    enforcement_mode: str | None = None
+    confirm_widen: bool = False
 
 
 class SecretBody(BaseModel):
@@ -381,6 +385,14 @@ def _with_secret_status(row: dict[str, Any] | None) -> dict[str, Any] | None:
     except Exception:
         row["has_chat_tools"] = False
         row["chat_tools_source_id"] = None
+    return _with_enforcement_mode(row)
+
+
+def _with_enforcement_mode(row: dict[str, Any]) -> dict[str, Any]:
+    if row.get("source_type") == "bigquery":
+        from src.source_access.modes import connection_enforcement_mode
+
+        row["enforcement_mode"] = connection_enforcement_mode(row)
     return row
 
 
@@ -452,6 +464,7 @@ def _with_secret_status_many(rows: list[dict[str, Any]]) -> list[dict[str, Any]]
         derived = derived_by_id.get(derived_source_id(cid))
         row["has_chat_tools"] = bool(derived) and derived.get("enabled", True) is not False
         row["chat_tools_source_id"] = derived["id"] if derived else None
+        _with_enforcement_mode(row)
     return rows
 
 
@@ -800,6 +813,35 @@ def _guard_default_repoint(source_type: str, demoted_id: str | None, confirmed: 
     )
 
 
+def _normalize_bigquery_enforcement_mode(config: dict[str, Any]) -> dict[str, Any]:
+    if "enforcement_mode" not in config:
+        return config
+    from src.source_access.modes import parse_connection_mode_input
+
+    normalized = parse_connection_mode_input(config["enforcement_mode"])
+    out = {k: v for k, v in config.items() if k != "enforcement_mode"}
+    if normalized is not None:
+        out["enforcement_mode"] = normalized
+    return out
+
+
+def _top_level_enforcement_mode(existing_row: dict[str, Any], body: UpdateConnectionBody) -> str | None:
+    if body.enforcement_mode is None:
+        return None
+    if existing_row.get("source_type") != "bigquery":
+        raise HTTPException(status_code=422, detail="enforcement_mode applies to BigQuery connections only")
+    if body.config is not None and "enforcement_mode" in body.config:
+        raise HTTPException(
+            status_code=422, detail="send enforcement_mode either at the top level or inside config, not both"
+        )
+    from src.source_access.modes import parse_connection_mode_input
+
+    normalized = parse_connection_mode_input(body.enforcement_mode)
+    if normalized is None:
+        raise HTTPException(status_code=422, detail="enforcement_mode must be 'service' or 'passthrough'")
+    return normalized
+
+
 def _validate_config_for_source_type(source_type: str, config: dict[str, Any] | None) -> dict[str, Any]:
     """400 on an unknown ``source_type`` or a malformed config, naming the
     offending field (spec 2026-08-26 Track D2 task D2.1).
@@ -1137,6 +1179,8 @@ async def create_connection(
     # already checked here. Now it is. (Devin Review on this PR.)
     _validate_stack_url(body.config, required=False, resolve=False)
     config = _validate_config_for_source_type(body.source_type, body.config)
+    if body.source_type == "bigquery":
+        config = _normalize_bigquery_enforcement_mode(config)
     _reject_disallowed_config_token_envs(body.source_type, config)
     if body.is_default:
         # RBAC review Finding 1: promoting a NEW row to default demotes
@@ -1150,7 +1194,9 @@ async def create_connection(
             body.confirm_connection_change,
         )
     conn_id = str(uuid4())
-    projects_before = await run_in_threadpool(_create_connection_row, body, conn_id, config, _user.get("id"))
+    mode_audit, projects_before = await run_in_threadpool(
+        _create_connection_row, body, conn_id, config, _user.get("id")
+    )
     await run_in_threadpool(_rebuild_bigquery_extract_after, background, projects_before)
     row = _with_secret_status(repo.get(conn_id))
     if body.source_type == "keboola" and body.seed_from_instance_credentials and row is not None:
@@ -1159,25 +1205,35 @@ async def create_connection(
         user_id=_user.get("id"),
         action="source_connection.create",
         resource=f"source_connection:{conn_id}",
-        params={"name": body.name, "source_type": body.source_type},
+        params={"name": body.name, "source_type": body.source_type, **mode_audit},
     )
     return row
 
 
 def _create_connection_row(
     body: CreateConnectionBody, conn_id: str, config: dict[str, Any], created_by: str | None
-) -> object:
-    projects_before = _bigquery_projects_now(body.source_type)
-    source_connections_repo().create(
-        id=conn_id,
-        name=body.name,
-        source_type=body.source_type,
-        config=config,
-        token_env=body.token_env,
-        is_default=body.is_default,
-        created_by=created_by,
-    )
-    return projects_before
+) -> tuple[dict[str, Any], object]:
+    mode_audit: dict[str, Any] = {}
+    with _enforcement_write_lease(body.source_type):
+        projects_before = _bigquery_projects_now(body.source_type)
+        if body.source_type == "bigquery":
+            from src.source_access.modes import gate_connection_write
+
+            mode_audit = gate_connection_write(
+                {"id": conn_id, "source_type": "bigquery", "config": config},
+                make_default=True if body.is_default else None,
+                confirm_widen=body.confirm_widen,
+            ).audit_params()
+        source_connections_repo().create(
+            id=conn_id,
+            name=body.name,
+            source_type=body.source_type,
+            config=config,
+            token_env=body.token_env,
+            is_default=body.is_default,
+            created_by=created_by,
+        )
+    return mode_audit, projects_before
 
 
 @router.get("/{connection_id}")
@@ -1273,9 +1329,20 @@ def update_connection(
     _reject_disallowed_token_env(body.token_env)
     _validate_stack_url(body.config, required=False, resolve=False)  # see create_connection
     config = body.config
+    top_level_mode = _top_level_enforcement_mode(existing_row, body)
     if config is not None:
         config = _validate_config_for_source_type(existing_row.get("source_type"), config)
+        if existing_row.get("source_type") == "bigquery":
+            stored_mode = (existing_row.get("config") or {}).get("enforcement_mode")
+            config = _normalize_bigquery_enforcement_mode(config)
+            if "enforcement_mode" not in body.config and stored_mode not in (None, ""):
+                config = {**config, "enforcement_mode": stored_mode}
         _reject_disallowed_config_token_envs(existing_row.get("source_type"), config)
+    if top_level_mode is not None:
+        config = {
+            **(config if config is not None else existing_row.get("config") or {}),
+            "enforcement_mode": top_level_mode,
+        }
     if config is not None or body.token_env is not None:
         # Third RBAC review round (2026-08-26): this must run even when
         # `config` is untouched — `PUT {token_env: <other>}` with no
@@ -1450,14 +1517,24 @@ def update_connection(
             # default — demoting an already-non-default row changes nothing.
             demoted_id = connection_id if current_default_id == connection_id else None
         _guard_default_repoint(source_type, demoted_id, body.confirm_connection_change)
-    projects_before = _bigquery_projects_now(existing_row.get("source_type"))
-    repo.update(
-        connection_id,
-        name=body.name,
-        config=config,
-        token_env=body.token_env,
-        is_default=body.is_default,
-    )
+    mode_audit: dict[str, Any] = {}
+    with _enforcement_write_lease(existing_row.get("source_type")):
+        projects_before = _bigquery_projects_now(existing_row.get("source_type"))
+        if existing_row.get("source_type") == "bigquery" and (config is not None or body.is_default is not None):
+            from src.source_access.modes import gate_connection_write
+
+            mode_audit = gate_connection_write(
+                {**existing_row, "config": config if config is not None else existing_row.get("config")},
+                make_default=body.is_default,
+                confirm_widen=body.confirm_widen,
+            ).audit_params()
+        repo.update(
+            connection_id,
+            name=body.name,
+            config=config,
+            token_env=body.token_env,
+            is_default=body.is_default,
+        )
     _rebuild_bigquery_extract_after(background, projects_before)
     _resync_derived_chat_tools(connection_id)
     log_safe(
@@ -1466,8 +1543,11 @@ def update_connection(
         resource=f"source_connection:{connection_id}",
         params={
             "fields": sorted(
-                k for k, v in body.model_dump(exclude_unset=True).items() if k != "confirm_connection_change"
-            )
+                k
+                for k, v in body.model_dump(exclude_unset=True).items()
+                if k not in ("confirm_connection_change", "confirm_widen")
+            ),
+            **mode_audit,
         },
     )
     return _with_secret_status(repo.get(connection_id))
@@ -1490,6 +1570,14 @@ def _rebuild_bigquery_extract_after(background: BackgroundTasks, projects_before
     from app.api.admin import rebuild_bigquery_extract_if_projects_moved
 
     rebuild_bigquery_extract_if_projects_moved(background, projects_before)
+
+
+def _enforcement_write_lease(source_type: object) -> contextlib.AbstractContextManager[None]:
+    if source_type != "bigquery":
+        return contextlib.nullcontext()
+    from src.source_access.modes import enforcement_write_lease
+
+    return enforcement_write_lease()
 
 
 def _resync_derived_chat_tools(connection_id: str) -> None:
@@ -1605,6 +1693,7 @@ def delete_connection(
     response: Response,
     background: BackgroundTasks,
     confirm_connection_change: bool = False,
+    confirm_widen: bool = False,
     _user: dict = Depends(require_admin),
 ):
     """Delete a source connection. 404 if not found; 409 if tables still
@@ -1645,6 +1734,7 @@ def delete_connection(
     # "affected registrations" notion as the `is_default` PUT case.
     if row.get("is_default"):
         _guard_default_repoint(row.get("source_type"), connection_id, confirm_connection_change)
+    mode_audit: dict[str, Any] = {}
     # BEFORE the row goes, not after. A derived chat-tools source outlives its
     # connection otherwise, keeping a live Keboola credential in the vault and
     # still offering the project's tools to the agent — and since this step now
@@ -1655,15 +1745,20 @@ def delete_connection(
     # reload. Running first makes the failure honest and the operation
     # repeatable — nothing has been removed yet, so "retry" is the right
     # advice. (Devin Review on this PR.)
-    projects_before = _bigquery_projects_now(row.get("source_type"))
-    _remove_chat_tools(connection_id)
-    repo.delete(connection_id)
+    with _enforcement_write_lease(row.get("source_type")):
+        projects_before = _bigquery_projects_now(row.get("source_type"))
+        if row.get("source_type") == "bigquery":
+            from src.source_access.modes import gate_connection_delete
+
+            mode_audit = gate_connection_delete(row, confirm_widen=confirm_widen).audit_params()
+        _remove_chat_tools(connection_id)
+        repo.delete(connection_id)
     _rebuild_bigquery_extract_after(background, projects_before)
     log_safe(
         user_id=_user.get("id"),
         action="source_connection.delete",
         resource=f"source_connection:{connection_id}",
-        params={"source_type": row.get("source_type")},
+        params={"source_type": row.get("source_type"), **mode_audit},
     )
     # Best-effort: clear any vault secret — ignore if none exists.
     try:

@@ -1356,6 +1356,12 @@
            worth acting on. (The purple was a raw `#8B5CF6` besides, so it did
            not follow the theme into paper or dark at all.) */
         .tbl-mode__label { display: block; }
+        .tbl-enforce {
+            display: block;
+            margin-top: 2px;
+            font-size: 11px;
+            color: var(--ds-text-secondary);
+        }
         .tbl-mode__sys {
             display: block;
             font-family: var(--font-mono);
@@ -2024,6 +2030,26 @@
                                      modes on an existing row — warns about parquet
                                      drop / scheduling impact. -->
                             </div>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="editBqEnforcement">Enforcement</label>
+                            <select class="form-select ds-dropdown-native" id="editBqEnforcement" aria-describedby="editBqEnforcementHint editBqEnforcementEffective" onchange="_renderEditBqEffective()">
+                                <option value="inherit">Inherit</option>
+                                <option value="service">Service</option>
+                                <option value="passthrough">Passthrough</option>
+                            </select>
+                            {{ ds.dropdown(id='editBqEnforcement-dd', target='editBqEnforcement', aria_label='Enforcement', selected='inherit', options=[
+                                {'value': 'inherit', 'label': 'Inherit'},
+                                {'value': 'service', 'label': 'Service'},
+                                {'value': 'passthrough', 'label': 'Passthrough'},
+                            ]) }}
+                            <div class="form-hint" id="editBqEnforcementHint">Who BigQuery reads this table as.
+                                <strong>Inherit</strong> follows the table's BigQuery connection.
+                                <strong>Service</strong> reads as the service account for everyone.
+                                <strong>Passthrough</strong> reads as the person asking, with their own BigQuery
+                                permissions, and allows no synced copy. A query that mixes service and passthrough
+                                tables is refused.</div>
+                            <div class="form-hint" id="editBqEnforcementEffective" role="status" hidden></div>
                         </div>
                         <div class="form-group bq-edit-access-synced" style="display:none;">
                             <label class="form-label">What to sync?</label>
@@ -5818,6 +5844,7 @@
         document.getElementById('editBqDescription').value = table.description || '';
         document.getElementById('editBqFolder').value = table.folder || '';
         document.getElementById('editBqModeWarning').style.display = 'none';
+        _setEditBqEnforcement(table);
         _editOriginalQueryMode = qmode;
         onEditBqAccessModeChange();  // fire to set field visibility
 
@@ -5839,6 +5866,53 @@
 
     function closeEditBqModal() {
         _closeEditModalById('editBqModal');
+    }
+
+    var _editBqOriginalEnforcement = 'inherit';
+    var _editBqEnforcementTable = null;
+
+    function _enforcementSharedText(table) {
+        var shared = table && Array.isArray(table.enforcement_shared_with) ? table.enforcement_shared_with : [];
+        return shared.length ? 'shares its source with ' + shared.join(', ') : '';
+    }
+
+    function _renderEditBqEffective() {
+        var note = document.getElementById('editBqEnforcementEffective');
+        var sel = document.getElementById('editBqEnforcement');
+        if (!note || !sel) return;
+        var shared = _enforcementSharedText(_editBqEnforcementTable);
+        if (!shared || sel.value === 'passthrough' || sel.value === 'inherit') {
+            note.textContent = '';
+            note.hidden = true;
+            return;
+        }
+        note.textContent = 'Still reads as Passthrough: it ' + shared
+            + ', which reads as each person. To widen it, change that table instead.';
+        note.hidden = false;
+    }
+
+    function _setEditBqEnforcement(table) {
+        var sel = document.getElementById('editBqEnforcement');
+        if (!sel) return;
+        _editBqEnforcementTable = table;
+        var inherited = table.inherited_enforcement_mode || 'service';
+        var shared = _enforcementSharedText(table);
+        sel.options[0].textContent = 'Inherit (' + enforcementModeLabel(inherited)
+            + (shared && inherited === 'passthrough' ? ' \u2014 ' + shared : '') + ')';
+        _editBqOriginalEnforcement = table.enforcement_mode || 'inherit';
+        sel.value = _editBqOriginalEnforcement;
+        _syncDropdownRebuild(sel);
+        _renderEditBqEffective();
+    }
+
+    function _editBqEnforcementChange() {
+        var sel = document.getElementById('editBqEnforcement');
+        if (!sel || sel.value === _editBqOriginalEnforcement) return null;
+        return sel.value;
+    }
+
+    function _enforcementErrorMessage(d, fallback) {
+        return enforcementRefusalText(d && d.detail) || _apiErrorMessage(d, fallback);
     }
 
     // Tracks the set of Data Package ids each edit modal was opened
@@ -6169,16 +6243,18 @@
             payload.bq_fqn = bqFqn;
         }
 
+        var enforcementChange = _editBqEnforcementChange();
+        if (enforcementChange !== null) payload.enforcement_mode = enforcementChange;
+
         (async function () {
             try {
-                var r = await fetch('/api/admin/registry/' + encodeURIComponent(currentEditTableId), {
+                var res = await sendWithWidenConfirm('/api/admin/registry/' + encodeURIComponent(currentEditTableId), {
                     method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
+                    payload: payload,
                 });
-                if (!r.ok) {
-                    var d = await r.json().catch(function() { return {}; });
-                    throw new Error(_apiErrorMessage(d, 'Update failed'));
+                if (res.cancelled) return;
+                if (!res.ok) {
+                    throw new Error(_enforcementErrorMessage(res.data, 'Update failed'));
                 }
                 // Diff Data Package chip selection vs original.
                 var bqFails = await _diffApplyPackageMembership(
@@ -6237,6 +6313,17 @@
         materialized: 'Saved query',
         internal:     'Internal',
     };
+    function renderEnforcementNote(t) {
+        var mode = t && t.effective_enforcement_mode;
+        if (mode !== 'service' && mode !== 'passthrough') return '';
+        var tip = mode === 'passthrough'
+            ? 'BigQuery reads this table as the person asking, with their own permissions'
+            : 'BigQuery reads this table as the service account';
+        var label = enforcementModeLabel(mode) + (t.enforcement_mode ? ' · set on table' : '');
+        return '<span class="tbl-enforce" data-enforcement="' + mode + '" title="' + escapeHtmlAttr(tip) + '">'
+             + escapeHtml(label) + '</span>';
+    }
+
     function renderModeBadge(mode) {
         var m = (mode || 'local').toLowerCase();
         var tip = _MODE_TOOLTIPS[m] || '';
@@ -6388,23 +6475,17 @@
             return;
         }
 
-        // DELETE doesn't need a body — the API has no `version` field.
-        fetch('/api/admin/registry/' + encodeURIComponent(tableId), {
-            method: 'DELETE',
-        })
-        .then(function(r) {
-            // 204 No Content has an empty body, so don't .json() it.
-            if (r.status === 204) return null;
-            if (!r.ok) return r.json().then(function(d) { throw new Error(d.detail || d.error || 'Delete failed'); });
-            return r.json();
-        })
-        .then(function() {
+        try {
+            var res = await sendWithWidenConfirm('/api/admin/registry/' + encodeURIComponent(tableId), {
+                method: 'DELETE',
+            });
+            if (res.cancelled) return;
+            if (!res.ok) throw new Error(_enforcementErrorMessage(res.data, 'Delete failed'));
             showToast('Table unregistered successfully', 'success');
             loadRegistry();
-        })
-        .catch(function(err) {
+        } catch (err) {
             showToast('Delete failed: ' + err.message, 'error');
-        });
+        }
     }
 
     // ── Access Policy modal (table access policies, admin UI — Task 15) ──
@@ -8701,7 +8782,7 @@
                   + '</span></td>';
 
             // ── Mode
-            html += '<td class="tbl-mode">' + renderModeBadge(t.query_mode) + '</td>';
+            html += '<td class="tbl-mode">' + renderModeBadge(t.query_mode) + renderEnforcementNote(t) + '</td>';
 
             // ── Sync — same status vocabulary as /admin/sync, read straight
             // off the registry row this lens already fetched (#754's
@@ -9290,8 +9371,8 @@
                     + 'This cannot be undone.'))) return;
             for (var j = 0; j < delIds.length; j++) {
                 try {
-                    await fetch('/api/admin/registry/' + encodeURIComponent(delIds[j]),
-                                { method: 'DELETE', credentials: 'same-origin' });
+                    await sendWithWidenConfirm('/api/admin/registry/' + encodeURIComponent(delIds[j]),
+                                               { method: 'DELETE' });
                 } catch (err) { /* keep going */ }
             }
             loadAdminTablesLayout();

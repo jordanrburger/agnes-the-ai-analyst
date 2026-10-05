@@ -75,6 +75,10 @@ class TableRegistryRow(BaseModel):
     access_policy_updated_at: RegistryStamp | None = None
     access_policy_updated_by: str | None = None
     policy_mapping: bool | None = None
+    enforcement_mode: Literal["service", "passthrough"] | None = None
+    inherited_enforcement_mode: Literal["service", "passthrough"] | None = None
+    effective_enforcement_mode: Literal["service", "passthrough"] | None = None
+    enforcement_shared_with: list[str] | None = None
 
     last_sync_status: str
     last_sync_error: str | None = None

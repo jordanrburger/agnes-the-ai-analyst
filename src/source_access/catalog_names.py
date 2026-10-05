@@ -1,0 +1,280 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from typing import Any
+
+from src.source_access.refusals import SourceAccessRefusal
+
+CATALOG_NAMES_HINT = (
+    "While some BigQuery tables read as each person, Agnes runs statements under the service account only "
+    "over tables named the way `agnes catalog` lists them: use the catalog name, not a BigQuery path "
+    "(dataset.table, project.dataset.table or a backtick-quoted name). Write a correlated array path as "
+    "UNNEST(alias.field)."
+)
+
+PIPE_SYNTAX_HINT = (
+    "Pipe syntax is not supported for service-mode BigQuery queries on this instance while some BigQuery tables "
+    "read as each person: write the statement without `|>`."
+)
+
+_TOKEN = re.compile(
+    r"\s+|(?P<word>[A-Za-z_][A-Za-z0-9_]*)|(?P<number>[0-9][A-Za-z0-9_]*)|(?P<pipe>\|>)|(?P<quoted>`[^`]*`)|(?P<other>.)",
+    re.DOTALL,
+)
+_PIPE = re.compile(r"\|\s*>")
+
+_RESETS = frozenset(
+    {
+        "SELECT",
+        "WHERE",
+        "GROUP",
+        "HAVING",
+        "QUALIFY",
+        "WINDOW",
+        "ORDER",
+        "LIMIT",
+        "UNION",
+        "INTERSECT",
+        "EXCEPT",
+    }
+)
+_TABLE_ARGUMENTS = frozenset({"TABLE", "MODEL"})
+_CLAUSE_WORDS = _RESETS | {"FROM", "JOIN", "WITH"}
+_KEYWORDS = _CLAUSE_WORDS | _TABLE_ARGUMENTS
+_QUERY_OPENERS = frozenset({"SELECT", "WITH", "FROM"})
+_COMPARISON_NEGATORS = frozenset({"IS", "NOT"})
+
+
+@dataclass
+class _Frame:
+    call: bool = False
+    first: str = ""
+    tokens: int = 0
+    has_select: bool = False
+    in_from: bool = False
+    expect_table: bool = False
+
+    def reads_tables_after_from(self) -> bool:
+        return not self.call or self.has_select or self.first in _QUERY_OPENERS
+
+
+@dataclass
+class _Scan:
+    frames: list[_Frame] = field(default_factory=lambda: [_Frame()])
+    previous: str = ""
+    before_previous: str = ""
+    after_name: bool = False
+
+    def step(self, previous: str, *, name: bool) -> None:
+        self.before_previous = self.previous
+        self.previous = previous
+        self.after_name = name
+
+
+def _tokens(masked: str) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    for match in _TOKEN.finditer(masked):
+        kind = match.lastgroup
+        if kind is not None:
+            found.append((kind, match.group(kind)))
+    return found
+
+
+def _item(tokens: list[tuple[str, str]], start: int, *, table: bool) -> tuple[list[str], int]:
+    joiners = {".", "-"} if table else {"."}
+    parts: list[str] = []
+    current = ""
+    i = start
+    expecting_part = True
+    while i < len(tokens):
+        kind, text = tokens[i]
+        if kind in ("word", "number") and expecting_part:
+            current += text
+            expecting_part = False
+            i += 1
+        elif kind == "quoted" and expecting_part and table:
+            pieces = text[1:-1].split(".")
+            current += pieces[0]
+            for piece in pieces[1:]:
+                parts.append(current)
+                current = piece
+            expecting_part = False
+            i += 1
+        elif kind == "other" and text == "*" and table and not expecting_part:
+            current += text
+            i += 1
+        elif kind == "other" and text in joiners:
+            follows = tokens[i + 1][0] if i + 1 < len(tokens) else ""
+            if not table and (follows not in ("word", "number") or current.upper() in _KEYWORDS):
+                break
+            if text == ".":
+                parts.append(current)
+                current = ""
+            else:
+                current += text
+            expecting_part = True
+            i += 1
+        else:
+            break
+    parts.append(current)
+    return parts, i
+
+
+def _violation(parts: list[str], names: frozenset[str]) -> str | None:
+    if any(p[:1].isdigit() for p in parts if p):
+        return "a numeric BigQuery project"
+    if len(parts) >= 2 and ".".join(parts).lower() not in names:
+        return "a BigQuery path"
+    return None
+
+
+def _scan(masked: str, visit: Callable[[list[str]], str | None]) -> str | None:
+    state = _Scan()
+    tokens = _tokens(masked)
+    i = 0
+    while i < len(tokens):
+        frame = state.frames[-1]
+        kind, text = tokens[i]
+        if kind in ("word", "number", "quoted") or (kind == "other" and text == "." and frame.expect_table):
+            parts, end = _item(tokens, i, table=frame.expect_table)
+            if end == i:
+                end = i + 1
+            single = parts[-1].upper() if len(parts) == 1 else ""
+            if not frame.tokens and kind == "word":
+                frame.first = single
+            table = frame.expect_table and not (len(parts) == 1 and single in _CLAUSE_WORDS)
+            calls = end < len(tokens) and tokens[end] == ("other", "(")
+            if table and not calls:
+                found = visit(parts)
+                if found:
+                    return found
+            if table:
+                frame.expect_table = False
+            elif len(parts) == 1 and kind == "word":
+                _keyword(state, frame, single)
+            frame.tokens += 1
+            state.step(single, name=kind != "number")
+            i = end
+            continue
+        if kind == "pipe":
+            frame.in_from = False
+            frame.expect_table = False
+        elif text == "(":
+            inherited = frame.expect_table
+            frame.expect_table = False
+            frame.tokens += 1
+            state.frames.append(_Frame(call=state.after_name, expect_table=inherited))
+            state.step("(", name=False)
+            i += 1
+            continue
+        elif text == ")":
+            if len(state.frames) == 1:
+                return "an unbalanced parenthesis"
+            state.frames.pop()
+        elif text == ",":
+            frame.expect_table = frame.in_from
+        elif text == ";":
+            state.frames[:] = [_Frame()]
+        frame.tokens += 1
+        state.step(text, name=False)
+        i += 1
+    return None
+
+
+def _keyword(state: _Scan, frame: _Frame, word: str) -> None:
+    if word == "SELECT":
+        frame.has_select = True
+    if word in _RESETS:
+        frame.in_from = False
+        frame.expect_table = False
+    elif word == "FROM":
+        compares = state.previous == "DISTINCT" and state.before_previous in _COMPARISON_NEGATORS
+        if not compares and frame.reads_tables_after_from():
+            frame.in_from = True
+            frame.expect_table = True
+    elif word == "JOIN":
+        frame.in_from = True
+        frame.expect_table = True
+    elif word in _TABLE_ARGUMENTS:
+        frame.expect_table = True
+    elif word in ("ON", "USING"):
+        frame.expect_table = False
+
+
+def table_position_names(sql: str) -> list[list[str]]:
+    from src.sql_masking import mask_engine_sql
+
+    masked = mask_engine_sql(sql or "", dialect="bigquery", mask_identifiers=False)
+    found: list[list[str]] = []
+
+    def _collect(parts: list[str]) -> None:
+        found.append([p.strip() for p in parts])
+
+    if _scan(masked, _collect) is not None:
+        raise ValueError("unbalanced parenthesis")
+    return found
+
+
+def uses_pipe_syntax(sql: str) -> bool:
+    from src.sql_masking import mask_engine_sql
+
+    return bool(_PIPE.search(mask_engine_sql(sql or "", dialect="bigquery")))
+
+
+def refuse_pipe_syntax(user: Any, sql: str) -> None:
+    from app.auth.session_binding import acting_user_id
+    from src.source_access.bq_references import UNPARSED_HINT
+    from src.sql_masking import UnterminatedSqlLiteralError
+
+    try:
+        piped = uses_pipe_syntax(sql)
+    except UnterminatedSqlLiteralError:
+        raise SourceAccessRefusal(
+            "passthrough_path_unsupported", hint=UNPARSED_HINT, user_id=acting_user_id(user)
+        ) from None
+    if piped:
+        raise SourceAccessRefusal(
+            "passthrough_path_unsupported", hint=PIPE_SYNTAX_HINT, user_id=acting_user_id(user), found="pipe syntax"
+        )
+
+
+def physical_reference(sql: str, *, catalog_names: Iterable[str] = ()) -> str | None:
+    from src.sql_masking import UnterminatedSqlLiteralError, mask_engine_sql
+
+    try:
+        masked = mask_engine_sql(sql or "", dialect="bigquery", mask_identifiers=False)
+    except UnterminatedSqlLiteralError:
+        return "an unterminated literal, quoted name or comment"
+    if "`" in masked:
+        return "a backtick-quoted name"
+    names = frozenset(n.lower() for n in catalog_names if n)
+    return _scan(masked, lambda parts: _violation(parts, names))
+
+
+def _catalog_names() -> list[str]:
+    from src.repositories import table_registry_repo
+
+    return [str(r.get("name") or "") for r in table_registry_repo().list_all()]
+
+
+def assert_catalog_names_only(user: Any, sql: str, *, admin: bool) -> None:
+    from src.source_access.bq_references import gate_active
+
+    if not gate_active():
+        return
+    refuse_pipe_syntax(user, sql)
+    if admin:
+        return
+    found = physical_reference(sql, catalog_names=_catalog_names())
+    if found is None:
+        return
+    from app.auth.session_binding import acting_user_id
+
+    raise SourceAccessRefusal(
+        "passthrough_path_unsupported",
+        hint=CATALOG_NAMES_HINT,
+        user_id=acting_user_id(user),
+        found=found,
+    )

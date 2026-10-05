@@ -26,6 +26,7 @@ from connectors.bigquery.labels import job_labels_for
 from src.audit_helpers import client_kind_from_user
 from src.db import get_analytics_db_readonly
 from src.remote_query import RemoteQueryEngine, RemoteQueryError, load_config
+from src.source_access.refusals import refuse_passthrough_bigquery_sql
 import duckdb
 
 from src.repositories import (
@@ -33,6 +34,12 @@ from src.repositories import (
 )
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/query", tags=["query"])
+
+
+HYBRID_PASSTHROUGH_HINT = (
+    "Hybrid registration reads BigQuery under the service identity, which passthrough mode forbids. "
+    "Run the BigQuery part through /api/query or the MCP query tool, which run under your own credential."
+)
 
 
 class HybridQueryRequest(BaseModel):
@@ -46,6 +53,8 @@ async def hybrid_query(
     user: dict = Depends(require_admin_all_surface),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    if request.register_bq:
+        refuse_passthrough_bigquery_sql(user, hint=HYBRID_PASSTHROUGH_HINT, statements=request.register_bq.values())
     t0 = time.monotonic()
     bq_table = next(iter(request.register_bq), None) if request.register_bq else None
     resource = (
@@ -63,7 +72,7 @@ async def hybrid_query(
         )
         for alias, bq_sql in request.register_bq.items():
             try:
-                engine.register_bq(alias, bq_sql, job_labels=job_labels_for(user, "hybrid"))
+                engine.register_bq(alias, bq_sql, job_labels=job_labels_for(user, "hybrid"), principal=user)
             except RemoteQueryError as e:
                 try:
                     audit_repo().log(

@@ -193,6 +193,8 @@ class LiveDataService:
         mode = artifact.get("data_mode") or "none"
         manifest = self.manifest(artifact) if mode != "none" else parse_manifest(None)
         rows = self._current_rows(artifact, manifest) if mode == "shared" else {}
+        withheld = mode == "shared" and bool(rows) and self._shared_bigquery_refused(artifact)
+        stale = self._stale_shared_rows(manifest, rows) if mode == "shared" and rows and not withheld else set()
         cached = self._viewer_cached(artifact, viewer) if mode == "viewer" and viewer else None
         if cached is not None and viewer:
             cached = {**cached, "results": self._entitled(manifest, viewer, cached.get("results") or {})}
@@ -215,12 +217,13 @@ class LiveDataService:
             if mode == "shared" and query.name in rows:
                 row = rows[query.name]
                 refreshed = _aware(row.get("refreshed_at"))
+                hidden = withheld or query.name in stale
                 entry.update(
                     refreshed_at=_iso(refreshed),
                     stale_seconds=int((now - refreshed).total_seconds()) if refreshed else None,
-                    row_count=row.get("row_count"),
-                    truncated=bool(row.get("truncated")),
-                    last_error=row.get("last_error"),
+                    row_count=None if hidden else row.get("row_count"),
+                    truncated=False if hidden else bool(row.get("truncated")),
+                    last_error=None if hidden else row.get("last_error"),
                     last_attempt_at=_iso(_aware(row.get("last_attempt_at"))),
                 )
             elif cached is not None:
@@ -292,9 +295,21 @@ class LiveDataService:
                 "generation": 0,
                 "last_error": result.get("error"),
             }
-        row = self._current_rows(artifact, manifest).get(name)
+        self._refuse_shared_bigquery_in_passthrough(artifact)
+        rows = self._current_rows(artifact, manifest)
+        row = rows.get(name)
         if row is None:
             return None
+        if name in self._stale_shared_rows(manifest, {name: row}):
+            from src.source_access.refusals import SourceAccessRefusal
+            from src.source_access.stored_results import stored_result_hint
+
+            query_sql = next((q.sql for q in manifest.queries if q.name == name), "")
+            tables = self._sql_tables(query_sql)
+            raise SourceAccessRefusal(
+                "passthrough_path_unsupported",
+                hint=stored_result_hint(row.get("source_bases"), self._table_rows(tables or [])),
+            )
         refreshed = _aware(row.get("refreshed_at"))
         payload = self._read_object(row.get("object_key"))
         if row.get("object_key") and not isinstance((payload or {}).get("rows"), list):
@@ -538,6 +553,7 @@ class LiveDataService:
                 "refreshed": False,
             }
         self._charge_daily(pid)
+        enforcement_mode = self._enforcement_mode(artifact)
         # The cache key carries the manifest hash, so this is always a prior
         # run of the SAME query set -- the only kind that may be carried
         # over a failure (same rule as shared mode's ``_current_rows``).
@@ -600,7 +616,7 @@ class LiveDataService:
                 results[query.name] = _viewer_carry_forward(carried, prior_cache.get("refreshed_at"), message, attempt)
                 continue
             results[query.name] = entry
-        payload = {"refreshed_at": attempt, "results": results}
+        payload = {"refreshed_at": attempt, "enforcement_mode": enforcement_mode, "results": results}
         key = self._viewer_cache_key(artifact, viewer)
         # A slower run that started earlier must not replace a newer one that
         # finished first: keep whichever run STARTED later (ISO-8601 UTC
@@ -639,6 +655,48 @@ class LiveDataService:
             "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
             "refreshed": True,
         }
+
+    def _shared_bigquery_refused(self, artifact: dict) -> bool:
+        return self._reads_passthrough_bigquery(artifact)
+
+    def _refuse_shared_bigquery_in_passthrough(self, artifact: dict) -> None:
+        from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
+
+        if self._shared_bigquery_refused(artifact):
+            raise SourceAccessRefusal("passthrough_path_unsupported", hint=SHARED_IDENTITY_HINT)
+
+    def _reads_passthrough_bigquery(self, artifact: dict) -> bool:
+        return bool(self.passthrough_query_names(artifact))
+
+    def _enforcement_mode(self, artifact: dict) -> str:
+        return "passthrough" if self._reads_passthrough_bigquery(artifact) else "service"
+
+    def passthrough_query_names(self, artifact: dict) -> set[str]:
+        from src.source_access import modes
+
+        manifest = self.manifest(artifact)
+        if manifest is None or not manifest.queries:
+            return set()
+        resolver = modes.ModeResolver()
+        passthrough = {
+            str(row.get("id") or "")
+            for row in self.catalog.list_all()
+            if row.get("source_type") == "bigquery"
+            and row.get("query_mode") in ("remote", "materialized")
+            and resolver.is_passthrough(row)
+        }
+        if not passthrough:
+            return set()
+        names: set[str] = set()
+        for query in manifest.queries:
+            try:
+                tables = self._query_tables(query.sql)
+            except Exception:  # noqa: BLE001
+                names.add(query.name)
+                continue
+            if any(table in passthrough for table in tables):
+                names.add(query.name)
+        return names
 
     def enqueue_refresh(self, artifact_id: str, actor_user_id: str | None, *, by_principal: bool = False) -> str:
         """Queue ONE shared refresh for this artifact; return the job id.
@@ -709,16 +767,23 @@ class LiveDataService:
     def _unchanged(self, artifact: dict, pending: datetime | None, *, superseded: bool = False) -> dict:
         # Only what is servable now: a row from an earlier authority or query
         # set says nothing about this artifact's data.
-        rows = list(self._current_rows(artifact).values())
+        manifest = self.manifest(artifact)
+        current = self._current_rows(artifact, manifest)
+        withheld = bool(current) and self._shared_bigquery_refused(artifact)
+        hidden = set(current) if withheld else self._stale_shared_rows(manifest, current) if current else set()
         return {
             "generation": self.data_repo.latest_generation(artifact["id"]),
             "results": {
-                r["query_name"]: {
-                    "row_count": r.get("row_count") or 0,
-                    "truncated": bool(r.get("truncated")),
-                    "error": r.get("last_error"),
-                }
-                for r in rows
+                name: (
+                    {"row_count": None, "truncated": False, "error": None}
+                    if name in hidden
+                    else {
+                        "row_count": r.get("row_count") or 0,
+                        "truncated": bool(r.get("truncated")),
+                        "error": r.get("last_error"),
+                    }
+                )
+                for name, r in current.items()
             },
             "next_allowed_at": _iso(pending),
             "refreshed": False,
@@ -1027,9 +1092,70 @@ class LiveDataService:
         if not raw:
             return None
         try:
-            return json.loads(raw)
+            cached = json.loads(raw)
         except ValueError:
             return None
+        if not isinstance(cached, dict):
+            return None
+        if cached.get("enforcement_mode") != "passthrough":
+            if self._enforcement_mode(artifact) == "passthrough":
+                return None
+            if self._stale_viewer_results(cached.get("results") or {}):
+                return None
+        return cached
+
+    def _stored_gate(self) -> Any:
+        from src.source_access.modes import default_data_project
+        from src.source_access.stored_results import StoredResultGate
+
+        return StoredResultGate(self.catalog.list_all(), default_project=default_data_project())
+
+    def _reads_bigquery(self, tables: Any) -> bool:
+        if not isinstance(tables, list):
+            return True
+        from src.source_access.modes import is_bigquery_row
+
+        rows = {str(r.get("id") or ""): r for r in self.catalog.list_all()}
+        return any(is_bigquery_row(rows.get(str(t))) for t in tables)
+
+    def _sql_tables(self, sql: str) -> list[str] | None:
+        try:
+            return list(self._query_tables(sql))
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _table_rows(self, tables: list[str]) -> list[dict]:
+        wanted = {str(t) for t in tables}
+        return [r for r in self.catalog.list_all() if str(r.get("id") or "") in wanted]
+
+    def _stored_withheld(self, gate: Any, record: Any, tables: Any) -> bool:
+        if not isinstance(tables, list):
+            return gate.withholds(record, bigquery_sourced=True)
+        if gate.withholds(record, bigquery_sourced=self._reads_bigquery(tables)):
+            return True
+        return any(gate.materialized_input_withheld(row) for row in self._table_rows(tables))
+
+    def _stale_shared_rows(self, manifest: Manifest, rows: dict[str, dict]) -> set[str]:
+        gate = self._stored_gate()
+        if not gate.active:
+            return set()
+        sql = {q.name: q.sql for q in manifest.queries}
+        return {
+            name
+            for name, row in rows.items()
+            if self._stored_withheld(gate, row.get("source_bases"), self._sql_tables(sql.get(name, "")))
+        }
+
+    def _stale_viewer_results(self, results: dict[str, Any]) -> bool:
+        gate = self._stored_gate()
+        if not gate.active:
+            return False
+        return any(
+            isinstance(result, dict)
+            and (result.get("rows") or result.get("row_count"))
+            and self._stored_withheld(gate, result.get("source_bases"), result.get("tables"))
+            for result in results.values()
+        )
 
     @staticmethod
     def _error_text(exc: BaseException) -> str:

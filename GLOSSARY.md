@@ -277,6 +277,26 @@ _Avoid_: Beta, experiment, feature flag (a UI preview is one page, and the ratin
 A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
 _Avoid_: Tag, ping
 
+## Source Access
+
+Whose identity a data source sees when Agnes reads it for someone.
+
+**Enforcement Mode**:
+Which identity a connected data source sees when Agnes reads a table on a person's behalf: the connection's Service Identity for everyone, or each person through Passthrough. It is set on each source connection, and a table inherits its connection's mode unless the table overrides it. One query reads tables of one Enforcement Mode only.
+_Avoid_: Access mode, auth mode, security mode, instance-wide mode
+
+**Service Identity**:
+The one credential a source connection is configured with, used for every person's reads when the Enforcement Mode is not Passthrough. Agnes's own grants and policies then decide who sees what.
+_Avoid_: Service account (an Agnes service account is a different thing), system user
+
+**Passthrough**:
+The Enforcement Mode in which every read runs under the asking person's own Delegated Credential, so the data source's own permissions decide what that person sees and Agnes can only narrow them. No shared or materialized copy is kept, and a read Agnes cannot run as the person is refused, never run as the Service Identity.
+_Avoid_: Impersonation, user mode, pass-through
+
+**Delegated Credential**:
+A person's own credential for a data source, granted through the source's consent screen and held by Agnes to read on that person's behalf under Passthrough. A person connects, reconnects and disconnects it themselves.
+_Avoid_: User token, personal token (that is a personal access token), source login
+
 ## Agent Wallet
 
 **Agent Wallet**:

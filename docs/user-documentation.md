@@ -52,7 +52,8 @@ Body in Markdown. No H1 — the title is rendered from front matter.
 - `section` is one of `app/documentation.py::SECTIONS`; `order` sorts within
   it.
 - `requires` names a gate in `FEATURE_GATES` (`artifacts`, `data_apps`,
-  `agent_profiles`, `issue_reports`, `mcp_connector_ui`, `news`). The page is
+  `agent_profiles`, `issue_reports`, `mcp_connector_ui`, `news`,
+  `bigquery_passthrough`). The page is
   listed and served only while that feature is on, read live — each gate is
   the same predicate that draws the feature's own nav entry. A link to a
   hidden page from another page renders as plain text, never a 404. To gate a

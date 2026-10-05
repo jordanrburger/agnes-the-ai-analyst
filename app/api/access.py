@@ -2160,6 +2160,19 @@ def _table_policy_diagnosis(row: dict, principal: dict) -> dict:
             "note": "row count skipped for a remote (BigQuery) table to avoid a live scan",
         }
 
+    from src.source_access.stored_results import materialized_withheld
+
+    if materialized_withheld(row):
+        return {
+            "applies": True,
+            "rows_visible": None,
+            "reason": "ok",
+            "note": (
+                "row count withheld: this table is a stored copy read as the service account from BigQuery "
+                "tables that now read as each person"
+            ),
+        }
+
     try:
         rows_visible = _count_through_relation(relation)
     except PolicyError:

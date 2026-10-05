@@ -47,6 +47,8 @@ from src.repositories import (
     audit_repo,
     table_registry_repo,
 )
+from src.source_access import modes
+from src.source_access.refusals import SourceAccessRefusal, refuse_materialized_bigquery
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -84,6 +86,31 @@ def _executes_on_bigquery(row: dict) -> bool:
     source of truth (mirrors the v2_schema branch, issue #261). A missing
     parquet is a 404, NEVER a fallback to scanning the raw upstream table."""
     return (row.get("source_type") or "") == "bigquery" and (row.get("query_mode") or "") != "materialized"
+
+
+LOCAL_COPY_FORBIDDEN_HINT = "Use `agnes query` — results from this source are not stored on your machine."
+
+
+def refuse_local_copy_in_passthrough(user, rows) -> None:
+    resolver = modes.ModeResolver()
+    if any(resolver.is_passthrough(r) for r in rows):
+        from app.auth.session_binding import acting_user_id
+
+        raise SourceAccessRefusal("local_copy_forbidden", hint=LOCAL_COPY_FORBIDDEN_HINT, user_id=acting_user_id(user))
+
+
+def _assert_where_catalog_names(user, req: ScanRequest, conn) -> None:
+    if not req.where:
+        return
+    from app.api.query import _assert_service_catalog_names
+
+    _assert_service_catalog_names(user, req.where, conn)
+
+
+def _assert_service_scan_statement(user, bq: BqAccess, sql: str) -> None:
+    from src.source_access import bq_references
+
+    bq_references.assert_service_statement(user, bq, sql, labels=job_labels_for(user, "scan"))
 
 
 def _executes_on_databricks(row: dict) -> bool:
@@ -278,23 +305,9 @@ def _bq_dry_run_bytes(bq: BqAccess, sql: str, *, user: dict | None = None, agent
     SQL here is user-derived (built from req.select/where/order_by), so BadRequest → 400
     (`bad_request_status="client_error"`).
     """
-    from google.cloud import bigquery
+    from src.source_access import bq_references
 
-    from connectors.bigquery.access import translate_bq_error
-
-    client = bq.client()  # raises BqAccessError(bq_lib_missing/auth_failed) — propagates
-    try:
-        job = client.query(
-            sql,
-            job_config=bigquery.QueryJobConfig(
-                dry_run=True,
-                use_query_cache=False,
-                labels=job_labels_for(user, agent_name),
-            ),
-        )
-        return int(job.total_bytes_processed or 0)
-    except Exception as e:
-        raise translate_bq_error(e, bq.projects, bad_request_status="client_error")
+    return bq_references.service_dry_run(bq, sql, labels=job_labels_for(user, agent_name)).bytes
 
 
 _COLUMN_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
@@ -417,6 +430,10 @@ def estimate(conn, user, raw_request: dict, *, bq: BqAccess) -> dict:
     if not can_access_table(user, req.table_id, conn):
         raise PermissionError(req.table_id)
 
+    refuse_materialized_bigquery(user, row)
+    if _executes_on_bigquery(row):
+        refuse_local_copy_in_passthrough(user, [row])
+        _assert_where_catalog_names(user, req, conn)
     _assert_scannable_engine(row)
     _assert_scan_policy_supported(row, req.table_id, user)
     schema = _resolve_schema(conn, user, req.table_id, bq)
@@ -603,6 +620,20 @@ def _avg_bytes_for_type(t: str) -> int:
     return 16
 
 
+def _audit_refusal(action: str, user, resource: str, refusal: SourceAccessRefusal, t0: float) -> None:
+    try:
+        audit_repo().log(
+            user_id=identity_for_audit(user)[0],
+            action=action,
+            resource=resource,
+            params={"duration_ms": int((time.monotonic() - t0) * 1000), "error": refusal.reason},
+            result=f"error.{refusal.status_code}",
+            client_kind=client_kind_from_user(user),
+        )
+    except Exception:
+        logger.exception("audit_log write failed on refusal path for %s; continuing", action)
+
+
 @router.post("/scan/estimate")
 def scan_estimate_endpoint(
     raw: dict,
@@ -636,6 +667,9 @@ def scan_estimate_endpoint(
         except Exception:
             logger.exception("audit_log write failed for snapshot.estimate; continuing")
         return result
+    except SourceAccessRefusal as refusal:
+        _audit_refusal("snapshot.estimate", user, resource, refusal, t0)
+        raise
     except HTTPException as exc:
         # Mirrors the branch `scan_endpoint` already carries, and for the same
         # reason it was added there: `estimate()` now raises HTTPException
@@ -860,6 +894,10 @@ def run_scan(
     if not can_access_table(user, req.table_id, conn):
         raise PermissionError(req.table_id)
 
+    refuse_materialized_bigquery(user, row)
+    if _executes_on_bigquery(row):
+        refuse_local_copy_in_passthrough(user, [row])
+        _assert_where_catalog_names(user, req, conn)
     if req.limit and req.limit > _max_limit():
         raise ValueError(f"limit {req.limit} exceeds max {_max_limit()}")
 
@@ -1058,6 +1096,7 @@ def run_scan(
                 if bq_relation.policied:
                     raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": req.table_id})
             bq_sql = _build_bq_sql(row, bq.projects.data, req, safe_where=safe_where)
+            _assert_service_scan_statement(user, bq, bq_sql)
             table, bq_job_info = _run_bq_scan(bq, bq_sql, user=user)
             if job_info is not None:
                 job_info.update(bq_job_info)
@@ -1180,6 +1219,9 @@ def scan_endpoint(
                 else:
                     response_headers["X-Agnes-Policy-Table-Id"] = policied_id
         return Response(content=ipc, media_type=CONTENT_TYPE, headers=response_headers or None)
+    except SourceAccessRefusal as refusal:
+        _audit_refusal("snapshot.create", user, resource, refusal, t0)
+        raise
     except HTTPException as exc:
         # `run_remote_select_to_arrow` (from_query mode, #616) raises
         # HTTPException directly for RBAC / SELECT-only / registry

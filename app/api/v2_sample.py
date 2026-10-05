@@ -1,18 +1,18 @@
 """GET /api/v2/sample/{table_id}?n=5 — sample rows (spec §3.3)."""
 
 from __future__ import annotations
+
 import logging
 import math
 import time
-from fastapi import APIRouter, Depends, HTTPException, Query
+
 import duckdb
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.access_policy_http import assert_no_empty_policy_mapping
-from app.auth.dependencies import get_current_user, _get_db
-from src.access_policy_udf import register_policy_udfs
-from src.db import _open_duckdb
-from src.audit_helpers import identity_for_audit, client_kind_from_user
-from src.rbac import can_access_table
+from app.api.v2_cache import TTLCache
+from app.auth.dependencies import _get_db, get_current_user
+from connectors.bigquery.access import BqAccess, BqAccessError, get_bq_access
 from src.access_policy import (
     PolicyError,
     PolicyIdentityUnresolvable,
@@ -22,13 +22,16 @@ from src.access_policy import (
     policy_cache_identity,
     row_scope_payload,
 )
-from app.api.v2_cache import TTLCache
-from connectors.bigquery.access import BqAccess, BqAccessError, get_bq_access
-
+from src.access_policy_udf import register_policy_udfs
+from src.audit_helpers import client_kind_from_user, identity_for_audit
+from src.db import _open_duckdb
+from src.rbac import can_access_table
 from src.repositories import (
     audit_repo,
     table_registry_repo,
 )
+from src.source_access import modes
+from src.source_access.refusals import SourceAccessRefusal, refuse_materialized_bigquery
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v2", tags=["v2"])
@@ -166,7 +169,6 @@ def _fetch_bq_sample(bq, dataset: str, table: str, n: int, *, project: str | Non
     behaviour for pre-v51 rows.
     """
     from connectors.bigquery.access import translate_bq_error
-    from src.identifier_validation import validate_quoted_identifier
 
     # Surface "BQ not configured" as the structured 500 BqAccessError(not_configured)
     # with hint pointing at instance.yaml, NOT as the misleading 400 unsafe_identifier
@@ -179,14 +181,7 @@ def _fetch_bq_sample(bq, dataset: str, table: str, n: int, *, project: str | Non
     # endpoints are downstream of admin REST writes that might bypass that
     # gate. A `source_table` containing a backtick would otherwise break
     # out of the `…` quoted identifier and execute arbitrary BQ SQL.
-    data_project = project or bq.projects.data
-
-    if not (
-        validate_quoted_identifier(data_project, "BQ project")
-        and validate_quoted_identifier(dataset, "BQ dataset")
-        and validate_quoted_identifier(table, "BQ source_table")
-    ):
-        raise ValueError("unsafe BQ identifier in registry — refusing to query")
+    bq_sql = _bq_sample_sql(project or bq.projects.data, dataset, table, n)
 
     # Task 10/13: BigQuery policy enforcement (transpile + named params via
     # `policied_relation(..., dialect="bigquery")`) is not wired into this
@@ -195,7 +190,6 @@ def _fetch_bq_sample(bq, dataset: str, table: str, n: int, *, project: str | Non
     # above) fails closed before reaching here for a policied table's
     # non-admin caller, so this remains reachable only for a non-policied
     # table or an admin bypass -- never silently for a filtered caller.
-    bq_sql = f"SELECT * FROM `{data_project}.{dataset}.{table}` LIMIT {int(n)}"
     with bq.duckdb_session() as conn:
         try:
             df = conn.execute(
@@ -205,6 +199,31 @@ def _fetch_bq_sample(bq, dataset: str, table: str, n: int, *, project: str | Non
             return df.to_dict(orient="records")
         except Exception as e:
             raise translate_bq_error(e, bq.projects, bad_request_status="upstream_error")
+
+
+def _assert_service_sample(user, bq, row: dict, table_id: str, n: int) -> None:
+    from connectors.bigquery.access import bq_row_target
+    from src.source_access import bq_references
+
+    if not bq_references.gate_active():
+        return
+    dataset, table, project = bq_row_target(row)
+    if not (project or bq.projects.data):
+        bq.client()
+    sql = _bq_sample_sql(project or bq.projects.data, dataset, table or table_id, n)
+    bq_references.assert_service_statement(user, bq, sql)
+
+
+def _bq_sample_sql(data_project: str, dataset: str, table: str, n: int) -> str:
+    from src.identifier_validation import validate_quoted_identifier
+
+    if not (
+        validate_quoted_identifier(data_project, "BQ project")
+        and validate_quoted_identifier(dataset, "BQ dataset")
+        and validate_quoted_identifier(table, "BQ source_table")
+    ):
+        raise ValueError("unsafe BQ identifier in registry — refusing to query")
+    return f"SELECT * FROM `{data_project}.{dataset}.{table}` LIMIT {int(n)}"
 
 
 def _fetch_remote_view_sample(table_id: str, row: dict, n: int) -> list[dict]:
@@ -251,7 +270,9 @@ def _fetch_remote_view_sample(table_id: str, row: dict, n: int) -> list[dict]:
         conn.close()
 
 
-def _sample_is_cacheable(*, source_type: str, query_mode: str, has_access_policy: bool) -> bool:
+def _sample_is_cacheable(
+    *, source_type: str, query_mode: str, has_access_policy: bool, bigquery_passthrough: bool = False
+) -> bool:
     """Whether this row's 5-row preview may be served from ``_sample_cache``.
 
     Two exemptions, for different reasons, and one carve-out inside the second.
@@ -283,7 +304,7 @@ def _sample_is_cacheable(*, source_type: str, query_mode: str, has_access_policy
     correctness gain, and it is also outside the scope of a change about the
     NON-BigQuery live branch: BQ's caching is left exactly as it was.
     """
-    if has_access_policy:
+    if has_access_policy or bigquery_passthrough:
         return False
     if (source_type or "").lower() == "bigquery":
         return True
@@ -309,6 +330,7 @@ def build_sample(
 
     if not can_access_table(user, table_id, conn):
         raise PermissionError(table_id)
+    refuse_materialized_bigquery(user, row)
 
     source_type = row.get("source_type") or ""
 
@@ -318,13 +340,13 @@ def build_sample(
     # is small + the per-request query is cheap, so skipping the cache
     # entirely is the right trade-off.
     if source_type == "internal":
+        from app.auth.access import is_user_admin as _is_admin
+        from app.auth.session_principal import PRINCIPAL_TYPES
         from connectors.internal.access import (
             INTERNAL_TABLES_BY_ID,
             build_filter_clause,
             sample_internal_rows,
         )
-        from app.auth.access import is_user_admin as _is_admin
-        from app.auth.session_principal import PRINCIPAL_TYPES
 
         if table_id not in INTERNAL_TABLES_BY_ID:
             raise FileNotFoundError(table_id)
@@ -360,12 +382,17 @@ def build_sample(
     # this task).
     has_access_policy = bool(row.get("access_policy_sql"))
 
+    bigquery_live = source_type == "bigquery" and (row.get("query_mode") or "") != "materialized"
+    bigquery_passthrough = bigquery_live and modes.effective_enforcement_mode(row) == "passthrough"
     cache_key = f"{table_id}|{n}"
     cacheable = _sample_is_cacheable(
         source_type=str(source_type or ""),
         query_mode=str(row.get("query_mode") or ""),
         has_access_policy=has_access_policy,
+        bigquery_passthrough=bigquery_passthrough,
     )
+    if bigquery_live and not bigquery_passthrough:
+        _assert_service_sample(user, bq, row, table_id, n)
     if cacheable:
         cached = _sample_cache.get(cache_key)
         if cached is not None:
@@ -378,7 +405,7 @@ def build_sample(
     # nothing to disclose there.
     row_scope: dict | None = None
 
-    if source_type == "bigquery" and (row.get("query_mode") or "") != "materialized":
+    if bigquery_live:
         if has_access_policy:
             # Task 13 (§8 ratchet): this branch pushes the sample straight to
             # BigQuery via the DuckDB `bigquery_query()` extension -- Task 10
@@ -420,6 +447,10 @@ def build_sample(
         from connectors.bigquery.access import bq_row_target
 
         _ds, _tbl, _proj = bq_row_target(row)
+        if bigquery_passthrough:
+            from app.auth.session_binding import acting_user_id
+
+            raise SourceAccessRefusal("passthrough_reads_unavailable", user_id=acting_user_id(user))
         rows = _fetch_bq_sample(bq, _ds, _tbl or table_id, n, project=_proj)
     elif (row.get("query_mode") or "") == "remote":
         # Non-BQ remote rows: live sample through the analytics view — the
@@ -594,6 +625,22 @@ def sample(
         except Exception:
             logger.exception("audit_log write failed for catalog.sample; continuing")
         return result
+    except SourceAccessRefusal as refusal:
+        try:
+            audit_repo().log(
+                user_id=identity_for_audit(user)[0],
+                action="catalog.sample",
+                resource=resource,
+                params={
+                    "duration_ms": int((time.monotonic() - t0) * 1000),
+                    "error": refusal.reason,
+                },
+                result=f"error.{refusal.status_code}",
+                client_kind=client_kind_from_user(user),
+            )
+        except Exception:
+            logger.exception("audit_log write failed on refusal path for catalog.sample; continuing")
+        raise
     except HTTPException as exc:
         # `build_sample` raises `HTTPException` directly for policy
         # refusals (`policy_error`, `policy_identity_unresolvable`, and, as
@@ -610,7 +657,10 @@ def sample(
                 user_id=identity_for_audit(user)[0],
                 action="catalog.sample",
                 resource=resource,
-                params={"duration_ms": int((time.monotonic() - t0) * 1000), "error": str(exc.detail)[:200]},
+                params={
+                    "duration_ms": int((time.monotonic() - t0) * 1000),
+                    "error": str(exc.detail)[:200],
+                },
                 result=f"error.{exc.status_code}",
                 client_kind=client_kind_from_user(user),
             )
@@ -631,7 +681,10 @@ def sample(
                 user_id=identity_for_audit(user)[0],
                 action="catalog.sample",
                 resource=resource,
-                params={"duration_ms": int((time.monotonic() - t0) * 1000), "error": str(exc)[:200]},
+                params={
+                    "duration_ms": int((time.monotonic() - t0) * 1000),
+                    "error": str(exc)[:200],
+                },
                 result=f"error.{status_code}",
                 client_kind=client_kind_from_user(user),
             )

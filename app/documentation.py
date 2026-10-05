@@ -100,6 +100,12 @@ def _gate_mcp_connector_ui() -> bool:
     return bool(get_mcp_connector_ui_enabled())
 
 
+def _gate_bigquery_passthrough() -> bool:
+    from src.source_access import modes
+
+    return bool(modes.any_bigquery_passthrough())
+
+
 def _gate_wallet() -> bool:
     from app.switches import switch_value
 
@@ -129,6 +135,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "issue_reports": _gate_issue_reports,
     "mcp_connector_ui": _gate_mcp_connector_ui,
     "news": _gate_news,
+    "bigquery_passthrough": _gate_bigquery_passthrough,
     "wallet": _gate_wallet,
 }
 

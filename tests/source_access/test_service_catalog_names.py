@@ -1,0 +1,348 @@
+from __future__ import annotations
+
+import pytest
+
+from src.source_access.bq_references import RegistryTargets, UnparseableStatement, named_references
+from src.source_access.refusals import SourceAccessRefusal
+from tests.helpers.bq_references import fake_service_dry_run
+from tests.source_access import test_service_bq_references as _refs
+from tests.source_access.passthrough_fixture import _auth, passthrough  # noqa: F401
+from tests.source_access.test_service_bq_references import (
+    PROJECT,
+    SVC_REF,
+    _FakeQuota,
+    _no_service_bigquery,
+    _register,
+)
+
+mixed = _refs.mixed
+with_passthrough_view = _refs.with_passthrough_view
+analyst_with_svc = _refs.analyst_with_svc
+
+HIDDEN_REF = (PROJECT, "fin", "hidden_v")
+
+
+@pytest.fixture
+def renamed_view(with_passthrough_view, monkeypatch):
+    _register("bq.fin.hr_view", name="hr_view", bucket="fin", source_table="hidden_v")
+    monkeypatch.setattr("src.source_access.modes.default_data_project", lambda: PROJECT)
+    views = {(PROJECT, "fin", "ue_view"), (PROJECT, "ops", "svc_view"), HIDDEN_REF}
+    monkeypatch.setattr(
+        "connectors.bigquery.access.bq_object_type",
+        lambda bq, p, d, t: "VIEW" if (p, d, t) in views else "TABLE",
+    )
+    fake_service_dry_run(monkeypatch, referenced=[SVC_REF, (PROJECT, "raw", "employees")])
+    return with_passthrough_view
+
+
+def _post(pt, token, sql):
+    return pt.client.post("/api/query", json={"sql": sql}, headers=_auth(token))
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM `991519178344.fin.hidden_v`",
+        "SELECT * FROM `991519178344`.fin.hidden_v",
+        "SELECT * FROM `991519178344.fin`.hidden_v",
+        "SELECT * FROM `0abc.fin.hidden_v`",
+        "SELECT * FROM `-proj.fin.hidden_v`",
+        "SELECT * FROM `example.com:991519178344.fin.hidden_v`",
+    ],
+)
+def test_layer_one_refuses_a_project_outside_the_project_id_grammar(sql):
+    with pytest.raises(UnparseableStatement):
+        named_references(sql, job_project=PROJECT)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM `example.com:my-proj.fin.hidden_v`",
+        "SELECT * FROM `test-data-prj.fin.hidden_v`",
+        "SELECT * FROM `TEST-DATA-PRJ`.fin.hidden_v",
+    ],
+)
+def test_layer_one_keeps_project_ids(sql):
+    assert named_references(sql, job_project=PROJECT)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM ops.svc_src AS fin, `fin.hidden_v`",
+        "SELECT * FROM ops.svc_src AS fin CROSS JOIN `fin.hidden_v`",
+        "SELECT * FROM ops.svc_src AS fin JOIN `fin.hidden_v` USING (id)",
+        "FROM ops.svc_src AS fin |> CROSS JOIN `fin.hidden_v`",
+        "SELECT * FROM ops.svc_src AS `test-data-prj`, `test-data-prj.fin`.hidden_v",
+        "SELECT * FROM ops.svc_src AS fin, fin.hidden_v",
+    ],
+    ids=["comma", "cross-join", "join-using", "pipe", "project-alias", "unquoted"],
+)
+def test_layer_one_keeps_a_dotted_name_after_a_matching_alias_as_a_table(sql):
+    refs = named_references(sql, job_project=PROJECT)
+    assert any(r[1] == "fin" and r[2] == "hidden_v" for r in refs), refs
+
+
+def test_a_configured_project_number_matches_any_project():
+    row = {
+        "id": "bq.fin.hr_view",
+        "name": "hr_view",
+        "source_type": "bigquery",
+        "query_mode": "remote",
+        "bucket": "fin",
+        "source_table": "hidden_v",
+    }
+
+    class _All:
+        def is_passthrough(self, r):
+            return True
+
+    targets = RegistryTargets.from_rows([row], resolver=_All(), default_project="991519178344")
+    assert targets.classify_named([("test-data-prj", "fin", "hidden_v")]).passthrough == ("hr_view",)
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    ["`991519178344`.fin.hidden_v", "`991519178344.fin`.hidden_v"],
+)
+def test_query_refuses_a_project_number_for_an_admin(renamed_view, spelling):
+    r = _post(renamed_view, renamed_view.token, f"SELECT * FROM svc CROSS JOIN {spelling}")
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["reason"] == "passthrough_path_unsupported"
+    _no_service_bigquery(renamed_view)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM svc AS fin, `fin.hidden_v`",
+        "SELECT * FROM svc AS fin CROSS JOIN `fin.hidden_v`",
+        "SELECT * FROM svc AS fin JOIN `fin.hidden_v` USING (id)",
+    ],
+)
+def test_query_refuses_an_alias_shadowed_passthrough_view_for_an_admin(renamed_view, sql):
+    r = _post(renamed_view, renamed_view.token, sql)
+
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"]["reason"] == "mixed_enforcement_unsupported"
+    assert r.json()["detail"]["passthrough_tables"] == ["hr_view"]
+    _no_service_bigquery(renamed_view)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM svc CROSS JOIN `991519178344`.fin.hidden_v",
+        "SELECT * FROM svc CROSS JOIN `991519178344.fin`.hidden_v",
+        "SELECT * FROM svc AS fin, `fin.hidden_v`",
+        "SELECT * FROM svc AS fin CROSS JOIN `fin.hidden_v`",
+        "SELECT * FROM svc AS fin JOIN `fin.hidden_v` USING (id)",
+        "SELECT * FROM svc CROSS JOIN fin.hidden_v",
+        "SELECT * FROM svc CROSS JOIN raw.employees",
+        "SELECT * FROM svc, raw . employees",
+        "SELECT * FROM svc, raw/* x */.employees",
+        "SELECT * FROM svc AS fin, fin.hidden_v",
+        "SELECT * FROM `test-data-prj.ops.svc_src`",
+        "SELECT * FROM svc WHERE id IN (SELECT id FROM fin.hidden_v)",
+        "SELECT * FROM svc WHERE EXISTS (FROM fin.hidden_v)",
+        "SELECT ARRAY(SELECT AS STRUCT * FROM fin.hidden_v) FROM svc",
+        "SELECT * FROM svc JOIN (fin.hidden_v) USING (id)",
+        "SELECT * FROM svc JOIN svc AS b ON svc.id = b.id, fin.hidden_v",
+        "SELECT * FROM svc |> JOIN fin.hidden_v USING (id)",
+        "SELECT * FROM svc |> UNION ALL (FROM fin.hidden_v)",
+        "SELECT * FROM svc CROSS JOIN test-data-prj.fin.hidden_v",
+        'SELECT * FROM svc CROSS JOIN "fin"."hidden_v"',
+        "SELECT * FROM svc CROSS JOIN bq.fin.hidden_v",
+        "SELECT * FROM svc CROSS JOIN ML.PREDICT(MODEL fin.m, TABLE fin.hidden_v)",
+        "SELECT * FROM svc WHERE note = 'x' OR `id` = 1",
+        "SELECT * FROM svc WHERE note = 'unterminated",
+    ],
+)
+def test_query_accepts_only_catalog_names_from_an_analyst(renamed_view, analyst_with_svc, sql):
+    r = _post(renamed_view, analyst_with_svc, sql)
+
+    assert r.status_code in (400, 403), r.text
+    _no_service_bigquery(renamed_view)
+
+
+def test_the_catalog_names_refusal_says_what_to_use(renamed_view, analyst_with_svc):
+    r = _post(renamed_view, analyst_with_svc, "SELECT * FROM svc CROSS JOIN raw.employees")
+
+    assert r.status_code == 403, r.text
+    detail = r.json()["detail"]
+    assert detail["reason"] == "passthrough_path_unsupported"
+    assert "catalog name" in detail["hint"]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM svc CROSS JOIN fin.hidden_v",
+        "SELECT * FROM svc CROSS JOIN bq.fin.hidden_v",
+        "SELECT * FROM svc CROSS JOIN `test-data-prj.fin.hidden_v`",
+        "SELECT * FROM svc CROSS JOIN `test-data-prj`.fin.hidden_v",
+    ],
+)
+def test_an_analyst_refusal_says_what_to_use_and_never_names_an_ungranted_table(
+    renamed_view, analyst_with_svc, sql
+):
+    r = _post(renamed_view, analyst_with_svc, sql)
+
+    assert r.status_code == 403, r.text
+    detail = r.json()["detail"]
+    assert detail["reason"] == "passthrough_path_unsupported"
+    assert "catalog name" in detail["hint"]
+    assert "hr_view" not in r.text.replace(sql, "")
+    _no_service_bigquery(renamed_view)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM svc",
+        "SELECT svc.id FROM svc",
+        "SELECT t.id, u.id FROM svc AS t JOIN svc AS u ON t.id = u.id",
+        "SELECT * FROM (SELECT * FROM svc) AS s",
+        "WITH a AS (SELECT * FROM svc) SELECT a.id FROM a",
+        "SELECT EXTRACT(YEAR FROM t.created_at) FROM svc AS t",
+        "SELECT * FROM svc WHERE note = '`fin.hidden_v` FROM fin.hidden_v'",
+        "SELECT * FROM svc -- FROM `fin.hidden_v`\n",
+        "SELECT * FROM svc WHERE a IS DISTINCT FROM svc.b",
+        "SELECT * FROM svc AS t, UNNEST(t.tags) AS tag",
+        "SELECT SAFE.PARSE_DATE('%Y', t.y) FROM svc AS t",
+    ],
+)
+def test_query_runs_catalog_names_for_an_analyst(renamed_view, analyst_with_svc, sql):
+    r = _post(renamed_view, analyst_with_svc, sql)
+
+    assert r.status_code == 200, r.text
+
+
+def test_an_admin_keeps_physical_references(renamed_view):
+    r = _post(renamed_view, renamed_view.token, "SELECT * FROM svc CROSS JOIN raw.employees")
+
+    assert r.status_code == 200, r.text
+
+
+def test_an_analyst_keeps_physical_references_without_passthrough(seeded_app, monkeypatch):
+    from app.auth.jwt import create_access_token
+    from src.db import get_system_db
+    from tests.conftest import grant_table_via_package
+    from tests.source_access.test_service_bq_references import _service_bq
+
+    _register("bq.ops.svc", name="svc", bucket="ops", source_table="svc_src")
+    conn = get_system_db()
+    try:
+        grant_table_via_package(conn, "bq.ops.svc", "analyst1", group_name="SvcReaders")
+    finally:
+        conn.close()
+    from src.source_access import catalog_names
+
+    service = _service_bq()
+    monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
+    calls: list[str] = []
+    real = catalog_names.physical_reference
+
+    def _spy(sql, **kwargs):
+        calls.append(sql)
+        return real(sql, **kwargs)
+
+    monkeypatch.setattr(catalog_names, "physical_reference", _spy)
+    token = create_access_token("analyst1", "analyst@test.com")
+    seeded_app["client"].post(
+        "/api/query", json={"sql": "SELECT * FROM svc CROSS JOIN raw.employees"}, headers=_auth(token)
+    )
+
+    assert calls == []
+
+
+def test_snapshot_from_query_accepts_only_catalog_names_from_an_analyst(renamed_view, analyst_with_svc):
+    from app.api.query import run_remote_select_to_arrow
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    try:
+        with pytest.raises((SourceAccessRefusal, Exception)) as exc:
+            run_remote_select_to_arrow(
+                conn,
+                {"id": "analyst1", "email": "analyst@test.com"},
+                "SELECT * FROM svc CROSS JOIN raw.employees",
+                renamed_view.service,
+                _FakeQuota(),
+            )
+    finally:
+        conn.close()
+    refusal = exc.value
+    reason = getattr(refusal, "reason", None) or (getattr(refusal, "detail", None) or {}).get("reason")
+    assert reason == "passthrough_path_unsupported"
+    _no_service_bigquery(renamed_view)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM `991519178344`.fin.hidden_v",
+        "SELECT * FROM `991519178344.fin`.hidden_v",
+        "SELECT * FROM `test-data-prj.ops.svc_src` AS fin, `fin.hidden_v`",
+        "SELECT * FROM `test-data-prj.ops.svc_src` AS fin CROSS JOIN `fin.hidden_v`",
+    ],
+)
+def test_hybrid_registration_refuses_project_numbers_and_alias_shadowing(renamed_view, sql):
+    from src.remote_query import RemoteQueryEngine
+
+    engine = RemoteQueryEngine(renamed_view.analytics, bq_access=renamed_view.service)
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        engine.register_bq("o", sql)
+
+    assert exc.value.reason in ("passthrough_path_unsupported", "mixed_enforcement_unsupported")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM `991519178344`.fin.hidden_v",
+        "SELECT * FROM `991519178344.fin.hidden_v`",
+        "SELECT * FROM `test-data-prj.ops.svc_src` AS fin, `fin.hidden_v`",
+    ],
+)
+def test_materialize_refuses_project_numbers_and_alias_shadowing(renamed_view, tmp_path, sql):
+    from connectors.bigquery.extractor import materialize_query
+
+    with pytest.raises(SourceAccessRefusal):
+        materialize_query(table_id="mat_t", sql=sql, bq=renamed_view.service, output_dir=str(tmp_path))
+
+
+def test_v2_scan_refuses_a_backtick_name_in_an_analyst_where(renamed_view, analyst_with_svc, monkeypatch):
+    from connectors.bigquery.access import get_bq_access
+
+    app = renamed_view.client.app
+    app.dependency_overrides[get_bq_access] = lambda: renamed_view.service
+    monkeypatch.setattr("app.api.v2_scan._build_quota_tracker", lambda: _FakeQuota(), raising=False)
+    monkeypatch.setattr("app.api.v2_scan._resolve_schema", lambda *a, **k: {"id": "INT64"})
+
+    def _no_scan(*a, **k):
+        raise AssertionError("the service identity scanned")
+
+    monkeypatch.setattr("app.api.v2_scan._run_bq_scan", _no_scan)
+    try:
+        r = renamed_view.client.post(
+            "/api/v2/scan",
+            json={"table_id": "bq.ops.svc", "where": "`id` = 1"},
+            headers=_auth(analyst_with_svc),
+        )
+    finally:
+        app.dependency_overrides.pop(get_bq_access, None)
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["reason"] == "passthrough_path_unsupported"
+
+
+def test_a_cte_name_hides_a_table_only_inside_the_query_that_defines_it():
+    sql = "SELECT * FROM (WITH hidden_v AS (SELECT 1 AS x) SELECT * FROM hidden_v) AS a, hidden_v"
+
+    with pytest.raises(UnparseableStatement):
+        named_references(sql, job_project=PROJECT)
+    assert named_references("WITH hidden_v AS (SELECT 1) SELECT * FROM hidden_v", job_project=PROJECT) == ()

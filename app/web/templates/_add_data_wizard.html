@@ -177,6 +177,32 @@
             <div class="field-hint">BigQuery uses the instance-level service account — one credential for every dataset,
               managed in <a href="/admin/datasource-credentials">Instance secrets</a>.</div>
           </div>
+          <div class="ds-field">
+            <label for="ds-bq-enforcement">Enforcement mode</label>
+            <select id="ds-bq-enforcement" class="ds-dropdown-native" aria-describedby="ds-bq-enforcement-hint">
+              <option value="service" selected>Service</option>
+              <option value="passthrough">Passthrough</option>
+            </select>
+            {{ ds.dropdown(
+              id='ds-bq-enforcement-dd', target='ds-bq-enforcement',
+              aria_label='Enforcement mode', selected='service',
+              options=[
+                {'value': 'service', 'label': 'Service'},
+                {'value': 'passthrough', 'label': 'Passthrough'},
+              ],
+            ) }}
+            <div class="field-hint" id="ds-bq-enforcement-hint"><strong>Service:</strong> every query runs as the service account and
+              {{ instance_brand or 'Agnes' }} grants decide who sees which table. <strong>Passthrough:</strong> every query runs as the
+              person asking, with their own BigQuery permissions. Passthrough needs every user to connect their Google account and
+              hold <code>roles/bigquery.jobUser</code> on the billing project, and no materialized (saved-query) BigQuery tables.
+              A table can override the mode in <a href="/admin/tables">Tables</a>.</div>
+          </div>
+          <div class="ds-field" id="ds-bq-project-field" hidden>
+            <label for="ds-bq-project">Project</label>
+            <input type="text" id="ds-bq-project" placeholder="your-gcp-project" autocomplete="off" spellcheck="false">
+            <div class="field-hint">The GCP project your BigQuery data lives in. Saved as this instance's default BigQuery connection,
+              which is where the enforcement mode is stored.</div>
+          </div>
           <div class="ds-wsl-opt">
             <div class="ds-wsl-opt__head" style="cursor:default;">Live queries, cost-guarded</div>
             <p style="margin-left:0;">Tables you add here are registered as <strong>live queries</strong> — no copy, every query

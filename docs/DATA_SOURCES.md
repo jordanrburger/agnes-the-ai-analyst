@@ -308,6 +308,38 @@ service BigQuery source while they differ: a query on a BigQuery service view
 fails rather than read the old project. A data project Agnes cannot work out
 withholds it too.
 
+### Enforcement modes: service or passthrough
+
+Each BigQuery source connection carries an enforcement mode
+(`config.enforcement_mode`), and a table can override it. It decides whose
+identity BigQuery sees for that table:
+
+- **`service`** (default): every read runs as the service account above, and
+  Agnes's groups, grants and table access policies decide who sees what.
+- **`passthrough`**: the table is to be read as the person asking, so that
+  BigQuery's own IAM, policy tags, masking and row access policies apply per
+  person. Reading as the person is not enabled in this release: every read of
+  a passthrough table is refused `409 passthrough_reads_unavailable`, never
+  served as the service account. Passthrough keeps no shared or materialized
+  copy: `materialized` BigQuery rows, snapshots and scans are refused. The
+  service account above still serves table registration and schema metadata.
+
+Set the connection's mode on the Data tab (`/admin/data-sources`, or the
+BigQuery step of **+ Add source**) or with
+`agnes admin connection mode <id> service|passthrough`. Override one table
+(`inherit`, `service`, `passthrough`) in its edit dialog on `/admin/tables` or
+with `agnes admin update-table --enforcement-mode`; overrides need Postgres
+app-state. A table's effective mode is its override, else its connection's
+mode (the pinned `connection_id`, else the default BigQuery connection), else
+`service`; it takes effect on the next request. One statement reads tables of
+one mode: a mix of passthrough and service tables is refused
+`mixed_enforcement_unsupported`. A change that moves tables back to `service`
+asks for confirmation (`enforcement_mode_would_widen`). The former
+instance-wide `data_source.bigquery.enforcement_mode` key is retired and
+ignored. Prerequisites, how service statements are checked while any table
+reads as passthrough, and every refusal reason:
+[`source-permissions.md`](source-permissions.md).
+
 ### Registering BigQuery tables
 
 Two ways, both API-first (no manual `table_registry` SQL).
@@ -353,8 +385,13 @@ Server-side only. Admins can POST `{sql, register_bq: {alias: bq_sql}}` to
 `/api/query/hybrid` (`app/api/query_hybrid.py`); the BigQuery sub-queries
 run server-side, where BQ credentials live, and the join runs against the
 server's local parquet views in a single DuckDB session.
-The hybrid statement may not call `bigquery_query`, `bigquery_scan`, `query`
-or `query_table`.
+A `register_bq` sub-query that reads a passthrough BigQuery table is refused
+(`passthrough_path_unsupported`): the sub-queries run as the service
+account. While any table reads as passthrough, every sub-query is also checked
+against the tables BigQuery reports it reads
+([`source-permissions.md`](source-permissions.md#service-statements-while-any-table-reads-as-passthrough)).
+In every mode the hybrid statement may not call `bigquery_query`,
+`bigquery_scan`, `query` or `query_table`.
 
 Analysts who need to combine a local table with a remote one should
 `agnes snapshot create` a filtered slice of the remote table and join it

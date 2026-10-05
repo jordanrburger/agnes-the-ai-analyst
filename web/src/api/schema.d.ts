@@ -31424,6 +31424,11 @@ export interface components {
              * @default false
              */
             confirm_connection_change: boolean;
+            /**
+             * Confirm Widen
+             * @default false
+             */
+            confirm_widen: boolean;
             /** Data Source */
             data_source: string;
             /** Instance Name */
@@ -31872,6 +31877,11 @@ export interface components {
              * @default false
              */
             confirm_connection_change: boolean;
+            /**
+             * Confirm Widen
+             * @default false
+             */
+            confirm_widen: boolean;
             /**
              * Is Default
              * @default false
@@ -37946,6 +37956,8 @@ export interface components {
         QueryResponse: {
             /** Bytes Scanned */
             bytes_scanned?: number | null;
+            /** Bytes Scanned Basis */
+            bytes_scanned_basis?: string | null;
             /** Columns */
             columns: unknown[];
             /** Row Count */
@@ -38264,6 +38276,11 @@ export interface components {
             defer_rebuild: boolean;
             /** Description */
             description?: string | null;
+            /**
+             * Enforcement Mode
+             * @description BigQuery only. How reads of this table are authorized: 'inherit' (default) follows the table's connection, 'service' reads as the connection's service identity, 'passthrough' reads as each user's own Google credential. Postgres app-state only; on the DuckDB app-state backend a value other than 'inherit' answers 501.
+             */
+            enforcement_mode?: string | null;
             /** Folder */
             folder?: string | null;
             /** Incremental Column */
@@ -39288,6 +39305,12 @@ export interface components {
              * @default false
              */
             confirm_danger: boolean;
+            /**
+             * Confirm Widen
+             * @description Must be true to apply a data_source.bigquery.project change that makes BigQuery tables read with the service identity instead of each person's own access (see 409 enforcement_mode_would_widen)
+             * @default false
+             */
+            confirm_widen: boolean;
             /**
              * Sections
              * @description Per-section patch dict (e.g. {'instance': {'name': 'X'}})
@@ -40519,8 +40542,14 @@ export interface components {
             description?: string | null;
             /** Downloaded At */
             downloaded_at?: string | null;
+            /** Effective Enforcement Mode */
+            effective_enforcement_mode?: ("service" | "passthrough") | null;
             /** Effective Sync Schedule */
             effective_sync_schedule?: string | null;
+            /** Enforcement Mode */
+            enforcement_mode?: ("service" | "passthrough") | null;
+            /** Enforcement Shared With */
+            enforcement_shared_with?: string[] | null;
             /** File Size Bytes */
             file_size_bytes?: number | null;
             /** Folder */
@@ -40540,6 +40569,8 @@ export interface components {
             incremental_column?: string | null;
             /** Incremental Window Days */
             incremental_window_days?: number | null;
+            /** Inherited Enforcement Mode */
+            inherited_enforcement_mode?: ("service" | "passthrough") | null;
             /** Initial Load Chunk Days */
             initial_load_chunk_days?: number | null;
             /** Last Check Outcome */
@@ -41062,6 +41093,13 @@ export interface components {
              * @default false
              */
             confirm_connection_change: boolean;
+            /**
+             * Confirm Widen
+             * @default false
+             */
+            confirm_widen: boolean;
+            /** Enforcement Mode */
+            enforcement_mode?: string | null;
             /** Is Default */
             is_default?: boolean | null;
             /** Name */
@@ -41260,12 +41298,23 @@ export interface components {
             /** Bucket */
             bucket?: string | null;
             /**
+             * Confirm Widen
+             * @description Apply the edit even when it makes BigQuery tables (this one or another sharing its source) read with the connection's service identity instead of each person's own Google access. Without it such an edit answers 409 enforcement_mode_would_widen, naming the tables.
+             * @default false
+             */
+            confirm_widen: boolean;
+            /**
              * Connection Id
              * @description Pin this table to a named source connection (source_connections.id). NULL uses the default connection for the row's source_type. The referenced connection must exist; an unknown id returns 400.
              */
             connection_id?: string | null;
             /** Description */
             description?: string | null;
+            /**
+             * Enforcement Mode
+             * @description BigQuery only. How reads of this table are authorized: 'inherit' (default) follows the table's connection, 'service' reads as the connection's service identity, 'passthrough' reads as each user's own Google credential. Postgres app-state only; on the DuckDB app-state backend a value other than 'inherit' answers 501.
+             */
+            enforcement_mode?: string | null;
             /** Incremental Column */
             incremental_column?: string | null;
             /** Incremental Window Days */
@@ -54341,7 +54390,9 @@ export interface operations {
     };
     unregister_table_api_admin_registry__table_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                confirm_widen?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -60840,6 +60891,7 @@ export interface operations {
         parameters: {
             query?: {
                 confirm_connection_change?: boolean;
+                confirm_widen?: boolean;
             };
             header?: {
                 authorization?: string | null;

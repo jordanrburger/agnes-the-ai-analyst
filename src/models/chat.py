@@ -111,6 +111,7 @@ class ChatSession(Base):
     # prompt, no grant, no cached decision). NULL for every other session.
     # Un-indexed like its 0145 siblings: only ever read by session id.
     profile_context: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    origin: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         Index("idx_chat_sessions_user", "user_email", "last_message_at"),

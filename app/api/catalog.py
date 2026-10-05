@@ -140,6 +140,13 @@ def _profile_restriction(table_name: str, user: dict) -> dict | None:
     }
 
 
+def _refuse_materialized_bigquery_profile(table_name: str, user: dict) -> None:
+    from src.source_access.refusals import refuse_materialized_bigquery
+
+    repo = table_registry_repo()
+    refuse_materialized_bigquery(user, repo.get(table_name) or repo.get_by_name(table_name))
+
+
 @router.get("/profile/{table_name}")
 def get_table_profile(
     table_name: str,
@@ -150,6 +157,7 @@ def get_table_profile(
     # Check table-level access
     if not can_access_table(user, table_name, conn):
         raise HTTPException(status_code=403, detail=f"Access denied to table '{table_name}'")
+    _refuse_materialized_bigquery_profile(table_name, user)
     repo = profile_repo()
     profile = repo.get(table_name)
     if not profile:
@@ -334,6 +342,7 @@ def refresh_profile(
     # Check table-level access
     if not can_access_table(user, table_name, conn):
         raise HTTPException(status_code=403, detail=f"Access denied to table '{table_name}'")
+    _refuse_materialized_bigquery_profile(table_name, user)
     from app.utils import resolve_local_layout_target
     from src.profiler import TableInfo, profile_table
 

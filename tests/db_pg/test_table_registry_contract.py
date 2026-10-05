@@ -581,3 +581,86 @@ class TestPoliciedRowRegisterInvariant:
         row = repos["registry"].get("plain2")
         assert bool(row["server_only"]) is False
         assert not (row["access_policy_sql"] or "")
+
+
+class TestEnforcementModeOverride:
+    def _bq(self, repos, table_id="bq_t"):
+        repos["registry"].register(id=table_id, name=table_id, source_type="bigquery", query_mode="remote")
+
+    def test_a_fresh_row_inherits(self, repos):
+        self._bq(repos)
+        assert repos["registry"].get("bq_t")["enforcement_mode"] is None
+        assert repos["registry"].list_by_source("bigquery")[0]["enforcement_mode"] is None
+        assert next(r for r in repos["registry"].list_all() if r["id"] == "bq_t")["enforcement_mode"] is None
+
+    def test_clearing_is_accepted_on_both_backends(self, repos):
+        self._bq(repos)
+        repos["registry"].set_enforcement_mode("bq_t", None)
+        assert repos["registry"].get("bq_t")["enforcement_mode"] is None
+
+    def test_setting_round_trips_on_pg_and_is_refused_on_duckdb(self, repos):
+        from src.repositories import RequiresPostgresBackend
+
+        self._bq(repos)
+        if repos["backend"] == "duckdb":
+            with pytest.raises(RequiresPostgresBackend):
+                repos["registry"].set_enforcement_mode("bq_t", "passthrough")
+            assert repos["registry"].get("bq_t")["enforcement_mode"] is None
+            return
+        repos["registry"].set_enforcement_mode("bq_t", "passthrough")
+        assert repos["registry"].get("bq_t")["enforcement_mode"] == "passthrough"
+        repos["registry"].set_enforcement_mode("bq_t", "service")
+        assert repos["registry"].get("bq_t")["enforcement_mode"] == "service"
+
+    def test_reregistering_keeps_the_override(self, repos):
+        if repos["backend"] == "duckdb":
+            pytest.skip("the override is Postgres-only")
+        self._bq(repos)
+        repos["registry"].set_enforcement_mode("bq_t", "passthrough")
+        self._bq(repos)
+        assert repos["registry"].get("bq_t")["enforcement_mode"] == "passthrough"
+
+    def test_the_column_refuses_an_unknown_value(self, repos):
+        if repos["backend"] == "duckdb":
+            pytest.skip("the override is Postgres-only")
+        import sqlalchemy as sa
+
+        self._bq(repos)
+        with pytest.raises(sa.exc.IntegrityError):
+            with repos["engine"].begin() as conn:
+                conn.execute(sa.text("UPDATE table_registry SET enforcement_mode = 'mirror' WHERE id = 'bq_t'"))
+
+    def test_register_writes_the_override_with_the_row(self, repos):
+        from src.repositories import RequiresPostgresBackend
+
+        registry = repos["registry"]
+        if repos["backend"] == "duckdb":
+            with pytest.raises(RequiresPostgresBackend):
+                registry.register(
+                    id="bq_t", name="bq_t", source_type="bigquery", query_mode="remote", enforcement_mode="passthrough"
+                )
+            assert registry.get("bq_t") is None
+            return
+        registry.register(
+            id="bq_t", name="bq_t", source_type="bigquery", query_mode="remote", enforcement_mode="passthrough"
+        )
+        assert registry.get("bq_t")["enforcement_mode"] == "passthrough"
+        registry.register(id="bq_t", name="bq_t", source_type="bigquery", query_mode="remote", enforcement_mode=None)
+        assert registry.get("bq_t")["enforcement_mode"] is None
+
+    def test_register_with_an_explicit_inherit_is_accepted_on_both_backends(self, repos):
+        repos["registry"].register(
+            id="bq_t", name="bq_t", source_type="bigquery", query_mode="remote", enforcement_mode=None
+        )
+        assert repos["registry"].get("bq_t")["enforcement_mode"] is None
+
+    def test_a_refused_override_leaves_no_row(self, repos):
+        if repos["backend"] == "duckdb":
+            pytest.skip("the override is Postgres-only")
+        import sqlalchemy as sa
+
+        with pytest.raises(sa.exc.IntegrityError):
+            repos["registry"].register(
+                id="bq_t", name="bq_t", source_type="bigquery", query_mode="remote", enforcement_mode="mirror"
+            )
+        assert repos["registry"].get("bq_t") is None

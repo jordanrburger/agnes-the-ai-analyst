@@ -101,6 +101,16 @@ are the unit of curation and user-facing discovery.
 | `primary_key` | string or string[] | Accepts a bare string (coerced to `[string]`) or a list for composite keys |
 | `sync_schedule` | string | Refresh behaviour for a synced (local/materialized) table. Three shapes: `on_change` — check the source for changes on every sync cycle, download only when the table actually changed upstream (Keboola only today); `manual` — never on the automatic sweep, only an explicit `Sync now` / `POST /api/sync/trigger` / (Keboola) a flow trigger; or a schedule expression (`every 6h`, `daily 03:00`, `cron 0 */4 * * *`) — downloaded whenever due, whether or not it changed. Empty/omitted is the legacy default: extracted on every sweep. See `GET /api/admin/registry`'s `refresh_mode` below for how a given value classifies. |
 | `profile_after_sync` | bool | |
+| `enforcement_mode` | string | BigQuery only: `inherit` (clears the override), `service` or `passthrough`; omitted keeps the stored override. Also accepted by `POST /api/admin/register-table` and its `/precheck`. Postgres app-state only: on DuckDB any value but `inherit` answers `501 requires_postgres_backend`. `422` on a non-BigQuery row or an unknown value; `409 passthrough_blocked_by_materialized` / `passthrough_blocked_by_ducklake_file_catalog` when the row would become passthrough, `409 local_copy_forbidden` for a `materialized` row that would. See [`source-permissions.md`](source-permissions.md#where-the-mode-is-set). |
+| `confirm_widen` | bool | Apply an edit that moves any BigQuery table (this one, or another reading the same physical table) from passthrough to service. Without it such an edit answers `409 enforcement_mode_would_widen` with the `tables` and writes nothing. `DELETE /api/admin/registry/{table_id}` takes it as `?confirm_widen=true`. See [`source-permissions.md`](source-permissions.md#changing-a-mode). |
+
+> **BigQuery enforcement (read-only, `GET /api/admin/registry`, and the register / `PUT` responses).**
+> BigQuery rows carry `enforcement_mode` (the table's own override, or `null` for inherit),
+> `inherited_enforcement_mode` (what inherit resolves to: the pinned connection's mode, else the
+> default BigQuery connection's, else `service`) and `effective_enforcement_mode` (the mode reads
+> use). Non-BigQuery rows carry `null` for all three. BigQuery rows also carry
+> `enforcement_shared_with`: the names of the rows that read the same physical table as passthrough,
+> which make this row read as passthrough whatever its own setting.
 
 > **`refresh_mode` (read-only, `GET /api/admin/registry` / `GET /api/catalog/tables` / `GET /api/v2/catalog`).**
 > The classification of a row's `sync_schedule`: `on_change`, `manual`, `scheduled` (a schedule
@@ -755,10 +765,23 @@ rejected with 400.
 A section that belongs to a locked switch (`data_apps`, `agent_profiles`, `kai`,
 `agents.inbound_triggers`) is refused with 422 `switch_locked`, naming the field
 and the switch's `lock_reason`. A key retired from the product (today
-`data_source.keboola.skip_unchanged`) is refused with 422 `retired_key`; sending
-`null` for it removes a leftover value. A `null` leaf in a patch is "unset": the
+`data_source.keboola.skip_unchanged` and `data_source.bigquery.enforcement_mode`)
+is refused with 422 `retired_key`, and `GET` leaves a leftover value out of the
+sections; sending `null` for it removes the value. A `null` leaf in a patch is "unset": the
 key is removed from the overlay (and a parent left empty with it), so the source
 default applies again; it is never stored as a null.
+
+A save that changes the effective BigQuery data project while no default
+BigQuery connection exists (setting `data_source.bigquery.project`, or removing
+it or the `bigquery` block so the static value applies) moves every BigQuery
+table without a `bq_fqn`; when that would move any table from passthrough to
+service the save answers `409 enforcement_mode_would_widen` with the `tables`,
+writing nothing, until it is resent with `confirm_widen: true`.
+`POST /api/admin/configure` with `bigquery_project` applies the same check and
+takes the same `confirm_widen`. While another BigQuery enforcement change is
+being saved, a save that changes the data project answers
+`409 enforcement_change_in_progress`; retry it. See
+[`source-permissions.md`](source-permissions.md#changing-a-mode).
 
 Sections `auth` and `server` are "danger zones" — mutating them requires sending
 `confirm_danger: true` in the request body, since incorrect values can lock
@@ -1692,6 +1715,23 @@ per Agnes instance. Each connection stores a `stack_url` and a vault-backed toke
 Tables in `table_registry` can be pinned to a specific connection via `connection_id`.
 `GET …/{connection_id}/tables` lists the project's buckets with nested tables (admin-UI
 discovery helper for the /admin/data-sources add-project wizard, #755).
+
+**BigQuery enforcement mode.** A `bigquery` connection carries
+`config.enforcement_mode` (`service` or `passthrough`; unset is `service`), and
+every BigQuery row in the responses has a top-level, resolved
+`enforcement_mode`. `POST` takes it inside `config`; `PUT` takes it inside
+`config` or as a top-level `enforcement_mode` (not both, `422`; a top-level
+value on a non-BigQuery connection is `422`), and a `PUT` without it keeps the
+stored value. A write that would make a table passthrough answers
+`409 passthrough_blocked_by_materialized` (`tables`) or
+`409 passthrough_blocked_by_ducklake_file_catalog`; on the DuckDB app-state
+backend it answers `501 requires_postgres_backend`. A create, update, delete,
+promotion or demotion that would move any table from passthrough to service
+answers `409 enforcement_mode_would_widen` with the `tables`, writing nothing,
+until it is resent with `confirm_widen: true` in the body (`DELETE`:
+`?confirm_widen=true`). A write made while another BigQuery enforcement change
+is being saved answers `409 enforcement_change_in_progress`; retry it. Details:
+[`source-permissions.md`](source-permissions.md#changing-a-mode).
 
 `POST …/{connection_id}/test` branches on the row's `source_type`: `keboola` verifies
 the storage token against the stack, `snowflake` opens a session against the account
@@ -6326,6 +6366,25 @@ cannot list the attached source catalogs. A refusal of a direct table path
 `dbx_path_policied`) names a registered table only when the caller is granted
 it; a policy that fails on a table the caller is not granted answers like any
 table they cannot read (`403 bq_path_access_denied` for a BigQuery path).
+
+A statement that reads passthrough and service BigQuery tables together is
+refused `400 mixed_enforcement_unsupported` (`passthrough_tables`,
+`service_tables`). While any BigQuery table reads as passthrough, a statement
+run under the service identity is checked against the objects it names and
+the base tables BigQuery reports it reads; one that reads as passthrough is
+`403 passthrough_path_unsupported` (`tables`), and a statement Agnes cannot
+parse or BigQuery cannot dry-run is `passthrough_path_unsupported` too. A
+non-admin's statement on that path names BigQuery objects by catalog name
+only: a backtick, a multi-part table name or a project number is refused
+`403 passthrough_path_unsupported` (`found`) before anything runs; the same
+applies to the `where` of `POST /api/v2/scan` and `/api/v2/scan/estimate`.
+BigQuery pipe syntax (`|>`) is refused on that path for everyone, admins and
+`/api/query/hybrid` included (`403 passthrough_path_unsupported`). A
+materialized table built from tables that now read as passthrough, or with no
+record of what it read, is refused the same way. A statement over a
+passthrough table alone is refused `409 passthrough_reads_unavailable`:
+reading as each person is not enabled on this release. See
+[`source-permissions.md`](source-permissions.md#service-statements-while-any-table-reads-as-passthrough).
 
 - /api/query
 - /api/query/hybrid

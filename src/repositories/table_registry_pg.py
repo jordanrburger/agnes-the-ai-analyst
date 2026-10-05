@@ -15,6 +15,8 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.repositories.table_registry import (
+    KEEP_STORED_ENFORCEMENT_MODE,
+    KeepStoredEnforcementMode,
     _decode_primary_key,
     _decode_where_filters,
     _encode_primary_key,
@@ -83,8 +85,10 @@ class TableRegistryPgRepository:
         server_only: Optional[bool] = None,
         # v79 — nullable FK to source_connections.id (spec 2026-06-12).
         connection_id: Optional[str] = None,
+        enforcement_mode: Union[None, str, KeepStoredEnforcementMode] = KEEP_STORED_ENFORCEMENT_MODE,
     ) -> None:
         ts = registered_at or datetime.now(timezone.utc)
+        write_mode = enforcement_mode is not KEEP_STORED_ENFORCEMENT_MODE
         encoded_pk = _encode_primary_key(primary_key)
         encoded_filters = _encode_where_filters(where_filters)
         effective_strategy = sync_strategy or "full_refresh"
@@ -113,13 +117,14 @@ class TableRegistryPgRepository:
                           sync_schedule, profile_after_sync,
                           incremental_window_days, max_history_days, incremental_column,
                           where_filters, partition_by, partition_granularity,
-                          initial_load_chunk_days, bq_fqn, server_only, connection_id)
+                          initial_load_chunk_days, bq_fqn, server_only, connection_id,
+                          enforcement_mode)
                        VALUES (:id, :name, :folder, :strategy, :pk, :description,
                                :registered_by, :registered_at,
                                :source_type, :bucket, :source_table, :source_query, :query_mode,
                                :sync_schedule, :profile_after_sync,
                                :iwd, :mhd, :icol, :wf, :pby, :pgr, :ilcd, :bq_fqn, :server_only,
-                               :connection_id)
+                               :connection_id, :enforcement_mode)
                        ON CONFLICT (id) DO UPDATE SET
                          name = EXCLUDED.name,
                          folder = EXCLUDED.folder,
@@ -143,7 +148,9 @@ class TableRegistryPgRepository:
                          initial_load_chunk_days = EXCLUDED.initial_load_chunk_days,
                          bq_fqn = EXCLUDED.bq_fqn,
                          server_only = EXCLUDED.server_only,
-                         connection_id = EXCLUDED.connection_id"""
+                         connection_id = EXCLUDED.connection_id,
+                         enforcement_mode = CASE WHEN :write_mode THEN EXCLUDED.enforcement_mode
+                                                 ELSE table_registry.enforcement_mode END"""
                 ),
                 {
                     "id": id,
@@ -171,6 +178,8 @@ class TableRegistryPgRepository:
                     "bq_fqn": bq_fqn,
                     "server_only": effective_server_only,
                     "connection_id": connection_id,
+                    "enforcement_mode": enforcement_mode if write_mode else None,
+                    "write_mode": write_mode,
                 },
             )
         _invalidate_remote_attach_cache()
@@ -474,6 +483,14 @@ class TableRegistryPgRepository:
                 sa.text("UPDATE table_registry SET semantic_draft_pending_at = NULL WHERE id = :id"),
                 {"id": table_id},
             )
+
+    def set_enforcement_mode(self, table_id: str, mode: Optional[str]) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE table_registry SET enforcement_mode = :m WHERE id = :id"),
+                {"m": mode, "id": table_id},
+            )
+        _invalidate_remote_attach_cache()
 
     def set_policy_mapping(self, table_id: str, value: bool) -> None:
         """Postgres mirror of ``TableRegistryRepository.set_policy_mapping``."""

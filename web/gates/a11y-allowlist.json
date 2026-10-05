@@ -764,17 +764,17 @@
     "/documentation/api": [
       {
         "id": "scrollable-region-focusable",
-        "target": "pre:nth-child(48)",
+        "target": "pre:nth-child(49)",
         "reason": "horizontally scrollable <pre> code block with no keyboard focus target; the fix belongs in the shared code-block markup so every docs page gains it at once."
       },
       {
         "id": "scrollable-region-focusable",
-        "target": "pre:nth-child(70)",
+        "target": "pre:nth-child(71)",
         "reason": "horizontally scrollable <pre> code block with no keyboard focus target; the fix belongs in the shared code-block markup so every docs page gains it at once."
       },
       {
         "id": "scrollable-region-focusable",
-        "target": "pre:nth-child(79)",
+        "target": "pre:nth-child(80)",
         "reason": "horizontally scrollable <pre> code block with no keyboard focus target; the fix belongs in the shared code-block markup so every docs page gains it at once."
       }
     ],

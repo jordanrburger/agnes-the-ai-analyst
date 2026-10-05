@@ -2869,6 +2869,35 @@ def close_singleton_connections() -> None:
     close_ducklake_sessions()
 
 
+_bigquery_backstop_logged = False
+
+
+def _bigquery_read_posture():
+    global _bigquery_backstop_logged
+    from src.source_access import modes
+
+    try:
+        posture = modes.bigquery_read_posture()
+    except Exception:
+        logger.exception("bigquery enforcement mode unreadable; withholding the service BigQuery attach")
+        from src.source_access.read_guard import PassthroughProtection
+
+        posture = modes.BigQueryReadPosture(
+            service_attach=False, any_passthrough=True, protection=PassthroughProtection()
+        )
+    if posture.any_passthrough and not _bigquery_backstop_logged:
+        _bigquery_backstop_logged = True
+        logger.info(
+            "BigQuery passthrough: no read connection serves a passthrough BigQuery table; the service-identity "
+            "BigQuery secret and ATTACH stay only while a service-mode BigQuery table exists"
+        )
+    return posture
+
+
+def _bigquery_service_attach_withheld() -> bool:
+    return not _bigquery_read_posture().service_attach
+
+
 def _withhold_service_bigquery(conn: duckdb.DuckDBPyConnection, alias: str, *, already_attached: bool) -> None:
     try:
         conn.execute(f"DROP SECRET IF EXISTS bq_secret_{alias}")
@@ -2962,6 +2991,7 @@ def _reattach_remote_extensions(
     conn: duckdb.DuckDBPyConnection,
     extracts_dir: Path,
     *,
+    service_bigquery: bool | None = None,
     bigquery_project: _ResolvedBigQueryProject | None = None,
 ) -> bool:
     """Re-LOAD DuckDB extensions listed in _remote_attach tables of each extract.duckdb.
@@ -2995,12 +3025,20 @@ def _reattach_remote_extensions(
     if bigquery_project is None:
         bigquery_project = _ResolvedBigQueryProject()
     withheld_stale = False
-    for alias, target in bigquery_dbs.items():
-        if bigquery_project.matches(target):
-            continue
-        _withhold_stale_bigquery(conn, alias, already_attached=True, target=target, resolved=bigquery_project.value)
-        withheld_stale = True
-        attached_dbs.discard(alias)
+    if bigquery_dbs:
+        if service_bigquery is None:
+            service_bigquery = not _bigquery_service_attach_withheld()
+        for alias, target in bigquery_dbs.items():
+            if not service_bigquery:
+                _withhold_service_bigquery(conn, alias, already_attached=True)
+            elif not bigquery_project.matches(target):
+                _withhold_stale_bigquery(
+                    conn, alias, already_attached=True, target=target, resolved=bigquery_project.value
+                )
+                withheld_stale = True
+            else:
+                continue
+            attached_dbs.discard(alias)
 
     for ext_dir in sorted(extracts_dir.iterdir()):
         if not ext_dir.is_dir():
@@ -3136,6 +3174,12 @@ def _reattach_remote_extensions(
             # start failing every remote query for the rest of the
             # process's life — see the wave-2G task-4 report.
             if extension == "bigquery":
+                if service_bigquery is None:
+                    service_bigquery = not _bigquery_service_attach_withheld()
+                if not service_bigquery:
+                    _withhold_service_bigquery(conn, alias, already_attached=already_attached)
+                    attached_dbs.discard(alias)
+                    continue
                 if not bigquery_project.matches_url(url):
                     _withhold_stale_bigquery(
                         conn,
@@ -3456,7 +3500,12 @@ def get_analytics_db_readonly() -> duckdb.DuckDBPyConnection:
                 except Exception:
                     pass
     # Re-attach remote extensions so BigQuery / other remote views resolve.
-    _reattach_remote_extensions(conn, extracts_dir)
+    bigquery_posture = _bigquery_read_posture() if (extracts_dir / "bigquery").is_dir() else None
+    _reattach_remote_extensions(
+        conn,
+        extracts_dir,
+        service_bigquery=None if bigquery_posture is None else bigquery_posture.service_attach,
+    )
     # Access-policy scalar functions (`agnes_hmac`). THE choke point: every
     # surface that can execute a policy body against the analytics catalog —
     # /api/query, /api/mcp/query-table, GET /api/me/effective-access, the
@@ -3466,7 +3515,12 @@ def get_analytics_db_readonly() -> duckdb.DuckDBPyConnection:
     register_policy_udfs(conn)
     # Note: external_access stays enabled because views use read_parquet() on local files.
     # File-path-based attacks are blocked by the SQL blocklist in app/api/query.py.
-    return _maybe_instrument(conn, "analytics_ro")
+    reader = _maybe_instrument(conn, "analytics_ro")
+    if bigquery_posture is None:
+        return reader
+    from src.source_access.read_guard import guard_reader
+
+    return guard_reader(reader, bigquery_posture.protection)
 
 
 _V1_TO_V2_MIGRATIONS = [

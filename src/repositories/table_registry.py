@@ -100,6 +100,13 @@ def _decode_primary_key(stored: Any) -> Optional[List[str]]:
     return [s]
 
 
+class KeepStoredEnforcementMode:
+    pass
+
+
+KEEP_STORED_ENFORCEMENT_MODE = KeepStoredEnforcementMode()
+
+
 def _policy_guarded_server_only(
     table_id: str,
     query_mode: str,
@@ -216,7 +223,12 @@ class TableRegistryRepository:
         # v79 — nullable FK to source_connections.id. NULL = use the default
         # connection for the row's source_type (spec 2026-06-12).
         connection_id: Optional[str] = None,
+        enforcement_mode: Union[None, str, KeepStoredEnforcementMode] = KEEP_STORED_ENFORCEMENT_MODE,
     ) -> None:
+        if enforcement_mode is not KEEP_STORED_ENFORCEMENT_MODE and enforcement_mode is not None:
+            from src.repository_errors import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("BigQuery per-table enforcement mode")
         # `registered_at` defaults to "now" for fresh inserts. Updaters that
         # want to preserve the original registration time across edits pass
         # the existing value explicitly — otherwise PUT /api/admin/registry/{id}
@@ -304,6 +316,7 @@ class TableRegistryRepository:
     @staticmethod
     def _decode_row(row_dict: Dict[str, Any]) -> Dict[str, Any]:
         """Apply JSON-decoding to fields stored as canonical VARCHAR."""
+        row_dict.setdefault("enforcement_mode", None)
         if "primary_key" in row_dict:
             row_dict["primary_key"] = _decode_primary_key(row_dict["primary_key"])
         if "where_filters" in row_dict:
@@ -615,6 +628,13 @@ class TableRegistryRepository:
     # DuckDB app-state ladder is frozen at v124 and does not gain this
     # capability. See src/repositories/table_registry_pg.py for the
     # PG-only pair and CLAUDE.md -> "Dual-backend discipline".
+
+    def set_enforcement_mode(self, table_id: str, mode: Optional[str]) -> None:
+        if mode is None:
+            return
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("BigQuery per-table enforcement mode")
 
     def set_policy_mapping(self, table_id: str, value: bool) -> None:
         """Mark (or unmark) a table as referenceable from another table's

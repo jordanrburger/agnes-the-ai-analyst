@@ -74,6 +74,7 @@ from src.scheduler import (
     parse_duration_minutes,
     refresh_mode_for_row,
 )
+from src.source_access.refusals import refuse_unsupported_bigquery_path
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
 from src.store_guardrails import review_marker
 from src.store_versions import safe_to_remove_whole_item
@@ -5654,6 +5655,13 @@ class ServerConfigUpdateRequest(BaseModel):
             "connection_change_affects_registrations)"
         ),
     )
+    confirm_widen: bool = Field(
+        default=False,
+        description=(
+            "Must be true to apply a data_source.bigquery.project change that makes BigQuery tables read with "
+            "the service identity instead of each person's own access (see 409 enforcement_mode_would_widen)"
+        ),
+    )
 
 
 # Optional BQ fields whose runtime defaults are documented but which used to
@@ -6006,6 +6014,7 @@ async def get_server_config(
     # Always surface the optional BQ knobs so the operator sees them in the
     # UI's JSON editor instead of having to know they exist (Phase J).
     _ensure_bq_optional_fields(sections)
+    _hide_retired_keys(sections)
     # Env-lock honesty (T3): show the ACTUALLY-resolved value for a leaf a
     # deploy-time env var currently pins, not whatever instance.yaml happens
     # to hold underneath it — see `_apply_extraction_env_overrides`.
@@ -6172,7 +6181,20 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
         "it was retired in 1.4 and is ignored; skipping unchanged Keboola tables is the per-table "
         "`on_change` refresh mode now. Send null to remove a leftover value."
     ),
+    ("data_source", "bigquery", "enforcement_mode"): (
+        "it is ignored; BigQuery enforcement is set on each BigQuery source connection and, per table, "
+        "in the table's settings. Send null to remove a leftover value."
+    ),
 }
+
+
+def _hide_retired_keys(sections: dict[str, Any]) -> None:
+    for path in _RETIRED_CONFIG_KEYS:
+        node: Any = sections.get(path[0])
+        for key in path[1:-1]:
+            node = node.get(key) if isinstance(node, dict) else None
+        if isinstance(node, dict):
+            node.pop(path[-1], None)
 
 
 def _validate_retired_keys_in_patch(sections: dict[str, dict[str, Any]]) -> None:
@@ -6218,6 +6240,44 @@ def _refuse_locked_switch_sections(sections: dict[str, dict[str, Any]], unknown:
                 "message": f"{field} is locked and cannot be changed here{reason}",
             },
         )
+
+
+def _bigquery_section(config: dict) -> dict:
+    bigquery = (config.get("data_source") or {}).get("bigquery")
+    return bigquery if isinstance(bigquery, dict) else {}
+
+
+def _bigquery_data_project_moves(before: dict, after: dict) -> bool:
+    from src.source_access.modes import instance_data_project_moves
+
+    return instance_data_project_moves(_bigquery_section(before), _bigquery_section(after))
+
+
+def _bigquery_project_lease(leased: bool) -> contextlib.AbstractContextManager[None]:
+    if not leased:
+        return contextlib.nullcontext()
+    from src.source_access.modes import enforcement_write_lease
+
+    return enforcement_write_lease()
+
+
+def _bigquery_project_lease_needed(after_for: Callable[[], dict]) -> bool:
+    from app.instance_config import reset_cache
+
+    reset_cache()
+    return _bigquery_data_project_moves(_load_current_instance_yaml(), after_for())
+
+
+def _gate_bigquery_data_project(before: dict, prospective: dict, *, leased: bool, confirm_widen: bool) -> int:
+    if not _bigquery_data_project_moves(before, prospective):
+        return 0
+    from src.source_access.modes import change_in_progress_error, gate_instance_project_change
+
+    if not leased:
+        raise change_in_progress_error()
+    return gate_instance_project_change(
+        _bigquery_section(before), _bigquery_section(prospective), confirm_widen=confirm_widen
+    )
 
 
 @router.post("/server-config")
@@ -6353,7 +6413,8 @@ def update_server_config(
     config_path = _state_dir() / "instance.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with _overlay_write_lock:
+    leased = _bigquery_project_lease_needed(lambda: _effective_config_after(config_path, scrubbed_sections))
+    with _bigquery_project_lease(leased), _overlay_write_lock:
         # Drop the in-process cache so we read the latest on-disk state,
         # including any update that landed from a concurrent caller before
         # we acquired the lock.
@@ -6384,11 +6445,15 @@ def update_server_config(
                     status_code=422,
                     detail=f"section '{section}' must be an object, got {type(patch).__name__}",
                 )
+        prospective = _effective_config_after(config_path, scrubbed_sections)
         _guard_connection_repoint(
             before,
             scrubbed_sections,
             request.confirm_connection_change,
-            prospective=_effective_config_after(config_path, scrubbed_sections),
+            prospective=prospective,
+        )
+        tables_widened = _gate_bigquery_data_project(
+            before, prospective, leased=leased, confirm_widen=request.confirm_widen
         )
 
         # Write only the sections the user actually patched in this request.
@@ -6443,6 +6508,7 @@ def update_server_config(
             "danger_fields": danger_fields,
             "diff": diff,
             "diff_count": len(diff),
+            **({"tables_widened": tables_widened} if tables_widened else {}),
         },
     )
 
@@ -6725,6 +6791,16 @@ class RegisterTableRequest(BaseModel):
             "Pin this table to a named source connection (source_connections.id). "
             "NULL uses the default connection for the row's source_type. "
             "The referenced connection must exist; an unknown id returns 400."
+        ),
+    )
+
+    enforcement_mode: str | None = Field(
+        default=None,
+        description=(
+            "BigQuery only. How reads of this table are authorized: 'inherit' (default) follows the "
+            "table's connection, 'service' reads as the connection's service identity, 'passthrough' "
+            "reads as each user's own Google credential. Postgres app-state only; on the DuckDB "
+            "app-state backend a value other than 'inherit' answers 501."
         ),
     )
 
@@ -7306,6 +7382,66 @@ def _normalize_bq_source_table(req: "RegisterTableRequest") -> None:
     req.source_table = bare
 
 
+def _requested_enforcement_mode(value: str | None, source_type: str | None) -> str | None:
+    from src.source_access.modes import parse_table_mode_input
+
+    mode = parse_table_mode_input(value)
+    if mode is None:
+        return None
+    if (source_type or "").strip().lower() != "bigquery":
+        raise HTTPException(status_code=422, detail="enforcement_mode only applies to source_type='bigquery'")
+    from src.repositories import use_pg
+
+    if not use_pg():
+        raise RequiresPostgresBackend("BigQuery per-table enforcement mode")
+    return mode
+
+
+def _registered_bigquery_row(request: "RegisterTableRequest") -> dict[str, Any]:
+    return {
+        "id": request.name,
+        "name": request.name,
+        "source_type": "bigquery",
+        "query_mode": request.query_mode,
+        "connection_id": request.connection_id,
+        "enforcement_mode": request.enforcement_mode,
+        "bucket": request.bucket,
+        "source_table": request.source_table,
+        "bq_fqn": request.bq_fqn,
+    }
+
+
+def _enforcement_shared_with(rows: list[dict[str, Any]]) -> dict[str, list[str]]:
+    from src.repositories import table_registry_repo
+    from src.source_access.modes import is_bigquery_row, passthrough_siblings
+
+    if not any(is_bigquery_row(r) for r in rows):
+        return {}
+    try:
+        siblings = passthrough_siblings()
+        names = {
+            str(r.get("id")): str(r.get("name") or r.get("id"))
+            for r in table_registry_repo().list_by_source("bigquery")
+        }
+    except Exception:
+        logger.exception("could not resolve which BigQuery tables share a source; leaving it unnamed")
+        return {}
+    return {table_id: sorted(names.get(i, i) for i in ids) for table_id, ids in siblings.items()}
+
+
+def _enforcement_mode_fields(row: dict[str, Any] | None) -> dict[str, Any]:
+    from src.source_access.modes import effective_enforcement_mode, is_bigquery_row
+
+    if not is_bigquery_row(row):
+        return {}
+    return {
+        "enforcement_mode": (row or {}).get("enforcement_mode"),
+        "inherited_enforcement_mode": effective_enforcement_mode({**(row or {}), "enforcement_mode": None}),
+        "effective_enforcement_mode": effective_enforcement_mode(row or {}),
+        "enforcement_shared_with": _enforcement_shared_with([row or {}]).get(str((row or {}).get("id")), []),
+    }
+
+
 def _validate_bigquery_register_payload(req: "RegisterTableRequest") -> None:
     """Enforce BQ-specific shape on a register/precheck request.
 
@@ -7327,6 +7463,17 @@ def _validate_bigquery_register_payload(req: "RegisterTableRequest") -> None:
     """
     _normalize_bq_source_table(req)
     if req.query_mode == "materialized":
+        from src.source_access.modes import refuse_local_copy
+
+        refuse_local_copy(
+            {
+                "id": req.name,
+                "source_type": "bigquery",
+                "query_mode": "materialized",
+                "connection_id": req.connection_id,
+                "enforcement_mode": req.enforcement_mode,
+            }
+        )
         # Materialized BQ rows: the SQL body replaces dataset+table refs.
         # source_query may be empty if admin supplied bucket+source_table —
         # in that case the server generates a full-table-dump SQL below.
@@ -7995,6 +8142,25 @@ class UpdateTableRequest(BaseModel):
         ),
     )
 
+    enforcement_mode: str | None = Field(
+        default=None,
+        description=(
+            "BigQuery only. How reads of this table are authorized: 'inherit' (default) follows the "
+            "table's connection, 'service' reads as the connection's service identity, 'passthrough' "
+            "reads as each user's own Google credential. Postgres app-state only; on the DuckDB "
+            "app-state backend a value other than 'inherit' answers 501."
+        ),
+    )
+
+    confirm_widen: bool = Field(
+        default=False,
+        description=(
+            "Apply the edit even when it makes BigQuery tables (this one or another sharing its source) read "
+            "with the connection's service identity instead of each person's own Google access. Without it "
+            "such an edit answers 409 enforcement_mode_would_widen, naming the tables."
+        ),
+    )
+
     @field_validator("access_policy_sql", mode="before")
     @classmethod
     def _normalize_access_policy_sql(cls, v):
@@ -8132,10 +8298,19 @@ class ConfigureRequest(BaseModel):
     instance_name: str | None = None
     allowed_domain: str | None = None
     confirm_connection_change: bool = False
+    confirm_widen: bool = False
 
 
 def _configured_bigquery_block(request: ConfigureRequest) -> dict:
     return {"project": request.bigquery_project, "location": request.bigquery_location or "us"}
+
+
+def _overlay_after_configure(overlay: dict, request: ConfigureRequest) -> dict:
+    if request.data_source != "bigquery":
+        return overlay
+    data_source = overlay.get("data_source")
+    data_source = data_source if isinstance(data_source, dict) else {}
+    return {**overlay, "data_source": {**data_source, "bigquery": _configured_bigquery_block(request)}}
 
 
 @router.get("/discover-tables")
@@ -8513,6 +8688,18 @@ def _read_registry():
         logger.exception("Failed to read data-package membership for registry")
     for t in tables:
         t["packaged"] = t.get("id") in packaged
+
+    from src.source_access.modes import effective_modes_for
+
+    effective_modes = effective_modes_for(tables)
+    inherited_modes = effective_modes_for([{**t, "enforcement_mode": None} for t in tables])
+    shared_with = _enforcement_shared_with(tables)
+    for t in tables:
+        t.setdefault("enforcement_mode", None)
+        t["inherited_enforcement_mode"] = inherited_modes.get(str(t.get("id")))
+        t["effective_enforcement_mode"] = effective_modes.get(str(t.get("id")))
+        if (t.get("source_type") or "") == "bigquery":
+            t["enforcement_shared_with"] = shared_with.get(str(t.get("id")), [])
 
     # #2147: `policy_mapping_status` — read-only, sync_state-derived
     # observability for a policied row's `policy_mapping` dependencies (see
@@ -9046,6 +9233,7 @@ def register_table(
     # against") instead of reporting the real, actionable problem as this
     # 400.
     _validate_connection_id_coherence(request.connection_id, request.source_type)
+    request.enforcement_mode = _requested_enforcement_mode(request.enforcement_mode, request.source_type)
 
     # #3077: a Keboola table that does not exist upstream 404s every sync pass.
     source_warnings = _verify_keboola_source_table(request)
@@ -9057,6 +9245,10 @@ def register_table(
     is_bigquery = request.source_type == "bigquery"
     if is_bigquery:
         _validate_bigquery_register_payload(request)
+        if request.enforcement_mode == "passthrough":
+            from src.source_access.modes import gate_table_change
+
+            gate_table_change(None, _registered_bigquery_row(request))
     if request.source_type == "databricks":
         # Materialized-only (model validator enforced); server-generate the
         # full-table SQL when the admin supplied bucket+source_table only.
@@ -9128,7 +9320,7 @@ def register_table(
     # re-registration of ONE table id are mutually exclusive: an in-flight
     # policy save holding the lock can no longer land a revision between
     # this purge and the row it is clearing the way for.
-    with _access_policy_write_lock(table_id):
+    with _registry_write_lock(table_id, bigquery=is_bigquery):
         if repo.get(table_id):
             raise HTTPException(status_code=409, detail=f"Table '{table_id}' already registered")
         try:
@@ -9181,6 +9373,7 @@ def register_table(
             bq_fqn=request.bq_fqn,
             server_only=request.server_only,
             connection_id=request.connection_id,
+            **({"enforcement_mode": request.enforcement_mode} if request.enforcement_mode is not None else {}),
         )
 
     # Audit entry — masked params; description kept raw (it's documentation).
@@ -9299,6 +9492,7 @@ def register_table(
             content["warnings"] = source_warnings
         return JSONResponse(status_code=201, content=content)
 
+    bq_mode_fields = _enforcement_mode_fields(table_registry_repo().get(table_id))
     if request.query_mode == "materialized":
         # Materialized BQ rows are picked up by the trigger pass on the next
         # scheduled tick (or via POST /api/sync/trigger). No synchronous
@@ -9310,6 +9504,7 @@ def register_table(
                 "name": request.name,
                 "status": "registered",
                 "view_name": table_id,
+                **bq_mode_fields,
                 "message": (
                     "Materialized — parquet will be written on the next sync "
                     "tick. Trigger now via POST /api/sync/trigger."
@@ -9330,6 +9525,7 @@ def register_table(
                 "name": request.name,
                 "status": "registered",
                 "view_name": table_id,
+                **bq_mode_fields,
                 "message": ("Registered; rebuild deferred. Trigger once via POST /api/admin/registry/rebuild."),
             },
         )
@@ -9348,6 +9544,7 @@ def register_table(
                 "name": request.name,
                 "status": "ok",
                 "view_name": table_id,
+                **bq_mode_fields,
             },
         )
     if status == "errors":
@@ -9368,6 +9565,7 @@ def register_table(
                 "name": request.name,
                 "status": "rebuild_failed",
                 "view_name": table_id,
+                **bq_mode_fields,
                 "errors": outcome.get("errors") or [],
                 "message": (
                     "Registry row created but post-insert rebuild failed; "
@@ -9386,6 +9584,7 @@ def register_table(
             "name": request.name,
             "status": "accepted",
             "view_name": table_id,
+            **bq_mode_fields,
             "message": "Registration accepted; materializing in background",
         },
     )
@@ -9501,6 +9700,7 @@ def register_table_precheck(
     # --connection-id conn-kbc --dry-run` passed, and the same payload
     # without `--dry-run` failed.
     _validate_connection_id_coherence(request.connection_id, request.source_type)
+    request.enforcement_mode = _requested_enforcement_mode(request.enforcement_mode, request.source_type)
 
     if request.source_type == "snowflake":
         # Snowflake precheck is validation-only (no round-trip to the
@@ -9548,6 +9748,10 @@ def register_table_precheck(
     # BQ-specific shape validation (forces query_mode/profile_after_sync,
     # checks identifier safety, validates project_id from instance.yaml).
     _validate_bigquery_register_payload(request)
+    if request.enforcement_mode == "passthrough":
+        from src.source_access.modes import gate_table_change
+
+        gate_table_change(None, _registered_bigquery_row(request))
 
     # Materialized BQ rows have no `dataset.source_table` to round-trip —
     # the SQL body is the contract. Skip the BQ-jobs-API call and return a
@@ -9758,9 +9962,9 @@ def _canonical_physical_identifiers(row: dict[str, Any]) -> tuple:
     default_namespace = ""
 
     if engine == "bq":
-        from connectors.bigquery.access import bigquery_data_project
+        from src.source_access.modes import default_data_project
 
-        default_namespace = bigquery_data_project()
+        default_namespace = default_data_project() or ""
         bq_fqn = (row.get("bq_fqn") or "").strip()
         if bq_fqn:
             parts = bq_fqn.split(".")
@@ -10378,9 +10582,31 @@ def _access_policy_write_lock(table_id: str):
 
 
 @contextlib.contextmanager
-def _locked_registry_row(table_id: str) -> Iterator[dict | None]:
-    with _access_policy_write_lock(table_id):
-        yield table_registry_repo().get(table_id)
+def _registry_write_lock(table_id: str, *, bigquery: bool):
+    if not bigquery:
+        with _access_policy_write_lock(table_id):
+            yield
+        return
+    from src.source_access.modes import enforcement_write_lease
+
+    with enforcement_write_lease(), _access_policy_write_lock(table_id):
+        yield
+
+
+def _registered_as_bigquery(table_id: str) -> bool:
+    return (table_registry_repo().get(table_id) or {}).get("source_type") == "bigquery"
+
+
+@contextlib.contextmanager
+def _locked_registry_row(table_id: str, *, bigquery: bool = False) -> Iterator[dict | None]:
+    leased = bigquery or _registered_as_bigquery(table_id)
+    while True:
+        with _registry_write_lock(table_id, bigquery=leased):
+            row = table_registry_repo().get(table_id)
+            if leased or (row or {}).get("source_type") != "bigquery":
+                yield row
+                return
+        leased = True
 
 
 def _norm_policy_text(value: str | None) -> str | None:
@@ -10485,7 +10711,7 @@ def _collection_owned_table(table_id: str, existing: dict) -> HTTPException:
 
 
 @router.put("/registry/{table_id}")
-async def update_table(
+def update_table(
     table_id: str,
     request: UpdateTableRequest,
     background: BackgroundTasks,
@@ -10520,7 +10746,7 @@ async def update_table(
     # deliberately left open but the frozen app-state backend's own contract
     # — it is single-process/single-writer — and the A3 ratchet says not to
     # extend it.
-    with _locked_registry_row(table_id) as existing:
+    with _locked_registry_row(table_id, bigquery=request.source_type == "bigquery") as existing:
         repo = table_registry_repo()
         if not existing:
             raise HTTPException(status_code=404, detail="Table not found")
@@ -10573,6 +10799,12 @@ async def update_table(
             _effective_connection_id,
             _effective_source_type,
         )
+        _mode_requested = "enforcement_mode" in request.model_fields_set
+        _final_enforcement_mode = (
+            _requested_enforcement_mode(request.enforcement_mode, _effective_source_type)
+            if _mode_requested
+            else existing.get("enforcement_mode")
+        )
 
         # `exclude_unset=True` honors the PUT-shape distinction between
         # "field omitted from body" (keep existing) vs "field sent as null"
@@ -10594,6 +10826,10 @@ async def update_table(
         # old "null = no-op" semantics for some field, it should omit the field
         # from the body instead of sending null — that's the canonical PUT shape.
         updates = request.model_dump(exclude_unset=True)
+        _confirm_widen = bool(updates.pop("confirm_widen", False))
+        from src.source_access.modes import TableModeChange, gate_table_change
+
+        _mode_change = TableModeChange()
         # Whether this PUT actually CHANGED the stored access policy, and the
         # values it left behind. Computed inside the `if updates:` block below;
         # pre-seeded here because the dedicated `access_policy.set`/`.clear`
@@ -10822,6 +11058,15 @@ async def update_table(
                     # the row in 'remote' mode; the merged-record check above
                     # only saw the pre-coercion query_mode.
                     server_only=bool(merged.get("server_only") or False),
+                    connection_id=merged.get("connection_id"),
+                    enforcement_mode=_final_enforcement_mode,
+                )
+                from src.source_access.modes import gate_table_change
+
+                gate_table_change(
+                    existing,
+                    {**merged, "id": table_id, "enforcement_mode": _final_enforcement_mode},
+                    confirm_widen=True,
                 )
                 _validate_bigquery_register_payload(synthetic)
                 merged["query_mode"] = synthetic.query_mode
@@ -11102,10 +11347,18 @@ async def update_table(
             # ordering is the only thing that moves. register() names every
             # column EXCEPT the access_policy_*/policy_mapping ones, so running
             # it here cannot move what the finals above were read from.
+            _mode_change = gate_table_change(
+                existing,
+                {**merged, "id": table_id, "enforcement_mode": _final_enforcement_mode},
+                confirm_widen=_confirm_widen,
+            )
             _clearing_policy = _policy_body_written and not _final_access_policy_sql
             if _clearing_policy:
                 repo.set_access_policy(table_id, sql=None, note=None, updated_by=user.get("email"))
 
+            merged.pop("enforcement_mode", None)
+            if _mode_requested:
+                merged["enforcement_mode"] = _final_enforcement_mode
             repo.register(id=table_id, **merged)
 
             # Persist the access-policy fields through their dedicated setters
@@ -11161,7 +11414,9 @@ async def update_table(
         user_id=user.get("id"),
         action="update_table",
         resource=table_id,
-        params=_sanitize_for_audit({"updated_fields": sorted(updates.keys()), **updates}),
+        params=_sanitize_for_audit(
+            {"updated_fields": sorted(updates.keys()), **updates, **_mode_change.audit_params()}
+        ),
     )
 
     # A dedicated action name, alongside the generic `update_table` above --
@@ -11211,7 +11466,11 @@ async def update_table(
 
     invalidate_for_table(table_id)
 
-    return {"id": table_id, "updated": list(updates.keys())}
+    return {
+        "id": table_id,
+        "updated": list(updates.keys()),
+        **_enforcement_mode_fields(table_registry_repo().get(table_id)),
+    }
 
 
 class PolicyPreviewRequest(BaseModel):
@@ -11507,6 +11766,9 @@ def _policy_preview_failed_detail(exc: Exception, *, table_id: str, group: str |
     )
 
 
+POLICY_PREVIEW_PASSTHROUGH_HINT = "preview runs under the service identity; not available in passthrough — run agnes query (or ask in chat) as that user"
+
+
 def _policy_preview_local_view_unavailable(row: dict) -> str | None:
     """Why an admin preview cannot run against this table at all, or ``None``.
 
@@ -11683,6 +11945,7 @@ def preview_table_policy(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
 
     if request.as_user and request.as_groups is not None:
         raise HTTPException(
@@ -11996,6 +12259,7 @@ def preview_table_policy_all_groups(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
 
     is_candidate = request.sql is not None
     policy_sql = request.sql if is_candidate else row.get("access_policy_sql")
@@ -12317,6 +12581,7 @@ def preview_table_policy_matrix(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
 
     if request.limit is not None and not (1 <= request.limit <= _POLICY_PREVIEW_MATRIX_MAX_GROUP_SETS):
         raise HTTPException(
@@ -12886,6 +13151,9 @@ async def policy_builder_columns(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
+    from src.source_access.refusals import refuse_materialized_bigquery
+
+    refuse_materialized_bigquery(user, row)
 
     name = row.get("name") or table_id
     eligible = row.get("query_mode") == "remote" or bool(row.get("server_only"))
@@ -13165,9 +13433,10 @@ async def update_table_docs(
 
 
 @router.delete("/registry/{table_id}", status_code=204)
-async def unregister_table(
+def unregister_table(
     table_id: str,
     background: BackgroundTasks,
+    confirm_widen: bool = False,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -13242,6 +13511,10 @@ async def unregister_table(
 
         if source_type == "collection":
             raise _collection_owned_table(table_id, existing)
+
+        from src.source_access.modes import gate_table_change
+
+        mode_change = gate_table_change(existing, None, confirm_widen=confirm_widen)
 
         # #1979 (PR #2023 review, finding 3) — purge the table's access-policy
         # revision bodies BEFORE dropping the registry row, not after. Table ids
@@ -13411,6 +13684,7 @@ async def unregister_table(
                 "bucket": existing.get("bucket"),
                 "source_table": existing.get("source_table"),
                 **cascade,
+                **mode_change.audit_params(),
             }
         ),
     )
@@ -13502,7 +13776,10 @@ def configure_instance(
     # row `instance.configure` reports at the end of this handler.
     changed_keys: set = set()
 
-    with _overlay_write_lock:
+    leased = _bigquery_project_lease_needed(
+        lambda: _effective_config_for_overlay(_overlay_after_configure(_read_overlay_leniently(config_path), request))
+    )
+    with _bigquery_project_lease(leased), _overlay_write_lock:
         projects_before = resolved_bigquery_projects()
         overlay: dict = {}
         if config_path.exists():
@@ -13529,15 +13806,22 @@ def configure_instance(
             repoint_patch = {"keboola": {"stack_url": request.keboola_url, "token_env": "KEBOOLA_STORAGE_TOKEN"}}
         elif request.data_source == "bigquery":
             repoint_patch = {"bigquery": _configured_bigquery_block(request)}
-        if repoint_patch:
-            from app.instance_config import reset_cache as _reset_config_cache
+        from app.instance_config import reset_cache as _reset_config_cache
 
-            _reset_config_cache()
+        _reset_config_cache()
+        before = _load_current_instance_yaml()
+        if repoint_patch:
             _guard_connection_repoint(
-                _load_current_instance_yaml(),
+                before,
                 {"data_source": repoint_patch},
                 request.confirm_connection_change,
             )
+        tables_widened = _gate_bigquery_data_project(
+            before,
+            _effective_config_for_overlay(_overlay_after_configure(overlay, request)),
+            leased=leased,
+            confirm_widen=request.confirm_widen,
+        )
 
         # Merge instance settings into the overlay only — never seed from the
         # env-resolved merged config.
@@ -13672,7 +13956,7 @@ def configure_instance(
         user_id=user.get("id"),
         action="instance.configure",
         resource="instance.yaml",
-        params={"keys": sorted(changed_keys)},
+        params={"keys": sorted(changed_keys), **({"tables_widened": tables_widened} if tables_widened else {})},
     )
 
     return {

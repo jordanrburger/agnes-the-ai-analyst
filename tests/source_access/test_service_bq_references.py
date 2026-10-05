@@ -1,0 +1,1074 @@
+from __future__ import annotations
+
+import contextlib
+from types import SimpleNamespace
+
+import pytest
+
+from src.source_access.bq_references import (
+    DryRun,
+    RegistryTargets,
+    UnparseableStatement,
+    classify_statement,
+    named_references,
+)
+from src.source_access.refusals import SourceAccessRefusal
+from tests.helpers.bigquery_mode import set_bigquery_connection_mode
+from tests.helpers.bq_references import fake_service_dry_run
+from tests.source_access.passthrough_fixture import _auth, passthrough  # noqa: F401
+
+PROJECT = "test-data-prj"
+SVC_REF = (PROJECT, "ops", "svc_src")
+UE_REF = (PROJECT, "fin", "ue_src")
+UE_VIEW_REF = (PROJECT, "fin", "ue_view")
+
+
+class _Resolver:
+    def __init__(self, passthrough_ids):
+        self.passthrough_ids = set(passthrough_ids)
+
+    def is_passthrough(self, row):
+        return row.get("id") in self.passthrough_ids
+
+
+def _row(table_id, name, bucket, source_table, **extra):
+    return {
+        "id": table_id,
+        "name": name,
+        "source_type": "bigquery",
+        "bucket": bucket,
+        "source_table": source_table,
+        "query_mode": "remote",
+        **extra,
+    }
+
+
+UE = _row("bq.fin.ue", "ue", "fin", "ue_src")
+UE_VIEW = _row("bq.fin.ue_view", "ue_view", "fin", "ue_view")
+SVC = _row("bq.ops.svc", "svc", "ops", "svc_src")
+ROWS = [UE, UE_VIEW, SVC]
+RESOLVER = _Resolver({"bq.fin.ue", "bq.fin.ue_view"})
+
+
+def _targets(rows=ROWS, resolver=RESOLVER, default_project=PROJECT):
+    return RegistryTargets.from_rows(rows, resolver=resolver, default_project=default_project)
+
+
+def _types(views=(UE_VIEW_REF,)):
+    view_keys = {tuple(x.lower() for x in v) for v in views}
+    return lambda ref: "VIEW" if tuple(x.lower() for x in ref) in view_keys else "TABLE"
+
+
+def _named(sql):
+    return _targets().classify_named(named_references(sql, job_project=PROJECT))
+
+
+def _referenced(refs, *, statement_type="SELECT", targets=None, object_type=None):
+    return (targets or _targets()).classify_referenced(
+        DryRun(bytes=0, referenced=refs, statement_type=statement_type), object_type=object_type or _types()
+    )
+
+
+def _statement(sql, refs, *, statement_type="SELECT", object_type=None):
+    return classify_statement(
+        sql,
+        lambda: DryRun(bytes=0, referenced=refs, statement_type=statement_type),
+        user=None,
+        job_project=PROJECT,
+        targets=_targets(),
+        object_type=object_type or _types(),
+    )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM `test-data-prj.fin.ue_view`",
+        "SELECT * FROM `test-data-prj`.`fin`.`ue_view`",
+        "SELECT * FROM `test-data-prj`.fin.ue_view",
+        "SELECT * FROM fin.ue_view",
+        "SELECT * FROM `fin.ue_view`",
+        "SELECT * FROM fin/**/.ue_view",
+        "SELECT * FROM fin -- x\n.ue_view",
+        "SELECT * FROM FIN.UE_VIEW",
+        "SELECT * FROM `TEST-DATA-PRJ.Fin.Ue_View`",
+        "SELECT * FROM ops.x WHERE id IN (SELECT id FROM fin.ue_view)",
+        "WITH a AS (SELECT * FROM fin.ue_view) SELECT * FROM a",
+        "SELECT (SELECT AS STRUCT * FROM fin.ue_view LIMIT 1)",
+        "SELECT * FROM `fin.ue_*`",
+        "SELECT * FROM fin.ue_view FOR SYSTEM_TIME AS OF CURRENT_TIMESTAMP()",
+        "SELECT * FROM ops.x UNION ALL SELECT * FROM fin.ue_view",
+    ],
+)
+def test_layer_one_finds_a_named_passthrough_object_under_any_spelling(sql):
+    assert "ue_view" in _named(sql).passthrough
+
+
+def test_layer_one_ignores_cte_names_and_resolves_two_part_names_against_the_job_project():
+    refs = named_references("WITH ue_view AS (SELECT * FROM ops.svc_src) SELECT * FROM ue_view", job_project="bill")
+    assert refs == (("bill", "ops", "svc_src"),)
+
+
+def test_layer_one_names_the_service_rows_case_sensitively():
+    assert _named("SELECT * FROM ops.svc_src").service == ("svc",)
+    verdict = _named("SELECT * FROM ops.SVC_SRC")
+    assert verdict.service == ()
+    assert verdict.unregistered == (f"{PROJECT}.ops.SVC_SRC",)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM (",
+        "SELECT 1; SELECT * FROM fin.ue_view",
+        "INSERT INTO ops.x SELECT 1",
+        "#legacySQL\nSELECT * FROM [test-data-prj:fin.ue_view]",
+        "SELECT * FROM `fin`.`ue\\x5fview`",
+        "SELECT * FROM APPENDS(TABLE fin.ue_src, NULL, NULL)",
+    ],
+    ids=["truncated", "two-statements", "dml", "legacy-sql", "escaped-identifier", "unsupported-syntax"],
+)
+def test_layer_one_refuses_what_it_cannot_read(sql):
+    with pytest.raises(UnparseableStatement):
+        named_references(sql, job_project=PROJECT)
+    with pytest.raises(SourceAccessRefusal) as exc:
+        _statement(sql, (SVC_REF,))
+    assert exc.value.reason == "passthrough_path_unsupported"
+
+
+def test_a_passthrough_view_named_next_to_a_service_table_is_refused_although_bigquery_reports_only_bases():
+    with pytest.raises(SourceAccessRefusal) as exc:
+        _statement("SELECT * FROM ops.svc_src JOIN fin.ue_view USING (id)", (SVC_REF, (PROJECT, "raw", "base")))
+    assert exc.value.reason == "mixed_enforcement_unsupported"
+    assert exc.value.extra == {"passthrough_tables": ["ue_view"], "service_tables": ["svc"]}
+
+
+def test_a_service_view_over_unregistered_bases_is_allowed_while_a_table_reads_as_passthrough():
+    verdict = _statement("SELECT * FROM ops.svc_src", ((PROJECT, "raw", "base_a"), (PROJECT, "raw", "base_b")))
+    assert verdict.passthrough == ()
+    assert verdict.unregistered == (f"{PROJECT}.raw.base_a", f"{PROJECT}.raw.base_b")
+
+
+def test_a_service_view_sharing_a_base_table_with_a_passthrough_view_is_allowed():
+    shared_base = (PROJECT, "raw", "employees")
+    assert _statement("SELECT * FROM ops.svc_src", (shared_base,)).passthrough == ()
+
+
+def test_layer_two_refuses_a_passthrough_base_table_the_statement_does_not_name():
+    with pytest.raises(SourceAccessRefusal) as exc:
+        _statement("SELECT * FROM ops.svc_src CROSS JOIN `ops.tvf`(1)", (SVC_REF, UE_REF))
+    assert exc.value.reason == "mixed_enforcement_unsupported"
+    assert exc.value.extra["passthrough_tables"] == ["ue"]
+
+
+def test_layer_two_refuses_a_wildcard_bigquery_expands_or_reports_over_a_passthrough_table():
+    assert _referenced(((PROJECT, "fin", "ue_src"),)).passthrough == ("ue",)
+    assert _referenced(((PROJECT, "fin", "ue_*"),)).passthrough == ("ue",)
+    assert _referenced((("TEST-DATA-PRJ", "FIN", "UE_SRC"),)).passthrough == ("ue",)
+
+
+def test_layer_two_matches_only_passthrough_rows_that_are_not_views():
+    assert _referenced((UE_VIEW_REF,)).passthrough == ()
+    assert _referenced((UE_VIEW_REF,), object_type=lambda ref: None).passthrough == ("ue_view",)
+    assert _referenced((UE_VIEW_REF,), object_type=lambda ref: "MATERIALIZED_VIEW").passthrough == ("ue_view",)
+
+
+def test_bq_fqn_project_override_is_the_physical_target():
+    ue = {**UE, "bq_fqn": "other-prj.fin_raw.ue_src"}
+    targets = _targets(rows=[ue, SVC])
+    assert _referenced((("other-prj", "fin_raw", "ue_src"),), targets=targets).passthrough == ("ue",)
+    assert _referenced(((PROJECT, "fin_raw", "ue_src"),), targets=targets).passthrough == ()
+
+
+def test_an_unknown_data_project_matches_passthrough_targets_in_any_project():
+    targets = _targets(default_project=None)
+    assert _referenced((("any-prj", "fin", "ue_src"),), targets=targets).passthrough == ("ue",)
+    assert targets.classify_named((("any-prj", "fin", "ue_view"),)).passthrough == ("ue_view",)
+
+
+@pytest.mark.parametrize(
+    "refs, statement_type",
+    [
+        (None, "SELECT"),
+        ((), "SELECT"),
+        ((SVC_REF,), "SCRIPT"),
+        ((SVC_REF,), None),
+        (tuple((PROJECT, "ops", f"t{i}") for i in range(50)), "SELECT"),
+    ],
+    ids=["unknown", "empty", "script", "no-statement-type", "incomplete-list"],
+)
+def test_an_unverifiable_dry_run_fails_closed(refs, statement_type):
+    assert _referenced(refs, statement_type=statement_type).unverified
+    with pytest.raises(SourceAccessRefusal) as exc:
+        _statement("SELECT * FROM ops.svc_src", refs, statement_type=statement_type)
+    assert exc.value.reason == "passthrough_path_unsupported"
+
+
+def test_layer_one_refuses_before_the_dry_run():
+    def _no_dry_run():
+        raise AssertionError("dry run ran for a statement layer one refuses")
+
+    with pytest.raises(SourceAccessRefusal):
+        classify_statement(
+            "SELECT * FROM fin.ue_src",
+            _no_dry_run,
+            user={"id": "u1"},
+            job_project=PROJECT,
+            targets=_targets(),
+            object_type=_types(),
+        )
+
+
+def test_object_types_are_cached_per_registry_version(monkeypatch):
+    from src.source_access import bq_references
+
+    calls: list[tuple] = []
+
+    def _lookup(bq, project, dataset, table):
+        calls.append((project, dataset, table))
+        return "TABLE"
+
+    monkeypatch.setattr("connectors.bigquery.access.bq_object_type", _lookup)
+    first = bq_references.object_type_lookup(object(), "cache-test-v1")
+    assert first(UE_REF) == "TABLE"
+    assert first(UE_REF) == "TABLE"
+    assert len(calls) == 1
+    bq_references.object_type_lookup(object(), "cache-test-v2")(UE_REF)
+    assert len(calls) == 2
+
+
+def _register(table_id, *, name, bucket, source_table, connection_id=None, query_mode="remote", **extra):
+    from src.db import get_system_db
+    from src.repositories.table_registry import TableRegistryRepository
+
+    conn = get_system_db()
+    try:
+        TableRegistryRepository(conn).register(
+            id=table_id,
+            name=name,
+            source_type="bigquery",
+            bucket=bucket,
+            source_table=source_table,
+            query_mode=query_mode,
+            connection_id=connection_id,
+            **extra,
+        )
+    finally:
+        conn.close()
+
+
+def _service_bq():
+    from connectors.bigquery.access import BqAccess, BqProjects
+
+    class _NoClient:
+        def query(self, *a, **k):
+            raise AssertionError("the service BigQuery client executed a statement")
+
+    return BqAccess(BqProjects(billing=PROJECT, data=PROJECT), client_factory=lambda p: _NoClient())
+
+
+@pytest.fixture
+def mixed(passthrough, monkeypatch):  # noqa: F811
+    set_bigquery_connection_mode("service", connection_id="bq-service", default=False)
+    _register("bq.fin.ue", name="ue", bucket="fin", source_table="ue_src")
+    _register("bq.ops.svc", name="svc", bucket="ops", source_table="svc_src", connection_id="bq-service")
+    service = _service_bq()
+    monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
+    monkeypatch.setattr("app.api.query._bq_dry_run_bytes", lambda *a, **k: 1024, raising=False)
+    passthrough.service = service
+    return passthrough
+
+
+def _no_service_bigquery(pt):
+    assert not any("bigquery_query(" in s for s in pt.analytics.fetched), pt.analytics.fetched
+    assert pt.runner.calls == []
+
+
+@pytest.mark.parametrize(
+    "sql, referenced",
+    [
+        ("SELECT * FROM svc JOIN fin.ue_src USING (id)", [SVC_REF, UE_REF]),
+        ("SELECT * FROM svc CROSS JOIN `fin.ue_*`", [SVC_REF, UE_REF]),
+        ("SELECT * FROM svc CROSS JOIN `fin.ue_*`", [SVC_REF, (PROJECT, "fin", "ue_*")]),
+        ("SELECT * FROM svc CROSS JOIN fin/**/.ue_src", [SVC_REF, UE_REF]),
+    ],
+    ids=["bare-dataset-table", "wildcard-expanded", "wildcard-reported", "comment-between-parts"],
+)
+def test_query_service_path_refuses_a_passthrough_table_bigquery_reports(mixed, monkeypatch, sql, referenced):
+    fake_service_dry_run(monkeypatch, referenced=referenced)
+
+    r = mixed.client.post("/api/query", json={"sql": sql}, headers=_auth(mixed.token))
+
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"]["reason"] == "mixed_enforcement_unsupported"
+    assert r.json()["detail"]["passthrough_tables"] == ["ue"]
+    _no_service_bigquery(mixed)
+
+
+@pytest.fixture
+def with_passthrough_view(mixed, monkeypatch):
+    _register("bq.fin.ue_view", name="ue_view", bucket="fin", source_table="ue_view")
+    _register("bq.ops.svc_view", name="svc_view", bucket="ops", source_table="svc_view", connection_id="bq-service")
+    views = {(PROJECT, "fin", "ue_view"), (PROJECT, "ops", "svc_view")}
+    monkeypatch.setattr(
+        "connectors.bigquery.access.bq_object_type",
+        lambda bq, p, d, t: "VIEW" if (p, d, t) in views else "TABLE",
+    )
+    return mixed
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        "fin.ue_view",
+        "`fin`.`ue_view`",
+        "`test-data-prj`.fin.ue_view",
+        "fin/**/.ue_view",
+        "fin -- note\n.ue_view",
+        "FIN.UE_VIEW",
+        "`fin.UE_view`",
+    ],
+)
+def test_query_service_path_refuses_a_passthrough_view_named_next_to_a_service_table(
+    with_passthrough_view, monkeypatch, spelling
+):
+    fake_service_dry_run(monkeypatch, referenced=[SVC_REF, (PROJECT, "raw", "employees")])
+
+    r = with_passthrough_view.client.post(
+        "/api/query",
+        json={"sql": f"SELECT * FROM svc CROSS JOIN {spelling}"},
+        headers=_auth(with_passthrough_view.token),
+    )
+
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"]["reason"] == "mixed_enforcement_unsupported"
+    assert r.json()["detail"]["passthrough_tables"] == ["ue_view"]
+    _no_service_bigquery(with_passthrough_view)
+
+
+def test_query_service_path_runs_a_service_view_over_unregistered_bases(with_passthrough_view, monkeypatch):
+    fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "raw", "base_a"), (PROJECT, "raw", "base_b")])
+
+    r = with_passthrough_view.client.post(
+        "/api/query", json={"sql": "SELECT * FROM svc_view"}, headers=_auth(with_passthrough_view.token)
+    )
+
+    assert r.status_code == 200, r.text
+    assert any("bigquery_query(" in s for s in with_passthrough_view.analytics.fetched)
+
+
+def test_query_service_path_runs_a_service_view_sharing_a_base_with_a_passthrough_view(
+    with_passthrough_view, monkeypatch
+):
+    fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "raw", "employees")])
+
+    r = with_passthrough_view.client.post(
+        "/api/query", json={"sql": "SELECT * FROM svc_view"}, headers=_auth(with_passthrough_view.token)
+    )
+
+    assert r.status_code == 200, r.text
+
+
+def test_query_service_path_refuses_a_service_view_over_a_passthrough_base_table(with_passthrough_view, monkeypatch):
+    fake_service_dry_run(monkeypatch, referenced=[UE_REF])
+
+    r = with_passthrough_view.client.post(
+        "/api/query", json={"sql": "SELECT * FROM svc_view"}, headers=_auth(with_passthrough_view.token)
+    )
+
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"]["reason"] == "mixed_enforcement_unsupported"
+    assert r.json()["detail"]["passthrough_tables"] == ["ue"]
+    _no_service_bigquery(with_passthrough_view)
+
+
+def test_query_service_path_runs_a_statement_over_an_unregistered_table(mixed, monkeypatch):
+    fake_service_dry_run(monkeypatch, referenced=[SVC_REF, (PROJECT, "hr", "salaries")])
+
+    r = mixed.client.post(
+        "/api/query", json={"sql": "SELECT * FROM svc JOIN hr.salaries USING (id)"}, headers=_auth(mixed.token)
+    )
+
+    assert r.status_code == 200, r.text
+
+
+def test_query_service_path_runs_a_statement_bigquery_confirms(mixed, monkeypatch):
+    fake_service_dry_run(monkeypatch, referenced=[SVC_REF])
+
+    r = mixed.client.post("/api/query", json={"sql": "SELECT * FROM svc"}, headers=_auth(mixed.token))
+
+    assert r.status_code == 200, r.text
+    assert any("bigquery_query(" in s for s in mixed.analytics.fetched)
+
+
+def test_query_service_path_reuses_the_cost_guard_dry_run(mixed, monkeypatch):
+    seen = fake_service_dry_run(monkeypatch, referenced=[SVC_REF])
+    import app.api.v2_scan as v2
+
+    monkeypatch.setattr(
+        "app.api.query._bq_dry_run_bytes", lambda bq, sql, **k: v2._bq_dry_run_bytes(bq, sql, **k), raising=False
+    )
+
+    r = mixed.client.post("/api/query", json={"sql": "SELECT * FROM svc"}, headers=_auth(mixed.token))
+
+    assert r.status_code == 200, r.text
+    assert len(seen) == 1
+
+
+def test_query_service_path_fails_closed_when_bigquery_reports_no_tables(mixed, monkeypatch):
+    fake_service_dry_run(monkeypatch, referenced=[], statement_type="SCRIPT")
+
+    r = mixed.client.post("/api/query", json={"sql": "SELECT * FROM svc"}, headers=_auth(mixed.token))
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["reason"] == "passthrough_path_unsupported"
+    _no_service_bigquery(mixed)
+
+
+class _FakeQuota:
+    def check_daily_budget(self, user=None):
+        pass
+
+    @contextlib.contextmanager
+    def acquire(self, user=None):
+        yield
+
+    def record_bytes(self, user=None, n=0):
+        pass
+
+
+def test_snapshot_from_query_refuses_a_passthrough_table_read_by_its_physical_path(mixed, monkeypatch):
+    from app.api.query import run_remote_select_to_arrow
+    from src.db import get_system_db
+
+    fake_service_dry_run(monkeypatch, referenced=[SVC_REF, UE_REF])
+    conn = get_system_db()
+    try:
+        with pytest.raises(SourceAccessRefusal) as exc:
+            run_remote_select_to_arrow(
+                conn,
+                {"id": "admin1", "email": "admin@test.com"},
+                "SELECT * FROM svc JOIN fin.ue_src USING (id)",
+                mixed.service,
+                _FakeQuota(),
+            )
+    finally:
+        conn.close()
+
+    assert exc.value.reason == "mixed_enforcement_unsupported"
+    _no_service_bigquery(mixed)
+
+
+def test_policied_service_path_refuses_a_passthrough_table(mixed, monkeypatch):
+    from app.api import query as q
+
+    sql = "SELECT * FROM `test-data-prj.ops.svc_src` JOIN fin.ue_src USING (id) WHERE g IN UNNEST(@user_groups)"
+    monkeypatch.setattr(q, "_bq_policied_execution_sql", lambda *a, **k: (sql, {}, ["bq.ops.svc"]))
+    seen = fake_service_dry_run(monkeypatch, referenced=[SVC_REF, UE_REF])
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        q._execute_policied_remote_bq(
+            "SELECT * FROM svc JOIN fin.ue_src USING (id)",
+            {"id": "admin1"},
+            mixed.service,
+            name_lookups=[],
+            labels={},
+            expected_ids=["bq.ops.svc"],
+        )
+
+    assert exc.value.reason == "mixed_enforcement_unsupported"
+    assert seen == []
+
+
+def test_policied_service_path_dry_runs_the_exact_transpiled_text(mixed, monkeypatch):
+    from app.api import query as q
+
+    sql = "SELECT * FROM `test-data-prj.ops.svc_src` CROSS JOIN `ops.tvf`(1) WHERE g IN UNNEST(@user_groups)"
+    monkeypatch.setattr(q, "_bq_policied_execution_sql", lambda *a, **k: (sql, {}, ["bq.ops.svc"]))
+    seen = fake_service_dry_run(monkeypatch, referenced=[SVC_REF, UE_REF])
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        q._execute_policied_remote_bq(
+            "SELECT * FROM svc",
+            {"id": "admin1"},
+            mixed.service,
+            name_lookups=[],
+            labels={},
+            expected_ids=["bq.ops.svc"],
+        )
+
+    assert exc.value.reason == "mixed_enforcement_unsupported"
+    assert seen == [sql]
+
+
+def test_hybrid_registration_refuses_a_script(mixed, monkeypatch):
+    from src.remote_query import RemoteQueryEngine
+
+    fake_service_dry_run(monkeypatch, referenced=[], statement_type="SCRIPT")
+    engine = RemoteQueryEngine(mixed.analytics, bq_access=mixed.service)
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        engine.register_bq("o", "SELECT * FROM svc_src")
+
+    assert exc.value.reason == "passthrough_path_unsupported"
+
+
+def test_hybrid_registration_refuses_a_passthrough_table_behind_a_comment(mixed, monkeypatch):
+    from src.remote_query import RemoteQueryEngine
+
+    fake_service_dry_run(monkeypatch, referenced=[UE_REF])
+    engine = RemoteQueryEngine(mixed.analytics, bq_access=mixed.service)
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        engine.register_bq("o", "SELECT * FROM fin/**/.ue_src")
+
+    assert exc.value.reason == "passthrough_path_unsupported"
+
+
+def test_hybrid_registration_of_a_service_table_reaches_bigquery(mixed, monkeypatch):
+    from src.remote_query import RemoteQueryEngine
+
+    fake_service_dry_run(monkeypatch, referenced=[SVC_REF])
+    engine = RemoteQueryEngine(mixed.analytics, bq_access=mixed.service)
+
+    from src.remote_query import RemoteQueryError
+
+    with pytest.raises(RemoteQueryError, match="executed a statement"):
+        engine.register_bq("o", "SELECT * FROM `test-data-prj.ops.svc_src`")
+
+
+def test_hybrid_registration_refuses_a_routine_that_reads_a_passthrough_base_table(mixed, monkeypatch):
+    from src.remote_query import RemoteQueryEngine
+
+    seen = fake_service_dry_run(monkeypatch, referenced=[SVC_REF, UE_REF])
+    engine = RemoteQueryEngine(mixed.analytics, bq_access=mixed.service)
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        engine.register_bq("o", "SELECT `test-data-prj.ops.f`(id) FROM `test-data-prj.ops.svc_src`")
+
+    assert exc.value.reason == "mixed_enforcement_unsupported"
+    assert exc.value.extra["passthrough_tables"] == ["ue"]
+    assert len(seen) == 1
+
+
+def test_hybrid_registration_refuses_a_wildcard_bigquery_expands_onto_a_passthrough_base_table(mixed, monkeypatch):
+    from src.remote_query import RemoteQueryEngine
+
+    fake_service_dry_run(monkeypatch, referenced=[UE_REF, (PROJECT, "fin", "other_src")])
+    engine = RemoteQueryEngine(mixed.analytics, bq_access=mixed.service)
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        engine.register_bq("o", "SELECT * FROM `test-data-prj.fin.*`")
+
+    assert exc.value.reason == "passthrough_path_unsupported"
+    assert exc.value.extra["tables"] == ["ue"]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    ["SELECT * FROM APPENDS(TABLE `test-data-prj.ops.svc_src`, NULL, NULL)", "#legacySQL\nSELECT 1 FROM [p:ops.x]"],
+    ids=["unsupported-syntax", "legacy-sql"],
+)
+def test_hybrid_registration_refuses_a_statement_layer_one_cannot_read(mixed, monkeypatch, sql):
+    from src.remote_query import RemoteQueryEngine
+
+    seen = fake_service_dry_run(monkeypatch, referenced=[SVC_REF])
+    engine = RemoteQueryEngine(mixed.analytics, bq_access=mixed.service)
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        engine.register_bq("o", sql)
+
+    assert exc.value.reason == "passthrough_path_unsupported"
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    "kind, status",
+    [("bq_bad_request", 400), ("bq_forbidden", 403), ("bq_upstream_error", 403)],
+)
+def test_hybrid_dry_run_failure_is_a_typed_refusal(mixed, monkeypatch, kind, status):
+    import duckdb
+
+    from connectors.bigquery.access import BqAccessError
+    from src.source_access import bq_references
+
+    def _failing_dry_run(bq, sql, **kwargs):
+        raise BqAccessError(kind, "Syntax error: Unexpected keyword at [1:8]")
+
+    monkeypatch.setattr(bq_references, "service_dry_run", _failing_dry_run)
+    monkeypatch.setattr("connectors.bigquery.access.get_bq_access", lambda: mixed.service)
+    monkeypatch.setattr("app.api.query_hybrid.get_analytics_db_readonly", lambda: duckdb.connect())
+
+    r = mixed.client.post(
+        "/api/query/hybrid",
+        json={"sql": "SELECT * FROM o", "register_bq": {"o": "SELECT * FROM `test-data-prj.ops.svc_src`"}},
+        headers=_auth(mixed.token),
+    )
+
+    assert r.status_code == status, r.text
+    detail = r.json()["detail"]
+    assert detail["reason"] == "passthrough_path_unsupported"
+    assert detail["connection"] == "bigquery"
+    assert ("bigquery_error" in detail) == (kind == "bq_bad_request")
+
+
+def test_materialize_refuses_admin_sql_over_a_passthrough_table(mixed, monkeypatch, tmp_path):
+    from connectors.bigquery.extractor import materialize_query
+
+    fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "raw", "events"), UE_REF])
+
+    with pytest.raises(SourceAccessRefusal):
+        materialize_query(
+            table_id="mat_t",
+            sql="SELECT * FROM raw.events JOIN fin.ue_src USING (id)",
+            bq=mixed.service,
+            output_dir=str(tmp_path),
+        )
+
+
+def test_materialize_allows_admin_sql_over_unregistered_tables(mixed, monkeypatch, tmp_path):
+    from connectors.bigquery.extractor import materialize_query
+
+    fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "raw", "events")])
+
+    with pytest.raises(Exception) as exc:
+        materialize_query(
+            table_id="mat_t",
+            sql="SELECT * FROM raw.events",
+            bq=mixed.service,
+            output_dir=str(tmp_path),
+        )
+    assert not isinstance(exc.value, SourceAccessRefusal)
+
+
+def test_a_service_row_sharing_a_physical_table_with_a_passthrough_row_is_passthrough(mixed):
+    from src.repositories import table_registry_repo
+    from src.source_access import modes
+
+    _register("bq.ops.twin", name="twin", bucket="fin", source_table="ue_src", connection_id="bq-service")
+    twin = table_registry_repo().get("bq.ops.twin")
+    svc = table_registry_repo().get("bq.ops.svc")
+
+    assert modes.ModeResolver().mode(twin) == "passthrough"
+    assert modes.effective_enforcement_mode(twin) == "passthrough"
+    assert modes.effective_enforcement_mode({**twin, "enforcement_mode": "service"}) == "passthrough"
+    assert modes.ModeResolver().mode(svc) == "service"
+    assert "twin" in modes.bigquery_read_posture().protection.names
+
+
+def test_a_bq_fqn_redirect_onto_a_passthrough_table_is_passthrough(mixed):
+    from src.repositories import table_registry_repo
+    from src.source_access import modes
+
+    _register(
+        "bq.ops.alias",
+        name="alias",
+        bucket="ops",
+        source_table="alias",
+        connection_id="bq-service",
+        bq_fqn="other-prj.fin.ue_src",
+    )
+    _register("bq.fin.far", name="far", bucket="x", source_table="y", bq_fqn="other-prj.fin.ue_src")
+    alias = table_registry_repo().get("bq.ops.alias")
+    assert modes.ModeResolver().mode(alias) == "passthrough"
+
+
+def test_v2_sample_of_a_service_row_over_a_passthrough_table_is_not_read_as_service(mixed):
+    _register("bq.ops.twin", name="twin", bucket="fin", source_table="ue_src", connection_id="bq-service")
+
+    r = mixed.client.get("/api/v2/sample/bq.ops.twin?n=1", headers=_auth(mixed.token))
+
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["reason"] == "passthrough_reads_unavailable"
+
+
+def test_query_bigquery_rows_are_the_rows_the_statement_referenced(mixed):
+    from app.api.query import _bigquery_rows_in, _bq_guardrail_inputs
+
+    _register("bq.fin.raw", name="raw_ue", bucket="fin", source_table="raw_ue", bq_fqn="other-prj.raw.ue_src")
+    referenced: list = []
+    sql = "SELECT * FROM raw_ue"
+
+    _bq_guardrail_inputs(sql, sql.lower(), None, {"id": "admin1"}, None, referenced=referenced)
+
+    assert [r["id"] for r in _bigquery_rows_in(referenced)] == ["bq.fin.raw"]
+
+
+def test_a_rebuild_that_cannot_read_the_registry_logs_an_error(monkeypatch, caplog):
+    import logging
+
+    from src import orchestrator
+
+    class _Boom:
+        def list_by_source(self, source):
+            raise RuntimeError("registry down")
+
+    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: _Boom())
+    with caplog.at_level(logging.ERROR, logger="src.orchestrator"):
+        assert orchestrator._passthrough_view_names() is None
+    assert any(r.levelno >= logging.ERROR and "withholding every BigQuery" in r.getMessage() for r in caplog.records)
+
+
+def test_mode_resolver_fails_closed_when_the_registry_is_unreadable(monkeypatch):
+    from src.source_access import modes
+
+    class _Boom:
+        def list_by_source(self, source):
+            raise RuntimeError("registry down")
+
+    monkeypatch.setattr(modes, "load_connection_view", lambda: modes.ConnectionView(by_id={}, default=None))
+    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: _Boom())
+
+    assert modes.ModeResolver().mode(SVC) == "passthrough"
+
+
+def test_hybrid_lexical_check_fails_closed_when_a_passthrough_table_has_no_path(monkeypatch):
+    from src.source_access import modes
+    from src.source_access.read_guard import PassthroughProtection
+    from src.source_access.refusals import refuse_passthrough_bigquery_sql
+
+    posture = modes.BigQueryReadPosture(
+        service_attach=True,
+        any_passthrough=True,
+        protection=PassthroughProtection(names=frozenset({"ue"}), paths=frozenset()),
+    )
+    monkeypatch.setattr(modes, "bigquery_read_posture", lambda: posture)
+
+    with pytest.raises(SourceAccessRefusal):
+        refuse_passthrough_bigquery_sql({"id": "u1"}, hint="h", statements=["SELECT 1 FROM `p.ops.svc_src`"])
+
+
+def test_an_unresolvable_data_project_still_finds_two_rows_over_one_physical_table(mixed, monkeypatch):
+    from src.repositories import table_registry_repo
+    from src.source_access import modes
+
+    monkeypatch.setattr(modes, "default_data_project", lambda: None)
+    _register(
+        "bq.ops.pinned",
+        name="pinned",
+        bucket="ops",
+        source_table="pinned",
+        connection_id="bq-service",
+        bq_fqn="some-prj.fin.ue_src",
+    )
+
+    assert modes.ModeResolver().mode(table_registry_repo().get("bq.ops.pinned")) == "passthrough"
+    assert modes.ModeResolver().mode(table_registry_repo().get("bq.ops.svc")) == "service"
+
+
+DECORATED_SPELLINGS = [
+    "`fin.ue_view@-600000`",
+    "fin.`ue_view@0`",
+    "`test-data-prj.fin.ue_view@-3600000--600000`",
+    "`ops.svc_src$20260101`",
+    "ops.`svc_src$20260101`",
+    "`fin.ue_view#x`",
+    "`fin.ue_view:x`",
+    "`fin.ue_view/x`",
+    "`fin.ue_view?`",
+    "`fin.`",
+    "`.fin.ue_view`",
+    "`fin.ue_view`.`x`.`y`",
+    "`fin$x.ue_view`",
+    "`test-data-prj@1.fin.ue_view`",
+]
+
+
+@pytest.mark.parametrize("spelling", DECORATED_SPELLINGS)
+def test_layer_one_refuses_a_name_part_outside_the_bigquery_identifier_grammar(spelling):
+    with pytest.raises(UnparseableStatement):
+        named_references(f"SELECT * FROM {spelling}", job_project=PROJECT)
+    with pytest.raises(SourceAccessRefusal) as exc:
+        _statement(f"SELECT * FROM ops.svc_src CROSS JOIN {spelling}", (SVC_REF, (PROJECT, "raw", "employees")))
+    assert exc.value.reason == "passthrough_path_unsupported"
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("SELECT * FROM `fin.ue view`", ((PROJECT, "fin", "ue view"),)),
+        ("SELECT * FROM `fin.ué`", ((PROJECT, "fin", "ué"),)),
+        ("SELECT * FROM `fin.ue-view`", ((PROJECT, "fin", "ue-view"),)),
+        ("SELECT * FROM `fin.*`", ((PROJECT, "fin", "*"),)),
+        ("SELECT * FROM fin.ue_*", ((PROJECT, "fin", "ue_*"),)),
+        ("SELECT * FROM `example.com:proj.fin.ue_view`", (("example.com:proj", "fin", "ue_view"),)),
+        ("SELECT * FROM `example.com:proj`.fin.ue_view", (("example.com:proj", "fin", "ue_view"),)),
+        ("SELECT * FROM `a.example.com:proj.fin.t`", (("a.example.com:proj", "fin", "t"),)),
+        ("SELECT * FROM fin.my_tvf(1)", ()),
+        ("SELECT * FROM `test-data-prj`.fin.`tvf`(1)", ()),
+        ("SELECT * FROM EXTERNAL_QUERY('c', 'select 1')", ()),
+        ("SELECT * FROM ML.PREDICT(MODEL `fin.m`, (SELECT 1))", ((PROJECT, "fin", "m"),)),
+    ],
+)
+def test_layer_one_reads_plain_identifiers_domain_projects_and_skips_only_function_shapes(sql, expected):
+    assert named_references(sql, job_project=PROJECT) == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM @t",
+        "SELECT * FROM a.b.c.d",
+        "SELECT * FROM `example.com:proj.x.fin.t`",
+        "SELECT * FROM `exa:mple.com:proj.fin.t`",
+        "SELECT * FROM `example.com:proj.t`",
+    ],
+)
+def test_layer_one_refuses_any_other_table_shape(sql):
+    with pytest.raises(UnparseableStatement):
+        named_references(sql, job_project=PROJECT)
+
+
+def test_layer_one_matches_a_passthrough_row_in_a_domain_scoped_project():
+    targets = _targets(default_project="example.com:proj")
+    refs = named_references("SELECT * FROM `example.com:proj.fin.ue_view`", job_project="bill")
+    assert targets.classify_named(refs).passthrough == ("ue_view",)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM `region-us`.INFORMATION_SCHEMA.JOBS",
+        "SELECT * FROM `test-data-prj.region-us.INFORMATION_SCHEMA.JOBS_BY_PROJECT`",
+        "SELECT * FROM fin.INFORMATION_SCHEMA.TABLES",
+    ],
+)
+def test_information_schema_is_skipped_by_default_and_refused_when_strict(sql):
+    assert named_references(sql, job_project=PROJECT) == ()
+    with pytest.raises(UnparseableStatement):
+        named_references(sql, job_project=PROJECT, refuse_information_schema=True)
+
+
+def test_a_view_object_type_is_never_cached(monkeypatch):
+    from src.source_access import bq_references
+
+    answers = iter(["VIEW", "TABLE", "TABLE"])
+    calls: list[tuple] = []
+
+    def _lookup(bq, project, dataset, table):
+        calls.append((project, dataset, table))
+        return next(answers)
+
+    monkeypatch.setattr("connectors.bigquery.access.bq_object_type", _lookup)
+    lookup = bq_references.object_type_lookup(object(), "cache-test-view-replaced")
+    assert lookup(UE_VIEW_REF) == "VIEW"
+    assert lookup(UE_VIEW_REF) == "TABLE"
+    assert lookup(UE_VIEW_REF) == "TABLE"
+    assert len(calls) == 2
+
+
+def test_a_passthrough_view_replaced_by_a_table_is_refused_by_layer_two(monkeypatch):
+    from src.source_access import bq_references
+
+    kinds = {"now": "VIEW"}
+    monkeypatch.setattr("connectors.bigquery.access.bq_object_type", lambda bq, p, d, t: kinds["now"])
+    lookup = bq_references.object_type_lookup(object(), "cache-test-view-to-table")
+    assert _referenced((UE_VIEW_REF,), object_type=lookup).passthrough == ()
+    kinds["now"] = "TABLE"
+    assert _referenced((UE_VIEW_REF,), object_type=lookup).passthrough == ("ue_view",)
+
+
+@pytest.fixture
+def analyst_with_svc(with_passthrough_view):
+    from app.auth.jwt import create_access_token
+    from src.db import get_system_db
+    from tests.conftest import grant_table_via_package
+
+    conn = get_system_db()
+    try:
+        grant_table_via_package(conn, "bq.ops.svc", "analyst1", group_name="SvcReaders")
+    finally:
+        conn.close()
+    return create_access_token("analyst1", "analyst@test.com")
+
+
+@pytest.mark.parametrize("spelling", ["`fin.ue_view@-600000`", "fin.`ue_view@0`", "`ops.svc_src$20260101`"])
+def test_query_refuses_a_decorated_name_for_an_analyst(with_passthrough_view, analyst_with_svc, monkeypatch, spelling):
+    fake_service_dry_run(monkeypatch, referenced=[SVC_REF, (PROJECT, "raw", "employees")])
+
+    r = with_passthrough_view.client.post(
+        "/api/query",
+        json={"sql": f"SELECT * FROM svc CROSS JOIN {spelling}"},
+        headers=_auth(analyst_with_svc),
+    )
+
+    assert r.status_code in (400, 403), r.text
+    _no_service_bigquery(with_passthrough_view)
+
+
+@pytest.mark.parametrize("spelling", ["`fin.ue_view@-600000`", "fin.`ue_view@0`"])
+def test_query_refuses_a_decorated_name_for_an_admin(with_passthrough_view, monkeypatch, spelling):
+    fake_service_dry_run(monkeypatch, referenced=[SVC_REF, (PROJECT, "raw", "employees")])
+
+    r = with_passthrough_view.client.post(
+        "/api/query",
+        json={"sql": f"SELECT * FROM svc CROSS JOIN {spelling}"},
+        headers=_auth(with_passthrough_view.token),
+    )
+
+    assert r.status_code in (400, 403), r.text
+    assert r.json()["detail"]["reason"] == "passthrough_path_unsupported"
+    _no_service_bigquery(with_passthrough_view)
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    ["`fin.ue_view@-600000`", "fin.`ue_view@0`", "`test-data-prj.fin.ue_view@-3600000--600000`"],
+)
+def test_hybrid_registration_refuses_a_decorated_name(with_passthrough_view, monkeypatch, spelling):
+    from src.remote_query import RemoteQueryEngine
+
+    seen = fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "raw", "employees")])
+    engine = RemoteQueryEngine(with_passthrough_view.analytics, bq_access=with_passthrough_view.service)
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        engine.register_bq("o", f"SELECT * FROM {spelling}")
+
+    assert exc.value.reason == "passthrough_path_unsupported"
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM `region-us`.INFORMATION_SCHEMA.JOBS",
+        "SELECT query FROM `test-data-prj.region-us.INFORMATION_SCHEMA.JOBS_BY_PROJECT`",
+    ],
+)
+def test_hybrid_registration_refuses_information_schema(mixed, monkeypatch, sql):
+    from src.remote_query import RemoteQueryEngine
+
+    seen = fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "region-us", "INFORMATION_SCHEMA.JOBS")])
+    engine = RemoteQueryEngine(mixed.analytics, bq_access=mixed.service)
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        engine.register_bq("o", sql)
+
+    assert exc.value.reason == "passthrough_path_unsupported"
+    assert seen == []
+
+
+def test_hybrid_registration_refuses_information_schema_bigquery_reports_behind_a_view(mixed, monkeypatch):
+    from src.remote_query import RemoteQueryEngine
+
+    fake_service_dry_run(monkeypatch, referenced=[SVC_REF, (PROJECT, "region-us", "INFORMATION_SCHEMA.JOBS")])
+    engine = RemoteQueryEngine(mixed.analytics, bq_access=mixed.service)
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        engine.register_bq("o", "SELECT * FROM `test-data-prj.ops.svc_src`")
+
+    assert exc.value.reason == "passthrough_path_unsupported"
+
+
+def test_materialize_refuses_a_decorated_passthrough_view(with_passthrough_view, monkeypatch, tmp_path):
+    from connectors.bigquery.extractor import materialize_query
+
+    fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "raw", "employees")])
+
+    with pytest.raises(SourceAccessRefusal):
+        materialize_query(
+            table_id="mat_t",
+            sql="SELECT * FROM `fin.ue_view@-600000`",
+            bq=with_passthrough_view.service,
+            output_dir=str(tmp_path),
+        )
+
+
+def test_snapshot_from_query_refuses_a_decorated_passthrough_view(with_passthrough_view, monkeypatch):
+    from app.api.query import run_remote_select_to_arrow
+    from src.db import get_system_db
+
+    fake_service_dry_run(monkeypatch, referenced=[SVC_REF, (PROJECT, "raw", "employees")])
+    conn = get_system_db()
+    try:
+        with pytest.raises(SourceAccessRefusal):
+            run_remote_select_to_arrow(
+                conn,
+                {"id": "admin1", "email": "admin@test.com"},
+                "SELECT * FROM svc CROSS JOIN fin.`ue_view@0`",
+                with_passthrough_view.service,
+                _FakeQuota(),
+            )
+    finally:
+        conn.close()
+    _no_service_bigquery(with_passthrough_view)
+
+
+@pytest.fixture
+def service_view_over_passthrough_base(with_passthrough_view, monkeypatch):
+    from app.api import v2_sample
+    from connectors.bigquery.access import get_bq_access
+
+    app = with_passthrough_view.client.app
+    app.dependency_overrides[get_bq_access] = lambda: with_passthrough_view.service
+    v2_sample._sample_cache.clear()
+
+    def _no_sample_fetch(*a, **k):
+        raise AssertionError("the service identity sampled a view over a passthrough base table")
+
+    def _no_scan(*a, **k):
+        raise AssertionError("the service identity scanned a view over a passthrough base table")
+
+    monkeypatch.setattr("app.api.v2_sample._fetch_bq_sample", _no_sample_fetch)
+    monkeypatch.setattr("app.api.v2_scan._run_bq_scan", _no_scan)
+    seen = fake_service_dry_run(monkeypatch, referenced=[UE_REF])
+    try:
+        yield SimpleNamespace(pt=with_passthrough_view, seen=seen)
+    finally:
+        app.dependency_overrides.pop(get_bq_access, None)
+        v2_sample._sample_cache.clear()
+
+
+def test_v2_sample_of_a_service_view_over_a_passthrough_base_table_is_refused(service_view_over_passthrough_base):
+    pt = service_view_over_passthrough_base.pt
+
+    r = pt.client.get("/api/v2/sample/bq.ops.svc_view?n=1", headers=_auth(pt.token))
+
+    assert r.status_code in (400, 403), r.text
+    assert r.json()["detail"]["reason"] == "mixed_enforcement_unsupported"
+    assert any("svc_view" in s for s in service_view_over_passthrough_base.seen)
+
+
+def test_v2_sample_of_a_service_row_is_not_served_from_cache_while_a_table_reads_as_passthrough(
+    service_view_over_passthrough_base,
+):
+    from app.api import v2_sample
+
+    pt = service_view_over_passthrough_base.pt
+    v2_sample._sample_cache.set("bq.ops.svc_view|1", {"rows": [{"leaked": True}]})
+
+    r = pt.client.get("/api/v2/sample/bq.ops.svc_view?n=1", headers=_auth(pt.token))
+
+    assert r.status_code in (400, 403), r.text
+
+
+def test_v2_scan_of_a_service_view_over_a_passthrough_base_table_is_refused(
+    service_view_over_passthrough_base, monkeypatch
+):
+    pt = service_view_over_passthrough_base.pt
+    monkeypatch.setattr("app.api.v2_scan._build_quota_tracker", lambda: _FakeQuota(), raising=False)
+    monkeypatch.setattr("app.api.v2_scan._resolve_schema", lambda *a, **k: {"id": "INT64"})
+
+    r = pt.client.post("/api/v2/scan", json={"table_id": "bq.ops.svc_view"}, headers=_auth(pt.token))
+
+    assert r.status_code in (400, 403), r.text
+    assert r.json()["detail"]["reason"] == "mixed_enforcement_unsupported"
+
+
+@pytest.mark.parametrize(
+    "sql, referenced",
+    [
+        ("SELECT query FROM `region-us`.INFORMATION_SCHEMA.JOBS", [(PROJECT, "region-us", "INFORMATION_SCHEMA.JOBS")]),
+        ("SELECT * FROM raw.events", [(PROJECT, "raw", "events"), (PROJECT, "region-us", "INFORMATION_SCHEMA.JOBS")]),
+    ],
+    ids=["named", "reported-by-the-dry-run"],
+)
+def test_materialize_refuses_information_schema(mixed, monkeypatch, tmp_path, sql, referenced):
+    from connectors.bigquery.extractor import materialize_query
+
+    fake_service_dry_run(monkeypatch, referenced=referenced)
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        materialize_query(table_id="mat_t", sql=sql, bq=mixed.service, output_dir=str(tmp_path))
+
+    assert exc.value.reason == "passthrough_path_unsupported"

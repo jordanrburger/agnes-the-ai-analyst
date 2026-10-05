@@ -125,6 +125,17 @@
           <p class="ds-drawer__hint">Live access only — leave blank unless the table lives in a different project.</p>
         </div>
 
+        <div class="ds-drawer__field" id="rtfEnforcementField" hidden>
+          <label for="rtfEnforcement">Enforcement</label>
+          <select id="rtfEnforcement" aria-describedby="rtfEnforcementHint">
+            <option value="inherit">Inherit from the connection</option>
+            <option value="service">Service</option>
+            <option value="passthrough">Passthrough</option>
+          </select>
+          <p class="ds-drawer__hint" id="rtfEnforcementHint">Who BigQuery reads these tables as. Inherit follows the BigQuery connection;
+            Service reads as the service account; Passthrough reads as the person asking and allows no synced copy.</p>
+        </div>
+
         <div class="ds-drawer__field" id="rtfCustomQueryField" hidden>
           <label for="rtfCustomQuery" id="rtfCustomQueryLabel">SQL</label>
           <textarea id="rtfCustomQuery" rows="8"></textarea>

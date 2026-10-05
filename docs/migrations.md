@@ -298,6 +298,27 @@ only moves the strand to whichever id gets reused. Register the repair in
 next operator) that hits the same stranded id self-heals on its next boot
 instead of needing this recipe again.
 
+**Branch builds that shipped other ids: the source-access revisions.** Images
+built from the BigQuery source-permissions branch carried its two revisions
+under several ids while `main` moved underneath it. The ids that ship are
+`0184_source_user_credentials` (on `0183_artifact_search_reindex`) and
+`0185_chat_session_origin`, the ones the last branch images used, so a
+database those images migrated needs no repair. Because that line never ran
+`main`'s `0184_chat_upload_storage`, the two lines are joined by an empty
+merge revision, `0186_merge_source_access` (down revisions
+`0184_chat_upload_storage` and `0185_chat_session_origin`), and
+`0187_table_enforcement_mode` (the per-table BigQuery enforcement override)
+follows the merge. A database at either `0184_chat_upload_storage` or
+`0185_chat_session_origin` upgrades to head the ordinary way.
+`RENUMBERED_REVISION_REPAIRS` carries one entry for each older id an earlier
+branch image stamped (`0179_source_user_credentials`,
+`0180_source_user_credentials`, `0181_source_user_credentials`,
+`0181_chat_session_origin`, `0182_source_user_credentials`,
+`0182_chat_session_origin`, `0183_chat_session_origin`): each applies the
+`main` revisions that branch never ran, up to `0183_artifact_search_reindex`,
+then re-stamps to `0184_source_user_credentials` or
+`0185_chat_session_origin`, and the merge brings in the rest.
+
 ## Adding a PG-only feature (post-A3)
 
 **This is the default path for any new app-state table or repository.** The

@@ -3212,10 +3212,11 @@ def create_app() -> FastAPI:
     # minutes later, interleaved with traffic — or never, on an instance nobody
     # opened. Both resolvers must be called: each owns its own warning.
     try:
-        from app.instance_config import get_experience, get_ui_layout
+        from app.instance_config import get_experience, get_ui_layout, warn_retired_bigquery_enforcement_mode
 
         get_ui_layout()
         get_experience()
+        warn_retired_bigquery_enforcement_mode()
     except Exception as e:  # a warning must never be able to stop a boot
         logger.debug(f"Could not warm retired-knob resolvers: {e}")
 
@@ -3962,6 +3963,24 @@ def create_app() -> FastAPI:
                 "feature": exc.feature,
             },
         )
+
+    from src.source_access.refusals import SourceAccessRefusal
+
+    @app.exception_handler(SourceAccessRefusal)
+    async def _source_access_refusal_handler(request, exc: SourceAccessRefusal):
+        from src import audit_helpers
+
+        user = getattr(request.state, "user", None)
+        uid = user.get("id") if isinstance(user, dict) else None
+        params = {"reason": exc.reason, "connection": exc.connection, "path": request.url.path}
+        if exc.reason == "protected_in_source":
+            params.update({k: exc.extra[k] for k in ("object", "columns") if exc.extra.get(k)})
+        audit_helpers.log_safe(
+            user_id=uid or exc.user_id,
+            action="source_access.refused",
+            params=params,
+        )
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.to_detail()})
 
     from src.wallet.access_classify import PurchasedSourceRequiresExecutor, SourceClassificationUnavailable
 

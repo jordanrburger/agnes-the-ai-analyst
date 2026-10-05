@@ -177,6 +177,11 @@ def apply_config(
         "--confirm-connection-change",
         help="Required to repoint a data_source connection that already has registered tables",
     ),
+    confirm_widen: bool = typer.Option(
+        False,
+        "--confirm-widen",
+        help="Apply even when BigQuery tables would stop reading as each person and read as the service identity",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit a machine-readable diff (--dry-run only)"),
 ) -> None:
     """Apply a YAML file to the server-config overlay through the same
@@ -278,6 +283,7 @@ def apply_config(
         "sections": sections,
         "confirm_danger": confirm_danger,
         "confirm_connection_change": confirm_connection_change,
+        "confirm_widen": confirm_widen,
     }
     resp = api_post("/api/admin/server-config", json=payload)
     if resp.status_code != 200:

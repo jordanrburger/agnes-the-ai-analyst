@@ -319,6 +319,13 @@ def _snapshot_is_fresh(snapshot_id: str) -> bool:
     return exp > datetime.now(timezone.utc)
 
 
+_AUTO_SNAPSHOT_LOCAL_COPY_HINT = (
+    "Results from this source are never stored on your machine, so --auto-snapshot cannot help. "
+    "Rerun without --auto-snapshot and narrow the query (filter, aggregate or select fewer columns) "
+    "to fit the scan cap."
+)
+
+
 def _create_auto_snapshot(*, view_target, snapshot_id, ttl):
     """Materialize the over-cap VIEW's raw data as a local snapshot via
     the `snapshot create --from-query` path (#616).
@@ -349,6 +356,7 @@ def _create_auto_snapshot(*, view_target, snapshot_id, ttl):
         ttl=ttl,
         force=True,
         quiet=True,
+        refusal_hints={"local_copy_forbidden": _AUTO_SNAPSHOT_LOCAL_COPY_HINT},
     )
 
 
@@ -470,10 +478,11 @@ def _query_remote(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False
     if data.get("bytes_scanned") is not None:
         from cli.commands.snapshot import _format_size
 
-        typer.echo(
-            f"BigQuery scanned ~{_format_size(data['bytes_scanned'])} (dry-run estimate)",
-            err=True,
-        )
+        size = _format_size(data["bytes_scanned"])
+        if data.get("bytes_scanned_basis") == "job":
+            typer.echo(f"BigQuery reported {size} scanned", err=True)
+        else:
+            typer.echo(f"BigQuery scanned ~{size} (dry-run estimate)", err=True)
 
 
 def _output(columns: list, rows: list, fmt: str):

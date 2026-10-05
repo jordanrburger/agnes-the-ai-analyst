@@ -1530,6 +1530,14 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A combined search ran across documents, the knowledge base, and the table catalog.",
     ),
+    "source_access.refused": AuditEvent(
+        "source_access.refused", "read", "A source-native (passthrough) data request was refused with a structured reason."
+    ),
+    "source_access.materialize_skipped": AuditEvent(
+        "source_access.materialize_skipped",
+        "system",
+        "A scheduled materialization of a BigQuery table was skipped because BigQuery reads as each person (passthrough).",
+    ),
     "mcp_oauth.connect": AuditEvent(
         "mcp_oauth.connect", "auth", "A user completed an MCP source's OAuth authorization-code exchange."
     ),

@@ -23,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import os
 import threading
+import time
 from typing import Iterator, Optional, TypedDict
 
 import sqlalchemy as sa
@@ -402,6 +403,64 @@ RENUMBERED_REVISION_REPAIRS: dict[str, _RenumberedRevisionRepair] = {
     "0077_facts_ingest_runs": _RenumberedRevisionRepair(
         apply=("0077_ontology_drafts",),
         stamp="0078_facts_ingest_runs",
+    ),
+    "0179_source_user_credentials": _RenumberedRevisionRepair(
+        apply=(
+            "0179_agent_runs_attention_tool",
+            "0180_artifact_decisions",
+            "0181_artifact_comment_mentions",
+            "0182_artifact_search_links",
+            "0183_artifact_search_reindex",
+        ),
+        stamp="0184_source_user_credentials",
+    ),
+    "0180_source_user_credentials": _RenumberedRevisionRepair(
+        apply=(
+            "0180_artifact_decisions",
+            "0181_artifact_comment_mentions",
+            "0182_artifact_search_links",
+            "0183_artifact_search_reindex",
+        ),
+        stamp="0184_source_user_credentials",
+    ),
+    "0181_chat_session_origin": _RenumberedRevisionRepair(
+        apply=(
+            "0180_artifact_decisions",
+            "0181_artifact_comment_mentions",
+            "0182_artifact_search_links",
+            "0183_artifact_search_reindex",
+        ),
+        stamp="0185_chat_session_origin",
+    ),
+    "0181_source_user_credentials": _RenumberedRevisionRepair(
+        apply=(
+            "0181_artifact_comment_mentions",
+            "0182_artifact_search_links",
+            "0183_artifact_search_reindex",
+        ),
+        stamp="0184_source_user_credentials",
+    ),
+    "0182_chat_session_origin": _RenumberedRevisionRepair(
+        apply=(
+            "0181_artifact_comment_mentions",
+            "0182_artifact_search_links",
+            "0183_artifact_search_reindex",
+        ),
+        stamp="0185_chat_session_origin",
+    ),
+    "0182_source_user_credentials": _RenumberedRevisionRepair(
+        apply=(
+            "0182_artifact_search_links",
+            "0183_artifact_search_reindex",
+        ),
+        stamp="0184_source_user_credentials",
+    ),
+    "0183_chat_session_origin": _RenumberedRevisionRepair(
+        apply=(
+            "0182_artifact_search_links",
+            "0183_artifact_search_reindex",
+        ),
+        stamp="0185_chat_session_origin",
     ),
 }
 
@@ -1030,3 +1089,37 @@ def conversation_export_lease() -> Iterator[bool]:
             if acquired:
                 conn.execute(sa.text("SELECT pg_advisory_unlock(:key)"), {"key": _CONVERSATION_EXPORT_LEASE_ID})
                 conn.commit()
+
+
+_BIGQUERY_ENFORCEMENT_LEASE_ID = 0x41474E57
+
+_BIGQUERY_ENFORCEMENT_LEASE_WAIT_SECONDS = 15.0
+
+_BIGQUERY_ENFORCEMENT_LEASE_POLL_SECONDS = 0.1
+
+
+class BigQueryEnforcementLeaseBusy(TimeoutError):
+    pass
+
+
+@contextlib.contextmanager
+def bigquery_enforcement_lease() -> Iterator[None]:
+    if not _lease_use_pg():
+        yield
+        return
+    engine = get_engine()
+    with engine.connect() as conn:
+        deadline = time.monotonic() + _BIGQUERY_ENFORCEMENT_LEASE_WAIT_SECONDS
+        while not conn.execute(
+            sa.text("SELECT pg_try_advisory_lock(:key)"), {"key": _BIGQUERY_ENFORCEMENT_LEASE_ID}
+        ).scalar():
+            conn.commit()
+            if time.monotonic() >= deadline:
+                raise BigQueryEnforcementLeaseBusy("another BigQuery enforcement change holds the lease")
+            time.sleep(_BIGQUERY_ENFORCEMENT_LEASE_POLL_SECONDS)
+        conn.commit()
+        try:
+            yield
+        finally:
+            conn.execute(sa.text("SELECT pg_advisory_unlock(:key)"), {"key": _BIGQUERY_ENFORCEMENT_LEASE_ID})
+            conn.commit()

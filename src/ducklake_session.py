@@ -111,6 +111,7 @@ from src.analytics_backend import ducklake_catalog_dsn, ducklake_data_path, is_p
 from src.db import (
     _SAFE_IDENTIFIER,
     _apply_memory_caps,
+    _bigquery_read_posture,
     _get_data_dir,
     _maybe_instrument,
     _reattach_remote_extensions,
@@ -142,7 +143,7 @@ _DUCKLAKE_READ_MEMORY_LIMIT = "1GB"
 
 _read_lock = threading.Lock()
 _read_conn: duckdb.DuckDBPyConnection | None = None
-_read_key: tuple[str, str] | None = None
+_read_key: tuple[str, str, bool] | None = None
 _read_bigquery_extract: tuple[int, int] | None = None
 _read_bigquery_quarantine: str | None = None
 
@@ -420,6 +421,7 @@ def _ensure_remote_extract_attach(conn: duckdb.DuckDBPyConnection, remote_by_sou
 def _attach_remote_read_sources(
     conn: duckdb.DuckDBPyConnection,
     *,
+    service_bigquery: bool | None = None,
     without_bigquery: bool = False,
     bigquery_project: _ResolvedBigQueryProject | None = None,
 ) -> bool:
@@ -449,12 +451,15 @@ def _attach_remote_read_sources(
     if not remote_by_source:
         return False
     _ensure_remote_extract_attach(conn, remote_by_source)
-    return _reattach_remote_extensions(conn, _extracts_dir(), bigquery_project=bigquery_project)
+    return _reattach_remote_extensions(
+        conn, _extracts_dir(), service_bigquery=service_bigquery, bigquery_project=bigquery_project
+    )
 
 
 def _refresh_bq_secrets(
     conn: duckdb.DuckDBPyConnection,
     *,
+    service_bigquery: bool | None = None,
     bigquery_project: _ResolvedBigQueryProject | None = None,
 ) -> bool:
     """Per-request refresh of short-lived BigQuery ACCESS_TOKEN secrets on
@@ -471,7 +476,9 @@ def _refresh_bq_secrets(
     working past the ~1h token TTL without amplifying catalog writes from
     the read plane.
     """
-    return _reattach_remote_extensions(conn, _extracts_dir(), bigquery_project=bigquery_project)
+    return _reattach_remote_extensions(
+        conn, _extracts_dir(), service_bigquery=service_bigquery, bigquery_project=bigquery_project
+    )
 
 
 _BIGQUERY_EXTRACT_SOURCE = "bigquery"
@@ -502,10 +509,12 @@ def _detach_bigquery_extract(conn: duckdb.DuckDBPyConnection) -> bool:
     return True
 
 
-def _reattach_bigquery_extract(conn: duckdb.DuckDBPyConnection, *, bigquery_project: _ResolvedBigQueryProject) -> bool:
+def _reattach_bigquery_extract(
+    conn: duckdb.DuckDBPyConnection, *, service_bigquery: bool, bigquery_project: _ResolvedBigQueryProject
+) -> bool:
     if not _detach_bigquery_extract(conn):
         return True
-    return _attach_remote_read_sources(conn, bigquery_project=bigquery_project)
+    return _attach_remote_read_sources(conn, service_bigquery=service_bigquery, bigquery_project=bigquery_project)
 
 
 _BIGQUERY_EXTRACT_PROBE = "bigquery_extract_probe"
@@ -594,14 +603,14 @@ def _replace_read_conn(conn: duckdb.DuckDBPyConnection) -> None:
             logger.debug("Could not close the replaced DuckLake reader: %s", e)
 
 
-def _quarantine_read_bigquery(catalog_dsn: str, data_path: str) -> None:
+def _quarantine_read_bigquery(catalog_dsn: str, data_path: str, service_bigquery: bool) -> None:
     if _is_postgres_dsn(catalog_dsn) and _bigquery_extension_loaded(_read_conn):
         logger.warning(
             "BigQuery extract does not match the resolved BigQuery projects; reopening the DuckLake reader "
             "without BigQuery until the extract is rebuilt"
         )
         conn = _open_read_conn(catalog_dsn, data_path)
-        _attach_remote_read_sources(conn, without_bigquery=True)
+        _attach_remote_read_sources(conn, service_bigquery=service_bigquery, without_bigquery=True)
         register_policy_udfs(conn)
         _replace_read_conn(conn)
         return
@@ -664,7 +673,9 @@ def get_ducklake_read() -> duckdb.DuckDBPyConnection:
     global _read_conn, _read_key, _read_bigquery_extract, _read_bigquery_quarantine
     catalog_dsn = ducklake_catalog_dsn()
     data_path = ducklake_data_path()
-    key = (catalog_dsn, data_path)
+    bigquery_posture = _bigquery_read_posture()
+    service_bigquery = bigquery_posture.service_attach
+    key = (catalog_dsn, data_path, service_bigquery)
     bigquery_extract = _bigquery_extract_identity()
     opening = _read_conn is None or _read_key != key
     if opening:
@@ -690,7 +701,9 @@ def get_ducklake_read() -> duckdb.DuckDBPyConnection:
             # the writer-created ``lake.main`` wrapper views bind at query
             # time. A registry scan is fine here (once per open); it must
             # NOT happen per-request (see below).
-            stale_bigquery = _attach_remote_read_sources(_read_conn, bigquery_project=bigquery_project)
+            stale_bigquery = _attach_remote_read_sources(
+                _read_conn, service_bigquery=service_bigquery, bigquery_project=bigquery_project
+            )
             # ONE-TIME as well: the access-policy scalar UDFs (``agnes_hmac``)
             # are catalog-scoped on this shared physical connection, so they
             # are registered here, under ``_read_lock`` at session open --
@@ -704,7 +717,9 @@ def get_ducklake_read() -> duckdb.DuckDBPyConnection:
             if bigquery_extract != _read_bigquery_extract or bigquery_project.value != _read_bigquery_quarantine:
                 _read_bigquery_extract = bigquery_extract
                 _read_bigquery_quarantine = None
-                stale_bigquery = _reattach_bigquery_extract(_read_conn, bigquery_project=bigquery_project)
+                stale_bigquery = _reattach_bigquery_extract(
+                    _read_conn, service_bigquery=service_bigquery, bigquery_project=bigquery_project
+                )
         # Per-request: refresh ONLY the BQ ACCESS_TOKEN secret. The reader
         # issues NO ``CREATE VIEW`` / lake DDL and commits NO catalog
         # snapshot — the writer owns the wrapper views now. ``CREATE OR
@@ -712,12 +727,21 @@ def get_ducklake_read() -> duckdb.DuckDBPyConnection:
         # snapshot (verified vs DuckDB 1.5.2), so this cannot amplify
         # catalog writes from the read plane. Kept under ``_read_lock``
         # because it mutates the shared physical connection.
-        if _refresh_bq_secrets(_read_conn, bigquery_project=bigquery_project) or stale_bigquery:
-            _quarantine_read_bigquery(catalog_dsn, data_path)
+        if (
+            _refresh_bq_secrets(_read_conn, service_bigquery=service_bigquery, bigquery_project=bigquery_project)
+            or stale_bigquery
+        ):
+            _quarantine_read_bigquery(catalog_dsn, data_path, service_bigquery)
             _read_bigquery_quarantine = bigquery_project.value
         cursor = _read_conn.cursor()
         cursor.execute(f"USE {_LAKE_ALIAS}")
-        return _maybe_instrument(cursor, "ducklake_read")
+        if bigquery_posture.any_passthrough and not _is_postgres_dsn(catalog_dsn):
+            from src.source_access.ducklake_guard import PassthroughFileCatalogReader
+
+            return PassthroughFileCatalogReader(cursor)
+        from src.source_access.read_guard import guard_reader
+
+        return guard_reader(_maybe_instrument(cursor, "ducklake_read"), bigquery_posture.protection)
 
 
 def get_ducklake_write() -> duckdb.DuckDBPyConnection:

@@ -190,6 +190,29 @@ def _atomic_swap_db(tmp_path: str, target_path: str) -> None:
         tmp_wal.unlink()
 
 
+def _passthrough_view_names() -> set[tuple[str, str]] | None:
+    from src.repositories import table_registry_repo
+    from src.source_access.modes import ModeResolver
+
+    try:
+        rows = table_registry_repo().list_by_source("bigquery")
+    except Exception:
+        logger.exception("passthrough views: table_registry unreadable; withholding every BigQuery remote view")
+        return None
+    resolver = ModeResolver()
+    return {
+        (str(r.get("source_type")), str(r.get("name"))) for r in rows if r.get("name") and resolver.is_passthrough(r)
+    }
+
+
+def _view_withheld_for_passthrough(
+    source_name: str, table_name: str, query_mode: str | None, withheld: set[tuple[str, str]] | None
+) -> bool:
+    if (query_mode or "") != "remote" or source_name != "bigquery":
+        return False
+    return withheld is None or (source_name, table_name) in withheld
+
+
 def _get_extracts_dir() -> Path:
     data_dir = Path(os.environ.get("DATA_DIR", "./data"))
     return data_dir / "extracts"
@@ -699,6 +722,7 @@ class SyncOrchestrator:
 
         # Track every (source, view) pair this rebuild successfully claims.
         claimed_pairs: list[tuple] = []
+        passthrough_views = _passthrough_view_names()
 
         result = {}
         # Write to temp file then rename — avoids lock conflict with query endpoint
@@ -750,6 +774,7 @@ class SyncOrchestrator:
                     claimed_pairs=claimed_pairs,
                     view_repo=view_repo,
                     remote_gate=remote_gate,
+                    passthrough_views=passthrough_views,
                 )
                 if tables:
                     result[ext_dir.name] = tables
@@ -1245,12 +1270,13 @@ class SyncOrchestrator:
                 if not (stale_bigquery and source == _BIGQUERY_EXTRACT_SOURCE)
             },
         )
-        if _reattach_remote_extensions(write_conn, extracts_dir) and not stale_bigquery:
+        if _reattach_remote_extensions(write_conn, extracts_dir, service_bigquery=True) and not stale_bigquery:
             _detach_bigquery_extract(write_conn)
             stale_bigquery = True
 
         owned = set(claimed_pairs or [])
         expected_remote_names: set[str] = set()
+        passthrough_views = _passthrough_view_names()
         for source_name, rows in remote_by_source.items():
             if only_source is not None and source_name != only_source:
                 continue
@@ -1264,6 +1290,9 @@ class SyncOrchestrator:
                 # the winner exposes the name. When view_repo is unavailable
                 # (reconcile skipped), fall back to best-effort create.
                 if view_repo is not None and (source_name, name) not in owned:
+                    continue
+                if _view_withheld_for_passthrough(source_name, name, "remote", passthrough_views):
+                    self._drop_ducklake_main_view(write_conn, name)
                     continue
                 if stale_bigquery and source_name == _BIGQUERY_EXTRACT_SOURCE:
                     expected_remote_names.add(name)
@@ -1293,6 +1322,12 @@ class SyncOrchestrator:
             for tbls in (local_result or {}).values():
                 expected.update(tbls)
             self._drop_stale_ducklake_main_views(write_conn, expected)
+
+    def _drop_ducklake_main_view(self, write_conn: duckdb.DuckDBPyConnection, name: str) -> None:
+        try:
+            write_conn.execute(f'DROP VIEW IF EXISTS lake."main".{quote_ident(name)}')
+        except Exception as e:
+            logger.warning("DuckLake: could not drop the view of passthrough table %s: %s", name, e)
 
     def _drop_stale_ducklake_main_views(self, write_conn: duckdb.DuckDBPyConnection, expected_names: set) -> None:
         """Drop any ``lake.main`` VIEW whose name is not in *expected_names*.
@@ -1330,6 +1365,7 @@ class SyncOrchestrator:
         claimed_pairs: list[tuple] | None = None,
         view_repo=None,
         remote_gate: RemoteAttachGate | None = None,
+        passthrough_views: set[tuple[str, str]] | None = frozenset(),
     ) -> list[str]:
         """ATTACH extract.duckdb, read _meta, create views in master.
 
@@ -1427,6 +1463,14 @@ class SyncOrchestrator:
                         continue
                     if claimed_pairs is not None:
                         claimed_pairs.append((source_name, table_name))
+
+                if _view_withheld_for_passthrough(source_name, table_name, query_mode, passthrough_views):
+                    logger.info(
+                        "Skipping master view for %s.%s: BigQuery passthrough table, read only as each person",
+                        source_name,
+                        table_name,
+                    )
+                    continue
 
                 try:
                     conn.execute(

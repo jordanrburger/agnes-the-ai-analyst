@@ -191,6 +191,20 @@ def _distribution_refusal(table_id: str) -> HTTPException | None:
     row = repo.get(table_id) or repo.get_by_name(table_id)
     if row is None:
         return None
+    from src.source_access import modes
+    from src.source_access.refusals import is_materialized_bigquery, materialized_bigquery_refusal
+
+    if is_materialized_bigquery(row) and modes.effective_enforcement_mode(row) == "passthrough":
+        return HTTPException(
+            status_code=403, detail=materialized_bigquery_refusal(table=str(row.get("id") or table_id)).to_detail()
+        )
+    from src.source_access.refusals import stored_materialized_refusal
+    from src.source_access.stored_results import materialized_withheld
+
+    if materialized_withheld(row):
+        return HTTPException(
+            status_code=403, detail=stored_materialized_refusal(table=str(row.get("id") or table_id)).to_detail()
+        )
     if row.get("server_only"):
         return HTTPException(
             status_code=403,
