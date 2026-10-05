@@ -236,14 +236,29 @@ def _previous_job_activity(job_id: Any) -> datetime | None:
     return _parse_iso(job.get("finished_at") or job.get("started_at"))
 
 
+def _previous_run_finished(connection_id: Any) -> datetime | None:
+    from src.repositories import RequiresPostgresBackend, extraction_runs_repo
+
+    if not isinstance(connection_id, str):
+        return None
+    try:
+        run = extraction_runs_repo().last_completed(connection_id)
+    except RequiresPostgresBackend:
+        return None
+    return _parse_iso(run.get("finished_at")) if run else None
+
+
 def _earliest_run_after(row: Dict[str, Any], now: datetime) -> datetime:
     earliest = now + timedelta(seconds=_WEBHOOK_DEBOUNCE_SECONDS)
     interval = _webhook_min_interval_seconds()
     extraction = (row.get("config") or {}).get("extraction") or {}
     last = _parse_iso(extraction.get(_LAST_WEBHOOK_RUN_AFTER_KEY))
-    activity = _previous_job_activity(extraction.get(_LAST_WEBHOOK_JOB_KEY))
-    if activity is not None and (last is None or activity > last):
-        last = activity
+    for activity in (
+        _previous_job_activity(extraction.get(_LAST_WEBHOOK_JOB_KEY)),
+        _previous_run_finished(row.get("id")),
+    ):
+        if activity is not None and (last is None or activity > last):
+            last = activity
     if interval and last is not None:
         earliest = max(earliest, last + timedelta(seconds=interval))
     return earliest
@@ -336,10 +351,13 @@ async def _handle_verified_notifications(connection_id: str, verified: List[Dict
 
 
 def _dispatch_extraction(connection_id: str) -> Dict[str, Any]:
-    from app.api.admin_sharepoint import _extraction_idempotency_key
+    from app.api.admin_sharepoint import _extraction_idempotency_key, _extraction_run_already_in_flight
     from app.worker.registry import job_max_attempts
     from src.repositories import jobs_repo
 
+    in_flight_run = _extraction_run_already_in_flight(connection_id)
+    if in_flight_run is not None:
+        return {"job_id": None, "run_id": in_flight_run, "deduped": True, "running": True}
     row = _sharepoint_connection(connection_id) or {}
     run_after = _earliest_run_after(row, datetime.now(timezone.utc))
     job = jobs_repo().enqueue(

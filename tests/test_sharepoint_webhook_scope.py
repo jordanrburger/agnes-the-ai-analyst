@@ -410,6 +410,53 @@ class TestMinimumInterval:
         assert len(_jobs(connection)) == 1
 
 
+class _FinishedRuns:
+    def __init__(self, finished_at: datetime) -> None:
+        self.finished_at = finished_at
+
+    def get_running(self, connection_id: str) -> None:
+        return None
+
+    def last_completed(self, connection_id: str) -> dict[str, Any]:
+        return {"id": "run-parent", "finished_at": self.finished_at}
+
+
+class TestShardedCrawl:
+    def test_a_change_while_shards_still_crawl_starts_nothing_and_keeps_the_cursor(
+        self, seeded_app, instance_config, graph, connection, monkeypatch
+    ):
+        monkeypatch.setattr("app.api.admin_sharepoint._extraction_run_already_in_flight", lambda _cid: "run-parent")
+        graph.queue(_delta(*IN_SCOPE_CHAIN))
+        _notify(seeded_app["client"], connection)
+        assert _jobs(connection) == []
+        assert _extraction(connection)["webhook_delta_cursors"] == {DRIVE: CURSOR}
+        params = _params(_received_audit(connection)[0])
+        assert params["run_id"] == "run-parent"
+        assert params["cursor_held"] is True
+
+    def test_the_interval_runs_from_when_the_whole_sharded_crawl_finished(
+        self, seeded_app, instance_config, graph, connection, monkeypatch
+    ):
+        from src.repositories import jobs_repo, source_connections_repo
+
+        instance_config({"webhook_min_interval_s": 900})
+        planner = _preexisting_job(connection, running=True)
+        jobs_repo().complete(planner["id"], "w1", planner["lease_token"])
+        source_connections_repo().merge_extraction(
+            connection,
+            {
+                "webhook_last_run_after": (datetime.now(UTC) - timedelta(hours=1)).isoformat(),
+                "webhook_last_job_id": planner["id"],
+            },
+        )
+        crawl_finished = datetime.now(UTC) + timedelta(minutes=20)
+        monkeypatch.setattr("src.repositories.extraction_runs_repo", lambda: _FinishedRuns(crawl_finished))
+        graph.queue(_delta(*IN_SCOPE_CHAIN))
+        _notify(seeded_app["client"], connection)
+        new_job = next(job for job in _jobs(connection) if job["id"] != planner["id"])
+        assert _as_utc(new_job["run_after"]) - crawl_finished >= timedelta(seconds=899)
+
+
 class TestScheduledSweepIsNotPushedBack:
     def test_a_webhook_dispatch_leaves_last_run_at_alone(self, seeded_app, instance_config, graph, connection):
         graph.queue(_delta(*IN_SCOPE_CHAIN))

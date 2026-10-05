@@ -385,17 +385,20 @@ spot-check shows pseudonyms, not names.
   `resource` is never trusted. An item moved out of a scope folder is not
   recognised by the filter; the next crawl that does run (a later in-scope
   change or the scheduled sweep) removes it.
-  A change that arrives while a webhook-started crawl of the connection is
-  still running is not marked as handled: the drive cursor is held (the audit
-  row shows `cursor_held: true`), so the next notification re-reads the same
-  delta and starts a crawl once that one has finished, and the scheduled sweep
-  covers it otherwise. A change that arrives while a crawl is only queued is
+  A change that arrives while a crawl of the connection is still running is
+  not marked as handled: the drive cursor is held (the audit row shows
+  `cursor_held: true`), so the next notification re-reads the same delta and
+  starts a crawl once that one has finished, and the scheduled sweep covers it
+  otherwise. On a sharded site the crawl counts as running until its last shard
+  finishes, even though the planner job ended long before; no job is queued
+  then, and the audit row names the running crawl's `run_id`. A change that arrives while a crawl is only queued is
   covered by that crawl, which reads current state when it starts.
   Webhook-triggered crawls of one connection are spaced at least
   `extraction.webhook_min_interval_s` seconds apart (default 300; `0` keeps only
   the 60 s debounce), measured from when the previous webhook-started crawl
   actually finished (or started, while it runs) when that is later than its
-  scheduled start. A crawl inside the interval is deferred to its end, not
+  scheduled start, or from when the connection's last crawl finished as a
+  whole, its last shard included, when that is later still. A crawl inside the interval is deferred to its end, not
   dropped. A webhook dispatch does not touch `config.extraction.last_run_at`, so
   it never pushes the scheduled sweep back. The `webhook.sharepoint_received`
   audit row records `subscription_ids`, `resources`, `change_types`, the
