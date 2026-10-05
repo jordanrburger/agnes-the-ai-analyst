@@ -731,7 +731,7 @@ def test_a_fresh_session_walks_every_phase_in_order():
     assert out["kinds"] == ["resolving", "opening", "starting", "thinking", None]
     assert out["pendingBeforeOpen"] == [["hello", True]], "the message shows the moment Send is pressed"
     assert out["sentOnOpen"] and out["pendingAfterOpen"] is False, "on the socket = no longer pending"
-    assert out["labelWhileStarting"] == "Starting the agent…"
+    assert out["labelWhileStarting"] == "Getting the agent ready…"
     assert out["busy"] is False and out["msgs"] == ["hello", "Hi there"]
 
 
@@ -858,7 +858,7 @@ def test_status_frames_set_the_phase_one_to_one():
 """
     )
     assert out["seen"] == [
-        ["starting", "Starting the agent…"],
+        ["starting", "Getting the agent ready…"],
         ["thinking", "Thinking…"],
         ["tool_input", "Preparing agnes_query…"],
         ["tool", "Running agnes_query…"],
@@ -892,7 +892,7 @@ def test_the_resolving_label_is_the_pages_and_is_required():
     assert out["threw"] and "resolveLabel" in out["threw"]
     assert out["threwHandBack"] and "onHandBack" in out["threwHandBack"]
     assert out["label"] == "Saving configuration…"
-    assert out["labels"] == ["Opening a session…", "Starting the agent…", "Thinking…"]
+    assert out["labels"] == ["Opening a session…", "Getting the agent ready…", "Thinking…"]
     assert out["idle"] == ""
 
 

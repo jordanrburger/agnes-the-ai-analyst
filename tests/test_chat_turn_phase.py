@@ -38,7 +38,7 @@ def test_each_kind_has_its_label():
             {"type": "status", "kind": "thinking"},
             {"type": "status", "kind": "tool_input", "tool": "catalog"},
         ]
-    ) == ["Starting the agent…", "", "Preparing catalog…"]
+    ) == ["Getting the agent ready…", "", "Preparing catalog…"]
 
 
 def test_a_tool_input_label_names_the_bare_tool():

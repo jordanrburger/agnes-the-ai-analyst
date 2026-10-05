@@ -14,7 +14,7 @@ export function bareToolName(toolName) {
 }
 
 export const TURN_PHASE_LABELS = {
-  starting: () => "Starting the agent…",
+  starting: () => "Getting the agent ready…",
   thinking: () => "",
   tool_input: (tool) => "Preparing " + (bareToolName(tool) || "tool") + "…",
 };

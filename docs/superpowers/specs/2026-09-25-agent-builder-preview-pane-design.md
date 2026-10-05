@@ -92,7 +92,7 @@ hidden to make room for a label.
 |---|---|---|---|
 | `resolving` | supplied by the page — `/agents`: "Saving configuration…", `/skills`: "Preparing the preview…" | `send()` calls `resolveSlug` | it resolves |
 | `opening` | "Opening a session…" | `POST /api/chat/sessions`, or the ticket POST on a reconnect | response |
-| `starting` | "Starting the agent…" | socket open | `runner_ready`, a `status` frame, or the first output (`token`, `tool_call`) — NOT `ready` |
+| `starting` | "Getting the agent ready…" | socket open | `runner_ready`, a `status` frame, or the first output (`token`, `tool_call`) — NOT `ready` |
 | `thinking` | "Thinking…" | `user_msg` sent — after `ready` on a fresh session, immediately on a reused one | first `token`, `assistant_message`, `done` or `error` |
 | `tool_input` | "Preparing *tool*…" | `status` frame with `kind: "tool_input"` (the model is writing the call's arguments) | `tool_call`, the next token or the next `status` frame |
 | `tool` | "Running *tool*…" | `tool_call` | `tool_result` or the next token |
@@ -109,7 +109,7 @@ hidden to make room for a label.
   either. Its one effect on the phase is on an idle pane: a seat reporting
   `turn_in_flight` paints the working state.
 - On the docker provider a reconnected warm session sends no `runner_ready`,
-  so the pane may show "Starting the agent…" until the turn's first output.
+  so the pane may show "Getting the agent ready…" until the turn's first output.
   Accepted.
 - A `status` frame sets the phase to its `kind` one to one: `starting`,
   `thinking` or `tool_input` (with `tool`). The kai-agent provider sends one
@@ -387,7 +387,7 @@ test shows that:
    it updates the row without losing the caret; clearing it shows the empty
    state.
 2. Send `doc`: the user's row appears at once; the busy row walks
-   "Saving configuration…" → "Opening a session…" → "Starting the agent…" →
+   "Saving configuration…" → "Opening a session…" → "Getting the agent ready…" →
    "Thinking…" → streamed markdown; the final reply renders headings, lists,
    a table and code as HTML. (The manager's `ready` is engine-independent,
    so the `starting` → `thinking` step is visible on the stub.)

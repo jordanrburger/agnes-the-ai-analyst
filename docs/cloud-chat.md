@@ -1163,7 +1163,7 @@ Dropped on purpose:
 
 | kind | means | `/chat` label | preview pane label |
 |---|---|---|---|
-| `starting` | the turn is handed to the engine, the agent is not running it yet (a cold session's sandbox boot, or the engine's turn preparation) | "Starting the agent…" | "Starting the agent…" |
+| `starting` | the turn is handed to the engine, the agent is not running it yet (a cold session's sandbox boot, or the engine's turn preparation) | "Getting the agent ready…" | "Getting the agent ready…" |
 | `thinking` | the agent or the model is working | the dots alone | "Thinking…" |
 | `tool_input` | the model is writing a tool call's arguments; `tool` names the tool | "Preparing *tool*…" | "Preparing *tool*…" |
 

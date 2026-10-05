@@ -86,7 +86,7 @@
      transcript shows — to the reader that is still the assistant thinking. */
   var PHASE_LABELS = {
     opening: 'Opening a session…',
-    starting: 'Starting the agent…',
+    starting: 'Getting the agent ready…',
     thinking: 'Thinking…',
     processing: 'Thinking…',
     tool_input: function (tool) { return 'Preparing ' + bareTool(tool) + '…'; },
