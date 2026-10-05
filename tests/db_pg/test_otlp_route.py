@@ -52,6 +52,24 @@ def test_a_logs_batch_is_accepted(otlp_client, telemetry_token):
     assert r.status_code == 200 and r.headers["content-type"].startswith("application/x-protobuf")
 
 
+def test_content_type_match_ignores_case_and_parameters(otlp_client, telemetry_token):
+    signal, body = _logs_body()
+    r = _post(otlp_client, signal, body, telemetry_token, **{"Content-Type": "Application/X-Protobuf; charset=utf-8"})
+    assert r.status_code == 200
+
+
+def test_pool_exhaustion_gets_503(monkeypatch, otlp_client, telemetry_token):
+    import app.api.otlp as otlp
+    from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+
+    def boom(*args, **kwargs):
+        raise PoolTimeoutError("pool exhausted")
+
+    monkeypatch.setattr(otlp, "ingest", boom)
+    r = _post(otlp_client, "logs", b"\x0a\x00", telemetry_token)
+    assert r.status_code == 503 and r.headers["retry-after"] == "5"
+
+
 def test_gzip_is_accepted(otlp_client, telemetry_token):
     signal, body = _logs_body()
     r = _post(otlp_client, signal, gzip.compress(body), telemetry_token, **{"Content-Encoding": "gzip"})

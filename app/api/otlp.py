@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app.auth.pat_resolver import resolve_token_to_user
 from src.observability.otlp_scrub import empty_export_response
@@ -68,7 +69,7 @@ async def receive(signal: str, request: Request, user: dict = Depends(require_ot
     """Receive one OTLP/HTTP protobuf export request (logs, traces or metrics) from Claude Code or Codex."""
     if signal not in SIGNALS:
         raise HTTPException(status_code=404, detail={"code": "otlp_unknown_signal"})
-    if not (request.headers.get("content-type") or "").startswith(_PROTOBUF):
+    if not (request.headers.get("content-type") or "").lower().startswith(_PROTOBUF):
         raise HTTPException(status_code=415, detail={"code": "otlp_protobuf_only"})
     client_sessions_repo()
     try:
@@ -81,7 +82,7 @@ async def receive(signal: str, request: Request, user: dict = Depends(require_ot
             await run_in_threadpool(ingest, signal, body, token_user=user, token_id=user.get("_token_id"))
         except UndecodableBatch as exc:
             raise HTTPException(status_code=400, detail={"code": "otlp_batch_undecodable"}) from exc
-        except (OSError, OperationalError) as exc:
+        except (OSError, OperationalError, PoolTimeoutError) as exc:
             raise _busy() from exc
     finally:
         _slots.release()
