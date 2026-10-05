@@ -707,6 +707,17 @@ def test_purge_owner_releases_identities_assigned_to_the_account(repo, pg_engine
     assert repo.get_identity(identity_id)["user_id"] is None
 
 
+def test_purge_owner_forgets_the_account_as_the_assigner_of_other_identities(repo, pg_engine_with_schema):
+    from src.session_telemetry.ownership import ClientIdentity
+
+    with pg_engine_with_schema.begin() as conn:
+        identity_id, _ = repo.upsert_identity_in(conn, ClientIdentity("email", "kept@example.com"), T0)
+    repo.assign_identity(identity_id, "u-stays", "u-gone")
+    repo.purge_owner("u-gone")
+    identity = repo.get_identity(identity_id)
+    assert identity["user_id"] == "u-stays" and identity["assigned_by"] is None
+
+
 def test_a_busy_partition_is_skipped_and_dropped_on_the_next_run(repo, pg_engine_with_schema):
     old = T0 - timedelta(days=10)
     repo.drop_batches_before(T0.date() + timedelta(days=1))

@@ -145,6 +145,9 @@ def _prune_client_sessions(days: int, repo: Any | None = None) -> int:
     return repo.prune_sessions(days) if repo is not None else 0
 
 
+TELEMETRY_BATCH_RETENTION_DAYS = 7
+
+
 def _prune_telemetry_batches(days: int, repo: Any | None = None) -> int:
     from datetime import UTC, datetime, timedelta
 

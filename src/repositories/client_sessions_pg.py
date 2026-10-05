@@ -565,6 +565,9 @@ class ClientSessionsPgRepository:
                 ),
                 {"u": user_id},
             )
+            conn.execute(
+                sa.text("update client_identities set assigned_by = null where assigned_by = :u"), {"u": user_id}
+            )
         return len(sessions)
 
     def prune_sessions(self, retention_days: int, *, now: datetime | None = None) -> int:
