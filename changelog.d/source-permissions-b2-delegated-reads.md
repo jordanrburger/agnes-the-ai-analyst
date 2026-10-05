@@ -62,6 +62,12 @@
   refused `principal_unresolvable` with a hint naming the cause.
 
 ### Changed
+- **Connecting BigQuery is refused where nothing reads as the person.**
+  `GET /api/source-credentials/bigquery/connect` lands on My connections with
+  `passthrough_not_enabled` when no BigQuery table reads as passthrough (and
+  `enforcement_unresolvable` while the modes cannot be read) instead of parking
+  an unused refresh token. Its limit of six starts a minute per person now
+  counts through the coordination backend, across replicas.
 - **The Google account must match the Agnes email without Unicode case
   folding.** Domains compare exactly (non-ASCII ones in IDNA form) and the
   part before `@` ignores letter case only when it is ASCII, so lookalike

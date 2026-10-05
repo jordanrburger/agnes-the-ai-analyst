@@ -521,6 +521,13 @@ Reconnecting replaces the stored tokens and revokes nothing: Google's revoke
 ends the person's whole grant to the client, which would kill the tokens just
 stored.
 
+The connect flow starts only while some BigQuery connection or table reads
+as passthrough; otherwise it parks nothing and lands on My connections with
+`passthrough_not_enabled` (`enforcement_unresolvable` while the modes cannot
+be worked out). A person can start it six times a minute, counted through the
+coordination backend, so the limit holds across replicas that share it
+(per process with the in-memory backend).
+
 Start the connect flow on the instance's canonical host. A browser that
 arrived through a `DOMAIN_ALIAS` name holds its session cookie on the old host,
 and the callback on the canonical host does not see it.

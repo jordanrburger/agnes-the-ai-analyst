@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -21,7 +22,7 @@ from src.repositories import source_oauth_flows_repo, source_user_credentials_re
 from src.source_access import google_oauth
 from src.source_access.modes import any_bigquery_passthrough
 from src.source_access.principal import PassthroughHuman, resolve_passthrough_human
-from src.source_access.refusals import SourceAccessRefusal
+from src.source_access.refusals import EnforcementUnresolvable, SourceAccessRefusal
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,8 @@ SOURCE_CONNECT_ERROR_MESSAGES: dict[str, str] = {
     "vault_key_not_configured": "the server's vault key is not configured — contact your admin",
     "rate_limited": "too many connect attempts — wait a minute and try again",
     "scope_not_granted": "Google did not grant access to BigQuery — connect again and tick the BigQuery box",
+    "passthrough_not_enabled": "no BigQuery table reads with your own account on this server, so there is nothing to connect",
+    "enforcement_unresolvable": "the server could not check whether BigQuery reads with your account right now — try again",
 }
 
 _UPSTREAM_ERRORS: dict[str, str] = {
@@ -233,6 +236,33 @@ def _human(user: Any) -> PassthroughHuman:
     return resolve_passthrough_human(user)
 
 
+def _connect_rate_limited(connection: str, user_id: str) -> bool:
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+
+    window = int(time.time() // 60)
+    try:
+        count = coordination().incr(f"source_connect_rate:{connection}:{user_id}:{window}", ttl_s=120)
+    except CoordinationUnavailable:
+        from app.api.mcp_policy import RateLimited, check_rate_limit
+
+        try:
+            check_rate_limit(f"source-connect:{connection}", user_id, _CONNECT_RATE_LIMIT_PM)
+        except RateLimited:
+            return True
+        return False
+    return count > _CONNECT_RATE_LIMIT_PM
+
+
+def _connect_needed_code(connection: str) -> str | None:
+    if connection != "bigquery":
+        return None
+    try:
+        return None if any_bigquery_passthrough() else "passthrough_not_enabled"
+    except EnforcementUnresolvable:
+        return "enforcement_unresolvable"
+
+
 def _redirect_uri() -> str | None:
     from app.instance_config import get_public_url
 
@@ -297,11 +327,10 @@ def connect_source_credential(connection: str, user: dict | None = Depends(get_o
     except (SourceAccessRefusal, HTTPException):
         return _err_redirect("principal_unresolvable")
 
-    from app.api.mcp_policy import RateLimited, check_rate_limit
-
-    try:
-        check_rate_limit(f"source-connect:{connection}", human.user_id, _CONNECT_RATE_LIMIT_PM)
-    except RateLimited:
+    not_needed = _connect_needed_code(connection)
+    if not_needed is not None:
+        return _err_redirect(not_needed)
+    if _connect_rate_limited(connection, human.user_id):
         return _err_redirect("rate_limited")
 
     redirect_uri = _redirect_uri()

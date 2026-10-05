@@ -54,8 +54,10 @@ def env(seeded_app_both, monkeypatch):
 
     from app.api import source_credentials as api
     from app.api.mcp_policy import reset_rate_buckets_for_tests
+    from app.coordination.factory import reset_coordination_for_tests
 
     reset_rate_buckets_for_tests()
+    reset_coordination_for_tests()
     google = FakeGoogle()
     monkeypatch.setattr(api.google_oauth, "exchange_code", google.exchange_code)
     monkeypatch.setattr(api.google_oauth, "id_token_claims", google.id_token_claims)
@@ -64,6 +66,7 @@ def env(seeded_app_both, monkeypatch):
     monkeypatch.setattr(api, "log_safe", lambda **kw: audits.append(kw))
     yield {**seeded_app_both, "google": google, "audits": audits}
     reset_rate_buckets_for_tests()
+    reset_coordination_for_tests()
     _reset_ephemeral_key_for_tests()
 
 
@@ -83,6 +86,7 @@ def _analyst(e):
 
 
 def _start(e, headers=None):
+    set_bigquery_connection_mode("passthrough")
     r = e["client"].get(
         f"/api/source-credentials/{CONN}/connect", headers=headers or _analyst(e), follow_redirects=False
     )
@@ -156,6 +160,40 @@ def test_connect_path_matches_refusal_connect_url(pg, monkeypatch):
     assert connect_url(CONN) == f"{BASE}/api/source-credentials/{CONN}/connect"
 
 
+def _connect(e):
+    return e["client"].get(f"/api/source-credentials/{CONN}/connect", headers=_analyst(e), follow_redirects=False)
+
+
+def test_connect_on_an_instance_without_passthrough_parks_nothing(pg):
+    r = _connect(pg)
+    assert _err(r) == "passthrough_not_enabled"
+    assert _flows_count() == 0
+    assert pg["google"].exchanges == []
+
+
+def test_connect_while_the_modes_are_unresolvable_parks_nothing(pg, monkeypatch):
+    from app.api import source_credentials as api
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    def _unreadable():
+        raise EnforcementUnresolvable("registry_unreadable")
+
+    monkeypatch.setattr(api, "any_bigquery_passthrough", _unreadable)
+    assert _err(_connect(pg)) == "enforcement_unresolvable"
+    assert _flows_count() == 0
+
+
+def test_the_connect_rate_limit_is_shared_across_replicas(pg):
+    from app.api.mcp_policy import reset_rate_buckets_for_tests
+
+    set_bigquery_connection_mode("passthrough")
+    for _ in range(6):
+        assert _connect(pg).status_code == 302
+        reset_rate_buckets_for_tests()
+    assert _err(_connect(pg)) == "rate_limited"
+    assert _flows_count() == 6
+
+
 def test_connect_unauthenticated_bounces_through_login(pg):
     r = pg["client"].get(f"/api/source-credentials/{CONN}/connect", follow_redirects=False)
     assert r.status_code == 303
@@ -171,6 +209,7 @@ def test_connect_without_public_url_lands_on_banner(pg, monkeypatch):
     monkeypatch.delenv("PUBLIC_URL", raising=False)
     monkeypatch.delenv("AGNES_BASE_URL", raising=False)
     monkeypatch.delenv("SERVER_URL", raising=False)
+    set_bigquery_connection_mode("passthrough")
     r = pg["client"].get(f"/api/source-credentials/{CONN}/connect", headers=_analyst(pg), follow_redirects=False)
     assert _err(r) == "public_url_unset"
     assert _flows_count() == 0
