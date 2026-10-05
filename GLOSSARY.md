@@ -293,6 +293,10 @@ _Avoid_: Memory (for one item), fact, preference, Decision
 The Memory Notebook of a person's default agent, as their own conversations with it use it: the active notes are read when a conversation starts, and the agent may propose new ones. It exists only on an instance that turned it on; a person can turn it off for themselves, and can start a single conversation without it.
 _Avoid_: Personalization, profile, chat history, long-term memory
 
+**Conversation without memory**:
+A conversation the person started with memory off: it loads none of their Memory Notes and the agent proposes none. The choice is made before the first message and cannot change afterwards.
+_Avoid_: Incognito chat, private chat (it is saved like any other), temporary chat
+
 ## Corporate Memory
 
 **Memory Signal**:

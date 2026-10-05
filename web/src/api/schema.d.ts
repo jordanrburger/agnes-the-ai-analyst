@@ -36852,6 +36852,8 @@ export interface components {
         MemoryActionRequest: {
             /** Action */
             action: string;
+            /** Content */
+            content?: string | null;
         };
         /** MemoryDomainDetailResponse */
         MemoryDomainDetailResponse: {
