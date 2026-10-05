@@ -171,6 +171,60 @@ class TestOtlpHeadersSmoke:
         assert r.status_code == 200 and r.json()["ok"] is False
 
 
+class TestContentSystemsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/content-systems",
+        "GET /api/content-systems/{ref}",
+        "POST /api/content-systems/check",
+        "POST /api/store/entities/content-system",
+        "PUT /api/store/entities/{entity_id}/content-system",
+    }
+
+    @staticmethod
+    def _payload(purpose: str) -> dict:
+        return {
+            "schema": 1,
+            "skill": {"name": "smoke-review", "title": "Smoke review", "description": "A smoke-test content system."},
+            "purpose": purpose,
+            "sections": [{"id": "summary", "title": "Summary", "answers": "What happened?", "presence": "required"}],
+            "checklist": ["The summary comes first."],
+        }
+
+    def test_read_routes(self, seeded_app_both, monkeypatch):
+        from src.content_systems import starters
+
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        ref = starters.latest_versions()[0].ref
+        responses = [
+            c.get("/api/content-systems", headers=h),
+            c.get(f"/api/content-systems/{ref}", headers=h),
+            c.post("/api/content-systems/check", json={"content_system": ref, "markdown": "# Draft"}, headers=h),
+        ]
+        for resp in responses:
+            if seeded_app_both["backend"] == "duckdb":
+                assert resp.status_code == 501, resp.text
+                assert resp.json()["error"] == "requires_postgres_backend"
+            else:
+                assert resp.status_code == 200, resp.text
+
+    def test_store_write_routes(self, seeded_app_both, monkeypatch):
+        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: False)
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        created = c.post(
+            "/api/store/entities/content-system",
+            json={"payload": self._payload("Say what happened in the smoke test.")},
+            headers=h,
+        )
+        assert created.status_code == 201, created.text
+        updated = c.put(
+            f"/api/store/entities/{created.json()['id']}/content-system",
+            json={"payload": self._payload("Say what happened in the smoke test, briefly.")},
+            headers=h,
+        )
+        assert updated.status_code == 200, updated.text
+
+
 class TestArtifactsUsageTelemetrySmoke:
     """Workspace usage telemetry admin surface. The auth-header vault row is
     ``system_secrets`` (a frozen pre-A3 pair), so its round trip works on both
@@ -5133,6 +5187,7 @@ KNOWN_UNTESTED = {
     # access check on write and the DuckDB 501 are covered end to end by
     # tests/db_pg/test_artifacts_list_api_pg.py; not duplicated here.
     "GET /api/artifacts/tags",
+    "GET /api/artifacts/facets",
     "PUT /api/artifacts/{artifact_id}/tags",
     # People search (spec 2026-09-25 Task 5) — PG-only; the repo query,
     # the 422/401/429 gates and the DuckDB 501 fail-clean are all covered
@@ -6590,3 +6645,30 @@ class TestSessionAnalysisSmoke:
         body = r.json()
         assert body["status"] == "skipped"
         assert body["reason"] is not None
+
+
+class TestUiPreviewsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/ui-previews/{key}",
+        "PUT /api/ui-previews/{key}/feedback",
+        "POST /api/ui-previews/{key}/visit",
+        "GET /api/admin/ui-previews/{key}/feedback",
+    }
+
+    def test_routes_answer_per_backend(self, seeded_app_both):
+        s = seeded_app_both
+        c = s["client"]
+        calls = (
+            c.get("/api/ui-previews/artifacts-list", headers=_analyst_headers(s)),
+            c.put("/api/ui-previews/artifacts-list/feedback", json={"vote": 1}, headers=_analyst_headers(s)),
+            c.post("/api/ui-previews/artifacts-list/visit", headers=_analyst_headers(s)),
+        )
+        summary = c.get("/api/admin/ui-previews/artifacts-list/feedback", headers=_admin_headers(s))
+        if s["backend"] != "pg":
+            for r in (*calls, summary):
+                _assert_issue_501(r)
+            return
+        for r in calls:
+            assert r.status_code == 404 and r.json()["detail"]["error"] == "preview_disabled", r.text
+        assert summary.status_code == 200, summary.text
+        assert summary.json()["visitors"] == 0

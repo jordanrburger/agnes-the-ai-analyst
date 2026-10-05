@@ -541,7 +541,7 @@ a.cloud-chat-artifact-title[href] { color: var(--ds-primary); }
 .cloud-chat-artifact-role.is-role-commented,
 .cloud-chat-artifact-role.is-role-new-version {
   background: var(--ds-assistant-soft);
-  color: var(--ds-assistant-dark);
+  color: var(--ds-assistant-ink);
   border-color: var(--ds-assistant-line, var(--ds-border));
 }
 a.cloud-chat-artifact-role[href]:hover { text-decoration: underline; }

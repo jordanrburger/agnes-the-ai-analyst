@@ -784,6 +784,14 @@ def _document_response(
 # ---------------------------------------------------------------------------
 
 
+def _visible_content_system(ref: str | None, ctx: ReaderContext) -> str | None:
+    if not ref:
+        return None
+    if ref.startswith("agnes/") or ctx.actor is not None:
+        return ref
+    return None
+
+
 def _meta_payload(ctx: ReaderContext) -> dict:
     from app.artifacts.access import role_name
 
@@ -800,6 +808,7 @@ def _meta_payload(ctx: ReaderContext) -> dict:
         "comments_visible": bool(pub.get("comments_visible", True)),
         "form_responses": bool(pub.get("form_responses", False)),
         "design_system": pub.get("design_system_ref"),
+        "content_system": _visible_content_system(pub.get("content_system_ref"), ctx),
         "protected": password_active(pub),
         "expires_at": _iso_expiry(pub.get("expires_at")),
         "presentation": pub.get("presentation") or "available",
@@ -1283,7 +1292,12 @@ def context(request: Request) -> Response:
             ],
             "cli": "agnes artifact ... (every command takes an artifact id, a share id or the reader link)",
             "skill": "artifact-publisher",
-            "skills": ["artifact-publisher", "artifact-collaboration", "artifact-live-data"],
+            "skills": [
+                "artifact-publisher",
+                "artifact-collaboration",
+                "artifact-live-data",
+                "artifact-content-systems",
+            ],
             "operating_rules": [
                 "read /meta, /versions and /comments (or the equivalent MCP tools) before writing anything",
                 "reviewing someone else's artifact? post ONE document comment, never a version",

@@ -187,7 +187,7 @@
 ### Task P2-2: Starters, build and immutability
 
 **Files:**
-- Create: `src/content_systems/starters/{source/*.yaml,fragments/*.yaml,build/<slug>/v1.json,build/manifest.json}`, `scripts/build_content_system_starters.py`
+- Create: `src/content_systems/starters/{source/*.yaml,fragments/*.yaml,versions/<slug>/v1.json,versions/manifest.json}`, `scripts/build_content_system_starters.py`
 - Test: `tests/content_systems/test_starters_build.py`
 - [ ] The five starters and the shared fragments, per spec §5 and issue #3381 comment `5979011343` §2–§3.
 - [ ] The build refuses to rewrite an existing `v<N>`.

@@ -1,0 +1,64 @@
+include: [evidence-status, cite-inspected, conditional-sections, no-filler, bilingual-on-request]
+payload:
+  schema: 1
+  skill:
+    name: content-system-data-report
+    title: Data report
+    description: Explains what the data supports and what should follow.
+  purpose: Explain what the data supports and what should follow from it. A reader must be able to tell observation from interpretation, and know how far to trust each number.
+  when_to_use: A report, analysis or dashboard narrative built on numbers.
+  when_not_to_use: Proposing a system change (use design-proposal); live refresh of numbers is the live-data feature, not this content system.
+  method:
+    - step: Fix the frame
+      instruction: State the population, the period, the grain and the definitions before computing anything; use the canonical metric definition when one exists.
+    - step: Check the numbers
+      instruction: Re-check each calculation and the data quality (gaps, duplicates, late-arriving data) before you write about it.
+    - step: Separate layers
+      instruction: Keep what the data shows apart from what you think explains it and from what you propose.
+  lead:
+    guidance: The headline finding in one or two sentences, with its number and period.
+    max_words: 80
+  sections:
+    - id: "changes"
+      title: "What changed"
+      answers: "What is different from the previous version?"
+      presence: "when-earlier-version"
+      max_words: 150
+    - id: "headline"
+      title: "Headline"
+      answers: "What is the single most important result?"
+      presence: "required"
+      max_words: 120
+    - id: "results"
+      title: "Results"
+      answers: "What does the data show, metric by metric?"
+      presence: "required"
+    - id: "interpretation"
+      title: "Interpretation"
+      answers: "What explains the results, and how sure are we?"
+      presence: "required"
+      max_words: 400
+    - id: "limitations"
+      title: "Limitations"
+      answers: "What is missing or unreliable in the data?"
+      presence: "required"
+      max_words: 300
+    - id: "method"
+      title: "Method"
+      answers: "How were the numbers built, from which sources?"
+      presence: "required"
+      max_words: 400
+    - id: "actions"
+      title: "Actions"
+      answers: "What should happen next because of this?"
+      presence: "optional"
+      max_words: 250
+  hierarchy: Headline first, then results. Query text, raw tables and definitions go into Method or a collapsible block.
+  voice:
+    rules:
+      - Every number carries its unit and period.
+  visuals: One chart per question the reader asks; label axes with units; never a chart that only repeats a single number.
+  checklist:
+    - Every number has a unit and a period.
+    - Interpretation is labelled as interpretation, not as result.
+    - Limitations name what the data lacks.

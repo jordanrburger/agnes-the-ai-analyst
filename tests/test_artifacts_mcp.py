@@ -70,6 +70,9 @@ def test_artifact_tools_registered():
         "artifact_webhook_test",
         "design_system_list",
         "design_system_get",
+        "content_system_list",
+        "content_system_get",
+        "content_system_check",
         "admin_artifacts_gc",
         "admin_artifacts_audience",
         "artifact_code_review",
@@ -1554,6 +1557,25 @@ def test_list_passes_sort_and_live_filter():
     _result, client = _call("artifact_list", sort="opens", has_live_data=True, responses={"get": {"data": []}})
     params = client.get.call_args[1]["params"]
     assert params["sort"] == "opens" and params["has_live_data"] is True
+
+
+def test_list_passes_agent_filters():
+    _result, client = _call(
+        "artifact_list", agent="a1", made_by_agents=True, watching=True, responses={"get": {"data": []}}
+    )
+    params = client.get.call_args[1]["params"]
+    assert params["agent"] == "a1" and params["made_by_agents"] is True and params["watching"] is True
+
+
+def test_facets_forwards_filters_and_returns_body():
+    body = {"total": 0, "status": {"draft": 0, "final": 0, "trashed": 0}}
+    result, client = _call(
+        "artifact_facets", view="mine", q="x", keyword="security", agent="a1", responses={"get": body}
+    )
+    assert client.get.call_args[0][0].endswith("/api/artifacts/facets")
+    params = client.get.call_args[1]["params"]
+    assert params == {"view": "mine", "q": "x", "keyword": "security", "agent": "a1"}
+    assert result == body
 
 
 def test_audience_without_groups_or_clear_reads():
