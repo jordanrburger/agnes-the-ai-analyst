@@ -6366,6 +6366,7 @@ which instance it is talking to.
 - /api/memory/my-contributions
 - /api/memory/my-votes
 - /api/memory/overview
+- /api/memory/signals
 - /api/memory/stats
 - /api/memory/tree
 - /api/memory/{item_id}/dismiss
@@ -6382,6 +6383,13 @@ list of `{text, applies_to}` where `applies_to` holds typed catalog refs
 Postgres-only: supplying `follow_ups` on a DuckDB-backed instance is the typed
 `501`, raised before any other field is written. List reads carry
 `follow_ups` on every item (`[]` on DuckDB).
+
+`GET /api/memory/signals` lists the memory signals session analysis records
+when `corporate_memory_v2.enabled` is on — admin only. Query params: `limit` (1-200,
+default 50) and `kind` (one of `user_taught`, `user_corrected`,
+`agent_discovered`, `knowledge_missing`; an unknown value is a `422`).
+Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
+`501` on the DuckDB app-state backend.
 
 ### `/api/metrics` — Metric catalog (user-facing)
 
@@ -6464,6 +6472,19 @@ session. Both delivery paths carry it: native providers mount the session
 directory, and the kai-agent provider packs the same bytes into its workspace
 tarball, so the preview cannot work on one provider and silently do nothing on
 the other.
+
+`POST /api/chat/sessions` accepts an optional `attach_upload_ids` (at most 8
+of the caller's own upload ids, as `POST /api/chat/uploads` returns them in
+`upload_id` or `GET /api/chat/uploads` lists them) and answers with
+`attached_upload_ids`, the ids it actually attached. The uploads are made visible in the new conversation
+before the response, so they are part of the workspace its sandbox is built
+from, whatever their size; attaching them after the conversation opened would
+limit them to the per-turn upload cap. Each id is checked like
+`POST /api/chat/uploads/{id}/attach`: an upload that is not the caller's, or
+whose file is gone, is a `404`, and two uploads with the same file name are a
+`409`. Nothing is created when any id is refused. The web chat uses it when a
+message moves to a new conversation (an agent pick on an empty one) with files
+attached.
 
 `POST /api/chat/sessions` and every row of `GET /api/chat/sessions` carry a
 nullable `subject` — what the conversation is about. Today only an
@@ -6711,12 +6732,20 @@ fanned out into group members' installs and cannot be uninstalled
   the body is even validated. The `/chat` page only sends this when both
   are true, stamped as `data-web-journey-metrics` on `<body>`.
 
+### `/api/otlp/v1` — Session telemetry ingest
+
+- /api/otlp/v1/{signal} — `POST`: OTLP/HTTP protobuf export from Claude Code and Codex (`logs`, `traces`; `metrics` accepted and discarded). A person's sign-in session token, a person's or a service account's personal access token, or a `telemetry`-scoped token (which works only here); a chat, MCP-OAuth, agent or data-app credential gets `401`. 8 MB after decompression, 8 concurrent requests per process, `503` + `Retry-After` when busy. Postgres only (`501` on DuckDB).
+- /api/admin/telemetry/ingest — `GET` (admin): `{last_received_at, sessions: {total, last_24h}, batches_last_24h, unassigned_sessions, claimed_sessions, identities: {total, unassigned}, duplicate_summaries}`. CLI `agnes admin telemetry ingest-status`; MCP `admin_telemetry_ingest_status`.
+- /api/admin/telemetry/identities — `GET` (admin) `?unassigned=<bool>&limit=<1-500>` → `{identities: [{id, kind, value, user_id, user_email, assigned_by, assigned_at, first_seen_at, last_seen_at, sessions}]}`: the client identities seen through shared tokens. CLI `agnes admin telemetry identities`; MCP `admin_telemetry_identities`.
+- /api/admin/telemetry/identities/{identity_id} — `PUT {user}` (an e-mail or user id; `404` for an unknown identity or user) assigns the identity to an account and moves its unassigned and admin-assigned sessions there (never token-, upload-, management- or client-owned ones) → the identity plus `reowned_sessions`; `DELETE` → `204` removes the assignment and returns its admin-assigned sessions to unassigned. CLI `agnes admin telemetry assign|unassign`; MCP `admin_telemetry_identity_assign`, `admin_telemetry_identity_unassign`. `422 user_not_assignable` for an inactive or non-human account. Postgres only (`501` on DuckDB).
+
 ### `/api/upload` — Session and artifact upload
 
 - /api/upload/artifacts
 - /api/upload/audit-events
 - /api/upload/local-md
 - /api/upload/sessions
+- /api/upload/sessions/{filename}
 
 ### `/api/user` — User setup tokens
 

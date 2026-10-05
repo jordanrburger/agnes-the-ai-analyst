@@ -39,11 +39,6 @@
    answer its own question, so the count / state lives in the head rather than
    only in the body it hides.
 
-   An interactive control inside the `<summary>` (an action button in the head)
-   must stop its own click from reaching the disclosure — otherwise using it
-   also collapses the section underneath it. See the "+ New token" button in
-   `_profile_tokens.html`.
-
    Used by: /me/profile (profile.html + _profile_tokens.html), /me/activity
    (me_activity.html). Colours are --ds-* only, so it rides every theme.
    ──────────────────────────────────────────────────────────────────────── */

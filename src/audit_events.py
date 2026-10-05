@@ -353,6 +353,9 @@ CATALOG: dict[str, AuditEvent] = {
     "rebuild_registry": AuditEvent("rebuild_registry", "mutation", "The table registry was rebuilt."),
     "register_table": AuditEvent("register_table", "mutation", "A table was registered."),
     "session.upload": AuditEvent("session.upload", "mutation", "A session file was uploaded."),
+    "session.retract": AuditEvent(
+        "session.retract", "mutation", "An analyst removed a session transcript they had uploaded."
+    ),
     "slack_share": AuditEvent("slack_share", "mutation", "Content was shared to a Slack channel."),
     "snapshot.create": AuditEvent("snapshot.create", "mutation", "A local snapshot was materialized."),
     "store.submission.approved": AuditEvent(
@@ -1574,6 +1577,11 @@ CATALOG: dict[str, AuditEvent] = {
     "memory.admin_audit_read": AuditEvent(
         "memory.admin_audit_read", "read", "An admin read the corporate-memory governance audit trail."
     ),
+    "memory.signals_browse": AuditEvent(
+        "memory.signals_browse",
+        "read",
+        "An admin read memory signals: cross-user verbatim conversation quotes.",
+    ),
     "sharepoint_connection.acl_snapshot_read": AuditEvent(
         "sharepoint_connection.acl_snapshot_read",
         "read",
@@ -2463,6 +2471,18 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "group_source.binding_unlink": AuditEvent(
         "group_source.binding_unlink", "mutation", "An account's binding to a group source was removed."
+    ),
+    "telemetry.ingest_status.read": AuditEvent(
+        "telemetry.ingest_status.read", "read", "An admin read the session telemetry ingest status."
+    ),
+    "telemetry.identities.read": AuditEvent(
+        "telemetry.identities.read", "read", "An admin listed client identities seen by session telemetry."
+    ),
+    "telemetry.identity.assign": AuditEvent(
+        "telemetry.identity.assign", "mutation", "An admin assigned a client identity to an account."
+    ),
+    "telemetry.identity.unassign": AuditEvent(
+        "telemetry.identity.unassign", "mutation", "An admin removed a client identity's assignment."
     ),
 }
 

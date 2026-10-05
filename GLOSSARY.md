@@ -297,6 +297,12 @@ _Avoid_: Personalization, profile, chat history, long-term memory
 A conversation the person started with memory off: it loads none of their Memory Notes and the agent proposes none. The choice is made before the first message and cannot change afterwards.
 _Avoid_: Incognito chat, private chat (it is saved like any other), temporary chat
 
+## Corporate Memory
+
+**Memory Signal**:
+A sign, found by session analysis in a conversation, that knowledge about the organization was taught, corrected, discovered after a long search, or found missing — stored with a verbatim quote as evidence. Input to Corporate Memory, never delivered to agents on its own.
+_Avoid_: Signal (alone), lesson, insight
+
 ## Agent Wallet
 
 **Agent Wallet**:
@@ -394,6 +400,22 @@ _Avoid_: Analyst, finance operator
 **Remaining Exposure**:
 The pending money a control does not stop — signed Wallet Purchases that can still settle after a freeze, block or revocation.
 _Avoid_: Risk, outstanding amount
+
+## Session Telemetry
+
+Coding-agent sessions Agnes receives over OpenTelemetry.
+
+**Client Identity**:
+Who a coding-agent client says it is — an account id, an e-mail, or an install id — recorded when a session arrives with a shared token. An admin assigns it to an account.
+_Avoid_: user, device
+
+**Claimed Owner**:
+The account a session is attributed to on a client's word (an e-mail sent with a shared token), not on a person's own token. Replaced when the person's own token or upload arrives.
+_Avoid_: verified owner, assumed owner
+
+**Telemetry Token**:
+A token that only the session telemetry endpoint accepts. The only token that may never expire.
+_Avoid_: OTEL key, ingest key
 
 ## Access
 

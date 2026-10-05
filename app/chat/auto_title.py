@@ -329,9 +329,10 @@ def _generate_title_sync(
     model = _TITLE_MODEL
     try:
         if vertex is not None:
-            from connectors.llm.vertex_provider import to_vertex_model_id
+            from connectors.llm.vertex_provider import to_vertex_model_id, vertex_region_for_model
 
-            client = anthropic.AnthropicVertex(project_id=vertex[0], region=vertex[1], timeout=8.0)
+            region = vertex_region_for_model(_TITLE_MODEL, vertex[1])
+            client = anthropic.AnthropicVertex(project_id=vertex[0], region=region, timeout=8.0)
             model = to_vertex_model_id(_TITLE_MODEL)
         elif auth_token:
             client = anthropic.Anthropic(

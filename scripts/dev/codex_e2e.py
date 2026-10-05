@@ -553,6 +553,49 @@ def main() -> int:
                 usage=usage[:2],
             )
 
+        before = {p.name for p in sessions_dir.glob("codex-*.jsonl")} if sessions_dir.exists() else set()
+        late = FakeModel(
+            ROOT / "model-late-private",
+            [
+                {"type": "custom_tool_call", "name": "exec", "input": shell_call("sleep 25")},
+                {"type": "custom_tool_call", "name": "exec", "input": shell_call("agnes mark-private")},
+            ],
+        )
+        late_run = codex(
+            "exec",
+            "--skip-git-repo-check",
+            "--dangerously-bypass-hook-trust",
+            *late.flags(),
+            "think about salaries, then make this private",
+            cwd=WS,
+            timeout=240,
+        )
+        late.stop()
+        late_ids = [
+            i for i in (WS / ".claude" / "agnes-sessions-private.txt").read_text().split() if i not in private_ids
+        ]
+        late_name = f"codex-{late_ids[0]}.jsonl" if late_ids else ""
+        ledger = (WS / ".claude" / "agnes-sessions-uploaded.txt").read_text()
+        time.sleep(10)
+        on_server_now = {p.name for p in sessions_dir.glob("codex-*.jsonl")} if sessions_dir.exists() else set()
+        retracted_log = WS / ".claude" / "agnes-sessions-retracted.txt"
+        record(
+            "private: a session uploaded at its start and marked private later is removed from the server",
+            late_run.returncode == 0
+            and bool(late_name)
+            and late_name[: -len(".jsonl")] in ledger
+            and late_name not in on_server_now
+            and late_name not in before
+            and retracted_log.exists()
+            and late_name[: -len(".jsonl")] in retracted_log.read_text(),
+            rc=late_run.returncode,
+            session=late_name,
+            uploaded_before_marking=late_name[: -len(".jsonl")] in ledger,
+            on_server=sorted(on_server_now),
+            tail=(late_run.stdout + late_run.stderr)[-300:],
+        )
+        private_ids = private_ids + late_ids
+
         pushed = agnes("push", "--quiet", "--client", "codex", timeout=120)
         on_server = sorted(p.name for p in sessions_dir.glob("codex-*.jsonl")) if sessions_dir.exists() else []
         record(

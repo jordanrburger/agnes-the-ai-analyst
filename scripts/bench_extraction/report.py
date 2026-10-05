@@ -57,6 +57,7 @@ def score_per_document(
                 ]
                 for bucket in ("nodes", "edges")
             }
+            doc_truth["planted_elements"] = truth.get("planted_elements") or {}
             doc_truth["prepared_false_claims"] = [
                 claim for claim in truth.get("prepared_false_claims") or [] if claim.get("doc_id") == doc.doc_id
             ]
@@ -71,6 +72,10 @@ def _evidence_cell(board: Scoreboard) -> str:
     if not board.evidence_count:
         return "no citations"
     return f"{board.evidence_validity:.3f} ({board.evidence_count} cited)"
+
+
+def _optional_cell(value: float | None, digits: int = 3) -> str:
+    return "n/a" if value is None else f"{value:.{digits}f}"
 
 
 def _trap_cell(board: Scoreboard) -> str:
@@ -125,6 +130,25 @@ def write_report(
                 lines.append(
                     f"- **{name}**: " + ", ".join(f"{a}={v:.2f}" for a, v in sorted(boards[name].attr_accuracy.items()))
                 )
+
+    lines += [
+        "",
+        "## Entity resolution",
+        "",
+        "ER is `(1 - under-merge) * (1 - over-merge)`: 1.000 means the planted trap was resolved and no two",
+        "different truth entities were collapsed. Purity, conflict rate (per 1000 docs) and orphan rate are the",
+        "EQ9 measures from `scripts/eval/metrics.py`.",
+        "",
+        "| model | ER | under-merge | over-merge | purity | conflicts/1000 docs | orphan rate |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for name in sorted(boards):
+        b = boards[name]
+        lines.append(
+            f"| {name} | {b.er_collapse:.3f} | {b.er_under_merge:.3f} | {b.er_over_merge:.3f} | "
+            f"{_optional_cell(b.er_purity)} | {_optional_cell(b.er_conflict_rate_per_1000_docs, 1)} | "
+            f"{_optional_cell(b.er_orphan_rate)} |"
+        )
 
     if per_document:
         lines += [
