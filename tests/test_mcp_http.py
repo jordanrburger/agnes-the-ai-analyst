@@ -664,6 +664,17 @@ class TestToolRegistration:
             "agent_run_report_outcome",
             "wallet_overview",
             "wallet_purchases",
+            "wallet_purchase",
+            "wallet_reconciliation",
+            "wallet_ledger",
+            "wallet_exposure",
+            "wallet_mandates",
+            "wallet_funding_users",
+            "wallet_spend_trend",
+            "wallet_top_spend",
+            "wallet_agents",
+            "wallet_mandate",
+            "wallet_notice",
             "wallet_access_overview",
             "wallet_paid_fetch",
             "wallet_status",
@@ -2380,4 +2391,3 @@ class TestCollectionGetBudget:
         }
         out = self._get(mod, detail, files_page)
         assert out["files_next_offset"] is None
-

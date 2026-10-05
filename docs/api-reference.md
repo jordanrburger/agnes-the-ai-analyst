@@ -3067,69 +3067,202 @@ purchases.
 
 ### `/api/v1/wallet/allowances` and `/api/v1/wallet/mandates` - Spending Allowances and Mandates
 
-Finance (an admin or an Agent Wallet grant holder) sets each user's Spending
-Allowance; a user then gives one agent a Spending Mandate drawn from it.
-Amounts are decimal USD strings (at most 6 decimals). Writes need a human
-credential (an interactive session or your own full-surface PAT); an agent or
-stack-surface credential gets 403. Creating a mandate is off (404) while the
-`wallet` switch is off; listing and revoking keep working. Never MCP-exposed.
-`PUT /allowances/{user_id}` takes a user id or an email (`404 user_not_found` when
-neither matches); `GET /allowances` returns each allowance with the person's
-`email` and `name`. Answers `501 requires_postgres_backend` on DuckDB.
+A wallet manager (an admin or a holder of the Agent Wallet `default` grant) sets
+each user's Spending Allowance; a user then gives one agent a Spending Mandate
+drawn from it. Amounts are decimal USD strings (at most 6 decimals). Writes need
+a human credential (an interactive session or your own full-surface PAT); an
+agent or stack-surface credential gets 403. Creating a mandate is off (404) while
+the `wallet` switch is off; listing and revoking keep working. Never MCP-exposed.
+`PUT /allowances/{user_id}` takes a user id or an email (`404 user_not_found`
+when neither matches) and `{daily_usd, monthly_usd, frozen, frozen_reason?}`;
+freezing a person who is not frozen yet needs `frozen_reason` (`422
+reason_required`). An edit sends the `updated_at` it started from as
+`expected_updated_at`; when the allowance changed since, the write is `409
+allowance_changed` instead of reverting the other change. `PUT
+/allowances/{user_id}/freeze` (`agnes admin wallet allowance freeze|unfreeze`)
+takes `{frozen, reason?}` and changes only the freeze (a reason is required to
+freeze, `404 allowance_not_found` for a person without an allowance). Both return `{before, after, exposure_before, exposure}`, where
+`before` and `after` carry the person as `{id, name, email, deleted}`, who froze
+them and why, and the two exposures are the person's Remaining Exposure just
+before and after the change, each with its own `as_of`. `GET /allowances` (manager or Finance Reader) adds `used_today_usd`,
+`pending_today_usd`, `used_month_usd` and `pending_month_usd`, counted by
+reservation date in UTC. `DELETE /mandates/{mandate_id}` (optional `reason`
+query parameter) is for the mandate's own Funding User; a manager revoking
+someone else's mandate gets `403 finance_revocation_required` and uses the
+finance revocation below. Answers `501 requires_postgres_backend` on DuckDB.
+
+`GET /finance/mandates` (manager or Finance Reader; `status`
+`active|revoked|expired`, `user_id`, `agent_id`, `cursor`, `limit` 1..200
+default 50) returns `{mandates, next_cursor, last_page, total, as_of}`; each
+mandate carries its usage in its `usage_window` (the current UTC month for a
+monthly mandate, its lifetime otherwise) and its `effective_limits` (allowance
+remainders, per-purchase cap, wallet availability). A cursor used under other
+filters is `422 invalid_cursor`. `PUT /finance/mandates/{mandate_id}/revocation`
+(manager, human credential) takes `{reason}` (`422 reason_required`), returns
+`{before, after, exposure_before, exposure}` (the mandate's Remaining Exposure
+before and after, each with its own `as_of`), and answers `404 mandate_not_found` or `409
+mandate_not_active`. `GET /people` (manager, human credential; `q` of at least 2
+characters, `limit` 1..10) searches active people to assign an allowance to;
+`GET /finance/funding-users` (manager or Finance Reader, same parameters) finds
+only people who hold an allowance or funded a purchase. Both return people as
+`{id, name, email, deleted}`. `GET /finance/people/{user_id}` (manager or
+Finance Reader) returns one person by id when they appear on wallet records:
+an allowance holder, a mandate's or purchase's Funding User, or a person
+recorded acting on an allowance, mandate, wallet, Merchant or notice; anyone
+else is `404 user_not_found`. The /wallet person page uses it. The reads are
+on MCP as `wallet_mandates` and `wallet_funding_users`; `/people`,
+`/finance/people/{user_id}` and the writes are never MCP-exposed.
 
 - /api/v1/wallet/allowances
 - /api/v1/wallet/allowances/{user_id}
+- /api/v1/wallet/allowances/{user_id}/freeze
 - /api/v1/wallet/mandates
 - /api/v1/wallet/mandates/{mandate_id}
+- /api/v1/wallet/finance/mandates
+- /api/v1/wallet/finance/mandates/{mandate_id}/revocation
+- /api/v1/wallet/people
+- /api/v1/wallet/finance/people/{user_id}
+- /api/v1/wallet/finance/funding-users
 
-### `/api/v1/wallet/overview`, `/finance/purchases`, `/merchants`, `/notices`, `/freeze` - Agent Wallet finance
+### `/api/v1/wallet/overview`, `/finance/*`, `/merchants`, `/notices`, `/freeze` - Agent Wallet finance
 
-Finance (an admin or an Agent Wallet grant holder) watches and controls the
-wallet; every route needs the grant and none is gated by the `wallet` switch.
-`GET /overview` returns `{address, network, status, balance_usd,
-balance_error, outstanding_usd, settled_today_usd, settled_month_usd,
-signed_count, scan_cursor_block, scan_halted_reason}`: `balance_usd` is the
-on-chain USDC balance and is `null` with `balance_error` `not_configured` or
-`chain_unavailable` when the chain cannot be read, or `chain_mismatch` when the
-RPC URL answers for a different chain than the wallet's network; `outstanding_usd` is
-reserved plus signed, the settled figures count a purchase in the UTC day or
-month it was reserved in. `GET /finance/purchases` lists Wallet Purchases
-newest first across every user (`user_id`, `agent_id`, `merchant_id`,
-`mandate_id`, `state`, `since`, `until` (exclusive), `limit` 1..1000 default
-100), each row carrying the `network` of the wallet that paid it, its `kind`
-(`fetch` or `access`, a Purchased Access), and the `response_size` and
-`response_sha256` of the delivered response (an access purchase keeps no body
-or headers); `format=csv` returns `text/csv` with `reserved_at, funding user,
-agent, session, turn, merchant, url, purpose, amount_usd, state, tx_hash,
-response_status, kind, response_size, response_sha256`, cells
-that start with `=`, `+`, `-` or `@` prefixed with `'`. `GET /merchants` lists
-Merchants, each with `spent_today_usd` and `spent_month_usd` (settled, same UTC
-windows as the overview) and `outstanding_usd` (reserved plus signed). `GET
-/notices` (`limit` 1..500 default 50, optional `kind`, optional exclusive keyset cursor `before` plus `before_id`: the `created_at` and `id` of the last notice of the previous page) returns `{notices: [{id,
-kind, title, message, created_at, delivered_at}]}`, every notice delivered or
-not, newest first; it is the lasting record of the alerts, since in-app delivery
-reaches only people online at the time and email needs a mail server. `PATCH /merchants/{merchant_id}` takes `{status:
-observed|blocked|promoted, reason?, daily_usd?, monthly_usd?}` (`reason`
-required to block, both amounts to promote), and `POST /freeze` and
-`POST /unfreeze` switch the wallet between `active` and `frozen` (`409` when it
-is already there). `POST /resume-scan` (optional body `{wallet_id}`, default
-the live wallet) clears a halted reconciliation after someone checked the
-chain; the next run re-validates the scan cursor. It answers `409
-scan_not_halted` when the wallet is not halted and `404` when there is no such
-wallet; while a wallet is halted every new purchase is refused with
-`wallet_halted`. The writes need a human credential. A key rotation while the
-wallet is frozen creates the new wallet frozen. Reads are on MCP as
-`wallet_overview` and `wallet_purchases`; the writes are never MCP-exposed.
-Answers `501 requires_postgres_backend` on DuckDB.
+Reads and exports need a wallet manager (an admin or a holder of the Agent
+Wallet `default` grant) or a Finance Reader (the `finance-read` grant); the
+controls need a manager with a human credential. None is gated by the `wallet`
+switch, and every route answers `501 requires_postgres_backend` on DuckDB. All
+dates are UTC ISO-8601 and `until` is exclusive. A figure that cannot be
+computed is `null` with a reason, never zero.
+
+`GET /overview` returns the wallet's `address`, `network`, `status` with who
+changed it and why, `current` (ledger balance, pending, signed subset and
+available, all from one snapshot with its `as_of`), `chain` (the on-chain USDC
+balance with its `observed_at`, or `null` with `error` `not_configured`,
+`chain_unavailable` or `chain_mismatch`), `reconciliation` (`current`,
+`delayed` or `halted`), `settled_today_usd` and `settled_month_usd` (by
+reservation date), `last_deposit`, live `attention` conditions and
+`can_control`.
+
+`GET /finance/purchases` (`user_id`, `agent_id`, `merchant_id`, `mandate_id`,
+repeatable `state`, `since`, `until`, `sort` `reserved_at|amount`, `order`,
+`cursor`, `limit` 1..200 default 50) returns `{purchases, next_cursor,
+last_page, total, applied_filters, sort, order, timezone, as_of}`; each row
+names its Funding User and agent as `{id, name, deleted}` references, its
+`delivery_outcome`, its `kind` (`fetch` or `access`, a Purchased Access), and
+the `response_size` and `response_sha256` of the delivered response (an access
+purchase keeps no body or headers). `format=csv` streams every matching row from one snapshot,
+with the snapshot time in `X-Export-As-Of`; cells that start with `=`, `+`, `-`
+or `@` are prefixed with `'`. `GET /finance/purchases/{purchase_id}` adds the
+mandate, a timeline of lifecycle events (`at: null` when the time was not
+recorded), the settlement with its block and explorer link, delivery details
+and technical fields (`404 purchase_not_found`).
+
+`GET /finance/reconciliation` (`since`, `until`, default the current UTC month)
+returns the period's cash by chain date (`opening_usd`, deposits, settled and
+unexplained outflows, `closing_ledger_usd`, the count of entries dated by
+recording time, and a bridge from reservation-date spending) apart from the
+`current` figures and the chain balance (`404 wallet_not_provisioned` without
+a wallet). `period.complete` is true only once the period has ended and
+reconciliation has read the chain through its end; `period.reconciled_through`
+is the time of the last block it read. `current.unreconciled_difference_usd`
+(chain minus ledger) is given only while reconciliation is current, otherwise it
+is null and `unreconciled_difference_unknown_reason` says why
+(`reconciliation_not_current`, `chain_balance_unknown`, `ledger_balance_unknown`);
+pending purchases and deposits not yet read explain a non-zero value. `GET
+/finance/ledger` (`since`, `until`, `kind`, `cursor`, `limit` 1..200) returns
+journal entries newest chain date first, each with `occurred_at`, `recorded_at`
+and `time_basis`. Paging is a live view: an entry recorded later with an earlier
+chain date can land on a page already read; `format=csv` streams every entry
+from one snapshot like the purchases export and is the complete record. A
+server streams at most `wallet.export_max_concurrent` CSV exports at once (more
+are `429 export_busy` with `Retry-After`), and an export that waits longer than
+`wallet.export_timeout_seconds` on a database read or a stalled download is cut
+off. `GET
+/finance/exposure` (`scope` `wallet|user|mandate|merchant`, `id`, required
+except for the wallet) returns the Remaining Exposure of that scope with its
+`as_of` (`404 exposure_scope_not_found`).
+
+`GET /merchants` lists Merchants with spend, `purchase_count`,
+`settled_count`, the agent that first used them and who last changed their
+status. `GET /notices` (`limit` 1..500 default 50, optional `kind`, keyset
+cursor `before` plus `before_id`) returns `{notices}`, each with `severity`,
+`incident_key` and the related record, newest first.
+
+`PATCH /merchants/{merchant_id}` takes `{status: observed|blocked|promoted,
+reason?, daily_usd?, monthly_usd?}` (`reason` required to block, both amounts to
+promote). `POST /freeze` and `POST /resume-scan` take `{reason}` (`422
+reason_required`), `POST /unfreeze` takes an optional `reason` (`resume-scan`
+also an optional `wallet_id`, default the live wallet); a reason longer than
+500 characters is `422 reason_too_long`. Freeze and unfreeze answer `409` when
+the wallet is already there; resume-scan answers `409 scan_not_halted` when it
+is not halted, and while a wallet is halted every new purchase is refused with
+`wallet_halted`. Every control returns `{before, after, exposure_before,
+exposure, after_is_current}` and is audited with the actor, the reason and the
+before and after state. A key rotation while the wallet is frozen creates the
+new wallet frozen. Reads are on MCP as `wallet_overview`, `wallet_purchases`,
+`wallet_purchase`, `wallet_reconciliation`, `wallet_ledger` and
+`wallet_exposure`; the controls are never MCP-exposed.
 
 - /api/v1/wallet/overview
 - /api/v1/wallet/finance/purchases
+- /api/v1/wallet/finance/purchases/{purchase_id}
+- /api/v1/wallet/finance/reconciliation
+- /api/v1/wallet/finance/ledger
+- /api/v1/wallet/finance/exposure
 - /api/v1/wallet/merchants
 - /api/v1/wallet/merchants/{merchant_id}
 - /api/v1/wallet/notices
 - /api/v1/wallet/freeze
 - /api/v1/wallet/unfreeze
 - /api/v1/wallet/resume-scan
+
+### `/api/v1/wallet/finance/trend`, `/top`, `/agents`, mandate and notice detail, `/notice-settings` - Agent Wallet trends and notice workflow
+
+The reads need a wallet manager or a Finance Reader, the notice workflow needs
+a manager with a human credential, and `/notice-settings` needs only a human
+credential. Every route answers `501 requires_postgres_backend` on DuckDB.
+
+`GET /finance/trend` (`since`, `until` as UTC days, default the 30 days ending
+tomorrow, at most 366; `basis` `reservation|chain`) returns `{basis, timezone,
+as_of, since, until, previous_since, previous_until, days, total_usd,
+pending_total_usd, previous_total_usd, change_pct, current_period_complete,
+recorded_basis_entries, previous_recorded_basis_entries,
+reconciled_through_block, scan_checked_at}`; every day is listed and a day
+without purchases is zero. The reservation basis carries pending spend and
+nulls the chain-only fields; the chain basis has no pending figure and counts,
+per period, settlements dated only by their recording time. `change_pct` is
+`null` without a previous total, and `current_period_complete` is false while
+the period includes today. `GET /finance/top` (`dimension`
+`merchant|person|agent`, `since`, `until`, `limit` 1..20 default 5) ranks by
+settled, then pending spend, then id; `purchase_count` counts settled and
+pending purchases. `GET /finance/agents` (`q`, `limit` 1..200) lists the agents
+that made a purchase or hold a Spending Mandate as `{id, name, deleted}`. `GET
+/finance/mandates/{mandate_id}` returns one Spending Mandate with its usage in
+the current window (`404 mandate_not_found`).
+
+`GET /notices/{notice_id}` returns one notice with `status`
+(`open|acknowledged|resolved`), who acknowledged and resolved it and when, the
+resolution note and `incident_key` (`404 notice_not_found`); `GET /notices`
+also takes `status`. `PUT /notices/{notice_id}/acknowledgement` and `PUT
+/notices/{notice_id}/resolution` (`{note}`, 1..1000 characters, `422
+note_required` / `note_too_long`) return `{before, after, after_is_current}`,
+answer `409 notice_already_acknowledged` / `notice_already_resolved`, and are
+audited with the actor and the before and after state; neither hides the live
+condition a notice reports. The overview's `attention_truncated` says when
+older open notices were left out of `attention`. `GET`/`PUT /notice-settings`
+(`{email_mode: all|urgent|none}`, `422 invalid_email_mode`) read and set the
+caller's own email preference and return `{email_mode, eligible_for,
+email_available, explanation}`. Reads are on MCP as `wallet_spend_trend`,
+`wallet_top_spend`, `wallet_agents`, `wallet_mandate` and `wallet_notice`; the
+notice workflow and the settings are never MCP-exposed.
+
+- /api/v1/wallet/finance/trend
+- /api/v1/wallet/finance/top
+- /api/v1/wallet/finance/agents
+- /api/v1/wallet/finance/mandates/{mandate_id}
+- /api/v1/wallet/notices/{notice_id}
+- /api/v1/wallet/notices/{notice_id}/acknowledgement
+- /api/v1/wallet/notices/{notice_id}/resolution
+- /api/v1/wallet/notice-settings
 
 ### `/api/v1/wallet/purchases` and `/api/v1/wallet/status` - Wallet Purchases (agents only)
 
@@ -3236,7 +3369,7 @@ sharing_locked`, a revoked access `403 access_revoked`, and a malformed value
 (`agnes wallet access usage`) returns `{access_id, group_by, since, rows:
 [{key, total, started, ok, denied, upstream_error, timeout, cancelled,
 unknown}]}` to the access's managers and to finance (the Agent Wallet grant
-with a human credential). A recipient gets `403 not_access_manager`; anyone
+or the `finance-read` grant, with a human credential). A recipient gets `403 not_access_manager`; anyone
 else gets `404 access_not_found`. Rows
 never carry arguments, results or credentials.
 
@@ -3275,7 +3408,8 @@ row takes its credential kind from the server and stores the
 ### `/api/v1/wallet/finance/access` - Purchased Access for finance
 
 Finance (an Admin or a holder of the Agent Wallet grant) sees and controls
-every Purchased Access. None of these routes is gated by the `wallet` switch,
+every Purchased Access; a Finance Reader (the `finance-read` grant) reads the
+list and the usage, JSON or CSV, and every write refuses it with `403`. None of these routes is gated by the `wallet` switch,
 the writes need a human credential, an agent credential is refused, and every
 route answers `501 requires_postgres_backend` on DuckDB. Errors are `{error,
 detail?}`.
@@ -3310,21 +3444,28 @@ overlap; `note` says so, and in the CSV it is the first row.
 revoke`) takes `{reason}` and revokes the access for good: the next call is
 `403 access_revoked`, its MCP source is disabled, and no sharing change or
 renewal undoes it. Revoking again returns the view unchanged. The reason is
-kept on the access, never in the audit record.
+kept on the access, and the audit record carries who revoked it, the reason
+and the state before and after, like every wallet control.
 
 `PUT /finance/access/{access_id}/sharing` (`agnes admin wallet access narrow`)
-takes `{sharing: [...]}`, narrows and locks in one step, and returns the view.
+takes `{sharing: [...], reason}`, narrows and locks in one step, and returns the view.
 Widening is `403 finance_can_only_narrow`, a revoked access `409
 access_revoked`, a malformed value `422 invalid_sharing`. While locked, a
 manager may narrow but widening is `403 sharing_locked`.
-`DELETE /finance/access/{access_id}/sharing-lock` (`agnes admin wallet access
+`DELETE /finance/access/{access_id}/sharing-lock?reason=...` (`agnes admin wallet access
 unlock`) lifts the lock (`204`; a revoked access is `409 access_revoked`).
 
 `POST /finance/access/{access_id}/provisioning` (`agnes admin wallet access
-reprovision`) re-runs provisioning from the Merchant's captured response and
-moves no money. It is `409 nothing_to_reprovision` when nothing paid is
+reprovision`) takes `{reason}`, re-runs provisioning from the Merchant's captured
+response and moves no money. It is `409 nothing_to_reprovision` when nothing paid is
 waiting, `409 renewal_in_flight` while a generation is being provisioned, and
 `409 access_revoked` for a revoked access.
+
+Narrow, unlock and reprovision each need a reason (`422 reason_required`) and,
+like revoke, are audited with the reason and the state before and after. Every
+wallet control writes its audit record in the same transaction as the change:
+when the record cannot be written the change is rolled back and the call answers
+`503 control_audit_failed`.
 
 `POST /finance/access/{access_id}/test-calls` (`agnes admin wallet access
 test`) takes `{tool, arguments}` and calls one read-only tool through the same
@@ -3451,6 +3592,19 @@ backend required (typed 501 on DuckDB). See `docs/auth-sso-entra.md`.
 - /api/admin/sso/test-config
 - /api/admin/sso/identities
 - /api/admin/sso/identities/{user_id}
+
+### `/api/admin/group-sources/okta` — Okta group source (runtime-configured)
+
+Reads each user's groups from the Okta API with a service app. Admin only; Postgres app-state only
+(`501 requires_postgres_backend` otherwise). The signing key is generated server-side and never returned.
+
+- /api/admin/group-sources/okta
+- /api/admin/group-sources/okta/config
+- /api/admin/group-sources/okta/key
+- /api/admin/group-sources/okta/test
+- /api/admin/group-sources/okta/state
+- /api/admin/group-sources/okta/bindings
+- /api/admin/group-sources/okta/bindings/{user_id}
 
 ### `/api/admin/db` — Database state and migration
 
@@ -4113,7 +4267,7 @@ from MCP (`artifact_*`, `design_system_*`, `admin_artifacts_*`) — see the
 CLI cheat sheet and MCP tool table in `docs/artifacts.md`. The
 browser-only routes are `embed-codes` (the compare modal's visual side-by-side and the chat's docked artifact frame) and `people` (the "Add person" sharing picker's type-ahead).
 
-- /api/artifacts — `GET` lists one page for the caller: `view=mine|shared|all|instance` (default `all`; `instance` is admin-only, `403 admin_required` otherwise), `q` (title, owner name/email, the caller's own tags, the head version's summary and keywords, the text of the head document and the artifact's recorded decisions (title, statement, rationale); ranked, with a `search_snippet` per row), `tag` (one of the caller's tags), `keyword` (one keyword of the head version, exact; `400 invalid_content` when over 40 characters), `owner` (exact `owner_user_id` — unlike `q`, never a name/email substring; an unknown id or one with nothing visible to the caller returns the same empty page, never `404`), `status`, `has_live_data`, `include_trashed`, `sort=updated|created|opens|title|relevance` (default `relevance` with `q`), `limit`/`offset`. Returns `{data, total, limit, offset, view}`; each row adds `owner_name`, `owner_email`, `via_group_ids` (the caller's groups it is reachable through, `everyone` for everyone-scoped/instance-wide), `open_comments`, `open_proposals`, `opens_total`/`opens_unique` (`null` unless readership is on and the caller is owner, manager or admin), `my_tags` and `head_summary`/`head_keywords`/`head_summary_source` (the head version's summary). `POST` creates; it and the version submit below accept optional `summary` (≤2000 characters) and `keywords` (≤20, each ≤40; trimmed, lower-cased, de-duplicated) for the new version — `400 invalid_content` over a bound. `GET /api/artifacts/{artifact_id}` adds the same three `head_*` fields. Also `id` (one exact artifact id, still subject to the caller's visibility), `agent` (exact creating-agent id), `made_by_agents` (the caller's own artifacts made by an agent) and `watching` (artifacts the caller watches); `keyword` matches the normalized topic. Each row adds `head_topics` (up to two), `access_label` (`only_owner`, `selected`, `everyone`, `public`) and `created_by_agent_name`. An agent or shared-session credential gets `400 person_only_filter` for `tag`, `watching` and `made_by_agents`.
+- /api/artifacts — `GET` lists one page for the caller: `view=mine|shared|all|instance` (default `all`; `instance` is admin-only, `403 admin_required` otherwise), `q` (title, owner name/email, the caller's own tags, the head version's summary and keywords, the text of the head document and the artifact's recorded decisions (title, statement, rationale); ranked, with a `search_snippet` per row), `tag` (one of the caller's tags), `keyword` (one keyword of the head version, exact; `400 invalid_content` when over 40 characters), `owner` (exact `owner_user_id` — unlike `q`, never a name/email substring; an unknown id or one with nothing visible to the caller returns the same empty page, never `404`), `status`, `has_live_data`, `include_trashed`, `sort=updated|created|opens|title|relevance` (default `relevance` with `q`), `limit`/`offset`. Returns `{data, total, limit, offset, view}`; each row adds `owner_name`, `owner_email`, `via_group_ids` (the caller's groups it is reachable through, `everyone` for everyone-scoped/instance-wide), `open_comments`, `open_proposals`, `opens_total`/`opens_unique` (`null` unless readership is on and the caller is owner, manager or admin), `my_tags` and `head_summary`/`head_keywords`/`head_summary_source` (the head version's summary). `POST` creates; it and the version submit below accept optional `summary` (≤2000 characters) and `keywords` (≤20, each ≤40; trimmed, lower-cased, de-duplicated) for the new version — `400 invalid_content` over a bound. `GET /api/artifacts/{artifact_id}` adds the same three `head_*` fields. Also `id` (one exact artifact id, still subject to the caller's visibility), `agent` (exact creating-agent id), `made_by_agents` (the caller's own artifacts made by an agent) and `watching` (artifacts the caller watches); `keyword` matches the normalized topic. Each row adds `head_topics` (up to two), `access_label` (`only_owner`, `selected`, `everyone`, `public`) and `created_by_agent_name`, and `capabilities` (`{edit, share, ask_agnes}`: the caller may change the artifact's settings, may change who can open it, and the instance allows Ask Agnes in artifacts). An agent or shared-session credential gets `400 person_only_filter` for `tag`, `watching` and `made_by_agents`.
 - /api/artifacts/facets — `GET` the counts behind the list sidebar, under the same filters as `GET /api/artifacts` (`view=instance` stays admin-only, `403 admin_required`): `{status: {draft, final, trashed}, topics: [{topic, count}] (top 20, per distinct artifact), owners: [{user_id, name, count}], agents: [{agent_id, name, count}], made_by_my_agents, my_labels: [{tag, count}] | null, total}`. The `status` counts ignore `status` and `include_trashed`; every other count honours all filters, so a count equals the total paging returns with that value added as a filter. `my_labels` is the caller's private labels over the visible, filtered rows and is `null` for an agent or shared-session credential. CLI `agnes artifact facets [--json]`, MCP `artifact_facets`.
 - /api/artifacts/tags — `GET` the caller's own private tags with artifact counts.
 - /api/artifacts/people — `GET` type-ahead search for the "Add person" sharing picker: `q` (2-64 characters, trimmed, else `422 invalid_query`), `limit` (default and cap 10). Any signed-in human; 30 requests/minute/user (`429 rate_limited`). Returns `{data: [{user_id, email, name}]}`, restricted to active, non-service users and excluding the caller. Browser-only alongside `embed-codes` above — CLI/MCP grant flows take an email directly.

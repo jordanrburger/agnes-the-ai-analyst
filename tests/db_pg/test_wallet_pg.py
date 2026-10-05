@@ -79,8 +79,8 @@ def test_find_active_mandate_ignores_expired_and_revoked(repo, wallet):
     expired = _mandate(repo, wallet, expires_at=NOW - timedelta(seconds=1))
     assert repo.find_active_mandate("a1", None, "u1", NOW) is None
     live = _mandate(repo, wallet, session_id="s1")
-    assert repo.revoke_mandate(live["id"], "u1") is True
-    assert repo.revoke_mandate(live["id"], "u1") is False
+    assert repo.revoke_mandate(live["id"], "u1") is not None
+    assert repo.revoke_mandate(live["id"], "u1") is None
     assert repo.find_active_mandate("a1", "s1", "u1", NOW) is None
     assert repo.get_mandate(expired["id"])["status"] == "active"
     assert repo.get_mandate(live["id"])["status"] == "revoked"
@@ -155,8 +155,8 @@ def test_enqueue_notice_dedupes(repo):
 
 
 def test_allowance_upsert_roundtrip(repo):
-    created = repo.upsert_allowance("u1", 100, 1000, False, "admin")
-    updated = repo.upsert_allowance("u1", 200, 2000, True, "admin2")
+    _, created = repo.upsert_allowance("u1", 100, 1000, False, "admin")
+    _, updated = repo.upsert_allowance("u1", 200, 2000, True, "admin2")
     assert updated["id"] == created["id"]
     assert repo.get_allowance("u1")["daily_atomic"] == 200
     assert repo.get_allowance("u1")["frozen"] is True
@@ -221,11 +221,11 @@ def test_mandate_lookup_and_standing_check_ignore_retired_wallets(repo, wallet):
 
 
 def test_freeze_survives_key_delete_and_set(repo, wallet):
-    assert repo.transition_live_wallet("active", "frozen")[1] is True
+    assert repo.transition_live_wallet("active", "frozen")[2] is True
     repo.retire_live_wallet()
     successor = repo.create_wallet("0x" + "ee" * 20, "base-sepolia", ASSET)
     assert successor["status"] == "frozen"
-    assert repo.transition_live_wallet("frozen", "active")[1] is True
+    assert repo.transition_live_wallet("frozen", "active")[2] is True
     repo.retire_live_wallet()
     assert repo.create_wallet("0x" + "ff" * 20, "base-sepolia", ASSET)["status"] == "active"
 

@@ -53,6 +53,17 @@ _COHORT: dict[str, tuple[str, str]] = {
     # search/neighbors/claims siblings on all three surfaces.
     "/api/v1/wallet/overview": ("admin wallet overview", "wallet_overview"),
     "/api/v1/wallet/finance/purchases": ("admin wallet purchases", "wallet_purchases"),
+    "/api/v1/wallet/finance/purchases/{purchase_id}": ("admin wallet purchase", "wallet_purchase"),
+    "/api/v1/wallet/finance/reconciliation": ("admin wallet reconciliation", "wallet_reconciliation"),
+    "/api/v1/wallet/finance/ledger": ("admin wallet ledger", "wallet_ledger"),
+    "/api/v1/wallet/finance/exposure": ("admin wallet exposure", "wallet_exposure"),
+    "/api/v1/wallet/finance/mandates": ("admin wallet mandates", "wallet_mandates"),
+    "/api/v1/wallet/finance/funding-users": ("admin wallet funding-users", "wallet_funding_users"),
+    "/api/v1/wallet/finance/trend": ("admin wallet trend", "wallet_spend_trend"),
+    "/api/v1/wallet/finance/top": ("admin wallet top", "wallet_top_spend"),
+    "/api/v1/wallet/finance/agents": ("admin wallet agents", "wallet_agents"),
+    "/api/v1/wallet/finance/mandates/{mandate_id}": ("admin wallet mandate show", "wallet_mandate"),
+    "/api/v1/wallet/notices/{notice_id}": ("admin wallet notice show", "wallet_notice"),
     "/api/v1/wallet/finance/access": ("admin wallet access list", "wallet_access_overview"),
     "/api/v1/wallet/finance/access/usage": ("admin wallet access usage", "wallet_access_overview"),
     "/api/v1/wallet/purchases": ("wallet buy", "wallet_paid_fetch"),
@@ -1482,11 +1493,38 @@ _EXEMPT: dict[str, str] = {
         "never MCP, per the standing 'spending-authority writes are "
         "human-only' exemption in CONTRIBUTING.md"
     ),
+    "/api/v1/wallet/finance/mandates/{mandate_id}/revocation": (
+        "Spending Mandate revocation by a wallet manager, with a required "
+        "reason — CLI-reachable via `agnes admin wallet mandate revoke`, never "
+        "MCP-exposed: spending authority; never MCP, per the standing "
+        "'spending-authority writes are human-only' exemption in "
+        "CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/people": (
+        "People directory for assigning a Spending Allowance — CLI-reachable "
+        "via `agnes admin wallet people`, manager-only with a human "
+        "credential and never MCP-exposed: it exists only to prepare a "
+        "Spending Allowance write, so it follows the standing "
+        "'spending-authority writes are human-only' exemption in "
+        "CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/finance/people/{user_id}": (
+        "Identity lookup behind the /wallet person page, so a person who "
+        "only acted on a wallet control or notice still resolves — no CLI command "
+        "or MCP tool: every Agent Wallet record the CLI and MCP return "
+        "already carries each person's name and email"
+    ),
     "/api/v1/wallet/allowances/{user_id}": (
         "Spending Allowance write — CLI-reachable via `agnes admin wallet "
         "allowance set`, never MCP-exposed: spending authority; never MCP, "
         "per the standing 'spending-authority writes are human-only' "
         "exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/allowances/{user_id}/freeze": (
+        "Spending Allowance freeze/unfreeze — CLI-reachable via `agnes admin "
+        "wallet allowance freeze|unfreeze`, never MCP-exposed: spending "
+        "authority; never MCP, per the standing 'spending-authority writes are "
+        "human-only' exemption in CONTRIBUTING.md"
     ),
     "/api/v1/wallet/mandates": (
         "Spending Mandate create and list — CLI-reachable via `agnes wallet "
@@ -1513,6 +1551,23 @@ _EXEMPT: dict[str, str] = {
         "finance people's lasting record of alerts the wallet already "
         "pushed to them in-app and by email; an agent reads its own budget "
         "through `wallet_status`"
+    ),
+    "/api/v1/wallet/notices/{notice_id}/acknowledgement": (
+        "Agent Wallet notice acknowledgement — CLI-reachable via `agnes admin "
+        "wallet notice ack`, never MCP-exposed: a human-only finance workflow "
+        "step that records who took the notice on; an agent reads the notice "
+        "through `wallet_notice`"
+    ),
+    "/api/v1/wallet/notices/{notice_id}/resolution": (
+        "Agent Wallet notice resolution — CLI-reachable via `agnes admin "
+        "wallet notice resolve --note`, never MCP-exposed: a human-only "
+        "finance workflow step that closes the notice with the person's note; "
+        "an agent reads the notice through `wallet_notice`"
+    ),
+    "/api/v1/wallet/notice-settings": (
+        "Personal Agent Wallet email preference — CLI-reachable via `agnes "
+        "admin wallet notice-settings`, never MCP-exposed: a human's own "
+        "delivery preference, read and set only with a human credential"
     ),
     "/api/v1/wallet/merchants/{merchant_id}": (
         "Merchant block, promote and reset — CLI-reachable via `agnes admin "
@@ -1612,6 +1667,52 @@ _EXEMPT: dict[str, str] = {
         "writes' standing exemption in CONTRIBUTING.md), and the GET "
         "enumerates the instance's auth posture (the 'operator "
         "security-posture diagnostics' standing exemption)"
+    ),
+    "/api/admin/group-sources/okta": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta status`, deliberately never MCP-exposed: "
+        "it enumerates the instance's auth posture (the 'operator "
+        "security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/config": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta set`, deliberately never MCP-exposed: "
+        "it reconfigures which directory this instance trusts to assign group "
+        "memberships and the credential it authenticates with (the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/key": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta new-key`, deliberately never MCP-exposed: "
+        "it reconfigures which directory this instance trusts to assign group "
+        "memberships and the credential it authenticates with (the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/test": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta test`, deliberately never MCP-exposed: "
+        "it enumerates the instance's auth posture (the 'operator "
+        "security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/state": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta enable` and `disable`, deliberately never MCP-exposed: "
+        "it reconfigures which directory this instance trusts to assign group "
+        "memberships and the credential it authenticates with (the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/bindings": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta bindings`, deliberately never MCP-exposed: "
+        "it enumerates the instance's auth posture (the 'operator "
+        "security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/bindings/{user_id}": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta unlink`, deliberately never MCP-exposed: "
+        "it reconfigures which directory this instance trusts to assign group "
+        "memberships and the credential it authenticates with (the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
     ),
     "/api/admin/sso/client-secret": (
         "external SSO client secret (write-only vault write) — CLI-reachable "

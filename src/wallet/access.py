@@ -32,6 +32,7 @@ from src.wallet.units import atomic_to_usd, usd_to_atomic
 if TYPE_CHECKING:
     from app.api.wallet_access_models import AccessGenerationView, AccessView, FinanceAccessView, GenerationOutcome
     from app.api.wallet_caller import WalletCaller
+    from src.wallet.control_audit import ControlAudit
 
 logger = logging.getLogger(__name__)
 
@@ -445,10 +446,10 @@ def _finance_names(
     return agents, people, groups
 
 
-def _claim_reprovision(access_id: str) -> tuple[dict[str, Any], str]:
+def _claim_reprovision(access_id: str, audit: ControlAudit | None = None) -> tuple[dict[str, Any], str]:
     repo = wallet_access_repo()
     target = _reprovision_target(access_id)
-    token = repo.claim_operation(target["id"], from_statuses={"failed"})
+    token = repo.claim_operation(target["id"], from_statuses={"failed"}, audit=audit)
     if token is None:
         access = repo.get_access(access_id)
         if access is not None and access["status"] == "revoked":
@@ -467,8 +468,10 @@ class ReprovisionFailed(Exception):
         self.reason = reason
 
 
-async def reprovision(access_id: str, by: WalletCaller, *, inner: Any = None) -> AccessView:
-    target, token = await asyncio.to_thread(_claim_reprovision, access_id)
+async def reprovision(
+    access_id: str, by: WalletCaller, *, inner: Any = None, audit: ControlAudit | None = None
+) -> AccessView:
+    target, token = await asyncio.to_thread(_claim_reprovision, access_id, audit)
     result = await provision(target["id"], token, inner=inner)
     await _sync(access_id)
     if result.status != "active":

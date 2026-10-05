@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import functools
 import io
 import logging
 from dataclasses import replace
@@ -21,14 +22,15 @@ from app.api.wallet_access_models import (
     AccessUsageRow,
     AccessView,
     FinanceAccessList,
+    FinanceSharingBody,
     FinanceUsageGroupBy,
+    ReasonBody,
     RevocationBody,
-    SharingBody,
 )
 from app.api.wallet_caller import WalletCaller, resolve_wallet_caller
 from app.api.wallet_finance import _csv_cell
 from app.api.wallet_purchases import WalletError
-from app.auth.access import require_resource_access
+from app.auth.access import WALLET_READ_IDS, require_any_resource_access, require_resource_access
 from app.auth.dependencies import require_human_credential
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
@@ -37,11 +39,14 @@ from src.wallet.access import ReprovisionFailed, access_view, finance_views, rep
 from src.wallet.access_adapters import adapter_for, adapter_tool
 from src.wallet.access_executor import execute
 from src.wallet.access_policy import finance_narrow, finance_revoke, finance_unlock, parse_sharing
+from src.wallet.control_audit import ControlAudit, ControlAuditFailed
 from src.wallet.refusals import Refusal, WalletRefused
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/wallet/finance", tags=["wallet-finance"])
+
+_wallet_reader = require_any_resource_access(ResourceType.WALLET, WALLET_READ_IDS)
 
 AccessStatusFilter = Literal["provisioning", "active", "provisioning_failed", "failed", "expired", "revoked"]
 _USAGE_COLUMNS = ("key", "total", "started", "ok", "denied", "upstream_error", "timeout", "cancelled", "unknown")
@@ -104,7 +109,7 @@ def _finance_list(
 
 @router.get(
     "/access",
-    dependencies=[Depends(require_resource_access(ResourceType.WALLET, "default"))],
+    dependencies=[Depends(_wallet_reader)],
     response_model=FinanceAccessList,
     responses={422: {"model": WalletError, "description": "Unknown Access Adapter."}},
 )
@@ -116,9 +121,9 @@ async def list_finance_access(
     offset: int = Query(0, ge=0, description="Accesses to skip; pass the previous page's next_offset"),
     caller: WalletCaller = Depends(resolve_wallet_caller),
 ):
-    """Every Purchased Access across all users, newest first, for finance (an Admin or a holder of the Agent
-    Wallet grant). Each carries the safe metadata, the finance lock and revocation, its Access Usage counted
-    per outcome, every credential generation (`outcome` labels a failed one as `failed_unpaid`,
+    """Every Purchased Access across all users, newest first, for finance (an Admin, a holder of the
+    Agent Wallet grant, or a Finance Reader). Each carries the safe metadata, the finance lock and revocation,
+    its Access Usage counted per outcome, every credential generation (`outcome` labels a failed one as `failed_unpaid`,
     `failed_paid` or `paid_lost_activation` — paid, but a newer generation became active first), and
     `reprovisionable` when finance can re-run provisioning. A balance that could not be read is `unknown`,
     never zero. Never a credential. Not gated by the `wallet` switch. Reached by `wallet_access_overview`
@@ -142,7 +147,7 @@ def _usage_csv(rows: list[dict[str, Any]], note: str | None) -> str:
 
 @router.get(
     "/access/usage",
-    dependencies=[Depends(require_resource_access(ResourceType.WALLET, "default"))],
+    dependencies=[Depends(_wallet_reader)],
     response_model=AccessUsageList,
 )
 async def get_finance_access_usage(
@@ -153,7 +158,7 @@ async def get_finance_access_usage(
     _caller: WalletCaller = Depends(resolve_wallet_caller),
 ):
     """Access Usage across every Purchased Access, counted per outcome and grouped by calling person,
-    agent, group, access or tool, as JSON or CSV. For finance. A call allowed through several groups
+    agent, group, access or tool, as JSON or CSV. For finance, including Finance Readers. A call allowed through several groups
     counts in each of them, so `group` totals overlap; the response's `note` (the CSV's first row) says
     so. Never carries arguments, results or credentials. Reached by `wallet_access_overview` and
     `agnes admin wallet access usage`."""
@@ -201,8 +206,8 @@ async def put_access_revocation(
     caller: WalletCaller = Depends(resolve_wallet_caller),
 ):
     """Revoke a Purchased Access for good: the next call is refused (`access_revoked`), its MCP source is
-    disabled, and no later sharing change or renewal undoes it. Revoking again changes nothing. The reason
-    is kept on the access, never in the audit record. Human credential required. Reached by
+    disabled, and no later sharing change or renewal undoes it. Revoking again changes nothing. The audit
+    record carries who revoked it, the reason and the state before and after. Human credential required. Reached by
     `agnes admin wallet access revoke`."""
     reason = body.reason.strip()
     if not reason:
@@ -211,8 +216,13 @@ async def put_access_revocation(
     if not await asyncio.to_thread(_exists, access_id):
         await _audit(actor, "wallet.access.revoke", access_id, {"refusal": Refusal.access_not_found.value})
         return _error(404, Refusal.access_not_found.value)
-    changed = await asyncio.to_thread(finance_revoke, access_id, actor["id"], reason)
-    await _audit(actor, "wallet.access.revoke", access_id, {"changed": changed})
+    audit = ControlAudit(
+        actor["id"], "wallet.access.revoke", "access", reason, resource=f"purchased_access:{access_id}"
+    )
+    try:
+        await asyncio.to_thread(functools.partial(finance_revoke, access_id, actor["id"], reason, audit=audit))
+    except ControlAuditFailed:
+        return _error(503, "control_audit_failed")
     return await asyncio.to_thread(access_view, access_id, caller)
 
 
@@ -229,25 +239,34 @@ async def put_access_revocation(
 )
 async def put_finance_access_sharing(
     access_id: AccessIdPath,
-    body: SharingBody,
+    body: FinanceSharingBody,
     actor: dict = Depends(require_human_credential),
     caller: WalletCaller = Depends(resolve_wallet_caller),
 ):
     """Narrow who may call a Purchased Access and lock it, in one step: `self`, `group:<id>` for groups it
-    is already shared with, or `everyone` only when it already is. Widening is refused
-    (`finance_can_only_narrow`). While locked, managers may still narrow but not widen until finance
-    unlocks it. Human credential required. Reached by `agnes admin wallet access narrow`."""
+    is already shared with, or `everyone` only when it already is, with a required `reason`
+    (`422 reason_required`). Widening is refused (`finance_can_only_narrow`). While locked, managers may still
+    narrow but not widen until finance unlocks it. The audit record carries the reason and the sharing before and
+    after. Human credential required. Reached by `agnes admin wallet access narrow`."""
+    reason = (body.reason or "").strip()
+    if not reason:
+        await _audit(actor, "wallet.access.narrow", access_id, {"refusal": "reason_required"})
+        return _error(422, "reason_required")
     try:
         spec = parse_sharing(body.sharing)
     except ValueError:
         return _error(422, Refusal.invalid_sharing.value, "sharing values are self, everyone or group:<id>")
     params = {"everyone": spec.everyone, "group_ids": sorted(spec.group_ids)}
+    audit = ControlAudit(
+        actor["id"], "wallet.access.narrow", "access_sharing", reason, resource=f"purchased_access:{access_id}"
+    )
     try:
-        await asyncio.to_thread(finance_narrow, access_id, spec, actor["id"])
+        await asyncio.to_thread(functools.partial(finance_narrow, access_id, spec, actor["id"], audit=audit))
     except WalletRefused as exc:
         await _audit(actor, "wallet.access.narrow", access_id, {**params, "refusal": exc.code.value})
         return _refused(exc)
-    await _audit(actor, "wallet.access.narrow", access_id, params)
+    except ControlAuditFailed:
+        return _error(503, "control_audit_failed")
     return await asyncio.to_thread(access_view, access_id, caller)
 
 
@@ -259,12 +278,18 @@ async def put_finance_access_sharing(
 )
 async def delete_access_sharing_lock(
     access_id: AccessIdPath,
+    reason: str | None = Query(None, max_length=500, description="Why the lock is lifted; kept in the audit"),
     actor: dict = Depends(require_human_credential),
     _caller: WalletCaller = Depends(resolve_wallet_caller),
 ):
-    """Lift finance's lock on a Purchased Access's sharing, so its managers may widen it again. Unlocking
-    an access that is not locked changes nothing. Human credential required. Reached by
+    """Lift finance's lock on a Purchased Access's sharing, so its managers may widen it again; `reason` is
+    required (`422 reason_required`). Unlocking an access that is not locked changes nothing. The audit record
+    carries the reason and the sharing before and after. Human credential required. Reached by
     `agnes admin wallet access unlock`."""
+    note = (reason or "").strip()
+    if not note:
+        await _audit(actor, "wallet.access.unlock", access_id, {"refusal": "reason_required"})
+        return _error(422, "reason_required")
     access = await asyncio.to_thread(wallet_access_repo().get_access, access_id)
     refusal = None
     if access is None:
@@ -274,8 +299,13 @@ async def delete_access_sharing_lock(
     if refusal is not None:
         await _audit(actor, "wallet.access.unlock", access_id, {"refusal": refusal.value})
         return _error(_STATUS[refusal], refusal.value)
-    changed = await asyncio.to_thread(finance_unlock, access_id)
-    await _audit(actor, "wallet.access.unlock", access_id, {"changed": changed})
+    audit = ControlAudit(
+        actor["id"], "wallet.access.unlock", "access_sharing", note, resource=f"purchased_access:{access_id}"
+    )
+    try:
+        await asyncio.to_thread(functools.partial(finance_unlock, access_id, audit=audit))
+    except ControlAuditFailed:
+        return _error(503, "control_audit_failed")
     return Response(status_code=204)
 
 
@@ -287,6 +317,7 @@ async def delete_access_sharing_lock(
 )
 async def post_access_provisioning(
     access_id: AccessIdPath,
+    body: ReasonBody | None = None,
     actor: dict = Depends(require_human_credential),
     caller: WalletCaller = Depends(resolve_wallet_caller),
 ):
@@ -295,10 +326,24 @@ async def post_access_provisioning(
     Merchant's response already captured and moves no money. Refused with `nothing_to_reprovision` when
     nothing paid is waiting (an unpaid failure, an active access, or a captured response past
     retention). A retry that does not activate the access answers `503 reprovision_failed` naming the
-    failure, and the access stays reprovisionable. Human credential required. Reached by
+    failure, and the access stays reprovisionable. A `reason` is required (`422 reason_required`); the audit
+    record of the retry carries it with the state before and after. Human credential required. Reached by
     `agnes admin wallet access reprovision`."""
+    reason = ((body.reason if body is not None else None) or "").strip()
+    if not reason:
+        await _audit(actor, "wallet.access.reprovision", access_id, {"refusal": "reason_required"})
+        return _error(422, "reason_required")
+    audit = ControlAudit(
+        actor["id"],
+        "wallet.access.reprovision",
+        "access_provisioning",
+        reason,
+        resource=f"purchased_access:{access_id}",
+    )
     try:
-        view = await reprovision(access_id, caller)
+        view = await reprovision(access_id, caller, audit=audit)
+    except ControlAuditFailed:
+        return _error(503, "control_audit_failed")
     except WalletRefused as exc:
         await _audit(actor, "wallet.access.reprovision", access_id, {"refusal": exc.code.value})
         return _refused(exc)

@@ -495,7 +495,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             {
                 "label": "Wallet",
                 "href": "/wallet",
-                "gloss": "Balance, purchases, merchants and allowances",
+                "gloss": "Balance, purchases, reconciliation and spending controls",
                 "match": ["/wallet"],
                 "when": "can_wallet",
             },
