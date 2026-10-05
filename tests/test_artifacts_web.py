@@ -2437,3 +2437,77 @@ def test_banner_link_carries_label_topic_owner_and_watching(web_client, owner_he
         '&amp;topic=pricing&amp;owner=u-1"'
     ) in text
     assert "live=1" not in text.split('id="preview-banner"', 1)[1].split("</", 1)[0]
+
+
+def test_content_systems_tab_is_on_every_artifacts_page(web_client, owner_headers):
+    for path in ("/artifacts", "/artifacts/design-systems", "/artifacts/content-systems"):
+        text = web_client.get(path, headers=owner_headers).text
+        assert 'href="/artifacts/content-systems"' in text, path
+        assert "Content systems (" in text, path
+
+
+def test_content_systems_gallery_lists_the_built_ins(web_client, owner_headers):
+    r = web_client.get("/artifacts/content-systems", headers=owner_headers)
+    assert r.status_code == 200
+    assert 'id="content-systems-grid"' in r.text
+    assert "agnes/data-report@" in r.text
+    assert "Built in" in r.text
+    assert "Open guide and example" in r.text
+    assert "/artifacts/content-systems/data-report" in r.text
+
+
+def test_content_systems_gallery_redirects_when_disabled(web_client, owner_headers, fake_config):
+    fake_config["enabled"] = False
+    r = web_client.get("/artifacts/content-systems", headers=owner_headers, follow_redirects=False)
+    assert r.status_code == 302
+
+
+def test_content_systems_add_modal_markup(web_client, owner_headers):
+    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
+    for needle in ('id="cs-add-btn"', 'id="cs-add-modal"', 'id="cs-add-prompt"', 'id="cs-add-copy"', "artifact-content-systems"):
+        assert needle in text, needle
+
+
+def test_content_system_detail_renders_guide(web_client, owner_headers):
+    r = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers)
+    assert r.status_code == 200
+    assert "Guide" in r.text and "Sections" in r.text and "Checklist" in r.text
+    assert "--content-system agnes/data-report@" in r.text
+
+
+def test_content_system_detail_by_ref(web_client, owner_headers):
+    r = web_client.get("/artifacts/content-systems/agnes/data-report@1", headers=owner_headers)
+    assert r.status_code == 200
+
+
+def test_content_system_detail_shows_example_when_present(web_client, owner_headers, monkeypatch):
+    monkeypatch.setattr("src.content_systems.starters.example_markdown", lambda slug: "# Acme Q3\n\nText.")
+    text = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers).text
+    assert 'id="cs-example-doc"' in text and 'id="cs-example-src"' in text
+    assert "A worked example: a fictional company" in text
+    assert 'id="cs-example-copy"' in text
+
+
+def test_content_system_detail_without_example_shows_guide_only(web_client, owner_headers, monkeypatch):
+    monkeypatch.setattr("src.content_systems.starters.example_markdown", lambda slug: None)
+    r = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers)
+    assert r.status_code == 200
+    assert 'id="cs-example-doc"' not in r.text
+
+
+def test_content_system_detail_unknown_is_404(web_client, owner_headers):
+    assert web_client.get("/artifacts/content-systems/no-such-thing", headers=owner_headers).status_code == 404
+
+
+def test_design_system_modal_leads_with_ai_guidance_and_keeps_the_form(web_client, owner_headers):
+    text = web_client.get("/artifacts/design-systems", headers=owner_headers).text
+    for needle in (
+        'id="ds-new-ai-prompt"',
+        'id="ds-new-ai-copy"',
+        "agnes design-system version",
+        'id="ds-new-slug"',
+        'id="ds-new-name"',
+        'id="ds-new-submit"',
+        "Or create an empty one",
+    ):
+        assert needle in text, needle

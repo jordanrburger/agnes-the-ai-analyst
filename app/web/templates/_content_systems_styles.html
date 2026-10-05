@@ -1,0 +1,47 @@
+<style>
+  .pub-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; width: 100%; }
+  .pub-toolbar__tabs { flex: 1 1 auto; min-width: 0; }
+  .pub-toolbar__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .csg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+  .csg-card {
+    display: flex; flex-direction: column; gap: 10px;
+    padding: 16px; background: var(--ds-surface);
+    border: 1px solid var(--ds-border); border-radius: var(--radius-xl);
+    transition: border-color var(--ds-motion-fast) var(--ds-ease-standard), box-shadow var(--ds-motion-fast) var(--ds-ease-standard);
+  }
+  .csg-card:hover { border-color: color-mix(in srgb, var(--ds-primary) 35%, var(--ds-border)); box-shadow: var(--ds-shadow-sm); }
+  .csg-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .csg-card__name { margin: 0; font-size: 15px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .csg-card__ref { display: inline-block; margin-top: 3px; font-size: 12px; color: var(--ds-text-muted); word-break: break-all; }
+  .csg-card__text { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ds-text-secondary); }
+  .csg-card__label { font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .csg-outline { margin: 0; padding-left: 18px; font-size: 13px; color: var(--ds-text-secondary); }
+  .csg-outline li { margin: 2px 0; }
+  .csg-outline li.is-conditional { color: var(--ds-text-muted); font-style: italic; }
+  .csg-card__foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--ds-border); font-size: 13px; }
+
+  .csg-section { margin-bottom: 28px; }
+  .csg-section h2 { margin: 0 0 10px; font-size: 16px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .csg-section h3 { margin: 16px 0 6px; font-size: 14px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .csg-section p, .csg-section li { font-size: 14px; line-height: 1.55; color: var(--ds-text-secondary); }
+  .csg-note { padding: 10px 14px; margin: 0 0 14px; font-size: 13px; color: var(--ds-text-secondary); background: var(--ds-accent-info-bg); border: 1px solid var(--ds-accent-info-line); border-radius: var(--radius-lg); }
+  .csg-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .csg-table th, .csg-table td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--ds-border); color: var(--ds-text-secondary); }
+  .csg-table th { color: var(--ds-text-primary); font-weight: var(--font-semibold); }
+  .csg-example { padding: 20px 24px; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--radius-xl); }
+  .csg-example img { max-width: 100%; }
+  .csg-example table { border-collapse: collapse; }
+  .csg-example th, .csg-example td { padding: 6px 10px; border: 1px solid var(--ds-border); }
+  .csg-raw summary { cursor: pointer; font-size: 13px; color: var(--ds-text-primary); }
+  .csg-raw pre { margin: 10px 0; padding: 12px; overflow: auto; max-height: 420px; font-size: 12px; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--radius-lg); white-space: pre-wrap; }
+  .csg-use code, .csg-card code { font-size: 12px; }
+
+  .pub-dialog .modal-card { width: min(560px, 94vw); }
+  .pub-dialog__err { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); border-radius: var(--ds-radius-btn); padding: 8px 10px; margin: 0 0 12px; font-size: 13px; }
+  .pub-dialog .ds-drawer__field { margin-bottom: 14px; }
+  .csg-prompt { width: 100%; font-family: inherit; font-size: 13px; line-height: 1.5; padding: 10px; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--radius-lg); resize: vertical; }
+  .csg-steps { margin: 0 0 14px; padding-left: 20px; font-size: 13px; line-height: 1.55; color: var(--ds-text-secondary); }
+  .csg-or { margin: 18px 0 10px; padding-top: 14px; border-top: 1px solid var(--ds-border); font-size: 14px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  @media (prefers-reduced-motion: reduce) { .csg-card { transition: none; } }
+</style>

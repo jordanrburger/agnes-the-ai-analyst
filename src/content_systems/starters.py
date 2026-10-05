@@ -122,6 +122,14 @@ def latest_versions() -> list[StarterVersion]:
     return [get(entry["slug"], entry["latest"]) for entry in manifest()["starters"]]
 
 
+def example_markdown(slug: str) -> str | None:
+    path = STARTERS_DIR / "examples" / f"{slug}.md"
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
 @lru_cache(maxsize=64)
 def get(slug: str, version: int) -> StarterVersion:
     entry = next((e for e in manifest()["starters"] if e["slug"] == slug), None)
