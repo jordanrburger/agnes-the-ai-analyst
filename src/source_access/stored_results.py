@@ -62,12 +62,6 @@ class StoredResultGate:
             else None
         )
 
-    @classmethod
-    def for_resolver(cls, resolver: Any) -> StoredResultGate:
-        from src.source_access.modes import ModeResolver
-
-        return (resolver or ModeResolver()).snapshot.stored_gate()
-
     def withholds(self, record: Any, *, bigquery_sourced: bool = True) -> bool:
         if not self.active:
             return False
@@ -169,7 +163,9 @@ def materialized_withheld(row: Mapping[str, Any] | None, *, resolver: Any = None
 
     if not is_materialized_bigquery(dict(row) if row else None):
         return False
-    gate = StoredResultGate.for_resolver(resolver)
+    from src.source_access.modes import ModeResolver
+
+    gate = (resolver or ModeResolver()).snapshot.stored_gate()
     if not gate.active:
         return False
     if gate.resolver.is_protected(row):
