@@ -258,6 +258,45 @@ locals {
     ),
   )
 
+  module_owned_secret_ids = toset(concat(
+    [
+      google_secret_manager_secret.jwt.secret_id,
+      google_secret_manager_secret.session.secret_id,
+      google_secret_manager_secret.postgres.secret_id,
+    ],
+    keys(local.artifacts_secret_env),
+  ))
+
+  runtime_env_destinations = {
+    for inst in local.all_instances :
+    inst.name => concat(
+      values(local.merged_runtime_secret_env[inst.name]),
+      values(var.runtime_secret_env_multiline),
+    )
+  }
+
+  runtime_env_quoted_helper_collisions = {
+    for name, destinations in local.runtime_env_destinations :
+    name => sort([for d in distinct(destinations) : d if contains(destinations, "${d}_QUOTED")])
+  }
+
+  runtime_env_invalid_destinations = {
+    for name, destinations in local.runtime_env_destinations :
+    name => sort([for d in distinct(destinations) : d if !can(regex("^[A-Za-z_][A-Za-z0-9_]*$", d))])
+  }
+
+  runtime_env_module_owned_secrets = {
+    for inst in local.all_instances :
+    inst.name => sort(tolist(setintersection(
+      toset(concat(
+        keys(var.runtime_secret_env),
+        keys(inst.runtime_secret_env),
+        keys(var.runtime_secret_env_multiline),
+      )),
+      local.module_owned_secret_ids,
+    )))
+  }
+
   # --- Vendor-neutral per-instance branding -> /data/state/instance.yaml ---
   # The startup script seeds instance.yaml on FIRST boot only (it never clobbers
   # an existing file). These locals turn the optional per-VM branding fields into
@@ -1202,6 +1241,21 @@ resource "google_compute_instance" "vm" {
           values(var.runtime_secret_env_multiline),
       )))
       error_message = "Two secrets target the same env var on instance ${each.value.name}. runtime_secret_env (module-wide + per-VM) and runtime_secret_env_multiline share one .env namespace, so every destination across all three must be distinct."
+    }
+
+    precondition {
+      condition     = length(local.runtime_env_quoted_helper_collisions[each.value.name]) == 0
+      error_message = "On instance ${each.value.name}, the env var name(s) ${join(", ", local.runtime_env_quoted_helper_collisions[each.value.name])} also have a sibling destination named with a _QUOTED suffix. The startup script keeps each single-line value's escaped copy in a shell variable named <ENV_VAR>_QUOTED, so the two secrets would share one variable and the .env line could receive the other secret's raw value. Rename one of the destinations in runtime_secret_env or runtime_secret_env_multiline."
+    }
+
+    precondition {
+      condition     = length(local.runtime_env_invalid_destinations[each.value.name]) == 0
+      error_message = "On instance ${each.value.name}, runtime_secret_env / runtime_secret_env_multiline destination(s) ${join(", ", local.runtime_env_invalid_destinations[each.value.name])} are not valid shell identifiers. The startup script assigns each destination as a shell variable before writing /opt/agnes/.env, so every destination must match ^[A-Za-z_][A-Za-z0-9_]*$ (letters, digits and underscores, not starting with a digit)."
+    }
+
+    precondition {
+      condition     = length(local.runtime_env_module_owned_secrets[each.value.name]) == 0
+      error_message = "On instance ${each.value.name}, runtime_secret_env / runtime_secret_env_multiline name secret(s) the module itself creates and grants: ${join(", ", local.runtime_env_module_owned_secrets[each.value.name])}. The module already writes those values to /opt/agnes/.env, and mapping one again declares its secretAccessor binding twice, which fails the apply with \"already exists\". Remove the entry from the runtime map."
     }
   }
 
