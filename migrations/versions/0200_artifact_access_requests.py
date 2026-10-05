@@ -1,8 +1,3 @@
-"""Artifact access requests.
-
-PG-ONLY (A3 ratchet): Alembic is the only schema step, no src/db.py step.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

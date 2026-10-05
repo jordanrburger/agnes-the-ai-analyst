@@ -449,3 +449,54 @@ def test_decline_notifies_requester(env, monkeypatch):
     row, _ = svc.create_request(env["sid"], _user("req1"), "")
     svc.decline(row["id"], _user("analyst1"))
     assert [r["id"] for r in sent] == [row["id"]] and sent[0]["status"] == "declined"
+
+
+def test_stale_pending_is_superseded_by_a_fresh_request(env):
+    from src.repositories import artifacts_repo
+
+    row, _ = svc.create_request(env["sid"], _user("req1"), "old")
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_access_requests SET created_at = :t"),
+            {"t": datetime.now(UTC) - svc.PENDING_RENOTIFY_AFTER - timedelta(minutes=1)},
+        )
+    fresh, created = svc.create_request(env["sid"], _user("req1"), "new")
+    assert created is True and fresh["id"] != row["id"] and fresh["message"] == "new"
+    assert svc._repo().get(row["id"])["status"] == "cancelled"
+
+
+def test_approve_skips_grant_when_access_arrives_before_the_lock(env, monkeypatch):
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().create(name="late-readers")
+    user_group_members_repo().add_member("analyst1", group["id"], source="test")
+    user_group_members_repo().add_member("req1", group["id"], source="test")
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    monkeypatch.setattr(svc, "_reconcile", lambda *a, **k: None)
+    r = env["c"].put(f"/api/sharing/artifact/{env['pid']}", json={"group_ids": [group["id"]]}, headers=env["owner_h"])
+    assert r.status_code == 200, r.text
+    done = svc.approve(row["id"], _user("analyst1"))
+    assert done["status"] == "resolved"
+    assert _grants(env["pid"]) == {}
+
+
+def test_list_scans_past_rows_that_are_no_longer_actionable(env, monkeypatch):
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    monkeypatch.setattr(svc, "LIST_SCAN_PAGE", 1)
+    group = user_groups_repo().create(name="covered")
+    user_group_members_repo().add_member("analyst1", group["id"], source="test")
+    other = env["make"]()
+    old, _ = svc.create_request(env["sid"], _user("req1"), "")
+    wanted, _ = svc.create_request(other["share_id"], _user("req2"), "")
+    user_group_members_repo().add_member("req1", group["id"], source="test")
+    r = env["c"].put(f"/api/sharing/artifact/{env['pid']}", json={"group_ids": [group["id"]]}, headers=env["owner_h"])
+    assert r.status_code == 200, r.text
+    from src.repositories import artifacts_repo
+
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_access_requests SET created_at = now() + interval '1 hour' WHERE id = :i"),
+            {"i": old["id"]},
+        )
+    assert [x["id"] for x in svc.list_requests(_user("analyst1"), limit=1)] == [wanted["id"]]

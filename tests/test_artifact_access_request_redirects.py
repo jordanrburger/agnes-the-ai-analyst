@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import pytest
 from fastapi.testclient import TestClient
 
 from app.artifacts.reader_auth import HANDOFF_NONCE_COOKIE
 from src.artifacts.secrets import nonce_hash
 from tests.test_artifacts_handoff import (
-    BASE_URL,
     HOST,
     MAIN_URL,
     SHARE,
@@ -149,3 +147,9 @@ def test_access_page_serves_the_shell_to_a_signed_in_person(hosts):
     response = hosts["signed_in"].get(PAGE, headers=_browser(), follow_redirects=False)
     assert response.status_code == 200
     assert "agnes-spa" in response.text
+
+
+def test_access_page_sends_no_referrer_and_is_not_cached(hosts):
+    response = hosts["signed_in"].get(PAGE, headers=_browser(), follow_redirects=False)
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert response.headers["cache-control"] == "no-store"

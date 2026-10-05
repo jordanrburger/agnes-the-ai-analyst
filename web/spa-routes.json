@@ -144,7 +144,8 @@
       "title": "Request access",
       "chrome": "app",
       "admin": false,
-      "legacy": false
+      "legacy": false,
+      "private": true
     },
     {
       "path": "/documentation",

@@ -99,7 +99,9 @@ def _notify_owner(request_id: str) -> None:
         return
     artifact = artifacts_repo().get(request["artifact_id"])
     requester = users_repo().get_by_id(request["requester_user_id"])
-    if artifact is None or requester is None:
+    if artifact is None or requester is None or requester.get("active") is False:
+        return
+    if artifact.get("status") == "trashed":
         return
     owner_id = artifact.get("owner_user_id")
     owner = users_repo().get_by_id(owner_id) if owner_id else None

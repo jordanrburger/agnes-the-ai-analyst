@@ -23,6 +23,8 @@ MESSAGE_MAX = 1000
 REQUESTER_DAILY_QUOTA = 150
 DECLINE_COOLDOWN = timedelta(days=7)
 REQUEST_LEVEL = "read"
+PENDING_RENOTIFY_AFTER = timedelta(days=7)
+LIST_SCAN_PAGE = 200
 
 
 class RequestState(str, Enum):
@@ -97,6 +99,11 @@ def _within_cooldown(declined: dict | None) -> bool:
     return datetime.now(UTC) - declined["decided_at"] < DECLINE_COOLDOWN
 
 
+def _stale(row: dict) -> bool:
+    created = row.get("created_at")
+    return created is not None and datetime.now(UTC) - created >= PENDING_RENOTIFY_AFTER
+
+
 def page_state(artifact: dict, user: Any) -> tuple[RequestState, dict | None]:
     from app.artifacts.access import human_id
     from app.artifacts.reader_auth import reader_level
@@ -127,8 +134,10 @@ def create_request(share_id: str, user: Any, message: str, *, notify: bool = Tru
     created: dict | None = None
     with artifacts.engine.begin() as conn:
         existing = repo.pending_for(artifact["id"], uid, conn=conn)
-        if existing is not None:
+        if existing is not None and not _stale(existing):
             return existing, False
+        if existing is not None:
+            repo.transition(conn, existing["id"], to="cancelled", decided_by=None)
         if _within_cooldown(repo.latest_for(artifact["id"], uid, status="declined", conn=conn)):
             raise RequestDeclinedRecently(
                 "this request was declined recently", hint="you can ask again after a few days"
@@ -199,22 +208,40 @@ def list_requests(
         artifact = _artifacts().get(artifact_id)
         if artifact is None or not _may_decide(artifact, user):
             raise NotFound("artifact not found")
-    rows = _repo().list(owner_user_id=owner_filter, artifact_id=artifact_id, status=status, limit=limit, offset=offset)
+    repo = _repo()
     if status != "pending":
-        return rows
+        return repo.list(owner_user_id=owner_filter, artifact_id=artifact_id, status=status, limit=limit, offset=offset)
     from src.repositories import users_repo
 
     users = users_repo()
-    live = []
-    for row in rows:
-        if row.get("artifact_status") == "trashed" or row.get("requester_active") is False:
-            continue
-        artifact = _artifacts().get(row["artifact_id"])
-        requester = users.get_by_id(row["requester_user_id"])
-        if artifact is None or requester is None or _has_access(artifact, requester):
-            continue
-        live.append(row)
+    live: list[dict] = []
+    skipped = 0
+    cursor = 0
+    while len(live) < limit:
+        rows = repo.list(
+            owner_user_id=owner_filter, artifact_id=artifact_id, status=status, limit=LIST_SCAN_PAGE, offset=cursor
+        )
+        for row in rows:
+            if not _row_actionable(row, users):
+                continue
+            if skipped < offset:
+                skipped += 1
+                continue
+            live.append(row)
+            if len(live) == limit:
+                break
+        if len(rows) < LIST_SCAN_PAGE:
+            break
+        cursor += LIST_SCAN_PAGE
     return live
+
+
+def _row_actionable(row: dict, users: Any) -> bool:
+    if row.get("artifact_status") == "trashed" or row.get("requester_active") is False:
+        return False
+    artifact = _artifacts().get(row["artifact_id"])
+    requester = users.get_by_id(row["requester_user_id"])
+    return artifact is not None and requester is not None and not _has_access(artifact, requester)
 
 
 def _load_for_decision(request_id: str, decider: Any) -> tuple[dict, dict]:
@@ -268,12 +295,21 @@ def _as_artifact_error(exc: HTTPException) -> ArtifactError:
 
 def approve(request_id: str, decider: Any) -> dict:
     from app.api.sharing import add_artifact_user_grant
+    from src.repositories import users_repo
 
     row, artifact = _load_for_decision(request_id, decider)
     resolved = _reconcile(row, artifact, decider)
     if resolved is not None:
         return resolved
     repo = _repo()
+    requester = users_repo().get_by_id(row["requester_user_id"]) or {}
+
+    def _still_needed(current: dict) -> bool:
+        return not _has_access(current, requester)
+
+    def _mark_resolved(conn) -> None:
+        if not repo.transition(conn, request_id, to="resolved", decided_by=str(decider["id"])):
+            raise RequestClosed("this request was already answered")
 
     def _mark_approved(conn) -> None:
         if not repo.transition(
@@ -288,6 +324,8 @@ def approve(request_id: str, decider: Any) -> dict:
             REQUEST_LEVEL,
             actor=decider,
             in_transaction=_mark_approved,
+            should_grant=_still_needed,
+            on_skip=_mark_resolved,
         )
     except HTTPException as exc:
         if exc.status_code == 404:

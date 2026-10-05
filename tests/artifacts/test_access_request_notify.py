@@ -236,3 +236,10 @@ def test_slack_transport_payload_disables_unfurl(monkeypatch):
     assert send_slack("u", "plain") is True
     assert posted[0]["unfurl_links"] is False and posted[0]["unfurl_media"] is False
     assert posted[1]["unfurl_links"] is None
+
+
+def test_inactive_requester_no_send(wired):
+    sent, users, *_ = wired
+    users["req1"]["active"] = False
+    n.notify_owner("rq1")
+    assert not any(sent.values())

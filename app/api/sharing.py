@@ -859,6 +859,8 @@ def add_artifact_user_grant(
     *,
     actor: dict,
     in_transaction: Callable[[Connection], None] | None = None,
+    should_grant: Callable[[dict], bool] | None = None,
+    on_skip: Callable[[Connection], None] | None = None,
 ) -> GrantDiff:
     from app.artifacts.access import at_least
     from src.repositories import artifacts_repo
@@ -872,6 +874,11 @@ def add_artifact_user_grant(
             raise HTTPException(status_code=404, detail="resource_not_found")
         if artifact.get("status") == "trashed":
             raise HTTPException(status_code=409, detail="artifact_trashed")
+        if should_grant is not None and not should_grant(artifact):
+            with repo.engine.begin() as conn:
+                if on_skip is not None:
+                    on_skip(conn)
+            return GrantDiff()
         stored = {g["user_id"]: g["level"] for g in repo.user_grants_for(artifact_id)}
         grants = dict(stored)
         if user_id not in stored or not at_least(stored[user_id], level):
