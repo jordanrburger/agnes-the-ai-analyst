@@ -481,7 +481,7 @@
   });
 
   document.addEventListener("keydown", (e) => {
-    if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+    if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
     if (e.key !== "k" && e.key !== "K") return;
     e.preventDefault();
     if (dialog.open) close();
