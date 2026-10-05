@@ -893,6 +893,31 @@ def _validate_materialize_section(sections: dict[str, dict[str, Any]]) -> None:
 #: here instead of being silently dropped at read time.
 _CHAT_CONCURRENCY_MIN = 1
 
+_DAILY_BACKUPS_DAYS_MIN = 1
+_DAILY_BACKUPS_DAYS_MAX = 99999
+
+
+def _validate_retention_section(sections: dict[str, dict[str, Any]]) -> None:
+    retention = sections.get("retention")
+    if not isinstance(retention, dict):
+        return
+    days = retention.get("daily_backups_days")
+    if days is None:
+        return
+    if not isinstance(days, int) or isinstance(days, bool):
+        raise HTTPException(
+            status_code=422,
+            detail="retention.daily_backups_days must be an integer",
+        )
+    if days < _DAILY_BACKUPS_DAYS_MIN or days > _DAILY_BACKUPS_DAYS_MAX:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"retention.daily_backups_days must be between {_DAILY_BACKUPS_DAYS_MIN} and "
+                f"{_DAILY_BACKUPS_DAYS_MAX} (got {days}) — the newest daily backup is always kept"
+            ),
+        )
+
 
 def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> None:
     """Reject a cadence the resolver would not be able to read.
@@ -2983,6 +3008,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "analysis rows derived from it; the chat conversation itself stays in its owner's "
                 "history. 0 = keep forever. Read fresh by the sweep, so a save applies at the next "
                 "run without a restart."
+            ),
+        },
+        "daily_backups_days": {
+            "kind": "int",
+            "default": 8,
+            "hint": (
+                "How many daily state backups (the system.duckdb copy and, on a Postgres "
+                "side-car, the pg_dump) the VM's agnes-db-backup job keeps under "
+                "/data/backups/system-duckdb, the one it is about to take included: 1 keeps only "
+                "the newest. The default of 8 matches the retention before this setting existed. "
+                "Backups beyond the limit are removed BEFORE the new dump (always keeping the "
+                "newest earlier one), and the limit is applied to the new one only once its "
+                "restore canary passes, so lowering it frees space without ever leaving the "
+                "instance with no verified backup. At least 1. Read by the job on "
+                "every nightly run, so a save applies at the next run without a restart. Applies "
+                "to instances deployed with the Terraform customer-instance module; other "
+                "deployments run their own backups."
             ),
         },
     },
@@ -6388,6 +6430,8 @@ async def update_server_config(
     # lower, so storing it would leave the panel and the enforcement
     # disagreeing with nothing on screen to explain it.
     _validate_chat_section(request.sections)
+
+    _validate_retention_section(request.sections)
 
     # session_analysis.interval: a duration the resolver can actually read.
     # The resolver falls back silently by design, so this is the only place a
@@ -15949,6 +15993,8 @@ async def run_retention_prune(
     observability ledger, design 2026-09-08); its pruner reports nothing
     pruned on a DuckDB-backed instance rather than raising.
     """
+    from starlette.concurrency import run_in_threadpool
+
     from app.instance_config import (
         get_agent_scope_snapshots_retention_days,
         get_chat_feedback_retention_days,
@@ -15958,8 +16004,6 @@ async def run_retention_prune(
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
-    from starlette.concurrency import run_in_threadpool
-
     from src.audit_retention import run_retention_sweep
 
     windows = {
