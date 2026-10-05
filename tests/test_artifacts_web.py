@@ -2456,6 +2456,32 @@ def test_content_systems_gallery_lists_the_built_ins(web_client, owner_headers):
     assert "/artifacts/content-systems/data-report" in r.text
 
 
+
+def test_the_new_artifact_dialog_offers_document_type_writing_style_and_design_system(
+    web_client, owner_headers, monkeypatch
+):
+    from src.content_systems import resolve
+
+    real = resolve.list_available
+
+    def fake(viewer, *, content_kind=None, **kwargs):
+        if content_kind == "style":
+            return [{"ref": "agnes/plain@1", "title": "Plain English"}]
+        return [item for item in real(viewer, content_kind="structure", **kwargs)]
+
+    monkeypatch.setattr(resolve, "list_available", fake)
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert 'id="pub-new-writing-style"' in text
+    assert "Plain English · agnes/plain@1" in text
+    structure = text.index('id="pub-new-content-system"')
+    style = text.index('id="pub-new-writing-style"')
+    design = text.index('id="pub-new-design-system"')
+    assert structure < style < design
+    for label in ("Document type", "Writing style", "Design system"):
+        assert label in text
+    assert "agnes/plain@1" not in text[structure:style]
+
+
 def test_content_systems_gallery_redirects_when_disabled(web_client, owner_headers, fake_config):
     fake_config["enabled"] = False
     r = web_client.get("/artifacts/content-systems", headers=owner_headers, follow_redirects=False)

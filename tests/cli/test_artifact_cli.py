@@ -608,6 +608,32 @@ def test_update_keeps_sets_or_clears_the_design_system(runner, api, tmp_path):
     assert both.exit_code == 2 and sum(1 for call in api.calls if call[0] == "POST") == posts
 
 
+def test_update_keeps_sets_or_clears_the_writing_style(runner, api, tmp_path):
+    html = tmp_path / "r.html"
+    html.write_text("<h1>hi</h1>")
+    api.route("POST", "/api/artifacts/p1/versions", httpx.Response(201, json={"number": 2, "state": "live"}))
+    base = ["artifact", "update", "p1", "--html", str(html), "--base-version", "1"]
+    assert runner.invoke(app, base).exit_code == 0
+    assert "writing_style" not in api.calls[-1][2]["json"]
+    assert runner.invoke(app, [*base, "--writing-style", "agnes/plain@1"]).exit_code == 0
+    assert api.calls[-1][2]["json"]["writing_style"] == "agnes/plain@1"
+    assert runner.invoke(app, [*base, "--no-writing-style"]).exit_code == 0
+    posted = api.calls[-1][2]["json"]
+    assert "writing_style" in posted and posted["writing_style"] is None
+    posts = sum(1 for call in api.calls if call[0] == "POST")
+    both = runner.invoke(app, [*base, "--writing-style", "agnes/plain@1", "--no-writing-style"])
+    assert both.exit_code == 2 and sum(1 for call in api.calls if call[0] == "POST") == posts
+
+
+def test_create_sends_the_writing_style(runner, api, tmp_path):
+    html = tmp_path / "r.html"
+    html.write_text("<h1>hi</h1>")
+    api.route("POST", "/api/artifacts", httpx.Response(201, json={"id": "p1", "url": "https://x/y"}))
+    result = runner.invoke(app, ["artifact", "create", "--html", str(html), "--writing-style", "agnes/plain@1"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"]["writing_style"] == "agnes/plain@1"
+
+
 def test_data_shows_manifest(runner, api):
     api.route(
         "GET",

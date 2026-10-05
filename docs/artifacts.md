@@ -2356,6 +2356,25 @@ mirrors the served head's version, like `design_system_ref`. Reader-host
 `/meta` shows a built-in ref to anyone and a Store ref only to a signed-in
 caller.
 
+### Writing style on a version
+
+`writing_style` on `POST /api/artifacts` and `POST /api/artifacts/{id}/versions`
+is the second slot beside `content_system`, with the same contract: omitted on
+a version inherits the base version's ref after re-verifying its pinned digest,
+a ref resolves it for the caller and stores `writing_style_ref` +
+`writing_style_digest`, `null` (MCP `clear_writing_style=true`, CLI
+`--no-writing-style`) removes it. The two slots are independent. Kind is
+enforced both ways by the same resolution code (`ArtifactsService`'s
+`_resolve_content_slot`): a writing style sent as `content_system` is `422
+content_system_invalid`, a document type sent as `writing_style` is `422
+writing_style_invalid`, and each hint names the right field. An inherited style
+that changed or is gone is `409 writing_style_unavailable`.
+`artifacts.writing_style_ref` mirrors the served head like
+`content_system_ref`, including after the head version is deleted. Reader-host
+`/meta` exposes `writing_style` under the same visibility rule as
+`content_system`. The New artifact dialog offers *Document type*, *Writing
+style* and *Design system*.
+
 ### Reading and checking
 
 `GET /api/content-systems` (starters plus the Store content systems the caller

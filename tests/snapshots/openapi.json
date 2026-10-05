@@ -3603,7 +3603,7 @@
                 "type": "null"
               }
             ],
-            "description": "The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest.",
+            "description": "The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. Must be a document type; a writing style goes in writing_style.",
             "title": "Content System"
           },
           "design_system": {
@@ -3769,6 +3769,18 @@
               }
             ],
             "title": "Visibility"
+          },
+          "writing_style": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The writing style this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. Must be a writing style; a document type goes in content_system.",
+            "title": "Writing Style"
           }
         },
         "title": "ArtifactCreate",
@@ -4716,6 +4728,17 @@
               }
             ],
             "title": "Visibility"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
           }
         },
         "required": [
@@ -5904,6 +5927,17 @@
               }
             ],
             "title": "Webhook Count"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
           }
         },
         "required": [
@@ -6590,6 +6624,17 @@
               }
             ],
             "title": "Visibility"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
           }
         },
         "required": [
@@ -7802,6 +7847,28 @@
               }
             ],
             "title": "Title"
+          },
+          "writing_style_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Digest"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
           }
         },
         "required": [
@@ -8246,6 +8313,28 @@
               }
             ],
             "title": "Versions Url"
+          },
+          "writing_style_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Digest"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
           }
         },
         "required": [
@@ -30220,6 +30309,17 @@
               }
             ],
             "title": "Visibility"
+          },
+          "writing_style": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style"
           }
         },
         "title": "PublishFileBody",
@@ -30274,6 +30374,17 @@
               }
             ],
             "title": "Visibility"
+          },
+          "writing_style": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style"
           }
         },
         "required": [
@@ -41858,7 +41969,7 @@
                 "type": "null"
               }
             ],
-            "description": "The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's content system (re-verified against its pinned digest); null removes it; a value replaces it.",
+            "description": "The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's content system (re-verified against its pinned digest); null removes it; a value replaces it. Must be a document type.",
             "title": "Content System"
           },
           "design_system": {
@@ -41978,6 +42089,18 @@
               }
             ],
             "title": "Title"
+          },
+          "writing_style": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The writing style this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's writing style (re-verified against its pinned digest); null removes it; a value replaces it. Must be a writing style.",
+            "title": "Writing Style"
           }
         },
         "required": [

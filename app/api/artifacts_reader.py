@@ -809,6 +809,7 @@ def _meta_payload(ctx: ReaderContext) -> dict:
         "form_responses": bool(pub.get("form_responses", False)),
         "design_system": pub.get("design_system_ref"),
         "content_system": _visible_content_system(pub.get("content_system_ref"), ctx),
+        "writing_style": _visible_content_system(pub.get("writing_style_ref"), ctx),
         "protected": password_active(pub),
         "expires_at": _iso_expiry(pub.get("expires_at")),
         "presentation": pub.get("presentation") or "available",

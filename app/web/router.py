@@ -15630,7 +15630,9 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
 
     from src.content_systems.resolve import list_available
 
-    content_systems = list_available(_content_system_viewer(user), limit=_ALL_CONTENT_SYSTEMS)
+    viewer = _content_system_viewer(user)
+    content_systems = list_available(viewer, content_kind="structure", limit=_ALL_CONTENT_SYSTEMS)
+    writing_styles = list_available(viewer, content_kind="style", limit=_ALL_CONTENT_SYSTEMS)
     return templates.TemplateResponse(
         request,
         "artifacts.html",
@@ -15672,6 +15674,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "design_systems": design_systems,
             "design_systems_count": len(design_systems),
             "content_systems": content_systems,
+            "writing_styles": writing_styles,
             "default_visibility": cfg.get("default_visibility"),
             "external_access": cfg.get("external_access"),
             "host": cfg.get("host"),

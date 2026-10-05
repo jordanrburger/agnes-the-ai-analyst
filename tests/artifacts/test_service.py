@@ -2825,3 +2825,106 @@ def test_the_dry_run_refuses_an_unknown_content_system():
             content_system_viewer="u1",
         )
     assert exc.value.code == "content_system_invalid"
+
+
+@pytest.fixture
+def style_ref(monkeypatch):
+    from tests.content_systems.style_fixtures import install_fake_styles
+
+    return install_fake_styles(monkeypatch)
+
+
+def test_a_writing_style_is_pinned_by_ref_and_digest(svc, style_ref):
+    pub = _create(svc, writing_style_ref=style_ref[0])
+    version = svc.repo.get_version(pub["id"], 1)
+    assert version["writing_style_ref"] == style_ref[0]
+    assert version["writing_style_digest"]
+    assert svc.repo.get(pub["id"])["writing_style_ref"] == style_ref[0]
+    assert version["content_system_ref"] is None
+
+
+def test_a_style_sent_as_content_system_is_refused_naming_writing_style(svc, style_ref):
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, content_system_ref=style_ref[0])
+    assert exc.value.code == "content_system_invalid" and exc.value.status == 422
+    assert "writing_style" in (exc.value.hint or "")
+
+
+def test_a_document_type_sent_as_writing_style_is_refused_naming_content_system(svc):
+    first, _ = _starter_refs()
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, writing_style_ref=first.ref)
+    assert exc.value.code == "writing_style_invalid" and exc.value.status == 422
+    assert "content_system" in (exc.value.hint or "")
+
+
+def test_an_unknown_writing_style_is_refused(svc, style_ref):
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, writing_style_ref="agnes/no-such-style@1")
+    assert exc.value.code == "writing_style_invalid"
+
+
+def test_an_omitted_writing_style_is_inherited_replaced_and_cleared(svc, style_ref):
+    from src.artifacts.service import RefChange
+
+    pub = _create(svc, writing_style_ref=style_ref[0])
+    assert _submit(svc, pub)["writing_style_ref"] == style_ref[0]
+    replaced = _submit(svc, pub, base_version=2, writing_style_ref=style_ref[1])
+    assert replaced["writing_style_ref"] == style_ref[1]
+    cleared = _submit(svc, pub, base_version=3, writing_style_ref=RefChange("clear"))
+    assert cleared["writing_style_ref"] is None and cleared["writing_style_digest"] is None
+    assert svc.repo.get(pub["id"])["writing_style_ref"] is None
+
+
+def test_a_style_and_a_type_are_independent_slots(svc, style_ref):
+    from src.artifacts.service import RefChange
+
+    first, _ = _starter_refs()
+    pub = _create(svc, content_system_ref=first.ref, writing_style_ref=style_ref[0])
+    version = _submit(svc, pub, writing_style_ref=RefChange("clear"))
+    assert version["content_system_ref"] == first.ref
+    assert version["writing_style_ref"] is None
+
+
+def test_an_inherited_writing_style_whose_digest_changed_refuses_the_publish(svc, store, pg_engine, style_ref):
+    import sqlalchemy as sa
+
+    from src.artifacts.service import RefChange
+
+    pub = _create(svc, writing_style_ref=style_ref[0])
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_versions SET writing_style_digest = :d WHERE artifact_id = :id"),
+            {"d": "0" * 64, "id": pub["id"]},
+        )
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "writing_style_unavailable" and exc.value.status == 409
+    assert _submit(svc, pub, writing_style_ref=RefChange("clear"))["writing_style_ref"] is None
+
+
+def test_the_artifacts_refs_follow_the_served_head(svc, style_ref):
+    first, _ = _starter_refs()
+    pub = _create(svc, content_system_ref=first.ref, writing_style_ref=style_ref[0])
+    _submit(svc, pub, writing_style_ref=style_ref[1])
+    assert svc.repo.get(pub["id"])["writing_style_ref"] == style_ref[1]
+    svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=1)
+    row = svc.repo.get(pub["id"])
+    assert row["writing_style_ref"] == style_ref[0] and row["content_system_ref"] == first.ref
+
+
+def test_the_dry_run_refuses_a_type_as_writing_style():
+    from src.artifacts.service import ArtifactsService
+
+    first, _ = _starter_refs()
+    with pytest.raises(ArtifactError) as exc:
+        ArtifactsService.validate_version_input(
+            title=None,
+            note=None,
+            summary=None,
+            keywords=None,
+            content={"html": "<p>x</p>"},
+            writing_style_ref=first.ref,
+            content_system_viewer="u1",
+        )
+    assert exc.value.code == "writing_style_invalid"

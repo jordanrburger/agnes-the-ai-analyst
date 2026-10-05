@@ -8082,6 +8082,7 @@ def register_foundation_tools(
         summary: str | None = None,
         keywords: list[str] | None = None,
         content_system: str | None = None,
+        writing_style: str | None = None,
     ) -> dict:
         """Publish a new self-contained HTML/Markdown document to a stable reader-host link.
 
@@ -8135,7 +8136,15 @@ def register_foundation_tools(
                               ``agnes/<slug>@<n>`` or ``<store item id>@<n>``
                               (see ``content_system_list``). It is recorded
                               with the version; it shapes structure and
-                              wording only and authorises nothing.
+                              wording only and authorises nothing. A
+                              document type only; a writing style goes in
+                              ``writing_style``.
+            writing_style:   The writing style the document follows, as
+                              ``agnes/<slug>@<n>`` or ``<store item id>@<n>``
+                              (``content_system_list`` with ``kind="style"``).
+                              It governs sentence length and word choice
+                              and authorises nothing. A writing style only;
+                              a document type goes in ``content_system``.
 
         Returns the created artifact — ``{"id", "share_id", "status",
         "head_version", "url", "raw_url", "meta_url", "versions_url",
@@ -8153,6 +8162,8 @@ def register_foundation_tools(
             payload["design_system"] = design_system
         if content_system is not None:
             payload["content_system"] = content_system
+        if writing_style is not None:
+            payload["writing_style"] = writing_style
         if queries is not None:
             payload["queries"] = queries
         _artifact_summary_payload(payload, summary, keywords)
@@ -8178,6 +8189,8 @@ def register_foundation_tools(
         require_head: bool = False,
         content_system: str | None = None,
         clear_content_system: bool = False,
+        writing_style: str | None = None,
+        clear_writing_style: bool = False,
     ) -> dict:
         """Publish a new live version of an artifact you edit — Editors only (owner, Editor role, Admin).
 
@@ -8250,6 +8263,14 @@ def register_foundation_tools(
             clear_content_system: Remove the content system from this
                               version. Mutually exclusive with
                               ``content_system``.
+            writing_style:   A new writing style for this version (see
+                              ``artifact_create``). Omit it to keep the base
+                              version's; an inherited one that changed or is
+                              gone is refused with ``409
+                              writing_style_unavailable``.
+            clear_writing_style: Remove the writing style from this
+                              version. Mutually exclusive with
+                              ``writing_style``.
 
         Returns ``{"number", "state": "live", "url", "raw_url", "meta_url",
         "versions_url", "review_url", ...}``. Mirrors
@@ -8270,6 +8291,9 @@ def register_foundation_tools(
         content_change = RefChange.from_tool_args(content_system, clear_content_system, "content_system")
         if content_change.kind != "omitted":
             payload["content_system"] = content_change.value
+        style_change = RefChange.from_tool_args(writing_style, clear_writing_style, "writing_style")
+        if style_change.kind != "omitted":
+            payload["writing_style"] = style_change.value
         if queries is not None:
             payload["queries"] = queries
         if require_head:
