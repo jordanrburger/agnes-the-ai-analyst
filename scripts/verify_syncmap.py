@@ -820,7 +820,7 @@ def check_code_comments(added: dict[str, list[tuple[int, str]]], sources: dict[s
                     f"structure and put the why in the PR description. Runtime docstrings and tool "
                     f"directives (`# noqa`, `# type: ignore[...]`) are not comments."
                 ),
-                mirror='CLAUDE.md → "No comments in code"',
+                mirror="CONTRIBUTING.md#no-comments-in-code",
             )
         )
     return findings
@@ -920,7 +920,7 @@ def check_cloud_provider_dependencies(
                         f"portable seam, an alternative behind the same interface, or deliberately unavailable "
                         f"on-prem with a clean failure. A data-source connector belongs under connectors/."
                     ),
-                    mirror='PR description + CLAUDE.md → "Cloud-agnostic by default — on-prem parity"',
+                    mirror="PR description + CONTRIBUTING.md#cloud-agnostic-by-default--on-prem-parity",
                 )
             )
     return findings
@@ -1049,7 +1049,7 @@ def _env_finding(path: str, lineno: int, name: str | None) -> Finding:
             f"read with `system_secrets_repo().get(...)`. Only tier-0 bootstrap values stay in the "
             f"environment, and the PR description says why."
         ),
-        mirror='app/instance_config.py get_value / CLAUDE.md → "New configuration values and secrets"',
+        mirror="app/instance_config.py get_value / docs/CONFIGURATION.md#adding-a-configuration-value-or-secret",
     )
 
 

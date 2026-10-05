@@ -57,7 +57,8 @@ Use canonical classes (`.btn`, `.btn-primary`, `.search-input`, `.data-table`,
 `#RRGGBB` hex → use `var(--ds-*)`; `.container:has(.X-page)` opt-out → use the
 `container--wide`/`--narrow` modifier block; bare `:root{}` in a leaf template
 (only base/theme files may); deprecated aliases (`.modal-btn`, `.users-table`,
-`.btn-warning`).
+`.btn-warning`). Page CSS goes in `{% block head_extra %}`, never inline in
+the body.
 
 ## Steps
 

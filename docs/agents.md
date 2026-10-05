@@ -47,7 +47,8 @@ the `/agents` builder as clients, and run one-shot with
 - **Private memory.** Each agent keeps a memory notebook, written according to
   `memory_write_mode` (`off` / `propose` / `auto`) and materialized into its sandbox before
   spawn. Owners inspect, approve, archive and delete entries through
-  `/api/v1/agents/{id}/memories` or `agnes agent memory …`.
+  `/api/v1/agents/{id}/memories` or `agnes agent memory …`; the `/agents` builder page has
+  no memory panel yet.
 - **Terminal chat.** `agnes chat <slug>` streams the multi-turn session API over AG-UI SSE.
   It is a plain `/api/v1` caller with no privileged backchannel.
 - **Delegation.** During a live, user-driven turn an agent may delegate one sub-request to

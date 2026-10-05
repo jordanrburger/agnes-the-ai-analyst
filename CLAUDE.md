@@ -34,9 +34,11 @@ a guard in CI) before it becomes another rule —
 1. **On-prem parity.** The same code runs on the managed cloud fleet and on a
    customer's own infrastructure, so a new dependency on a cloud provider's own
    service needs explicit approval first and the PR says how on-prem gets the
-   feature — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#cloud-agnostic-by-default--on-prem-parity).
+   feature — `scripts/verify_syncmap.py` warning + review ·
+   [`CONTRIBUTING.md`](CONTRIBUTING.md#cloud-agnostic-by-default--on-prem-parity).
 2. **No comments in code.** Added or changed lines carry no comments, `TODO`s
-   or commented-out code; the why goes in the PR description — review ·
+   or commented-out code; the why goes in the PR description —
+   `scripts/verify_syncmap.py` warning + review ·
    [`CONTRIBUTING.md`](CONTRIBUTING.md#no-comments-in-code).
 3. **Changelog.** A user-visible change adds one `changelog.d/<slug>.md`
    fragment and never edits `CHANGELOG.md`, so parallel PRs do not conflict —
@@ -48,7 +50,8 @@ a guard in CI) before it becomes another rule —
    registry and schema ratchets, `tests/test_backend_split_guard.py` · [`docs/migrations.md`](docs/migrations.md#adding-a-pg-only-feature-post-a3).
 5. **Configuration is changed live.** A new setting is an `instance.yaml` key
    and a new secret a vault row, both read on every call, so an admin changes
-   them without a restart; no new environment variable — review ·
+   them without a restart; no new environment variable —
+   `scripts/verify_syncmap.py` warning + review ·
    [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret).
 6. **Untrusted input** (HTTP, uploads, `extract.duckdb`, marketplace repos,
    chat messages, URLs) follows the security playbook, because these inputs
@@ -105,7 +108,7 @@ Read the linked file before changing the area.
 | You are changing | Read |
 |---|---|
 | `connectors/**`, the `extract.duckdb` contract, a new data source | [`agnes-connectors`](.claude/skills/agnes-connectors/SKILL.md), [`connector.md`](.claude/skills/agnes-conventions/references/connector.md), [`docs/architecture.md`](docs/architecture.md#extractduckdb-contract). `connectors/jira/file_lock.py` is stable infrastructure: leave it alone. |
-| `src/orchestrator.py`, `src/db.py`, `_remote_attach`, `sync_state` | [`agnes-orchestrator`](.claude/skills/agnes-orchestrator/SKILL.md), [`docs/architecture.md`](docs/architecture.md#syncorchestrator) |
+| `src/orchestrator.py`, `src/db.py`, `_remote_attach`, `sync_state` | [`agnes-orchestrator`](.claude/skills/agnes-orchestrator/SKILL.md), [`docs/architecture.md`](docs/architecture.md#syncorchestrator), [`_remote_attach` gate](docs/architecture.md#_remote_attach-table-optional) |
 | Remote query routing (`src/remote_engines.py`, `app/api/query.py`, `connectors/databricks/remote.py`) | [`docs/architecture.md`](docs/architecture.md#remote-query-engines), [`docs/admin/query-modes.md`](docs/admin/query-modes.md) |
 | `src/repositories/**`, `src/db_pg.py`, `migrations/**` | [`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md), [`migration.md`](.claude/skills/agnes-conventions/references/migration.md), [`docs/migrations.md`](docs/migrations.md) |
 | `app/api/**`, `app/auth/**`, a new `ResourceType` | [`agnes-rbac`](.claude/skills/agnes-rbac/SKILL.md), [`endpoint-rbac.md`](.claude/skills/agnes-conventions/references/endpoint-rbac.md), [`audit.md`](.claude/skills/agnes-conventions/references/audit.md), [`docs/RBAC.md`](docs/RBAC.md) |
@@ -146,6 +149,7 @@ Read the linked file before changing the area.
 | Triage user reports | [`agnes-feedback-triage`](.claude/skills/agnes-feedback-triage/SKILL.md) |
 | Regression-test a release candidate on a test instance (explicit invocation only) | [`agnes-rc-regression`](.claude/skills/agnes-rc-regression/SKILL.md) |
 | Find out why PRs are stuck | [`stale-pr-sweep`](.claude/skills/stale-pr-sweep/SKILL.md) |
+| Query real Agnes data (any instance) | read `cli/skills/agnes-data-querying.md` before the first query (discovery first, snapshots for remote tables) |
 
 Agents live in `.claude/agents/`, commands in `.claude/commands/`, skills in
 `.claude/skills/`. A PostToolUse hook, `scripts/post-edit-quality.sh`, runs
@@ -200,6 +204,10 @@ Running the app locally: [`docs/local-development.md`](docs/local-development.md
 4. The merge queue tests `main` + the PR and merges it; never merge `main`
    into a PR because `main` moved.
 5. A PR answering a client report names its tracker ID (`Fixes TEAG-…`).
+6. After merge, watch the `release.yml` run: success is `smoke-test` green and
+   `rollback-on-smoke-fail` skipped; if the rollback fired, investigate its
+   tracking issue before any further push.
 
 Detail: [`CONTRIBUTING.md`](CONTRIBUTING.md#landing-a-pr--the-merge-queue-is-the-gate-not-the-review-badge),
-[`docs/RELEASING.md`](docs/RELEASING.md#landing-prs-through-the-merge-queue).
+[`docs/RELEASING.md`](docs/RELEASING.md#landing-prs-through-the-merge-queue),
+[post-merge smoke and rollback](docs/RELEASING.md#releaseyml--auto-build-on-every-push).

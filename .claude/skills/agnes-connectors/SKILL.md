@@ -55,7 +55,11 @@ well-formed.
 
 The extractor writes one row per attached source (one per alias, not one per
 table) in `_remote_attach` with `alias`, `extension`, `url`, `token_env`. See the
-`agnes-orchestrator` skill for how the orchestrator consumes it.
+`agnes-orchestrator` skill for how the orchestrator consumes it. Every
+`rebuild_from_registry` disarms its `_remote_attach` row through
+`src/remote_attach_cleanup.py` on its nothing-to-build branches instead of
+returning `skipped` with the file untouched, so an unregistered source stops
+authenticating to the warehouse.
 
 ## Adding a new connector — checklist
 

@@ -42,7 +42,7 @@ one-time setup and what differs.
 ## Check that it loaded
 
 ```bash
-codex debug prompt-input | grep -c 'merge queue, not a review badge'
+codex debug prompt-input | grep -c 'names its tracker ID'
 ```
 
 `1` means Codex has all of `CLAUDE.md`; that sentence sits near its end. `0`

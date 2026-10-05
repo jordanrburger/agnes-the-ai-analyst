@@ -1095,7 +1095,8 @@ substitute for a narrowly-scoped SA.
 ### App-owned tables
 
 A hosted app can declare tables and append rows to them, giving a
-survey/form app somewhere Agnes-governed to write its collected data —
+survey/form app somewhere Agnes-governed to write its collected data; this
+is the only sanctioned write-back path for a hosted app —
 `PUT /api/data-apps/{slug}/tables/{table}` (declare/evolve) and
 `POST /api/data-apps/{slug}/tables/{table}/rows` (append); CLI `agnes app
 tables …`, MCP `data_app_table*`. Rows are **append-only**: the server stamps
