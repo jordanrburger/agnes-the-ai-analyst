@@ -5,14 +5,22 @@ import pytest
 
 from src.content_systems import starters
 
-SLUGS = [
+EXPECTED = {
     "data-report",
     "design-proposal",
     "findings-report",
     "living-register",
     "strategy-brief",
     "runbook",
-]
+    "company-strategy",
+    "product-feature",
+    "e2e-test-plan",
+}
+SLUGS = sorted(p.stem for p in starters.EXAMPLES_DIR.glob("*.html"))
+
+
+def test_every_expected_example_has_html():
+    assert EXPECTED <= set(SLUGS)
 
 
 def _text(doc: str) -> str:
