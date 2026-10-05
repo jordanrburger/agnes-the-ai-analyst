@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from cli.lib.upload_log import mark_retracted, read_retracted, read_uploaded
+from cli.lib.upload_log import last_retracted_at, last_uploaded_at, mark_retracted, read_uploaded
 
 RETRACT_CAPABILITY = "session-retract"
 
@@ -19,8 +19,13 @@ def uploaded_keys_for(workspace: Path, session_id: str) -> list[str]:
 
 
 def pending_keys_for(workspace: Path, session_id: str) -> list[str]:
-    done = read_retracted(workspace)
-    return [key for key in uploaded_keys_for(workspace, session_id) if key not in done]
+    uploaded = last_uploaded_at(workspace)
+    retracted = last_retracted_at(workspace)
+    return [
+        key
+        for key in uploaded_keys_for(workspace, session_id)
+        if key not in retracted or uploaded.get(key, "") > retracted[key]
+    ]
 
 
 def server_supports_retract() -> bool:
@@ -34,7 +39,7 @@ def retract_uploaded(workspace: Path, key: str) -> str:
 
     try:
         resp = api_delete(f"/api/upload/sessions/{key}.jsonl")
-    except Exception:
+    except Exception:  # noqa: BLE001
         return FAILED
     if resp.status_code in (404, 405):
         return UNSUPPORTED

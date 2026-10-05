@@ -200,3 +200,19 @@ def test_push_private_never_uploaded_makes_no_delete(tmp_path, monkeypatch, dele
     data = json.loads(runner.invoke(push_app, ["--json"]).output)
     assert data["private_skipped"] == 1
     assert deletes == []
+
+
+def test_a_session_uploaded_again_after_its_removal_is_removed_again(tmp_path):
+    from datetime import UTC, datetime
+
+    from cli.lib.session_retract import pending_keys_for
+    from cli.lib.upload_log import mark_retracted
+
+    def t(m):
+        return datetime(2026, 10, 5, 12, m, tzinfo=UTC)
+
+    mark_uploaded(tmp_path, "codex-sid-9", 100, when=t(0))
+    mark_retracted(tmp_path, "codex-sid-9", when=t(1))
+    assert pending_keys_for(tmp_path, "sid-9") == []
+    mark_uploaded(tmp_path, "codex-sid-9", 200, when=t(2))
+    assert pending_keys_for(tmp_path, "sid-9") == ["codex-sid-9"]

@@ -222,3 +222,27 @@ def mark_retracted(workspace: Path, session_id: str, when: datetime | None = Non
 
 def read_retracted(workspace: Path) -> set[str]:
     return _read_session_ids(retracted_log_path(workspace), index=1)
+
+
+def _latest_by_key(path: Path, key_index: int, when_index: int) -> dict[str, str]:
+    out: dict[str, str] = {}
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return out
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if len(parts) <= max(key_index, when_index):
+            continue
+        key, when = parts[key_index], parts[when_index]
+        if key and when > out.get(key, ""):
+            out[key] = when
+    return out
+
+
+def last_uploaded_at(workspace: Path) -> dict[str, str]:
+    return _latest_by_key(uploaded_log_path(workspace), 0, 2)
+
+
+def last_retracted_at(workspace: Path) -> dict[str, str]:
+    return _latest_by_key(retracted_log_path(workspace), 1, 0)
