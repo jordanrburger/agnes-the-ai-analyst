@@ -1333,7 +1333,7 @@ html[data-ui-layout="rail"] .rail:not(.rail-flat):has(.rail-admin) .rail-help {
 html[data-ui-layout="rail"] .rail-i.rail-exit {
     margin-bottom: 6px;
     background: transparent;
-    color: var(--ds-primary);
+    color: var(--ds-primary-dark);
     font-weight: 600;
 }
 html[data-ui-layout="rail"] .rail-i.rail-exit:hover {
