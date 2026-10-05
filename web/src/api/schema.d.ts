@@ -24600,17 +24600,18 @@ export interface paths {
          *
          *     The preference only filters notices you already receive: `wallet_notices` for people who manage the Agent Wallet,
          *     `addressed_only` for everyone else, such as a Funding User. Any signed-in person may read and set their own
-         *     preference; it never widens which notices they receive. In-app delivery is turned off only for the informational
+         *     preference; it never widens which notices they receive. In-app delivery is turned off only for the activity
          *     kinds you hide (`muted_kinds`); urgent kinds and anything in Needs action are always delivered.
          */
         get: operations["get_notice_settings_api_v1_wallet_notice_settings_get"];
         /**
          * Set Notice Settings
-         * @description Set your own Agent Wallet email preference (`all`, `urgent` or `none`) and the informational notice kinds you hide.
+         * @description Set your own Agent Wallet email preference (`all`, `urgent` or `none`) and the activity notice kinds you hide.
          *
-         *     `muted_kinds` replaces the whole list. Only informational kinds listed in `mutable_kinds` can be hidden; a kind
-         *     in the Needs action lane or an urgent kind is refused with `notice_kind_not_mutable`. Hiding removes a kind from
-         *     your own Recent activity and your own in-app and email delivery; the Notices log keeps every notice.
+         *     `muted_kinds` replaces the whole list. Only the Recent activity kinds listed in `mutable_kinds` (informational or
+         *     warning severity, never urgent) can be hidden; a kind in the Needs action lane or an urgent kind is refused with
+         *     `notice_kind_not_mutable`. Hiding removes a kind from your own Recent activity and your own in-app and email
+         *     delivery; the Notices log keeps every notice.
          *     Delivery reads both settings at every attempt, so a change applies to notices still waiting to be sent.
          */
         put: operations["set_notice_settings_api_v1_wallet_notice_settings_put"];

@@ -1821,6 +1821,13 @@ class WalletPgRepository:
         if mode is not None and mode not in NOTICE_EMAIL_MODES:
             raise ValueError(f"unknown email mode: {mode}")
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO wallet_notice_settings (user_id, email_mode) VALUES (:u, 'all')"
+                    " ON CONFLICT (user_id) DO NOTHING"
+                ),
+                {"u": user_id},
+            )
             row = conn.execute(
                 sa.text("SELECT email_mode, muted_kinds FROM wallet_notice_settings WHERE user_id = :u FOR UPDATE"),
                 {"u": user_id},
@@ -1831,10 +1838,8 @@ class WalletPgRepository:
             after_kinds = sorted(set(kinds)) if kinds is not None else before_kinds
             conn.execute(
                 sa.text(
-                    "INSERT INTO wallet_notice_settings (user_id, email_mode, muted_kinds)"
-                    " VALUES (:u, :m, CAST(:k AS text[]))"
-                    " ON CONFLICT (user_id) DO UPDATE SET email_mode = EXCLUDED.email_mode,"
-                    " muted_kinds = EXCLUDED.muted_kinds, updated_at = CURRENT_TIMESTAMP"
+                    "UPDATE wallet_notice_settings SET email_mode = :m, muted_kinds = CAST(:k AS text[]),"
+                    " updated_at = CURRENT_TIMESTAMP WHERE user_id = :u"
                 ),
                 {"u": user_id, "m": after_mode, "k": after_kinds},
             )
