@@ -80,6 +80,7 @@ def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
         ({"path": "/x", "spa": True, "stylesheet": "a.css"}, r"unknown field\(s\) \['stylesheet'\]"),
         ({"path": "/x", "spa": True, "legacy": "no"}, "legacy must be bool"),
         ({"path": "/x", "spa": True, "sheet": "yes"}, "sheet must be bool"),
+        ({"path": "/x", "spa": True, "full_width": "yes"}, "full_width must be bool"),
         ({"path": "/x", "spa": True, "access": 7}, "access must be str or null"),
         ({"path": "/x", "spa": True, "access": "nope"}, "unknown access"),
     ],
@@ -1033,3 +1034,12 @@ def test_a_sheet_route_paints_the_page_white_like_the_index_pages(
     assert "sheet=False" in client.get("/plain").text
     real = (Path(spa.__file__).parent / "templates" / "spa_shell.html").read_text()
     assert '{% if spa_sheet %}class="page-sheet"{% endif %}' in real
+
+
+def test_a_full_width_route_drops_the_centred_container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    routes = [spa.SpaRoute(path="/wide", spa=True, title="Wide", chrome="app", admin=False, full_width=True)]
+    client = _shell_client(tmp_path, monkeypatch, routes)
+    (tmp_path / "templates" / "spa_shell.html").write_text("APP|{{ spa_title }}|full={{ spa_full_width }}")
+    assert "full=True" in client.get("/wide").text
+    real = (Path(spa.__file__).parent / "templates" / "spa_shell.html").read_text()
+    assert "{% if spa_full_width %}container--full{% endif %}" in real

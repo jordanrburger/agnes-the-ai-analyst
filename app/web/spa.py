@@ -129,6 +129,7 @@ class SpaRoute:
     detail_back: str | None = None
     legacy: bool = True
     sheet: bool = False
+    full_width: bool = False
 
 
 _ROUTE_KEYS: Final = frozenset(
@@ -146,6 +147,7 @@ _ROUTE_KEYS: Final = frozenset(
         "detail_back",
         "legacy",
         "sheet",
+        "full_width",
     }
 )
 
@@ -320,6 +322,7 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             detail_back=detail_back,
             legacy=_typed(raw, "legacy", bool, True, where),
             sheet=_typed(raw, "sheet", bool, False, where),
+            full_width=_typed(raw, "full_width", bool, False, where),
         )
         if not route.path.startswith("/"):
             raise ValueError(f"spa-routes.json: path must start with '/': {route.path!r}")
@@ -679,6 +682,7 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
         spa_title=route.title or route.path,
         spa_stylesheets=list(route.stylesheets),
         spa_sheet=route.sheet,
+        spa_full_width=route.full_width,
         spa_bootstrap_json=bootstrap_json(
             build_bootstrap(user, token, route, routes, siblings, can_chat=bool(ctx.get("can_chat")))
         ),

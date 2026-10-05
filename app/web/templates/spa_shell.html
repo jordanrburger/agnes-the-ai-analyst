@@ -1,6 +1,7 @@
 {% extends "base_ds.html" %}
 {% block title %}{{ spa_title }} — {{ config.INSTANCE_NAME }}{% endblock %}
 {% block body_attrs %}{% if spa_sheet %}class="page-sheet"{% endif %}{% endblock %}
+{% block container_modifier %}{% if spa_full_width %}container--full{% endif %}{% endblock %}
 
 {% block head_extra %}
 {% for sheet in spa_stylesheets %}<link rel="stylesheet" href="{{ static_url(sheet) }}">
