@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
+import pytest
 
 from src.sql_ident import quote_ident
 from tests.remote import _corpus
@@ -42,6 +43,10 @@ ORIGINAL_DOWNLOAD_FORMATS = frozenset({"docx", "pptx", "xlsx", "csv", "zip", "em
 CHAT_ONLY_FORMATS = ("xls", "svg")
 TERMINAL_STATUSES = ("indexed", "rejected", "needs_review")
 AWAITING_VISION_NOTE = "awaiting vision"
+VISION_FAILED_NOTE = "vision call failed"
+VISION_RATE_LIMIT_MARKERS = ("RateLimitError", "Error code: 429")
+VISION_ERROR_MAX_CHARS = 160
+REINGEST_ACCEPTED = 202
 FILE_PAGE_LIMIT = 200
 SEARCH_K = 10
 KNOWLEDGE_K = 50
@@ -112,8 +117,65 @@ def awaiting_vision(row: dict) -> bool:
     return row.get("processing_status") == "pending" and AWAITING_VISION_NOTE in str(detail(row).get("note") or "")
 
 
+def vision_error(row: dict) -> str:
+    info = detail(row)
+    return str(info.get("vision_error") or info.get("note") or "")
+
+
+def vision_failed(row: dict) -> bool:
+    return row.get("processing_status") == "pending" and VISION_FAILED_NOTE in str(detail(row).get("note") or "")
+
+
+def vision_rate_limited(row: dict) -> bool:
+    return vision_failed(row) and any(marker in vision_error(row) for marker in VISION_RATE_LIMIT_MARKERS)
+
+
 def is_settled(row: dict) -> bool:
-    return row.get("processing_status") in TERMINAL_STATUSES or awaiting_vision(row)
+    return row.get("processing_status") in TERMINAL_STATUSES or awaiting_vision(row) or vision_failed(row)
+
+
+def vision_backoff_s(attempt: int) -> float:
+    cfg = get_config()
+    return min(cfg.vision_backoff_s * 2**attempt, cfg.vision_backoff_max_s)
+
+
+def reingest(client: RemoteClient, collection_id: str, file_id: str) -> httpx.Response:
+    return client.post(f"/api/collections/{collection_id}/files/{file_id}/reingest")
+
+
+def retry_rate_limited_vision(client: RemoteClient, collection_id: str, rows: dict[str, dict]) -> dict[str, dict]:
+    current = dict(rows)
+    for attempt in range(get_config().vision_retries):
+        limited = [file_id for file_id, row in current.items() if vision_rate_limited(row)]
+        if not limited:
+            break
+        time.sleep(vision_backoff_s(attempt))
+        for file_id in limited:
+            response = reingest(client, collection_id, file_id)
+            assert response.status_code == REINGEST_ACCEPTED, (
+                f"re-ingest of a vision rate-limited image must be accepted; {brief(response)}"
+            )
+        current.update(wait_settled(client, collection_id, limited))
+    return current
+
+
+def retry_vision_row(client: RemoteClient, collection_id: str, row: dict) -> dict:
+    file_id = row.get("file_id")
+    if not file_id or not vision_rate_limited(row):
+        return row
+    return retry_rate_limited_vision(client, collection_id, {file_id: row})[file_id]
+
+
+def vision_rate_limited_reason(label: str, row: dict) -> str:
+    return (
+        f"vision rate-limited (infra): {label} stayed pending after {get_config().vision_retries} re-ingests "
+        f"with backoff; {vision_error(row)[:VISION_ERROR_MAX_CHARS]!r}; not valid evidence"
+    )
+
+
+def skip_if_vision_rate_limited(label: str, row: dict) -> None:
+    if vision_rate_limited(row):
+        pytest.skip(vision_rate_limited_reason(label, row))
 
 
 def status_line(row: dict | None) -> str:
@@ -382,6 +444,7 @@ def upload_corpus(
     ids = {row["file_id"]: path for path, row in corpus.upload_row.items()}
     settled = wait_settled(client, collection_id, ids)
     corpus.ingest_seconds = round(time.monotonic() - started, 1)
+    settled = retry_rate_limited_vision(client, collection_id, settled)
     for file_id, path in ids.items():
         if file_id in settled:
             corpus.rows[path] = settled[file_id]
