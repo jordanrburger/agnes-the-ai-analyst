@@ -176,3 +176,122 @@ def test_local_copy_allowed_in_service(world):  # noqa: F811
         {"id": "m", "source_type": "bigquery", "query_mode": "materialized", "enforcement_mode": "service"}
     )
     modes.refuse_local_copy({"id": "r", "source_type": "bigquery", "query_mode": "remote"})
+
+
+@pytest.fixture
+def no_postgres(monkeypatch):
+    monkeypatch.setattr(modes, "passthrough_backend_available", lambda: False)
+
+
+@pytest.mark.parametrize("stored", ["service", "mirror"])
+def test_a_broken_connection_set_to_passthrough_is_blocked_by_its_materialized_rows(
+    world,  # noqa: F811
+    file_catalog,
+    stored,
+):
+    conns, registry = world
+    conns.add("d", stored, default=True)
+    registry.add("mat", query_mode="materialized")
+    with pytest.raises(HTTPException) as exc:
+        modes.gate_connection_write(_conn("d", "passthrough", default=True), make_default=None)
+    assert exc.value.status_code == 409
+    assert _reason(exc) == "passthrough_blocked_by_materialized"
+    assert exc.value.detail["tables"] == ["mat"]
+
+
+@pytest.mark.parametrize("stored", ["service", "mirror"])
+def test_a_broken_connection_set_to_passthrough_is_blocked_by_the_file_catalog(
+    world,  # noqa: F811
+    file_catalog,
+    stored,
+):
+    conns, _ = world
+    conns.add("d", stored, default=True)
+    file_catalog["active"] = True
+    with pytest.raises(HTTPException) as exc:
+        modes.gate_connection_write(_conn("d", "passthrough", default=True), make_default=None)
+    assert _reason(exc) == "passthrough_blocked_by_ducklake_file_catalog"
+
+
+@pytest.mark.parametrize("stored", ["service", "mirror"])
+def test_a_broken_connection_set_to_passthrough_needs_postgres(world, file_catalog, no_postgres, stored):  # noqa: F811
+    from src.repositories import RequiresPostgresBackend
+
+    conns, _ = world
+    conns.add("d", stored, default=True)
+    with pytest.raises(RequiresPostgresBackend):
+        modes.gate_connection_write(_conn("d", "passthrough", default=True), make_default=None)
+
+
+def test_repairing_a_broken_connection_audits_the_unknown_before_state(world, file_catalog):  # noqa: F811
+    conns, _ = world
+    conns.add("d", "mirror", default=True)
+    change = modes.gate_connection_write(_conn("d", "passthrough", default=True), make_default=None)
+    assert change.mode_before is None
+    assert change.audit_params() == {
+        "enforcement_mode": {"before": None, "before_error": "invalid_stored_mode", "after": "passthrough"}
+    }
+
+
+def test_deleting_a_broken_connection_audits_the_unknown_before_state(world, file_catalog):  # noqa: F811
+    conns, _ = world
+    conns.add("d", "mirror", default=True)
+    change = modes.gate_connection_delete(_conn("d", "mirror", default=True), confirm_widen=True)
+    assert change.audit_params()["enforcement_mode"] == {
+        "before": None,
+        "before_error": "invalid_stored_mode",
+        "after": None,
+    }
+
+
+def test_repairing_a_broken_connection_to_service_still_asks_to_widen(world, file_catalog):  # noqa: F811
+    conns, registry = world
+    conns.add("d", "mirror", default=True)
+    registry.add("r")
+    with pytest.raises(HTTPException) as exc:
+        modes.gate_connection_write(_conn("d", "service", default=True), make_default=None)
+    assert _reason(exc) == "enforcement_mode_would_widen"
+    assert exc.value.detail["tables"] == ["r"]
+
+
+def test_an_unrelated_write_beside_a_broken_materialized_row_is_not_blocked(world, file_catalog):  # noqa: F811
+    conns, registry = world
+    conns.add("d", "service", default=True)
+    conns.add("other", "service")
+    registry.add("mat", query_mode="materialized", override="mirror")
+    modes.gate_connection_write(_conn("other", "passthrough"), make_default=None)
+
+
+@pytest.mark.parametrize("stored", ["service", "mirror"])
+def test_a_broken_materialized_override_set_to_passthrough_is_blocked(world, file_catalog, stored):  # noqa: F811
+    conns, _ = world
+    conns.add("d", "service", default=True)
+    before = {"id": "mat", "source_type": "bigquery", "query_mode": "materialized", "enforcement_mode": stored}
+    with pytest.raises(HTTPException) as exc:
+        modes.gate_table_change(before, {**before, "enforcement_mode": "passthrough"})
+    assert exc.value.status_code == 409
+    assert _reason(exc) == "passthrough_blocked_by_materialized"
+    assert exc.value.detail["tables"] == ["mat"]
+
+
+@pytest.mark.parametrize("stored", ["service", "mirror"])
+def test_a_broken_override_set_to_passthrough_is_blocked_by_the_file_catalog(
+    world,  # noqa: F811
+    file_catalog,
+    stored,
+):
+    conns, _ = world
+    conns.add("d", "service", default=True)
+    file_catalog["active"] = True
+    before = {"id": "r", "source_type": "bigquery", "query_mode": "remote", "enforcement_mode": stored}
+    with pytest.raises(HTTPException) as exc:
+        modes.gate_table_change(before, {**before, "enforcement_mode": "passthrough"})
+    assert _reason(exc) == "passthrough_blocked_by_ducklake_file_catalog"
+
+
+def test_repairing_a_broken_override_audits_the_unknown_before_state(world, file_catalog):  # noqa: F811
+    conns, _ = world
+    conns.add("d", "service", default=True)
+    before = {"id": "r", "source_type": "bigquery", "query_mode": "remote", "enforcement_mode": "mirror"}
+    change = modes.gate_table_change(before, {**before, "enforcement_mode": "passthrough"})
+    assert change.audit_params() == {"enforcement_mode_before_error": "invalid_stored_mode"}
