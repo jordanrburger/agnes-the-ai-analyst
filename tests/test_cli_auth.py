@@ -739,3 +739,21 @@ def test_resolve_verify_timeout(raw, expected):
     from cli.commands.auth import _resolve_verify_timeout
 
     assert _resolve_verify_timeout(raw) == expected
+
+
+def test_refresh_groups_shows_server_message_for_a_refusal(monkeypatch):
+    import httpx
+
+    message = "This account does not sign in with Google, so it has no Workspace groups to refresh."
+    body = {"detail": {"error": "not_google_account", "message": message}}
+    monkeypatch.setattr("cli.commands.auth.get_token", lambda: "test-token")
+    monkeypatch.setattr("cli.commands.auth.get_server_url", lambda: "http://example.test")
+    monkeypatch.setattr(
+        httpx.Client,
+        "post",
+        lambda self, url, **kw: httpx.Response(409, json=body, request=httpx.Request("POST", url)),
+    )
+    result = runner.invoke(app, ["auth", "refresh-groups"])
+    assert result.exit_code == 1
+    assert message in result.output
+    assert "{'error'" not in result.output

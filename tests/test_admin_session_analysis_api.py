@@ -576,3 +576,21 @@ def test_status_has_no_cadence_label_when_disabled(seeded_app, monkeypatch):
     body = c.get("/api/admin/session-analysis/status", headers=_auth(seeded_app["admin_token"])).json()
     assert body["interval_minutes"] is None
     assert body["interval_label"] is None
+
+
+def test_the_signals_estimate_covers_the_longer_prompt_and_larger_output_cap(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+    from src.session_analysis.extract import SIGNALS_MAX_RESPONSE_TOKENS
+
+    assert mod._EST_SIGNALS_OUTPUT_TOKENS == SIGNALS_MAX_RESPONSE_TOKENS
+    assert mod._EST_SIGNALS_INPUT_TOKENS > mod._EST_INPUT_TOKENS
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    url = "/api/admin/session-analysis/backfill/estimate"
+    headers = _auth(seeded_app["admin_token"])
+    monkeypatch.setattr(mod, "get_memory_config", lambda: None)
+    base = seeded_app["client"].post(url, headers=headers).json()["per_conversation_usd"]
+    monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
+    signals = seeded_app["client"].post(url, headers=headers).json()["per_conversation_usd"]
+    assert signals > base

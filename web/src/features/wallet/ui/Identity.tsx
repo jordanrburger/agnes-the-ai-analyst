@@ -1,4 +1,5 @@
 import { Badge } from '@keboola/design'
+import { personHref } from '../detail/hrefs'
 import { CopyButton } from './CopyButton'
 import type { AgentRef, PersonRef } from './types'
 
@@ -17,16 +18,20 @@ export function agentLabel(agent: AgentRef): string {
 
 export interface PersonNameProps {
   person: PersonRef | null | undefined
+  automatic?: boolean
 }
 
-export function PersonName({ person }: PersonNameProps) {
+export function PersonName({ person, automatic = false }: PersonNameProps) {
+  if (automatic && !person) return <span>Agnes (automatic)</span>
   if (!person) return <span className={MUTED}>Nobody</span>
   return (
     <span className={ROW} data-person-id={person.id}>
       {person.deleted ? (
         <Badge color="gray-inverse">{personLabel(person)}</Badge>
       ) : (
-        <span title={person.email ?? undefined}>{personLabel(person)}</span>
+        <a href={personHref(person.id)} title={person.email ?? undefined}>
+          {personLabel(person)}
+        </a>
       )}
       <CopyButton value={person.id} label={`Copy user ID ${person.id}`} />
     </span>

@@ -6827,6 +6827,11 @@ async def me_artifact_watches_page(
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/me/issues",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/me/issues", response_class=HTMLResponse)
 async def me_issues_page(
     request: Request,
@@ -6843,7 +6848,8 @@ async def me_issues_page(
     "Report a problem" button and dialog are: issue reports are a
     Postgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed
     instance redirects home rather than rendering a page that fetches a
-    501 on load.
+    501 on load. Also answers at ``/_legacy/me/issues`` — same mirror
+    pattern as ``admin_issues_page`` below.
     """
     if not _issue_reporting_available():
         return RedirectResponse("/", status_code=302)
@@ -10898,6 +10904,11 @@ async def admin_ontology_page(
     return templates.TemplateResponse(request, "ontology_builder.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/database",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/database", response_class=HTMLResponse)
 async def admin_database_page(
     request: Request,
@@ -13287,6 +13298,10 @@ async def chat_page(
     from app.switches import switch_value
 
     ctx["chat_stream_block_sealing"] = bool(switch_value("chat_stream_block_sealing"))
+
+    from app.chat.user_memory import composer_state
+
+    ctx["chat_user_memory"] = composer_state(str(user["id"]))
     # The web-journey-metrics client instrumentation (#2951 phase 1): gated by
     # BOTH the kill switch and the app-state backend being Postgres, since
     # the ingest route and its storage are PG-only (A3) — on a DuckDB

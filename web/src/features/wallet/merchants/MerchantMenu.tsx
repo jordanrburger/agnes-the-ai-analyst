@@ -6,7 +6,7 @@ import { merchantName, merchantStatus } from './status'
 
 export type MerchantAction = 'limits' | 'block' | 'unblock' | 'standard'
 
-const LABEL: Record<MerchantAction, string> = {
+export const MERCHANT_ACTION_LABEL: Record<MerchantAction, string> = {
   limits: 'Set merchant limits',
   standard: 'Back to standard limits',
   block: 'Block',
@@ -47,7 +47,7 @@ export function MerchantMenu({ merchant, canControl, disabled, onAction }: Merch
       <DropdownMenu.Content align="end">
         {actions.map((action) => (
           <DropdownMenu.Item key={action} disabled={disabled} onSelect={() => onAction(action)}>
-            {LABEL[action]}
+            {MERCHANT_ACTION_LABEL[action]}
           </DropdownMenu.Item>
         ))}
         {href && (

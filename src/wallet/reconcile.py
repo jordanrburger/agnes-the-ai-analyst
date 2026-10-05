@@ -13,6 +13,8 @@ from src.repositories import wallet_repo
 from src.repositories.wallet_pg import JournalEntry, NoticeDraft
 from src.wallet.chain import Block, ChainClient, ChainEvent, ChainUnavailable
 from src.wallet.limits import day_bounds, month_bounds
+from src.wallet.merchants import canonical_origin
+from src.wallet.notice_recovery import resolve_recovered, sweep_recovered
 from src.wallet.notices import GRANT_RECIPIENTS, deliver_pending
 from src.wallet.refusals import WalletRefused
 from src.wallet.units import usd_to_atomic
@@ -67,6 +69,7 @@ def reconcile_once(now: datetime, chain_for: Callable[[str], ChainClient]) -> Re
     except Exception as exc:
         logger.exception("wallet-reconcile: allowance notices failed")
         report.failures.append({"wallet_id": "", "error": type(exc).__name__})
+    sweep_recovered(repo)
     try:
         report.notices_delivered, undelivered = deliver_pending(repo)
     except Exception:
@@ -87,6 +90,12 @@ def _reconcile_wallet(repo: Any, chain: ChainClient, wallet: dict[str, Any], now
     chain_id = chain.chain_id()
     if chain_id != wallet["chain_id"]:
         _wrong_chain(repo, wallet, chain_id, now, report)
+    resolve_recovered(
+        repo,
+        "wallet.rpc_mismatch",
+        {"network": wallet["network"]},
+        "the RPC points at the expected chain again",
+    )
     cursor, initialized = _cursor(repo, chain, wallet, report)
     cursor = _scan(repo, chain, wallet, cursor, now, report, initialized=initialized)
     _resolve_signed(repo, chain, wallet, cursor, now, report)
@@ -238,6 +247,13 @@ def _settlement(chain: ChainClient, repo: Any, purchase: dict[str, Any], used: l
     return None
 
 
+def _origin(purchase: dict[str, Any]) -> str | None:
+    try:
+        return canonical_origin(str(purchase.get("url") or ""))
+    except ValueError:
+        return None
+
+
 def _resolve_signed(
     repo: Any, chain: ChainClient, wallet: dict[str, Any], cursor: Block, now: datetime, report: ReconcileReport
 ) -> None:
@@ -247,6 +263,9 @@ def _resolve_signed(
         used = [e for e in events if e["kind"] == "authorization_used"]
         canceled = [e for e in events if e["kind"] == "authorization_canceled"]
         payload = {"purchase_id": purchase["id"], "amount_atomic": purchase["amount_atomic"]}
+        origin = _origin(purchase)
+        if origin is not None:
+            payload["merchant_origin"] = origin
         if used:
             transfer = _settlement(chain, repo, purchase, used)
             if transfer is not None and repo.mark_settled(
@@ -266,7 +285,7 @@ def _resolve_signed(
             if repo.mark_released(purchase["id"], "expired_unused"):
                 report.released += 1
             continue
-        if now - purchase["reserved_at"] > alert_after and repo.enqueue_notice(
+        if now - (purchase.get("signed_at") or purchase["reserved_at"]) > alert_after and repo.enqueue_notice(
             f"purchase.unresolved:{purchase['id']}", "purchase.unresolved", GRANT_RECIPIENTS, payload
         ):
             report.notices_enqueued += 1
@@ -279,6 +298,9 @@ def _low_balance(repo: Any, chain: ChainClient, wallet: dict[str, Any], now: dat
         return
     balance = chain.balance_of(wallet["asset"], wallet["address"])
     if balance >= threshold:
+        resolve_recovered(
+            repo, "wallet.low_balance", {"wallet_id": wallet["id"]}, "the Agent Wallet balance is above the threshold"
+        )
         return
     if repo.enqueue_notice(
         f"wallet.low_balance:{wallet['id']}:{now:%Y-%m-%d}",

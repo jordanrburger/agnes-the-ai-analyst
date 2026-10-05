@@ -911,6 +911,8 @@ def refresh_groups(
         detail = resp.text
         try:
             detail = resp.json().get("detail", detail)
+            if isinstance(detail, dict):
+                detail = detail.get("message") or detail.get("error") or detail
         except Exception:
             pass
         typer.echo(

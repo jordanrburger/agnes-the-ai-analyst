@@ -65,6 +65,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md) — Microsoft Entra ID OAuth setup, single-tenant enforcement + trust model
 - [`auth-sso-entra.md`](auth-sso-entra.md) — external SSO sign-in (runtime-configured Entra ID OIDC): setup checklist, trust model, identity capture
 - [`auth-groups.md`](auth-groups.md) — Google Workspace group sync
+- [`auth-group-sources.md`](auth-group-sources.md) — Okta group source: service app setup, identity matching, outcomes
 - [`admin/query-modes.md`](admin/query-modes.md) — table registration query modes, and `server_only` for queryable-but-never-distributed tables
 - [`admin/collections-vs-data-packages.md`](admin/collections-vs-data-packages.md) — uploading files vs. registering a live source
 - [`agents.md`](agents.md) — running agents unattended: inbound webhook triggers (GitHub, Linear, signed scripts)

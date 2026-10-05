@@ -3145,8 +3145,13 @@ mandate_not_active`. `GET /people` (manager, human credential; `q` of at least 2
 characters, `limit` 1..10) searches active people to assign an allowance to;
 `GET /finance/funding-users` (manager or Finance Reader, same parameters) finds
 only people who hold an allowance or funded a purchase. Both return people as
-`{id, name, email, deleted}`. The reads are on MCP as `wallet_mandates` and
-`wallet_funding_users`; `/people` and the writes are never MCP-exposed.
+`{id, name, email, deleted}`. `GET /finance/people/{user_id}` (manager or
+Finance Reader) returns one person by id when they appear on wallet records:
+an allowance holder, a mandate's or purchase's Funding User, or a person
+recorded acting on an allowance, mandate, wallet, Merchant or notice; anyone
+else is `404 user_not_found`. The /wallet person page uses it. The reads are
+on MCP as `wallet_mandates` and `wallet_funding_users`; `/people`,
+`/finance/people/{user_id}` and the writes are never MCP-exposed.
 
 - /api/v1/wallet/allowances
 - /api/v1/wallet/allowances/{user_id}
@@ -3156,13 +3161,15 @@ only people who hold an allowance or funded a purchase. Both return people as
 - /api/v1/wallet/finance/mandates
 - /api/v1/wallet/finance/mandates/{mandate_id}/revocation
 - /api/v1/wallet/people
+- /api/v1/wallet/finance/people/{user_id}
 - /api/v1/wallet/finance/funding-users
 
 ### `/api/v1/wallet/overview`, `/finance/*`, `/merchants`, `/notices`, `/freeze` - Agent Wallet finance
 
 Reads and exports need a wallet manager (an admin or a holder of the Agent
-Wallet `default` grant) or a Finance Reader (the `finance-read` grant); the
-controls need a manager with a human credential. None is gated by the `wallet`
+Wallet `default` grant), an investigator (the `finance-investigate` grant) or a Finance Reader (the `finance-read`
+grant); the controls need a manager with a human credential. Acknowledging and resolving a notice needs a manager or an
+investigator with a human credential (`403 wallet_grant_required` otherwise); an investigator has no spending control. None is gated by the `wallet`
 switch, and every route answers `501 requires_postgres_backend` on DuckDB. All
 dates are UTC ISO-8601 and `until` is exclusive. A figure that cannot be
 computed is `null` with a reason, never zero.
@@ -3173,8 +3180,12 @@ available, all from one snapshot with its `as_of`), `chain` (the on-chain USDC
 balance with its `observed_at`, or `null` with `error` `not_configured`,
 `chain_unavailable` or `chain_mismatch`), `reconciliation` (`current`,
 `delayed` or `halted`), `settled_today_usd` and `settled_month_usd` (by
-reservation date), `last_deposit`, live `attention` conditions and
-`can_control`.
+reservation date), `last_deposit`, `action_items` (live conditions first, then every unresolved notice of a condition or an
+investigation, any age, capped, with `action_truncated`), `activity_items` (notices that only inform, resolved or
+not, from the attention window, capped separately, with `activity_truncated`), `can_control` and `can_manage_notices`.
+This replaces the earlier single `attention` list and `attention_truncated`. A notice item carries `kind`, `severity`,
+`workflow` (`condition|investigation|activity`), `status`, `title`, a plain-text `message` that may quote untrusted text,
+`resolved_automatically` and the usual acknowledged and resolved fields.
 
 `GET /finance/purchases` (`user_id`, `agent_id`, `merchant_id`, `mandate_id`,
 repeatable `state`, `since`, `until`, `sort` `reserved_at|amount`, `order`,
@@ -3248,6 +3259,57 @@ new wallet frozen. Reads are on MCP as `wallet_overview`, `wallet_purchases`,
 - /api/v1/wallet/freeze
 - /api/v1/wallet/unfreeze
 - /api/v1/wallet/resume-scan
+
+### `/api/v1/wallet/finance/trend`, `/top`, `/agents`, mandate and notice detail, `/notice-settings` - Agent Wallet trends and notice workflow
+
+The reads need a wallet manager or a Finance Reader, the notice workflow needs
+a manager with a human credential, and `/notice-settings` needs only a human
+credential. Every route answers `501 requires_postgres_backend` on DuckDB.
+
+`GET /finance/trend` (`since`, `until` as UTC days, default the 30 days ending
+tomorrow, at most 366; `basis` `reservation|chain`) returns `{basis, timezone,
+as_of, since, until, previous_since, previous_until, days, total_usd,
+pending_total_usd, previous_total_usd, change_pct, current_period_complete,
+recorded_basis_entries, previous_recorded_basis_entries,
+reconciled_through_block, scan_checked_at}`; every day is listed and a day
+without purchases is zero. The reservation basis carries pending spend and
+nulls the chain-only fields; the chain basis has no pending figure and counts,
+per period, settlements dated only by their recording time. `change_pct` is
+`null` without a previous total, and `current_period_complete` is false while
+the period includes today. `GET /finance/top` (`dimension`
+`merchant|person|agent`, `since`, `until`, `limit` 1..20 default 5) ranks by
+settled, then pending spend, then id; `purchase_count` counts settled and
+pending purchases. `GET /finance/agents` (`q`, `limit` 1..200) lists the agents
+that made a purchase or hold a Spending Mandate as `{id, name, deleted}`. `GET
+/finance/mandates/{mandate_id}` returns one Spending Mandate with its usage in
+the current window (`404 mandate_not_found`).
+
+`GET /notices/{notice_id}` returns one notice with `status`
+(`open|acknowledged|resolved`), `workflow` and `resolved_automatically` (true when Agnes closed it itself after the
+condition recovered: `resolved_by` is null and the note starts "Resolved automatically"), who acknowledged and resolved it and when, the
+resolution note and `incident_key` (`404 notice_not_found`); `GET /notices`
+also takes `status`. `PUT /notices/{notice_id}/acknowledgement` and `PUT
+/notices/{notice_id}/resolution` (`{note}`, 1..1000 characters, `422
+note_required` / `note_too_long`) return `{before, after, after_is_current}`,
+answer `409 notice_already_acknowledged` / `notice_already_resolved`, and are
+audited with the actor and the before and after state; neither hides the live
+condition a notice reports. The overview's `action_truncated` says when
+older unresolved notices were left out of `action_items`. `GET /notices` also returns `can_manage_notices`, and
+`status=unresolved` lists open and acknowledged notices together. `GET`/`PUT /notice-settings`
+(`{email_mode: all|urgent|none}`, `422 invalid_email_mode`) read and set the
+caller's own email preference and return `{email_mode, eligible_for,
+email_available, explanation}`. Reads are on MCP as `wallet_spend_trend`,
+`wallet_top_spend`, `wallet_agents`, `wallet_mandate` and `wallet_notice`; the
+notice workflow and the settings are never MCP-exposed.
+
+- /api/v1/wallet/finance/trend
+- /api/v1/wallet/finance/top
+- /api/v1/wallet/finance/agents
+- /api/v1/wallet/finance/mandates/{mandate_id}
+- /api/v1/wallet/notices/{notice_id}
+- /api/v1/wallet/notices/{notice_id}/acknowledgement
+- /api/v1/wallet/notices/{notice_id}/resolution
+- /api/v1/wallet/notice-settings
 
 ### `/api/v1/wallet/purchases` and `/api/v1/wallet/status` - Wallet Purchases (agents only)
 
@@ -3577,6 +3639,19 @@ backend required (typed 501 on DuckDB). See `docs/auth-sso-entra.md`.
 - /api/admin/sso/test-config
 - /api/admin/sso/identities
 - /api/admin/sso/identities/{user_id}
+
+### `/api/admin/group-sources/okta` — Okta group source (runtime-configured)
+
+Reads each user's groups from the Okta API with a service app. Admin only; Postgres app-state only
+(`501 requires_postgres_backend` otherwise). The signing key is generated server-side and never returned.
+
+- /api/admin/group-sources/okta
+- /api/admin/group-sources/okta/config
+- /api/admin/group-sources/okta/key
+- /api/admin/group-sources/okta/test
+- /api/admin/group-sources/okta/state
+- /api/admin/group-sources/okta/bindings
+- /api/admin/group-sources/okta/bindings/{user_id}
 
 ### `/api/admin/db` — Database state and migration
 
@@ -6331,6 +6406,7 @@ which instance it is talking to.
 - /api/memory/my-contributions
 - /api/memory/my-votes
 - /api/memory/overview
+- /api/memory/signals
 - /api/memory/stats
 - /api/memory/tree
 - /api/memory/{item_id}/dismiss
@@ -6347,6 +6423,13 @@ list of `{text, applies_to}` where `applies_to` holds typed catalog refs
 Postgres-only: supplying `follow_ups` on a DuckDB-backed instance is the typed
 `501`, raised before any other field is written. List reads carry
 `follow_ups` on every item (`[]` on DuckDB).
+
+`GET /api/memory/signals` lists the memory signals session analysis records
+when `corporate_memory_v2.enabled` is on — admin only. Query params: `limit` (1-200,
+default 50) and `kind` (one of `user_taught`, `user_corrected`,
+`agent_discovered`, `knowledge_missing`; an unknown value is a `422`).
+Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
+`501` on the DuckDB app-state backend.
 
 ### `/api/metrics` — Metric catalog (user-facing)
 
@@ -6782,13 +6865,13 @@ Owner-facing inspect/approve/archive/delete over an agent's private memory noteb
 
 **C4 — "active" ≠ "in effect".** `materialize_memories` packs an agent's active memories (newest-first) into a spawned session's workdir up to a ~6000-token budget (`app.chat.agent_profile._MEMORY_BUDGET_CHARS`); with enough active memories, older ones — including a just-approved one sitting behind newer content — never actually materialize. `GET` marks every `active` row with `in_budget: bool`, computed via the same `select_in_budget` split `materialize_memories` uses at spawn time, so this list can never drift from what a live spawn would actually see. The key is omitted entirely for `pending`/`archived` rows (neither ever materializes, budget or not).
 
-`GET /api/v1/agents/{agent_id}/memories?status=` — `200 {data: [{id, agent_id, content, status, source_session_id, created_at, activated_at, archived_at, in_budget?}], has_more, next_cursor}`. `status` (optional) filters to one value (`pending`/`active`/`archived`); omitted returns all statuses, newest-first.
+`GET /api/v1/agents/{agent_id}/memories?status=` — `200 {data: [{id, agent_id, content, status, source_session_id, created_at, activated_at, archived_at, flags, in_budget?}], has_more, next_cursor}`. `status` (optional) filters to one value (`pending`/`active`/`archived`); omitted returns all statuses, newest-first.
 
-`PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` — `{action: "approve" | "archive"}` → `200` (the updated memory, same shape as a `GET` row). `approve` flips a `pending` row to `active` (no-op if it isn't currently `pending` — mirrors `agent_memories_repo().approve`'s semantics); `archive` moves any row to `archived`. An unrecognized `action` is `400 {"code": "invalid_action"}`.
+`PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` — `{action: "approve" | "archive" | "revert", content?: string}` → `200` (the updated memory, same shape as a `GET` row). `approve` flips a `pending` row to `active` (no-op if it isn't currently `pending` — mirrors `agent_memories_repo().approve`'s semantics); `archive` moves any row to `archived`. An unrecognized `action` is `400 {"code": "invalid_action"}`. `content` is accepted only with `approve`: the note is stored with that text (as sent, not trimmed) in the same write that activates it and retires a note it replaces. `content` with any other action is `400 content_not_allowed`; `approve` with `content` on a note that is not `pending` is `409 memory_not_pending`; blank text is `400 empty_content`; text over the instance's note size limit is `413 memory_too_large`. The audit row of an edited approval carries `edited` and `content_length`, never the text. `revert` takes an `active` note back to `pending` (clearing `activated_at`) and, in the same write, makes the note it replaced `active` again only when that note is still archived, belongs to the same agent, and was retired by this note's approval; `revert` of a note that is not `active` is `409 memory_not_active`.
 
 `DELETE /api/v1/agents/{agent_id}/memories/{memory_id}` — `204`.
 
-Mirrored by `agnes agent memory list [--status pending|active|archived] [--json]`, `agnes agent memory approve/archive <slug> <memory_id>`, and `agnes agent memory delete <slug> <memory_id> [--yes]` (V1c Task 7). No MCP analogue, permanently — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_MEMORY_ADMIN_REASON`.
+Mirrored by `agnes agent memory list [--status pending|active|archived] [--json]`, `agnes agent memory approve [--content TEXT]/archive/revert <slug> <memory_id>`, and `agnes agent memory delete <slug> <memory_id> [--yes]` (V1c Task 7). No MCP analogue, permanently — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_MEMORY_ADMIN_REASON`.
 
 - /api/v1/agents/{agent_id}/memories
 - /api/v1/agents/{agent_id}/memories/{memory_id}
@@ -6939,7 +7022,7 @@ The chat sandbox is a separate per-session environment (a container under the do
 
 ### `POST /api/v1/sessions/{id}/memories` — the "remember" tool (V1c Task 4)
 
-In-sandbox write side of the per-agent memory notebook (`app/api/agent_memory.py`); the read side is the pre-spawn materialization into `.claude/agent-memory.md` (`app.chat.agent_profile.materialize_memories`, V1c Task 3). `{content: str (required)}` → `201 {id, status}`.
+In-sandbox write side of the per-agent memory notebook (`app/api/agent_memory.py`); the read side is the pre-spawn materialization into `.claude/agent-memory.md` (`app.chat.agent_profile.materialize_memories`, V1c Task 3). `{content: str (required), scope?: "personal" | "organization"}` → `201 {id, status}`; `scope` omitted or `personal` saves the note for the owner, `organization` is reserved and answers `501 {"code": "organization_scope_unavailable"}` before anything is written, and any other value is `400 {"code": "invalid_scope"}`.
 
 Behavior is governed by the CALLING agent's `memory_write_mode`:
 

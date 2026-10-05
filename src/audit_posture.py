@@ -334,6 +334,9 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/wallet/freeze": "wallet.freeze",
     "POST /api/v1/wallet/unfreeze": "wallet.unfreeze",
     "POST /api/v1/wallet/resume-scan": "wallet.scan.resume",
+    "PUT /api/v1/wallet/notices/{notice_id}/acknowledgement": "wallet.notice.acknowledge",
+    "PUT /api/v1/wallet/notices/{notice_id}/resolution": "wallet.notice.resolve",
+    "PUT /api/v1/wallet/notice-settings": "wallet.notice_settings.update",
     # -- app.api.admin_jira_secrets --------------------------------------------
     "DELETE /api/admin/jira-secrets/{name}": "jira.secret.clear",
     "PUT /api/admin/jira-secrets/{name}": "jira.secret.set",
@@ -356,6 +359,11 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/sso/test-config": "sso.test_config",
     "PUT /api/admin/sso/client-secret": "sso.client_secret_set",
     "PUT /api/admin/sso/config": "sso.config_update",
+    "DELETE /api/admin/group-sources/okta/bindings/{user_id}": "group_source.binding_unlink",
+    "PUT /api/admin/group-sources/okta/state": "group_source.state_change",
+    "POST /api/admin/group-sources/okta/key": "group_source.key_rotate",
+    "POST /api/admin/group-sources/okta/test": "group_source.test",
+    "PUT /api/admin/group-sources/okta/config": "group_source.config_update",
     # -- app.api.admin_usage ---------------------------------------------------
     "POST /api/admin/telemetry/ask": "usage.ask",
     "POST /api/admin/telemetry/prune": "usage.prune",
@@ -1278,8 +1286,15 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/wallet/finance/mandates": "wallet.mandates.finance.read",
     "GET /api/v1/wallet/finance/funding-users": "wallet.funding_users.read",
     "GET /api/v1/wallet/people": "wallet.people.read",
+    "GET /api/v1/wallet/finance/people/{user_id}": "wallet.person.read",
     "GET /api/v1/wallet/merchants": "wallet.merchant.read",
     "GET /api/v1/wallet/notices": "wallet.notices.read",
+    "GET /api/v1/wallet/notices/{notice_id}": "wallet.notice.read",
+    "GET /api/v1/wallet/notice-settings": "wallet.notice_settings.read",
+    "GET /api/v1/wallet/finance/trend": "wallet.trend.read",
+    "GET /api/v1/wallet/finance/top": "wallet.top.read",
+    "GET /api/v1/wallet/finance/agents": "wallet.agents.read",
+    "GET /api/v1/wallet/finance/mandates/{mandate_id}": "wallet.mandate.read",
     "GET /api/v1/wallet/access": "wallet.access.read",
     "GET /api/v1/wallet/access/{access_id}": "wallet.access.read",
     "GET /api/v1/wallet/access/{access_id}/usage": "wallet.access.usage.read",
@@ -1290,8 +1305,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /wallet/purchases/{purchase_id}": "exempt:ui_support",
     "GET /wallet/reconciliation": "exempt:ui_support",
     "GET /wallet/mandates": "exempt:ui_support",
+    "GET /wallet/mandates/{mandate_id}": "exempt:ui_support",
     "GET /wallet/merchants": "exempt:ui_support",
+    "GET /wallet/merchants/{merchant_id}": "exempt:ui_support",
     "GET /wallet/allowances": "exempt:ui_support",
+    "GET /wallet/allowances/{user_id}": "exempt:ui_support",
     "GET /wallet/access": "exempt:ui_support",
     "GET /wallet/notices": "exempt:ui_support",
     "GET /wallet/settings": "exempt:ui_support",
@@ -1308,6 +1326,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_sso --
     "GET /api/admin/sso/config": "sso.config_read",
     "GET /api/admin/sso/identities": "sso.identities_list",
+    "GET /api/admin/group-sources/okta": "group_source.read",
+    "GET /api/admin/group-sources/okta/bindings": "group_source.bindings_read",
     # -- app.api.admin_upgrade_freeze --
     "GET /api/admin/upgrade-freeze": "exempt:ui_support",
     # -- app.api.admin_usage --
@@ -1669,6 +1689,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/stats": "exempt:ui_support",
     "GET /api/memory/tree": "exempt:ui_support",
     "GET /api/memory/{item_id}/provenance": "exempt:ui_support",
+    "GET /api/memory/signals": "memory.signals_browse",
     # -- app.api.memory_domain_suggestions --
     "GET /api/admin/memory-domain-suggestions": "exempt:ui_support",
     "GET /api/admin/memory-domain-suggestions/count-pending": "exempt:ui_support",
@@ -1861,6 +1882,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/data-packages/{package_id}": "exempt:ui_support",
     "GET /admin/data-sources": "exempt:ui_support",
     "GET /admin/database": "exempt:ui_support",
+    "GET /_legacy/admin/database": "exempt:ui_support",
     "GET /admin/datasource-credentials": "exempt:ui_support",
     # The SharePoint extraction fleet dashboard shell (2026-09-02) — the
     # table itself is fetched client-side from the already-exempt
@@ -2014,6 +2036,7 @@ READ_POSTURE: dict[str, str] = {
     # the ALREADY-declared /api/issues* routes above, which carry their own
     # posture (GET /api/issues/mine, GET /api/issues/{issue_id}, …).
     "GET /me/issues": "exempt:ui_support",
+    "GET /_legacy/me/issues": "exempt:ui_support",
     "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memory-mining": "exempt:ui_support",
@@ -2512,6 +2535,11 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "wallet_exposure": "wallet.exposure.read",
     "wallet_mandates": "wallet.mandates.finance.read",
     "wallet_funding_users": "wallet.funding_users.read",
+    "wallet_spend_trend": "wallet.trend.read",
+    "wallet_top_spend": "wallet.top.read",
+    "wallet_agents": "wallet.agents.read",
+    "wallet_mandate": "wallet.mandate.read",
+    "wallet_notice": "wallet.notice.read",
     "wallet_access_overview": "wallet.access.finance.read",
     "wallet_paid_fetch": "wallet.purchase",
     "wallet_status": "wallet.status.read",
@@ -2813,6 +2841,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_watch_list": "exempt:self",
     "artifact_watch_remove": "artifact.watch.delete",
     "issue_unlink_external": "issue.external_unlinked",
+    "remember": "agent.memory.write",
 }
 
 # Slack (`/agnes`, `/agnes-new`, `/agnes-status`) and Telegram (`/start`,

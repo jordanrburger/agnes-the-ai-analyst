@@ -86,6 +86,8 @@ __all__ = [
     "RegexDetector",
     "anonymize_markdown",
     "compile_custom_terms",
+    "find_contact_details",
+    "redact_contact_details",
     "normalize",
     "pseudonym",
     "rules_from_config",
@@ -266,6 +268,22 @@ _PHONE_CZ_RE = re.compile(r"(?<![\w+])[2-9]\d{2}[ \u00a0\u202f.\-]\d{3}[ \u00a0\
 #: a number anyone could dial.
 _PHONE_MIN_DIGITS = 8
 _PHONE_MAX_DIGITS = 15
+
+
+def find_contact_details(text: str) -> list[str]:
+    found = []
+    if _EMAIL_RE.search(text):
+        found.append("email")
+    if _PHONE_INTERNATIONAL_RE.search(text) or _PHONE_CZ_RE.search(text):
+        found.append("phone")
+    return found
+
+
+def redact_contact_details(text: str) -> str:
+    redacted = _EMAIL_RE.sub("[email]", text)
+    redacted = _PHONE_INTERNATIONAL_RE.sub(lambda m: "[phone]" + m.group(0)[len(m.group(0).rstrip(" .-\u00a0\u202f")) :], redacted)
+    return _PHONE_CZ_RE.sub("[phone]", redacted)
+
 
 #: IBAN, in its two written forms, as two branches that cannot both match
 #: at one position: solid (no separators at all) or grouped in fours. The

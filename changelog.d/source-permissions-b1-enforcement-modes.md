@@ -96,5 +96,5 @@
 - Alembic revisions `0184_source_user_credentials`, `0185_chat_session_origin`,
   `0186_merge_source_access`, `0187_table_enforcement_mode`,
   `0188_merge_agent_wallet` and the merge onto `main`,
-  `0196_merge_source_access_core`. The credential, OAuth-flow and session
+  `0200_merge_source_access_core`. The credential, OAuth-flow and session
   `origin` schema they create stays unused until delegated reads land.

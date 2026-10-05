@@ -289,6 +289,58 @@ def test_every_non_blocking_scenario_completes_a_turn(stub_env):
         assert frames and frames[-1]["type"] == "done", f"scenario {keyword!r} never finished"
 
 
+def _unwrapped_result(frames):
+    result = next(f for f in frames if f.get("type") == "tool_result")
+    envelope = json.loads(result["result"])
+    return json.loads("".join(b["text"] for b in envelope["content"]))
+
+
+_REMEMBER_CASES = [
+    (
+        "remember",
+        {"content": "Report volumes in hectolitres.", "origin": "stated", "reason": "", "replaces": ""},
+        ("stub-note", "stub-agent", None),
+    ),
+    (
+        "remember-observed",
+        {
+            "content": "Break revenue down by brand.",
+            "origin": "observed",
+            "reason": "You asked for a brand breakdown three times here.",
+            "replaces": "",
+        },
+        ("stub-note", "stub-agent", None),
+    ),
+    (
+        "remember-replace",
+        {"content": "Report volumes in litres.", "origin": "stated", "reason": "", "replaces": "stub-old-note"},
+        ("stub-note", "stub-agent", "stub-old-note"),
+    ),
+]
+
+
+@pytest.mark.parametrize("message,args,ids", _REMEMBER_CASES)
+def test_remember_scenarios_propose_a_note_without_an_approval_card(stub_env, message, args, ids):
+    frames = asyncio.run(_turn(stub_env, message))
+    calls = [f for f in frames if f.get("type") == "tool_call"]
+    assert [c["tool"] for c in calls] == ["mcp__host__remember"]
+    assert calls[0]["args"] == args
+    assert "approval_request" not in [f["type"] for f in frames]
+    payload = _unwrapped_result(frames)
+    assert payload["ok"] is True
+    assert payload["status"] == "pending"
+    assert (payload["id"], payload["agent_id"], payload["replaces"]) == ids
+    assert frames[-1]["type"] == "done"
+
+
+def test_remember_scenario_takes_its_ids_from_the_message(stub_env):
+    frames = asyncio.run(_turn(stub_env, "remember-replace note=n1 agent=a1 replaces=n0"))
+    payload = _unwrapped_result(frames)
+    assert (payload["id"], payload["agent_id"], payload["replaces"]) == ("n1", "a1", "n0")
+    call = next(f for f in frames if f.get("type") == "tool_call")
+    assert call["args"]["replaces"] == "n0"
+
+
 def test_tabular_scenario_streams_the_table_head_across_deltas(stub_env):
     """The `tabular` scenario exists to show a MODEL-written table arriving the
     way a model streams it (TCRD-288): the header row and the delimiter row

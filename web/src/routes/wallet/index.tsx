@@ -8,6 +8,7 @@ export const Route = createFileRoute('/wallet/')({
 })
 
 function WalletOverviewRoute() {
+  const { bootstrap } = Route.useRouteContext()
   const shell = useWalletShell('overview')
 
   return (
@@ -15,7 +16,9 @@ function WalletOverviewRoute() {
       header={shell.header}
       tabs={shell.tabs}
       notice={shell.notice}
-      sections={<OverviewPanel overview={shell.overview} />}
+      sections={
+        <OverviewPanel overview={shell.overview} canChat={bootstrap.user.can_chat === true} />
+      }
     >
       {shell.toasts}
     </IndexPage>

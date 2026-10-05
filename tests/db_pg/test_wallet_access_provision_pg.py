@@ -892,6 +892,8 @@ def test_late_paid_copy_after_delivery_unrecoverable_recovers(repo, access_repo,
     cred, service, _, signer = _settled_without_copy(repo, access_repo, account)
     _expire_lease(access_repo, cred["id"])
     assert _resume(cred, service=service).reason == "delivery_unrecoverable"
+    unrecoverable = _notices(repo, "access.delivery_unrecoverable")
+    assert len(unrecoverable) == 1 and unrecoverable[0]["resolved_at"] is None
     purchase = repo.purchase_for_credential(cred["id"])
     stale = RecoveryCapture(cred["id"], cred["operation_token"])
     with pytest.raises(WalletRefused):
@@ -900,6 +902,9 @@ def test_late_paid_copy_after_delivery_unrecoverable_recovers(repo, access_repo,
     assert _resume(cred, service=service).status == "active"
     _assert_active_and_projected(access_repo, cred)
     assert signer.calls == 1
+    resolved = _notices(repo, "access.delivery_unrecoverable")[0]
+    assert resolved["resolved_at"] is not None and resolved["resolved_by"] is None
+    assert resolved["resolution_note"].startswith("Resolved automatically: ")
     recovered = _notices(repo, "access.delivery_recovered")
     assert len(recovered) == 1 and recovered[0]["recipients"] == {"grant": "wallet"}
     assert recovered[0]["payload"]["purchase_id"] == purchase["id"]

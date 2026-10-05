@@ -129,6 +129,13 @@ def test_list_sessions(api_client: TestClient, logged_in_user):
     assert arr[0]["surface"] == "web"
 
 
+def test_created_session_and_its_list_row_say_whether_memory_is_off(api_client: TestClient, logged_in_user):
+    created = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    assert created["memory_off"] is False
+    rows = api_client.get("/api/chat/sessions").json()
+    assert [row["memory_off"] for row in rows] == [False]
+
+
 def test_create_session_reports_the_agent_it_runs_as(api_client: TestClient, logged_in_user):
     """``agent_id`` on the wire.
 
@@ -2755,3 +2762,53 @@ def test_a_declared_artifact_the_reader_cannot_open_never_reaches_the_transcript
     assert "art_secret" not in json.dumps(row["sources"]), "an artifact the reader cannot open is never named"
     assert [(cl["ref"], cl.get("title")) for cl in row["sources"]["claims"]] == [("art1", "Infra cost")]
     assert row["artifacts"] == [], "the strip is stamped even when nothing was touched"
+
+
+def _spy_on_create_session(api_client, monkeypatch) -> dict:
+    seen: dict = {}
+    mgr = api_client.app.state.chat_manager
+    real = mgr.create_session
+
+    async def spy(**kwargs):
+        seen.update(kwargs)
+        kwargs.pop("memory_off", None)
+        return await real(**kwargs)
+
+    monkeypatch.setattr(mgr, "create_session", spy)
+    return seen
+
+
+def test_create_session_passes_memory_off_only_when_the_feature_is_available(
+    api_client: TestClient, logged_in_user, monkeypatch
+):
+    import app.api.chat as chat_mod
+
+    seen = _spy_on_create_session(api_client, monkeypatch)
+
+    monkeypatch.setattr(chat_mod, "chat_user_memory_available", lambda: True)
+    assert api_client.post("/api/chat/sessions", json={"surface": "web", "memory_off": True}).status_code == 201
+    assert seen["memory_off"] is True
+
+    monkeypatch.setattr(chat_mod, "chat_user_memory_available", lambda: False)
+    assert api_client.post("/api/chat/sessions", json={"surface": "web", "memory_off": True}).status_code == 201
+    assert seen["memory_off"] is False
+
+    assert api_client.post("/api/chat/sessions", json={"surface": "web"}).status_code == 201
+    assert seen["memory_off"] is False
+
+
+def test_the_frozen_backend_refuses_to_store_memory_off():
+    import duckdb
+
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from src.db import _ensure_schema
+    from src.repository_errors import RequiresPostgresBackend
+
+    conn = duckdb.connect(":memory:")
+    _ensure_schema(conn)
+    repo = ChatRepository(conn)
+
+    assert repo.create_session(user_email="a@example.com", surface=Surface.WEB).memory_off in (None, False)
+    with pytest.raises(RequiresPostgresBackend):
+        repo.create_session(user_email="a@example.com", surface=Surface.WEB, memory_off=True)
