@@ -71,7 +71,11 @@ async def _read_body(request: Request) -> bytes:
     return out
 
 
-@router.post("/{signal}")
+@router.post(
+    "/{signal}",
+    response_class=Response,
+    responses={200: {"content": {"application/x-protobuf": {}}, "description": "OTLP export response"}},
+)
 async def receive(signal: str, request: Request, user: dict = Depends(require_otlp_principal)) -> Response:
     """Receive one OTLP/HTTP protobuf export request (logs, traces or metrics) from Claude Code or Codex."""
     if signal not in SIGNALS:

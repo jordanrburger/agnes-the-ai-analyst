@@ -30860,6 +30860,37 @@ export interface components {
             /** User */
             user: string;
         };
+        /** AssignedIdentityResponse */
+        AssignedIdentityResponse: {
+            /** Assigned At */
+            assigned_at: string | null;
+            /** Assigned By */
+            assigned_by: string | null;
+            /**
+             * First Seen At
+             * Format: date-time
+             */
+            first_seen_at: string;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /** Reowned Sessions */
+            reowned_sessions: number;
+            /** Sessions */
+            sessions: number;
+            /** User Email */
+            user_email: string | null;
+            /** User Id */
+            user_id: string | null;
+            /** Value */
+            value: string;
+        };
         /** AttachUploadRequest */
         AttachUploadRequest: {
             /** Chat Id */
@@ -31789,6 +31820,40 @@ export interface components {
         ClaudeMdResponse: {
             /** Content */
             content: string;
+        };
+        /** ClientIdentityList */
+        ClientIdentityList: {
+            /** Identities */
+            identities: components["schemas"]["ClientIdentityRow"][];
+        };
+        /** ClientIdentityRow */
+        ClientIdentityRow: {
+            /** Assigned At */
+            assigned_at: string | null;
+            /** Assigned By */
+            assigned_by: string | null;
+            /**
+             * First Seen At
+             * Format: date-time
+             */
+            first_seen_at: string;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /** Sessions */
+            sessions: number;
+            /** User Email */
+            user_email: string | null;
+            /** User Id */
+            user_id: string | null;
+            /** Value */
+            value: string;
         };
         /**
          * CloneConnectionBody
@@ -35329,6 +35394,13 @@ export interface components {
             /** Sql */
             sql: string;
         };
+        /** IdentityCounts */
+        IdentityCounts: {
+            /** Total */
+            total: number;
+            /** Unassigned */
+            unassigned: number;
+        };
         /** ImportBody */
         ImportBody: {
             /** Project Ids */
@@ -35374,6 +35446,21 @@ export interface components {
              * @description Slugs whose head was an unchanged shipped bundle and got the current one as a new version.
              */
             upgraded?: string[];
+        };
+        /** IngestStatusResponse */
+        IngestStatusResponse: {
+            /** Batches Last 24H */
+            batches_last_24h: number;
+            /** Claimed Sessions */
+            claimed_sessions: number;
+            /** Duplicate Summaries */
+            duplicate_summaries: number;
+            identities: components["schemas"]["IdentityCounts"];
+            /** Last Received At */
+            last_received_at: string | null;
+            sessions: components["schemas"]["SessionCounts"];
+            /** Unassigned Sessions */
+            unassigned_sessions: number;
         };
         /** InitialWorkspaceSummary */
         InitialWorkspaceSummary: {
@@ -40236,6 +40323,13 @@ export interface components {
             archived: boolean;
             /** Id */
             id: string;
+        };
+        /** SessionCounts */
+        SessionCounts: {
+            /** Last 24H */
+            last_24h: number;
+            /** Total */
+            total: number;
         };
         /** SessionFileEntry */
         SessionFileEntry: {
@@ -64003,9 +64097,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ClientIdentityList"];
                 };
             };
             /** @description Not authenticated */
@@ -64056,9 +64148,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AssignedIdentityResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -64148,9 +64238,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["IngestStatusResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -81039,13 +81127,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OTLP export response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/x-protobuf": unknown;
                 };
             };
             /** @description Not authenticated */

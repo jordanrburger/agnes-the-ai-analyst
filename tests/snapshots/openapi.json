@@ -8726,6 +8726,100 @@
         "title": "AssignIdentityRequest",
         "type": "object"
       },
+      "AssignedIdentityResponse": {
+        "properties": {
+          "assigned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned At"
+          },
+          "assigned_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned By"
+          },
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "reowned_sessions": {
+            "title": "Reowned Sessions",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Email"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "value",
+          "user_id",
+          "user_email",
+          "assigned_by",
+          "assigned_at",
+          "first_seen_at",
+          "last_seen_at",
+          "sessions",
+          "reowned_sessions"
+        ],
+        "title": "AssignedIdentityResponse",
+        "type": "object"
+      },
       "AttachUploadRequest": {
         "properties": {
           "chat_id": {
@@ -11129,6 +11223,111 @@
           "content"
         ],
         "title": "ClaudeMdResponse",
+        "type": "object"
+      },
+      "ClientIdentityList": {
+        "properties": {
+          "identities": {
+            "items": {
+              "$ref": "#/components/schemas/ClientIdentityRow"
+            },
+            "title": "Identities",
+            "type": "array"
+          }
+        },
+        "required": [
+          "identities"
+        ],
+        "title": "ClientIdentityList",
+        "type": "object"
+      },
+      "ClientIdentityRow": {
+        "properties": {
+          "assigned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned At"
+          },
+          "assigned_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned By"
+          },
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Email"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "value",
+          "user_id",
+          "user_email",
+          "assigned_by",
+          "assigned_at",
+          "first_seen_at",
+          "last_seen_at",
+          "sessions"
+        ],
+        "title": "ClientIdentityRow",
         "type": "object"
       },
       "CloneConnectionBody": {
@@ -21060,6 +21259,24 @@
         "title": "HybridQueryRequest",
         "type": "object"
       },
+      "IdentityCounts": {
+        "properties": {
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unassigned": {
+            "title": "Unassigned",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "unassigned"
+        ],
+        "title": "IdentityCounts",
+        "type": "object"
+      },
       "ImportBody": {
         "properties": {
           "project_ids": {
@@ -21153,6 +21370,55 @@
           "skipped"
         ],
         "title": "ImportExamplesResponse",
+        "type": "object"
+      },
+      "IngestStatusResponse": {
+        "properties": {
+          "batches_last_24h": {
+            "title": "Batches Last 24H",
+            "type": "integer"
+          },
+          "claimed_sessions": {
+            "title": "Claimed Sessions",
+            "type": "integer"
+          },
+          "duplicate_summaries": {
+            "title": "Duplicate Summaries",
+            "type": "integer"
+          },
+          "identities": {
+            "$ref": "#/components/schemas/IdentityCounts"
+          },
+          "last_received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Received At"
+          },
+          "sessions": {
+            "$ref": "#/components/schemas/SessionCounts"
+          },
+          "unassigned_sessions": {
+            "title": "Unassigned Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "last_received_at",
+          "sessions",
+          "batches_last_24h",
+          "unassigned_sessions",
+          "claimed_sessions",
+          "identities",
+          "duplicate_summaries"
+        ],
+        "title": "IngestStatusResponse",
         "type": "object"
       },
       "InitialWorkspaceSummary": {
@@ -34291,6 +34557,24 @@
           "archived"
         ],
         "title": "SessionArchivedResponse",
+        "type": "object"
+      },
+      "SessionCounts": {
+        "properties": {
+          "last_24h": {
+            "title": "Last 24H",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "last_24h"
+        ],
+        "title": "SessionCounts",
         "type": "object"
       },
       "SessionFileEntry": {
@@ -74702,9 +74986,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Identities Api Admin Telemetry Identities Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ClientIdentityList"
                 }
               }
             },
@@ -74835,9 +75117,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Assign Identity Api Admin Telemetry Identities  Identity Id  Put",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AssignedIdentityResponse"
                 }
               }
             },
@@ -74893,9 +75173,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Ingest Status Api Admin Telemetry Ingest Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/IngestStatusResponse"
                 }
               }
             },
@@ -99877,11 +100155,9 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
-              }
+              "application/x-protobuf": {}
             },
-            "description": "Successful Response"
+            "description": "OTLP export response"
           },
           "401": {
             "description": "Not authenticated"

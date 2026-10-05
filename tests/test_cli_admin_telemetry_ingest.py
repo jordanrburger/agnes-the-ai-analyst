@@ -1,8 +1,7 @@
 import re
 
-from typer.testing import CliRunner
-
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -26,7 +25,9 @@ def test_ingest_status_json(monkeypatch):
     monkeypatch.setattr(
         mod,
         "api_get",
-        lambda path, **kw: _Resp(200, {"unassigned_sessions": 2}) if path == "/api/admin/telemetry/ingest" else _Resp(404),
+        lambda path, **kw: (
+            _Resp(200, {"unassigned_sessions": 2}) if path == "/api/admin/telemetry/ingest" else _Resp(404)
+        ),
     )
     r = runner.invoke(app, ["admin", "telemetry", "ingest-status", "--json"])
     assert r.exit_code == 0 and '"unassigned_sessions": 2' in r.output
@@ -110,9 +111,7 @@ def test_identity_id_is_path_encoded(monkeypatch):
 def test_not_found_hints_next_step(monkeypatch):
     import cli.commands.admin_usage as mod
 
-    monkeypatch.setattr(
-        mod, "api_delete", lambda path, **kw: _Resp(404, {"detail": {"code": "identity_not_found"}})
-    )
+    monkeypatch.setattr(mod, "api_delete", lambda path, **kw: _Resp(404, {"detail": {"code": "identity_not_found"}}))
     r = runner.invoke(app, ["admin", "telemetry", "unassign", "nope"])
     assert r.exit_code == 1
     assert "agnes admin telemetry identities" in _plain(r.output)
@@ -127,9 +126,7 @@ def _put_returns(monkeypatch, resp):
 def test_501_requires_postgres(monkeypatch):
     import cli.commands.admin_usage as mod
 
-    monkeypatch.setattr(
-        mod, "api_get", lambda path, **kw: _Resp(501, {"error": "requires_postgres_backend"})
-    )
+    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(501, {"error": "requires_postgres_backend"}))
     r = runner.invoke(app, ["admin", "telemetry", "ingest-status"])
     assert r.exit_code == 1 and "Postgres" in _plain(r.output)
 

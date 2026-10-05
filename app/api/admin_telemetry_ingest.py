@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
@@ -15,7 +17,48 @@ class AssignIdentityRequest(BaseModel):
     user: str
 
 
-@router.get("/ingest")
+class SessionCounts(BaseModel):
+    total: int
+    last_24h: int
+
+
+class IdentityCounts(BaseModel):
+    total: int
+    unassigned: int
+
+
+class IngestStatusResponse(BaseModel):
+    last_received_at: datetime | None
+    sessions: SessionCounts
+    batches_last_24h: int
+    unassigned_sessions: int
+    claimed_sessions: int
+    identities: IdentityCounts
+    duplicate_summaries: int
+
+
+class ClientIdentityRow(BaseModel):
+    id: str
+    kind: str
+    value: str
+    user_id: str | None
+    user_email: str | None
+    assigned_by: str | None
+    assigned_at: datetime | None
+    first_seen_at: datetime
+    last_seen_at: datetime
+    sessions: int
+
+
+class ClientIdentityList(BaseModel):
+    identities: list[ClientIdentityRow]
+
+
+class AssignedIdentityResponse(ClientIdentityRow):
+    reowned_sessions: int
+
+
+@router.get("/ingest", response_model=IngestStatusResponse)
 def ingest_status(admin: dict = Depends(require_admin)) -> dict:
     """Session telemetry ingest: last batch, session and batch counts, unassigned and claimed sessions, identities."""
     status = client_sessions_repo().ingest_status()
@@ -23,7 +66,7 @@ def ingest_status(admin: dict = Depends(require_admin)) -> dict:
     return status
 
 
-@router.get("/identities")
+@router.get("/identities", response_model=ClientIdentityList)
 def list_identities(
     unassigned: bool = Query(False),
     limit: int = Query(100, ge=1, le=500),
@@ -53,7 +96,7 @@ def _assignable_user(ref: str) -> dict:
     return user
 
 
-@router.put("/identities/{identity_id}")
+@router.put("/identities/{identity_id}", response_model=AssignedIdentityResponse)
 def assign_identity(identity_id: str, payload: AssignIdentityRequest, admin: dict = Depends(require_admin)) -> dict:
     """Assign a client identity to an account; its unassigned and admin-assigned sessions move to that account."""
     repo = client_sessions_repo()
@@ -68,7 +111,9 @@ def assign_identity(identity_id: str, payload: AssignIdentityRequest, admin: dic
         resource=f"telemetry_identity:{identity_id}",
         params={"user_id": user_id, "reowned_sessions": reowned},
     )
-    row = repo.get_identity(identity_id) or {"id": identity_id}
+    row = repo.get_identity(identity_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"code": "identity_not_found"})
     return {**row, "user_email": user["email"], "reowned_sessions": reowned}
 
 
