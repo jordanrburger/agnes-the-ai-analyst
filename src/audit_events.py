@@ -2341,7 +2341,7 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.access_request.decide": AuditEvent(
         "artifact.access_request.decide",
         "mutation",
-        "An attempt to answer an access request that wrote no approve/decline row (refused or failed); params: request_id only.",
+        "A refused or failed attempt to answer an access request, written by the audit fallback: resource names the request path, params carry the response status.",
     ),
     "artifact.access_request.list": AuditEvent(
         "artifact.access_request.list",
