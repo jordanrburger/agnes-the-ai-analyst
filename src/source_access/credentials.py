@@ -4,7 +4,7 @@ import logging
 import threading
 import time
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Self
 
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
@@ -29,9 +29,10 @@ _UNBOUNDED_READ_S = 600
 _MAX_HANDOUT_LIFETIME_S = 1800
 _COOLDOWN_S = 60.0
 _FALLBACK_LIFETIME_S = 300
-_LEASE_POLL_ATTEMPTS = 10
-_LEASE_POLL_INTERVAL_S = 0.2
-_LEASE_MARGIN_S = 60
+_LEASE_POLL_INTERVAL_S = 0.05
+_LEASE_POLL_MAX_INTERVAL_S = 1.0
+_LEASE_WAIT_MAX_S = 15.0
+_LEASE_MARGIN_S = 10
 
 _GUARD = threading.Lock()
 _LOCKS: dict[tuple[str, str], threading.Lock] = {}
@@ -53,6 +54,38 @@ def _repo() -> Any:
 
 def _lease_ttl_s() -> int:
     return int(DEFAULT_TIMEOUT_SEC) + _LEASE_MARGIN_S
+
+
+def _lease_wait_budget_s() -> float:
+    from src.source_access.bigquery import query_timeout_s
+
+    deadline = query_timeout_s()
+    return _LEASE_WAIT_MAX_S if deadline is None else min(deadline, _LEASE_WAIT_MAX_S)
+
+
+class _LeaseRenewal:
+    def __init__(self, name: str, holder_id: str, ttl_s: int):
+        self._name = name
+        self._holder_id = holder_id
+        self._ttl_s = ttl_s
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="source-cred-lease-renewal", daemon=True)
+
+    def _run(self) -> None:
+        while not self._stop.wait(self._ttl_s / 3):
+            try:
+                if not coordination().lease_renew(self._name, self._holder_id, ttl_s=self._ttl_s):
+                    return
+            except CoordinationUnavailable:
+                return
+
+    def __enter__(self) -> Self:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._stop.set()
+        self._thread.join(timeout=self._ttl_s)
 
 
 def _lock_for(key: tuple[str, str]) -> threading.Lock:
@@ -205,8 +238,9 @@ def _refresh_single_flight(user_id: str, connection_key: str, want: _Want) -> di
 
         lease_name = f"source_cred_refresh:{connection_key}:{user_id}"
         holder_id = default_holder_id()
+        ttl_s = _lease_ttl_s()
         try:
-            acquired = coordination().lease_acquire(lease_name, holder_id, ttl_s=_lease_ttl_s())
+            acquired = coordination().lease_acquire(lease_name, holder_id, ttl_s=ttl_s)
         except CoordinationUnavailable:
             acquired = True
 
@@ -218,7 +252,8 @@ def _refresh_single_flight(user_id: str, connection_key: str, want: _Want) -> di
             decided = _decide_without_refresh(row, key, user_id, connection_key, want)
             if decided is not None:
                 return decided
-            return _refresh(repo, row, key, user_id, connection_key, want)
+            with _LeaseRenewal(lease_name, holder_id, ttl_s):
+                return _refresh(repo, row, key, user_id, connection_key, want)
         finally:
             try:
                 coordination().lease_release(lease_name, holder_id)
@@ -230,12 +265,18 @@ def _refresh_single_flight(user_id: str, connection_key: str, want: _Want) -> di
 
 def _await_other_refresh(repo: Any, user_id: str, connection_key: str, want: _Want) -> dict:
     row: dict = {}
-    for _ in range(_LEASE_POLL_ATTEMPTS):
-        time.sleep(_LEASE_POLL_INTERVAL_S)
+    deadline = time.monotonic() + _lease_wait_budget_s()
+    interval = _LEASE_POLL_INTERVAL_S
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(interval, remaining))
+        interval = min(interval * 2, _LEASE_POLL_MAX_INTERVAL_S)
         row = _same_credential(
             _checked(repo.get(connection_key, user_id), user_id, connection_key), want, user_id, connection_key
         )
-        if not want.needs_refresh(row):
+        if not _needs_refresh(row, min(want.min_lifetime_s, _REFRESH_SKEW_S), want.stale_token):
             return row
     if want.still_valid(row):
         return row

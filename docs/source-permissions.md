@@ -524,7 +524,13 @@ and the callback on the canonical host does not see it.
   seconds of life left, capped at 30 minutes; otherwise it is refreshed first.
   A token that still lapses while the query runs is renewed in place: the
   client refreshes it through Agnes's single-flight refresh and keeps polling
-  the same job. Nothing person-scoped is
+  the same job. One refresh runs at a time per person and connection, across
+  replicas when coordination is shared: the refreshing process holds a lease
+  of the token-endpoint timeout plus 10 seconds and renews it while Google
+  answers, so a crashed holder blocks the others for at most about 40
+  seconds. Other requests wait for its result with backoff for up to 15
+  seconds, or the read deadline when that is shorter, and then answer
+  `source_unavailable`. Nothing person-scoped is
   cached in a process-wide client, the BigQuery DuckDB session pool, the
   analytics connection or the DuckLake reader.
 - The statement runs through BigQuery `jobs.query`. The consent scope is

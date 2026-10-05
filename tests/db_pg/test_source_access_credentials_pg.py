@@ -63,6 +63,7 @@ def env(pg_engine, monkeypatch):
     google = FakeGoogle()
     monkeypatch.setattr(credentials.google_oauth, "refresh", google)
     monkeypatch.setattr(credentials, "_LEASE_POLL_INTERVAL_S", 0.01)
+    monkeypatch.setattr(credentials, "_lease_wait_budget_s", lambda: 0.2, raising=False)
     yield repo, google, audits
     credentials.reset_for_tests()
     reset_coordination_for_tests()
@@ -501,3 +502,81 @@ def test_the_cooldown_of_the_old_credential_does_not_refuse_the_reconnected_one(
     assert _refusal().reason == "credential_expired"
     _disconnect_and_reconnect(repo)
     assert credentials.get_valid_access_token("u1", CONN)[0] == "at-NEW"
+
+
+def test_a_waiter_keeps_waiting_for_a_refresh_that_takes_longer_than_two_seconds(env, monkeypatch):
+    from app.coordination.factory import coordination
+
+    repo, google, _ = env
+    _save(repo, expires_in=-5)
+    generation = repo.get(CONN, "u1")["generation"]
+    monkeypatch.setattr(credentials, "_LEASE_POLL_INTERVAL_S", 0.2)
+    monkeypatch.setattr(credentials, "_lease_wait_budget_s", lambda: 15.0, raising=False)
+    lease = f"source_cred_refresh:{CONN}:u1"
+    assert coordination().lease_acquire(lease, "another-replica", ttl_s=60)
+
+    def other_replica_finishes():
+        time.sleep(2.5)
+        repo.update_tokens(
+            CONN,
+            "u1",
+            access_token="at-from-other-replica",
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+            expected_generation=generation,
+        )
+
+    t = threading.Thread(target=other_replica_finishes)
+    t.start()
+    try:
+        assert credentials.get_valid_access_token("u1", CONN)[0] == "at-from-other-replica"
+    finally:
+        t.join(timeout=10)
+    assert google.calls == 0
+
+
+def test_the_waiters_give_up_within_their_budget(env, monkeypatch):
+    from app.coordination.factory import coordination
+
+    repo, _, _ = env
+    _save(repo, expires_in=-5)
+    monkeypatch.setattr(credentials, "_lease_wait_budget_s", lambda: 0.5, raising=False)
+    assert coordination().lease_acquire(f"source_cred_refresh:{CONN}:u1", "another-replica", ttl_s=60)
+    started = time.monotonic()
+    assert _refusal().reason == "source_unavailable"
+    assert time.monotonic() - started < 2.0
+
+
+def test_the_wait_budget_is_bounded_by_the_read_deadline_and_fifteen_seconds(monkeypatch):
+    from src.source_access import bigquery as sa_bq
+
+    monkeypatch.setattr(sa_bq, "query_timeout_s", lambda: 600.0)
+    assert credentials._lease_wait_budget_s() == 15.0
+    monkeypatch.setattr(sa_bq, "query_timeout_s", lambda: 4.0)
+    assert credentials._lease_wait_budget_s() == 4.0
+
+
+def test_the_refresh_lease_lives_the_token_timeout_plus_ten_seconds():
+    from connectors.mcp.oauth_client import DEFAULT_TIMEOUT_SEC
+
+    assert credentials._lease_ttl_s() == int(DEFAULT_TIMEOUT_SEC) + 10
+
+
+def test_the_holder_renews_its_lease_while_google_is_slow(env, monkeypatch):
+    from app.coordination.factory import coordination
+
+    repo, google, _ = env
+    _save(repo, expires_in=-5)
+    monkeypatch.setattr(credentials, "_lease_ttl_s", lambda: 1)
+    google.delay = 2.5
+    lease = f"source_cred_refresh:{CONN}:u1"
+    stolen: list[bool] = []
+
+    def another_replica_tries():
+        time.sleep(1.6)
+        stolen.append(coordination().lease_acquire(lease, "another-replica", ttl_s=60))
+
+    t = threading.Thread(target=another_replica_tries)
+    t.start()
+    assert credentials.get_valid_access_token("u1", CONN)[0] == "new-for-rt-1"
+    t.join(timeout=10)
+    assert stolen == [False]

@@ -47,7 +47,10 @@
   job. A 401 from BigQuery never expires the credential: only Google refusing
   a refresh (`invalid_grant`) does. A 401 that survives the renewal audits
   `source_access.credential_rejected`, makes the next request refresh, and
-  answers `source_unavailable`.
+  answers `source_unavailable`. Requests waiting on another replica's refresh
+  wait up to 15 seconds with backoff (was about 2), and the refresh lease
+  lives the token-endpoint timeout plus 10 seconds, renewed while it runs
+  (was 90 seconds, not renewed).
 - **Chat sessions record which credential started them** (their session
   origin). Inside a session started by an agent API key, an agent webhook
   trigger or an artifact watch, a routed Slack thread, or a session driven by
