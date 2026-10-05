@@ -331,7 +331,11 @@ def apply_merges(result: ArmResult, mapping: dict[str, str]) -> ArmResult:
         if src == dst and edge.get("src") != edge.get("dst"):
             continue
         edges.append({**edge, "src": src, "dst": dst})
-    return replace(result, nodes=[{**n, "id": canon(n.get("id"))} for n in result.nodes], edges=edges)
+    nodes = [
+        {**n, "id": mapping[n["id"]], "merged_from": n.get("merged_from", n["id"])} if n.get("id") in mapping else n
+        for n in result.nodes
+    ]
+    return replace(result, nodes=nodes, edges=edges)
 
 
 # --------------------------------------------------------------------------

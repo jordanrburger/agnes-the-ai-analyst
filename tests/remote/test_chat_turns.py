@@ -25,6 +25,7 @@ from tests.remote._chat import (
     frame_brief,
     mentions_rate_limit,
     pace,
+    resend_if_rate_limited,
     sse_turn,
     transcript,
     user_rows,
@@ -127,8 +128,17 @@ def test_c5_001_turn_right_after_stop_answers(analyst_a, personas, remote_config
     canceller = _cancel_at(analyst_a, agent_session, CANCEL_AT_S, t0, result)
     first = sse_turn(remote_config, token, agent_session, LONG_PROMPT)
     canceller.join(remote_config.http_timeout_s + CANCEL_AT_S)
-    second = sse_turn(remote_config, token, agent_session, SHORT_PROMPT)
-    _skip_if_rate_limited(first, second)
+    _skip_if_rate_limited(first)
+    second = resend_if_rate_limited(
+        sse_turn(remote_config, token, agent_session, SHORT_PROMPT),
+        lambda: sse_turn(remote_config, token, agent_session, SHORT_PROMPT),
+        remote_config.rate_limit_retry_max_s,
+    )
+    if second.rate_limited:
+        pytest.skip(
+            "the engine's per-user burst limit refused the follow-up turn again after one retry, "
+            f"not valid evidence; {second.summary()}"
+        )
     assert first.terminal, f"C5-001 setup: the stopped turn's stream must end; {first.summary()}"
     assert second.finished and EXPECTED_SHORT in second.text, (
         f"C5-001: a turn sent right after a Stop must answer, not fail with engine_error; {second.summary()}"

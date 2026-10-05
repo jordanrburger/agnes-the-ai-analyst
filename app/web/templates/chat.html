@@ -759,6 +759,7 @@
          general questions perfectly well; it just stops promising the company's
          numbers. #}
       <textarea id="chat-input" class="cloud-chat-input" rows="1"
+        aria-label="Message"
         data-placeholder-blocked="Ask a general question…"
         data-placeholder-default="{% if admin_notice %}Ask how to get {{ instance_brand_short or 'Agnes' }} set up…{% else %}Ask a question…{% endif %}"
         placeholder="{% if admin_notice %}Ask how to get {{ instance_brand_short or 'Agnes' }} set up…{% else %}Ask a question…{% endif %}"></textarea>

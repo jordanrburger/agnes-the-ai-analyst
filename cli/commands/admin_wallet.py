@@ -952,11 +952,23 @@ def notice_settings(
         click_type=click.Choice(["all", "urgent", "none"]),
         help="Set which of your notices are also emailed; omit to only read",
     ),
+    mute: list[str] = typer.Option(
+        [], "--mute", help="Hide an informational notice kind from your Recent activity and delivery (repeatable)"
+    ),
+    unmute: list[str] = typer.Option([], "--unmute", help="Show a hidden notice kind again (repeatable)"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Your own Agent Wallet email preference, which notices you receive, and whether email works on this instance."""
+    """Your own Agent Wallet email preference, hidden notice kinds, which notices you receive, and whether email works."""
     path = f"{_FINANCE}/notice-settings"
-    resp = api_get(path) if email is None else api_put(path, json={"email_mode": email})
+    payload: dict[str, Any] = {}
+    if email is not None:
+        payload["email_mode"] = email
+    if mute or unmute:
+        current = api_get(path)
+        if current.status_code != 200:
+            _fail(current)
+        payload["muted_kinds"] = sorted((set(current.json()["muted_kinds"]) | set(mute)) - set(unmute))
+    resp = api_put(path, json=payload) if payload else api_get(path)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -964,6 +976,8 @@ def notice_settings(
         typer.echo(json.dumps(body, indent=2))
         return
     typer.echo(f"email: {body['email_mode']}")
+    typer.echo(f"hidden notice kinds: {', '.join(body['muted_kinds']) or 'none'}")
+    typer.echo(f"hideable notice kinds: {', '.join(k['kind'] for k in body['mutable_kinds'])}")
     typer.echo(f"eligible for: {body['eligible_for']}")
     typer.echo(f"email available: {'yes' if body['email_available'] else 'no'}")
     typer.echo(_plain(body["explanation"]))

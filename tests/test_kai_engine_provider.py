@@ -808,23 +808,24 @@ def test_turn_translates_stream_to_frames():
             "runner_ready",
             "token",
             "token",
+            "activity",
             "tool_call",
             "tool_result",
             "token",
             "assistant_message",
             "done",
         ]
-        tool_call = frames[3]
+        tool_call = frames[4]
         assert tool_call["tool"] == "run_query"
         assert tool_call["tool_use_id"] == "call-1"
         assert tool_call["args"] == {"sql": "SELECT 1"}
-        tool_result = frames[4]
+        tool_result = frames[5]
         assert tool_result["tool_use_id"] == "call-1"
         # The name, same as the paired tool_call — not the pairing id.
         assert tool_result["tool"] == tool_call["tool"] == "run_query"
         assert json.loads(tool_result["result"]) == {"rows": 1}
         # Segments join with a blank line, like the runner's TextBlock join.
-        assert frames[6]["content"] == "Hello\n\nDone."
+        assert frames[7]["content"] == "Hello\n\nDone."
 
         # Wire contract toward the engine.
         req = engine.chat_requests[0]
@@ -834,6 +835,78 @@ def test_turn_translates_stream_to_frames():
         part = req["body"]["message"]["parts"][0]
         assert part == {"type": "text", "text": "hi"}
         uuid.UUID(req["body"]["message"]["id"])  # engine requires a uuid message id
+
+    asyncio.run(_run())
+
+
+def test_a_started_tool_call_is_announced_before_its_arguments_exist():
+    """`tool-input-start` is the engine saying the model has begun a tool call
+    whose arguments are still being generated — seconds for a long script. The
+    frame names the tool and nothing else: no arguments exist yet, and the
+    model's reasoning that streams around it is never a frame at all."""
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {
+                "pre": [
+                    {"type": "start"},
+                    {"type": "reasoning-start", "id": "reasoning-1"},
+                    {"type": "reasoning-delta", "id": "reasoning-1", "delta": "PRIVATE-REASONING"},
+                    {"type": "reasoning-end", "id": "reasoning-1"},
+                    {"type": "tool-input-start", "toolCallId": "call-1", "toolName": "mcp__host__query"},
+                    {"type": "tool-input-delta", "toolCallId": "call-1", "inputTextDelta": '{"sql": "SEL'},
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "call-1",
+                        "toolName": "mcp__host__query",
+                        "input": {"sql": "SELECT 1"},
+                    },
+                    {"type": "tool-output-available", "toolCallId": "call-1", "output": {"rows": 1}},
+                    {"type": "finish"},
+                ]
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider, str(uuid.uuid4()))
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+
+        assert _types(frames) == ["runner_ready", "activity", "tool_call", "tool_result", "assistant_message", "done"]
+        assert frames[1] == {
+            "type": "activity",
+            "kind": "tool_input",
+            "tool": "mcp__host__query",
+            "tool_use_id": "call-1",
+        }
+        assert "PRIVATE-REASONING" not in json.dumps(frames)
+        assert "SEL" not in json.dumps(frames[1])
+
+    asyncio.run(_run())
+
+
+def test_a_tool_start_with_no_name_announces_nothing():
+    """A frame that cannot name the tool has nothing to tell the reader."""
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {
+                "pre": [
+                    {"type": "tool-input-start", "toolCallId": "call-1"},
+                    {"type": "text-delta", "id": "t1", "delta": "Hi"},
+                    {"type": "finish"},
+                ]
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider, str(uuid.uuid4()))
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+
+        assert "activity" not in _types(frames)
 
     asyncio.run(_run())
 

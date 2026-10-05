@@ -9,6 +9,7 @@ import {
   DELIVERY_OUTCOME_TEXT,
   PAYMENT_STATE_TEXT,
   PersonName,
+  SortHeader,
   money,
   stateText,
   utcText,
@@ -86,7 +87,7 @@ export function nextOrder(sort: PurchaseSort, state: SortState): PurchaseOrder {
   return state.order === 'desc' ? 'asc' : 'desc'
 }
 
-function SortHeader({
+function PurchaseSortHeader({
   sort,
   label,
   state,
@@ -95,15 +96,15 @@ function SortHeader({
   label: string
   state: SortState
 }): ReactNode {
-  const active = state.sort === sort
-  const name = active
-    ? `Sort by ${SORT_NOUN[sort]}, ${nextOrder(sort, state) === 'asc' ? 'ascending' : 'descending'}`
-    : `Sort by ${SORT_NOUN[sort]}`
   return (
-    <ButtonInline type="button" color="dark" aria-label={name} onClick={() => state.onSort(sort)}>
-      {label}
-      {active && <span aria-hidden="true">{state.order === 'desc' ? ' ↓' : ' ↑'}</span>}
-    </ButtonInline>
+    <SortHeader
+      label={label}
+      noun={SORT_NOUN[sort]}
+      active={state.sort === sort}
+      order={state.order}
+      nextOrder={nextOrder(sort, state)}
+      onSort={() => state.onSort(sort)}
+    />
   )
 }
 
@@ -111,7 +112,7 @@ export function purchaseColumns(sort: SortState): Column<FinancePurchase>[] {
   return [
     {
       id: 'date',
-      header: <SortHeader sort="reserved_at" label="Date (UTC)" state={sort} />,
+      header: <PurchaseSortHeader sort="reserved_at" label="Date (UTC)" state={sort} />,
       cell: (p) => (
         <SpaLink href={purchaseHref(p.id)}>{utcText(p.reserved_at) ?? p.reserved_at}</SpaLink>
       ),
@@ -119,14 +120,14 @@ export function purchaseColumns(sort: SortState): Column<FinancePurchase>[] {
     {
       id: 'user',
       header: 'Funding User',
-      cell: (p) => <PersonName person={p.funding_user} />,
+      cell: (p) => <PersonName person={p.funding_user} detail />,
     },
     { id: 'agent', header: 'Agent', cell: (p) => <AgentName agent={p.agent} /> },
     { id: 'merchant', header: 'Merchant', cell: (p) => <Merchant purchase={p} /> },
     { id: 'purpose', header: 'Purpose', cell: (p) => <Purpose text={p.purpose} /> },
     {
       id: 'amount',
-      header: <SortHeader sort="amount" label="Amount" state={sort} />,
+      header: <PurchaseSortHeader sort="amount" label="Amount" state={sort} />,
       className: 'num',
       cell: (p) => money(p.amount_usd),
     },
