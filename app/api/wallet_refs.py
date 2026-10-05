@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from src.wallet.attention import LiveCondition, notice_incident_key, notice_severity
+from src.wallet.attention import LiveCondition, notice_incident_key, notice_severity, notice_workflow
 from src.wallet.units import atomic_to_usd
 
 _SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -32,7 +32,7 @@ class MerchantRef(BaseModel):
 
 
 class RelatedRef(BaseModel):
-    type: Literal["purchase"]
+    type: Literal["purchase", "merchant"]
     id: str
     href: str
 
@@ -74,13 +74,16 @@ class NoticeItemView(BaseModel):
     notice_id: str
     kind: str
     severity: Literal["urgent", "warning", "info"]
+    workflow: Literal["condition", "investigation", "activity"]
     status: Literal["open", "acknowledged", "resolved"]
     title: str
+    message: str
     created_at: datetime
     acknowledged_by: PersonRef | None
     acknowledged_at: datetime | None
     resolved_by: PersonRef | None
     resolved_at: datetime | None
+    resolved_automatically: bool
     related: RelatedRef | None
 
 
@@ -139,6 +142,9 @@ def notice_related(payload: dict[str, Any]) -> RelatedRef | None:
     purchase_id = payload.get("purchase_id") if isinstance(payload, dict) else None
     if isinstance(purchase_id, str) and _SAFE_ID.fullmatch(purchase_id):
         return RelatedRef(type="purchase", id=purchase_id, href=f"/wallet/purchases/{purchase_id}")
+    merchant_id = payload.get("merchant_id") if isinstance(payload, dict) else None
+    if isinstance(merchant_id, str) and _SAFE_ID.fullmatch(merchant_id):
+        return RelatedRef(type="merchant", id=merchant_id, href=f"/wallet/merchants/{merchant_id}")
     return None
 
 
@@ -148,6 +154,7 @@ def notice_item_view(
     kind: str,
     payload: dict[str, Any] | None,
     title: str,
+    message: str,
     created_at: datetime,
     wallet_id: str | None = None,
     status: Literal["open", "acknowledged", "resolved"] = "open",
@@ -165,13 +172,16 @@ def notice_item_view(
         notice_id=notice_id,
         kind=kind,
         severity=notice_severity(kind),
+        workflow=notice_workflow(kind),
         status=status,
         title=title,
+        message=message,
         created_at=created_at,
         acknowledged_by=acknowledged_by,
         acknowledged_at=acknowledged_at,
         resolved_by=resolved_by,
         resolved_at=resolved_at,
+        resolved_automatically=resolved_at is not None and resolved_by is None,
         related=notice_related(body),
     )
 

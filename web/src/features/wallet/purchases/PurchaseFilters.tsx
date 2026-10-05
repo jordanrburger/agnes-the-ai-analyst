@@ -238,8 +238,9 @@ export function PurchaseFilters({
               aria-label={PAYMENT_STATE_TEXT[state]}
               checked={states.has(state)}
               onCheckedChange={(checked) => toggleState(state, checked === true)}
-              description={PAYMENT_STATE_TEXT[state]}
-            />
+            >
+              {PAYMENT_STATE_TEXT[state]}
+            </Checkbox>
           ))}
         </fieldset>
         <FormGroup>

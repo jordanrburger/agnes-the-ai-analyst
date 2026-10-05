@@ -24588,7 +24588,9 @@ export interface paths {
          *     `open`, `acknowledged`, `resolved` or `unresolved` (open and acknowledged together). `before` (with `before_id` to break a tie) is an exclusive keyset cursor:
          *     pass the `created_at` and `id` of the last notice of the previous page to get the next, older one.
          *     `incident_key` groups a notice with the live condition it belongs to; `related` links the record it is about.
-         *     Title, message and resolution note may quote untrusted text.
+         *     Title, message and resolution note may quote untrusted text. `workflow` is `condition`, `investigation` or
+         *     `activity`; `resolved_automatically` is true for a notice Agnes closed itself, and `can_manage_notices` says
+         *     whether the caller may acknowledge and resolve.
          */
         get: operations["list_wallet_notices_api_v1_wallet_notices_get"];
         put?: never;
@@ -24634,6 +24636,8 @@ export interface paths {
          * Acknowledge Wallet Notice
          * @description Acknowledge a notice: record who saw it and when. The condition it reports stays on the queue while it lasts.
          *
+         *     Needs the Agent Wallet or the Agent Wallet investigator grant and a human credential.
+         *
          *     Returns the notice before and after; 409 `notice_already_acknowledged` or `notice_already_resolved` when there is
          *     nothing to acknowledge.
          */
@@ -24677,13 +24681,18 @@ export interface paths {
         };
         /**
          * Wallet Overview
-         * @description The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs attention.
+         * @description The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs action.
          *
          *     `current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is
          *     null when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and
-         *     this month are dated by reservation date in UTC. `attention` lists live conditions first, then open and acknowledged
-         *     notices newest first, whatever their age, up to a cap; `attention_truncated` is true when older ones were left
-         *     out, and `GET /api/v1/wallet/notices?status=open` lists them.
+         *     this month are dated by reservation date in UTC. `action_items` lists live conditions first, then every unresolved
+         *     notice of a condition or an investigation, newest first, whatever its age, up to a cap; `action_truncated` is true
+         *     when older ones were left out, and `GET /api/v1/wallet/notices?status=unresolved` lists them. `activity_items`
+         *     lists notices that only inform (a new Merchant, a top-up, an allowance threshold, an expiry), resolved or not,
+         *     from the attention window, newest first, up to its own cap with its own `activity_truncated`; a long run of
+         *     activity never hides an item that needs action. Every notice item carries a plain-text `message` that may quote
+         *     untrusted text. A notice that Agnes closed itself once the condition recovered has `resolved_automatically` true
+         *     and no `resolved_by`. `can_manage_notices` is true when the caller may acknowledge and resolve notices.
          */
         get: operations["wallet_overview_api_v1_wallet_overview_get"];
         put?: never;
@@ -37323,11 +37332,15 @@ export interface components {
             key: string;
             /** Kind */
             kind: string;
+            /** Message */
+            message: string;
             /** Notice Id */
             notice_id: string;
             related: components["schemas"]["RelatedRef"] | null;
             /** Resolved At */
             resolved_at: string | null;
+            /** Resolved Automatically */
+            resolved_automatically: boolean;
             resolved_by: components["schemas"]["PersonRef"] | null;
             /**
              * Severity
@@ -37346,6 +37359,11 @@ export interface components {
             status: "open" | "acknowledged" | "resolved";
             /** Title */
             title: string;
+            /**
+             * Workflow
+             * @enum {string}
+             */
+            workflow: "condition" | "investigation" | "activity";
         };
         /** NoticeResolutionBody */
         NoticeResolutionBody: {
@@ -39057,9 +39075,9 @@ export interface components {
             id: string;
             /**
              * Type
-             * @constant
+             * @enum {string}
              */
-            type: "purchase";
+            type: "purchase" | "merchant";
         };
         /** RememberBody */
         RememberBody: {
@@ -42433,6 +42451,8 @@ export interface components {
             resolution_note: string | null;
             /** Resolved At */
             resolved_at: string | null;
+            /** Resolved Automatically */
+            resolved_automatically: boolean;
             resolved_by: components["schemas"]["PersonRef"] | null;
             /**
              * Severity
@@ -42446,6 +42466,11 @@ export interface components {
             status: "open" | "acknowledged" | "resolved";
             /** Title */
             title: string;
+            /**
+             * Workflow
+             * @enum {string}
+             */
+            workflow: "condition" | "investigation" | "activity";
         };
         /** WalletNoticeView */
         WalletNoticeView: {
@@ -42472,6 +42497,8 @@ export interface components {
             resolution_note: string | null;
             /** Resolved At */
             resolved_at: string | null;
+            /** Resolved Automatically */
+            resolved_automatically: boolean;
             resolved_by: components["schemas"]["PersonRef"] | null;
             /**
              * Severity
@@ -42485,14 +42512,29 @@ export interface components {
             status: "open" | "acknowledged" | "resolved";
             /** Title */
             title: string;
+            /**
+             * Workflow
+             * @enum {string}
+             */
+            workflow: "condition" | "investigation" | "activity";
         };
         /** WalletNotices */
         WalletNotices: {
+            /** Can Manage Notices */
+            can_manage_notices: boolean;
             /** Notices */
             notices: components["schemas"]["WalletNoticeView"][];
         };
         /** WalletOverview */
         WalletOverview: {
+            /** Action Items */
+            action_items: (components["schemas"]["LiveConditionView"] | components["schemas"]["NoticeItemView"])[];
+            /** Action Truncated */
+            action_truncated: boolean;
+            /** Activity Items */
+            activity_items: components["schemas"]["NoticeItemView"][];
+            /** Activity Truncated */
+            activity_truncated: boolean;
             /** Address */
             address: string;
             /**
@@ -42500,12 +42542,10 @@ export interface components {
              * @constant
              */
             asset: "USDC";
-            /** Attention */
-            attention: (components["schemas"]["LiveConditionView"] | components["schemas"]["NoticeItemView"])[];
-            /** Attention Truncated */
-            attention_truncated: boolean;
             /** Can Control */
             can_control: boolean;
+            /** Can Manage Notices */
+            can_manage_notices: boolean;
             chain: components["schemas"]["ChainObservation"];
             /** Chain Id */
             chain_id: number;

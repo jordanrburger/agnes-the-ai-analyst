@@ -365,7 +365,7 @@ def allowance_list(
 
 @admin_wallet_app.command("overview")
 def overview(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
-    """Wallet status, current figures, chain balance, reconciliation and what needs attention (server-only)."""
+    """Wallet status, current figures, chain balance, reconciliation and what needs action and recent activity (server-only)."""
     body = _get_ok(f"{_FINANCE}/overview")
     if as_json:
         typer.echo(json.dumps(body, indent=2))
@@ -398,12 +398,26 @@ def overview(as_json: bool = typer.Option(False, "--json", help="Machine-readabl
     if body["last_deposit"]:
         deposit = body["last_deposit"]
         typer.echo(f"last deposit: ${deposit['amount_usd']} at {deposit['at']}")
-    if body["attention"]:
-        typer.echo("attention:")
-        for item in body["attention"]:
-            detail = f": {_plain(item['detail'])}" if item.get("detail") else ""
-            typer.echo(f"  [{item['severity']}] {_plain(item['title'])}{detail}")
+    _echo_items(
+        "needs action",
+        body["action_items"],
+        body["action_truncated"],
+        "agnes admin wallet notices --status unresolved",
+    )
+    _echo_items("recent activity", body["activity_items"], body["activity_truncated"], "agnes admin wallet notices")
     _source()
+
+
+def _echo_items(heading: str, items: list[dict], truncated: bool, more_command: str) -> None:
+    if not items:
+        return
+    typer.echo(f"{heading}:")
+    for item in items:
+        text = item.get("detail") or item.get("message")
+        detail = f": {_plain(text)}" if text else ""
+        typer.echo(f"  [{item['severity']}] {_plain(item['title'])}{detail}")
+    if truncated:
+        typer.echo(f"  more not shown; list them with `{more_command}`")
 
 
 def _reconciliation_text(status: str, checked_at: str | None, block: int | None, halted: str | None) -> str:
@@ -821,7 +835,7 @@ def merchants(as_json: bool = typer.Option(False, "--json", help="Machine-readab
 def notices(
     kind: str | None = typer.Option(None, "--kind", help="Only this notice kind, e.g. wallet.low_balance"),
     status: str | None = typer.Option(
-        None, "--status", click_type=click.Choice(["open", "acknowledged", "resolved"]), help="Only this status"
+        None, "--status", click_type=click.Choice(["open", "acknowledged", "resolved", "unresolved"]), help="Only this status"
     ),
     limit: int = typer.Option(50, "--limit", min=1, max=500, help="Maximum notices"),
     before: str | None = typer.Option(None, "--before", help="Only notices created before this timestamp"),
@@ -864,7 +878,8 @@ def _notice_workflow(row: dict) -> list[str]:
     if row["acknowledged_at"]:
         lines.append(f"acknowledged by {_who(row['acknowledged_by'])} at {row['acknowledged_at']}")
     if row["resolved_at"]:
-        lines.append(f"resolved by {_who(row['resolved_by'])} at {row['resolved_at']}")
+        resolver = "Agnes (automatic)" if row.get("resolved_automatically") else _who(row["resolved_by"])
+        lines.append(f"resolved by {resolver} at {row['resolved_at']}")
     if row["resolution_note"]:
         lines.append(f"note: {_plain(row['resolution_note'])}")
     return lines

@@ -3827,7 +3827,7 @@ class TestWalletFinance:
             ledger,
             exposure,
         ) = responses
-        assert notices.status_code == 200 and notices.json() == {"notices": []}
+        assert notices.status_code == 200 and notices.json() == {"notices": [], "can_manage_notices": True}
         assert overview.status_code == 404
         assert purchases.status_code == 200 and purchases.json()["purchases"] == []
         assert merchants.status_code == 200 and merchants.json() == []

@@ -376,6 +376,33 @@ def test_balance_above_threshold_sends_no_notice(repo, access_repo, world, accou
     assert _notices(repo, "access.low_balance") == []
 
 
+def test_low_balance_notice_resolves_when_the_balance_recovers(repo, access_repo, world, account):
+    _, cred = _bought(repo, access_repo, account)
+    _age_balance(access_repo, cred["id"])
+    _reconcile(inner=_inner(BalanceApify(token=TOKEN)))
+    assert [n["resolved_at"] for n in _notices(repo, "access.low_balance")] == [None]
+    _age_balance(access_repo, cred["id"])
+    _reconcile(inner=_inner(BalanceApify(token=TOKEN, balance_status=500)))
+    assert [n["resolved_at"] for n in _notices(repo, "access.low_balance")] == [None]
+    _age_balance(access_repo, cred["id"])
+    _reconcile(inner=_inner(BalanceApify(token=TOKEN, balance_body=b'{"remainingBalanceUsd": 3}')))
+    [notice] = _notices(repo, "access.low_balance")
+    assert notice["resolved_at"] is not None and notice["resolved_by"] is None
+    assert notice["resolution_note"].startswith("Resolved automatically: ")
+    _age_balance(access_repo, cred["id"])
+    _reconcile(inner=_inner(BalanceApify(token=TOKEN)))
+    assert len(_notices(repo, "access.low_balance")) == 2
+
+
+def test_low_balance_notice_resolves_when_the_access_is_revoked(repo, access_repo, world, account):
+    access, cred = _bought(repo, access_repo, account)
+    _age_balance(access_repo, cred["id"])
+    _reconcile(inner=_inner(BalanceApify(token=TOKEN)))
+    access_repo.revoke(access["id"], "finance", "done")
+    _reconcile(inner=_inner(BalanceApify(token=TOKEN)))
+    assert all(n["resolved_at"] is not None for n in _notices(repo, "access.low_balance"))
+
+
 def test_revoked_access_is_not_polled(repo, access_repo, world, account):
     access, cred = _bought(repo, access_repo, account)
     access_repo.revoke(access["id"], "finance", "done")

@@ -538,6 +538,11 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.notice.resolve": AuditEvent(
         "wallet.notice.resolve", "mutation", "An Agent Wallet notice was resolved with a note."
     ),
+    "wallet.notice.auto_resolve": AuditEvent(
+        "wallet.notice.auto_resolve",
+        "mutation",
+        "Agnes resolved an Agent Wallet notice itself because the condition it reported recovered.",
+    ),
     "wallet.notice_settings.read": AuditEvent(
         "wallet.notice_settings.read", "read", "A person read their own Agent Wallet email preference."
     ),
