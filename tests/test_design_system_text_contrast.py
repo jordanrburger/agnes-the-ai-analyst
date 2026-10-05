@@ -8,10 +8,12 @@ import pytest
 TOKENS = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "css" / "design-tokens.css"
 
 THEME_SELECTORS = {
-    "navy": None,
-    "blue": ':root[data-theme="blue"]',
-    "paper": ':root[data-theme="paper"]',
-    "dark": ':root[data-theme="dark"]',
+    "navy": (),
+    "blue": (':root[data-theme="blue"]',),
+    "paper": (':root[data-theme="paper"]',),
+    "dark": (':root[data-theme="dark"]',),
+    "dark-blue": (':root[data-theme="dark"]', ':root[data-theme="dark"][data-theme-variant="blue"]'),
+    "dark-paper": (':root[data-theme="dark"]', ':root[data-theme="dark"][data-theme-variant="paper"]'),
 }
 
 GROUNDS = ("--ds-bg", "--ds-surface", "--ds-surface-dim", "--ds-surface-sunken")
@@ -21,6 +23,7 @@ PAIRS = (
     ("--ds-accent-danger-ink", "--ds-accent-danger-bg"),
     ("--ds-accent-success-ink", "--ds-accent-success-bg"),
 )
+DARK_THEMES = ("dark", "dark-blue", "dark-paper")
 AA_NORMAL_TEXT = 4.5
 
 
@@ -35,8 +38,7 @@ def _declarations(selector: str) -> dict[str, str]:
 
 def _theme_tokens(theme: str) -> dict[str, str]:
     tokens = _declarations(":root")
-    selector = THEME_SELECTORS[theme]
-    if selector:
+    for selector in THEME_SELECTORS[theme]:
         tokens.update(_declarations(selector))
     return tokens
 
@@ -96,3 +98,8 @@ def test_text_tokens_meet_aa_on_every_ground(theme: str, ground: str, text: str)
 @pytest.mark.parametrize(("text", "ground"), PAIRS)
 def test_paired_tokens_meet_aa(theme: str, text: str, ground: str) -> None:
     _assert_aa(theme, text, ground)
+
+
+@pytest.mark.parametrize("theme", DARK_THEMES)
+def test_dark_info_callout_meets_aa(theme: str) -> None:
+    _assert_aa(theme, "--ds-accent-info-ink", "--ds-accent-info-bg")
