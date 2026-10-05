@@ -48,9 +48,9 @@ you publish the version that should differ.
 
 A **content system** says how the document is composed and written: which
 sections it has and in what order, the question each answers, how long each
-may be, the voice to use and a checklist. Five come with {{ brand }} — a
-design proposal, a data report, a findings report, a strategy brief and a
-living register — and colleagues can publish their own to the
+may be, the voice to use and a checklist. Six come with {{ brand }} — a
+design proposal, a data report, a findings report, a strategy brief, a
+living register and a runbook — and colleagues can publish their own to the
 [Library](/library). Ask for one by name in a chat ("write this as a findings
 report") or pick it under **Content system** when you choose **New artifact**.
 The artifact records which one it follows; a new version keeps it unless you
@@ -67,6 +67,22 @@ agnes content-system show agnes/data-report@1    # read its outline and rules
 agnes content-system check agnes/data-report@1 --markdown report.md
 agnes artifact create --markdown report.md --content-system agnes/data-report@1
 ```
+
+Browse them all at [Content systems](/artifacts/content-systems): each card
+shows what the content system is for, when to use it and when not to, and its
+outline, with optional sections marked. **Open guide and example** shows the
+full guide (method, sections with their length budgets, voice rules,
+checklist, variants) and a worked example, a fictional company written in that
+content system, which you can also copy as Markdown.
+
+To add your own, choose **Add content system**. A content system is best
+written with an AI agent (Claude Code, Codex or the {{ brand }} chat): describe
+the kind of document and who reads it, and the agent drafts it following the
+`artifact-content-systems` skill, checks it, and publishes it to the Store. The
+dialog has a ready prompt to copy. Likewise, **New design system** on
+[Design systems](/artifacts/design-systems) leads with a prompt for building one
+with an agent, and still offers an empty design system if you prefer to start
+from scratch.
 
 ## Sharing
 
@@ -128,13 +144,15 @@ section of the same document still scroll to it.
 The side panel lists comments newest first, so a comment you just posted
 appears right below the box you wrote it in.
 
-The side panel opens on the comments that are still **open**. Comments already
-addressed in a version, and dismissed ones, are hidden along with their
-highlights in the document, and the thread count reads "3 of 12 threads" while
-any are hidden. The **Filter and sort threads** button, marked with a dot
-while it hides something, opens a small menu: choose **All statuses**,
-**Addressed** or **Dismissed** under *Status*, or use **Clear filters**, to
-see the rest. The highlights in the document always match the threads the
+The side panel shows comments of every status until you pick one. The
+**Filter and sort threads** button, marked with a dot while it hides
+something, opens a small menu: choose **Open**, **Addressed** or
+**Dismissed** under *Status* to see only those. While a status is chosen, the
+others are hidden along with their highlights in the document, the thread
+count reads "3 of 12 threads", and a **Status: …** label under the button
+names the choice; its × or **Clear filters** shows everything again. Your
+choice is remembered in this browser. A comment you post is always shown, even
+when the chosen status would hide it. The highlights in the document always match the threads the
 list shows. Under *Order*, switch to **Oldest first** to read the comments in
 the order they were written; a comment you post then lands at the end of the
 list and the panel scrolls to it. A link to one comment always shows that

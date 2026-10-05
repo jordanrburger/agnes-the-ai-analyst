@@ -249,7 +249,7 @@
       setBusy(submitBtn, false, "Create");
     }
 
-    if (openBtn) openBtn.addEventListener("click", function () { reset(); openModal(modal); slugInput.focus(); });
+    if (openBtn) openBtn.addEventListener("click", function () { reset(); openModal(modal); const aiCopy = $("ds-new-ai-copy"); if (aiCopy) aiCopy.focus(); });
     if (cancelBtn) cancelBtn.addEventListener("click", function () { closeModal(modal); });
     modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(modal); });
 

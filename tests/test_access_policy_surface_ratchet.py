@@ -699,6 +699,8 @@ EXEMPT: frozenset[str] = frozenset(
         # by the same stack check `app/api/metrics.py::list_metrics` already
         # covers as EXEMPT above -- never a metric's SQL, let alone a row.
         "src/claude_md.py::_metrics_summary",
+        "app/chat/data_overview_source.py::_accessible_table_ids",
+        "app/chat/data_overview_source.py::_metrics_for",
         # `get_ducklake_write`'s docstring PROSE describes the writer's
         # `CREATE OR REPLACE TABLE ... AS SELECT * FROM read_parquet(...)`
         # shape -- the `read_parquet(` substring the scanner matches lives

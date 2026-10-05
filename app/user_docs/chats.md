@@ -9,7 +9,9 @@ order: 30
 
 Open [New chat](/chat) and type your question. Press **Enter** to send and
 **Shift+Enter** for a new line. While {{ brand }} is working you can follow
-each step it takes; press **Stop** to end a turn early.
+each step it takes; press **Stop** to end a turn early. When a step takes a
+while to start, the waiting dots carry a short word saying what {{ brand }} is
+doing, such as **Thinking…** or the kind of step it is preparing.
 
 A few things on the new-chat page are worth knowing:
 
@@ -158,6 +160,13 @@ Labels on a row tell you more about it:
 A conversation keeps its title automatically once it gets going; rename it
 to something you will recognize later.
 
+Your pinned and most recent conversations are also listed in the navigation
+on every page. Each one is a link: Cmd-click (Ctrl-click on Windows and Linux)
+or middle-click opens it in a new tab, and right-clicking shows your browser's
+link options, such as opening it in a new window or copying the link. A copied
+link opens that conversation for you; anyone else needs it to be shared with
+them first.
+
 ## Attaching files
 
 Click **+** next to the message box to add a file:
@@ -173,6 +182,10 @@ Click **+** next to the message box to add a file:
 You can also **paste** a file (a screenshot from your clipboard, for
 example) or **drag** one onto the conversation. It appears as a chip above
 the message box and is sent along with your next message.
+After you send, the conversation shows the file as a chip with your question,
+and the file appears in the **Files** panel straight away, even if the panel is
+already open. **Show original text** under the message reveals what was sent
+to {{ brand }}.
 
 **Attaching an artifact.** Choose **Artifact** and pick from the list of
 artifacts you can open (the same ones as at [Artifacts](/artifacts)); the

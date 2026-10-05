@@ -246,3 +246,12 @@
 0190_artifact_content_systems
 0191_ui_preview_feedback
 0192_agent_artifacts_turn_id
+0193_wallet_finance_controls
+0194_wallet_scan_cursor_time
+0195_group_sync_state
+0196_chat_user_memory
+0197_client_sessions
+0198_facets_knowledge_signals
+0199_memory_signals
+0200_client_sessions_identity_ix
+0201_wallet_notice_muted_kinds

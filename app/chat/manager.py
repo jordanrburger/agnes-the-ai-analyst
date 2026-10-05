@@ -790,6 +790,7 @@ class LiveSession:
     # late-seated sinks and persisted as an interrupted message on forced
     # death. Cleared when the turn's assistant_message lands.
     turn_buffer: list[dict] = field(default_factory=list)
+    live_activity: dict | None = None
     #: Approval decisions that arrived BEFORE the ``tool_call`` they are
     #: about, keyed by ``tool_use_id``. The native runner's gate resolves
     #: inside the SDK's PreToolUse callback while the turn loop is handing
@@ -1142,6 +1143,22 @@ class Delivery(NamedTuple):
     @property
     def delivered(self) -> bool:
         return self.outcome in (DeliveryOutcome.ACCEPTED_LOCAL, DeliveryOutcome.PUBLISHED)
+
+
+_ACTIVITY_RETIRING_FRAME_TYPES = frozenset(
+    {
+        "token",
+        "tool_call",
+        "tool_result",
+        "assistant_message",
+        "done",
+        "error",
+        "cancelled",
+        "approval_request",
+        "question_request",
+        "confirmation_required",
+    }
+)
 
 
 def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> bool:
@@ -2073,6 +2090,7 @@ class ChatManager:
         profile_context: str | None = None,
         delegation_depth: int = 0,
         profile_context_json: dict | None = None,
+        memory_off: bool = False,
         keep_session_ids: set[str] | None = None,
     ) -> ChatSession:
         """``keep_session_ids``: sessions the empty-session sweep below must
@@ -2199,6 +2217,7 @@ class ChatManager:
             # rebuilt LiveSession reads it back (`_delegation_depth_of`).
             delegation_depth=delegation_depth,
             profile_context=profile_context_json,
+            memory_off=memory_off,
         )
         # Record it in-process only where the backend cannot and the
         # fail-closed fallback would get it wrong — in practice an agent-API
@@ -2917,6 +2936,8 @@ class ChatManager:
         await self._replay_pending_approvals_to(live, ws)
         for frame in list(live.turn_buffer):
             await ws.send_json(frame)
+        if live.live_activity is not None:
+            await ws.send_json(live.live_activity)
         if is_primary:
             live.sinks.insert(0, SinkEntry(participant_email=live.user_email, sink=ws))
         else:
@@ -4379,6 +4400,8 @@ class ChatManager:
         # Snapshot first to avoid racing the pump task.
         for frame in list(live.turn_buffer):
             await sink.send_json(frame)
+        if live.live_activity is not None:
+            await sink.send_json(live.live_activity)
         # …and any approval card still waiting for an answer (separate
         # state: it outlives the turn it was raised in).
         await self._replay_pending_approvals_to(live, sink)
@@ -5186,6 +5209,10 @@ class ChatManager:
             # frames ride too so a refresh mid-approval re-renders the pending
             # card (request + any resolution, reconciled client-side by
             # request_id).
+            if ftype == "activity":
+                live.live_activity = frame
+            elif ftype in _ACTIVITY_RETIRING_FRAME_TYPES:
+                live.live_activity = None
             if ftype in ("token", "tool_call", "tool_result"):
                 live.turn_buffer.append(frame)
             elif ftype == "approval_resolved":
@@ -5353,6 +5380,7 @@ class ChatManager:
                 # trace and the usage row price one turn identically.
                 self._close_turn(live, frame)
                 live.turn_buffer.clear()
+                live.live_activity = None
                 live.unpaired_approvals.clear()
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
@@ -5380,6 +5408,7 @@ class ChatManager:
                 # cancelled or errored turn); a no-op after one.
                 self._close_turn(live, frame)
                 live.turn_buffer.clear()
+                live.live_activity = None
                 live.unpaired_approvals.clear()
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
@@ -6449,6 +6478,7 @@ class ChatManager:
             self._close_turn(live, {"type": "done"})
             raise
         live.turn_buffer.clear()
+        live.live_activity = None
         live.unpaired_approvals.clear()
         live.turn_in_flight = True
         live.turn_interrupted_notice_persisted = False
@@ -8312,6 +8342,7 @@ class ChatManager:
         # answer this method just persisted is what the run points at.
         self._close_turn(live, {"type": "done"}, reason="session_ended")
         live.turn_buffer.clear()
+        live.live_activity = None
         live.unpaired_approvals.clear()
         live.turn_in_flight = False
         live.turn_interrupted_notice_persisted = False

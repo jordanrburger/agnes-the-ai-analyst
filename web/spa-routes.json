@@ -146,12 +146,27 @@
       "admin": false
     },
     {
+      "path": "/admin/database",
+      "spa": false,
+      "title": "Database backend",
+      "chrome": "admin",
+      "admin": true
+    },
+    {
       "path": "/me/memory-mining",
       "spa": false,
       "title": "Memory mining",
       "chrome": "app",
       "admin": false,
       "stylesheets": ["css/section_card.css"]
+    },
+    {
+      "path": "/me/issues",
+      "spa": false,
+      "title": "My reports",
+      "chrome": "app",
+      "guard": "issue_reports",
+      "admin": false
     },
     {
       "path": "/connections/{source_id}",
@@ -199,6 +214,118 @@
       "title": "Wallet",
       "chrome": "app",
       "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/purchases",
+      "spa": true,
+      "title": "Wallet purchases",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/purchases/{purchase_id}",
+      "spa": true,
+      "title": "Wallet purchase",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "entity": "wallet_purchase",
+      "legacy": false
+    },
+    {
+      "path": "/wallet/reconciliation",
+      "spa": true,
+      "title": "Wallet reconciliation",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/mandates",
+      "spa": true,
+      "title": "Wallet mandates",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/mandates/{mandate_id}",
+      "spa": true,
+      "title": "Wallet mandate",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "entity": "wallet_mandate",
+      "legacy": false
+    },
+    {
+      "path": "/wallet/merchants",
+      "spa": true,
+      "title": "Wallet merchants",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/merchants/{merchant_id}",
+      "spa": true,
+      "title": "Wallet merchant",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "entity": "wallet_merchant",
+      "legacy": false
+    },
+    {
+      "path": "/wallet/allowances",
+      "spa": true,
+      "title": "Wallet allowances",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/allowances/{user_id}",
+      "spa": true,
+      "title": "Wallet person",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "entity": "wallet_person",
+      "legacy": false
+    },
+    {
+      "path": "/wallet/access",
+      "spa": true,
+      "title": "Wallet purchased access",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/notices",
+      "spa": true,
+      "title": "Wallet notices",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/settings",
+      "spa": true,
+      "title": "Wallet settings",
+      "chrome": "app",
+      "access": "wallet_settings",
       "admin": false,
       "legacy": false
     }

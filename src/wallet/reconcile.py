@@ -4,7 +4,7 @@ import hashlib
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
 
@@ -13,6 +13,8 @@ from src.repositories import wallet_repo
 from src.repositories.wallet_pg import JournalEntry, NoticeDraft
 from src.wallet.chain import Block, ChainClient, ChainEvent, ChainUnavailable
 from src.wallet.limits import day_bounds, month_bounds
+from src.wallet.merchants import canonical_origin
+from src.wallet.notice_recovery import resolve_recovered, sweep_recovered
 from src.wallet.notices import GRANT_RECIPIENTS, deliver_pending
 from src.wallet.refusals import WalletRefused
 from src.wallet.units import usd_to_atomic
@@ -21,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 MAX_SCAN_BLOCKS = 2000
 MAX_SCAN_ROUNDS = 10
+MAX_DATED_BLOCKS = 100
 ASSUMED_BLOCK_SECONDS = 2
 CLOCK_SKEW_MARGIN_S = 300
 EXPLAINING_STATES = ("signed", "settled")
@@ -66,6 +69,7 @@ def reconcile_once(now: datetime, chain_for: Callable[[str], ChainClient]) -> Re
     except Exception as exc:
         logger.exception("wallet-reconcile: allowance notices failed")
         report.failures.append({"wallet_id": "", "error": type(exc).__name__})
+    sweep_recovered(repo)
     try:
         report.notices_delivered, undelivered = deliver_pending(repo)
     except Exception:
@@ -86,8 +90,14 @@ def _reconcile_wallet(repo: Any, chain: ChainClient, wallet: dict[str, Any], now
     chain_id = chain.chain_id()
     if chain_id != wallet["chain_id"]:
         _wrong_chain(repo, wallet, chain_id, now, report)
-    cursor = _cursor(repo, chain, wallet, report)
-    cursor = _scan(repo, chain, wallet, cursor, report)
+    resolve_recovered(
+        repo,
+        "wallet.rpc_mismatch",
+        {"network": wallet["network"]},
+        "the RPC points at the expected chain again",
+    )
+    cursor, initialized = _cursor(repo, chain, wallet, report)
+    cursor = _scan(repo, chain, wallet, cursor, now, report, initialized=initialized)
     _resolve_signed(repo, chain, wallet, cursor, now, report)
     if wallet["status"] != "retired":
         _low_balance(repo, chain, wallet, now, report)
@@ -118,6 +128,10 @@ def _halt(repo: Any, wallet: dict[str, Any], reason: str, report: ReconcileRepor
     raise _Halted()
 
 
+def _block_time(block: Block) -> datetime:
+    return datetime.fromtimestamp(block.timestamp, UTC)
+
+
 def _initial_cursor(chain: ChainClient, finalized: Block, created_at: datetime) -> Block:
     created = int(created_at.timestamp()) - CLOCK_SKEW_MARGIN_S
     block = finalized
@@ -128,26 +142,42 @@ def _initial_cursor(chain: ChainClient, finalized: Block, created_at: datetime) 
     return block
 
 
-def _cursor(repo: Any, chain: ChainClient, wallet: dict[str, Any], report: ReconcileReport) -> Block:
+def _cursor(repo: Any, chain: ChainClient, wallet: dict[str, Any], report: ReconcileReport) -> tuple[Block, bool]:
     if wallet["scan_cursor_hash"] is None:
         start = _initial_cursor(chain, chain.finalized_block(), wallet["created_at"])
-        if not repo.init_scan_cursor(wallet["id"], start.number, start.hash):
+        if not repo.init_scan_cursor(wallet["id"], start.number, start.hash, _block_time(start)):
             raise ChainUnavailable("scan cursor moved concurrently")
-        return start
+        return start, True
     block = chain.block(wallet["scan_cursor_block"])
     if block.hash != wallet["scan_cursor_hash"]:
         _halt(repo, wallet, f"block {block.number} no longer has the recorded hash", report)
-    return block
+    return block, False
 
 
-def _scan(repo: Any, chain: ChainClient, wallet: dict[str, Any], cursor: Block, report: ReconcileReport) -> Block:
+def _scan(
+    repo: Any,
+    chain: ChainClient,
+    wallet: dict[str, Any],
+    cursor: Block,
+    now: datetime,
+    report: ReconcileReport,
+    *,
+    initialized: bool,
+) -> Block:
     finalized = chain.finalized_block()
+    if cursor.number >= finalized.number and not initialized:
+        repo.mark_scan_checked(wallet["id"], cursor.number, cursor.hash, now)
     for _ in range(MAX_SCAN_ROUNDS):
         if cursor.number >= finalized.number:
             break
         to_number = min(finalized.number, cursor.number + MAX_SCAN_BLOCKS)
+        events = chain.events(
+            wallet["asset"], wallet["address"], cursor.number + 1, to_number, max_blocks=MAX_DATED_BLOCKS
+        )
+        dated_blocks = {e.block_number for e in events}
+        if len(dated_blocks) >= MAX_DATED_BLOCKS:
+            to_number = max(dated_blocks)
         to_block = finalized if to_number == finalized.number else chain.block(to_number)
-        events = chain.events(wallet["asset"], wallet["address"], cursor.number + 1, to_number)
         ours = repo.purchase_nonces(wallet["id"], EXPLAINING_STATES)
         explained = {
             e.tx_hash for e in events if e.kind == "authorization_used" and e.nonce and e.nonce.lower() in ours
@@ -161,6 +191,8 @@ def _scan(repo: Any, chain: ChainClient, wallet: dict[str, Any], cursor: Block, 
             to_block=to_block.number,
             to_hash=to_block.hash,
             plan=partial(_postings, wallet["id"], explained=explained),
+            now=now,
+            to_time=_block_time(to_block),
         )
         if result is None:
             raise ChainUnavailable("scan cursor moved concurrently")
@@ -176,20 +208,21 @@ def _postings(
 ) -> tuple[list[JournalEntry], list[NoticeDraft]]:
     amount = event.amount_atomic or 0
     account = f"wallet:{wallet_id}"
+    dated: dict[str, Any] = {"occurred_at": event.block_time, "time_basis": "chain"} if event.block_time else {}
     payload = {"wallet_id": wallet_id, "amount_atomic": amount, "tx_hash": event.tx_hash}
     if event.kind == "transfer_in" and amount > 0:
         return (
             [
-                JournalEntry("funding", -amount, "topup", chain_event_id=event_id),
-                JournalEntry(account, amount, "topup", chain_event_id=event_id),
+                JournalEntry("funding", -amount, "topup", chain_event_id=event_id, **dated),
+                JournalEntry(account, amount, "topup", chain_event_id=event_id, **dated),
             ],
             [NoticeDraft(f"wallet.topup:{event_id}", "wallet.topup", GRANT_RECIPIENTS, payload)],
         )
     if event.kind == "transfer_out" and amount > 0 and event.tx_hash not in explained:
         return (
             [
-                JournalEntry(account, -amount, "outflow_unexplained", chain_event_id=event_id),
-                JournalEntry("unexplained", amount, "outflow_unexplained", chain_event_id=event_id),
+                JournalEntry(account, -amount, "outflow_unexplained", chain_event_id=event_id, **dated),
+                JournalEntry("unexplained", amount, "outflow_unexplained", chain_event_id=event_id, **dated),
             ],
             [
                 NoticeDraft(
@@ -214,6 +247,13 @@ def _settlement(chain: ChainClient, repo: Any, purchase: dict[str, Any], used: l
     return None
 
 
+def _origin(purchase: dict[str, Any]) -> str | None:
+    try:
+        return canonical_origin(str(purchase.get("url") or ""))
+    except ValueError:
+        return None
+
+
 def _resolve_signed(
     repo: Any, chain: ChainClient, wallet: dict[str, Any], cursor: Block, now: datetime, report: ReconcileReport
 ) -> None:
@@ -223,10 +263,13 @@ def _resolve_signed(
         used = [e for e in events if e["kind"] == "authorization_used"]
         canceled = [e for e in events if e["kind"] == "authorization_canceled"]
         payload = {"purchase_id": purchase["id"], "amount_atomic": purchase["amount_atomic"]}
+        origin = _origin(purchase)
+        if origin is not None:
+            payload["merchant_origin"] = origin
         if used:
             transfer = _settlement(chain, repo, purchase, used)
             if transfer is not None and repo.mark_settled(
-                purchase["id"], transfer["id"], transfer["tx_hash"], transfer["block_number"]
+                purchase["id"], transfer["id"], transfer["tx_hash"], transfer["block_number"], now=now
             ):
                 report.settled += 1
                 continue
@@ -242,7 +285,7 @@ def _resolve_signed(
             if repo.mark_released(purchase["id"], "expired_unused"):
                 report.released += 1
             continue
-        if now - purchase["reserved_at"] > alert_after and repo.enqueue_notice(
+        if now - (purchase.get("signed_at") or purchase["reserved_at"]) > alert_after and repo.enqueue_notice(
             f"purchase.unresolved:{purchase['id']}", "purchase.unresolved", GRANT_RECIPIENTS, payload
         ):
             report.notices_enqueued += 1
@@ -255,6 +298,9 @@ def _low_balance(repo: Any, chain: ChainClient, wallet: dict[str, Any], now: dat
         return
     balance = chain.balance_of(wallet["asset"], wallet["address"])
     if balance >= threshold:
+        resolve_recovered(
+            repo, "wallet.low_balance", {"wallet_id": wallet["id"]}, "the Agent Wallet balance is above the threshold"
+        )
         return
     if repo.enqueue_notice(
         f"wallet.low_balance:{wallet['id']}:{now:%Y-%m-%d}",

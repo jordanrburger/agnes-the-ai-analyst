@@ -1,4 +1,4 @@
-include: [evidence-status, cite-inspected, conditional-sections, no-filler, bilingual-on-request]
+include: [reader-contract, evidence-status, cite-inspected, no-filler, bilingual-on-request]
 payload:
   schema: 1
   skill:
@@ -13,10 +13,12 @@ payload:
       instruction: Write down what you examine, against which criteria, before you start.
     - step: Reproduce
       instruction: Reproduce each finding, or label it inspection-only.
+    - step: Challenge each finding
+      instruction: Look for counter-evidence and alternative explanations; rate impact on an explicit scale.
     - step: Deduplicate and rank
       instruction: Merge findings with one root cause and rank them by demonstrated impact, not by how many you found.
   lead:
-    guidance: The verdict in one sentence, then how many findings by severity.
+    guidance: 'The verdict in one sentence, then findings by severity. Bad: "Some issues found." Good: "Not ready to ship: 1 high, 2 medium findings in 6 of 9 checks."'
     max_words: 80
   sections:
     - id: "changes"
@@ -24,31 +26,48 @@ payload:
       answers: "What is different from the previous version?"
       presence: "when-earlier-version"
       max_words: 150
-    - id: "verdict"
-      title: "Verdict"
-      answers: "What is the overall conclusion?"
-      presence: "required"
-      max_words: 120
+      guidance: "Findings added, resolved or re-rated, with the reason."
     - id: "scope"
       title: "Scope"
-      answers: "What was and was not examined, against which criteria?"
+      answers: "What was examined, against which criteria?"
       presence: "required"
       max_words: 250
+      guidance: "Target and version, criteria, method, dates, environment, and what was excluded."
+    - id: "coverage"
+      title: "Coverage"
+      answers: "What was checked, and what remains untested?"
+      presence: "required"
+      max_words: 400
+      guidance: "Counts checked, passed, failed, blocked and untested, and their effect on the verdict."
     - id: "findings"
       title: "Findings"
       answers: "What was found, with evidence, impact and reproduction?"
       presence: "required"
+      guidance: "Per stable ID: severity with rationale, confidence, location, preconditions, expected vs actual, evidence, reproduction or inspection basis, impact, fix and verification."
     - id: "next-steps"
       title: "Next steps"
       answers: "What should happen about each finding?"
       presence: "required"
-      max_words: 300
-    - id: "coverage"
-      title: "Coverage"
-      answers: "What remains untested?"
+      max_words: 400
+      guidance: "Map finding IDs to owners and the verification that closes each."
+    - id: "retest"
+      title: "Remediation retest"
+      answers: "Which earlier findings are resolved after the fix?"
       presence: "required"
-      max_words: 250
-  hierarchy: Verdict and the highest-impact findings first. Logs, payloads and long traces go into a collapsible block under their finding.
+      variant: "retest"
+      guidance: "For every prior ID: tested version, evidence, and open, resolved or not-retested."
+    - id: "appendix"
+      title: "Appendix"
+      answers: "What supports the main text without changing its conclusion?"
+      presence: "optional"
+      max_words: 1500
+      guidance: "Detailed method, sources, raw tables and history, referenced from the body; decisive caveats stay in the main text."
+  variants:
+    - id: retest
+      title: Remediation retest
+      when: The document retests findings from an earlier report.
+      adds: [retest]
+  hierarchy: The lead carries the verdict; the highest-impact findings come first. Logs, payloads and long traces go into a collapsible block under their finding or into the appendix.
   voice:
     rules:
       - Every finding states its severity, its evidence and how to reproduce it.
@@ -57,3 +76,5 @@ payload:
     - Every finding is reproduced or labelled inspection-only.
     - Duplicates are merged.
     - Coverage names what was not tested.
+    - Severity and confidence are stated separately.
+    - No findings is not presented as proof of safety.

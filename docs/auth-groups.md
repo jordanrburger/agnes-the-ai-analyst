@@ -1,5 +1,7 @@
 # Google Workspace Group Sync
 
+This page covers Google Workspace; for Okta see [`auth-group-sources.md`](auth-group-sources.md).
+
 How Agnes pulls a user's Workspace group memberships at Google sign-in and
 where they end up in the database.
 

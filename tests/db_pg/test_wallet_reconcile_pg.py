@@ -212,11 +212,13 @@ def test_cursor_hash_mismatch_halts_scan_until_resumed(env):
     assert env["repo"].get_purchase(purchase["id"])["state"] == "signed"
 
     resumed = env["repo"].resume_scan(env["wallet"]["id"])
-    assert resumed is not None and resumed["scan_halted_reason"] is None
+    assert resumed is not None and resumed[1]["scan_halted_reason"] is None
     assert env["repo"].resume_scan(env["wallet"]["id"]) is None
     _run(env)
     assert "recorded hash" in _wallet(env)["scan_halted_reason"]
-    assert len(_notices(env, f"wallet.scan_halted:{env['wallet']['id']}:")) == 1
+    halts = _notices(env, f"wallet.scan_halted:{env['wallet']['id']}:")
+    assert len(halts) == 2
+    assert sorted(h["resolved_at"] is None for h in halts) == [False, True]
 
     env["repo"].resume_scan(env["wallet"]["id"])
     chain.blocks[cursor] = Block(cursor, "0x" + f"{cursor:064x}", "0x" + "00" * 32, 0)
@@ -397,6 +399,21 @@ def test_scan_is_bounded_per_window(env, monkeypatch):
     assert _wallet(env)["scan_cursor_block"] == 10
     _run(env)
     assert _wallet(env)["scan_cursor_block"] == 20
+
+
+def test_scan_records_the_time_of_the_block_it_read_through(env):
+    chain = env["chain"]
+    _run(env)
+    started = _wallet(env)
+    assert started["scan_cursor_time"] == datetime.fromtimestamp(
+        chain.blocks[started["scan_cursor_block"]].timestamp, UTC
+    )
+    stamp = int(datetime(2026, 3, 1, tzinfo=UTC).timestamp())
+    for number in range(started["scan_cursor_block"] + 1, started["scan_cursor_block"] + 4):
+        chain.add_block(number, timestamp=stamp + number)
+    _run(env)
+    moved = _wallet(env)
+    assert moved["scan_cursor_time"] == datetime.fromtimestamp(stamp + moved["scan_cursor_block"], UTC)
 
 
 def test_incoming_transfer_records_topup_once(env):

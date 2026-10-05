@@ -59,6 +59,12 @@ checks the Keboola project selected in that window, using the token stored for
 that project. Only the **Instance-level Keboola (legacy)** choice checks the
 instance-wide token.
 
+The project picker opens on the table's own project. A table registered
+without a project opens on **Instance-level Keboola (legacy)**, because that is
+the project its sync reads. When your instance's main data source is not
+Keboola, Discover cannot browse that instance-level project; pick a Keboola
+project to discover its tables.
+
 ## 2. Register the tables you want
 
 A source can hold thousands of tables. Only the ones you register are
@@ -233,10 +239,54 @@ the store, so a read-only key passes it; **Test write access** writes one
 small object, reads it back and deletes it, and reports a key that cannot
 write. From the command line: `agnes admin artifacts store-probe`.
 
+On an instance that runs its models on Google Vertex AI, **AI → vertex →
+model_regions** sends a named model to its own region. Vertex's EU and US
+multi-regions serve only Claude 4.7 and newer, so an instance whose region is
+`eu` needs `claude-haiku-4-5` mapped to `europe-west1`, or image
+transcription, scan OCR, auto-titles and the store's security review fail.
+A key matches every snapshot of the model, and the change applies to the next
+call. To remove a mapping, send `null` for it through the API.
+
 Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
+
+## Coding-agent session telemetry
+
+{{ brand }} can receive coding-agent sessions (Claude Code, Codex) over
+OpenTelemetry, so they are recorded without anyone uploading a
+transcript. It needs the Postgres app-state backend.
+
+Each session is attributed to an account in one of three ways:
+
+- **Verified**: the client sends it with a person's own token, so the
+  session is theirs.
+- **Claimed**: the client sends it with a shared token (a service
+  account's token) and names an e-mail. The session is attributed to that
+  account on the client's word, until the person's own token or upload
+  for the same session arrives.
+- **Assigned by an admin**: a client identity seen through a shared token
+  (an account id, an e-mail or an install id) has no account yet, and you
+  assign it to one. Its unassigned sessions move to that account.
+
+Permanently deleting an account deletes the telemetry sessions it owns.
+Sessions follow the transcript retention window
+(`retention.session_transcripts_days` in
+[Server config](/admin/server-config)), counted from the last data
+received for a session; raw received batches are kept for 7 days.
+
+### From the CLI (technical)
+
+- `agnes admin telemetry ingest-status`: when the last batch arrived,
+  session counts, and how many sessions are unassigned or claimed.
+- `agnes admin telemetry identities [--unassigned]`: the client
+  identities seen through shared tokens.
+- `agnes admin telemetry assign <identity-id> <e-mail or user id>` and
+  `agnes admin telemetry unassign <identity-id>`.
+
+The same actions are in the admin API under `/api/admin/telemetry/ingest`
+and `/api/admin/telemetry/identities`.
 
 ## After setup: keep an eye on things
 
