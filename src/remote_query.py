@@ -260,6 +260,11 @@ def _mask_comments_bigquery(body: str) -> str:
         ) from None
 
 
+_SQL_STRING_FUNCTION_CALL = re.compile(
+    r"""["`\[]?\b(?P<name>bigquery_query|bigquery_scan|bigquery_execute|bigquery_jobs|query_table|query)\b["`\]]?\s*\("""
+)
+
+
 def _validate_sql(sql: str) -> None:
     """Raise RemoteQueryError if *sql* contains blocked patterns.
 
@@ -288,6 +293,13 @@ def _validate_sql(sql: str) -> None:
                 error_type="query_error",
                 details={"blocked_keyword": keyword},
             )
+    blocked_call = _SQL_STRING_FUNCTION_CALL.search(_mask_comments_duckdb(body, mask_literals=True))
+    if blocked_call:
+        raise RemoteQueryError(
+            f"Blocked SQL pattern: {blocked_call.group('name')!r}",
+            error_type="query_error",
+            details={"blocked_keyword": blocked_call.group("name")},
+        )
     if _STATEMENT_SEPARATOR_TOKEN in body and _STATEMENT_SEPARATOR_TOKEN in _mask_comments_duckdb(
         body, mask_literals=True
     ):

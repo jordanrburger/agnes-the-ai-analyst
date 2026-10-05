@@ -6320,6 +6320,13 @@ Postgres-only: supplying `follow_ups` on a DuckDB-backed instance is the typed
 
 ### `/api/query` — Data queries
 
+A non-admin statement is refused `503 catalog_gate_unavailable` when Agnes
+cannot list the attached source catalogs. A refusal of a direct table path
+(`bq_path_*`, `sf_path_*`, `kbc_path_*`, `databricks_access_denied`,
+`dbx_path_policied`) names a registered table only when the caller is granted
+it; a policy that fails on a table the caller is not granted answers like any
+table they cannot read (`403 bq_path_access_denied` for a BigQuery path).
+
 - /api/query
 - /api/query/hybrid
 

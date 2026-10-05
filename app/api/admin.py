@@ -13,7 +13,7 @@ import math
 import os
 import re
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -5505,9 +5505,25 @@ _REPOINT_SAMPLE_SIZE = 5
 
 
 def _effective_config_after(config_path: Path, sections: dict[str, dict[str, Any]]) -> dict:
-    import copy
+    return _effective_config_for_overlay(
+        _deep_merge(_read_overlay_leniently(config_path), {s: p for s, p in sections.items() if isinstance(p, dict)})
+    )
 
+
+def _read_overlay_leniently(config_path: Path) -> dict:
     import yaml
+
+    overlay: dict = {}
+    if config_path.exists():
+        try:
+            overlay = yaml.safe_load(config_path.read_text()) or {}
+        except Exception:  # noqa: BLE001
+            overlay = {}
+    return overlay if isinstance(overlay, dict) else {}
+
+
+def _effective_config_for_overlay(overlay: dict) -> dict:
+    import copy
 
     from app import instance_config as runtime_config
     from app.config_env_refs import resolve_overlay_env_refs
@@ -5518,16 +5534,7 @@ def _effective_config_after(config_path: Path, sections: dict[str, dict[str, Any
         base = _load_static() or {}
     except Exception:  # noqa: BLE001
         base = {}
-    overlay: dict = {}
-    if config_path.exists():
-        try:
-            overlay = yaml.safe_load(config_path.read_text()) or {}
-        except Exception:  # noqa: BLE001
-            overlay = {}
-    if not isinstance(overlay, dict):
-        overlay = {}
-    patched_overlay = _deep_merge(overlay, {s: p for s, p in sections.items() if isinstance(p, dict)})
-    effective = runtime_config._deep_merge(base, resolve_overlay_env_refs(patched_overlay))
+    effective = runtime_config._deep_merge(base, resolve_overlay_env_refs(overlay))
     return runtime_config._apply_config_endpoint_locks(copy.deepcopy(effective))
 
 
@@ -6214,8 +6221,9 @@ def _refuse_locked_switch_sections(sections: dict[str, dict[str, Any]], unknown:
 
 
 @router.post("/server-config")
-async def update_server_config(
+def update_server_config(
     request: ServerConfigUpdateRequest,
+    background: BackgroundTasks,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -6331,10 +6339,7 @@ async def update_server_config(
     _validate_observability_section(scrubbed_sections)
     _validate_data_apps_section(scrubbed_sections)
     _validate_wallet_section(scrubbed_sections)
-    # A network call with a 30 s budget: off the event loop.
-    from starlette.concurrency import run_in_threadpool
-
-    await run_in_threadpool(_probe_artifacts_code_review_model, scrubbed_sections, user)
+    _probe_artifacts_code_review_model(scrubbed_sections, user)
 
     # Serialize read-modify-write across concurrent admin saves. Without the
     # lock, two saves would each read the same overlay snapshot, merge their
@@ -6353,6 +6358,7 @@ async def update_server_config(
         # including any update that landed from a concurrent caller before
         # we acquired the lock.
         reset_cache()
+        projects_before = resolved_bigquery_projects()
         before = _load_current_instance_yaml()
 
         # Field-level danger gate, INSIDE the lock and before any write, on the
@@ -6410,6 +6416,7 @@ async def update_server_config(
         # is out of scope — the restart banner tells the operator to bounce.
         reset_cache()
         after = _load_current_instance_yaml()
+    rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
     # Saving the usage-telemetry config resumes a paused flush (spec
     # 2026-09-26 §2 "Pipeline") — the admin has just looked at it. Best-effort.
@@ -7272,9 +7279,9 @@ def _normalize_bq_source_table(req: "RegisterTableRequest") -> None:
     if len(parts) == 2 and parts[0] == bucket and parts[1]:
         bare = parts[1]
     elif len(parts) == 3 and parts[1] == bucket and parts[2]:
-        from app.instance_config import get_value
+        from connectors.bigquery.access import bigquery_data_project
 
-        project_id = get_value("data_source", "bigquery", "project", default="") or ""
+        project_id = bigquery_data_project()
         if project_id and parts[0] != project_id:
             raise HTTPException(
                 status_code=400,
@@ -7333,9 +7340,9 @@ def _validate_bigquery_register_payload(req: "RegisterTableRequest") -> None:
                     "with no leading/trailing whitespace"
                 ),
             )
-        from app.instance_config import get_value
+        from connectors.bigquery.access import bigquery_data_project
 
-        project_id = get_value("data_source", "bigquery", "project", default="") or ""
+        project_id = bigquery_data_project()
         if not project_id:
             raise HTTPException(
                 status_code=400,
@@ -7445,9 +7452,9 @@ def _validate_bigquery_register_payload(req: "RegisterTableRequest") -> None:
     # (Decision: no per-table project field). Validate the format here so
     # we surface a config issue at registration rather than at first
     # rebuild, where the operator no longer has a request to look at.
-    from app.instance_config import get_value
+    from connectors.bigquery.access import bigquery_data_project
 
-    project_id = get_value("data_source", "bigquery", "project", default="")
+    project_id = bigquery_data_project()
     if not project_id:
         raise HTTPException(
             status_code=400,
@@ -8127,6 +8134,10 @@ class ConfigureRequest(BaseModel):
     confirm_connection_change: bool = False
 
 
+def _configured_bigquery_block(request: ConfigureRequest) -> dict:
+    return {"project": request.bigquery_project, "location": request.bigquery_location or "us"}
+
+
 @router.get("/discover-tables")
 async def discover_tables(
     user: dict = Depends(require_admin),
@@ -8757,6 +8768,33 @@ def _schedule_bq_materialize(background: BackgroundTasks) -> bool:
     return True
 
 
+_UNRESOLVED_BIGQUERY_PROJECTS = object()
+
+
+def resolved_bigquery_projects() -> object:
+    try:
+        from connectors.bigquery.access import bigquery_projects
+
+        return bigquery_projects()
+    except Exception:
+        logger.exception("BigQuery projects unresolvable; treating the next save as a project move")
+        return _UNRESOLVED_BIGQUERY_PROJECTS
+
+
+def rebuild_bigquery_extract_if_projects_moved(background: BackgroundTasks, before: object) -> bool:
+    from src.db import invalidate_bigquery_attach_url_cache
+
+    invalidate_bigquery_attach_url_cache()
+    if before is not _UNRESOLVED_BIGQUERY_PROJECTS and resolved_bigquery_projects() == before:
+        return False
+    try:
+        _schedule_bq_materialize(background)
+    except Exception:
+        logger.exception("Could not schedule the BigQuery extract rebuild after a project move")
+        return False
+    return True
+
+
 def _run_bigquery_materialize_with_timeout(
     background: BackgroundTasks,
 ) -> dict[str, Any]:
@@ -9091,6 +9129,8 @@ def register_table(
     # policy save holding the lock can no longer land a revision between
     # this purge and the row it is clearing the way for.
     with _access_policy_write_lock(table_id):
+        if repo.get(table_id):
+            raise HTTPException(status_code=409, detail=f"Table '{table_id}' already registered")
         try:
             _orphaned = access_policy_revisions_repo().delete_for_table(table_id)
             if _orphaned:
@@ -9543,9 +9583,9 @@ def register_table_precheck(
             detail=(f"google-cloud-bigquery not installed; install the bigquery extras to use BQ precheck ({e})"),
         ) from e
 
-    from app.instance_config import get_value
+    from connectors.bigquery.access import bigquery_data_project
 
-    project_id = get_value("data_source", "bigquery", "project", default="")
+    project_id = bigquery_data_project()
     dataset = (request.bucket or "").strip()
     source_table = (request.source_table or "").strip()
     fq = f"{project_id}.{dataset}.{source_table}"
@@ -9718,7 +9758,9 @@ def _canonical_physical_identifiers(row: dict[str, Any]) -> tuple:
     default_namespace = ""
 
     if engine == "bq":
-        default_namespace = (get_value("data_source", "bigquery", "project", default="") or "").strip()
+        from connectors.bigquery.access import bigquery_data_project
+
+        default_namespace = bigquery_data_project()
         bq_fqn = (row.get("bq_fqn") or "").strip()
         if bq_fqn:
             parts = bq_fqn.split(".")
@@ -10335,6 +10377,12 @@ def _access_policy_write_lock(table_id: str):
         return contextlib.nullcontext()
 
 
+@contextlib.contextmanager
+def _locked_registry_row(table_id: str) -> Iterator[dict | None]:
+    with _access_policy_write_lock(table_id):
+        yield table_registry_repo().get(table_id)
+
+
 def _norm_policy_text(value: str | None) -> str | None:
     """Fold the two ways "no value" arrives for an access-policy text field
     into one, so a comparison against the stored row does not read a
@@ -10472,9 +10520,8 @@ async def update_table(
     # deliberately left open but the frozen app-state backend's own contract
     # — it is single-process/single-writer — and the A3 ratchet says not to
     # extend it.
-    with _access_policy_write_lock(table_id):
+    with _locked_registry_row(table_id) as existing:
         repo = table_registry_repo()
-        existing = repo.get(table_id)
         if not existing:
             raise HTTPException(status_code=404, detail="Table not found")
         if (existing.get("source_type") or "") == "collection" and request.source_type not in (None, "collection"):
@@ -13184,8 +13231,7 @@ async def unregister_table(
     # contend — a replacement registration can sync between the verdict and
     # the delete — so it retakes this lock per candidate key rather than
     # riding this one, which covers only `table_id` (#2606).
-    with _access_policy_write_lock(table_id):
-        existing = repo.get(table_id)
+    with _locked_registry_row(table_id) as existing:
         if not existing:
             raise HTTPException(status_code=404, detail="Table not found")
 
@@ -13378,8 +13424,9 @@ async def unregister_table(
 
 
 @router.post("/configure")
-async def configure_instance(
+def configure_instance(
     request: ConfigureRequest,
+    background: BackgroundTasks,
     user: dict = Depends(require_admin),
 ):
     """Configure data source and instance settings via API.
@@ -13455,8 +13502,8 @@ async def configure_instance(
     # row `instance.configure` reports at the end of this handler.
     changed_keys: set = set()
 
-    # Same serialization + corrupt-overlay handling as POST /server-config.
     with _overlay_write_lock:
+        projects_before = resolved_bigquery_projects()
         overlay: dict = {}
         if config_path.exists():
             try:
@@ -13481,12 +13528,7 @@ async def configure_instance(
         if request.data_source == "keboola":
             repoint_patch = {"keboola": {"stack_url": request.keboola_url, "token_env": "KEBOOLA_STORAGE_TOKEN"}}
         elif request.data_source == "bigquery":
-            repoint_patch = {
-                "bigquery": {
-                    "project": request.bigquery_project,
-                    "location": request.bigquery_location or "us",
-                }
-            }
+            repoint_patch = {"bigquery": _configured_bigquery_block(request)}
         if repoint_patch:
             from app.instance_config import reset_cache as _reset_config_cache
 
@@ -13525,10 +13567,7 @@ async def configure_instance(
                 "token_env": "KEBOOLA_STORAGE_TOKEN",
             }
         elif request.data_source == "bigquery":
-            overlay["data_source"]["bigquery"] = {
-                "project": request.bigquery_project,
-                "location": request.bigquery_location or "us",
-            }
+            overlay["data_source"]["bigquery"] = _configured_bigquery_block(request)
 
         # Seed an ai: block on first-time setup so LLM-driven services
         # (corporate_memory, verification_detector) can boot without manual
@@ -13625,6 +13664,7 @@ async def configure_instance(
     from app.instance_config import reset_cache
 
     reset_cache()
+    rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
     # Changed key NAMES only — never values (secret-bearing keys/config
     # content never enters an audit record).
@@ -13953,24 +13993,21 @@ def _discover_and_register_tables(
     repo = table_registry_repo()
     registered = 0
     errors = 0
+    raced = 0
     table_names = []
 
     for entry in plan["new"]:
         try:
-            repo.register(
-                id=entry["table_id"],
-                name=entry["name"],
-                source_type="keboola",
-                bucket=entry["bucket"],
-                source_table=entry["source_table"],
-                # Keboola goes through Storage API export-async via the
-                # materialized path (NULL source_query = full table). The
-                # legacy `local` mode for Keboola was retired in v26 and
-                # would no-op here anyway.
-                query_mode="materialized",
-                registered_by=user_email,
-                description=f"Auto-discovered from Keboola: {entry['full_id']}",
-            )
+            with _locked_registry_row(entry["table_id"]) as existing:
+                if existing is not None:
+                    logger.warning(
+                        "Auto-discover skipped %s: a %s row was registered under that id after the plan was built",
+                        entry["table_id"],
+                        existing.get("source_type"),
+                    )
+                    raced += 1
+                    continue
+                _register_discovered_keboola_table(repo, entry, user_email)
             registered += 1
             table_names.append(entry["table_id"])
         except Exception as e:
@@ -13987,7 +14024,7 @@ def _discover_and_register_tables(
 
     return {
         "registered": registered,
-        "skipped": len(plan["existing_match"]),
+        "skipped": len(plan["existing_match"]) + raced,
         "errors": errors + len(plan["invalid"]),
         "drifted": len(plan["existing_drift"]),
         "tables": table_names,
@@ -13998,8 +14035,21 @@ def _discover_and_register_tables(
     }
 
 
+def _register_discovered_keboola_table(repo, entry: dict, user_email: str) -> None:
+    repo.register(
+        id=entry["table_id"],
+        name=entry["name"],
+        source_type="keboola",
+        bucket=entry["bucket"],
+        source_table=entry["source_table"],
+        query_mode="materialized",
+        registered_by=user_email,
+        description=f"Auto-discovered from Keboola: {entry['full_id']}",
+    )
+
+
 @router.post("/discover-and-register")
-async def discover_and_register(
+def discover_and_register(
     dry_run: bool = False,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

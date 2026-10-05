@@ -92,7 +92,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.api.agent_runtime import AgentRuntimePrincipal, require_agent_runtime_principal
 from app.api.agent_sse import SSE_TERMINAL_TYPES, frame_to_agui, sse_bytes
 from app.auth.access import can_access, require_agent_profiles_enabled
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.dependencies import _get_db, get_current_user, refuse_driving_another_session
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.artifact_chat import is_artifact_bound
@@ -464,6 +464,14 @@ def require_session_principal(
     return SessionRuntimePrincipal(user=user, agent=agent, session=session)
 
 
+def require_driving_session_principal(
+    request: Request,
+    principal: SessionRuntimePrincipal = Depends(require_session_principal),
+) -> SessionRuntimePrincipal:
+    refuse_driving_another_session(request, principal.user, principal.session.id)
+    return principal
+
+
 @router.post("/agents/{slug}/sessions", status_code=201)
 async def create_agent_session(
     slug: str,
@@ -826,7 +834,7 @@ async def post_session_message(
     session_id: str,
     body: SendSessionMessageBody,
     request: Request,
-    principal: SessionRuntimePrincipal = Depends(require_session_principal),
+    principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
 ) -> StreamingResponse:
     _refuse_companion(principal)
     manager = get_current_chat_manager()
@@ -962,7 +970,7 @@ async def answer_session_approval(
     session_id: str,
     request_id: str,
     body: ApprovalDecisionBody,
-    principal: SessionRuntimePrincipal = Depends(require_session_principal),
+    principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
 ) -> dict:
     """Answer one pending approval card raised during an interactive turn.
 
@@ -1014,7 +1022,7 @@ async def answer_session_question(
     session_id: str,
     request_id: str,
     body: QuestionAnswerBody,
-    principal: SessionRuntimePrincipal = Depends(require_session_principal),
+    principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
 ) -> dict:
     """Answer (or dismiss) one pending AskUserQuestion card.
 

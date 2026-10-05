@@ -455,3 +455,22 @@ def test_bare_cookie_names_still_work_over_plain_http(
         f"/p/{SHARE}", headers=_browser(), follow_redirects=False
     )
     assert any(h.startswith("pub_hs=") for h in _cookie_headers(first))
+
+
+@pytest.mark.parametrize("scope", ["chat", "mcp-oauth"])
+def test_a_chat_session_credential_gets_no_reader_session(hosts, scope):
+    from app.auth.jwt import create_access_token
+
+    reader = hosts["reader"]
+    reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
+    sandbox_token = create_access_token(
+        "analyst1", "analyst@test.com", extra_claims={"scope": scope, "chat_session_id": "chat_x"}
+    )
+    sandbox = TestClient(hosts["main"].app, base_url=MAIN_URL)
+    response = sandbox.get(
+        f"/artifacts/handoff?share={SHARE}&n={nonce_hash(reader.cookies[HANDOFF_NONCE_COOKIE])}",
+        headers={"Authorization": f"Bearer {sandbox_token}"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"]["error"] == "handoff_needs_session"

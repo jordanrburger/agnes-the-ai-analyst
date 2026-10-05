@@ -365,7 +365,7 @@ class _RecordingStubAnalytics:
                 return []
 
             def fetchone(self):
-                return None
+                return ("memory",) if "current_database()" in sql.lower() else None
 
             def fetchmany(self, _n):
                 outer.fetchmany_calls.append(sql)

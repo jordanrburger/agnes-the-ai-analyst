@@ -97,7 +97,7 @@ def test_kbc_guardrail_access_denied(monkeypatch):
     )
     assert result is not None
     assert result["reason"] == "kbc_path_access_denied"
-    assert result["registered_as"] == "orders"
+    assert "registered_as" not in result
 
 
 def test_kbc_guardrail_admin_skips_grant_check(monkeypatch):
@@ -323,3 +323,38 @@ def test_snapshot_from_query_refuses_unregistered_kbc_path(seeded_app):
         conn.close()
     assert exc.value.status_code == 403
     assert exc.value.detail["reason"] == "kbc_path_not_registered"
+
+
+_TWIN_POLICY = "SELECT * FROM orders_secret WHERE region = $user_email"
+
+
+@pytest.mark.parametrize(
+    ("guardrail", "source_type", "sql", "denied"),
+    [
+        ("_kbc_guardrail_inputs", "keboola", 'SELECT * FROM kbc."in.c-main"."orders"', "kbc_path_access_denied"),
+        ("_sf_guardrail_inputs", "snowflake", 'SELECT * FROM sf."in.c-main"."orders"', "sf_path_access_denied"),
+    ],
+)
+def test_policied_twin_the_caller_is_not_granted_is_never_named(monkeypatch, guardrail, source_type, sql, denied):
+    import app.api.query as q
+
+    _patch_guardrail(
+        monkeypatch,
+        [
+            {"id": "t1", "bucket": "in.c-main", "source_table": "orders", "name": "orders", "source_type": source_type},
+            {
+                "id": "t_secret",
+                "bucket": "in.c-main",
+                "source_table": "orders",
+                "name": "orders_secret",
+                "source_type": source_type,
+                "access_policy_sql": _TWIN_POLICY,
+            },
+        ],
+    )
+    result = getattr(q, guardrail)(sql, sql.lower(), None, {}, ["t1"])
+
+    assert result is not None
+    assert result["reason"] == denied
+    assert "orders_secret" not in str(result)
+    assert "t_secret" not in str(result)

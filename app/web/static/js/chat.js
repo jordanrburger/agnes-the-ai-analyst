@@ -6573,9 +6573,10 @@ function handleFrame(frame) {
       // unavailable." fallback — twice per turn (refresh + credentials),
       // with the shareable URL dropped on the floor.
       const result = _unwrapPreviewToolResult(frame.result);
-      if (_isPreviewDirective(result)) {
+      const trackedPreviewCall = !!frame.tool_use_id && _previewToolCallIds.has(frame.tool_use_id);
+      if (trackedPreviewCall && _isPreviewDirective(result)) {
         handlePreviewDirective(result);
-        if (frame.tool_use_id) _previewToolCallIds.delete(frame.tool_use_id);
+        _previewToolCallIds.delete(frame.tool_use_id);
         break;
       }
       // A preview tool whose result isn't a directive (a raised error, or the

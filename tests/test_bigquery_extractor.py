@@ -506,7 +506,7 @@ class TestExtractorMainModule:
 
         captured: dict = {}
 
-        def fake_init_extract(out, project_id, tables):
+        def fake_init_extract(out, project_id, tables, billing_project=None):
             captured["project"] = project_id
             captured["tables"] = tables
             return {"tables_registered": len(tables), "errors": []}

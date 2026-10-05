@@ -11,10 +11,10 @@ import functools
 import logging
 import threading
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     import pyarrow as pa
@@ -1033,17 +1033,54 @@ def _resolve_bq_projects() -> BqProjects | None:
 
     from src.connection_resolver import resolve_source_connection
 
-    row = resolve_source_connection("bigquery")
+    return bq_projects_for_default_connection(resolve_source_connection("bigquery"))
+
+
+def bigquery_projects() -> BqProjects | None:
+    return _resolve_bq_projects()
+
+
+def bigquery_data_project() -> str:
+    projects = _resolve_bq_projects()
+    return str(projects.data or "").strip() if projects is not None else ""
+
+
+def bigquery_attach_url(projects: BqProjects) -> str:
+    if projects.billing and projects.billing != projects.data:
+        return f"project={projects.data} billing_project={projects.billing}"
+    return f"project={projects.data}"
+
+
+def bigquery_attach_url_project(url: str | None) -> str:
+    for part in (url or "").split():
+        key, _, value = part.partition("=")
+        if key == "project":
+            return value
+    return ""
+
+
+def bq_projects_for_default_connection(
+    row: dict | None, instance: Mapping[str, Any] | None = None
+) -> BqProjects | None:
+    import os
+
+    env_project = os.environ.get("BIGQUERY_PROJECT", "").strip()
+    if env_project:
+        return BqProjects(billing=env_project, data=env_project)
     if row is not None:
         config = row.get("config") or {}
         data = str(config.get("project") or "").strip()
         billing = str(config.get("billing_project") or "").strip() or data
         return BqProjects(billing=billing, data=data) if data else None
 
-    from app.instance_config import get_value
+    if instance is None:
+        from app.instance_config import get_value
 
-    billing = (get_value("data_source", "bigquery", "billing_project", default="") or "").strip()
-    data = (get_value("data_source", "bigquery", "project", default="") or "").strip()
+        billing = (get_value("data_source", "bigquery", "billing_project", default="") or "").strip()
+        data = (get_value("data_source", "bigquery", "project", default="") or "").strip()
+    else:
+        billing = str(instance.get("billing_project") or "").strip()
+        data = str(instance.get("project") or "").strip()
     if not data:
         return None
     if not billing:

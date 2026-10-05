@@ -269,22 +269,22 @@ def test_non_admin_ignores_surface_value(fresh_db, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _bq_pass_env(monkeypatch, *, admin: bool, row_id: str):
+def _bq_pass_env(monkeypatch, *, admin: bool, row_id: str, bq_fqn: str | None = None):
     import app.api.query as query_mod
 
     monkeypatch.setattr(query_mod, "is_user_admin", lambda uid, conn=None: admin)
+    row = {"id": row_id, "name": row_id, "source_type": "bigquery", "bucket": "ds", "source_table": "tbl"}
+    if bq_fqn:
+        row["bq_fqn"] = bq_fqn
 
     class _FakeRegistryRepo:
         def list_by_source(self, source_type):
-            return []  # no registered bare names — pass 1 is a no-op
+            return [dict(row)] if source_type == "bigquery" else []
 
         def find_by_bq_path(self, bucket, source_table):
-            return {
-                "id": row_id,
-                "name": row_id,
-                "bucket": bucket,
-                "source_table": source_table,
-            }
+            if (bucket.lower(), source_table.lower()) != ("ds", "tbl"):
+                return None
+            return dict(row)
 
     monkeypatch.setattr(query_mod, "table_registry_repo", lambda: _FakeRegistryRepo())
     # Unconfigured BQ → the full-backtick pass (pass 3) falls through; the
@@ -314,6 +314,13 @@ def test_direct_bq_path_stack_surface_admin_in_stack_allowed(monkeypatch):
     dry_run, _, blocked = _run_bq_pass(user, allowed=["t_in_stack"])
     assert blocked is None
     assert dry_run == [("ds", "tbl", 0)]
+
+
+def test_direct_bq_path_stack_surface_admin_in_stack_row_pinned_elsewhere_denied(monkeypatch):
+    _bq_pass_env(monkeypatch, admin=True, row_id="t_in_stack", bq_fqn="other-project.ds.tbl")
+    user = {"id": "admin1", "credential_surface": "stack"}
+    _, _, blocked = _run_bq_pass(user, allowed=["t_in_stack"])
+    assert blocked is not None and blocked["reason"] == "bq_path_access_denied"
 
 
 def test_direct_bq_path_all_surface_admin_keeps_bypass(monkeypatch):

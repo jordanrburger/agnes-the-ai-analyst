@@ -9,6 +9,7 @@ import os
 import re
 import threading
 import time
+from typing import NoReturn
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -407,21 +408,14 @@ def _local_extract_catalogs(conn) -> set[str]:
         default = conn.execute("SELECT current_database()").fetchone()[0]
         rows = conn.execute("SELECT database_name, type FROM duckdb_databases()").fetchall()
     except Exception:
-        # If catalog enumeration fails we can't run the #868 catalog gate, so
-        # the request rides on the view-name + internal-table denylists below.
-        # Don't 500 over it.
-        #
-        # Those denylists are a weaker backstop than this comment used to
-        # imply, and weaker again since the guards started matching parsed
-        # table references: a qualified path whose last segment is itself
-        # quoted and dotted (`src.main."bucket.orders"`) yields the whole
-        # `bucket.orders` as the table name, so a denied view called `orders`
-        # no longer matches it. The old text scan caught that by coincidence —
-        # it matched the substring anywhere — not by design. Reaching a source
-        # catalog by qualified path is this gate's job; when it cannot run,
-        # accept that it is not covered rather than assume layer (b) stands in.
         logger.warning("RBAC catalog gate: could not enumerate attached catalogs", exc_info=True)
-        return set()
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "reason": "catalog_gate_unavailable",
+                "hint": "Agnes could not verify which data sources this query may reference; retry the query.",
+            },
+        ) from None
     reserved = {default, "system", "temp", "memory"}
     return {name for (name, typ) in rows if typ == "duckdb" and name not in reserved}
 
@@ -2138,7 +2132,7 @@ def run_catalog_query(
             # engine/parse detail is deliberately not surfaced (§16) — a
             # failing policy's error can quote literal values from the
             # policy body.
-            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+            _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
 
         # S3 (RLS review, #1979): an empty/never-synced `policy_mapping`
         # dependency (§15.1) must fail closed with a NAMED reason, not a
@@ -2170,7 +2164,7 @@ def run_catalog_query(
             except PolicyIdentityUnresolvable:
                 raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
             except PolicyError as exc:
-                raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+                _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
 
         # ---- #160 BQ remote-row guardrail + RBAC patch -------------------
         dry_run_set, name_lookups, blocked_bq_path = (
@@ -2186,7 +2180,7 @@ def run_catalog_query(
         )
         _dry_run_set = dry_run_set  # expose to outer scope for audit
         if blocked_bq_path is not None:
-            raise HTTPException(status_code=403, detail=blocked_bq_path)
+            _refuse_blocked_bq_path(user, request.sql, conn, blocked_bq_path)
 
         # Snowflake direct-path guard. The SF extension runs inside DuckDB,
         # but ``sf."schema"."table"`` bypasses master views, so it needs the
@@ -2327,7 +2321,7 @@ def run_catalog_query(
                     except PolicyIdentityUnresolvable:
                         raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
                     except PolicyError as exc:
-                        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+                        _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
                     columns, rows, truncated = _arrow_table_to_rows(table, request.limit)
                     _executed_engine = "bigquery"
                 else:
@@ -2730,6 +2724,41 @@ def _build_materialized_hint(row: dict) -> str:
 from connectors.bigquery.access import bq_row_target as _bq_row_target
 
 
+def _bq_path_admin(user, sys_conn=None) -> bool:
+    if isinstance(user, PRINCIPAL_TYPES):
+        return False
+    from src.rbac import _credential_surface
+
+    return is_user_admin(user.get("id") or user.get("email") or "", sys_conn) and _credential_surface(user) == "all"
+
+
+def _refuse_blocked_bq_path(user, sql: str, sys_conn, blocked: dict) -> NoReturn:
+    raise HTTPException(status_code=403, detail=blocked)
+
+
+def _bq_guardrail_projects() -> tuple[str, str]:
+    try:
+        bq = get_bq_access()
+        data_project = (bq.projects.data or "").strip()
+        billing_project = (bq.projects.billing or "").strip() or data_project
+    except Exception:
+        data_project = ""
+        billing_project = ""
+    return data_project, billing_project
+
+
+def _raise_user_sql_policy_error(exc: PolicyError, sql: str, sys_conn, user, allowed) -> NoReturn:
+    if allowed is None or exc.table_id in set(allowed):
+        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+    data_project, billing_project = _bq_guardrail_projects()
+    blocked, _ = _bq_physical_reference_block(
+        sql, table_registry_repo(), set(allowed), data_project=data_project, billing_project=billing_project
+    )
+    if blocked is not None:
+        _refuse_blocked_bq_path(user, sql, sys_conn, blocked)
+    raise HTTPException(status_code=500, detail={"reason": "policy_error"})
+
+
 def _bq_guardrail_inputs(
     sql: str,
     sql_lower: str,
@@ -2787,7 +2816,8 @@ def _bq_guardrail_inputs(
     # backtick path `<project>.<dataset>.unit_economics`. The full-path
     # pass below registry-gates those properly.
     sql_lower_masked = _mask_backticks(sql_lower)
-    for r in repo.list_by_source("bigquery"):
+    bq_rows = list(repo.list_by_source("bigquery"))
+    for r in bq_rows:
         if (r.get("query_mode") or "") != "remote":
             continue
         bucket = r.get("bucket")
@@ -2833,24 +2863,8 @@ def _bq_guardrail_inputs(
     # invariant, not an audit-identity question — do not route this through
     # _identity_for_audit). Mirrors the same PRINCIPAL_TYPES guard in
     # _run_internal_query / v2_sample.py.
-    from app.auth.session_principal import PRINCIPAL_TYPES
-
-    if isinstance(user, PRINCIPAL_TYPES):
-        is_admin = False
-    else:
-        # v106: the admin bypass below skips the per-id grant check, so it
-        # must honor the credential's data-read surface exactly like
-        # get_accessible_tables/can_access_table do — otherwise an admin on
-        # a surface='stack' PAT could read out-of-stack tables via a direct
-        # bq.* / full-backtick path while the bare-name pass (which uses
-        # `accessible_set`) correctly stack-scopes them. A stack-surface
-        # admin falls through to the grant check against `accessible_set`,
-        # which for them is the concrete stack-derived id set.
-        from src.rbac import _credential_surface
-
-        is_admin = (
-            is_user_admin(user.get("id") or user.get("email") or "", sys_conn) and _credential_surface(user) == "all"
-        )
+    is_admin = _bq_path_admin(user, sys_conn)
+    data_project, billing_project = _bq_guardrail_projects()
     # Comment-masked, for the reason spelled out in `_kbc_guardrail_inputs`:
     # a comment between segments is whitespace to DuckDB but invisible to
     # `BQ_PATH`, so a raw-text scan let `bq/*x*/."ds"."tbl"` reach BigQuery
@@ -2878,36 +2892,31 @@ def _bq_guardrail_inputs(
         # resource_id), so use `row["id"]` here, not display name.
         # Devin Review iter #3.
         if not is_admin:
-            if accessible_set is None or row["id"] not in accessible_set:
+            granted_ids = accessible_set or set()
+            row = _bq_granted_row_reaching(
+                bq_rows, granted_ids, data_project, bucket_raw, source_table_raw, data_project
+            )
+            if row is None:
                 return (
                     [],
                     [],
                     {
                         "reason": "bq_path_access_denied",
                         "path": f"bq.{quote_ident(bucket_raw)}.{quote_ident(source_table_raw)}",
-                        "registered_as": row["name"],
                     },
                 )
-            policied = _policied_row_over_physical_source(
-                repo,
-                source_type="bigquery",
-                bucket=bucket_raw,
-                source_table=source_table_raw,
+            policied = _bq_granted_row_reaching(
+                bq_rows, granted_ids, data_project, bucket_raw, source_table_raw, data_project, policied=True
             )
             if policied is not None:
                 return (
                     [],
                     [],
-                    {
-                        "reason": "bq_path_policied",
-                        "path": f"bq.{quote_ident(bucket_raw)}.{quote_ident(source_table_raw)}",
-                        "registered_as": policied["name"],
-                        "hint": (
-                            "This BigQuery table carries an access policy, which is "
-                            f"enforced under its registered name. Query {policied['name']!r} "
-                            "instead of the direct bq.* path."
-                        ),
-                    },
+                    _bq_path_policied(
+                        f"bq.{quote_ident(bucket_raw)}.{quote_ident(source_table_raw)}",
+                        policied,
+                        "the direct bq.* path",
+                    ),
                 )
         # Add to dry-run set if not already covered by bare-name pass.
         bucket = row["bucket"]
@@ -2931,14 +2940,6 @@ def _bq_guardrail_inputs(
     # fall through silently — full backtick paths can't possibly resolve
     # against this instance, so leave them to BQ to reject if a query
     # somehow makes it through.
-    try:
-        bq = get_bq_access()
-        data_project = (bq.projects.data or "").strip()
-        billing_project = (bq.projects.billing or "").strip() or data_project
-    except Exception:
-        data_project = ""
-        billing_project = ""
-
     if data_project:
         for m in _BACKTICK_FULL_PATH.finditer(sql):
             proj, ds, tbl = m.group(1), m.group(2), m.group(3)
@@ -2975,36 +2976,19 @@ def _bq_guardrail_inputs(
                 )
             if not is_admin:
                 if accessible_set is None or row["id"] not in accessible_set:
+                    row = _bq_granted_row_reaching(bq_rows, accessible_set, proj, ds, tbl, data_project)
+                if row is None:
                     return (
                         [],
                         [],
                         {
                             "reason": "bq_path_access_denied",
                             "path": f"`{proj}.{ds}.{tbl}`",
-                            "registered_as": row["name"],
                         },
                     )
-                policied = _policied_row_over_physical_source(
-                    repo,
-                    source_type="bigquery",
-                    bucket=ds,
-                    source_table=tbl,
-                )
+                policied = _bq_granted_row_reaching(bq_rows, accessible_set, proj, ds, tbl, data_project, policied=True)
                 if policied is not None:
-                    return (
-                        [],
-                        [],
-                        {
-                            "reason": "bq_path_policied",
-                            "path": f"`{proj}.{ds}.{tbl}`",
-                            "registered_as": policied["name"],
-                            "hint": (
-                                "This BigQuery table carries an access policy, which is "
-                                f"enforced under its registered name. Query {policied['name']!r} "
-                                "instead of the direct path."
-                            ),
-                        },
-                    )
+                    return [], [], _bq_path_policied(f"`{proj}.{ds}.{tbl}`", policied, "the direct path")
             bucket = row["bucket"]
             source_table = row["source_table"]
             if bucket and source_table:
@@ -3100,7 +3084,7 @@ def _bq_physical_reference_block(
                 continue
             row = named_rows[int(sentinel.group(1))]
             if str(row.get("id")) not in granted:
-                return {"reason": "bq_path_access_denied", "path": row["name"], "registered_as": row["name"]}, []
+                return {"reason": "bq_path_access_denied", "path": row["name"]}, []
             continue
         if not pushed_down and len(parts) in (2, 3) and parts[-2].lower() in _PLAIN_SCHEMAS:
             continue
@@ -3111,23 +3095,10 @@ def _bq_physical_reference_block(
         if not matches:
             return _bq_not_registered(spelled), []
         if not any(str(r.get("id")) in granted for r in matches):
-            return {"reason": "bq_path_access_denied", "path": spelled, "registered_as": matches[0]["name"]}, []
-        policied = next((r for r in matches if r.get("access_policy_sql")), None) or (
-            _policied_row_over_physical_source(repo, source_type="bigquery", bucket=dataset, source_table=name)
-        )
+            return {"reason": "bq_path_access_denied", "path": spelled}, []
+        policied = next((r for r in matches if r.get("access_policy_sql") and str(r.get("id")) in granted), None)
         if policied is not None:
-            return (
-                {
-                    "reason": "bq_path_policied",
-                    "path": spelled,
-                    "registered_as": policied["name"],
-                    "hint": (
-                        "This BigQuery table carries an access policy, which is enforced under its registered "
-                        f"name. Query {policied['name']!r} instead of the direct path."
-                    ),
-                },
-                [],
-            )
+            return _bq_path_policied(spelled, policied, "the direct path"), []
         reached.extend(matches)
     return None, reached
 
@@ -3139,6 +3110,41 @@ def _bq_not_registered(spelled: str) -> dict:
         "hint": (
             "Direct BigQuery paths must point to a registered table you have access to. "
             "Use the registered name from `agnes catalog`."
+        ),
+    }
+
+
+def _bq_granted_row_reaching(
+    rows: list[dict],
+    granted: set | None,
+    project: str,
+    dataset: str,
+    table: str,
+    data_project: str,
+    *,
+    policied: bool = False,
+) -> dict | None:
+    granted_ids = {str(g) for g in granted or ()}
+    return next(
+        (
+            r
+            for r in rows
+            if str(r.get("id")) in granted_ids
+            and (not policied or r.get("access_policy_sql"))
+            and _bq_row_reached(r, project, dataset, table, data_project)
+        ),
+        None,
+    )
+
+
+def _bq_path_policied(path: str, row: dict, spelled_as: str) -> dict:
+    return {
+        "reason": "bq_path_policied",
+        "path": path,
+        "registered_as": row["name"],
+        "hint": (
+            "This BigQuery table carries an access policy, which is enforced under its registered "
+            f"name. Query {row['name']!r} instead of {spelled_as}."
         ),
     }
 
@@ -3261,6 +3267,10 @@ def _policied_row_over_physical_source(
     return None
 
 
+def _ungranted(row: dict | None, accessible: set | None) -> bool:
+    return row is not None and (accessible is None or str(row.get("id")) not in {str(a) for a in accessible})
+
+
 def _sf_row_for_path(rows, schema: str, table: str) -> dict | None:
     """The Snowflake registry row a direct ``sf."schema"."table"`` path names.
 
@@ -3321,18 +3331,17 @@ def _sf_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> d
                 ),
             }
         if not is_admin:
-            if accessible_set is None or row["id"] not in accessible_set:
-                return {
-                    "reason": "sf_path_access_denied",
-                    "path": f"sf.{quote_ident(schema_raw)}.{quote_ident(table_raw)}",
-                    "registered_as": row["name"],
-                }
             policied = _policied_row_over_physical_source(
                 repo,
                 source_type="snowflake",
                 bucket=schema_raw,
                 source_table=table_raw,
             )
+            if accessible_set is None or row["id"] not in accessible_set or _ungranted(policied, accessible_set):
+                return {
+                    "reason": "sf_path_access_denied",
+                    "path": f"sf.{quote_ident(schema_raw)}.{quote_ident(table_raw)}",
+                }
             if policied is not None:
                 return {
                     "reason": "sf_path_policied",
@@ -3400,16 +3409,15 @@ def _kbc_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> 
                 ),
             }
         if not is_admin:
-            if accessible_set is None or row["id"] not in accessible_set:
-                return {
-                    "reason": "kbc_path_access_denied",
-                    "path": path,
-                    "registered_as": row["name"],
-                }
             policied = next(
                 (r for r in rows if r.get("access_policy_sql") and _matches(r, bucket_l, table_l)),
                 None,
             )
+            if accessible_set is None or row["id"] not in accessible_set or _ungranted(policied, accessible_set):
+                return {
+                    "reason": "kbc_path_access_denied",
+                    "path": path,
+                }
             if policied is not None:
                 return {
                     "reason": "kbc_path_policied",
@@ -5217,7 +5225,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
         except PolicyIdentityUnresolvable:
             raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
         except PolicyError as exc:
-            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+            _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
 
         # S3 (RLS review, #1979; extended here for #2147): the same
         # empty/never-synced `policy_mapping` guard `execute_query` applies,
@@ -5283,7 +5291,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
             allowed,
         )
         if blocked_bq_path is not None:
-            raise HTTPException(status_code=403, detail=blocked_bq_path)
+            _refuse_blocked_bq_path(user, sql, conn, blocked_bq_path)
 
         # Snowflake direct-path guard — the same gate `/api/query` applies, for
         # the same reason. `src/db.py` re-ATTACHes the `sf` catalog on the
@@ -5380,7 +5388,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
                 except PolicyIdentityUnresolvable:
                     raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
                 except PolicyError as exc:
-                    raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+                    _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
             else:
                 if not (did_rewrite and inner_sql is not None):
                     # Non-push-down (ATTACH-catalog) path: run the
@@ -5407,10 +5415,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
                     try:
                         assert_policied_reads_unique(analytics, policied_table_ids, user)
                     except PolicyError as exc:
-                        raise HTTPException(
-                            status_code=500,
-                            detail={"reason": "policy_error", "table": exc.table_id},
-                        )
+                        _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
                 try:
                     try:
                         if did_rewrite and inner_sql is not None:

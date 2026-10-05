@@ -8,7 +8,7 @@ from this module and ``_get_db``, which both come from here.
 import json
 import logging
 import os
-from typing import Optional
+from typing import Any, Optional
 
 import duckdb
 from fastapi import Depends, HTTPException, Header, Request, status
@@ -611,6 +611,22 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
         if payload.get("scope") == "mcp-oauth":
             return "an MCP connector token"
     return None
+
+
+_SESSION_CREDENTIAL_MISMATCH_HINT = (
+    "This credential was issued for another conversation and can only act in that one. "
+    "Start a new conversation, or delegate to an agent, instead of driving this one."
+)
+
+
+def refuse_driving_another_session(request: Request, user: Any, session_id: str) -> None:
+    from app.auth.session_binding import drives_another_session
+
+    if drives_another_session(request, user, session_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "session_credential_mismatch", "hint": _SESSION_CREDENTIAL_MISMATCH_HINT},
+        )
 
 
 def revocable_credential_id(request: Request) -> Optional[str]:

@@ -161,6 +161,7 @@ class TestQueryPathBqSecretRefreshOnLongLivedConnection:
     expired (~1h) — see docs/superpowers/sdd/task-4-report.md."""
 
     def test_refreshes_bq_secret_on_repeat_call_when_already_attached(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("BIGQUERY_PROJECT", "proj")
         _make_extract_with_remote_attach(
             tmp_path / "extracts" / "src1" / "extract.duckdb",
             alias="bq",

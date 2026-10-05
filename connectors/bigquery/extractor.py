@@ -621,7 +621,7 @@ def _persist_materialized_inner_view(
         )
 
 
-def _create_remote_attach_table(conn: duckdb.DuckDBPyConnection, project_id: str) -> None:
+def _create_remote_attach_table(conn: duckdb.DuckDBPyConnection, attach_url: str) -> None:
     """Write _remote_attach. token_env is empty for BQ — orchestrator
     detects extension='bigquery' and refreshes the token from GCE metadata
     on its own."""
@@ -634,7 +634,7 @@ def _create_remote_attach_table(conn: duckdb.DuckDBPyConnection, project_id: str
     )""")
     conn.execute(
         "INSERT INTO _remote_attach VALUES (?, ?, ?, ?)",
-        ["bq", "bigquery", f"project={project_id}", ""],
+        ["bq", "bigquery", attach_url, ""],
     )
 
 
@@ -642,6 +642,7 @@ def init_extract(
     output_dir: str,
     project_id: str,
     table_configs: List[Dict[str, Any]],
+    billing_project: str | None = None,
 ) -> Dict[str, Any]:
     """Create extract.duckdb with remote views into BigQuery.
 
@@ -653,7 +654,6 @@ def init_extract(
 
     Args:
         output_dir: Path to write extract.duckdb
-        project_id: GCP project ID for billing/job execution
         table_configs: List of table config dicts from table_registry
 
     Returns:
@@ -663,13 +663,14 @@ def init_extract(
     # admin route's timeout-fallback BackgroundTask runs alongside the still-
     # alive daemon thread that exceeded the 5s budget.
     with _INIT_EXTRACT_LOCK:
-        return _init_extract_locked(output_dir, project_id, table_configs)
+        return _init_extract_locked(output_dir, project_id, table_configs, billing_project or project_id)
 
 
 def _init_extract_locked(
     output_dir: str,
     project_id: str,
     table_configs: List[Dict[str, Any]],
+    billing_project: str,
 ) -> Dict[str, Any]:
     """Inner body of init_extract executed under _INIT_EXTRACT_LOCK."""
     output_path = Path(output_dir)
@@ -690,6 +691,14 @@ def _init_extract_locked(
         logger.error(msg)
         stats["errors"].append({"table": "<config>", "error": msg})
         return stats
+    if not _validate_project_id(billing_project):
+        msg = f"unsafe BQ billing project: {billing_project!r}"
+        logger.error(msg)
+        stats["errors"].append({"table": "<config>", "error": msg})
+        return stats
+    from connectors.bigquery.access import BqProjects, bigquery_attach_url
+
+    attach_url = bigquery_attach_url(BqProjects(billing=billing_project, data=project_id))
 
     # Fetch token before opening DB so failure aborts cleanly without partial file
     try:
@@ -712,7 +721,7 @@ def _init_extract_locked(
             from connectors.bigquery.access import apply_bq_session_settings
 
             apply_bq_session_settings(conn)
-            conn.execute(f"ATTACH 'project={project_id}' AS bq (TYPE bigquery, READ_ONLY)")
+            conn.execute(f"ATTACH '{attach_url}' AS bq (TYPE bigquery, READ_ONLY)")
             logger.info("Attached BigQuery project: %s", project_id)
         except Exception as attach_err:
             logger.error("Failed to attach BigQuery project %s: %s", project_id, attach_err)
@@ -723,7 +732,7 @@ def _init_extract_locked(
             return stats
 
         _create_meta_table(conn)
-        _create_remote_attach_table(conn, project_id)
+        _create_remote_attach_table(conn, attach_url)
 
         for tc in table_configs:
             # Materialized rows are written by the sync trigger pass via
@@ -808,7 +817,7 @@ def _init_extract_locked(
                             fqn_project,
                             dataset,
                             source_table,
-                            billing_project=project_id,
+                            billing_project=billing_project,
                         )
                     )
                 if entity_type is None:
@@ -857,7 +866,7 @@ def _init_extract_locked(
                     # has BQ Data Viewer on ``fqn_project``.
                     view_sql = (
                         f"CREATE OR REPLACE VIEW {quote_ident(table_name)} AS "
-                        f"SELECT * FROM bigquery_query('{project_id}', '{bq_inner_escaped}')"
+                        f"SELECT * FROM bigquery_query('{billing_project}', '{bq_inner_escaped}')"
                     )
                     conn.execute(view_sql)
                 else:
@@ -1170,33 +1179,22 @@ def materialize_query(
         proc_lock.release()
 
 
+def _resolve_bq_extract_projects() -> tuple[str, str]:
+    try:
+        from connectors.bigquery.access import bigquery_projects  # noqa: PLC0415
+
+        projects = bigquery_projects()
+    except Exception:
+        logger.exception("BigQuery data project unresolvable; building no service views")
+        return "", ""
+    if projects is None:
+        return "", ""
+    data = str(projects.data or "").strip()
+    return data, str(projects.billing or "").strip() or data
+
+
 def _resolve_bq_project_id() -> str:
-    """Resolve ``data_source.bigquery.project`` honoring the overlay.
-
-    Tries ``app.instance_config.get_value`` first (deep-merge of the static
-    ``CONFIG_DIR/instance.yaml`` and the writable
-    ``DATA_DIR/state/instance.yaml``); the writable overlay is what the
-    admin UI / API writes to. Falls back to a direct read of the static
-    config so the standalone ``__main__`` entry point still works in
-    environments where the FastAPI app isn't importable (e.g. a one-shot
-    scheduler container that only ships connector code).
-    """
-    try:
-        from app.instance_config import get_value as _get_value  # noqa: PLC0415
-
-        project_id = _get_value("data_source", "bigquery", "project", default="") or ""
-        if project_id:
-            return project_id
-    except Exception:
-        # The fallback below covers this path — keep going.
-        pass
-    try:
-        from config.loader import load_instance_config as _load  # noqa: PLC0415
-
-        cfg = _load() or {}
-        return ((cfg.get("data_source") or {}).get("bigquery") or {}).get("project", "") or ""
-    except Exception:
-        return ""
+    return _resolve_bq_extract_projects()[0]
 
 
 def rebuild_from_registry(
@@ -1205,7 +1203,7 @@ def rebuild_from_registry(
 ) -> Dict[str, Any]:
     """Re-materialize the BigQuery extract.duckdb from the current registry.
 
-    Reads ``data_source.bigquery.project`` from ``instance.yaml`` and the
+    Reads the BigQuery data project and the
     BigQuery rows from ``table_registry``, then calls ``init_extract`` to
     write ``extract.duckdb`` containing one DuckDB view per registered BQ
     table. Used by the admin API immediately after a register / update /
@@ -1259,7 +1257,7 @@ def _rebuild_from_registry_locked(
         data_dir = Path(os.environ.get("DATA_DIR", "./data"))
         output_dir = str(data_dir / "extracts" / "bigquery")
 
-    project_id = _resolve_bq_project_id()
+    project_id, billing_project = _resolve_bq_extract_projects()
 
     if not project_id:
         msg = "data_source.bigquery.project missing from instance.yaml"
@@ -1301,7 +1299,7 @@ def _rebuild_from_registry_locked(
     # (e.g. tests/test_admin_bq_register.py) see the patched callable.
     import connectors.bigquery.extractor as _self
 
-    result = _self.init_extract(output_dir, project_id, tables)
+    result = _self.init_extract(output_dir, project_id, tables, billing_project=billing_project)
     out = dict(result)
     out["project_id"] = project_id
     out["skipped"] = False

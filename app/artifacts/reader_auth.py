@@ -498,6 +498,9 @@ def reader_session_ended(reader_session_id: str) -> bool:
         return True
 
 
+_AGENT_DRIVEN_CREDENTIAL_KINDS = frozenset({"a chat-session credential", "an MCP connector token"})
+
+
 def origin_credential(request: Request) -> dict | None:
     """The main-origin credential ``request`` authenticated with, as the
     binding a handoff or embed code (and the reader session it produces)
@@ -511,10 +514,12 @@ def origin_credential(request: Request) -> dict | None:
     token, a Storage API header) — such a caller is not handed a reader
     session.
     """
-    from app.auth.dependencies import is_local_dev_mode
+    from app.auth.dependencies import is_local_dev_mode, non_interactive_credential_kind
 
     if is_local_dev_mode():
         return {"k": "dev"}
+    if non_interactive_credential_kind(request) in _AGENT_DRIVEN_CREDENTIAL_KINDS:
+        return None
     header = request.headers.get("authorization") or ""
     token = header.removeprefix("Bearer ").strip() if header.startswith("Bearer ") else ""
     if not token:

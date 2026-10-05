@@ -188,3 +188,36 @@ def test_decoy_literal_does_not_shield_a_real_catalog_reference(two_sources):
     )
     assert r.status_code == 403, r.text
     assert "un-granted source catalog" in r.text, r.text
+
+
+class _UnenumerableCatalogs:
+    def __init__(self, failure) -> None:
+        self._failure = failure
+
+    def execute(self, sql, *args, **kwargs):
+        return self._failure(sql)
+
+
+def _raises(sql):
+    raise RuntimeError("catalog listing unavailable")
+
+
+class _NoRow:
+    def fetchone(self):
+        return None
+
+    def fetchall(self):
+        return []
+
+
+@pytest.mark.parametrize("failure", [_raises, lambda sql: _NoRow()], ids=["raises", "no_row"])
+def test_catalog_gate_refuses_when_catalogs_cannot_be_enumerated(failure):
+    from fastapi import HTTPException
+
+    from app.api.query import _assert_no_ungranted_catalog_ref
+
+    with pytest.raises(HTTPException) as refused:
+        _assert_no_ungranted_catalog_ref("select * from pub", _UnenumerableCatalogs(failure))
+
+    assert refused.value.status_code == 503
+    assert refused.value.detail["reason"] == "catalog_gate_unavailable"

@@ -495,43 +495,16 @@ class SyncOrchestrator:
                 raise
 
     def _sync_bq_remote_attach_with_overlay(self, extracts_dir: Path) -> None:
-        """Detect drift in BQ extract.duckdb's ``_remote_attach.url`` and
-        rewrite the extract when it disagrees with the overlay project.
-
-        Operational hazard this closes (issue #343, observed on Foundry AI
-        2026-05-19): an admin updates ``data_source.bigquery.project`` via
-        ``POST /api/admin/server-config`` (overlay write), but the BQ
-        ``extract.duckdb`` keeps the previously-baked ``project=<old>``
-        in its ``_remote_attach`` row. The next rebuild ATTACHes the OLD
-        project, queries against datasets that don't exist there, and the
-        error message points at the old project — confusing operators
-        who just changed the config.
-
-        Fix: at every rebuild, read the BQ extract's ``_remote_attach.url``,
-        compare against the overlay's ``data_source.bigquery.project``, and
-        if they differ, call ``rebuild_from_registry`` to regenerate the
-        extract. The regeneration path is the same one ``register-table``
-        uses, so its semantics are well-tested.
-
-        No-op preconditions (any one short-circuits to silent return):
-          - no BQ extract directory on disk (instance never had BQ)
-          - extract.duckdb missing (extracted-but-failed state)
-          - overlay project unset (BQ not configured yet — first-time
-            setup, not drift)
-          - no ``_remote_attach`` table in the extract (legacy / non-BQ
-            extract, e.g. a future "bigquery" name collision with a local
-            connector)
-          - existing url matches overlay (no drift)
-        """
         bq_extract = extracts_dir / "bigquery" / "extract.duckdb"
         if not bq_extract.exists():
             return
         try:
-            from app.instance_config import get_value
+            from connectors.bigquery.access import bigquery_attach_url, bigquery_projects
+
+            projects = bigquery_projects()
         except Exception:
             return
-        overlay_project = (get_value("data_source", "bigquery", "project") or "").strip()
-        if not overlay_project:
+        if projects is None or not str(projects.data or "").strip():
             return
         # Read-only handle, separate connection — orchestrator's rebuild
         # connection is per-call and hasn't ATTACHed extracts yet at
@@ -552,7 +525,7 @@ class SyncOrchestrator:
         if not row or not row[0]:
             return
         current_url = row[0]
-        expected_url = f"project={overlay_project}"
+        expected_url = bigquery_attach_url(projects)
         if current_url == expected_url:
             return
         logger.info(
@@ -662,16 +635,6 @@ class SyncOrchestrator:
             logger.warning("Extracts directory %s does not exist", extracts_dir)
             return {}
 
-        # Pre-pass: detect drift between extract.duckdb _remote_attach.url
-        # (where the orchestrator's ATTACH path will read the BQ project
-        # from) and the overlay's data_source.bigquery.project (the
-        # writable source of truth, edited via admin /server-config). If
-        # they differ, regenerate the BQ extract so the new project
-        # propagates into views before we run the main rebuild loop.
-        # No-op when there is no BQ extract or no overlay project. See
-        # issue #343 for the operational hazard this closes (admin
-        # changes project in the UI, extract.duckdb stays stale, all
-        # remote queries fail with "Dataset not found in <old project>").
         try:
             self._sync_bq_remote_attach_with_overlay(extracts_dir)
         except Exception as e:
@@ -1256,7 +1219,14 @@ class SyncOrchestrator:
         source.
         """
         from src.db import _reattach_remote_extensions
-        from src.ducklake_session import _ensure_remote_extract_attach, _remote_registry_rows_by_source
+        from src.ducklake_session import (
+            _BIGQUERY_EXTRACT_SOURCE,
+            _detach_bigquery_extract,
+            _ensure_remote_extract_attach,
+            _remote_registry_rows_by_source,
+            follow_bigquery_extract,
+            withhold_stale_bigquery_extract,
+        )
 
         remote_by_source = _remote_registry_rows_by_source()
 
@@ -1265,11 +1235,22 @@ class SyncOrchestrator:
         # helpers are idempotent (skip already-attached) and only touch
         # sources with a remote-mode table_registry row — never a
         # live-in-place connector like Jira.
-        _ensure_remote_extract_attach(write_conn, remote_by_source)
-        _reattach_remote_extensions(write_conn, extracts_dir)
+        follow_bigquery_extract(write_conn)
+        stale_bigquery = withhold_stale_bigquery_extract(write_conn, remote_by_source)
+        _ensure_remote_extract_attach(
+            write_conn,
+            {
+                source: rows
+                for source, rows in remote_by_source.items()
+                if not (stale_bigquery and source == _BIGQUERY_EXTRACT_SOURCE)
+            },
+        )
+        if _reattach_remote_extensions(write_conn, extracts_dir) and not stale_bigquery:
+            _detach_bigquery_extract(write_conn)
+            stale_bigquery = True
 
         owned = set(claimed_pairs or [])
-        created_remote_names: set[str] = set()
+        expected_remote_names: set[str] = set()
         for source_name, rows in remote_by_source.items():
             if only_source is not None and source_name != only_source:
                 continue
@@ -1284,6 +1265,9 @@ class SyncOrchestrator:
                 # (reconcile skipped), fall back to best-effort create.
                 if view_repo is not None and (source_name, name) not in owned:
                     continue
+                if stale_bigquery and source_name == _BIGQUERY_EXTRACT_SOURCE:
+                    expected_remote_names.add(name)
+                    continue
                 try:
                     write_conn.execute(
                         # `source_name` stays BARE — here it is the ATTACH alias,
@@ -1292,7 +1276,7 @@ class SyncOrchestrator:
                         f'CREATE OR REPLACE VIEW lake."main".{quote_ident(name)} AS '
                         f"SELECT * FROM {source_name}.{quote_ident(name)}"
                     )
-                    created_remote_names.add(name)
+                    expected_remote_names.add(name)
                 except Exception as e:
                     logger.warning(
                         "DuckLake remote view create failed for %s.%s: %s",
@@ -1305,7 +1289,7 @@ class SyncOrchestrator:
         # table_registry row is gone or renamed. Only on a FULL rebuild —
         # a per-source rebuild must leave every other source's views alone.
         if only_source is None:
-            expected: set[str] = set(created_remote_names)
+            expected: set[str] = set(expected_remote_names)
             for tbls in (local_result or {}).values():
                 expected.update(tbls)
             self._drop_stale_ducklake_main_views(write_conn, expected)

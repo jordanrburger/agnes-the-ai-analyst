@@ -1,0 +1,58 @@
+### Changed
+- **Google sign-in uses PKCE** (`code_challenge_method=S256`).
+- **The BigQuery service views use the same data project as every other
+  BigQuery path.** The extract's ATTACH, the view of every table without a
+  `bq_fqn`, admin registration checks and the drift check now take
+  `BIGQUERY_PROJECT`, else the default BigQuery connection's project, else
+  `data_source.bigquery.project`. An instance whose default connection names
+  a different project than `instance.yaml` now attaches the connection's
+  project on its next rebuild, and while a default connection exists the
+  `instance.yaml` project no longer changes what any table reads. The
+  extract's jobs and view queries bill to the resolved billing project (the
+  connection's `billing_project`, else `data_source.bigquery.billing_project`,
+  else the data project) instead of the data project.
+- **A data project move rebuilds the BigQuery extract, and until it does no
+  service view reads the old project.** Creating, updating, deleting or
+  promoting the default BigQuery connection, or a `/admin/server-config` or
+  setup-wizard save, that changes the resolved projects queues an extract
+  rebuild. Every read connection, the long-lived DuckLake reader included,
+  compares the extract's attach target with the resolved data project and
+  detaches the service BigQuery source while they differ, so a query on a
+  BigQuery service view fails until the rebuild lands.
+- **Keboola auto-discovery no longer overwrites a table registered under the
+  same id after its plan was built.** The row is skipped and counted in
+  `skipped`. Registering a table re-checks its id under the table lock and
+  answers 409 when another registration landed first.
+- **BREAKING** **`POST /api/query/hybrid` now refuses calls to `bigquery_query`,
+  `bigquery_scan`, `query` and `query_table`** (`Blocked SQL pattern`): a SQL
+  string built at run time cannot be checked.
+- **A credential minted for one chat session can no longer drive a different
+  session.** Its messages, approvals, questions, chat tickets and join
+  tickets for another session answer `403 session_credential_mismatch`.
+- **The artifact reader-host handoff and embed codes refuse chat-session and
+  MCP-connector tokens** (`403 handoff_needs_session`,
+  `403 embed_codes_interactive_only`). Open the artifact in your own
+  signed-in browser.
+- **The web chat opens a data-app preview only from the Agnes preview tool's
+  own result**, never from preview-shaped JSON in another tool's output.
+
+### Fixed
+- **A non-admin query is refused when Agnes cannot list the attached source
+  catalogs** (`503 catalog_gate_unavailable`). It used to skip the check that
+  stops a query naming an un-granted source catalog directly and run anyway.
+- **A BigQuery `bq_path_access_denied` refusal no longer names the registered
+  table behind a path the caller has no grant on** (it used to carry
+  `registered_as`).
+- **Direct-path refusals name only tables the caller is granted.** A
+  BigQuery `bq_path_policied` refusal matches the path's full physical target
+  (project included) against the caller's granted rows, so an ungranted
+  policied row in another project no longer blocks the caller's own table or
+  appears in the answer. A policy that fails on a table the caller is not
+  granted answers like any table they cannot read, not `500 policy_error`
+  with its id. Snowflake, Keboola and Databricks path refusals
+  (`sf_path_access_denied`, `kbc_path_access_denied`,
+  `databricks_access_denied`) no longer carry `registered_as`.
+
+### Internal
+- No Alembic revision. The chat-session binding helpers live in
+  `app/auth/session_binding.py`.

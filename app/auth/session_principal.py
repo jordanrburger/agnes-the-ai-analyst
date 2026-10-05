@@ -118,6 +118,7 @@ class DataAppViewerPrincipal:
     viewer_user_id: str
     viewer_email: str
     intersection: dict[str, frozenset[str]]
+    chat_session_id: str | None = None
 
 
 #: Any restricted principal. Consumers that mean "not a full user dict —

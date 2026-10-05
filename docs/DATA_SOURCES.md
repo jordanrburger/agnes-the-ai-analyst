@@ -292,6 +292,22 @@ data_source:
     location: us
 ```
 
+### Project moves and the billing project
+
+Every BigQuery path resolves the data project the same way:
+`BIGQUERY_PROJECT`, else the default BigQuery connection's `project`, else
+`data_source.bigquery.project`. The extract's jobs and view queries bill to
+the billing project (the connection's `billing_project`, else
+`data_source.bigquery.billing_project`, else the data project). A write that
+changes either (a default BigQuery connection created, edited, promoted or
+deleted, or a settings or setup-wizard save while no default connection
+exists) queues a rebuild of the BigQuery extract. Until it lands, every read
+connection, the long-lived DuckLake reader included, compares the project the
+extract attaches with the resolved data project on each read and withholds the
+service BigQuery source while they differ: a query on a BigQuery service view
+fails rather than read the old project. A data project Agnes cannot work out
+withholds it too.
+
 ### Registering BigQuery tables
 
 Two ways, both API-first (no manual `table_registry` SQL).
@@ -337,6 +353,8 @@ Server-side only. Admins can POST `{sql, register_bq: {alias: bq_sql}}` to
 `/api/query/hybrid` (`app/api/query_hybrid.py`); the BigQuery sub-queries
 run server-side, where BQ credentials live, and the join runs against the
 server's local parquet views in a single DuckDB session.
+The hybrid statement may not call `bigquery_query`, `bigquery_scan`, `query`
+or `query_table`.
 
 Analysts who need to combine a local table with a remote one should
 `agnes snapshot create` a filtered slice of the remote table and join it

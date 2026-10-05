@@ -147,3 +147,61 @@ def test_reader_resolves_writer_remote_view_cross_instance_no_new_snapshots(duck
         assert _snaps() == base, "reader plane must not commit catalog snapshots per request"
     finally:
         r.close()
+
+
+def _bigquery_extension_loaded(conn) -> bool:
+    row = conn.execute("SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'bigquery'").fetchone()
+    return bool(row and row[0])
+
+
+def _databases(conn) -> set[str]:
+    return {r[0] for r in conn.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
+
+
+def test_pg_catalog_reader_reopens_without_bigquery_while_the_extract_is_on_a_moved_project(
+    ducklake_reader_pg_env, monkeypatch
+):
+    import duckdb
+
+    import src.ducklake_session as ds
+    from tests._remote_attach_gate_util import allow_every_remote_source
+    from tests.helpers.bigquery_mode import set_bigquery_connection_mode
+    from tests.test_stale_bigquery_attach import _bigquery_extension_available, _write_bq_extract
+
+    if not _bigquery_extension_available():
+        pytest.skip("DuckDB 'bigquery' extension unavailable")
+    data_dir = ducklake_reader_pg_env["data_dir"]
+    monkeypatch.setattr("src.db.get_metadata_token", lambda: "service-token")
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(data_dir / "no-adc.json"))
+    set_bigquery_connection_mode("service")
+    _register_remote("bigquery", "y_service")
+    allow_every_remote_source(monkeypatch)
+    _write_bq_extract(data_dir, "project=old-proj")
+    monkeypatch.setenv("BIGQUERY_PROJECT", "old-proj")
+
+    ds.get_ducklake_read().close()
+    before = ds._read_conn
+    assert _bigquery_extension_loaded(before)
+    assert {"bigquery", "bq"} <= _databases(before)
+
+    monkeypatch.setenv("BIGQUERY_PROJECT", "new-proj")
+
+    for _ in range(2):
+        reader = ds.get_ducklake_read()
+        try:
+            with pytest.raises(duckdb.Error) as exc:
+                reader.execute("SELECT * FROM bigquery.y_query").fetchall()
+        finally:
+            reader.close()
+        assert "credentials" not in str(exc.value).lower()
+        assert ds._read_conn is not before
+        assert not _bigquery_extension_loaded(ds._read_conn)
+        assert not {"bigquery", "bq"} & _databases(ds._read_conn)
+
+    _write_bq_extract(data_dir, "project=new-proj")
+
+    ds.get_ducklake_read().close()
+    assert _bigquery_extension_loaded(ds._read_conn)
+    assert ds._read_conn.execute("SELECT path FROM duckdb_databases() WHERE database_name = 'bq'").fetchall() == [
+        ("new-proj",)
+    ]

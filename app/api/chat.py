@@ -19,7 +19,7 @@ from sqlalchemy import exc as sa_exc
 from starlette.websockets import WebSocketState
 
 from app.auth.access import require_chat_access
-from app.auth.dependencies import _get_db
+from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import inbound
 from app.chat.agent_display import (
     AgentDisplay,
@@ -2334,6 +2334,7 @@ async def reissue_ticket(
     even though the co-drive backend (invite/join-ticket/leave/fork) already
     supported them end to end.
     """
+    refuse_driving_another_session(request, user, chat_id)
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     is_participant = s is not None and s.user_email != user["email"] and _is_live_participant(repo, s, user)

@@ -2869,7 +2869,101 @@ def close_singleton_connections() -> None:
     close_ducklake_sessions()
 
 
-def _reattach_remote_extensions(conn: duckdb.DuckDBPyConnection, extracts_dir: Path) -> None:
+def _withhold_service_bigquery(conn: duckdb.DuckDBPyConnection, alias: str, *, already_attached: bool) -> None:
+    try:
+        conn.execute(f"DROP SECRET IF EXISTS bq_secret_{alias}")
+    except duckdb.Error as e:
+        logger.debug("Could not drop BigQuery secret for %s: %s", alias, e)
+    if already_attached:
+        try:
+            conn.execute(f"DETACH {alias}")
+        except duckdb.Error as e:
+            logger.error("Could not DETACH service BigQuery source %s in passthrough mode: %s", alias, e)
+
+
+def current_bigquery_attach_url() -> str:
+    try:
+        from connectors.bigquery.access import bigquery_attach_url, bigquery_projects
+
+        projects = bigquery_projects()
+    except Exception:
+        logger.exception("BigQuery projects unresolvable; withholding the service BigQuery attach")
+        return ""
+    if projects is None or not str(projects.data or "").strip():
+        return ""
+    return bigquery_attach_url(projects)
+
+
+_BIGQUERY_ATTACH_URL_TTL_SECONDS = 5.0
+_bigquery_attach_url_lock = threading.Lock()
+_bigquery_attach_url_cached: tuple[str, str, float] | None = None
+_bigquery_attach_url_generation = 0
+
+
+def invalidate_bigquery_attach_url_cache() -> None:
+    global _bigquery_attach_url_cached, _bigquery_attach_url_generation
+    with _bigquery_attach_url_lock:
+        _bigquery_attach_url_cached = None
+        _bigquery_attach_url_generation += 1
+
+
+def cached_bigquery_attach_url() -> str:
+    global _bigquery_attach_url_cached
+    override = os.environ.get("BIGQUERY_PROJECT", "").strip()
+    with _bigquery_attach_url_lock:
+        cached = _bigquery_attach_url_cached
+        if (
+            cached is not None
+            and cached[0] == override
+            and time.monotonic() - cached[2] <= _BIGQUERY_ATTACH_URL_TTL_SECONDS
+        ):
+            return cached[1]
+        generation = _bigquery_attach_url_generation
+    url = current_bigquery_attach_url()
+    with _bigquery_attach_url_lock:
+        if generation == _bigquery_attach_url_generation:
+            _bigquery_attach_url_cached = (override, url, time.monotonic())
+    return url
+
+
+class _ResolvedBigQueryProject:
+    def __init__(self, url: str | None = None) -> None:
+        self._url = url
+
+    @property
+    def value(self) -> str:
+        if self._url is None:
+            self._url = current_bigquery_attach_url()
+        return self._url
+
+    def matches(self, project: str | None) -> bool:
+        from connectors.bigquery.access import bigquery_attach_url_project
+
+        return bool(self.value) and project == bigquery_attach_url_project(self.value)
+
+    def matches_url(self, url: str | None) -> bool:
+        return bool(self.value) and url == self.value
+
+
+def _withhold_stale_bigquery(
+    conn: duckdb.DuckDBPyConnection, alias: str, *, already_attached: bool, target: str, resolved: str
+) -> None:
+    logger.warning(
+        "BigQuery source %s targets %r but the resolved BigQuery projects are %r; withholding it until "
+        "the BigQuery extract is rebuilt",
+        alias,
+        target,
+        resolved,
+    )
+    _withhold_service_bigquery(conn, alias, already_attached=already_attached)
+
+
+def _reattach_remote_extensions(
+    conn: duckdb.DuckDBPyConnection,
+    extracts_dir: Path,
+    *,
+    bigquery_project: _ResolvedBigQueryProject | None = None,
+) -> bool:
     """Re-LOAD DuckDB extensions listed in _remote_attach tables of each extract.duckdb.
 
     Called from get_analytics_db_readonly() after ATTACHing extract.duckdb files so
@@ -2886,14 +2980,27 @@ def _reattach_remote_extensions(conn: duckdb.DuckDBPyConnection, extracts_dir: P
     from src.remote_attach_gate import RemoteAttachGate, revalidate_seconds
 
     if not extracts_dir.exists():
-        return
+        return False
 
     gate = RemoteAttachGate(context="query-path remote_attach", max_age_seconds=revalidate_seconds())
 
     try:
         attached_dbs = {r[0] for r in conn.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
+        bigquery_dbs = dict(
+            conn.execute("SELECT database_name, path FROM duckdb_databases() WHERE type = 'bigquery'").fetchall()
+        )
     except Exception:
-        return
+        return False
+
+    if bigquery_project is None:
+        bigquery_project = _ResolvedBigQueryProject()
+    withheld_stale = False
+    for alias, target in bigquery_dbs.items():
+        if bigquery_project.matches(target):
+            continue
+        _withhold_stale_bigquery(conn, alias, already_attached=True, target=target, resolved=bigquery_project.value)
+        withheld_stale = True
+        attached_dbs.discard(alias)
 
     for ext_dir in sorted(extracts_dir.iterdir()):
         if not ext_dir.is_dir():
@@ -2907,21 +3014,12 @@ def _reattach_remote_extensions(conn: duckdb.DuckDBPyConnection, extracts_dir: P
         if ext_dir.name not in attached_dbs:
             continue
 
-        # Check whether this extract has a _remote_attach table
-        try:
-            has_table = conn.execute(
-                "SELECT 1 FROM information_schema.tables "
-                f"WHERE table_catalog='{ext_dir.name}' AND table_name='_remote_attach'"
-            ).fetchone()
-            if not has_table:
-                continue
-        except Exception:
-            continue
-
         try:
             rows = conn.execute(
                 f"SELECT alias, extension, url, token_env FROM {ext_dir.name}._remote_attach"
             ).fetchall()
+        except duckdb.CatalogException:
+            continue
         except Exception as e:
             logger.debug("Could not read _remote_attach from %s: %s", ext_dir.name, e)
             continue
@@ -3037,6 +3135,18 @@ def _reattach_remote_extensions(conn: duckdb.DuckDBPyConnection, extracts_dir: P
             # here would leave the BQ secret to expire after its TTL and
             # start failing every remote query for the rest of the
             # process's life — see the wave-2G task-4 report.
+            if extension == "bigquery":
+                if not bigquery_project.matches_url(url):
+                    _withhold_stale_bigquery(
+                        conn,
+                        alias,
+                        already_attached=already_attached,
+                        target=url,
+                        resolved=bigquery_project.value,
+                    )
+                    withheld_stale = True
+                    attached_dbs.discard(alias)
+                    continue
             if already_attached and extension != "bigquery":
                 logger.debug("Remote source %s already attached, skipping", alias)
                 continue
@@ -3243,6 +3353,7 @@ def _reattach_remote_extensions(conn: duckdb.DuckDBPyConnection, extracts_dir: P
                 logger.debug("Re-attached remote source %s via %s extension", alias, extension)
             except Exception as e:
                 logger.debug("Could not re-attach remote source %s: %s", alias, e)
+    return withheld_stale
 
 
 def get_analytics_db_readonly() -> duckdb.DuckDBPyConnection:
