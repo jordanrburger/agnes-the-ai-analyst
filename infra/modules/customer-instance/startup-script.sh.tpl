@@ -1192,6 +1192,13 @@ esac
 ${env_name}_QUOTED=$(printf '%s' "$${${env_name}}" | sed -e 's/[\\"$`]/\\&/g' || true)
 %{ endfor ~}
 # --- runtime-secret-env-plain end ---
+%{ if artifacts_host != "" && artifacts_store_backend == "s3" ~}
+for artifacts_key_var in AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY; do
+    if [ -z "$${!artifacts_key_var:-}" ]; then
+        echo "ERROR: $artifacts_key_var is empty — its Artifacts secret had no readable version at boot, so Artifacts storage will fail until the secret exists and this VM is replaced or its .env is corrected" >&2
+    fi
+done
+%{ endif ~}
 
 # Multiline secrets (`runtime_secret_env_multiline`, e.g. a SharePoint
 # cert+key PEM): base64-encoded to a single line so the value survives the

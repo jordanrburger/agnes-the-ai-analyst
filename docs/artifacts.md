@@ -166,8 +166,17 @@ reuses it. Without `artifacts_keep_bucket` the bucket leaves the plan (a
 non-empty bucket fails the destroy; an empty one is deleted) and a later
 enable creates a new one with a new random suffix. A running VM keeps its
 `AGNES_ARTIFACTS_*` lines in `.env` (the startup script is `ignore_changes`),
-so also remove them by hand and restart the stack, or replace the VM with
-`terraform apply -replace`.
+so also delete every `AGNES_ARTIFACTS_*` line from `/opt/agnes/.env` (the
+`AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY` / `_SECRET_KEY` pair included) and
+restart the stack, or replace the VM with `terraform apply -replace`. Until
+you do, the app keeps serving Artifacts with credentials the module has
+already revoked.
+
+The VM is created after the two key secrets and the bucket grant. If a secret
+still had no readable version at boot, the startup script logs
+`ERROR: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY is empty` (or `…_SECRET_KEY`)
+to the boot log instead of writing the empty key unnoticed; fix the secret and
+replace the VM.
 
 ### 2. DNS and TLS (all deployments)
 
