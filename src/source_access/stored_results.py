@@ -50,17 +50,15 @@ class StoredResultGate:
         *,
         resolver: Any = None,
         default_project: str | None = None,
-        unreadable: bool = False,
     ) -> None:
         from src.source_access.modes import ModeResolver, _FixedModes, is_bigquery_row
 
         bigquery = [r for r in rows if is_bigquery_row(r)]
         self.resolver = resolver or (ModeResolver() if bigquery else _FixedModes(set()))
-        self._unreadable = unreadable
-        self.active = unreadable or any(self.resolver.is_protected(r) for r in bigquery)
+        self.active = any(self.resolver.is_protected(r) for r in bigquery)
         self._targets = (
             RegistryTargets.from_rows(bigquery, resolver=self.resolver, default_project=default_project)
-            if self.active and not unreadable
+            if self.active
             else None
         )
 
@@ -74,7 +72,7 @@ class StoredResultGate:
         if not self.active:
             return False
         refs = parse_record(record)
-        if self._unreadable or refs is None or self._targets is None:
+        if refs is None or self._targets is None:
             return bigquery_sourced
         return bool(self._targets.passthrough_labels(refs))
 

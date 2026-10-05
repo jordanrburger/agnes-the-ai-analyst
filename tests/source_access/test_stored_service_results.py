@@ -43,6 +43,8 @@ class _Resolver:
     def is_passthrough(self, row):
         return row.get("enforcement_mode") == "passthrough"
 
+    is_protected = is_passthrough
+
 
 def _gate(rows=ROWS):
     return stored_results.StoredResultGate(rows, resolver=_Resolver(), default_project=PROJECT)
@@ -80,7 +82,7 @@ def test_a_result_without_a_dry_run_has_no_record():
 
 
 def test_without_passthrough_the_service_statement_is_dry_run_only_to_record_its_tables(monkeypatch):
-    monkeypatch.setattr(bq_references, "gate_active", lambda: False)
+    monkeypatch.setattr(bq_references, "gate_active", lambda *a, **k: False)
     seen = fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "raw", "base")])
 
     bq_references.assert_service_statement(None, _BILLING, "SELECT 1")
@@ -95,7 +97,7 @@ def test_without_passthrough_the_service_statement_is_dry_run_only_to_record_its
 
 
 def test_a_failed_recording_dry_run_leaves_the_result_unrecorded(monkeypatch):
-    monkeypatch.setattr(bq_references, "gate_active", lambda: False)
+    monkeypatch.setattr(bq_references, "gate_active", lambda *a, **k: False)
 
     def _boom(*a, **k):
         raise RuntimeError("dry run failed")
@@ -132,15 +134,18 @@ def test_without_passthrough_nothing_is_withheld():
     assert gate.withholds([PASSTHROUGH_BASE]) is False
 
 
-def test_an_unreadable_registry_withholds_every_bigquery_result(monkeypatch):
+def test_an_unreadable_registry_decides_no_stored_result(monkeypatch):
+    from src.source_access.refusals import EnforcementUnresolvable
+
     def _boom():
         raise RuntimeError("registry down")
 
     monkeypatch.setattr("src.repositories.table_registry_repo", _boom)
-    gate = stored_results.StoredResultGate.load()
 
-    assert gate.withholds([SERVICE_BASE]) is True
-    assert gate.withholds(None, bigquery_sourced=False) is False
+    with pytest.raises(EnforcementUnresolvable):
+        stored_results.materialized_withheld(
+            _bq_row("bq.ops.mat", "mat", "ops", "mat", per_person=False, query_mode="materialized")
+        )
 
 
 def _mark_synced(table_id):
@@ -303,7 +308,7 @@ def test_materialize_returns_the_tables_its_dry_run_reported(monkeypatch, tmp_pa
     from connectors.bigquery.extractor import materialize_query
     from tests.test_bq_materialize import _make_stub_bq
 
-    monkeypatch.setattr(bq_references, "gate_active", lambda: False)
+    monkeypatch.setattr(bq_references, "gate_active", lambda *a, **k: False)
     fake_service_dry_run(monkeypatch, referenced=[("test-data", "raw", "base")])
     out = tmp_path / "extracts" / "bigquery"
     out.mkdir(parents=True)
