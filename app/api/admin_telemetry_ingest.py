@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from src.audit_helpers import log_safe
 from src.repositories import client_sessions_repo, users_repo
+from src.service_accounts import HUMAN_KIND
 
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry-ingest"])
 
@@ -42,19 +43,22 @@ def list_identities(
     return {"identities": rows}
 
 
-def _user_id(ref: str) -> str:
+def _assignable_user(ref: str) -> dict:
     users = users_repo()
     user = users.get_by_id(ref) or users.get_by_email_ci(ref)
     if not user:
         raise HTTPException(status_code=404, detail={"code": "user_not_found"})
-    return user["id"]
+    if not user.get("active") or (user.get("kind") or HUMAN_KIND) != HUMAN_KIND:
+        raise HTTPException(status_code=422, detail={"code": "user_not_assignable"})
+    return user
 
 
 @router.put("/identities/{identity_id}")
 def assign_identity(identity_id: str, payload: AssignIdentityRequest, admin: dict = Depends(require_admin)) -> dict:
     """Assign a client identity to an account; its unassigned and admin-assigned sessions move to that account."""
     repo = client_sessions_repo()
-    user_id = _user_id(payload.user)
+    user = _assignable_user(payload.user)
+    user_id = user["id"]
     reowned = repo.assign_identity(identity_id, user_id, admin["id"])
     if reowned is None:
         raise HTTPException(status_code=404, detail={"code": "identity_not_found"})
@@ -65,7 +69,7 @@ def assign_identity(identity_id: str, payload: AssignIdentityRequest, admin: dic
         params={"user_id": user_id, "reowned_sessions": reowned},
     )
     row = repo.get_identity(identity_id) or {"id": identity_id}
-    return {**row, "user_email": users_repo().get_by_id(user_id)["email"], "reowned_sessions": reowned}
+    return {**row, "user_email": user["email"], "reowned_sessions": reowned}
 
 
 @router.delete("/identities/{identity_id}", status_code=204)

@@ -1170,8 +1170,8 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 _EXEMPT: dict[str, str] = {
     "/api/otlp/v1/{signal}": "machine ingest endpoint for OpenTelemetry exporters; no CLI or MCP surface",
     "/api/admin/telemetry/ingest": (
-        "admin-only session telemetry ingest status read. CLI surface `agnes admin telemetry ingest` "
-        "(session-telemetry Task 6). MCP tool `admin_telemetry_ingest` (Task 7); stays exempt until it lands."
+        "admin-only session telemetry ingest status read. CLI surface `agnes admin telemetry ingest-status` "
+        "(session-telemetry Task 6). MCP tool `admin_telemetry_ingest_status` (Task 7); stays exempt until it lands."
     ),
     "/api/admin/telemetry/identities": (
         "admin-only list of client identities seen through shared tokens. CLI surface `agnes admin telemetry "
@@ -1180,8 +1180,8 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/admin/telemetry/identities/{identity_id}": (
         "admin-only assignment of a client identity to an account (PUT) and its removal (DELETE). CLI surface "
-        "`agnes admin telemetry identity assign|unassign` (session-telemetry Task 6). MCP tools "
-        "`admin_telemetry_identity_assign|unassign` (Task 7); stays exempt until they land."
+        "`agnes admin telemetry assign|unassign` (session-telemetry Task 6). MCP tools "
+        "`admin_telemetry_identity_assign` and `admin_telemetry_identity_unassign` (Task 7); stays exempt until they land."
     ),
     "/api/ui-previews/{key}": "person-only UI experiment feedback",
     "/api/ui-previews/{key}/feedback": "person-only UI experiment feedback",

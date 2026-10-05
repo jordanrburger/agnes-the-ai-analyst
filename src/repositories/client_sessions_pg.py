@@ -423,7 +423,10 @@ class ClientSessionsPgRepository:
                 .one()
             )
             batches = conn.execute(
-                sa.text("select count(*) from telemetry_batches where received_at > now() - interval '24 hours'")
+                sa.text(
+                    "select count(*) from telemetry_batches where received_on >= current_date - 1 "
+                    "and received_at > now() - interval '24 hours'"
+                )
             ).scalar_one()
             identities = (
                 conn.execute(

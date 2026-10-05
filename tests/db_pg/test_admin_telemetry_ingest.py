@@ -125,3 +125,27 @@ def test_unknown_identity_and_unknown_user_are_404(admin_client, stored_unassign
 
 def test_limit_is_bounded(admin_client):
     assert admin_client.get("/api/admin/telemetry/identities", params={"limit": 501}).status_code == 422
+
+
+def test_a_service_account_or_inactive_user_is_not_assignable(admin_client, stored_unassigned_session):
+    identity = admin_client.get("/api/admin/telemetry/identities").json()["identities"][0]
+    url = f"/api/admin/telemetry/identities/{identity['id']}"
+    r = admin_client.put(url, json={"user": "svc@test.com"})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "user_not_assignable"
+    users_repo().update("analyst1", active=False)
+    r = admin_client.put(url, json={"user": "analyst@test.com"})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "user_not_assignable"
+    assert admin_client.get("/api/admin/telemetry/ingest").json()["unassigned_sessions"] == 1
+
+
+def test_a_later_session_of_an_assigned_identity_is_owned_by_the_assignee(admin_client, stored_unassigned_session):
+    identity = admin_client.get("/api/admin/telemetry/identities").json()["identities"][0]
+    admin_client.put(f"/api/admin/telemetry/identities/{identity['id']}", json={"user": "analyst@test.com"})
+    _ingest_all("codex_multi", SERVICE)
+    with client_sessions_repo().engine.connect() as conn:
+        rows = conn.execute(
+            sa.text("select owner_user_id, owner_source from client_sessions where identity_id = :i"),
+            {"i": identity["id"]},
+        ).all()
+    assert len(rows) >= 2
+    assert all(tuple(r) == ("analyst1", "admin") for r in rows)
