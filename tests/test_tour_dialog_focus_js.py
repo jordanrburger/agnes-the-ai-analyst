@@ -30,6 +30,8 @@ class FakeEl {
   _matchOne(s) {
     if (s === 'a[href]') return this.tagName === 'a' && 'href' in this.attrs;
     if (s === '[tabindex]') return 'tabindex' in this.attrs;
+    const attr = s.match(/^\[([a-z-]+)="([^"]*)"\]$/);
+    if (attr) return this.attrs[attr[1]] === attr[2];
     return this.tagName === s;
   }
   querySelectorAll(sel) { return this.descendants().filter((d) => d.matches(sel)); }
@@ -40,9 +42,15 @@ class FakeEl {
 }
 const body = new FakeEl('body');
 const window = { getComputedStyle: (el) => ({ visibility: el.visibility }) };
+const rootClasses = new Set();
 const document = {
   body, activeElement: body,
   createElement: (t) => new FakeEl(t),
+  querySelectorAll: (sel) => body.querySelectorAll(sel),
+  documentElement: { classList: {
+    toggle: (c, on) => (on ? rootClasses.add(c) : rootClasses.delete(c)),
+    remove: (c) => rootClasses.delete(c),
+  } },
 };
 function btn(label, extra) {
   const b = new FakeEl('button'); b.textContent = label; Object.assign(b, extra || {}); return b;
@@ -82,6 +90,10 @@ TRAP_SOURCE = "\n".join(
         _fn_source("_isShown"),
         _fn_source("_tabbableWithin"),
         _fn_source("_trapTargets"),
+        _const_source("NESTED_OVERLAY_SELECTOR"),
+        _fn_source("_nestedOverlays"),
+        _fn_source("_inModalOverlay"),
+        _fn_source("_syncYield"),
         _fn_source("_trapTab"),
         _fn_source("_escapeBelongsToPage"),
         _fn_source("_onKeyDown"),
@@ -330,6 +342,107 @@ console.log(JSON.stringify({ parked: document.activeElement === s.pop, prevented
 """
     )
     assert r == {"parked": True, "prevented": True}
+
+
+OPEN_OVERLAYS = """
+function openMenuBesideAnchor(s) {
+  const menu = body.appendChild(new FakeEl('div')); menu.setAttribute('role', 'menu');
+  const upload = menu.appendChild(new FakeEl('button'));
+  const create = menu.appendChild(new FakeEl('button'));
+  return { menu, upload, create };
+}
+function openShareDialog() {
+  const dialog = body.appendChild(new FakeEl('div'));
+  const card = dialog.appendChild(new FakeEl('div'));
+  card.setAttribute('role', 'dialog'); card.setAttribute('aria-modal', 'true');
+  const first = card.appendChild(new FakeEl('input'));
+  const second = card.appendChild(new FakeEl('input'));
+  const save = card.appendChild(btn('save'));
+  return { dialog, card, first, second, save };
+}
+"""
+
+
+def test_a_menu_opened_from_an_interactive_spotlight_joins_the_tab_cycle():
+    r = _trap(
+        OPEN_OVERLAYS
+        + """
+const s = makeActive(true); let _active = s.active;
+body.appendChild(s.pop); s.pop.setAttribute('role', 'dialog');
+const m = openMenuBesideAnchor(s);
+s.plus.focus();
+_onKeyDown(keyEvent('Tab'));
+const first = document.activeElement === m.upload;
+_onKeyDown(keyEvent('Tab'));
+const second = document.activeElement === m.create;
+console.log(JSON.stringify({ first, second }));
+"""
+    )
+    assert r == {"first": True, "second": True}
+
+
+def test_tab_inside_a_dialog_opened_from_an_interactive_spotlight_is_left_to_the_dialog():
+    r = _trap(
+        OPEN_OVERLAYS
+        + """
+const s = makeActive(true); let _active = s.active;
+const d = openShareDialog();
+d.first.focus();
+const e = keyEvent('Tab'); _onKeyDown(e);
+console.log(JSON.stringify({ prevented: e.prevented, stayed: document.activeElement === d.first }));
+"""
+    )
+    assert r == {"prevented": False, "stayed": True}
+
+
+def test_a_dialog_does_not_open_the_trap_on_an_informational_step():
+    r = _trap(
+        OPEN_OVERLAYS
+        + """
+const s = makeActive(false); let _active = s.active;
+const d = openShareDialog();
+d.first.focus();
+const e = keyEvent('Tab'); _onKeyDown(e);
+console.log(JSON.stringify({ prevented: e.prevented, inCard: s.pop.contains(document.activeElement) }));
+"""
+    )
+    assert r == {"prevented": True, "inCard": True}
+
+
+def test_escape_inside_a_page_dialog_leaves_the_tour_open():
+    r = _trap(
+        OPEN_OVERLAYS
+        + """
+const s = makeActive(true); let _active = s.active;
+const d = openShareDialog();
+const e = keyEvent('Escape'); e.target = d.second; _onKeyDown(e);
+console.log(JSON.stringify({ stillOpen: endedWith === 'never' }));
+"""
+    )
+    assert r == {"stillOpen": True}
+
+
+def test_the_tour_steps_aside_only_while_an_overlay_is_open_on_an_interactive_step():
+    r = _trap(
+        OPEN_OVERLAYS
+        + """
+const s = makeActive(true); let _active = s.active;
+body.appendChild(s.pop); s.pop.setAttribute('role', 'dialog');
+_syncYield();
+const idle = rootClasses.has('tour-yielding');
+const d = openShareDialog();
+_syncYield();
+const open = rootClasses.has('tour-yielding');
+d.dialog.hidden = true;
+_syncYield();
+const closed = rootClasses.has('tour-yielding');
+d.dialog.hidden = false; _active.steps[0].interactive = false;
+_syncYield();
+const informational = rootClasses.has('tour-yielding');
+console.log(JSON.stringify({ idle, open, closed, informational }));
+"""
+    )
+    assert r == {"idle": False, "open": True, "closed": False, "informational": False}
 
 
 END_TOUR_COLLABORATORS = """

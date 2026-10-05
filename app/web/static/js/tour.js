@@ -1302,6 +1302,7 @@ function _endTour(markSeenNow) {
   if (_active.overlay) _active.overlay.remove();
   _active = null;
   _removeListeners();
+  document.documentElement.classList.remove('tour-yielding');
   if (focusLost && returnFocus && returnFocus !== document.body
       && returnFocus.isConnected && typeof returnFocus.focus === 'function') {
     returnFocus.focus({ preventScroll: true });
@@ -1488,10 +1489,41 @@ function _trapTargets() {
       if (anchor) targets.push(..._tabbableWithin(anchor));
     }
   }
+  if (step && step.interactive) {
+    for (const overlay of _nestedOverlays()) targets.push(..._tabbableWithin(overlay));
+  }
   return targets;
 }
 
+const NESTED_OVERLAY_SELECTOR = '[role="menu"], [role="dialog"], [aria-modal="true"]';
+
+function _nestedOverlays() {
+  const found = [];
+  for (const el of document.querySelectorAll(NESTED_OVERLAY_SELECTOR)) {
+    if (_active.popover && _active.popover.contains(el)) continue;
+    if (found.some((outer) => outer.contains(el))) continue;
+    if (_isShown(el)) found.push(el);
+  }
+  return found;
+}
+
+function _inModalOverlay(el) {
+  return _nestedOverlays().some((overlay) => overlay.contains(el) && overlay.getAttribute('role') !== 'menu');
+}
+
+function _syncYield() {
+  const step = _active && _active.steps[_active.index];
+  const yielding = !!(step && step.interactive) && _nestedOverlays().length > 0;
+  document.documentElement.classList.toggle('tour-yielding', yielding);
+}
+
+function _syncYieldSoon() {
+  setTimeout(_syncYield, 0);
+}
+
 function _trapTab(e) {
+  const step = _active.steps[_active.index];
+  if (step && step.interactive && _inModalOverlay(document.activeElement)) return;
   const targets = _trapTargets();
   e.preventDefault();
   const count = targets.length;
@@ -1521,7 +1553,8 @@ function _escapeBelongsToPage(e) {
   }
   if (target.getAttribute('aria-expanded') === 'true') return true;
   for (let node = target; node && node.getAttribute; node = node.parentElement) {
-    if (node.getAttribute('role') === 'menu') return true;
+    const role = node.getAttribute('role');
+    if (role === 'menu' || role === 'dialog') return true;
     if (node.tagName.toLowerCase() === 'details' && node.open) return true;
   }
   return false;
@@ -1560,6 +1593,7 @@ function _attachListeners() {
   window.addEventListener('scroll', _onReflow, { passive: true });
   window.addEventListener('pageshow', _onPageShow);
   document.addEventListener('keydown', _onKeyDown);
+  for (const type of ['focusin', 'click', 'keyup']) document.addEventListener(type, _syncYieldSoon);
   _listenersAttached = true;
 }
 
@@ -1568,6 +1602,7 @@ function _removeListeners() {
   window.removeEventListener('scroll', _onReflow);
   window.removeEventListener('pageshow', _onPageShow);
   document.removeEventListener('keydown', _onKeyDown);
+  for (const type of ['focusin', 'click', 'keyup']) document.removeEventListener(type, _syncYieldSoon);
   _listenersAttached = false;
 }
 

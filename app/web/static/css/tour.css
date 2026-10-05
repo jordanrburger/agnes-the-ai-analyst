@@ -94,6 +94,15 @@
   z-index: 9011 !important;
 }
 
+.tour-yielding .tour-overlay,
+.tour-yielding .tour-popover {
+  visibility: hidden;
+}
+
+.tour-yielding .tour-spotlight {
+  z-index: auto !important;
+}
+
 /* ── Popover ─────────────────────────────────────────────────────────────────
    pointer-events:auto so only the popover captures interactions. */
 .tour-popover {
