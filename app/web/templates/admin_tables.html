@@ -4709,13 +4709,21 @@
         // path routes by it, not by the registry, so it alone decides
         // whether that fallback is actually reachable as an option here.
         // Only Keboola has this legacy instance-level path.
-        if (sourceType === 'keboola' && DATA_SOURCE_TYPE === 'keboola') {
+        var legacyOffered = sourceType === 'keboola' && DATA_SOURCE_TYPE === 'keboola';
+        if (legacyOffered) {
             var legacy = document.createElement('option');
             legacy.value = '';
             legacy.textContent = 'Instance-level Keboola (legacy)';
             select.appendChild(legacy);
         }
-        if (preselectId) select.value = preselectId;
+        if (preselectId) {
+            select.value = preselectId;
+        } else if (prefix === 'editKb') {
+            var defaultRow = rows.find(function(c) { return c.is_default; });
+            if (legacyOffered) select.value = '';
+            else if (defaultRow) select.value = defaultRow.id;
+            else select.selectedIndex = -1;
+        }
         _syncDropdownRebuild(select);
         group.style.display = '';
     }

@@ -59,6 +59,10 @@ checks the Keboola project selected in that window, using the token stored for
 that project. Only the **Instance-level Keboola (legacy)** choice checks the
 instance-wide token.
 
+The project picker opens on the table's own project. A table registered
+without a project opens on **Instance-level Keboola (legacy)**, or, where that
+choice is not offered, on the project marked as default.
+
 ## 2. Register the tables you want
 
 A source can hold thousands of tables. Only the ones you register are
