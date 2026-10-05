@@ -2,7 +2,6 @@ import asyncio
 import gzip
 
 import pytest
-from fastapi.testclient import TestClient
 
 from app.api.tokens import CreateTokenRequest, mint_pat
 from app.auth.pat_resolver import TELEMETRY_SCOPE
@@ -31,7 +30,7 @@ def general_token(otlp_client):
 
 @pytest.fixture(autouse=True)
 def _reset_slots():
-    import app.api.otlp as otlp
+    from app.api import otlp
 
     yield
     otlp._slots = asyncio.Semaphore(otlp._MAX_CONCURRENT)
@@ -59,8 +58,9 @@ def test_content_type_match_ignores_case_and_parameters(otlp_client, telemetry_t
 
 
 def test_pool_exhaustion_gets_503(monkeypatch, otlp_client, telemetry_token):
-    import app.api.otlp as otlp
     from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+
+    from app.api import otlp
 
     def boom(*args, **kwargs):
         raise PoolTimeoutError("pool exhausted")
@@ -78,7 +78,9 @@ def test_gzip_is_accepted(otlp_client, telemetry_token):
 
 def test_status_codes(otlp_client, telemetry_token):
     assert (
-        otlp_client.post("/api/otlp/v1/logs", content=b"", headers={"Content-Type": "application/x-protobuf"}).status_code
+        otlp_client.post(
+            "/api/otlp/v1/logs", content=b"", headers={"Content-Type": "application/x-protobuf"}
+        ).status_code
         == 401
     )
     assert _post(otlp_client, "logs", b"\xff\x00junk", telemetry_token).status_code == 400
@@ -96,9 +98,59 @@ def test_a_general_token_is_also_accepted(otlp_client, general_token):
 
 
 def test_requests_beyond_the_slots_get_503(monkeypatch, otlp_client, telemetry_token):
-    import app.api.otlp as otlp
+    from app.api import otlp
 
     monkeypatch.setattr(otlp, "_SLOT_WAIT_SECONDS", 0.05)
     otlp._slots = asyncio.Semaphore(0)
     r = _post(otlp_client, "logs", b"\x0a\x00", telemetry_token)
     assert r.status_code == 503 and r.headers["retry-after"] == "5"
+
+
+def test_a_nul_character_in_event_text_is_dropped_not_fatal(otlp_client, telemetry_token):
+    from src.repositories import client_sessions_repo
+    from tests.session_telemetry_fixtures import claude_prompt_batch
+
+    body = claude_prompt_batch("nul-1", "before\x00after", attrs={"user.id": "inst\x00all"})
+    assert _post(otlp_client, "logs", body, telemetry_token).status_code == 200
+    repo = client_sessions_repo()
+    [event] = repo.events(repo.find("claude_code", "nul-1")["id"])
+    assert event["content"] == "beforeafter"
+
+
+def test_a_database_outage_during_authentication_gets_503(monkeypatch, otlp_client, telemetry_token):
+    from sqlalchemy.exc import OperationalError
+
+    from app.api import otlp
+
+    def down(*args, **kwargs):
+        raise OperationalError("select", {}, Exception("connection refused"))
+
+    monkeypatch.setattr(otlp, "resolve_token_to_user", down)
+    r = _post(otlp_client, "logs", b"\x0a\x00", telemetry_token)
+    assert r.status_code == 503 and r.headers["retry-after"] == "5"
+
+
+def test_a_session_removed_mid_ingest_gets_503(monkeypatch, otlp_client, telemetry_token):
+    from sqlalchemy.exc import NoResultFound
+
+    from app.api import otlp
+
+    def vanished(*args, **kwargs):
+        raise NoResultFound("No row was found when one was required")
+
+    monkeypatch.setattr(otlp, "ingest", vanished)
+    r = _post(otlp_client, "logs", b"\x0a\x00", telemetry_token)
+    assert r.status_code == 503 and r.headers["retry-after"] == "5"
+
+
+def test_skipped_sessions_are_logged_with_the_token_id(monkeypatch, caplog, otlp_client, telemetry_token):
+    import logging
+
+    from app.api import otlp
+    from src.session_telemetry.ingest import IngestResult
+
+    monkeypatch.setattr(otlp, "ingest", lambda *a, **k: IngestResult(0, 3, (), 2))
+    with caplog.at_level(logging.WARNING, logger="app.api.otlp"):
+        assert _post(otlp_client, "logs", b"\x0a\x00", telemetry_token).status_code == 200
+    [record] = [r for r in caplog.records if r.name == "app.api.otlp"]
+    assert record.args[1] == 2 and record.args[0] and telemetry_token not in record.getMessage()

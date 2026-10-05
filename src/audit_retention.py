@@ -178,8 +178,8 @@ _TRAIL_PRUNERS: Dict[str, Callable[..., int]] = {
     "chat_feedback": _prune_chat_feedback,
     "web_journeys": _prune_web_journeys,
     "session_transcripts": _prune_session_transcripts,
-    "client_sessions": _prune_client_sessions,
     "telemetry_batches": _prune_telemetry_batches,
+    "client_sessions": _prune_client_sessions,
 }
 
 

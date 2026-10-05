@@ -232,6 +232,22 @@ class TestPruneTrail:
 
 
 class TestRunRetentionSweep:
+    def test_raw_batches_are_dropped_even_when_the_session_prune_fails(self, monkeypatch):
+        from src import audit_retention
+
+        dropped = []
+
+        def _fail(days, repo=None):
+            raise RuntimeError("session prune failed")
+
+        monkeypatch.setitem(audit_retention._TRAIL_PRUNERS, "client_sessions", _fail)
+        monkeypatch.setitem(
+            audit_retention._TRAIL_PRUNERS, "telemetry_batches", lambda days, repo=None: dropped.append(days) or 1
+        )
+        with pytest.raises(RuntimeError):
+            audit_retention.run_retention_sweep({"client_sessions": 30, "telemetry_batches": 7})
+        assert dropped == [7]
+
     def test_default_config_prunes_nothing(self):
         """The safe-default proof: an empty windows dict (every trail
         implicitly 0 = keep forever) must not touch any repo at all."""

@@ -109,3 +109,73 @@ def test_one_request_with_a_conflicting_and_a_valid_session_stores_only_the_vali
     assert raw_count() == before + 1
     after = repo.find("codex", "01a102ce-f1b0-7c61-ac9f-134cd38b388c")
     assert after["owner_user_id"] == "u-jane" and after["events"] == codex_session["events"]
+
+
+SHARED = {"id": "u-fleet", "email": "fleet@service.local", "kind": "service"}
+JANE = {"id": "u-jane", "email": "jane@example.com", "kind": "human"}
+
+
+def _owner(repo, sid):
+    row = repo.find("claude_code", sid)
+    return row["owner_user_id"], row["owner_source"], row["identity_id"]
+
+
+@pytest.mark.parametrize(
+    "attrs, resource, source",
+    [
+        ({"user.id": "install-1"}, {"agnes.user": "Jane@Example.com"}, "management"),
+        ({"user.id": "install-1", "user.email": "jane@example.com"}, None, "client"),
+    ],
+)
+def test_a_shared_token_claim_is_kept_until_the_person_s_own_token_verifies_it(
+    repo, users, sessions_repo_bound, attrs, resource, source
+):
+    from tests.session_telemetry_fixtures import claude_prompt_batch
+
+    users.create(id="u-jane", email="jane@example.com", name="Jane")
+    shared = claude_prompt_batch("claim-1", "hello", attrs=attrs, resource=resource)
+    ingest("logs", shared, token_user=SHARED, token_id="tok-shared", received_at=T0)
+    user_id, owner_source, identity_id = _owner(repo, "claim-1")
+    assert (user_id, owner_source) == ("u-jane", source) and identity_id is not None
+
+    own = claude_prompt_batch("claim-1", "again", attrs={**attrs, "prompt.id": "claim-1-p2"})
+    ingest("logs", own, token_user=JANE, token_id="tok-jane", received_at=T0)
+    assert _owner(repo, "claim-1")[:2] == ("u-jane", "token")
+
+
+def test_assigning_an_identity_does_not_move_a_claimed_session(repo, users, sessions_repo_bound):
+    from tests.session_telemetry_fixtures import claude_prompt_batch
+
+    users.create(id="u-jane", email="jane@example.com", name="Jane")
+    users.create(id="u-anna", email="anna@example.com", name="Anna")
+    body = claude_prompt_batch("claim-2", "hello", attrs={"user.id": "install-2", "user.email": "jane@example.com"})
+    ingest("logs", body, token_user=SHARED, token_id=None, received_at=T0)
+    identity_id = _owner(repo, "claim-2")[2]
+    assert repo.assign_identity(identity_id, "u-anna", "u-admin") == 0
+    assert _owner(repo, "claim-2")[:2] == ("u-jane", "client")
+
+
+def test_an_identity_assigned_to_a_since_deactivated_account_leaves_new_sessions_unassigned(
+    repo, users, pg_engine_with_schema, sessions_repo_bound
+):
+    from tests.session_telemetry_fixtures import claude_prompt_batch
+
+    users.create(id="u-left", email="left@example.com", name="Left")
+    ingest(
+        "logs",
+        claude_prompt_batch("old-1", "hi", attrs={"user.id": "install-3"}),
+        token_user=SHARED,
+        token_id=None,
+        received_at=T0,
+    )
+    repo.assign_identity(_owner(repo, "old-1")[2], "u-left", "u-admin")
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("update users set active = false where id = 'u-left'"))
+    ingest(
+        "logs",
+        claude_prompt_batch("new-1", "hi", attrs={"user.id": "install-3"}),
+        token_user=SHARED,
+        token_id=None,
+        received_at=T0,
+    )
+    assert _owner(repo, "new-1")[:2] == (None, None)

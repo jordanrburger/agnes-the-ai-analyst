@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.repositories.client_sessions_pg import Owner
-from src.service_accounts import is_service_account
+from src.service_accounts import HUMAN_KIND, is_service_account
 from src.session_telemetry.codex import is_codex
 from src.session_telemetry.events import as_id
 from src.session_telemetry.otlp import LogRecord, Span
@@ -34,7 +34,11 @@ def _email(value: Any) -> str | None:
 
 
 def _identity(attrs: dict[str, Any]) -> ClientIdentity | None:
-    for kind, keys in (("account", ("user.account_uuid", "user.account_id")), ("email", ("user.email",)), ("install", ("user.id",))):
+    for kind, keys in (
+        ("account", ("user.account_uuid", "user.account_id")),
+        ("email", ("user.email",)),
+        ("install", ("user.id",)),
+    ):
         for key in keys:
             value = as_id(attrs.get(key))
             if value:
@@ -43,7 +47,9 @@ def _identity(attrs: dict[str, Any]) -> ClientIdentity | None:
 
 
 def _claim(client: str, sid: str, attrs: dict[str, Any], resource: dict[str, Any]) -> SessionClaims:
-    return SessionClaims(client, sid, _identity(attrs), _email(resource.get("agnes.user")), _email(attrs.get("user.email")))
+    return SessionClaims(
+        client, sid, _identity(attrs), _email(resource.get("agnes.user")), _email(attrs.get("user.email"))
+    )
 
 
 def _merge(found: dict[tuple[str, str], SessionClaims], claim: SessionClaims) -> None:
@@ -84,11 +90,16 @@ def claims_from_spans(spans: Iterable[Span]) -> dict[tuple[str, str], SessionCla
     return found
 
 
+def _active_human(user: dict | None) -> bool:
+    return bool(user and user.get("active") and (user.get("kind") or HUMAN_KIND) == HUMAN_KIND)
+
+
 def resolve_owner(
     token_user: dict,
     claims: SessionClaims,
     *,
     user_by_email: Callable[[str], dict | None],
+    user_by_id: Callable[[str], dict | None],
     assigned_user_id: str | None,
 ) -> Owner:
     if not is_service_account(token_user):
@@ -97,6 +108,6 @@ def resolve_owner(
         user = user_by_email(email) if email else None
         if user:
             return Owner(user["id"], source, None)
-    if assigned_user_id:
+    if assigned_user_id and _active_human(user_by_id(assigned_user_id)):
         return Owner(assigned_user_id, "admin", None)
     return Owner(None, None, None)

@@ -182,8 +182,6 @@ def test_all_routes_authenticated():
     same footing: same opaque-credential store, resolved the same way, plus a
     scope check that a broker ticket cannot satisfy. It is the embedded turn
     engine's equivalent gate, not an exemption.
-
-    `app/api/otlp.py`'s `require_otlp_principal` resolves the same token store, admitting the telemetry scope.
     """
     from app.api.broker import require_broker_ticket
     from app.api.kai import _require_session_credential
