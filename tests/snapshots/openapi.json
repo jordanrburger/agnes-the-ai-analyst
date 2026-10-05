@@ -11030,6 +11030,28 @@
             ],
             "title": "Count"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
           "line": {
             "anyOf": [
               {
@@ -11056,6 +11078,17 @@
             "title": "Message",
             "type": "string"
           },
+          "observed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed"
+          },
           "phrase": {
             "anyOf": [
               {
@@ -11081,6 +11114,17 @@
           "severity": {
             "title": "Severity",
             "type": "string"
+          },
+          "suggestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestion"
           },
           "words": {
             "anyOf": [
@@ -11120,6 +11164,19 @@
             ],
             "description": "Whether an earlier version of the document exists, when known.",
             "title": "Has Earlier Version"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z]{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ISO 639-1 language of the draft (e.g. 'en'); used by writing-style checks. Not detected automatically.",
+            "title": "Language"
           },
           "markdown": {
             "description": "The Markdown source of the draft.",
@@ -11168,6 +11225,17 @@
             "title": "Draft Sha256",
             "type": "string"
           },
+          "effective_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Language"
+          },
           "findings": {
             "items": {
               "$ref": "#/components/schemas/CheckFinding"
@@ -11182,6 +11250,31 @@
           "notice": {
             "title": "Notice",
             "type": "string"
+          },
+          "segmenter_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segmenter Version"
+          },
+          "skipped_checks": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Checks"
           },
           "source": {
             "title": "Source",
@@ -87352,7 +87445,7 @@
     },
     "/api/content-systems/check": {
       "post": {
-        "description": "Lint a Markdown draft against a content system's structure.\n\nDeterministic, no model. The result describes the Markdown source, never\nthe published artifact, and nothing about the draft is stored.",
+        "description": "Lint a Markdown draft against a content system: a document type's structure or a writing style's limits.\n\nThe ref's kind picks the check; pass ``language`` for style checks. Deterministic, no model. The result describes the Markdown source, never\nthe published artifact, and nothing about the draft is stored.",
         "operationId": "check_draft_api_content_systems_check_post",
         "parameters": [
           {
