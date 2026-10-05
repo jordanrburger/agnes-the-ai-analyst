@@ -305,6 +305,17 @@ def test_a_same_name_same_document_collision_is_seen_through_merged_from():
     assert wrongly_merged.er_collapse < 1.0
 
 
+def test_a_merge_that_corrects_a_misidentified_row_is_not_an_over_merge():
+    truth = _two_client_truth()
+    beta = copy.deepcopy(truth["nodes"][1])
+    corrected = {**copy.deepcopy(beta), "merged_from": "engagement:a"}
+
+    board = score(_result([truth["nodes"][0], beta, corrected], []), truth, [])
+
+    assert board.er_over_merge == 0.0
+    assert board.er_collapse == 1.0
+
+
 def test_apply_merges_keeps_the_first_original_id_through_a_chain():
     from scripts.bench_extraction.stages import jev as J
 

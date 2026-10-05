@@ -130,10 +130,13 @@ Entity resolution is reported separately, because exact ids cannot see it:
 | `er_collapse` | `(1 - under) * (1 - over)`; 1.0 only when the trap is resolved and nothing was over-merged |
 | `er_purity`, `er_conflict_rate_per_1000_docs`, `er_orphan_rate` | EQ9 from `scripts/eval/metrics.py`, computed over the predicted entities |
 
-A predicted row is tied to a truth entity by, in order: the `merged_from` id
-`apply_merges` stamps on every node it rewrites (when that id is a truth id),
-its name, and the documents it cites when several truth entities share a name.
-A row none of these identifies is not scored for ER. `er_purity` assigns each
+A predicted row is tied to a truth entity by its name, narrowed by the
+documents it cites when several truth entities share a name. When that still
+leaves more than one candidate, or the row has no usable name, the `merged_from`
+id `apply_merges` stamps on every node it rewrites decides (when it is a truth
+id), then the row's own id. A row none of these identifies is not scored for
+ER. A unique name match wins over `merged_from`, so a merge that corrects a
+misidentified row does not count as an over-merge. `er_purity` assigns each
 predicted entity to the one truth entity most of its rows belong to (ties go
 to the smaller id; a trap variant counts as its canonical), so a cluster that
 holds two truth entities earns credit for only one.

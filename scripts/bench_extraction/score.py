@@ -348,9 +348,8 @@ def _truth_index(truth_nodes: list[dict]) -> _TruthIndex:
 
 
 def _resolve_truth_id(row: dict, index: _TruthIndex) -> str | None:
-    if row.get("merged_from") in index.ids:
-        return row["merged_from"]
     row_id = row.get("id")
+    merged_from = row.get("merged_from")
     name = slug(_node_name(row))
     if name:
         node_type = row.get("type")
@@ -362,8 +361,12 @@ def _resolve_truth_id(row: dict, index: _TruthIndex) -> str | None:
         pool = {c for c in candidates if index.docs[c] & _evidence_docs(row)} or candidates
         if len(pool) == 1:
             return next(iter(pool))
+        if merged_from in pool:
+            return merged_from
         if row_id in pool:
             return row_id
+    if merged_from in index.ids:
+        return merged_from
     return row_id if row_id in index.ids else None
 
 
