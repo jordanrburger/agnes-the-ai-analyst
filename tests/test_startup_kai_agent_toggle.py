@@ -63,7 +63,11 @@ def test_main_tf_forwards_per_vm_toggle_into_templatefile():
         body,
     )
     assert re.search(r"kai_agent_jwt_secret\s*=\s*var\.kai_agent_jwt_secret", body)
-    assert re.search(r"kai_agent_e2b_key_secret\s*=\s*var\.kai_agent_e2b_key_secret", body)
+    assert re.search(
+        r'kai_agent_e2b_key_secret\s*=\s*each\.value\.kai_agent_e2b_key_secret != "" '
+        r"\? each\.value\.kai_agent_e2b_key_secret : var\.kai_agent_e2b_key_secret",
+        body,
+    )
 
 
 def test_main_tf_grants_secret_access_conditionally():
@@ -76,7 +80,8 @@ def test_main_tf_grants_secret_access_conditionally():
     assert "setsubtract" in body
     assert (
         "setunion(toset(keys(var.runtime_secret_env)), "
-        "toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets))"
+        "toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), "
+        "local.dispatcher_secrets, local.per_instance_oauth_secrets)"
     ) in body
     assert re.search(r'"vm_kai_agent"\s*\{', body)
     # The VM must wait on the grant, or the boot-time fetch can 403 on IAM lag.

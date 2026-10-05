@@ -825,6 +825,7 @@ class TestToolRegistration:
             "artifact_watch_add",
             "artifact_watch_list",
             "artifact_watch_remove",
+            "remember",
         }
 
     def test_no_client_only_tools(self):

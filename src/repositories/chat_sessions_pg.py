@@ -59,6 +59,7 @@ def _row_to_session(row) -> ChatSession:
         # Delegation-depth migration; `.get` for the same one-revision-behind reason.
         # NULL / absent = unknown depth, which the delegation guard refuses.
         delegation_depth=row.get("delegation_depth"),
+        memory_off=row.get("memory_off"),
         # 0171, same posture: absent on a database one revision behind.
         profile_context=_binding_or_none(row.get("profile_context")),
     )
@@ -118,6 +119,7 @@ class ChatSessionPgRepository:
         profile_subject_id: Optional[str] = None,
         delegation_depth: int = 0,
         profile_context: Optional[dict] = None,
+        memory_off: bool = False,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id — see the DuckDB sibling's
         docstring for why an external turn engine needs it. Omitted ⇒
@@ -143,10 +145,10 @@ class ChatSessionPgRepository:
                     "INSERT INTO chat_sessions "
                     "(id, user_email, surface, slack_channel_id, slack_thread_ts, "
                     "title, started_at, last_message_at, message_count, archived, agent_id, "
-                    "profile, profile_subject_id, delegation_depth, profile_context) "
+                    "profile, profile_subject_id, delegation_depth, profile_context, memory_off) "
                     "VALUES (:id, :user_email, :surface, :slack_channel_id, "
                     ":slack_thread_ts, :title, :started_at, NULL, 0, FALSE, :agent_id, "
-                    ":profile, :profile_subject_id, :delegation_depth, CAST(:profile_context AS jsonb))"
+                    ":profile, :profile_subject_id, :delegation_depth, CAST(:profile_context AS jsonb), :memory_off)"
                 ),
                 {
                     "id": chat_id,
@@ -161,6 +163,7 @@ class ChatSessionPgRepository:
                     "profile_subject_id": profile_subject_id,
                     "delegation_depth": delegation_depth,
                     "profile_context": None if profile_context is None else json.dumps(profile_context),
+                    "memory_off": bool(memory_off),
                 },
             )
         fetched = self.get_session(chat_id)

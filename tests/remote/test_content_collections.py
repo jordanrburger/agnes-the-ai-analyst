@@ -428,7 +428,7 @@ def test_bulk_delete_file_by_file_empties_the_collection(admin, seeder, remote_c
 def test_sample_tables_load_with_expected_row_counts(admin, seeder, remote_config, tmp_path_factory):
     size = cc.profile()["sample_size"]
     loaded = data.load_sample(admin, seeder, remote_config, tmp_path_factory.mktemp("collections_sample"), size)
-    not_indexed = sorted(k for k, t in loaded.tables.items() if t.status != "indexed" or not t.table_id)
+    not_indexed = data.missing_tables(loaded, loaded.tables)
     assert not not_indexed, f"sample size {size}: tables not indexed into a derived table: {not_indexed}"
     wrong = []
     for name, table in loaded.tables.items():
