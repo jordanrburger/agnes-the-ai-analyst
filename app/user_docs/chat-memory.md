@@ -18,6 +18,15 @@ When the chat thinks something is worth remembering, it proposes a note in a sin
 
 After you save, the line says **Saved. Applies from your next conversation.** You can press **Undo** to take the note back.
 
+## When the line asks you to check a note
+
+Two kinds of note get a short warning under them before you save:
+
+- **This note reads like an instruction to the assistant.** The note tells the assistant to do something, such as run a command, rather than describing what you prefer. Notes are meant to shape how answers look and what you focus on, so read it before you keep it.
+- **This note contains an email address or phone number.** Notes are only used in your own conversations, but check that you want the contact detail kept.
+
+The warning is a reminder, not a refusal: you can still save, edit or dismiss the note.
+
 ## Notes that update an older one
 
 Sometimes a new note replaces an older one, for instance when you change a preference. The line then reads **Update what I remember** and shows the older note it replaces. Choosing **Replace** saves the new note and retires the old one; **Undo**, pressed right after, brings the old note back.

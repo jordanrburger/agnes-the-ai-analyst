@@ -2525,14 +2525,22 @@ Two request shapes on the same route, matching Graph's own contract:
   webhook_secret` (minted by `POST /api/admin/sharepoint/connections/
   {connection_id}/webhook` above). The response is `202` regardless of
   whether the connection exists, a secret is configured, or any
-  notification verified — never an oracle. On at least one verified
-  notification, enqueues the SAME `corpus-extraction` job kind the manual
-  admin trigger uses, with the same idempotency key (so a burst of
-  notifications for one connection collapses onto a single run) and a
-  ~60s `run_after` debounce; skipped (still `202`) when the `sharepoint`
-  switch is off, so a webhook burst never
-  queues a job doomed to fail. Hard 1 MiB request-body cap, enforced by
-  streaming rather than buffering first (`413` on overflow).
+  notification verified — never an oracle. Verified notifications are
+  handled after the `202` is sent. A drive-level notification names no
+  changed item, so a delta read from a per-drive cursor decides whether the
+  change can touch one of the connection's scopes; only then is the SAME
+  `corpus-extraction` job kind the manual admin trigger uses enqueued, with
+  the same idempotency key (so a burst of notifications for one connection
+  collapses onto a single run), a ~60s `run_after` debounce and a minimum
+  spacing between webhook-triggered runs (`extraction.webhook_min_interval_s`,
+  default 300s, `0` keeps only the debounce). Anything that cannot be ruled
+  out of scope (a Graph failure, a missing cursor, an ancestry it cannot resolve) still enqueues.
+  A webhook enqueue never touches `config.extraction.last_run_at`. Skipped
+  (still `202`) when the `sharepoint` switch is off, so a webhook burst never
+  queues a job doomed to fail. The `webhook.sharepoint_received` audit row
+  records `subscription_ids`, `resources`, `change_types`, `decision`,
+  `reasons` and `cursor_held`. Hard 1 MiB request-body cap, enforced by streaming rather than
+  buffering first (`413` on overflow).
 
 Admin-only wizard/system-to-system bookkeeping with no analyst CLI/MCP
 analogue — Graph is the only caller.
@@ -3300,9 +3308,13 @@ audited with the actor and the before and after state; neither hides the live
 condition a notice reports. The overview's `action_truncated` says when
 older unresolved notices were left out of `action_items`. `GET /notices` also returns `can_manage_notices`, and
 `status=unresolved` lists open and acknowledged notices together. `GET`/`PUT /notice-settings`
-(`{email_mode: all|urgent|none}`, `422 invalid_email_mode`) read and set the
-caller's own email preference and return `{email_mode, eligible_for,
-email_available, explanation}`. Reads are on MCP as `wallet_spend_trend`,
+(`{email_mode?: all|urgent|none, muted_kinds?: [kind]}`, `422 invalid_email_mode`,
+`422 notice_kind_not_mutable` for a kind in the Needs action lane or an urgent
+kind) read and set the caller's own email preference and the informational
+notice kinds they hide from their own Recent activity and in-app and email
+delivery, and return `{email_mode, muted_kinds, mutable_kinds: [{kind, label}],
+eligible_for, email_available, explanation}`. Hiding never changes `GET /notices`
+or `action_items`. Reads are on MCP as `wallet_spend_trend`,
 `wallet_top_spend`, `wallet_agents`, `wallet_mandate` and `wallet_notice`; the
 notice workflow and the settings are never MCP-exposed.
 
@@ -6561,6 +6573,19 @@ directory, and the kai-agent provider packs the same bytes into its workspace
 tarball, so the preview cannot work on one provider and silently do nothing on
 the other.
 
+`POST /api/chat/sessions` accepts an optional `attach_upload_ids` (at most 8
+of the caller's own upload ids, as `POST /api/chat/uploads` returns them in
+`upload_id` or `GET /api/chat/uploads` lists them) and answers with
+`attached_upload_ids`, the ids it actually attached. The uploads are made visible in the new conversation
+before the response, so they are part of the workspace its sandbox is built
+from, whatever their size; attaching them after the conversation opened would
+limit them to the per-turn upload cap. Each id is checked like
+`POST /api/chat/uploads/{id}/attach`: an upload that is not the caller's, or
+whose file is gone, is a `404`, and two uploads with the same file name are a
+`409`. Nothing is created when any id is refused. The web chat uses it when a
+message moves to a new conversation (an agent pick on an empty one) with files
+attached.
+
 `POST /api/chat/sessions` and every row of `GET /api/chat/sessions` carry a
 nullable `subject` — what the conversation is about. Today only an
 `artifact-discuss` session has one: `{"kind": "artifact", "title", "version",
@@ -6807,12 +6832,20 @@ fanned out into group members' installs and cannot be uninstalled
   the body is even validated. The `/chat` page only sends this when both
   are true, stamped as `data-web-journey-metrics` on `<body>`.
 
+### `/api/otlp/v1` — Session telemetry ingest
+
+- /api/otlp/v1/{signal} — `POST`: OTLP/HTTP protobuf export from Claude Code and Codex (`logs`, `traces`; `metrics` accepted and discarded). A person's sign-in session token, a person's or a service account's personal access token, or a `telemetry`-scoped token (which works only here); a chat, MCP-OAuth, agent or data-app credential gets `401`. 8 MB after decompression, 8 concurrent requests per process, `503` + `Retry-After` when busy. Postgres only (`501` on DuckDB).
+- /api/admin/telemetry/ingest — `GET` (admin): `{last_received_at, sessions: {total, last_24h}, batches_last_24h, unassigned_sessions, claimed_sessions, identities: {total, unassigned}, duplicate_summaries}`. CLI `agnes admin telemetry ingest-status`; MCP `admin_telemetry_ingest_status`.
+- /api/admin/telemetry/identities — `GET` (admin) `?unassigned=<bool>&limit=<1-500>` → `{identities: [{id, kind, value, user_id, user_email, assigned_by, assigned_at, first_seen_at, last_seen_at, sessions}]}`: the client identities seen through shared tokens. CLI `agnes admin telemetry identities`; MCP `admin_telemetry_identities`.
+- /api/admin/telemetry/identities/{identity_id} — `PUT {user}` (an e-mail or user id; `404` for an unknown identity or user) assigns the identity to an account and moves its unassigned and admin-assigned sessions there (never token-, upload-, management- or client-owned ones) → the identity plus `reowned_sessions`; `DELETE` → `204` removes the assignment and returns its admin-assigned sessions to unassigned. CLI `agnes admin telemetry assign|unassign`; MCP `admin_telemetry_identity_assign`, `admin_telemetry_identity_unassign`. `422 user_not_assignable` for an inactive or non-human account. Postgres only (`501` on DuckDB).
+
 ### `/api/upload` — Session and artifact upload
 
 - /api/upload/artifacts
 - /api/upload/audit-events
 - /api/upload/local-md
 - /api/upload/sessions
+- /api/upload/sessions/{filename}
 
 ### `/api/user` — User setup tokens
 

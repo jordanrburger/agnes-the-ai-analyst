@@ -467,6 +467,67 @@ def _validate_ai_section(sections: dict[str, dict[str, Any]]) -> None:
     )
 
 
+def _refuse_ambiguous_model_regions(before: dict, sections: dict[str, dict[str, Any]]) -> None:
+    patch_ai = sections.get("ai")
+    patch_vertex = patch_ai.get("vertex") if isinstance(patch_ai, dict) else None
+    patch = patch_vertex.get("model_regions") if isinstance(patch_vertex, dict) else None
+    if not isinstance(patch, dict):
+        return
+    from connectors.llm.vertex_provider import base_model_id
+
+    current_ai = before.get("ai")
+    current_vertex = current_ai.get("vertex") if isinstance(current_ai, dict) else None
+    current = current_vertex.get("model_regions") if isinstance(current_vertex, dict) else None
+    merged = dict(current) if isinstance(current, dict) else {}
+    for model, region in patch.items():
+        if region is None:
+            merged.pop(model, None)
+        else:
+            merged[model] = region
+    seen: dict[str, str] = {}
+    for model in merged:
+        base = base_model_id(str(model))
+        if base in seen:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"ai.vertex.model_regions would hold both {seen[base]!r} and {model!r}, which name the same "
+                    f"model; remove one of them (send null for it)"
+                ),
+            )
+        seen[base] = str(model)
+
+
+def _validate_ai_vertex_model_regions(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("ai")
+    vertex = patch.get("vertex") if isinstance(patch, dict) else None
+    if not isinstance(vertex, dict) or vertex.get("model_regions") is None:
+        return
+    model_regions = vertex["model_regions"]
+    if not isinstance(model_regions, dict):
+        raise HTTPException(
+            status_code=422, detail="ai.vertex.model_regions must be a mapping of a Claude model id to a Vertex region"
+        )
+    from connectors.llm.vertex_provider import base_model_id, is_valid_vertex_region
+
+    for model, region in model_regions.items():
+        if region is None:
+            continue
+        if not isinstance(model, str) or not base_model_id(model).startswith("claude-"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"ai.vertex.model_regions key {model!r} must be a Claude model id, e.g. claude-haiku-4-5",
+            )
+        if not isinstance(region, str) or not is_valid_vertex_region(region):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"ai.vertex.model_regions[{model!r}] must be a Vertex region: lowercase letters, digits and "
+                    f"dash, e.g. europe-west1 (got {region!r})"
+                ),
+            )
+
+
 def _pinned_endpoint(path: tuple[str, ...]) -> str | None:
     """The value the deployment pins ``path`` to, or ``None`` when it is not
     pinned (#2515).
@@ -1801,6 +1862,8 @@ _EXTRACTION_TIMEOUT_MAX = 86400  # 24h
 # checkpoints; longer than 24h defeats the point of the signal).
 _EXTRACTION_STALL_AFTER_MIN = 60
 _EXTRACTION_STALL_AFTER_MAX = 86400  # 24h
+_EXTRACTION_WEBHOOK_MIN_INTERVAL_MIN = 0
+_EXTRACTION_WEBHOOK_MIN_INTERVAL_MAX = 86400
 # `extraction.crawler.concurrency` bounds — the SAME clamp the crawler applies
 # (`connectors.sharepoint.crawler._MAX_CONCURRENCY`), pinned by
 # `tests/test_admin_server_config_extraction_section.py` rather than imported:
@@ -1979,6 +2042,19 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 detail=(
                     f"extraction.stall_after_s must be between {_EXTRACTION_STALL_AFTER_MIN} and "
                     f"{_EXTRACTION_STALL_AFTER_MAX} (got {stall_after_s})"
+                ),
+            )
+
+    webhook_min_interval_s = patch.get("webhook_min_interval_s")
+    if webhook_min_interval_s is not None:
+        if not isinstance(webhook_min_interval_s, int) or isinstance(webhook_min_interval_s, bool):
+            raise HTTPException(status_code=422, detail="extraction.webhook_min_interval_s must be an integer")
+        if not (_EXTRACTION_WEBHOOK_MIN_INTERVAL_MIN <= webhook_min_interval_s <= _EXTRACTION_WEBHOOK_MIN_INTERVAL_MAX):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"extraction.webhook_min_interval_s must be between {_EXTRACTION_WEBHOOK_MIN_INTERVAL_MIN} and "
+                    f"{_EXTRACTION_WEBHOOK_MIN_INTERVAL_MAX} (got {webhook_min_interval_s})"
                 ),
             )
 
@@ -3655,6 +3731,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel."
             ),
         },
+        "webhook_min_interval_s": {
+            "kind": "int",
+            "default": 300,
+            "hint": (
+                "Minimum spacing, in seconds, between webhook-triggered crawls of one SharePoint "
+                "connection. A Graph change notification that can touch one of the connection's "
+                "scopes starts a crawl after a short debounce; while the previous webhook-triggered "
+                "crawl is still inside this interval the new one is deferred to the end of it, "
+                "never dropped. 0 keeps only the debounce. Must be between 0 and 86400 (24h). "
+                "The scheduled sweep (extraction.schedule) is unaffected."
+            ),
+        },
         "crawler": {
             "kind": "object",
             "hint": (
@@ -4031,6 +4119,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "on DuckDB. Hides UI only: /api/issues/* keeps serving, so a "
                 "report already filed stays visible to its author and to admins "
                 "via the API."
+            ),
+        },
+        "chat_data_overview": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_data_overview", False),
+            "hint": (
+                "Chat on the kai-agent provider starts each conversation with a "
+                "data overview in its workspace (.claude/rules/agnes_data.md: the "
+                "caller's tables ordered by their own query history, columns for "
+                "the ones they use, metric SQL) plus the semantic-model files, and "
+                "the agent is told to plan from them instead of calling catalog "
+                "and schema first. OFF by default. Takes effect for conversations "
+                "started after the change; no effect on the docker provider."
             ),
         },
         "chat_user_memory": {
@@ -4722,6 +4823,37 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "ai": {
+        "vertex": {
+            "kind": "object",
+            "hint": "Google Vertex AI settings, used when provider='vertex'.",
+            "fields": {
+                "project_id": {
+                    "kind": "string",
+                    "hint": "The Google Cloud project the Vertex calls run in and are billed to.",
+                },
+                "region": {
+                    "kind": "string",
+                    "hint": (
+                        "Where Vertex calls go: global, a multi-region (eu, us) or a region such as "
+                        "europe-west1. Empty falls back to CLOUD_ML_REGION, then global."
+                    ),
+                },
+                "model_regions": {
+                    "kind": "map",
+                    "key_kind": "string",
+                    "value_kind": "string",
+                    "default": {},
+                    "hint": (
+                        "Per-model region, for a model the region above does not serve — the EU and US "
+                        "multi-regions serve only Claude 4.7 and newer, so on eu map claude-haiku-4-5 to "
+                        "europe-west1. Keys match any snapshot of the model. Applies to every server-side "
+                        "Vertex call (vision, scan OCR, anonymization, fact extraction, auto-title, guardrails); "
+                        "an explicit extraction.facts.vertex_region still wins. Chat turns through the broker "
+                        "stay on the chat region."
+                    ),
+                },
+            },
+        },
         "base_url": {
             "kind": "string",
             "hint": (
@@ -6524,6 +6656,7 @@ def update_server_config(
     # skipping for a field this request cannot write anyway.
     _validate_endpoint_locks_in_patch(request.sections)
     _validate_ai_section(request.sections)
+    _validate_ai_vertex_model_regions(request.sections)
 
     # SSRF protection — same gate the /configure wizard applies to
     # keboola_url, but here it covers any URL-bearing field reachable via
@@ -6627,6 +6760,7 @@ def update_server_config(
 
         # Same snapshot, same lock: only a value this save CHANGES is held to the sink rules.
         _validate_sink_values_in_patch(before, request.sections)
+        _refuse_ambiguous_model_regions(before, request.sections)
 
         # Blast-radius gate, INSIDE the lock and before any write: `before` is
         # the snapshot the merge below is computed from, so the count the
@@ -16400,18 +16534,24 @@ async def run_retention_prune(
 ):
     """Trigger the opt-in retention sweep for ``sync_history``,
     ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,
-    ``web_journeys``, and ``session_transcripts`` (the transcript files of
-    the session store, each removed together with the rows derived from it).
+    ``web_journeys``, ``session_transcripts`` (the transcript files of
+    the session store, each removed together with the rows derived from it),
+    ``client_sessions`` (sessions received over OTLP or uploaded, with their
+    events) and ``telemetry_batches`` (raw OTLP request bodies).
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
     ``run-audit-prune``); admins can also run it on demand.
 
     Every trail's window comes from ``retention.<trail>_days`` in
-    ``instance.yaml``. It defaults to 0 (keep forever) — nothing is pruned
-    until an admin explicitly sets a window — except ``web_journeys``, which
-    defaults to 90 days: its rows hold only timings, never content or a
-    user id, so a bounded default is the safer one. ``audit_log`` has its own
+    ``instance.yaml``, except two: ``client_sessions`` follows
+    ``retention.session_transcripts_days``, and ``telemetry_batches`` is fixed
+    at 7 days and always runs. A configured window defaults to 0 (keep
+    forever) — nothing is pruned until an admin explicitly sets one — except
+    ``web_journeys``, which defaults to 90 days: its rows hold only timings,
+    never content or a user id, so a bounded default is the safer one.
+    ``client_sessions`` and ``telemetry_batches`` are Postgres-only and report
+    nothing pruned on a DuckDB-backed instance. ``audit_log`` has its own
     standalone job (``run-audit-prune`` above, unchanged); ``usage_events``
     keeps its own standalone job (``POST /api/admin/telemetry/prune``) — see
     ``src/audit_retention.py``'s module docstring for why those two aren't
@@ -16430,7 +16570,7 @@ async def run_retention_prune(
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
-    from src.audit_retention import run_retention_sweep
+    from src.audit_retention import TELEMETRY_BATCH_RETENTION_DAYS, run_retention_sweep
 
     windows = {
         "sync_history": get_sync_history_retention_days(),
@@ -16440,6 +16580,8 @@ async def run_retention_prune(
         "chat_feedback": get_chat_feedback_retention_days(),
         "web_journeys": get_web_journey_retention_days(),
         "session_transcripts": get_session_transcripts_retention_days(),
+        "client_sessions": get_session_transcripts_retention_days(),
+        "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,
     }
     result = await run_in_threadpool(run_retention_sweep, windows)
 

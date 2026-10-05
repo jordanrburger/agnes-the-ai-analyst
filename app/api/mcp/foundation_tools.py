@@ -721,6 +721,10 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # which source wrote it. Triple-surface with
     # /api/admin/semantic-coverage + `agnes admin semantic coverage tables`.
     "admin_semantic_coverage",
+    "admin_telemetry_ingest_status",
+    "admin_telemetry_identities",
+    "admin_telemetry_identity_assign",
+    "admin_telemetry_identity_unassign",
     # Cross-domain, cross-SOURCE completeness (F4.1) — what each connected
     # source lacks in semantics/metrics/glossary/skill/agent/knowledge base.
     # Triple-surface with /api/admin/semantic-model/coverage* + `agnes
@@ -5167,6 +5171,64 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=True, title="Read Session Telemetry Ingest Status")
+    async def admin_telemetry_ingest_status() -> dict:
+        """Session telemetry ingest status (admin only): last batch, session and batch counts, unassigned and claimed sessions, identities.
+
+        Mirrors ``GET /api/admin/telemetry/ingest`` and ``agnes admin telemetry ingest-status``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/admin/telemetry/ingest", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="List Client Identities")
+    async def admin_telemetry_identities(unassigned: bool = False, limit: int = 100) -> dict:
+        """Client identities seen through shared telemetry tokens and the account each is assigned to (admin only).
+
+        Mirrors ``GET /api/admin/telemetry/identities`` and ``agnes admin telemetry identities``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/telemetry/identities",
+                headers=headers_fn(),
+                params={"unassigned": unassigned, "limit": limit},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True, title="Set Account for Client Identity")
+    async def admin_telemetry_identity_assign(identity_id: str, user: str) -> dict:
+        """Assign a client identity to an account by e-mail or user id; its unassigned sessions move to it (admin only).
+
+        Mirrors ``PUT /api/admin/telemetry/identities/{identity_id}`` and ``agnes admin telemetry assign``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.put(
+                f"{base_url}/api/admin/telemetry/identities/{_path_segment(identity_id)}",
+                headers=headers_fn(),
+                json={"user": user},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, idempotent=True, title="Remove Client Identity Assignment")
+    async def admin_telemetry_identity_unassign(identity_id: str) -> dict:
+        """Remove a client identity's assignment; its admin-assigned sessions become unassigned (admin only).
+
+        Mirrors ``DELETE /api/admin/telemetry/identities/{identity_id}`` and ``agnes admin telemetry unassign``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.delete(
+                f"{base_url}/api/admin/telemetry/identities/{_path_segment(identity_id)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {"unassigned": True}
+
     @tool(read_only=True)
     async def admin_semantic_coverage() -> dict:
         """List registered tables with NO valid semantic model at all (admin only).
@@ -9494,7 +9556,7 @@ def register_foundation_tools(
         A content system is a way of composing and writing a document: its
         outline, method, voice and checklist. Pick one when the user asks
         for a kind of document (a design proposal, a data report, a findings
-        report, a strategy brief, a living register) and pass its ``ref`` as
+        report, a strategy brief, a living register, a runbook) and pass its ``ref`` as
         ``artifact_create``'s ``content_system``.
 
         Returns ``{"content_systems": [{"ref", "kind", "title", "purpose",

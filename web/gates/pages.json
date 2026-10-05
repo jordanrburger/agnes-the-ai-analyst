@@ -293,6 +293,12 @@
       "skip": "Behind the artifacts_list_preview switch, which also needs artifacts enabled and the Postgres app-state backend; the DuckDB-backed gate server cannot satisfy either (see /artifacts above), so the route 302s to `/`. Unblocked together with /artifacts by a gate server on Postgres with a reader host and an object-store bucket."
     },
     {
+      "path": "/artifacts/content-systems",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Behind the same artifacts feature switch as /artifacts, which the gate server cannot enable: validate_artifacts() requires Postgres app-state plus `artifacts.host` and `artifacts.object_store.bucket`. Redirects with the switch off, and is unblocked together with /artifacts."
+    },
+    {
       "path": "/artifacts/design-systems",
       "maxDiffRatio": 0.001,
       "masks": [],

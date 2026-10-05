@@ -5,7 +5,7 @@ from collections.abc import Sequence
 revision: str = "0200_merge_source_access_core"
 down_revision: str | Sequence[str] | None = (
     "0188_merge_agent_wallet",
-    "0199_memory_signals",
+    "0202_claims_audience_unique",
 )
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

@@ -486,3 +486,95 @@ def test_duckdb_501(tmp_path, monkeypatch, pg_engine):
         r = client.request(method, url, headers=headers, **kwargs)
         assert r.status_code == 501, (method, url, r.text)
         assert r.json()["error"] == "requires_postgres_backend"
+
+
+def _mute(settings_client, headers, kinds):
+    return settings_client.put(f"{API}/notice-settings", headers=headers, json={"muted_kinds": kinds})
+
+
+def test_muted_kinds_round_trip_and_keep_email_mode(env, settings_client):
+    settings_client.put(f"{API}/notice-settings", headers=env["fin"], json={"email_mode": "urgent"})
+    r = _mute(settings_client, env["fin"], ["wallet.topup", "merchant.new", "wallet.topup"])
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["muted_kinds"] == ["merchant.new", "wallet.topup"] and body["email_mode"] == "urgent"
+    assert {k["kind"] for k in body["mutable_kinds"]} == {
+        "merchant.new",
+        "allowance.80",
+        "allowance.100",
+        "wallet.topup",
+        "access.delivery_recovered",
+        "access.expiring",
+        "access.expired",
+    }
+    assert all(k["label"] for k in body["mutable_kinds"])
+    again = settings_client.get(f"{API}/notice-settings", headers=env["fin"]).json()
+    assert again["muted_kinds"] == ["merchant.new", "wallet.topup"]
+    assert settings_client.get(f"{API}/notice-settings", headers=env["owner"]).json()["muted_kinds"] == []
+    assert _mute(settings_client, env["fin"], []).json()["muted_kinds"] == []
+    muted_audits = [p for _r, p in _audits("wallet.notice_settings.update") if "muted_after" in p]
+    assert {"muted_before": [], "muted_after": ["merchant.new", "wallet.topup"]} in [
+        {"muted_before": p["muted_before"], "muted_after": p["muted_after"]} for p in muted_audits
+    ]
+
+
+@pytest.mark.parametrize("kind", ["purchase.unresolved", "wallet.outflow_unexplained", "wallet.low_balance", "nope"])
+def test_muting_a_non_mutable_kind_is_refused(env, settings_client, kind):
+    r = _mute(settings_client, env["fin"], ["wallet.topup", kind])
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == "notice_kind_not_mutable" and r.json()["detail"]["kinds"] == [kind]
+    assert settings_client.get(f"{API}/notice-settings", headers=env["fin"]).json()["muted_kinds"] == []
+
+
+def test_overview_hides_only_the_callers_muted_kinds(env, settings_client):
+    topup = _notice(env, "m1", "wallet.topup", {"amount_atomic": USD})
+    merchant = _notice(env, "m2", "merchant.new", {"merchant_id": env["merchant"]["id"], "origin": "https://m.example"})
+    action = _notice(env, "m3", "wallet.low_balance", {"balance_atomic": USD, "threshold_atomic": 2 * USD})
+    _mute(settings_client, env["fin"], ["wallet.topup"])
+    mine = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert [a["notice_id"] for a in mine["activity_items"]] == [merchant]
+    assert action in {a.get("notice_id") for a in mine["action_items"]}
+    other = _reader(env)
+    theirs = env["client"].get(f"{API}/overview", headers=other).json()
+    assert {a["notice_id"] for a in theirs["activity_items"]} == {topup, merchant}
+    log = env["client"].get(f"{API}/notices", headers=env["fin"]).json()["notices"]
+    assert {topup, merchant, action} <= {n["id"] for n in log}
+
+
+def test_muted_recipient_is_recorded_so_a_later_retry_after_unmute_does_not_send(env, mail, settings_client, monkeypatch):
+    reader = _reader(env)
+    _mute(settings_client, reader, ["wallet.topup"])
+    notice_id = _notice(env, "t3", "wallet.topup", {"amount_atomic": USD})
+    import app.notifications as notifications
+
+    real = notifications.publish_notification
+
+    def flaky(user_id, payload):
+        if user_id == "fin1":
+            raise RuntimeError("down")
+        return real(user_id, payload)
+
+    monkeypatch.setattr(notifications, "publish_notification", flaky)
+    _deliver(env)
+    row = env["repo"].get_notice(notice_id)
+    assert "reader1" in (row["delivered_to"] or [])
+    monkeypatch.setattr(notifications, "publish_notification", real)
+    _mute(settings_client, reader, [])
+    _deliver(env)
+    assert "reader1" not in {u for u, k in mail["sent"] if k == "wallet.topup"}
+
+
+def test_delivery_skips_a_muted_recipient_and_does_not_retry(env, mail, settings_client):
+    reader = _reader(env)
+    _mute(settings_client, reader, ["wallet.topup"])
+    _notice(env, "t1", "wallet.topup", {"amount_atomic": USD})
+    assert _deliver(env) == (1, 0)
+    first_round = {u for u, k in mail["sent"] if k == "wallet.topup"}
+    assert "fin1" in first_round and "reader1" not in first_round
+    assert "reader1" not in {u for u, _ in mail["emails"]}
+    assert "fin1" in {u for u, _ in mail["emails"]}
+    assert _deliver(env) == (0, 0)
+    _notice(env, "t2", "wallet.topup", {"amount_atomic": USD})
+    _mute(settings_client, reader, [])
+    assert _deliver(env) == (1, 0)
+    assert "reader1" in {u for u, k in mail["sent"] if k == "wallet.topup"}

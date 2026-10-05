@@ -68,6 +68,31 @@ function choose(menu: HTMLElement, name: string) {
 }
 
 describe('Wallet merchants', () => {
+  it('the row menu is an icon-only trigger and the name links to the detail page', async () => {
+    renderAt(PAGE)
+    await screen.findByText('Example API')
+    const trigger = screen.getByRole('button', { name: 'Actions for Example API' })
+    expect(trigger).toHaveTextContent('')
+    const row = rowWith('Example API')
+    expect(row.getByRole('link', { name: 'Example API' })).toHaveAttribute(
+      'href',
+      '/wallet/merchants/mer1',
+    )
+    expect(row.getByRole('link', { name: 'Example API' })).toHaveClass('tw:font-semibold')
+    expect(row.getByText('https://api.example.com')).toHaveClass('tw:text-muted-foreground')
+    expect(row.queryByRole('link', { name: 'https://api.example.com' })).toBeNull()
+  })
+
+  it('shows the origin once when the name is the origin', async () => {
+    renderAt(PAGE, {
+      [LIST]: () => json([{ ...MERCHANT, display_name: null, origin: 'https://api.example.com' }]),
+    })
+    await screen.findAllByText('https://api.example.com')
+    expect(rowWith('https://api.example.com').getAllByText('https://api.example.com')).toHaveLength(
+      1,
+    )
+  })
+
   it('uses limits language not promote', async () => {
     renderAt(PAGE, { [LIST]: () => json(ALL) })
     await screen.findByText('Example API')

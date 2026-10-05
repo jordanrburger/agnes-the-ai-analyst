@@ -24,6 +24,7 @@ from src.audit_helpers import client_kind_from_user, log_safe
 from src.repositories import (
     audit_repo,
 )
+from src.session_purge import purge_session_files
 
 logger = logging.getLogger(__name__)
 
@@ -202,6 +203,43 @@ async def upload_session(
     background.add_task(process_single_session, user_id, filename)
 
     return {"status": "ok", "filename": filename, "size": size}
+
+
+class SessionRetractResponse(BaseModel):
+    status: str
+    filename: str
+    removed: dict[str, int]
+    failed: list[str]
+
+
+@router.delete("/sessions/{filename}", response_model=SessionRetractResponse)
+def retract_session(
+    filename: str,
+    user: dict = Depends(get_current_user),
+) -> SessionRetractResponse:
+    """Delete one of the caller's own uploaded session transcripts.
+
+    Removes the stored file and everything derived from it (facets, usage
+    turns, processor state, annotations, usage events). Idempotent: a
+    transcript that is not there answers 200 with zero counts. Only the
+    caller's own directory is ever touched.
+    """
+    if not _FILENAME_RE.match(filename) or filename.startswith("."):
+        raise HTTPException(
+            status_code=400,
+            detail="filename must match [A-Za-z0-9._-]{1,200}",
+        )
+    user_id = user["id"]
+    report = purge_session_files([f"{user_id}/{filename}"])
+    removed = {key: value for key, value in report.as_params().items() if isinstance(value, int)}
+    log_safe(
+        user_id=user_id,
+        action="session.retract",
+        params={"filename": filename[:256], "transcript_files": report.transcript_files},
+        result="error" if report.failed else "success",
+        client_kind=client_kind_from_user(user),
+    )
+    return SessionRetractResponse(status="ok", filename=filename, removed=removed, failed=list(report.failed))
 
 
 @router.post("/artifacts")

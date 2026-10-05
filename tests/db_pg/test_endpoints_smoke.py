@@ -1468,6 +1468,7 @@ class TestUploadSmoke:
         "POST /api/upload/artifacts",
         "POST /api/upload/local-md",
         "POST /api/upload/audit-events",
+        "DELETE /api/upload/sessions/{filename}",
     }
 
     def test_upload_session(self, seeded_app_both):
@@ -1479,6 +1480,27 @@ class TestUploadSmoke:
             headers=_admin_headers(seeded_app_both),
         )
         assert r.status_code in (200, 201)
+
+    def test_retract_session(self, seeded_app_both):
+        import io
+
+        client = seeded_app_both["client"]
+        headers = _admin_headers(seeded_app_both)
+        up = client.post(
+            "/api/upload/sessions",
+            files={"file": ("retract-me.jsonl", io.BytesIO(b'{"type":"text"}\n'), "application/octet-stream")},
+            headers=headers,
+        )
+        assert up.status_code == 200
+        r = client.delete("/api/upload/sessions/retract-me.jsonl", headers=headers)
+        assert r.status_code == 200
+        body = r.json()
+        assert body["status"] == "ok"
+        assert body["removed"]["transcript_files"] >= 1
+        assert body["failed"] == []
+        again = client.delete("/api/upload/sessions/retract-me.jsonl", headers=headers)
+        assert again.status_code == 200
+        assert again.json()["removed"]["transcript_files"] == 0
 
     def test_upload_artifact(self, seeded_app_both):
         import io
@@ -4166,6 +4188,7 @@ KNOWN_UNTESTED = {
     # dedicated suites (tests/test_authoring_suggestions_api.py, tests/test_web_studio.py);
     # web-form / admin-moderation flows, not part of the parameter-free smoke sweep.
     "GET /admin/studio",
+    "GET /_legacy/admin/studio",
     "GET /admin/studio/suggestions",
     "GET /admin/studio/{domain}",
     "GET /api/admin/authoring-suggestions",
@@ -5811,6 +5834,8 @@ KNOWN_UNTESTED = {
     "GET /api/admin/design-systems/examples",
     "GET /artifacts",
     "GET /artifacts/design-systems",
+    "GET /artifacts/content-systems",
+    "GET /artifacts/content-systems/{ref}",
     "GET /artifacts/handoff",
     "GET /artifacts/{artifact_id}",
     # The "Ask Agnes" companion page — access matrix, refusal states and
@@ -6809,6 +6834,44 @@ class TestSessionAnalysisSmoke:
         body = r.json()
         assert body["status"] == "skipped"
         assert body["reason"] is not None
+
+
+class TestOtlpIngestSmoke:
+    COVERED_ROUTES = {"POST /api/otlp/v1/{signal}"}
+
+    def test_ingest_answers_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        r = c.post("/api/otlp/v1/metrics", content=b"\x0a\x00", headers={**h, "Content-Type": "application/x-protobuf"})
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
+        else:
+            assert r.status_code == 200
+
+
+class TestTelemetryIngestAdminSmoke:
+    COVERED_ROUTES = {
+        "GET /api/admin/telemetry/ingest",
+        "GET /api/admin/telemetry/identities",
+        "PUT /api/admin/telemetry/identities/{identity_id}",
+        "DELETE /api/admin/telemetry/identities/{identity_id}",
+    }
+
+    def test_routes_answer_per_backend(self, seeded_app_both):
+        s = seeded_app_both
+        c, h = s["client"], _admin_headers(s)
+        reads = (
+            c.get("/api/admin/telemetry/ingest", headers=h),
+            c.get("/api/admin/telemetry/identities", headers=h),
+        )
+        put = c.put("/api/admin/telemetry/identities/nope", json={"user": "admin@test.com"}, headers=h)
+        delete = c.delete("/api/admin/telemetry/identities/nope", headers=h)
+        if s["backend"] == "duckdb":
+            for r in (*reads, put, delete):
+                assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+            return
+        for r in reads:
+            assert r.status_code == 200, r.text
+        assert put.status_code == 404 and delete.status_code == 404
 
 
 class TestUiPreviewsSmoke:

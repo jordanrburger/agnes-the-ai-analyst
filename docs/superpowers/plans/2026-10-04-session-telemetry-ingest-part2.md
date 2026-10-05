@@ -30,7 +30,7 @@
 2. **A shared token claiming someone else's e-mail.** The session is stored as claimed, shown as such, and replaced when the real person's token or upload arrives. Pinned by the ownership tests in Task 2 and the conflict test in Task 3.
 3. **A `telemetry` token used against another API.** It must get `401` everywhere except the OTLP routes. Pinned by the scope tests in Task 1.
 4. **A request mixing a valid session with one owned by a different verified person.** The valid session is stored, the conflicting one skipped and counted, and the request still answers `200`. Pinned by Task 3.
-5. **An admin assigning an identity that already has sessions.** Existing claimed or unassigned sessions of that identity move to the account; verified sessions do not. Pinned by Task 5.
+5. **An admin assigning an identity that already has sessions.** Existing unassigned or admin-assigned sessions of that identity move to the account; claimed and verified sessions are not moved. Pinned by Task 5 and by `test_assigning_an_identity_does_not_move_a_claimed_session`.
 
 ---
 
