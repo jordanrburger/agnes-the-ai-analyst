@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
@@ -233,9 +233,11 @@ describe('SemanticObjectDetailRoute', () => {
     expect(screen.getByText('Order line items.')).toBeTruthy()
     const idRow = screen.getByText('id').closest('tr')
     expect(idRow?.textContent).toContain('Primary key')
-    expect(idRow?.querySelector('[data-role-color="blue"]')?.textContent).toBe('Primary key')
+    expect(idRow?.querySelector('[data-role-color="blue-inverse"]')?.textContent).toBe(
+      'Primary key',
+    )
     const createdRow = screen.getByText('created_at').closest('tr')
-    expect(createdRow?.querySelector('[data-role-color="green"]')?.textContent).toBe(
+    expect(createdRow?.querySelector('[data-role-color="green-inverse"]')?.textContent).toBe(
       'Time dimension',
     )
     expect(screen.getByRole('heading', { level: 3, name: 'Source table' })).toBeTruthy()
@@ -248,23 +250,24 @@ describe('SemanticObjectDetailRoute', () => {
     expect(screen.getByRole('heading', { level: 3, name: 'AI context' })).toBeTruthy()
     expect(screen.getByText('Use for revenue questions.')).toBeTruthy()
     expect(screen.getByText('show orders by month', { exact: false })).toBeTruthy()
-    const keywordsGroup = screen.getByText('Keywords', { selector: 'dt' }).closest('div')
-    expect(keywordsGroup?.querySelector('li')?.textContent).toBe('orders')
-    const synonymsGroup = screen.getByText('Synonyms', { selector: 'dt' }).closest('div')
+    const keywordsGroup = document.querySelector('[data-ai-group="keywords"]')
+    expect(keywordsGroup?.querySelector('li')).toBeNull()
+    expect(within(keywordsGroup as HTMLElement).getByText('orders')).toBeTruthy()
+    const synonymsGroup = document.querySelector('[data-ai-group="synonyms"]')
     expect(synonymsGroup?.textContent).toContain('None declared.')
   })
 
   it('shows the native-object note with no provenance link', async () => {
     mount()
     await screen.findByRole('heading', { level: 1, name: 'orders' })
-    expect(screen.getByText('Created in Agnes.')).toBeTruthy()
+    expect(screen.getByText('Created in Agnes')).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'See the model' })).toBeNull()
   })
 
   it('shows the imported-object note and aside facts for an imported, detached object', async () => {
     mount({ path: '/semantic-layer/acme/metric:revenue' })
     await screen.findByRole('heading', { level: 1, name: 'revenue' })
-    expect(screen.getByText('Imported from dbt — read-only.', { exact: false })).toBeTruthy()
+    expect(screen.getByText('Imported from dbt — read-only', { exact: false })).toBeTruthy()
     const seeModel = screen.getByRole('link', { name: 'See the model' })
     expect(seeModel.getAttribute('href')).toBe('/semantic-layer/acme?tab=metrics')
     const facts = document.querySelector('#slb-model-facts dl')

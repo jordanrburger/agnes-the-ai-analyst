@@ -1,4 +1,4 @@
-import { Badge } from '@keboola/design'
+import { Badge, Link } from '@keboola/design'
 import type { ComponentProps } from 'react'
 import {
   FactList,
@@ -23,61 +23,84 @@ const AI_GROUPS: Array<[keyof NonNullable<SemanticObjectDetail['ai']>, string]> 
   ['warnings', 'Warnings'],
 ]
 
+const CHIP_GROUPS = new Set(['keywords', 'synonyms', 'anti_keywords'])
+
 function roleColor(role: string): BadgeColor {
-  if (role === 'Primary key') return 'blue'
-  if (role === 'Time dimension' || role === 'Dimension') return 'green'
-  return 'gray'
+  if (role === 'Primary key') return 'blue-inverse'
+  if (role === 'Time dimension' || role === 'Dimension') return 'green-inverse'
+  return 'gray-inverse'
+}
+
+function Pill({ color = 'gray-inverse', ...rest }: ComponentProps<typeof Badge>) {
+  return <Badge variant="pill" color={color} {...rest} />
 }
 
 const FIELD_COLUMNS: Column<SemanticFieldRow>[] = [
   { id: 'name', header: 'Name', cell: (f) => f.name },
-  { id: 'type', header: 'Type', cell: (f) => <Badge color="gray">{f.datatype}</Badge> },
+  { id: 'type', header: 'Type', cell: (f) => <Pill>{f.datatype}</Pill> },
   {
     id: 'role',
     header: 'Role',
     cell: (f) => (
-      <Badge color={roleColor(f.role)} data-role-color={roleColor(f.role)}>
+      <Pill color={roleColor(f.role)} data-role-color={roleColor(f.role)}>
         {f.role}
-      </Badge>
+      </Pill>
     ),
   },
   { id: 'description', header: 'Description', cell: (f) => f.description },
 ]
 
+function aiGroupValues(group: string, values: string[]) {
+  if (values.length === 0) {
+    return <span className="tw:text-xs tw:italic tw:text-muted-foreground">None declared.</span>
+  }
+  if (CHIP_GROUPS.has(group)) {
+    return (
+      <span className="tw:flex tw:flex-wrap tw:gap-1">
+        {values.map((value) => (
+          <Pill key={value} color={group === 'anti_keywords' ? 'orange-inverse' : 'gray-inverse'}>
+            {value}
+          </Pill>
+        ))}
+      </span>
+    )
+  }
+  return (
+    <ul className="tw:m-0 tw:pl-4 tw:text-sm tw:text-muted-foreground">
+      {values.map((value) => (
+        <li key={value}>{value}</li>
+      ))}
+    </ul>
+  )
+}
+
 function aiContextSection(detail: SemanticObjectDetail): DetailSection[] {
   const ai = detail.ai
   if (!ai) return []
-  const groups: Fact[] = AI_GROUPS.map(([group, label]) => {
-    const values = ai[group] as string[]
-    return {
-      label,
-      key: group,
-      value:
-        values.length > 0 ? (
-          <ul>
-            {values.map((value) => (
-              <li key={value}>{value}</li>
-            ))}
-          </ul>
-        ) : (
-          'None declared.'
-        ),
-    }
-  })
   return [
     {
       id: 'slb-ai',
       title: 'AI context',
       body: (
-        <>
-          {ai.instructions && <p>{ai.instructions}</p>}
+        <div className="tw:flex tw:flex-col tw:gap-4">
+          {ai.instructions && <p className="tw:m-0">{ai.instructions}</p>}
           {ai.examples.length > 0 && (
-            <p>
+            <p className="tw:m-0">
               <strong>Examples:</strong> {ai.examples.join(' · ')}
             </p>
           )}
-          <FactList facts={groups} />
-        </>
+          <dl
+            className="tw:m-0 tw:grid tw:gap-4"
+            style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}
+          >
+            {AI_GROUPS.map(([group, label]) => (
+              <div key={group} data-ai-group={group} className="tw:flex tw:flex-col tw:gap-2">
+                <dt className="tw:text-xs tw:font-semibold">{label}</dt>
+                <dd className="tw:m-0">{aiGroupValues(group, ai[group] as string[])}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
       ),
     },
   ]
@@ -126,7 +149,7 @@ function metricSections(detail: SemanticObjectDetail): DetailSection[] {
           {metric.expressions.length > 0 ? (
             metric.expressions.map((e, i) => (
               <div key={i}>
-                <Badge color="gray">{e.dialect}</Badge>
+                <Pill>{e.dialect}</Pill>
                 <pre className={EXPRESSION}>{e.expression}</pre>
               </div>
             ))
@@ -135,7 +158,7 @@ function metricSections(detail: SemanticObjectDetail): DetailSection[] {
           )}
           {detail.registry_href && (
             <p>
-              <a href={detail.registry_href}>Open in the metric registry →</a>
+              <Link href={detail.registry_href}>Open in the metric registry →</Link>
             </p>
           )}
         </>
@@ -151,7 +174,7 @@ function datasetLink(
   modelId?: string,
 ) {
   return linked ? (
-    <a href={datasetObjectHref(detail.slug, name, modelId)}>{name}</a>
+    <Link href={datasetObjectHref(detail.slug, name, modelId)}>{name}</Link>
   ) : (
     <span>{name}</span>
   )
@@ -193,14 +216,14 @@ function constraintSections(detail: SemanticObjectDetail): DetailSection[] {
       body: (
         <>
           <p>
-            <Badge
-              color={isError ? 'red' : 'orange'}
+            <Pill
+              color={isError ? 'orange-inverse' : 'amber-inverse'}
               data-severity={isError ? 'error' : 'warning'}
               title={tip}
               aria-label={tip}
             >
               {constraint.severity || 'warning'}
-            </Badge>{' '}
+            </Pill>{' '}
             · {constraint.constraint_type || '—'}
           </p>
           <pre className={EXPRESSION}>{constraint.rule}</pre>
@@ -252,14 +275,17 @@ function modelFacts(detail: SemanticObjectDetail, modelId?: string): Fact[] {
   facts.push(
     {
       label: 'Model',
-      value: <a href={modelRootHref(detail.slug, modelId)}>{detail.model_name}</a>,
+      value: <Link href={modelRootHref(detail.slug, modelId)}>{detail.model_name}</Link>,
     },
     {
       label: 'Sync',
       value: (
-        <Badge color={detached ? 'orange' : 'green'} data-sync={detached ? 'detached' : 'synced'}>
+        <Pill
+          color={detached ? 'amber-inverse' : 'green-inverse'}
+          data-sync={detached ? 'detached' : 'synced'}
+        >
           {detached ? 'Detached' : 'Synced'}
-        </Badge>
+        </Pill>
       ),
     },
   )
@@ -281,9 +307,9 @@ export function asideSections(isAdmin: boolean, modelId?: string) {
         title: 'Manage this model',
         meta: 'Admin',
         body: (
-          <a href="/admin/semantic-layer">
+          <Link href="/admin/semantic-layer">
             Semantic layer health <span aria-hidden="true">→</span>
-          </a>
+          </Link>
         ),
       })
     }
