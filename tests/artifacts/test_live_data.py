@@ -101,6 +101,9 @@ class FakeCatalog:
     def list_all(self):
         return CATALOG
 
+    def list_by_source(self, source_type):
+        return [r for r in self.list_all() if r.get("source_type") == source_type]
+
 
 class FakeUsers:
     def __init__(self) -> None:
@@ -228,10 +231,10 @@ def access() -> FakeAccess:
 
 
 @pytest.fixture
-def live(repos, store, runner, cache, limits, audience, access):
+def live(repos, store, runner, cache, limits, audience, access, monkeypatch):
     from src.artifacts.live_data import LiveDataService
 
-    return LiveDataService(
+    service = LiveDataService(
         repo=repos["pub"],
         data_repo=repos["data"],
         store=store,
@@ -243,6 +246,8 @@ def live(repos, store, runner, cache, limits, audience, access):
         audience_check=audience.covers,
         table_access=access.can_read,
     )
+    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: service.catalog)
+    return service
 
 
 def _artifact(svc, repos, *, mode: str, queries=QUERIES, **settings) -> dict:
@@ -1440,6 +1445,9 @@ _BQ_TABLE_MODE = {"web_sessions": "service", "mat_sessions": "service"}
 
 
 class BigQueryCatalog:
+    def list_by_source(self, source_type):
+        return [r for r in self.list_all() if r.get("source_type") == source_type]
+
     def list_all(self):
         return [
             {"id": "orders", "query_mode": "local", "source_type": "keboola"},
@@ -1488,7 +1496,6 @@ def _refresh_counter(repos, artifact_id):
 @pytest.fixture
 def bq_passthrough(live, monkeypatch):
     import src.source_access.session_origin as so
-    from src.source_access import modes
 
     live._catalog = BigQueryCatalog()
     _set_table_modes(monkeypatch, web_sessions="passthrough", mat_sessions="passthrough")
