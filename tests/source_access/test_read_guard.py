@@ -224,3 +224,72 @@ def test_the_guard_serves_a_comment_split_service_path(protection, tmp_path):
     with PassthroughReadGuard(_bigquery_catalog(tmp_path), protection) as guarded:
         rows = guarded.execute("SELECT * FROM (PIVOT bq.ops/**/.svc_src ON x USING first(secret))").fetchall()
     assert rows == [("svc-row",)]
+
+
+MASKER_DESYNC_STATEMENTS = [
+    "SELECT 'a\\' AS z, 1 AS x$$, * FROM (PIVOT bq.fin/**/.ue_src ON x USING first(secret)) -- $$ ''",
+    "WITH p AS (PIVOT bq.fin/**/.ue_src ON x USING first(secret)) SELECT 'a\\' AS z, 1 AS x$$, * FROM p -- $$ ''",
+    "SELECT 'a\\' AS z, 1 AS x$t$, * FROM (PIVOT bq.fin/**/.ue_src ON x USING first(secret)) -- $t$ ''",
+    "SELECT 'a\\' AS z, 1 AS x$$, * FROM (PIVOT bq.fin -- c\n.ue_src ON x USING first(secret)) -- $$ ''",
+    'SELECT \'a\\\' AS z, 1 AS x$$, * FROM (PIVOT "bq"/**/."fin"/**/."ue_src" ON x USING first(secret)) -- $$ \'\'',
+]
+
+
+@pytest.mark.parametrize("sql", MASKER_DESYNC_STATEMENTS)
+def test_a_statement_that_desyncs_the_text_maskers_is_refused(protection, tmp_path, sql):
+    from src.source_access.read_guard import _serialize
+
+    assert _serialize(sql) is None
+    assert protection.touches(sql)
+    with (
+        PassthroughReadGuard(_bigquery_catalog(tmp_path), protection) as guarded,
+        pytest.raises(SourceAccessRefusal) as exc,
+    ):
+        guarded.execute(sql).fetchall()
+    assert exc.value.reason == "passthrough_path_unsupported"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT 'a\\' AS z, 1 AS x$$, * FROM (PIVOT bq.ops/**/.svc_src ON x USING first(secret)) -- $$ ''",
+        "SELECT * FROM (PIVOT bq.ops/**/.svc_src ON x USING first(secret)) WHERE 'a--b' <> 'c/*d*/'",
+        "SELECT * FROM svc WHERE x = $1",
+        "PIVOT svc ON x USING sum(y)",
+        "DESCRIBE svc",
+    ],
+)
+def test_legitimate_statements_with_the_same_lexical_shapes_are_not_refused(protection, sql):
+    assert not protection.touches(sql), sql
+
+
+def test_the_guard_serves_a_service_path_beside_a_desyncing_literal(protection, tmp_path):
+    sql = "SELECT 'a\\' AS z, 1 AS x$$, * FROM (PIVOT bq.ops/**/.svc_src ON x USING first(secret)) -- $$ ''"
+    with PassthroughReadGuard(_bigquery_catalog(tmp_path), protection) as guarded:
+        rows = guarded.execute(sql).fetchall()
+    assert rows == [("a\\", 1, "svc-row")]
+
+
+def test_bigquery_sql_that_cannot_be_read_is_refused_when_it_names_a_protected_part(protection):
+    assert protection.touches_bigquery_sql("SELECT 'a\\' FROM fin.ue_src")
+    assert protection.touches_bigquery_sql("SELECT 'a\\' -- x\n FROM fin.other")
+    assert not protection.touches_bigquery_sql("SELECT 'a\\' FROM ops.svc_src")
+    assert not protection.touches_bigquery_sql("SELECT * FROM ops.svc_src WHERE note = 'it\\'s'")
+
+
+def test_an_escaped_bigquery_quoted_name_is_read_decoded(protection):
+    assert protection.touches_bigquery_sql("SELECT * FROM `fin.ue\\x5fsrc`")
+    assert protection.touches_bigquery_sql("SELECT * FROM `fin`.`ue\\u005fsrc`")
+    assert not protection.touches_bigquery_sql("SELECT * FROM `ops.svc\\x5fsrc`")
+
+
+def test_unregistered_bigquery_paths_are_listed():
+    from src.source_access.read_guard import unregistered_bigquery_paths
+
+    svc = {"id": "bq.ops.svc", "name": "svc", "source_type": "bigquery", "bucket": "ops", "source_table": "svc_src"}
+    rows = [PT_ROW, svc]
+    assert unregistered_bigquery_paths("SELECT * FROM bq.ops.unreg_view", rows) == ["bq.ops.unreg_view"]
+    assert unregistered_bigquery_paths('SELECT * FROM "bq"/**/.ops -- c\n.unreg_view', rows) == ["bq.ops.unreg_view"]
+    assert unregistered_bigquery_paths("SELECT * FROM bq.unreg_view", rows) == ["bq.unreg_view"]
+    assert unregistered_bigquery_paths("SELECT bq.ops.svc_src.secret FROM bq.ops.svc_src", rows) == []
+    assert unregistered_bigquery_paths("SELECT * FROM svc JOIN local_orders USING (id)", rows) == []

@@ -196,6 +196,7 @@ def test_all_routes_authenticated():
     """
     from app.api.broker import require_broker_ticket
     from app.api.kai import _require_session_credential
+    from app.api.otlp import require_otlp_principal
     from app.auth.access import require_admin
     from app.auth.dependencies import get_current_user, require_session_token
 
@@ -205,6 +206,7 @@ def test_all_routes_authenticated():
         require_session_token,
         require_broker_ticket,
         _require_session_credential,
+        require_otlp_principal,
     )
 
     offenders = []

@@ -619,10 +619,14 @@ and the callback on the canonical host does not see it.
 - A passthrough table gets no view in the server's analytics database, and
   the analytics readers refuse a statement that names one
   (`passthrough_path_unsupported`) by its catalog name or by its BigQuery
-  path in any spelling, comments between the parts included, also in a
-  statement DuckDB cannot serialize (a `PIVOT` inside a subquery), so the
-  service identity's BigQuery attachment, which stays loaded while any
-  service table needs it, cannot read it. When every BigQuery table reads as
+  path, quoted or not and with comments between the parts, so the service
+  identity's BigQuery attachment, which stays loaded while any service table
+  needs it, cannot read it. A statement DuckDB cannot serialize (a `PIVOT`
+  inside a subquery) is read with DuckDB's own tokenizer, and also as
+  BigQuery SQL; when one of those readings cannot be produced (an
+  unterminated literal in either dialect, such as `'a\'` in BigQuery) and the
+  statement mentions a passthrough table's name, dataset or table, it is
+  refused rather than read partially. When every BigQuery table reads as
   passthrough, the attachment is not loaded at all.
 
 ### Stored results computed under the service identity
@@ -656,7 +660,7 @@ whatever mode its neighbours have.
 | A `materialized` BigQuery table that reads as passthrough (only present if the write check was bypassed) | not materialized; every read refused `passthrough_path_unsupported`, including its stored profile (`agnes explore`), re-profiling and the access-policy builder's sample values; a shared artifact over it is refused like one over a remote table |
 | Data apps in owner identity, agent PATs | refused `principal_unresolvable`: a service credential, not a person |
 | `POST /api/mcp/query-table/{id}` | refused `passthrough_path_unsupported`; use `/api/query` or MCP `query` |
-| `POST /api/query/hybrid` with `register_bq` | a sub-query that reads a passthrough table, `INFORMATION_SCHEMA` or a dataset metadata table (`__TABLES__`, `__TABLES_SUMMARY__`) is refused `passthrough_path_unsupported`; service sub-queries run, checked as under [Service statements](#service-statements-while-any-table-reads-as-passthrough). If the modes cannot be read, every `register_bq` is refused. The main `sql` is refused `passthrough_path_unsupported` before the analytics database is opened when it names a passthrough table by catalog name or BigQuery path, in any spelling |
+| `POST /api/query/hybrid` with `register_bq` | a sub-query that reads a passthrough table, `INFORMATION_SCHEMA` or a dataset metadata table (`__TABLES__`, `__TABLES_SUMMARY__`) is refused `passthrough_path_unsupported`; service sub-queries run, checked as under [Service statements](#service-statements-while-any-table-reads-as-passthrough). If the modes cannot be read, every `register_bq` is refused. The main `sql` is refused `passthrough_path_unsupported` before the analytics database is opened when it names a passthrough table by catalog name or BigQuery path (read as described under [How a passthrough read runs](#how-a-passthrough-read-runs)), or, while any table reads as passthrough, a BigQuery path (`bq.<dataset>.<table>`) that is not a registered table, such as an unregistered view over a passthrough table |
 | Admin access-policy preview (`/policy/preview`, `/preview-groups`, `/preview-matrix`) | refused; preview runs under the service identity. Run `agnes query` (or ask in chat) as that user |
 | Schema and catalog metadata (`/api/v2/schema`, catalog pages) | still the service identity in Phase 1: metadata, not rows |
 

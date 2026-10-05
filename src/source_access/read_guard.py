@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import contextlib
 import json
 import re
 import threading
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Self
 
@@ -23,6 +22,7 @@ _CHAIN = re.compile(rf"(?:{_PART})(?:\s*\.\s*(?:{_PART}))*")
 _SPLIT_PART = re.compile(_PART)
 _SQL_TAKING_FUNCTIONS = frozenset({"query", "query_table"})
 _BIGQUERY_CATALOGS = frozenset({"bigquery", "bq"})
+_CATALOG_WORD = re.compile(r"\b(?:bq|bigquery)\b", re.IGNORECASE)
 
 _PARSE_LOCK = threading.Lock()
 _PARSE_CONN: Any = None
@@ -38,20 +38,32 @@ def _parse_connection() -> Any:
     return _PARSE_CONN
 
 
+_BIGQUERY_ESCAPE = re.compile(
+    r"\\(?:[xX]([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|([0-7]{3})|(.))", re.DOTALL
+)
+_BIGQUERY_SIMPLE_ESCAPES = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
+
+
+def _decode_bigquery_escape(match: re.Match[str]) -> str:
+    hex_code, short, long, octal, other = match.groups()
+    if other is not None:
+        return _BIGQUERY_SIMPLE_ESCAPES.get(other, other)
+    value = int(hex_code or short or long, 16) if octal is None else int(octal, 8)
+    return chr(value) if value <= 0x10FFFF else match.group(0)
+
+
+def _decode_bigquery_escapes(text: str) -> str:
+    return _BIGQUERY_ESCAPE.sub(_decode_bigquery_escape, text) if "\\" in text else text
+
+
 def _unquote(part: str) -> list[str]:
     if part.startswith('"') and part.endswith('"') and len(part) >= 2:
         return [part[1:-1].replace('""', '"').lower()]
     if part.startswith("`") and part.endswith("`") and len(part) >= 2:
-        return [p.strip().lower() for p in part[1:-1].split(".") if p.strip()]
+        return [p.strip().lower() for p in _decode_bigquery_escapes(part[1:-1]).split(".") if p.strip()]
     if part.startswith("[") and part.endswith("]") and len(part) >= 2:
         return [part[1:-1].lower()]
     return [part.lower()]
-
-
-def _duckdb_comments_blanked(text: str) -> str:
-    from app.api.query import _scan_and_mask_sql
-
-    return _scan_and_mask_sql(text, mask_comments=True, strict=False, mask_literals=False)
 
 
 def _bigquery_comments_blanked(text: str) -> str:
@@ -60,28 +72,138 @@ def _bigquery_comments_blanked(text: str) -> str:
     return mask_engine_sql(text, dialect="bigquery", mask_literals=False, mask_identifiers=False)
 
 
-def _readings(text: str) -> Iterator[str]:
-    yield text
-    for blank in (_duckdb_comments_blanked, _bigquery_comments_blanked):
-        masked = text
-        with contextlib.suppress(ValueError):
-            masked = blank(text)
-        if masked != text:
-            yield masked
+_TOKEN_WORD = re.compile(r"[\w$]+")
+_NAME_TOKENS = frozenset({"identifier", "keyword"})
+_NESTED_STRING_DEPTH = 3
 
 
-def _chains(text: str) -> Iterator[list[str]]:
-    for reading in _readings(text):
-        yield from _reading_chains(reading)
+@dataclass
+class _Reading:
+    chains: list[list[str]] = field(default_factory=list)
+    complete: bool = True
 
 
-def _reading_chains(text: str) -> Iterator[list[str]]:
+def _token_kind(kind: Any) -> str:
+    return str(getattr(kind, "name", kind)).rsplit(".", 1)[-1].lower()
+
+
+def _quoted_identifier(slice_: str) -> str | None:
+    i, n = 1, len(slice_)
+    while i < n:
+        if slice_[i] == '"':
+            if i + 1 < n and slice_[i + 1] == '"':
+                i += 2
+                continue
+            return slice_[1:i].replace('""', '"').lower()
+        i += 1
+    return None
+
+
+def _token_name(slice_: str) -> str | None:
+    if slice_.startswith('"'):
+        return _quoted_identifier(slice_)
+    word = _TOKEN_WORD.match(slice_)
+    return word.group(0).lower() if word else None
+
+
+def _string_body(slice_: str) -> str | None:
+    if slice_[:1] in ("E", "e") and slice_[1:2] == "'":
+        return _single_quoted(slice_[1:], backslash=True)
+    if slice_.startswith("'"):
+        return _single_quoted(slice_, backslash=False)
+    if slice_.startswith("$"):
+        close = slice_.find("$", 1)
+        if close == -1:
+            return None
+        delimiter = slice_[: close + 1]
+        end = slice_.find(delimiter, close + 1)
+        return slice_[close + 1 : end] if end != -1 else None
+    return None
+
+
+def _single_quoted(slice_: str, *, backslash: bool) -> str | None:
+    out: list[str] = []
+    i, n = 1, len(slice_)
+    while i < n:
+        ch = slice_[i]
+        if backslash and ch == "\\" and i + 1 < n:
+            out.append(slice_[i + 1])
+            i += 2
+            continue
+        if ch == "'":
+            if i + 1 < n and slice_[i + 1] == "'":
+                out.append("'")
+                i += 2
+                continue
+            return "".join(out)
+        out.append(ch)
+        i += 1
+    return None
+
+
+def _duckdb_token_reading(text: str, depth: int) -> _Reading:
+    reading = _Reading()
+    try:
+        tokens = duckdb.tokenize(text)
+    except (duckdb.Error, ValueError, TypeError, RuntimeError):
+        reading.complete = False
+        return reading
+    chain: list[str] = []
+    joined = False
+    for index, (offset, kind) in enumerate(tokens):
+        end = tokens[index + 1][0] if index + 1 < len(tokens) else len(text)
+        slice_ = text[offset:end]
+        token = _token_kind(kind)
+        if token in _NAME_TOKENS and (name := _token_name(slice_)) is not None:
+            if chain and not joined:
+                reading.chains.append(chain)
+                chain = []
+            chain.append(name)
+            joined = False
+            continue
+        if token == "operator" and slice_.startswith(".") and chain:
+            joined = True
+            continue
+        if token == "operator" and slice_.startswith("`"):
+            continue
+        if chain:
+            reading.chains.append(chain)
+        chain, joined = [], False
+        if token == "string_const" and depth < _NESTED_STRING_DEPTH:
+            body = _string_body(slice_)
+            if body is None:
+                reading.complete = False
+            else:
+                nested = _read(body, depth + 1)
+                reading.chains.extend(nested.chains)
+                reading.complete = reading.complete and nested.complete
+    if chain:
+        reading.chains.append(chain)
+    return reading
+
+
+def _regex_chains(text: str) -> list[list[str]]:
+    chains: list[list[str]] = []
     for match in _CHAIN.finditer(text):
         parts: list[str] = []
         for raw in _SPLIT_PART.findall(match.group(0)):
             parts.extend(_unquote(raw))
         if parts:
-            yield parts
+            chains.append(parts)
+    return chains
+
+
+def _read(text: str, depth: int = 0) -> _Reading:
+    reading = _duckdb_token_reading(text, depth)
+    reading.chains.extend(_regex_chains(text))
+    try:
+        blanked = _bigquery_comments_blanked(text)
+    except ValueError:
+        reading.complete = False
+    else:
+        if blanked != text:
+            reading.chains.extend(_regex_chains(blanked))
+    return reading
 
 
 def _registry_targets(row: Mapping[str, Any]) -> set[tuple[str, str]]:
@@ -151,7 +273,19 @@ class PassthroughProtection:
         return any((parts[i], parts[i + 1]) in self.paths for i in range(len(parts) - 1))
 
     def _text_hit(self, text: str, *, by_name: bool) -> bool:
-        return any(self._chain_hit(parts, by_name=by_name) for parts in _chains(text))
+        reading = _read(text)
+        if any(self._chain_hit(parts, by_name=by_name) for parts in reading.chains):
+            return True
+        return not reading.complete and self._mentioned(text, by_name=by_name)
+
+    def _mentioned(self, text: str, *, by_name: bool) -> bool:
+        if self.unresolved:
+            return True
+        words = {part for path in self.paths for part in path}
+        if by_name:
+            words |= self.names
+        lowered = {text.lower(), _decode_bigquery_escapes(text).lower()}
+        return any(word and word in candidate for word in words for candidate in lowered)
 
     def touches_bigquery_sql(self, sql: str) -> bool:
         return self.unresolved or (bool(self) and self._text_hit(sql, by_name=False))
@@ -337,6 +471,24 @@ def rows_named_by(sql: str, rows: Iterable[Mapping[str, Any]]) -> list[Mapping[s
         hit = named._tree_hit(document) if document is not None else named._text_hit(sql, by_name=True)
         if hit:
             found.append(row)
+    return found
+
+
+def unregistered_bigquery_paths(sql: str, rows: Iterable[Mapping[str, Any]]) -> list[str]:
+    registered: set[tuple[str, str]] = set()
+    for row in rows:
+        registered |= _registry_targets(row)
+    reading = _duckdb_token_reading(sql, _NESTED_STRING_DEPTH)
+    found: list[str] = []
+    for parts in reading.chains:
+        if len(parts) < 2 or parts[0] not in _BIGQUERY_CATALOGS:
+            continue
+        if len(parts) < 3 or (parts[1], parts[2]) not in registered:
+            spelled = ".".join(parts[:3])
+            if spelled not in found:
+                found.append(spelled)
+    if not reading.complete and not found and _CATALOG_WORD.search(sql):
+        found.append("an unreadable statement naming a BigQuery catalog")
     return found
 
 

@@ -984,6 +984,26 @@ def test_session_start_relogin_keeps_credential_stage_errors_without_auth_troubl
     assert "- pull:" in ctx
 
 
+def test_session_start_relogin_clears_a_private_removal_the_expired_token_blocked(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
+    removal = {"stage": "private-removal", "status": "error", "detail": "1 private session(s) still on the server"}
+    _write_update_log(tmp_path, _entry(steps=[*_EXPIRED_RUN, removal]))
+    ctx = _session_start(monkeypatch, token=_jwt(90), written="after")
+    assert "private-removal" not in ctx
+
+
+def test_session_start_keeps_a_private_removal_failure_without_auth_trouble(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
+    removal = {"stage": "private-removal", "status": "error", "detail": "1 private session(s) still on the server"}
+    _write_update_log(tmp_path, _entry(steps=[removal]))
+    ctx = json.loads(_session_start(monkeypatch, token=_jwt(90), written="after"))["hookSpecificOutput"][
+        "additionalContext"
+    ]
+    assert "- private-removal: a private session is still on the server" in ctx
+
+
 def test_session_start_rereads_token_expiry_the_report_predates(tmp_path, monkeypatch):
     # Monday's report: "renew-soon, 1 day". Wednesday's session: the token is
     # dead, so this is a sync failure with the login remedy, not a warning.

@@ -371,6 +371,7 @@
     {{ ds.tabs(items=[
          {'label': 'Artifacts', 'href': '/artifacts', 'active': True},
          {'label': 'Design systems (' ~ design_systems_count ~ ')', 'href': '/artifacts/design-systems', 'active': False},
+         {'label': 'Content systems (' ~ (content_systems | length) ~ ')', 'href': '/artifacts/content-systems', 'active': False},
        ], aria_label='Artifacts sections') }}
   </div>
   {{ ds.button('New artifact', variant='primary', id='pub-new-btn') }}

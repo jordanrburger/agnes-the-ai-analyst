@@ -67,6 +67,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "0184_source_user_credentials, A3 ratchet); the gate resolves before the missing "
         "code/state is reported, so DuckDB answers 501 where Postgres redirects to the banner"
     ),
+    "GET /api/admin/telemetry/ingest": (
+        "reads client_sessions / client_identities, PG-only tables (0197_client_sessions, A3 ratchet)"
+    ),
+    "GET /api/admin/telemetry/identities": (
+        "reads client_sessions / client_identities, PG-only tables (0197_client_sessions, A3 ratchet)"
+    ),
     "GET /api/admin/processes/restarts": (
         "process_restart_requests_repo() is PG-only (0174_process_restart_requests, spec "
         "2026-09-29, A3 ratchet) -- DuckDB has no implementation to resolve; see "

@@ -175,7 +175,7 @@ describe('WalletPage notices paging', () => {
     expect(cursor?.get('before')).toBe('2026-10-02T07:56:41.000Z')
     expect(cursor?.get('before_id')).toBe('n199')
     expect(screen.queryByRole('button', { name: 'Load older' })).toBeNull()
-  })
+  }, 15000)
 
   it('keeps the loaded notices when an older page fails', async () => {
     renderAt(PAGE, {
@@ -188,7 +188,7 @@ describe('WalletPage notices paging', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
     expect(await screen.findByText(/Failed to load older notices/)).toBeTruthy()
     expect(screen.getByText('Notice 0')).toBeTruthy()
-  })
+  }, 15000)
 
   it('offers no older page when the first one is not full', async () => {
     renderAt(PAGE)

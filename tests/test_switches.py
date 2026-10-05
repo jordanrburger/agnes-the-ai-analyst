@@ -512,6 +512,23 @@ def test_artifacts_switch_is_locked_and_restart_effect():
     assert s.editable is False and "artifacts.host" in s.lock_reason
 
 
+class TestChatDataOverviewSwitch:
+    def test_is_registered_off_by_default_and_live(self):
+        from app.switches import get_switch
+
+        sw = get_switch("chat_data_overview")
+        assert sw.config_keys == ("features", "chat_data_overview")
+        assert sw.default is False
+        assert sw.kind == "bool"
+        assert sw.effect == "live"
+        assert sw.editable is True
+
+    def test_has_no_environment_override(self):
+        from app.switches import get_switch
+
+        assert get_switch("chat_data_overview").env_var == ""
+
+
 class TestChatUserMemorySwitch:
     def test_is_registered_off_by_default_live_and_without_an_env_override(self):
         from app.switches import get_switch

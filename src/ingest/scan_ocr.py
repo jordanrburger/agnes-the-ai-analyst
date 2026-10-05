@@ -886,7 +886,14 @@ def _resolved_provider_and_region() -> tuple[str, Optional[str]]:
     from connectors.llm.factory import vertex_config_or_none
 
     vertex = vertex_config_or_none()
-    return provider, (vertex[1] if vertex else None)
+    if vertex is None:
+        return provider, None
+    from connectors.llm.vertex_provider import vertex_region_for_model
+
+    try:
+        return provider, vertex_region_for_model(default_model(), vertex[1])
+    except ValueError:
+        return provider, vertex[1]
 
 
 def _is_retryable(exc: BaseException) -> bool:

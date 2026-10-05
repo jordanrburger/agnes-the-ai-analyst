@@ -491,6 +491,9 @@ def run_processor(
             read_at=read_at,
             version=processor_version,
         )
+        if not jsonl_path.exists():
+            _purge_vanished(session_key)
+            continue
         stats["processed"] += 1
         stats["items_extracted"] += result.items_count
 
@@ -535,6 +538,12 @@ def _resolve_session_path(dir_name: str, filename: str) -> Path | None:
         if candidate.is_file():
             return candidate
     return None
+
+
+def _purge_vanished(session_key: str) -> None:
+    from src.session_purge import purge_session_files
+
+    purge_session_files([session_key])
 
 
 def process_single_session(dir_name: str, filename: str) -> bool:
@@ -631,6 +640,8 @@ def process_single_session(dir_name: str, filename: str) -> bool:
             read_at=read_at,
             version=processor_version,
         )
+        if not path.exists():
+            _purge_vanished(session_key)
         logger.info("One-shot usage processing: %s (%d items)", session_key, result.items_count)
         return True
     except Exception:
