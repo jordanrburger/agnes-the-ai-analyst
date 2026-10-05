@@ -80,13 +80,12 @@ request was declined" without reviewer identity or reason.
 
 States: `pending` → `approved` | `declined` | `resolved` (access arrived by
 another route — group, audience change, direct share) | `cancelled` (artifact
-trashed/purged, requester deactivated) | `withdrawn` (requester).
+trashed/purged, requester deactivated). Withdrawal by the requester is out of scope for v1.
 
 - One pending request per (artifact, requester); a repeat submit returns the
   existing one and sends nothing.
 - Message is immutable once sent.
-- After decline, a new request is allowed only after 7 days; withdrawal does
-  not reset the cooldown.
+- After decline, a new request is allowed only after 7 days.
 - Rate limits: 150 requests per requester per day; owner notifications capped
   at 20 per owner per day (further requests still persist and show in the
   dialog).
@@ -125,19 +124,19 @@ group grant.
 
 ## Surfaces
 
-- Web: request page (`/artifacts/request-access?share=<share_id>`);
+- Web: request page, a React SPA page (`/artifacts-access?share=<share_id>`);
   "Access requests" panel with Approve/Decline on the artifact detail page,
   linked from notifications.
 - REST: `POST /api/artifacts/access-requests` (by share id),
   `GET /api/artifacts/{id}/access-requests` (owner/Admin),
   `POST /api/artifacts/access-requests/{rid}/approve|decline` (owner/Admin),
-  `POST /api/artifacts/access-requests/{rid}/withdraw` (requester).
+  `GET /api/artifacts/access-requests/mine?share_id=` (requester's page state).
   Request visibility: requester, current owner, Admin.
 - CLI: `agnes artifact access-requests list|approve|decline`.
 - MCP: list/approve/decline for qualifying person credentials only; creating
   a request is exempt (a human action).
 - Audit events registered in `src/audit_events.py`:
-  `artifact.access_request.created|approved|declined|resolved|cancelled|withdrawn`.
+  `artifact.access_request.create|approve|decline|list`.
   Message bodies are excluded from audit and telemetry.
 - User documentation page under `app/user_docs/` and a `changelog.d/`
   fragment; `GLOSSARY.md` entry for "access request".

@@ -179,3 +179,45 @@
 
 - [ ] `source .venv/bin/activate && .venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`, then `--lane fast`.
 - [ ] `/agnes-review`.
+
+---
+
+## Amendments after adversarial review (gpt-6-astra) — these OVERRIDE the task text above
+
+A1. **Feature gate first.** Every new entry point (service `eligible_artifact`, REST router, request page, reader redirect) calls the existing `ensure_artifacts_enabled` (`app/artifacts/access.py:104`) before any lookup. Test `test_disabled_feature_404_everywhere`.
+
+A2. **View-as excluded.** `require_person_credential` does not reject view-as. Request creation, decisions and the request page reject an active view-as session (`_view_as.active_ticket()` on main origin; the reader's own session `read_only`/view-as state on the reader host) with today's 404 (page) / 403 (API). Test `test_view_as_cannot_request_or_decide`.
+
+A3. **No mutation on GET.** `page_state` and `list_requests` are pure projections: they compute effective state (requester already has access → shown as `has_access`/omitted from the pending list; artifact trashed or requester inactive → omitted) without writing. Transitions to `resolved`/`cancelled` happen only inside `approve`/`decline`. Add cookie-auth POST tests proving the CSRF/origin middleware (`app/middleware/csrf_origin.py`) rejects a cross-origin POST to the new routes.
+
+A4. **Audience check is for the full resulting set.** Approval calls `audience_ok(artifact, user_ids=<all retained direct grantee ids> + [requester])`. Better: extract the sharing write path in `app/api/sharing.py` (`_validate_and_write_artifact_shares`, ~:686) into a reusable function `add_artifact_user_grant(artifact_id: str, user_id: str, level: str, *, actor: dict) -> GrantDiff` that runs under the same reach lock, re-checks owner/Admin live (as `sharing.py:716` does), guards audience, writes and bumps generation in one transaction; the service's approve uses it (passing the open connection or a callback for the request transition so grant + transition commit together). The PUT route keeps its behaviour.
+
+A5. **Order of checks in decisions:** load request → authorize decider (current owner or Admin; else 404 `not_found`, no state hint) → under the lock re-read artifact/requester/access → if closed-by-reality, transition to `cancelled`/`resolved` and **commit**, then return 409 `request_closed` (do not raise inside the transaction that holds the transition). A failed `transition()` (already decided) always yields 409 `request_closed`, including on the "already has access" branch. `decline` applies the same reconciliation.
+
+A6. **Split lookup from eligibility.** `resolve_link(share_id) -> dict | None` (gate + current share id + not trashed) and `request_eligible(artifact, user) -> bool` (person, active, not view-as, `reader_level(user, artifact) is None` — use `app.artifacts.reader_auth.reader_level`, which includes public-link readability, not `effective_level`). The page shows `has_access` (→ redirect to reader URL) for existing readers.
+
+A7. **Reader-host redirect needs route handling.** `HandoffRequired` renders a 401 sign-in page, not a redirect (`app/api/artifacts_reader.py:433`). Add a dedicated exception (e.g. `AccessRequestable(share_id)`) raised from `_credentials` and handled in `_ReaderRoute` only for the document routes `/p/{share_id}` and `/p/{share_id}/review` (GET) as a 302 to `{main_origin()}/artifacts-access?share=…`; every other reader route (raw, meta, data, frame, export, source) keeps `NotFound`. Test both.
+
+A8. **Explicit error translation.** The new REST router catches `ArtifactError` and maps it with the existing `_translate` (`app/api/artifacts.py:118`) — import or reuse, never assume a global handler. Test that 404/409/422/429 come back typed, not 500.
+
+A9. **Route order.** Register the access-request API router before `app/api/artifacts.py`'s router (its `/api/artifacts/{artifact_id}` would swallow `/api/artifacts/access-requests`); test through the full app.
+
+A10. **The request page is a React SPA page** (rule: new pages are React, `"spa": true, "legacy": false`, no Jinja twin, no new global JS/CSS under `app/web/static/`). Path **`/artifacts-access?share=<share_id>`** (avoids `/artifacts/{artifact_id}`), file route under `web/src/routes/`, entry in `web/spa-routes.json`; follow `docs/frontend-spa.md` and the `artifacts-preview` route as the pattern (incl. its test file). Handoff and reader redirect target this path. Anonymous handling and 404 rendering follow whatever the SPA shell does for authenticated pages; a 404 from the state endpoint renders the shell's standard not-found view. Remove `app/web/templates/artifact_request_access.html` and `app/web/static/js/artifact_request_access.js` from Task 5. `Cache-Control: no-store` + `Referrer-Policy: no-referrer` on the state endpoint response and, if the shell allows per-route headers, on the page.
+
+A11. **Detail panel stays Jinja** but adds no new static file: its script lives inside `artifact_detail.html`'s existing page script/`head_extra` block. Check `web/mirrors.json` first.
+
+A12. **Notification reloads ownership.** `notify_owner(request_id: str) -> None` reloads request, artifact (current `owner_user_id`) and requester right before sending; skips if the request is no longer pending.
+
+A13. **Chat delivery without links/unfurls.** Neutralise also bare domains (insert a zero-width space before every `.` in tokens that look like `word.tld`), and send Slack with `unfurl_links=False, unfurl_media=False` and Slack-escaped text; if the shared sender (`services/slack_bot/sender.py:129`) cannot pass those flags, extend it with optional keyword parameters (default unchanged). Test asserts on the outgoing transport payload.
+
+A14. **Owner listing filtered in SQL.** Repo `list(*, owner_user_id: str | None, artifact_id: str | None, status: str, limit: int, offset: int)` joins `artifacts` and filters `artifacts.owner_user_id = :owner` before `LIMIT`; Admin passes `owner_user_id=None`.
+
+A15. **Endpoint obligations (CONTRIBUTING.md sync-map):** `response_model` on every route; `tests/test_endpoints_smoke.py` coverage on both backends (DuckDB → typed 501); `docs/api-reference.md` updated (not conditional); OpenAPI snapshot regenerated if the repo keeps one; CLI mutation parity cases. Tasks 4 and 7 are executed together as one unit so `test_documentation_api_triple_surface.py` is green at the end of the unit.
+
+A16. **Cut `withdraw` from v1** (route, CLI, status). Status set: `pending|approved|declined|resolved|cancelled`. Keep `GET /api/artifacts/access-requests/mine?share_id=` (the SPA page needs its state); classify it in `_EXEMPT` as "requester's own browser-flow state; no CLI/MCP by design". Classification is path-based: `POST`+`GET /api/artifacts/access-requests` share one `_COHORT` entry (`artifact access-requests list`, `artifact_access_requests`).
+
+A17. **List reads are audited.** `GET /api/artifacts/access-requests` → new action `artifact.access_request.list` (ids only) in `CATALOG` and `READ_POSTURE`; matching `MCP_TOOL_POSTURE` for the MCP list tool.
+
+A18. **Real concurrency test.** `test_approve_preserves_concurrent_grant` runs approve and a sharing PUT on two threads with a barrier (pattern: `tests/db_pg/test_artifacts_reach_races_pg.py`) and asserts both grants survive; same for approve vs ownership transfer.
+
+Execution units (sequential, same branch): U1 = Tasks 1-3; U2 = Tasks 4+7; U3 = Task 5; U4 = Tasks 6+8.
