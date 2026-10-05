@@ -45,6 +45,12 @@ ALLOWLIST: dict[tuple[str, str, str], str] = {
         "policied jobs-API path gated inside _execute_policied_remote_bq, gated by the two-layer service-statement classifier: no passthrough object named in the parsed text, no passthrough base table in BigQuery's dry run (src/source_access/bq_references.py)"
     ),
     ("app/api/sync.py", "_run_sync", "get_bq_access"): "orchestrator rebuild, service identity",
+    ("app/chat/data_overview_source.py", "_columns_for", "get_bq_access"): (
+        "chat data overview schema; _detailed skips a passthrough, withheld-materialized or unresolvable BigQuery "
+        "row before reaching it (tests/test_chat_data_overview_source.py::"
+        "test_passthrough_withholds_bigquery_columns_without_a_service_schema_read, "
+        "test_an_unresolvable_enforcement_mode_withholds_bigquery_columns)"
+    ),
     ("app/api/v2_sample.py", "_fetch_bq_sample", "bigquery_query("): (
         "server-built SELECT over one row's own physical target; build_sample runs the two-layer service-statement "
         "classifier on that exact text first (src/source_access/bq_references.py)"
