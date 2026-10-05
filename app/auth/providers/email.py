@@ -450,6 +450,9 @@ async def verify_magic_link_get(
     from app.auth._common import safe_next_path
 
     target = safe_next_path(next, user_id=user["id"])
+    from app.api.source_credentials import sign_in_landing
+
+    target = await sign_in_landing(request, user["id"], target, provider="email")
     response = RedirectResponse(url=target, status_code=302)
     from app.instance_config import session_cookie_domain
 

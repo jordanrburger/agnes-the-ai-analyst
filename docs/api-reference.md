@@ -6541,16 +6541,26 @@ reason (`credential_missing`, `protected_in_source`, …) with its next step:
   302 to Google's consent screen (offline access, PKCE, `login_hint` = your
   email). Without a session it bounces through `/login`. This is the
   `connect_url` a `credential_missing` / `credential_expired` refusal carries.
-  Only `bigquery` in Phase 1 (else 404).
+  Only `bigquery` in Phase 1 (else 404). Lands on `/me/connections` with
+  `connect_error=passthrough_not_enabled` (or `enforcement_unresolvable`) and
+  parks nothing when no BigQuery table reads as passthrough; six starts a
+  minute per person, counted through the coordination backend
+  (`rate_limited`). Optional `next` (a same-origin path, signed into `state`):
+  the callback returns there on success and on every failure instead of
+  `/me/connections`; sign-in through a provider other than Google redirects
+  here with it.
 - `GET /api/source-credentials/callback` — Google's redirect target
   (`<public URL>/api/source-credentials/callback` must be an authorized
   redirect URI of the instance's Google sign-in client). Verifies the signed
   `state` (600 s, bound to the signed-in user) and consumes its single-use
   flow, exchanges the code, and requires the verified id_token `email` to
-  equal your Agnes email (case-insensitive, `email_verified` true). 303 to
+  equal your Agnes email (`email_verified` true; domain exact, non-ASCII in
+  IDNA form, the part before `@` case-insensitive only when ASCII) and the
+  granted scopes to include the BigQuery scope. 303 to
   `/me/connections?connected=bigquery`, or `?connect_error=<code>` with a fixed
   code (`state_invalid`, `flow_consumed`, `session_mismatch`,
-  `identity_mismatch`, `public_url_unset`, …); nothing is stored on failure.
+  `identity_mismatch`, `scope_not_granted`, `public_url_unset`, …); nothing is
+  stored on failure.
 - `GET /api/source-credentials` — `[{"connection", "connected", "status"
   (active|expired|not_connected), "display_key", "updated_at", "required"}]`;
   never token material. CLI `agnes sources status [--json]`, MCP

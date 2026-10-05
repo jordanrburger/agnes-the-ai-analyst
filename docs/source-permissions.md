@@ -489,8 +489,24 @@ BigQuery scope (`access_denied`, `admin_policy_enforced`, `consent_required`
 or `invalid_scope` on the callback, for example when Workspace blocks the
 scope for an untrusted client), Agnes retries the sign-in once with only
 `openid email profile`, so the person still signs in and can connect later.
-A second refusal fails the sign-in as before; the retry never loops. Sign-in revokes nothing. People who sign in another way, and
-anyone reconnecting, use the explicit connect flow:
+A second refusal fails the sign-in as before; the retry never loops. Sign-in
+revokes nothing.
+
+A browser sign-in through any other provider (single sign-on, including the
+Okta preset, Microsoft, Keboola, an email link or a password) continues
+straight into the connect flow below when some BigQuery table reads as
+passthrough (an unresolvable mode does not count) and the person has no
+active BigQuery credential: the sign-in redirects to
+`/api/source-credentials/bigquery/connect?next=<target>`, and the callback
+returns to the original target. Where the Google Workspace domain signs in
+through the same identity provider (for example Google federated to Okta over
+SAML), a person already signed in there reaches Google's consent screen
+without a password. Declining consent, or any failure of the step, lands on
+the original target without a credential; sign-in itself never fails because
+of it. The step is offered once per browser session within ten minutes, so it
+never loops.
+
+Anyone reconnecting, or who skipped that step, uses the explicit connect flow:
 
 - **Web:** [My connections](/me/connections) → the BigQuery card →
   **Connect Google account**. The card shows *Connected*, *Expired* or *Not

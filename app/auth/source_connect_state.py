@@ -19,8 +19,11 @@ def _serializer() -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(get_signing_secret(), salt=_SALT)
 
 
-def sign_connect_state(connection: str, user_id: str, nonce: str) -> str:
-    return _serializer().dumps({"connection": connection, "user_id": user_id, "nonce": nonce})
+def sign_connect_state(connection: str, user_id: str, nonce: str, next_path: str | None = None) -> str:
+    payload = {"connection": connection, "user_id": user_id, "nonce": nonce}
+    if next_path:
+        payload["next"] = next_path
+    return _serializer().dumps(payload)
 
 
 def verify_connect_state(state: str) -> dict[str, str]:
@@ -36,4 +39,8 @@ def verify_connect_state(state: str) -> dict[str, str]:
         value = data.get(key)
         if not isinstance(value, str) or not value:
             raise ConnectStateInvalid(f"state missing {key!r}")
-    return {key: data[key] for key in _REQUIRED_KEYS}
+    verified = {key: data[key] for key in _REQUIRED_KEYS}
+    next_path = data.get("next")
+    if isinstance(next_path, str) and next_path:
+        verified["next"] = next_path
+    return verified

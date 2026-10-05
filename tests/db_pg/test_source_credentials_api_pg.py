@@ -685,3 +685,63 @@ def _assert_all_refused_after_connect(e):
         c.execute(sa.text("DELETE FROM source_oauth_flows"))
     _assert_all_refused(e)
     assert _stored() is not None
+
+
+def _start_with_next(e, next_path):
+    set_bigquery_connection_mode("passthrough")
+    r = e["client"].get(
+        f"/api/source-credentials/{CONN}/connect",
+        params={"next": next_path},
+        headers=_analyst(e),
+        follow_redirects=False,
+    )
+    assert r.status_code == 302, r.text
+    return r.headers["location"]
+
+
+def test_connect_after_sign_in_returns_to_the_original_target(pg):
+    state = _state_of(_start_with_next(pg, "/catalog?q=1"))
+    r = _callback(pg, {"code": "auth-code", "state": state})
+    assert r.status_code == 303
+    assert r.headers["location"] == "/catalog?q=1"
+    assert _stored()["status"] == "active"
+
+
+def test_declined_consent_after_sign_in_lands_on_the_target(pg):
+    state = _state_of(_start_with_next(pg, "/catalog"))
+    r = _callback(pg, {"error": "access_denied", "state": state})
+    assert r.status_code == 303
+    assert r.headers["location"] == "/catalog"
+    assert _stored() is None
+
+
+def test_a_refused_identity_after_sign_in_lands_on_the_target_and_is_audited(pg):
+    pg["google"].claims = {"sub": "s", "email": "someone-else@test.com", "email_verified": True}
+    state = _state_of(_start_with_next(pg, "/catalog"))
+    r = _callback(pg, {"code": "auth-code", "state": state})
+    assert r.headers["location"] == "/catalog"
+    _assert_one_refusal(pg, "identity_mismatch", "analyst1")
+
+
+def test_an_offsite_next_is_dropped(pg):
+    state = _state_of(_start_with_next(pg, "https://evil.example/x"))
+    r = _callback(pg, {"code": "auth-code", "state": state})
+    assert r.headers["location"] == "/me/connections?connected=bigquery"
+
+
+def test_connect_without_passthrough_after_sign_in_lands_on_the_target(pg):
+    r = pg["client"].get(
+        f"/api/source-credentials/{CONN}/connect",
+        params={"next": "/catalog"},
+        headers=_analyst(pg),
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert r.headers["location"] == "/catalog"
+    assert _flows_count() == 0
+
+
+def test_an_unauthenticated_connect_keeps_its_target_through_login(pg):
+    r = pg["client"].get(f"/api/source-credentials/{CONN}/connect", params={"next": "/catalog"}, follow_redirects=False)
+    login_next = parse_qs(urlparse(r.headers["location"]).query)["next"][0]
+    assert parse_qs(urlparse(login_next).query)["next"][0] == "/catalog"

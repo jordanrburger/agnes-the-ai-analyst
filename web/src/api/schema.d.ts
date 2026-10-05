@@ -82396,7 +82396,9 @@ export interface operations {
     };
     connect_source_credential_api_source_credentials__connection__connect_get: {
         parameters: {
-            query?: never;
+            query?: {
+                next?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };

@@ -20,7 +20,14 @@ the Google sign-in screen also asks for access to BigQuery. Leave that box
 ticked. If you untick it, you are still signed in, and you can connect later
 from [My connections](/me/connections).
 
-If you sign in another way, or need to reconnect:
+If you sign in another way, such as your company's single sign-on,
+{{ brand }} takes you to Google's consent screen right after you sign in.
+Allow access with the Google account that matches your {{ brand }} sign-in;
+if your company signs in to Google through the same single sign-on, you are
+not asked for a password again. If you decline, you still land where you were
+going and can connect later.
+
+If you skipped that step, or need to reconnect:
 
 1. Open [My connections](/me/connections).
 2. On the **BigQuery** card, click **Connect Google account**.

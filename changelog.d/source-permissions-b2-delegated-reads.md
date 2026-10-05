@@ -9,6 +9,13 @@
   memory notebooks, published artifacts or static content an agent builds from
   the rows, and shared or co-driven conversations. Postgres app-state only.
   See `docs/source-permissions.md`.
+- **Signing in another way connects BigQuery in the next step.** After a
+  browser sign-in through single sign-on (including Okta), Microsoft,
+  Keboola, an email link or a password, a person without an active BigQuery
+  credential is sent to Google's consent screen while any BigQuery table
+  reads as passthrough, and then on to where they were going. Declining lands
+  there too; sign-in never fails because of it and the step is offered once.
+  `GET /api/source-credentials/{connection}/connect` takes an optional `next`.
 - **People connect their own Google account** on My connections, with
   `agnes sources connect|status|disconnect bigquery`, or by following the
   `connect_url` a refusal carries. MCP `source_credentials_status` reports the
