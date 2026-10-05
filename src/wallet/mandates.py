@@ -201,6 +201,13 @@ def bind_mandate_to_session(
     return row
 
 
+def effective_status(row: dict) -> str:
+    expires_at = row.get("expires_at")
+    if row["status"] == "active" and expires_at is not None and expires_at <= datetime.now(UTC):
+        return "expired"
+    return row["status"]
+
+
 def mandate_view(row: dict) -> dict:
     cap = row["per_purchase_cap_atomic"]
     return {

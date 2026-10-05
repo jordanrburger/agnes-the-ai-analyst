@@ -59,7 +59,7 @@ from __future__ import annotations
 
 import os
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 # Re-exports of the legacy DuckDB connection helpers — many callers
 # still ``from src.repositories import get_system_db``. Keep them here
@@ -71,6 +71,9 @@ from src.db import get_analytics_db, get_system_db
 # a new class and silently unbind the app-wide 501 handler. See
 # ``src/repository_errors.py``.
 from src.repository_errors import PoliciedRowDistributionError, RequiresPostgresBackend
+
+if TYPE_CHECKING:
+    from src.repositories.wallet_finance_pg import WalletFinancePgRepository
 
 __all__ = [
     "get_system_db",
@@ -232,6 +235,7 @@ __all__ = [
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
     "google_group_sync_state_repo",
+    "group_sync_state_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
@@ -261,6 +265,7 @@ __all__ = [
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
     "wallet_repo",
+    "wallet_finance_repo",
     "wallet_access_repo",
     "ui_preview_feedback_repo",
     # Session-analysis clustering (0146_session_topics) — Postgres-only
@@ -896,6 +901,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "google_group_sync_state": {
         PG: ("src.repositories.google_group_sync_state_pg", "GoogleGroupSyncStatePgRepository"),
     },
+    "group_sync_state": {
+        PG: ("src.repositories.group_sync_state_pg", "GroupSyncStatePgRepository"),
+    },
     # App-owned tables for hosted data apps (write-back declarations,
     # migration 0120_data_app_tables) — POSTGRES-ONLY, A3 ratchet: brand-new
     # app-state table, no DuckDB backend.
@@ -975,6 +983,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "wallet": {
         PG: ("src.repositories.wallet_pg", "WalletPgRepository"),
+    },
+    "wallet_finance": {
+        PG: ("src.repositories.wallet_finance_pg", "WalletFinancePgRepository"),
     },
     "wallet_access": {
         PG: ("src.repositories.wallet_access_pg", "WalletAccessPgRepository"),
@@ -1592,6 +1603,10 @@ def google_group_sync_state_repo() -> Any:
     return _build("google_group_sync_state")
 
 
+def group_sync_state_repo() -> Any:
+    return _build("group_sync_state")
+
+
 # App-owned tables for hosted data apps (write-back declarations) —
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance;
 # the app tables REST/CLI/MCP surface (a later task) lets that propagate to
@@ -1693,6 +1708,11 @@ def agent_credentials_repo() -> Any:
 
 def wallet_repo() -> Any:
     return _build("wallet")
+
+
+def wallet_finance_repo() -> WalletFinancePgRepository:
+    repo: WalletFinancePgRepository = _build("wallet_finance")
+    return repo
 
 
 def wallet_access_repo() -> Any:

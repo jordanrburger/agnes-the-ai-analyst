@@ -68,7 +68,12 @@ def _allow(env, user_id="owner1", daily="2", monthly="10", frozen=False):
     return env["client"].put(
         f"{API}/allowances/{user_id}",
         headers=env["admin"],
-        json={"daily_usd": daily, "monthly_usd": monthly, "frozen": frozen},
+        json={
+            "daily_usd": daily,
+            "monthly_usd": monthly,
+            "frozen": frozen,
+            "frozen_reason": "test" if frozen else None,
+        },
     )
 
 
@@ -97,17 +102,20 @@ def _pat(user_id, email, *, surface="all", typ="pat", agent_id=None):
 def test_allowance_set_and_list(env):
     r = _allow(env)
     assert r.status_code == 200, r.text
-    assert r.json()["daily_usd"] == "2" and r.json()["monthly_usd"] == "10" and r.json()["frozen"] is False
+    after = r.json()["after"]
+    assert after["daily_usd"] == "2" and after["monthly_usd"] == "10" and after["frozen"] is False
     listed = env["client"].get(f"{API}/allowances", headers=env["admin"])
     assert listed.status_code == 200
-    assert [(a["user_id"], a["email"], a["name"]) for a in listed.json()] == [("owner1", "owner@test.com", "Owner")]
+    assert [(a["user"]["id"], a["user"]["email"], a["user"]["name"]) for a in listed.json()] == [
+        ("owner1", "owner@test.com", "Owner")
+    ]
 
 
 def test_allowance_set_by_email_resolves_the_user(env):
     r = _allow(env, user_id="Other@Test.com", daily="3")
     assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["user_id"] == "other1" and body["email"] == "other@test.com" and body["daily_usd"] == "3"
+    body = r.json()["after"]
+    assert body["user"]["id"] == "other1" and body["user"]["email"] == "other@test.com" and body["daily_usd"] == "3"
     from src.repositories import audit_repo
 
     rows = audit_repo().query(action_prefix="wallet.allowance.set", limit=10)[0]
@@ -150,10 +158,10 @@ def test_wallet_grant_holder_may_set_allowance(env):
     resource_grants_repo().create(
         group_id=group["id"], resource_type="wallet", resource_id="default", assigned_by="admin1"
     )
-    body = {"daily_usd": "1", "monthly_usd": "2", "frozen": True}
+    body = {"daily_usd": "1", "monthly_usd": "2", "frozen": True, "frozen_reason": "review"}
     r = env["client"].put(f"{API}/allowances/owner1", headers=env["other"], json=body)
     assert r.status_code == 200, r.text
-    assert r.json()["frozen"] is True
+    assert r.json()["after"]["frozen"] is True
 
 
 def test_create_mandate_requires_allowance(env, enabled):
@@ -333,7 +341,9 @@ def test_revoke_by_funding_user_and_by_finance_only(env, enabled):
     assert row["status"] == "revoked" and row["revoked_by"] == "owner1"
     assert c.delete(f"{API}/mandates/{m1['id']}", headers=env["owner"]).status_code == 204
     m2 = c.post(f"{API}/mandates", headers=env["owner"], json=_body(env)).json()
-    assert c.delete(f"{API}/mandates/{m2['id']}", headers=env["admin"]).status_code == 204
+    assert c.delete(f"{API}/mandates/{m2['id']}", headers=env["admin"]).status_code == 403
+    r = c.put(f"{API}/finance/mandates/{m2['id']}/revocation", headers=env["admin"], json={"reason": "r"})
+    assert r.status_code == 200
     assert wallet_repo().get_mandate(m2["id"])["revoked_by"] == "admin1"
     assert c.delete(f"{API}/mandates/missing", headers=env["admin"]).status_code == 404
 
@@ -404,12 +414,16 @@ def test_mutation_audit_rows_carry_grant_params(env, enabled):
         return json.loads(raw) if isinstance(raw, str) else raw
 
     allowance = params(by_action["wallet.allowance.set"][0])
-    assert allowance == {"user_id": "owner1", "daily_usd": "2", "monthly_usd": "10", "frozen": False}
+    assert allowance["before"] is None and allowance["reason"] is None
+    assert allowance["after"]["daily_usd"] == "2" and allowance["after"]["monthly_usd"] == "10"
+    assert allowance["after"]["frozen"] is False and allowance["after"]["set_by"] == "admin1"
     created = params(by_action["wallet.mandate.create"][0])
     assert created["mandate_id"] == m["id"] and created["agent_id"] == env["agent_id"]
     assert created["amount_usd"] == "5" and created["per_purchase_cap_usd"] == "1.5"
     assert created["period"] == "none" and "expires_at" in created and "task" not in created
-    assert params(by_action["wallet.mandate.revoke"][0]) == {"mandate_id": m["id"]}
+    revoked = params(by_action["wallet.mandate.revoke"][0])
+    assert revoked["before"]["status"] == "active" and revoked["after"]["status"] == "revoked"
+    assert revoked["after"]["revoked_by"] == "owner1" and revoked["reason"] is None
 
 
 def test_mandate_audit_params_carry_no_task(env, enabled):
@@ -478,7 +492,7 @@ def test_key_delete_and_set_keeps_a_frozen_wallet_frozen(env, vault):
     from src.repositories import wallet_repo
 
     c = env["client"]
-    assert c.post(f"{API}/freeze", headers=env["admin"]).status_code == 200
+    assert c.post(f"{API}/freeze", headers=env["admin"], json={"reason": "test"}).status_code == 200
     assert c.delete("/api/admin/wallet/key", headers=env["admin"]).status_code == 204
     put = c.put("/api/admin/wallet/key", headers=env["admin"], json={"private_key": "0x" + "22" * 32})
     assert put.status_code == 200, put.text

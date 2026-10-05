@@ -327,6 +327,50 @@ _Avoid_: Registry, directory
 The on-chain transfer that completes a Wallet Purchase, proven by its receipt.
 _Avoid_: Confirmation
 
+**Payment State**:
+Where a Wallet Purchase's money stands: reserved, signed, settled or released. Released returns the reservation and is not a refund.
+_Avoid_: Status (alone), payment result
+
+**Pending Purchases**:
+Wallet Purchases that are reserved or signed but neither settled nor released; the signed ones are a subset that can still settle.
+_Avoid_: Outstanding, open payments
+
+**Delivery Outcome**:
+What the Merchant answered a Wallet Purchase's request — a response, an error, no response, or not sent — independent of its Payment State and of whether Agnes kept the response body.
+_Avoid_: Success, result, delivery status
+
+**Wallet Reconciliation**:
+Proving the Agent Wallet's ledger against the chain for a period: opening balance plus deposits, minus settled and unexplained outflows, plus or minus adjustments, gives the closing balance, dated by the chain and compared with the balance the chain reports.
+_Avoid_: Balance check, audit
+
+**Unreconciled Difference**:
+The chain balance minus the ledger balance, given only while Wallet Reconciliation is current; pending purchases and deposits not read yet make it non-zero without any money being lost.
+_Avoid_: Unexplained difference, discrepancy
+
+**Wallet Notice**:
+A recorded alert about the Agent Wallet that a person acknowledges and resolves; it stays until someone resolves it.
+_Avoid_: Alert (alone), notification (the delivery of a notice)
+
+**Live Condition**:
+An ongoing state of the Agent Wallet detected now — low balance, a halted scan, an overdue settlement — that ends by itself when the state ends and cannot be acknowledged.
+_Avoid_: Alert, incident, Wallet Notice
+
+**Finance Reader**:
+A person who may read and export Agent Wallet records but cannot use any control.
+_Avoid_: Auditor, viewer, controller (as a role name)
+
+**Remaining Exposure**:
+The pending money a control does not stop — signed Wallet Purchases that can still settle after a freeze, block or revocation.
+_Avoid_: Risk, outstanding amount
+
+## Access
+
+Who may reach what in Agnes, and where the groups that decide it come from.
+
+**Group Source**:
+A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace or Okta. It only reads; it never changes the directory.
+_Avoid_: Group sync provider, directory connector, source
+
 ## CLI
 
 The `agnes` command-line tool an analyst runs on their own computer.

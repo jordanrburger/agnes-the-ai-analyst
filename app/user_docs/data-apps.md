@@ -74,6 +74,15 @@ you share it with a broad group. For the same reason, {{ brand }} may ask
 you to confirm before sharing an owner-mode app widely. Changing the mode
 restarts the app.
 
+When the data packages an app is built on carry row-level access rules,
+the confirmation names those packages. In owner mode every viewer then sees
+the rows *you* are allowed to see, not their own. Choose **Viewer** when the
+app is a per-person report ("your team's numbers"). Stay in **Owner** when
+the app deliberately shows everyone the same view, such as a comparison of
+all teams side by side, because Viewer would quietly show some people fewer
+rows than the chart is meant to compare. {{ brand }} only tells you about the
+rules; it never switches the mode for you.
+
 ## Collecting data: app-owned tables
 
 A form or survey app can save what people submit into its own tables.

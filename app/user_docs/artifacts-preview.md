@@ -27,9 +27,18 @@ which one is better.
 - **Who can open it.** Every row says whether an artifact is only for its
   owner, for selected people, for everyone on {{ brand }}, or open through a
   public link. A public link is highlighted so it is hard to miss.
-- **Details.** Select an artifact to see its summary, owner, version,
-  readers, open comments and topics, and to add or remove your own private
-  labels.
+- **Details beside the list.** Select an artifact to open its details next
+  to the list (on a smaller screen they slide over it). You see its summary,
+  owner, the agent that made it, who can open it, version history, comments
+  and all its topics, and you can add or remove your own private labels.
+- **Settings in one place.** If you can edit the artifact, the details let
+  you mark it final or reopen it as a draft, turn Ask Agnes and reading
+  statistics on or off, choose who may comment, and move it to the trash.
+  **Change sharing…** takes you to the artifact's sharing settings.
+- **Sort and filter.** Sort by last edited, created, title or most opened,
+  and show only artifacts with live data.
+- **Keyboard.** Use the arrow keys to move through the list, Enter to open
+  the selected artifact, Esc to close its details and / to jump to search.
 
 ## Searching
 

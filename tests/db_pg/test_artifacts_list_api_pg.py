@@ -190,6 +190,7 @@ def test_facets_and_rows_agree_end_to_end(state_backend, seeded_app_both):
     assert listed["total"] == 2
     row = next(r for r in listed["data"] if r["title"] == "Plan")
     assert row["head_topics"] == ["security", "sandbox"]
+    assert row["all_topics"] == ["security", "sandbox", "csp"]
     assert row["access_label"] == "only_owner" and row["created_by_agent_name"] is None
 
 
@@ -213,3 +214,39 @@ def test_id_filter_returns_the_visible_row_only(state_backend, seeded_app_both):
     assert body["data"][0]["head_topics"] == ["security"]
     assert _ids(c.get("/api/artifacts", params={"id": private["id"]}, headers=me)) == set()
     assert _ids(c.get("/api/artifacts", params={"id": "nope"}, headers=me)) == set()
+
+
+def test_rows_carry_the_callers_capabilities(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    c = seeded_app_both["client"]
+    me, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    other = _auth(_other_user(state_backend))
+    mine = _create(c, me, "Mine", instance_audience="everyone")
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+
+    def caps(headers):
+        rows = c.get("/api/artifacts", params={"id": mine["id"]}, headers=headers).json()["data"]
+        return rows[0]["capabilities"]
+
+    assert caps(me) == {"edit": True, "share": True, "ask_agnes": False}
+    assert caps(other) == {"edit": False, "share": False, "ask_agnes": False}
+    assert caps(admin) == {"edit": True, "share": True, "ask_agnes": False}
+
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    assert caps(me)["ask_agnes"] is True
+    assert caps(other)["ask_agnes"] is True
+
+
+def test_editor_grant_edits_but_does_not_share(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    mine = _create(c, me, "Mine", instance_audience="everyone")
+    shared = c.put(
+        f"/api/sharing/artifact/{mine['id']}",
+        json={"users": [{"email": "other@test.com", "level": "manage"}]},
+        headers=me,
+    )
+    assert shared.status_code == 200, shared.text
+    row = c.get("/api/artifacts", params={"id": mine["id"]}, headers=other).json()["data"][0]
+    assert row["capabilities"] == {"edit": True, "share": False, "ask_agnes": False}

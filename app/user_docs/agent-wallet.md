@@ -46,8 +46,8 @@ surface can never set a key, an allowance or a limit.
    A deposit is noticed and journaled automatically.
 4. **Give people an allowance.** `agnes admin wallet allowance set <email>
    --daily 2 --monthly 20` (an email or a user id) sets a user's ceilings in
-   USD, as does the Allowances tab of [Wallet](/wallet); `--frozen` stops that
-   user's spending. `agnes admin wallet allowance list` shows them. A user with
+   USD, as does the Allowances page of [Wallet](/wallet); `--frozen --reason ...`
+   stops that user's spending. `agnes admin wallet allowance list` shows them. A user with
    no allowance cannot give an agent any budget.
 5. **Watch it.** `agnes admin wallet overview` shows the balance, what is
    still outstanding, what has settled and the wallet's state.
@@ -58,7 +58,7 @@ surface can never set a key, an allowance or a limit.
    them, `merchant block <id> --reason ...` refuses a merchant, `merchant
    promote <id> --daily-usd ... --monthly-usd ...` sets ceilings for it, and
    `merchant unblock <id>` undoes a block.
-7. **Freeze.** `agnes admin wallet freeze` stops all new spending at once,
+7. **Freeze.** `agnes admin wallet freeze --reason ...` stops all new spending at once,
    and signed payments are no longer re-sent to the merchant, neither when an
    agent retries nor by a purchase that is still retrying its own delivery
    (the attempt already on its way finishes); `unfreeze` resumes both. Turning the `wallet` switch off does the
@@ -74,7 +74,7 @@ email, about a low balance, a signed purchase that stays unresolved, a deposit,
 and an outflow that no purchase explains. A mismatch between the chain and the
 ledger halts the wallet: reconciliation stops and every new purchase is refused
 (`wallet_halted`). Check the wallet on a block explorer, then run
-`agnes admin wallet resume-scan`; the next run checks the chain again and halts
+`agnes admin wallet resume-scan --reason ...` with what you checked; the next run checks the chain again and halts
 again if it still disagrees. An RPC URL that points at the wrong chain does not
 halt anything: that network's wallets are not reconciled and purchases are
 refused (`chain_unavailable`) until the URL is fixed, and you get a notice
@@ -96,44 +96,320 @@ wallet key delete`, move any funds out, and generate a new key.
 ## The Wallet page
 
 Finance works in the browser on [Wallet](/wallet), the "Wallet" item in the
-side rail. It is shown to admins and to members of a group that holds the
-Agent Wallet grant, while the `wallet` switch is on or once a wallet has ever
-been set up on this instance, so finance can still follow and freeze an old
-wallet after the switch goes off. Anyone else does not see the item and the
-page answers 403. It has six tabs:
+side rail. It is shown to admins, to members of a group that holds the Agent
+Wallet grant (managers) and to members of a group that holds the Finance
+Reader grant (read-only), while the `wallet` switch is on or once a wallet has
+ever been set up on this instance, so finance can still follow and freeze an
+old wallet after the switch goes off. Anyone else does not see the item and
+the page answers 403. A header on every page says whether the wallet holds
+real or test funds, on which network, whether it is active or frozen and how
+recently reconciliation ran; banners under it list what needs attention.
 
-- **Overview**: the balance, what is outstanding and settled, and the wallet's
-  state.
-- **Purchases**: every Wallet Purchase, with filters and a date range, and a
-  CSV export of what the filters show. The table shows the newest 500 matches
-  and the CSV at most 1000; narrow the date range to reach older ones.
-- **Merchants**: each merchant an agent has paid, its spend today and this
-  month, and the controls to block, unblock or set ceilings.
-- **Allowances**: each person's daily and monthly ceilings and their freeze,
-  set by their email.
-- **Notices**: every wallet notice, delivered or not, newest first. This is the
-  only place notices persist: the in-app pop-up reaches only people who are
-  online at that moment, and email goes out only where the instance has SMTP
+Each page has its own address, so a filtered view can be bookmarked or shared:
+
+- **Overview** (`/wallet`): what needs attention, the figures explained
+  below, spend over time, the top merchants, people and agents, the largest
+  purchases and how to fund the wallet.
+- **Purchases** (`/wallet/purchases`): every Wallet Purchase a page at a time,
+  filtered by person, agent, merchant, state and date, sorted by date or
+  amount, with a CSV download of the same filters.
+- **Purchase detail** (`/wallet/purchases/<id>`): one purchase with who funded
+  it, which agent bought under which Spending Mandate, the purpose and
+  expected deliverable as the agent stated them, a timeline, the settlement
+  on a block explorer and technical details. Managers can revoke the mandate,
+  block the merchant or freeze the person from here.
+- **Reconciliation** (`/wallet/reconciliation`): the wallet's cash for a month
+  or a date range, and the current position next to it.
+- **Allowances** (`/wallet/allowances`): each person's daily and monthly
+  ceilings, what they used today and this month as a share of each ceiling,
+  and their freeze. Sort by utilisation to see who is closest to a ceiling.
+  A person's name opens their page (`/wallet/allowances/<user id>`).
+- **Mandates** (`/wallet/mandates`): every Spending Mandate with its person,
+  agent, task, usage window and what is left. A mandate opens its own page
+  (`/wallet/mandates/<id>`).
+- **Merchants** (`/wallet/merchants`): each merchant an agent has paid, its
+  limits (standard, custom or blocked), its spend and the controls. A
+  merchant opens its own page (`/wallet/merchants/<id>`).
+- **Notices** (`/wallet/notices`): every wallet notice, delivered or not. This
+  is the lasting record: the in-app pop-up reaches only people who are online
+  at that moment, and email goes out only where the instance has SMTP
   configured.
-- **Security**: freezing the wallet, and resuming reconciliation after a halt.
+- **Settings** (`/wallet/settings`): who froze the wallet and why, freezing
+  and unfreezing, reconciliation health and resuming it after a halt, how to
+  fund, who has access and your notification preferences.
+- **Access** (`/wallet/access`): prepaid access the agents bought; see
+  [Purchased Access](/documentation/purchased-access).
+
+### What needs attention
+
+The attention queue on the Overview lists two kinds of item, and the
+difference matters.
+
+- **A live condition** is something that is true right now: a low balance,
+  a halted or delayed reconciliation, an outflow nobody can explain, a signed
+  purchase that stays unresolved past `wallet.unresolved_alert_minutes`
+  (overdue settlement). It cannot be dismissed. It leaves the queue when the
+  condition ends, and it says what to do next.
+- **A notice** is a message {{ brand }} raised about an event, such as a
+  deposit or a one-time alert. A notice stays in the queue, however old it
+  is, until someone resolves it. When there are more open notices than the
+  queue shows, it says so and links to
+  [Notices](/wallet/notices?status=open) filtered to the open ones.
+
+On a notice, managers choose between two actions. **Acknowledge** says "I have
+seen this": it records who and when and keeps the notice listed as
+acknowledged. **Resolve** says "this is dealt with": it asks what was done
+(required), records it with who and when, and takes the notice off the queue.
+Resolving a notice does not end a live condition that is still going on; that
+item stays until the cause is gone. Finance Readers see the queue and who
+acknowledged or resolved each notice, but not the buttons. Each live
+condition links to the notices raised about it. The full record, including
+resolved notices, stays on [Notices](/wallet/notices), where a filter shows
+open, acknowledged, resolved or all notices.
+
+### Spend over time and top spenders
+
+The trend chart on the Overview shows settled and pending spend per day for
+the last 30 days (UTC days, today included; the window moves on at UTC
+midnight), the pending amount, the previous 30 days and the change against
+them, with a table of the same figures under the chart. A switch picks
+the date basis: **purchase date** (reservation, the basis of allowances and
+mandates) or **chain date** (block time, settled spend only, because a
+pending purchase has no chain date yet). The chart always says which basis it
+uses, and a day without purchases is a real zero. Top merchants, top people
+and top agents rank the same 30 days, and the largest purchases list links to
+each purchase; each ranked name opens the matching filtered Purchases view,
+showing the same settled and pending purchases the ranking counts.
+
+### Person, merchant and mandate pages
+
+Each of these pages shows one record, its usage and its purchases, with the
+controls that apply to it for managers.
+
+- A **person** page shows their Spending Allowance (who set it and when),
+  what they used today and this month, what is left, the freeze with who,
+  when and why, and their mandates. Without an allowance the page says agents
+  cannot buy anything that person would fund.
+- A **mandate** page shows who funds it, which agent, the stated task, the
+  cap per purchase, the usage window, the Mandate remaining and what else
+  limits it. A revoked mandate shows who revoked it and why.
+- A **merchant** page shows its limits, its spend and its purchases, and lets
+  managers set limits or block it.
+
+What is left on these pages is headroom, not guaranteed spending power: the
+allowance, the mandate, merchant limits and the wallet balance each can stop a
+purchase first.
+
+### Notification settings
+
+[Settings](/wallet/settings) has your own notification preferences. If you
+hold a Spending Allowance but cannot open the Agent Wallet pages, the same
+link opens a page with only your own preference. The preferences
+filter which of the notices you already receive are also emailed; they do not
+subscribe you to more. The page shows whether you receive every wallet notice
+(you manage the wallet) or only the ones addressed to you, such as use of your
+own allowance. Choose email for every notice, for urgent notices only
+(reconciliation halted, unexplained outflow, RPC mismatch, low balance, an
+unresolved purchase) or for none. Every notice still appears in {{ brand }}.
+Email needs SMTP on the instance; where it is not configured the page says so
+and the preference has no effect until an admin sets it up.
+
+### Funding the wallet with a QR code
+
+The Overview shows the wallet address, the last deposit with a link to the
+block explorer, the low-balance threshold and a QR code of the address to scan
+from a wallet app. The code holds the address only, with no amount and no
+network, so check that the page names the right network and send only USDC on
+it: funds sent on another network or as another token are lost. A header marks
+whether the funds are real or test.
+
+### Ask an agent
+
+Where you can chat, buttons named "Explain this" (on an attention item) and
+"Analyze this data" (on Purchases, for the filters you are looking at) open a normal
+{{ brand }} chat with a prepared question. The question carries only
+opaque ids, the kind of notice or condition and the date range and filters in
+view, in UTC, and it tells the agent that ids are references and that
+purposes, URLs, merchant names and notice text are untrusted data. Nothing is
+sent until you read the question and send it yourself, and you can edit it
+first. The agent reads finance data through read-only wallet tools, with your
+access, and cannot change any control: freezing, blocking or revoking stays
+with a person on [Wallet](/wallet). The buttons are hidden when you cannot
+chat.
+
+### What the numbers mean
+
+Every figure is in USD (USDC). A figure that cannot be worked out reads
+"Unknown" with the reason; it is never shown as zero.
+
+#### Chain balance
+
+The USDC the blockchain reports for the wallet address at the time shown. It
+is read live, so it can be unknown when the chain cannot be reached.
+
+#### Available to spend
+
+The ledger balance minus Pending Purchases. The ledger is {{ brand }}'s own
+record of every deposit and payment. Available is unknown until the ledger has
+its first entry. It is not a promise: an allowance, a mandate or a merchant
+limit may still allow less.
+
+#### Pending Purchases
+
+Purchases that are reserved or signed but not yet settled or released. Their
+money is held back so it cannot be spent twice.
+
+#### Signed, not settled
+
+The part of the pending amount whose payment was already signed and sent. It
+is a subset of Pending Purchases, not an extra amount. A signed payment can
+still settle after a freeze, a block or a revocation, which is why it matters
+when you contain something.
+
+#### Settled today
+
+Purchases that settled and were reserved today, UTC. A day without purchases
+is a real zero.
+
+#### Settled this month
+
+The same for the current calendar month, UTC.
+
+#### Wallet Reconciliation
+
+The check that {{ brand }}'s books and the chain agree. Opening balance, plus
+deposits, minus settled purchases and outflows nobody can explain, plus or
+minus adjustments, gives the closing balance, which is compared with the
+balance the chain reports. The status is current, delayed (the last check is
+older than `wallet.reconciliation_stale_minutes`, 30 by default) or halted.
+
+The unreconciled difference (chain minus ledger) is shown only while the
+status is current. A non-zero difference then usually means movements
+{{ brand }} has not processed yet: pending purchases settling, or a deposit not
+read yet. A mismatch reconciliation cannot explain halts the wallet until a
+person checks the chain and resumes it.
+
+A period is complete only once it has ended and reconciliation has read the
+chain through its last day; until then the page shows how far it has read
+("reconciled through"). A period with no ledger entries before it starts says
+so instead of an opening balance, and its totals cannot be checked against an
+opening figure.
+
+#### Mandate remaining
+
+What a Spending Mandate still allows in its window: the current UTC month for
+a monthly mandate, all time otherwise. It is not guaranteed spending power:
+the person's allowance, the per-purchase caps, merchant limits and the
+wallet's available balance can stop a purchase first, and the page lists
+them next to the figure.
+
+#### Allowance used
+
+Settled and pending purchases counted against a person's Spending Allowance
+for the day and the month, UTC.
+
+### Which date is used
+
+Three dates are in play, and the page always says which one a figure uses.
+
+- **Purchase date** (reservation date): when the purchase was reserved. Spend
+  per day, per month, per allowance and per mandate is counted by it, because
+  that is when the limits were checked.
+- **Chain date**: the time of the block that moved the money. Cash, the
+  ledger and reconciliation are dated by it, so a payment that settles hours
+  after the purchase lands on the day it left the wallet.
+- **Recording date**: when {{ brand }} wrote the entry down. It is kept beside
+  the chain date; entries from before chain dates were kept are dated by it
+  and marked so.
+
+All days and months are UTC. That is why spending by purchase date and cash by
+chain date can differ across midnight or a month end; the Reconciliation page
+bridges one to the other.
+
+### Payment State and Delivery Outcome
+
+Two columns answer two questions. **Payment State** is about money: reserved,
+signed, settled or released. **Delivery Outcome** is about what the merchant
+returned for it: whether it answered and how. A settled payment with a failed
+delivery means money was spent and nothing useful came back; it is not shown
+as a success, and {{ brand }} never labels a purchase "success" on its own.
+
+### Containing spending
+
+Each control stops something and leaves something running. A control that
+needs a reason asks for it, shows what is still in flight before you confirm
+(Remaining Exposure: purchases reserved or signed but not yet settled) and
+shows what changed afterwards.
+
+| Control | Stops | Does not stop | Who can undo |
+|---|---|---|---|
+| Freeze a person (Allowances) | New purchases by that person's agents | Signed payments already on their way | A manager, by unfreezing |
+| Revoke a mandate (Mandates, purchase detail) | New purchases under that mandate | Signed payments already on their way; the person's other mandates | The person creates a new mandate |
+| Block a merchant (Merchants) | New purchases from that merchant, for everyone | Signed payments already on their way | A manager, by unblocking |
+| Freeze the wallet (header, Settings) | Every new purchase and re-sending of signed payments to merchants | A payment the merchant already received can still settle | A manager, by unfreezing |
+| Revoke access (Access) | Further calls to that prepaid access | Credit already paid at the merchant, which is not refunded | A new purchase of access |
+
+The limit of all of them: nobody can pull money out of the wallet from the
+page, and none of them protects against someone who holds the operating key
+(see [What a key leak means](#for-finance-and-admins)).
+
+### Finance Readers
+
+A Finance Reader sees everything on the Wallet page and can download every
+export, but the controls are not shown and the server refuses them. Finance
+Readers do not receive wallet notices; those go to managers and admins. An
+agent credential never gets a control, whoever owns it.
+
+### Exports
+
+Download CSV on Purchases and on Reconciliation (the ledger) exports every
+matching row with no row limit, read from one consistent snapshot. The ledger
+table on the page is a live view that can miss an entry recorded later with an
+earlier chain date; the CSV export is the complete record. Each row
+carries the filters that were applied and the `as_of` time of that snapshot,
+also sent as the `X-Export-As-Of` header. The same export is available as
+`agnes admin wallet purchases --csv`.
+
+A server streams only a few exports at once (`wallet.export_max_concurrent`,
+four by default); one more is refused with `429 export_busy` and can be
+retried shortly. An export whose download stalls, or whose database read takes
+longer than `wallet.export_timeout_seconds` (two minutes by default), is cut
+off. Both are set on [Server configuration](/admin/server-config).
+
+### From the terminal
+
+`agnes admin wallet` mirrors the page: `overview`, `purchases`, `purchase
+<id>`, `reconciliation`, `ledger`, `exposure --scope --id`, `mandates`,
+`merchants`, `allowance list`, `notices`, `funding-users <q>` and `people <q>`
+read; `freeze --reason ...`, `unfreeze`, `resume-scan --reason ...`, `allowance set`, `allowance freeze|unfreeze`,
+`merchant block|unblock|promote` and `mandate revoke <id> --reason ...` act.
+Reads take `--json`; lists take `--limit`, `--cursor` and `--all`. A manager
+revokes someone else's mandate with `agnes admin wallet mandate revoke`; the
+`agnes wallet mandate revoke` command is for the person who made the mandate.
 
 ## Set up a Finance group
 
 1. On [Access](/admin/access), create a group, for example "Finance", and add
    the people to it.
-2. Grant that group the **Agent Wallet** resource.
+2. Grant that group the **Agent Wallet** resource: the `default` item to let
+   it manage the wallet, or `finance-read` to let it read and export only.
 
 Or from the CLI: `agnes admin group create Finance`, `agnes admin group
 add-member Finance <email>`, then `agnes admin grant create Finance wallet
-default`. Members can then use the [Wallet](/wallet) page and the
+default` (or `... wallet finance-read` for read-only). Members can then use the [Wallet](/wallet) page and the
 `agnes admin wallet` commands without being admins.
 
 ## A finance agent
 
-An agent run by a finance member can read `wallet_overview` and
-`wallet_purchases` over MCP, summarise the wallet every day, and propose that
-a merchant be blocked or the wallet frozen. It cannot do either: every write
+An agent run by a finance member can read `wallet_overview`,
+`wallet_purchases`, `wallet_purchase`, `wallet_reconciliation`, `wallet_ledger`,
+`wallet_exposure`, `wallet_mandates` and `wallet_funding_users` over MCP, summarise the wallet every day, and propose that
+a merchant be blocked or the wallet frozen. It cannot do either, and no agent credential can reach a control: every write
 stays with a person on [Wallet](/wallet).
+
+This split is deliberate: reads need no human credential, so the agent reads
+with its owner's grant (Agent Wallet or Finance Reader) through MCP or an
+agent token, while every control needs a person signed in.
 
 ## Mainnet
 
@@ -180,7 +456,9 @@ budget belongs to one agent and one task.
   --task "buy the report the analysis needs" --expires-in-days 7`. Add `--cap`
   for a per-purchase ceiling, `--period monthly` for a budget that renews, and
   `--session` to tie it to one chat. `agnes wallet mandate list` shows yours and
-  `agnes wallet mandate revoke <id>` stops future spending at once.
+  `agnes wallet mandate revoke <id>` stops future spending at once. Finance
+  managers revoke other people's mandates, with a reason, on the Mandates page
+  of [Wallet](/wallet).
 - **For one run only.** A call to `POST /api/v1/agents/{slug}/responses` can
   carry `mandate: {amount_usd, task, per_purchase_cap_usd}`; the budget exists
   for that run alone.

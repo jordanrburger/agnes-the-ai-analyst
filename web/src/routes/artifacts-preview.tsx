@@ -16,6 +16,7 @@ function ArtifactsPreviewRoute() {
       client={api}
       search={search}
       currentUserId={bootstrap.user.id}
+      isAdmin={bootstrap.user.is_admin}
       onSearch={(next) => navigate({ search: validateSearch({ ...next }), replace: true })}
     />
   )

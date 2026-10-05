@@ -5,6 +5,7 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 import click
@@ -27,6 +28,14 @@ _API = "/api/v1/wallet"
 def _fail(resp) -> None:
     typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
     raise typer.Exit(1)
+
+
+def _error_code(resp) -> str | None:
+    try:
+        detail = resp.json().get("detail")
+    except ValueError:
+        return None
+    return detail.get("code") if isinstance(detail, dict) else None
 
 
 def _line(m: dict) -> str:
@@ -97,9 +106,20 @@ def mandate_list(
 
 
 @mandate_app.command("revoke")
-def mandate_revoke(mandate_id: str = typer.Argument(..., help="Mandate id")):
-    """Revoke a Spending Mandate immediately."""
-    resp = api_delete(f"{_API}/mandates/{mandate_id}")
+def mandate_revoke(
+    mandate_id: str = typer.Argument(..., help="Mandate id"),
+    reason: str | None = typer.Option(None, "--reason", help="Why it is revoked, kept on the mandate"),
+):
+    """Revoke one of your own Spending Mandates immediately. A wallet manager revokes someone else's with
+    `agnes admin wallet mandate revoke <id> --reason ...`."""
+    kwargs: dict[str, Any] = {"params": {"reason": reason}} if reason else {}
+    resp = api_delete(f"{_API}/mandates/{mandate_id}", **kwargs)
+    if resp.status_code == 403 and _error_code(resp) == "finance_revocation_required":
+        typer.echo(
+            f"This is someone else's mandate. Revoke it with: agnes admin wallet mandate revoke {mandate_id} --reason ...",
+            err=True,
+        )
+        raise typer.Exit(1)
     if resp.status_code not in (200, 204):
         _fail(resp)
     typer.echo(f"Revoked {mandate_id}.")
@@ -318,7 +338,9 @@ def wallet_discover(
         return
     typer.echo(f"Server catalog snapshot on {found.get('network')}, last refreshed {synced}.")
     for s in services:
-        typer.echo(f"${s['price_usd']:<10}  {s['method']:<6}  {s['resource']}  pay to {s.get('pay_to') or '-'}  {s.get('description') or ''}")
+        typer.echo(
+            f"${s['price_usd']:<10}  {s['method']:<6}  {s['resource']}  pay to {s.get('pay_to') or '-'}  {s.get('description') or ''}"
+        )
     typer.echo("Listed services are not an endorsement; quote one with `agnes wallet buy --quote` before buying.")
     typer.echo("source: server")
 
