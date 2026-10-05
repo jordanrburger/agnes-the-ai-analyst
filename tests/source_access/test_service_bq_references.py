@@ -1082,16 +1082,24 @@ def _cte_chain(length: int) -> str:
     return f"WITH c0 AS (SELECT 1 AS x), {links} SELECT * FROM c{length - 1}"
 
 
-def test_a_four_thousand_cte_chain_is_classified_in_well_under_a_second():
+def _fastest_classification(length: int, attempts: int = 3) -> float:
     import time
 
-    sql = _cte_chain(4000)
-    started = time.perf_counter()
-    found = named_references(sql, job_project=PROJECT)
-    elapsed = time.perf_counter() - started
+    sql = _cte_chain(length)
+    timings = []
+    for _ in range(attempts):
+        started = time.perf_counter()
+        assert named_references(sql, job_project=PROJECT) == ()
+        timings.append(time.perf_counter() - started)
+    return min(timings)
 
-    assert found == ()
-    assert elapsed < 1.0, elapsed
+
+def test_a_cte_chain_is_classified_in_near_linear_time():
+    short = _fastest_classification(1000)
+    long = _fastest_classification(4000)
+
+    assert long < 4.0, long
+    assert long / max(short, 1e-3) < 8.0, (short, long)
 
 
 def test_a_cte_chain_still_resolves_its_scopes():

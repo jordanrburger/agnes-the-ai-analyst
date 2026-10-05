@@ -345,3 +345,29 @@ def test_two_concurrent_first_claims_audit_once(repo):
     assert errors == []
     assert _private_since(repo, s.id) is not None
     assert [a["action"] for a in repo.audits] == ["source_access.session_private"]
+
+
+def test_only_a_claimed_session_withholds_its_run_summary(repo, monkeypatch):
+    from app.chat.agent_run_close import close_agent_run_for_job
+    from src import repositories
+
+    calls: list[dict] = []
+
+    class FakeRuns:
+        def close_by_job_id(self, job_id, status, **kw):
+            calls.append(kw)
+            return True
+
+    monkeypatch.setattr(repositories, "agent_runs_repo", lambda: FakeRuns())
+    claimed = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    open_session = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    _claim(claimed.id)
+
+    for sid in (claimed.id, open_session.id):
+        close_agent_run_for_job(
+            {"id": f"job_{sid}", "kind": "agent_response"},
+            "completed",
+            result={"answer": "rows: 42", "session_id": sid},
+        )
+
+    assert [c["summary"] for c in calls] == [None, "rows: 42"]
