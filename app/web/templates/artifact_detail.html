@@ -372,6 +372,14 @@
     .pd-access__members { display: none; }
     .pd-access .pd-access__add input { max-width: none; }
   }
+  .pd-ar__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+  .pd-ar__row { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md, 8px); background: var(--ds-surface); }
+  .pd-ar__who { font-weight: 600; color: var(--ds-text); }
+  .pd-ar__email { font-weight: 400; color: var(--ds-text-muted); }
+  .pd-ar__when { font-size: 12px; color: var(--ds-text-muted); }
+  .pd-ar__msg { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ds-text); }
+  .pd-ar__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pd-ar__error { margin: 0; font-size: 13px; color: var(--ds-danger); }
 </style>
 {% endblock %}
 
@@ -1374,6 +1382,24 @@
 {{ detail.section_close() }}
 {% endif %}
 
+{% if can_owner and pub.status != 'trashed' %}
+{{ detail.section_open('Access requests', icon='user', id='access-requests', hidden=True) }}
+  <ul class="pd-ar__list" id="pd-ar-list" data-artifact-id="{{ pub.id }}"></ul>
+  <template id="pd-ar-template">
+    <li class="pd-ar__row">
+      <div class="pd-ar__who"><span data-ar-name></span> <span class="pd-ar__email" data-ar-email></span></div>
+      <div class="pd-ar__when" data-ar-when></div>
+      <p class="pd-ar__msg" data-ar-message></p>
+      <div class="pd-ar__actions">
+        <button type="button" class="btn btn-primary btn-sm" data-ar-approve>Approve as Reader</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-ar-decline>Decline</button>
+      </div>
+      <p class="pd-ar__error" data-ar-error hidden></p>
+    </li>
+  </template>
+{{ detail.section_close() }}
+{% endif %}
+
 {# ── Access analytics (wave 2 Task 5, spec §3) ───────────────────────────
    Manage-only. The recording switch, what recording means, four read-outs
    and one row per reader — all filled by JS from `GET …/reads`. #}
@@ -1628,4 +1654,82 @@
 <script src="{{ static_url('js/artifact_copy_menu.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_context.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_decisions.js') }}" defer></script>
+{% if can_owner and pub.status != 'trashed' %}
+<script>
+(function () {
+  var section = document.getElementById('access-requests');
+  var list = document.getElementById('pd-ar-list');
+  var template = document.getElementById('pd-ar-template');
+  if (!section || !list || !template) return;
+  var base = '/api/artifacts/access-requests';
+
+  function relative(iso) {
+    var then = new Date(iso);
+    if (isNaN(then.getTime())) return '';
+    var seconds = Math.round((Date.now() - then.getTime()) / 1000);
+    var units = [['day', 86400], ['hour', 3600], ['minute', 60]];
+    for (var i = 0; i < units.length; i++) {
+      if (seconds >= units[i][1]) {
+        var n = Math.floor(seconds / units[i][1]);
+        return n + ' ' + units[i][0] + (n === 1 ? '' : 's') + ' ago';
+      }
+    }
+    return 'just now';
+  }
+
+  function syncVisibility() {
+    section.hidden = list.children.length === 0;
+    if (!section.hidden && window.location.hash === '#access-requests') {
+      section.scrollIntoView();
+    }
+  }
+
+  function decide(row, id, verb, buttons) {
+    var error = row.querySelector('[data-ar-error]');
+    error.hidden = true;
+    buttons.forEach(function (b) { b.disabled = true; });
+    fetch(base + '/' + encodeURIComponent(id) + '/' + verb, {
+      method: 'POST',
+      credentials: 'same-origin',
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save the decision (' + r.status + ').');
+        row.remove();
+        syncVisibility();
+      });
+    }).catch(function (err) {
+      error.textContent = err.message || 'Could not save the decision.';
+      error.hidden = false;
+      buttons.forEach(function (b) { b.disabled = false; });
+    });
+  }
+
+  function render(item) {
+    var row = template.content.firstElementChild.cloneNode(true);
+    var requester = item.requester || {};
+    row.querySelector('[data-ar-name]').textContent = requester.name || requester.email || '';
+    row.querySelector('[data-ar-email]').textContent = requester.name && requester.email ? requester.email : '';
+    row.querySelector('[data-ar-when]').textContent = relative(item.created_at);
+    var message = row.querySelector('[data-ar-message]');
+    message.textContent = item.message || '';
+    message.hidden = !item.message;
+    var approve = row.querySelector('[data-ar-approve]');
+    var decline = row.querySelector('[data-ar-decline]');
+    approve.addEventListener('click', function () { decide(row, item.id, 'approve', [approve, decline]); });
+    decline.addEventListener('click', function () { decide(row, item.id, 'decline', [approve, decline]); });
+    return row;
+  }
+
+  fetch(base + '?artifact_id=' + encodeURIComponent(list.dataset.artifactId), { credentials: 'same-origin' })
+    .then(function (r) { return r.ok ? r.json() : { items: [] }; })
+    .then(function (data) {
+      (data.items || []).filter(function (i) { return i.status === 'pending'; }).forEach(function (item) {
+        list.appendChild(render(item));
+      });
+      syncVisibility();
+    })
+    .catch(function () {});
+})();
+</script>
+{% endif %}
 {% endblock %}

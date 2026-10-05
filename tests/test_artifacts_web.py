@@ -2437,3 +2437,17 @@ def test_banner_link_carries_label_topic_owner_and_watching(web_client, owner_he
         '&amp;topic=pricing&amp;owner=u-1"'
     ) in text
     assert "live=1" not in text.split('id="preview-banner"', 1)[1].split("</", 1)[0]
+
+
+def test_detail_panel_only_for_owner_and_admin(web_client, owner_headers, viewer_headers, fake_service):
+    pub = _make_pub(fake_service)
+    owner = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers)
+    assert owner.status_code == 200
+    assert 'id="access-requests"' in owner.text
+    assert "Access requests" in owner.text
+    assert "Approve as Reader" in owner.text
+
+    reader = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers)
+    if reader.status_code == 200:
+        assert 'id="access-requests"' not in reader.text
+        assert "Approve as Reader" not in reader.text
